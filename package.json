@@ -10,6 +10,7 @@
     "test": "vitest run",
     "test:subagent-budget:native": "node scripts/verification/agent/verify-subagent-budget.mjs",
     "native:prepare": "node scripts/native-input/prepare-resources.mjs",
+    "native:sources": "node scripts/native-input/package-sources.mjs",
     "check:xterm:rebuild": "node scripts/dependency-builds/xterm/rebuild.mjs",
     "review:frontend": "pnpm check:terminal:boundary && pnpm test && pnpm build",
     "tauri:dev": "node scripts/dev/dev.mjs",

@@ -54,6 +54,7 @@ export async function verifyIntegration(args) {
       'src/lib/ipc/__tests__/tauri-core.test.ts','scripts/__tests__/release-pipeline.test.mjs']);
     if(!values['components-only']){
       await run('resources',process.execPath,['scripts/native-input/prepare-resources.mjs','--acceptance','--no-build','--require-ssh']);
+      await run('sources',process.execPath,['scripts/native-input/package-sources.mjs','--acceptance','--require-ssh']);
       await run('source-reconstruction',process.execPath,['scripts/native-input/integration/source-rebuild.mjs']);
       await run('release-resources',process.execPath,['scripts/native-input/integration/release-smoke.mjs']);
       await run('actual-app-matrix',process.execPath,['scripts/native-input/integration/matrix.mjs',fixture]);

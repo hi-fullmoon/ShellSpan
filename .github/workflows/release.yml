@@ -385,6 +385,7 @@ jobs:
             mv "${archive}.sig" "${renamed_archive}.sig"
             mv "$dmg" "$renamed_dmg"
             bash scripts/release/check-macos-dmg.sh "$renamed_dmg"
+            pnpm native:sources --target "$RUST_TARGET" --require-ssh --archive "$staging/ShellSpan-native-input-sources.tar.gz"
           else
             # Windows 只发布 NSIS：更新包固定为 .nsis.zip（MSI 会安装到不同目录，
             # 对 NSIS 安装做原地更新会错位），此处仅校验产物完整。

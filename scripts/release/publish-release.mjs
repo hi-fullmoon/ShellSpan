@@ -12,7 +12,7 @@ import { readUpdaterPubkeyFromTauriConfig } from './updater-key.mjs';
 
 export const PLATFORMS = ['darwin-aarch64', 'windows-x86_64'];
 const releaseDirectory = 'src-tauri/target/releases';
-const assetSuffixes = ['.dmg', '.exe', '.app.tar.gz', '.nsis.zip', '.app.tar.gz.sig', '.nsis.zip.sig'];
+export const ASSET_SUFFIXES = ['.dmg', '.exe', '.app.tar.gz', '.nsis.zip', '.app.tar.gz.sig', '.nsis.zip.sig', '-native-input-sources.tar.gz'];
 
 export function assertDraft(release) {
   if (release && !release.draft) throw new Error('Published releases are immutable; publish a new version instead');
@@ -65,10 +65,10 @@ export async function verifyUpdaterSignature(archive, signature, publicKey) {
 
 export async function stageAssets({ artifactsRootDir, outputDir, tag, notes, publicKey }) {
   const manifest = await buildUpdaterManifest({ artifactsRootDir, tag, notes, repoSlug: REPOSITORY, expectedPlatforms: PLATFORMS });
-  const files = (await walkFiles(artifactsRootDir)).filter(file => assetSuffixes.some(suffix => file.endsWith(suffix)));
+  const files = (await walkFiles(artifactsRootDir)).filter(file => ASSET_SUFFIXES.some(suffix => file.endsWith(suffix)));
   const names = files.map(file => path.basename(file));
   if (new Set(names).size !== names.length) throw new Error('Duplicate release asset filenames');
-  for (const suffix of assetSuffixes) {
+  for (const suffix of ASSET_SUFFIXES) {
     if (files.filter(file => file.endsWith(suffix)).length !== 1) throw new Error(`Expected exactly one ${suffix} asset`);
   }
   // Tauri .sig and pubkey values encode complete minisign files in base64.

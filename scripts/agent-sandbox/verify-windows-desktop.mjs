@@ -176,7 +176,7 @@ try {
     await run(installer, ['/S', `/D=${install}`], 'install.log');
     installed = true;
     const proof = verifyNsisInstalledImage(await readFile(join(root, 'src-tauri/target/debug', binary)), await readFile(executable));
-    assert.deepEqual(captureValidationAssets(join(install, 'native-input/generated')),
+    assert.deepEqual(captureValidationAssets(join(install, 'native-input')),
       captureValidationAssets(join(root, 'src-tauri/target/native-input/generated')));
     return proof;
   });

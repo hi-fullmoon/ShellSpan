@@ -69,10 +69,9 @@ fn native_resource_mapping_preserves_release_layout_without_stale_sources_or_bui
         .unwrap();
     assert_eq!(
         empty.len(),
-        1,
-        "An empty staging directory must need no fake manifest"
+        0,
+        "An empty staging directory must need no fake manifest or developer README"
     );
-    assert_eq!(empty[0].target(), Path::new("native-input/README.md"));
     assert!(!generated.join("resource-manifest.json").exists());
 
     fs::create_dir_all(generated.join("profile")).unwrap();
@@ -91,7 +90,7 @@ fn native_resource_mapping_preserves_release_layout_without_stale_sources_or_bui
         .iter()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    assert_eq!(mapped.len(), 3);
+    assert_eq!(mapped.len(), 2);
     let bundle = directory.path().join("bundle");
     for resource in mapped {
         let target = bundle.join(resource.target());
@@ -109,5 +108,7 @@ fn native_resource_mapping_preserves_release_layout_without_stale_sources_or_bui
     );
     assert!(!loaded.join("stale.bin").exists());
     assert!(!loaded.join("prepare.log").exists());
+    assert!(!loaded.join("README.md").exists());
+    assert!(!loaded.join("generated").exists());
     assert!(!bundle.join("native-input/resource-build").exists());
 }

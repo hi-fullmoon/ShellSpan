@@ -190,7 +190,13 @@ def main():
         if path.parent == ROOT / 'scripts/dependency-builds/bash-native' and path.suffix in ['.patch', '.h']:
             shutil.copy2(path, notices / path.name)
     shutil.copy2(ROOT / 'scripts/native-input/prototype/readline-sources.json', notices / 'readline-sources.json')
-    (catalogue / 'README.txt').write_text('GNU Bash/Readline: GPL-3.0-or-later. Exact source archives, official GNU patches, post-profile integration and native prompt-column patches are in sources/.\nReadline native display ABI: 1; explicit matching targets only. Linux x86_64 SSH uses the verified Bash in the private directory of a new session.\nShellSpan adapter source: src-tauri/native-input-adapter; rebuild: python3 scripts/native-input/integration/build.py\n')
+    (catalogue / 'README.txt').write_text(
+        'GNU Bash/Readline and the ShellSpan Bash adapter are licensed under GPL-3.0-or-later.\n'
+        'License notices are in notices/ (bash-COPYING, bash-AUTHORS, and ncurses-COPYRIGHT when statically linked).\n'
+        'Complete Corresponding Source (GNU archives, official GNU patches, ShellSpan patches/build scripts, adapter source, and vendored Rust crates) is published alongside each release as ShellSpan-native-input-sources.tar.gz at https://github.com/hi-fullmoon/ShellSpan/releases.\n'
+        'Readline native display ABI: 1; explicit matching targets only. Linux x86_64 SSH uses the verified Bash in the private directory of a new session.\n'
+        'ShellSpan adapter source: src-tauri/native-input-adapter; rebuild: python3 scripts/native-input/integration/build.py\n'
+    )
     print(f'NIP production modules: {catalogue}')
 
 

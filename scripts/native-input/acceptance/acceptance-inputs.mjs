@@ -135,7 +135,7 @@ export const buildInputRoots={
   frontend:['src','public','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','patches','tsconfig.json','tsconfig.node.json'],
   package:['src-tauri/src','src-tauri/vendor','src-tauri/Cargo.toml','src-tauri/Cargo.lock','src-tauri/build.rs',
     'src-tauri/windows-app-manifest.xml','src-tauri/tauri.conf.json','src-tauri/capabilities','src-tauri/icons','src-tauri/resources',
-    'scripts/native-input/prepare-resources.mjs','scripts/native-input/integration/rebuild-sources.mjs'],
+    'scripts/native-input/prepare-resources.mjs','scripts/native-input/integration/rebuild-sources.mjs',resourceLayoutSource],
 };
 export function stageToolchains(common,nativeCargoLockSha256){
   const frontend={node:common.node,lockSha256:common.lockSha256,installedDependencySha256:common.installedDependencySha256};

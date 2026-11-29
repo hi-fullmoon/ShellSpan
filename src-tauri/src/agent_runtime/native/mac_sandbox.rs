@@ -18,7 +18,7 @@ use super::mac_sandbox_workspace::{
 pub(crate) const EXECUTOR: &str = "macNono";
 pub(crate) const SANDBOXES_DIR: &str = "sandboxes";
 const START_FAILED: &str = "MAC_SANDBOX_START_FAILED";
-const LAUNCHER_REL_PATH: &str = "native-input/generated/sandbox/shellspan-sandbox-launcher";
+const LAUNCHER_REL_PATH: &str = "native-input/sandbox/shellspan-sandbox-launcher";
 const LAUNCHER_SHA256: Option<&str> = option_env!("SHELLSPAN_MAC_SANDBOX_LAUNCHER_RELEASE_SHA256");
 
 fn is_valid_anchor_name(name: &str) -> bool {

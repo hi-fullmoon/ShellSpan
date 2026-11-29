@@ -7,7 +7,7 @@ import { parse } from 'yaml';
 import { parse as parseToml } from 'smol-toml';
 import { editTomlVersion, generateCandidates, latestAncestorStableTag } from '../release/bump-version.mjs';
 import { command, validateNotes, updateChangelog, changelogSection, assertBaseline, latestStable, validVersion, readVersions, REVIEW_MARKER } from '../release/release-notes.mjs';
-import { assertDraft, findReleaseByTag } from '../release/publish-release.mjs';
+import { ASSET_SUFFIXES, assertDraft, findReleaseByTag, stageAssets } from '../release/publish-release.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const directories = [];
@@ -329,5 +329,34 @@ describe('release publication gates', () => {
         expect(pack.run).toMatch(/pnpm native:prepare .*--require-ssh/);
       }
     }
+    const prepareArtifact = bundle.steps.find(step => step.name === 'Prepare release artifact');
+    expect(prepareArtifact.run).toContain('pnpm native:sources --target "$RUST_TARGET" --require-ssh --archive "$staging/ShellSpan-native-input-sources.tar.gz"');
+    expect(ASSET_SUFFIXES).toContain('-native-input-sources.tar.gz');
+  });
+
+  it('rejects release staging when the standalone native-input source archive is missing', async () => {
+    const directory = await temporaryDirectory();
+    const inputs = path.join(directory, 'inputs');
+    const output = path.join(directory, 'output');
+    const fixtures = [
+      ['bundle-darwin-aarch64', 'darwin-aarch64', '.app.tar.gz', ['bundle/macos/ShellSpan-darwin-aarch64.app.tar.gz', 'bundle/macos/ShellSpan-darwin-aarch64.app.tar.gz.sig', 'bundle/dmg/ShellSpan-darwin-aarch64.dmg']],
+      ['bundle-windows-x86_64', 'windows-x86_64', '.nsis.zip', ['bundle/nsis/ShellSpan_3.0.0_x64-setup.exe', 'bundle/nsis/ShellSpan_3.0.0_x64-setup.nsis.zip', 'bundle/nsis/ShellSpan_3.0.0_x64-setup.nsis.zip.sig']],
+    ];
+    for (const [folder, platform, updaterArchiveSuffix, files] of fixtures) {
+      await mkdir(path.join(inputs, folder), { recursive: true });
+      await writeFile(path.join(inputs, folder, 'release-metadata.json'), JSON.stringify({ platform, updaterArchiveSuffix }));
+      for (const file of files) {
+        const target = path.join(inputs, folder, file);
+        await mkdir(path.dirname(target), { recursive: true });
+        await writeFile(target, 'fixture');
+      }
+    }
+    await expect(stageAssets({
+      artifactsRootDir: inputs,
+      outputDir: output,
+      tag: 'v3.0.0',
+      notes: '### 更新\n\n- 测试发布校验。',
+      publicKey: 'unused-before-asset-completeness-check',
+    })).rejects.toThrow('Expected exactly one -native-input-sources.tar.gz asset');
   });
 });

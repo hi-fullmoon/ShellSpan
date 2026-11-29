@@ -33,13 +33,13 @@ export function packageResourceMapping(root){
   // Use the normalized absolute path for the Windows installer inputs.
   const configuredPath=posix.relative('src-tauri',nativeInputGeneratedPath);
   return {[`${configuredPath}/`]:null,
-    [nativeInputReleaseDirectory(root)+'/']:'native-input/generated/'};
+    [nativeInputReleaseDirectory(root)+'/']:'native-input/'};
 }
 
 export function assertPackageResourcePaths(root,install,files){
   for(const file of files){
     assert(file&&!isAbsolute(file)&&!file.split(/[\\/]/).includes('..'),'Relative resource required');
-    for(const absolute of [resolve(nativeInputReleaseDirectory(root),file),resolve(install,'native-input/generated',file)])
+    for(const absolute of [resolve(nativeInputReleaseDirectory(root),file),resolve(install,'native-input',file)])
       assert(absolute.length<260,`NSIS resource path exceeds MAX_PATH (${absolute.length}): ${absolute}`);
   }
 }

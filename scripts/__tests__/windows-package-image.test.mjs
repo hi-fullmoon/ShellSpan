@@ -37,16 +37,16 @@ it('keeps both native profile paths within NSIS limits without changing their id
  const install=path.join(root,'artifacts/tests/pk/12345678/i');
  const profiles=['powershell-7','windows-powershell-5.1.26100.9818'].map(host=>`${host}-psreadline-2.4.5-shellspan6-conpty1.25.260930003-graphemes-windows-x64-native/shellspan_native_input_editors.dll`);
  expect(()=>assertPackageResourcePaths(root,install,profiles)).not.toThrow();
- expect(()=>assertPackageResourcePaths(root,path.join(install,'too-long-install-directory'),profiles)).toThrow('MAX_PATH');
+ expect(()=>assertPackageResourcePaths(root,path.join(install,'too-long-install-directory-exceeding-limit'),profiles)).toThrow('MAX_PATH');
  expect(()=>assertPackageResourcePaths(path.join(root,'long'.repeat(80)),install,profiles)).toThrow('MAX_PATH');
  expect(()=>assertPackageResourcePaths(root,install,['../escape'])).toThrow('Relative resource');
  const mapping=packageResourceMapping(root);
  expect(mapping['target/native-input/generated/']).toBeNull();
- expect(mapping[path.resolve(root,'src-tauri/target/native-input/generated')+'/']).toBe('native-input/generated/');
+ expect(mapping[path.resolve(root,'src-tauri/target/native-input/generated')+'/']).toBe('native-input/');
 });
 
 it('binds explicit validation package markers only to owned source-context installations',()=>{
- const root=path.resolve(import.meta.dirname,'../..'),resources=path.join(root,'artifacts/tests/pk/owned/install/native-input/generated'),digest='a'.repeat(64);
+ const root=path.resolve(import.meta.dirname,'../..'),resources=path.join(root,'artifacts/tests/pk/owned/install/native-input'),digest='a'.repeat(64);
  expect(validationPackageMarker(root,resources,digest)).toEqual({protocol:'shellspan.native-editor-validation',resourceRoot:resources,sourceManifestSha256:digest,editorTargets:['windows-x64']});
  expect(()=>validationPackageMarker(root,path.join(root,'external-install'),digest)).toThrow('owned package cases');
  expect(()=>validationPackageMarker(root,resources,'bad')).toThrow('manifest digest');

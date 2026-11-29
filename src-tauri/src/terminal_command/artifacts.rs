@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use std::{collections::HashMap, fs, path::Path};
 
-pub(crate) const BUNDLE_RESOURCE_DIRECTORY: &str = "native-input/generated";
+pub(crate) const BUNDLE_RESOURCE_DIRECTORY: &str = "native-input";
 const MACOS_BASH_TARGET: &str = "macos-arm64";
 const SHELLSPAN_BASH_PROFILE: &str = "gnu-bash-5.3-readline-8.3.6-macos-arm64-native";
 

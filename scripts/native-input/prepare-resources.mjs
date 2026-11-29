@@ -3,10 +3,10 @@ import {createHash,randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {cp,mkdir,readdir,readFile,writeFile,rm,chmod,stat,rename} from 'node:fs/promises';
 import {captureValidationSources} from './integration/frozen-validation.mjs';
-import {basename,relative,resolve} from 'node:path';
+import {resolve} from 'node:path';
 import {parseArgs} from 'node:util';
-import {nativeInputBuildDirectory,nativeInputBuildPath,nativeInputReleaseDirectory} from './integration/resource-paths.mjs';
-import {bashBuildInputsForTarget,copyNativeRebuildSources,readBashBuildInputs} from './integration/rebuild-sources.mjs';
+import {NATIVE_INPUT_NOTICE_README,nativeInputBuildDirectory,nativeInputBuildPath,nativeInputReleaseDirectory} from './integration/resource-paths.mjs';
+import {bashBuildInputsForTarget,readBashBuildInputs} from './integration/rebuild-sources.mjs';
 import {bashProfileId,BASH_READLINE_VERSIONS,RELEASE_BASH_VERSION} from './integration/bash-profiles.mjs';
 
 const root=resolve(import.meta.dirname,'../..');
@@ -80,7 +80,7 @@ async function writableResourceTree(directory){
 }
 // tauri-build recopies these files on every configuration/build change. The
 // installed private runtime copy remains 0500; package build inputs must remain
-// writable so a second build can replace them, including cargo-vendor files.
+// writable so a second build can replace them.
 await writableResourceTree(generated);
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const targets=[];
@@ -106,14 +106,12 @@ for(const editor of selectedEditors){
 }
 const editorSupported=editorNames.length>0;
 const editorAllowed=[];
-const editorSources=new Set();
 for(const name of editorNames){
   const catalogue=JSON.parse(await readFile(resolve(sourceRoot,name),'utf8'));
   assert.equal(catalogue.version,1);assert(catalogue.profiles.length>0&&catalogue.profiles.length<=8);
   for(const[path,expected]of Object.entries(catalogue.sources)){
     assert((path.startsWith('src-tauri/')||path.startsWith('scripts/native-input/acceptance/')||path.startsWith('scripts/dependency-builds/zsh/')||pathSources.has(path))&&!path.includes('..'));
     assert.equal(sha(await readFile(resolve(root,path))),expected,`Stale editor source: ${path}`);
-    editorSources.add(path);
   }
   for(const profile of catalogue.profiles){
     const id=profile.profile.verifiedProfileId;assert(/^[a-zA-Z0-9][a-zA-Z0-9.-]+$/.test(id));
@@ -139,15 +137,12 @@ for(const name of editorNames){
     if(profile.core){
       const pin=JSON.parse(await readFile(resolve(root,'scripts/dependency-builds/zsh/pin.json'),'utf8'));
       const archive=resolve(acceptanceBuild,`dependencies/zsh-${pin.version}.tar.xz`);assert.equal(sha(await readFile(archive)),pin.archiveSha256);
-      await mkdir(resolve(generated,'sources/dependencies'),{recursive:true});await cp(archive,resolve(generated,`sources/dependencies/zsh-${pin.version}.tar.xz`));
     }
   }
   await cp(resolve(sourceRoot,name),resolve(generated,name));targets.push(name);
 }
 const bashTargets=validationOnly?[]:[...new Set([hostBashTarget,...sshBashTargets].filter(Boolean))];
 const bashInputs=await readBashBuildInputs(root);
-const bashSources=new Set();
-const bashNotices=new Set([`bash-${RELEASE_BASH_VERSION}.tar.gz`,'bash-COPYING','bash-AUTHORS','ncurses-COPYRIGHT','readline-8.3.tar.gz','readline-sources.json']);
 for(const catalogueTarget of bashTargets){
   const name=`catalogue-${catalogueTarget}.json`;
   const required=catalogueTarget===hostBashTarget||values['require-ssh']||values['with-ssh'];
@@ -164,7 +159,6 @@ for(const catalogueTarget of bashTargets){
   assert.deepEqual(Object.keys(catalogue.sources).sort(),inputs.toSorted(),`Bash build input list changed for ${catalogueTarget}. Rebuild the native resources.`);
   for(const path of inputs){
     assert.equal(sha(await readFile(resolve(root,path))),catalogue.sources[path],`Stale native source: ${path}`);
-    bashSources.add(path);
   }
   if(catalogueTarget==='macos-arm64'){
     const pinPath='scripts/dependency-builds/bash-native/bash-5.3-patches.json';
@@ -176,7 +170,6 @@ for(const catalogueTarget of bashTargets){
     for(const [index,expected] of pins.entries()){
       const patch=`bash53-${String(index+1).padStart(3,'0')}`;
       assert.equal(sha(await readFile(resolve(sourceRoot,'sources',patch))),expected,`GNU Bash patch mismatch: ${patch}`);
-      bashNotices.add(patch);
     }
     const readline=JSON.parse(await readFile(resolve(root,'scripts/native-input/prototype/readline-sources.json'),'utf8'));
     assert.equal(readline.patches.length,6);
@@ -202,29 +195,24 @@ for(const catalogueTarget of bashTargets){
 }
 const includeBash=targets.some(name=>name.startsWith('catalogue-'));
 if(includeBash||editorSupported){
-  // Keep only this build's verified profiles, never stale ignored binaries.
-  const allowed=new Set(['sources',...targets,...editorAllowed]);
-  if(includeBash)allowed.add('README.txt');
+  // Keep only this build's verified runtime profiles and lightweight license notices.
+  // Complete GPL Corresponding Source is packaged separately via package-sources.mjs.
+  const allowed=new Set([...targets,...editorAllowed]);
+  if(includeBash){allowed.add('README.txt');allowed.add('notices');}
   for(const name of targets.filter(name=>name.startsWith('catalogue-')))for(const profile of JSON.parse(await readFile(resolve(generated,name),'utf8')).profiles)allowed.add(profile.id);
   for(const entry of await readdir(generated))if(!allowed.has(entry))await rm(resolve(generated,entry),{recursive:true});
   if(includeBash){
-    const readline=JSON.parse(await readFile(resolve(root,'scripts/native-input/prototype/readline-sources.json'),'utf8'));
-    for(const [index] of readline.patches.entries())bashNotices.add(`readline83-${String(index+1).padStart(3,'0')}`);
-    for(const path of bashSources){
-      if(path.startsWith('scripts/dependency-builds/bash-native/')&&/\.(patch|h)$/.test(path))bashNotices.add(basename(path));
+    const sourceNotices=resolve(sourceRoot,'sources');
+    const noticeDirectory=resolve(generated,'notices');
+    await mkdir(noticeDirectory,{recursive:true});
+    for(const file of ['bash-COPYING','bash-AUTHORS']){
+      await cp(resolve(sourceNotices,file),resolve(noticeDirectory,file));
     }
-    const notices=resolve(sourceRoot,'sources');
-    await cp(notices,resolve(generated,'sources'),{recursive:true,filter:path=>path===notices||bashNotices.has(relative(notices,path))});
-    await cp(resolve(sourceRoot,'README.txt'),resolve(generated,'README.txt'));
+    if(targets.includes(`catalogue-${linuxX86BashTarget}.json`)){
+      await cp(resolve(sourceNotices,'ncurses-COPYRIGHT'),resolve(noticeDirectory,'ncurses-COPYRIGHT'));
+    }
+    await writeFile(resolve(generated,'README.txt'),NATIVE_INPUT_NOTICE_README);
   }
-  const tree=resolve(generated,'sources/ShellSpan');await mkdir(tree,{recursive:true});
-  await copyNativeRebuildSources(root,tree,[...(includeBash?bashSources:bashInputs.adapter),...editorSources]);
-  const adapterManifest='src-tauri/native-input-adapter/Cargo.toml';
-  const editorManifest='src-tauri/native-input-editors/Cargo.toml';
-  const [primary,...extra]=includeBash?[adapterManifest,'scripts/native-input/prototype/Cargo.toml',editorManifest]:[editorManifest,adapterManifest];
-  await run('cargo',['vendor','--locked','--versioned-dirs','--manifest-path',primary,...extra.flatMap(path=>['--sync',path]),'vendor'],tree);
-  await mkdir(resolve(tree,'.cargo'),{recursive:true});
-  await writeFile(resolve(tree,'.cargo/config.toml'),'[source.crates-io]\nreplace-with = "vendored-sources"\n[source.vendored-sources]\ndirectory = "vendor"\n');
 }else{for(const entry of await readdir(generated))await rm(resolve(generated,entry),{recursive:true});}
 if(target.endsWith('-apple-darwin')&&!validationOnly){
   const sandboxTarget=resolve(root,'src-tauri/target/agent-sandbox-launcher');

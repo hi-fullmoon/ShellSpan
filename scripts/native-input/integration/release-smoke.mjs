@@ -44,7 +44,7 @@ try{
   await run('pnpm',['exec','tauri','build','--bundles','app','--config',resolve(directory,'tauri-config.json')],{...process.env,CARGO_TARGET_DIR:target});
   const bundle=resolve(target,'release/bundle/macos/ShellSpan.app');
   execFileSync('/usr/bin/codesign',['--verify','--deep','--strict',bundle],{stdio:'pipe'});
-  const resource=resolve(bundle,'Contents/Resources/native-input/generated');
+  const resource=resolve(bundle,'Contents/Resources/native-input');
   const catalogue=JSON.parse(await readFile(resolve(resource,shell==='bash'?'catalogue-macos-arm64.json':'editors-macos-arm64.json'),'utf8'));
   const profileId=shell==='bash'?'gnu-bash-5.3-readline-8.3.6-macos-arm64-native':'zsh-5.9-zle-5.9-macos-arm64-native';
   const accepted=catalogue.profiles.find(value=>(value.id??value.profile?.verifiedProfileId)===profileId);assert(accepted);
