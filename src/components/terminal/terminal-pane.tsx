@@ -64,10 +64,78 @@ const effectiveShortcuts = (): ShortcutBindings => ({
 // don't make it flash.
 const MIN_CONNECTING_OVERLAY_MS = 600;
 
+interface FloatingBarOffset {
+  x: number;
+  y: number;
+}
+
+interface FloatingBarBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+const ZERO_FLOATING_BAR_OFFSET: FloatingBarOffset = { x: 0, y: 0 };
+
+function measureFloatingBarBounds(
+  bar: HTMLElement | null,
+  pill: HTMLElement | null,
+): FloatingBarBounds | null {
+  const host = bar?.parentElement;
+  if (!bar || !pill || !host) return null;
+  const hostRect = host.getBoundingClientRect();
+  const barRect = bar.getBoundingClientRect();
+  const pillRect = pill.getBoundingClientRect();
+  if (
+    hostRect.width <= 0
+    || hostRect.height <= 0
+    || barRect.width <= 0
+    || pillRect.width <= 0
+    || pillRect.height <= 0
+  ) {
+    return null;
+  }
+  const horizontalSlack = Math.floor(Math.max(0, (barRect.width - pillRect.width) / 2));
+  const topInset = Math.max(0, barRect.top - hostRect.top);
+  const maxY = Math.floor(Math.max(0, hostRect.bottom - topInset - barRect.top - pillRect.height));
+  return {
+    minX: -horizontalSlack,
+    maxX: horizontalSlack,
+    minY: 0,
+    maxY,
+  };
+}
+
+function clampFloatingBarOffset(
+  offset: FloatingBarOffset,
+  bounds: FloatingBarBounds | null,
+): FloatingBarOffset {
+  const rawX = bounds ? Math.min(bounds.maxX, Math.max(bounds.minX, offset.x)) : offset.x;
+  const rawY = bounds ? Math.min(bounds.maxY, Math.max(bounds.minY, offset.y)) : offset.y;
+  const x = Math.round(rawX);
+  const y = Math.round(rawY);
+  return {
+    x: Object.is(x, -0) ? 0 : x,
+    y: Object.is(y, -0) ? 0 : y,
+  };
+}
+
+function isInteractiveDragTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && Boolean(target.closest('button, a, input, select, textarea, [role="button"]'));
+}
+
 const AgentTerminalStatusBar: React.FC<{
   lease: AgentTerminalLeaseView;
   inputLocked: boolean;
-}> = ({ lease, inputLocked }) => {
+  offset?: FloatingBarOffset;
+  onOffsetChange?: (next: FloatingBarOffset) => void;
+}> = ({
+  lease,
+  inputLocked,
+  offset = ZERO_FLOATING_BAR_OFFSET,
+  onOffsetChange,
+}) => {
   const { t } = useI18n();
   const { error: showError } = useToast();
   const ownerWorkspace = terminalTaskWorkspace(lease);
@@ -76,6 +144,114 @@ const AgentTerminalStatusBar: React.FC<{
   ));
   const { operationId, takeoverFailed } = lease;
   const shownFailureOperationRef = useRef<string | null>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  const pillRef = useRef<HTMLDivElement>(null);
+  const offsetRef = useRef(offset);
+  offsetRef.current = offset;
+  const onOffsetChangeRef = useRef(onOffsetChange);
+  onOffsetChangeRef.current = onOffsetChange;
+  const dragSessionRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startOffset: FloatingBarOffset;
+  } | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [identityTooltipOpen, setIdentityTooltipOpen] = useState(false);
+
+  const finishDrag = useCallback((pointerId?: number) => {
+    const active = dragSessionRef.current;
+    if (!active || (pointerId !== undefined && active.pointerId !== pointerId)) return;
+    dragSessionRef.current = null;
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = null;
+    const pill = pillRef.current;
+    if (pill?.hasPointerCapture?.(active.pointerId)) {
+      pill.releasePointerCapture?.(active.pointerId);
+    }
+    setIsDragging(false);
+  }, []);
+
+  useEffect(() => () => {
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = null;
+    dragSessionRef.current = null;
+  }, []);
+
+  useLayoutEffect(() => {
+    if (lease.waitingForUserAction) return;
+    const bar = barRef.current;
+    const pill = pillRef.current;
+    const host = bar?.parentElement;
+    if (!bar || !pill || !host) return;
+    const reclamp = () => {
+      const current = offsetRef.current;
+      if (current.x === 0 && current.y === 0) return;
+      const bounds = measureFloatingBarBounds(bar, pill);
+      if (!bounds) return;
+      const next = clampFloatingBarOffset(current, bounds);
+      if (next.x !== current.x || next.y !== current.y) {
+        onOffsetChangeRef.current?.(next);
+      }
+    };
+    reclamp();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(reclamp);
+    observer.observe(host);
+    observer.observe(pill);
+    return () => observer.disconnect();
+  }, [lease.waitingForUserAction]);
+
+  const handlePillPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || dragSessionRef.current || isInteractiveDragTarget(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dragCleanupRef.current?.();
+    setIdentityTooltipOpen(false);
+    dragSessionRef.current = {
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startOffset: offsetRef.current,
+    };
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Fall back to window pointer listeners when capture is unavailable.
+    }
+    const handlePointerMove = (moveEvent: PointerEvent) => {
+      const active = dragSessionRef.current;
+      if (!active || active.pointerId !== moveEvent.pointerId) return;
+      const next = clampFloatingBarOffset(
+        {
+          x: active.startOffset.x + (moveEvent.clientX - active.startClientX),
+          y: active.startOffset.y + (moveEvent.clientY - active.startClientY),
+        },
+        measureFloatingBarBounds(barRef.current, pillRef.current),
+      );
+      onOffsetChangeRef.current?.(next);
+    };
+    const handlePointerEnd = (endEvent: PointerEvent) => {
+      finishDrag(endEvent.pointerId);
+    };
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerEnd);
+    window.addEventListener('pointercancel', handlePointerEnd);
+    dragCleanupRef.current = () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerEnd);
+      window.removeEventListener('pointercancel', handlePointerEnd);
+    };
+    setIsDragging(true);
+  }, [finishDrag]);
+
+  const handlePillDoubleClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (isInteractiveDragTarget(event.target)) return;
+    if (offsetRef.current.x === 0 && offsetRef.current.y === 0) return;
+    onOffsetChangeRef.current?.(ZERO_FLOATING_BAR_OFFSET);
+  }, []);
+
   useEffect(() => {
     if (!takeoverFailed) {
       if (shownFailureOperationRef.current === operationId) {
@@ -110,7 +286,10 @@ const AgentTerminalStatusBar: React.FC<{
       !lease.waitingForUserAction && '@max-[160px]/terminal-lease:hidden',
     )}>
       <TooltipProvider>
-        <Tooltip>
+        <Tooltip
+          open={isDragging ? false : identityTooltipOpen}
+          onOpenChange={(next) => setIdentityTooltipOpen(isDragging ? false : next)}
+        >
           <TooltipTrigger render={identity} />
           <TooltipContent align="start" side="bottom">
             {modeLabel} · {workspaceLabel} · {t('terminal.agentLease.agentIdentity', { id: lease.agentSessionId })}
@@ -118,7 +297,7 @@ const AgentTerminalStatusBar: React.FC<{
         </Tooltip>
       </TooltipProvider>
       <div className="flex min-w-0 flex-col @max-[220px]/terminal-lease:hidden @min-[420px]/terminal-lease:flex-row @min-[420px]/terminal-lease:items-center @min-[420px]/terminal-lease:gap-1.5" aria-hidden="true">
-        <div className="agent-terminal-lease-description truncate text-xs leading-3.5 font-semibold text-app-text/85" title={interactionHint ? `${activityLabel} — ${interactionHint}` : activityLabel}>
+        <div className="agent-terminal-lease-description truncate text-xs leading-3.5 font-semibold text-app-text/85">
           {activityLabel}
         </div>
         <div className="flex min-w-0 items-center gap-1 text-[11px] leading-3 text-app-text-soft/85">
@@ -178,8 +357,13 @@ const AgentTerminalStatusBar: React.FC<{
     );
   }
 
+  const pillStyle: React.CSSProperties | undefined = offset.x !== 0 || offset.y !== 0
+    ? { left: `${offset.x}px`, top: `${offset.y}px` }
+    : undefined;
+
   return (
     <div
+      ref={barRef}
       className="@container/terminal-lease pointer-events-none absolute inset-x-2 top-2 z-20 flex justify-center"
       data-testid="agent-terminal-lease-bar"
       data-layout="floating"
@@ -187,9 +371,23 @@ const AgentTerminalStatusBar: React.FC<{
       data-terminal-owned={lease.terminalOwned || undefined}
       data-input-blocked={lease.inputBlocked || undefined}
     >
-      <div className="pointer-events-auto flex w-fit max-w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-lg border border-app-border/45 bg-app-surface/55 p-1 shadow-xs backdrop-blur-md motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150 motion-safe:ease-out">
+      <div
+        ref={pillRef}
+        style={pillStyle}
+        data-dragging={isDragging || undefined}
+        onPointerDown={handlePillPointerDown}
+        onLostPointerCapture={(event) => finishDrag(event.pointerId)}
+        onDoubleClick={handlePillDoubleClick}
+        className={cn(
+          'pointer-events-auto relative flex w-fit max-w-full min-w-0 touch-none select-none items-center gap-1.5 overflow-hidden rounded-lg border border-app-border/45 bg-app-surface/55 p-1 shadow-xs backdrop-blur-md transition-none motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150 motion-safe:ease-out',
+          isDragging ? 'cursor-grabbing' : 'cursor-grab active:cursor-grabbing',
+        )}
+      >
         {statusSummary}
-        <div className="flex shrink-0 items-center gap-1">
+        <div
+          className="flex shrink-0 cursor-default items-center gap-1"
+          onPointerDown={(event) => event.stopPropagation()}
+        >
           <Button
             type="button"
             variant="secondary"
@@ -318,6 +516,10 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   };
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchInitialQuery, setSearchInitialQuery] = useState('');
+  const [floatingLeaseBarOffset, setFloatingLeaseBarOffset] = useState<FloatingBarOffset>(ZERO_FLOATING_BAR_OFFSET);
+  const handleFloatingLeaseBarOffsetChange = useCallback((next: FloatingBarOffset) => {
+    setFloatingLeaseBarOffset((prev) => (prev.x === next.x && prev.y === next.y ? prev : next));
+  }, []);
   const [pendingPaste, setPendingPaste] = useState<{
     sessionId: string;
     text: string;
@@ -730,6 +932,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
             <AgentTerminalStatusBar
               lease={activeLease}
               inputLocked={inputLocked}
+              offset={floatingLeaseBarOffset}
+              onOffsetChange={handleFloatingLeaseBarOffsetChange}
             />
           </>
         )}
