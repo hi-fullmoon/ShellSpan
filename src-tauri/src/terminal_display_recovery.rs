@@ -5,7 +5,7 @@ use std::{borrow::Cow, fmt::Write, path::Path};
 const ALTERNATE_MODES: [u16; 3] = [47, 1047, 1049];
 const INPUT_MODES: [u16; 4] = [1, 25, 1004, 2004];
 const MOUSE_TRACKING: [u16; 4] = [9, 1000, 1002, 1003];
-const MOUSE_ENCODING: [u16; 2] = [1006, 1016];
+const MOUSE_ENCODING: [u16; 3] = [1005, 1006, 1016];
 const MAX_TTY_REPLIES_PER_EPOCH: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +37,7 @@ struct ForegroundApplication {
 struct PromptBoundary {
     token: String,
     modes: Modes,
+    prompt_modes: Modes,
     alternate: Option<u16>,
     live_jobs: Vec<u32>,
     command_epoch: u64,
@@ -94,8 +95,10 @@ impl vte::Perform for PromptBoundary {
         }
         if prefix == b">" && action == 'm' {
             let mut params = params.iter();
-            if let (Some([4]), Some([level])) = (params.next(), params.next()) {
-                self.modes.modify_other_keys = *level;
+            match (params.next(), params.next()) {
+                (Some([4]), Some([level])) => self.modes.modify_other_keys = *level,
+                (Some([4]), None) => self.modes.modify_other_keys = 0,
+                _ => {}
             }
             return;
         }
@@ -113,7 +116,7 @@ impl vte::Perform for PromptBoundary {
                             prior_jobs: self.live_jobs.clone(),
                         })
                         .before_display
-                        .get_or_insert(self.modes);
+                        .get_or_insert(self.prompt_modes);
                     self.alternate = Some(mode);
                 } else if !enabled {
                     self.alternate = None;
@@ -124,9 +127,17 @@ impl vte::Perform for PromptBoundary {
             } else if mode == 66 {
                 self.modes.keypad = enabled;
             } else if MOUSE_TRACKING.contains(&mode) {
-                self.modes.mouse_tracking = enabled.then_some(mode);
+                if enabled {
+                    self.modes.mouse_tracking = Some(mode);
+                } else if self.modes.mouse_tracking == Some(mode) {
+                    self.modes.mouse_tracking = None;
+                }
             } else if MOUSE_ENCODING.contains(&mode) {
-                self.modes.mouse_encoding = enabled.then_some(mode);
+                if enabled {
+                    self.modes.mouse_encoding = Some(mode);
+                } else if self.modes.mouse_encoding == Some(mode) {
+                    self.modes.mouse_encoding = None;
+                }
             }
         }
     }
@@ -140,6 +151,7 @@ impl vte::Perform for PromptBoundary {
             b'>' => self.modes.keypad = false,
             b'c' => {
                 self.modes = Modes::default();
+                self.prompt_modes = Modes::default();
                 self.alternate = None;
                 if let Some(application) = self.application.as_mut() {
                     application.before_display = None;
@@ -163,6 +175,9 @@ impl vte::Perform for PromptBoundary {
                     self.command_epoch = epoch;
                     self.epoch_tickets.clear();
                     self.live_jobs = jobs;
+                    if self.application.is_none() {
+                        self.prompt_modes = self.modes;
+                    }
                 }
             }
             return;
@@ -226,6 +241,7 @@ impl vte::Perform for PromptBoundary {
             return;
         }
         let Some(before) = self.application.take().and_then(|app| app.before_display) else {
+            self.prompt_modes = self.modes;
             return;
         };
         if let Some(mode) = self.alternate.take() {
@@ -258,6 +274,7 @@ impl vte::Perform for PromptBoundary {
             let _ = write!(self.cleanup, "\x1b[>4;{}m", before.modify_other_keys);
         }
         self.modes = before;
+        self.prompt_modes = before;
     }
 
     fn terminated(&self) -> bool {
@@ -277,6 +294,7 @@ impl DisplayRecovery {
             boundary: PromptBoundary {
                 token: token.into(),
                 modes: Modes::default(),
+                prompt_modes: Modes::default(),
                 alternate: None,
                 live_jobs: Vec::new(),
                 command_epoch: 0,
@@ -522,5 +540,64 @@ mod tests {
         assert_eq!(replies.len(), MAX_TTY_REPLIES_PER_EPOCH);
         assert_eq!(replies[0].ticket, 10);
         assert_eq!(replies[1].ticket, 11);
+    }
+
+    #[test]
+    fn vim_mouse_modes_before_alternate_screen_are_not_re_enabled_or_leaked() {
+        let mut recovery = DisplayRecovery::new("pty-fixture");
+        let initial_prompt = b"\x1b]6973;pty-fixture;0; \x07$ ";
+        assert_eq!(recovery.apply(initial_prompt).as_ref(), initial_prompt);
+
+        // Vim with default mouse=a enables 1006/1000/1002 before entering 1049h.
+        let clean_vim = concat!(
+            "\x1b[?1006;1000h\x1b[?1002h\x1b[?1049h\x1b[>4;2m\x1b[?1h\x1b=\x1b[?2004h\x1b[?1004h",
+            "\x1b[?1006;1000l\x1b[?1002l\x1b[?2004l\x1b[>4;m\x1b[?1004l\x1b[?1l\x1b>\x1b[?1049l\x1b[>4m",
+            "\x1b]6973;pty-fixture;0; \x07$ "
+        );
+        assert_eq!(
+            recovery.apply(clean_vim.as_bytes()).as_ref(),
+            clean_vim.as_bytes()
+        );
+
+        // When killed before cleanup, modes enabled before 1049h (including combined CSI)
+        // must still be disabled at the next primary prompt.
+        let killed_vim = b"\x1b[?1006;1000;1002;1049h\x1b[>4;2m\x1b]6973;pty-fixture;0; \x07$ ";
+        assert_eq!(
+            recovery.apply(killed_vim).as_ref(),
+            b"\x1b[?1006;1000;1002;1049h\x1b[>4;2m\x1b]6973;pty-fixture;0; \x07\x1b[?1049l\x1b[?1002l\x1b[?1006l\x1b[>4;0m$ "
+        );
+    }
+
+    #[test]
+    fn suspended_application_preserves_original_prompt_baseline_across_resume() {
+        let mut recovery = DisplayRecovery::new("pty-fixture");
+        let setup = b"\x1b[?1004h\x1b]6973;pty-fixture;0; \x07\x1b]6975;pty-fixture;1; \x07\x1b[?1006;1000h\x1b[?1002h\x1b[?1049h";
+        assert_eq!(recovery.apply(setup).as_ref(), setup);
+
+        // Suspended job leaves modes unchanged until it exits.
+        let suspended =
+            b"\x1b[?1006;1000l\x1b[?1002l\x1b[?1049l\x1b]6973;pty-fixture;1; 42; 42\x07";
+        assert_eq!(recovery.apply(suspended).as_ref(), suspended);
+
+        // Resuming via fg and then dying must restore the original prompt baseline (1004h only).
+        let resumed_killed = b"\x1b]6975;pty-fixture;2; 42\x07\x1b[?1006;1000h\x1b[?1002h\x1b[?1049h\x1b[?1004l\x1b]6973;pty-fixture;0; ; \x07prompt";
+        assert_eq!(
+            recovery.apply(resumed_killed).as_ref(),
+            b"\x1b]6975;pty-fixture;2; 42\x07\x1b[?1006;1000h\x1b[?1002h\x1b[?1049h\x1b[?1004l\x1b]6973;pty-fixture;0; ; \x07\x1b[?1049l\x1b[?1004h\x1b[?1002l\x1b[?1006lprompt"
+        );
+    }
+
+    #[test]
+    fn mismatched_mouse_decrst_still_clears_active_mode_for_screen_model() {
+        let mut recovery = DisplayRecovery::new("pty-fixture");
+        let _ = recovery.apply(b"\x1b]6973;pty-fixture;0; \x07");
+
+        // vt100 only clears mouse mode/encoding on matching DECRST; if an app enables
+        // 1002/1006 and only sends 1000l/1005l, recovery must still emit 1002l/1006l.
+        let mismatched = b"\x1b[?1002h\x1b[?1006h\x1b[?1049h\x1b[?1000l\x1b[?1005l\x1b[?1049l\x1b]6973;pty-fixture;0; \x07$ ";
+        assert_eq!(
+            recovery.apply(mismatched).as_ref(),
+            b"\x1b[?1002h\x1b[?1006h\x1b[?1049h\x1b[?1000l\x1b[?1005l\x1b[?1049l\x1b]6973;pty-fixture;0; \x07\x1b[?1002l\x1b[?1006l$ "
+        );
     }
 }
