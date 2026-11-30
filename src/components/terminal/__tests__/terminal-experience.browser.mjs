@@ -845,12 +845,25 @@ try {
             hasRadius: Number.parseFloat(borderRadius) >= 6,
             hasShadow: boxShadow !== 'none',
             hasInsetAura: auraShadow.includes('inset'),
+            hasLuminousRim: auraShadow.includes('0px 0px 0px 1px'),
           };
         });
-        assert.deepEqual(await readPillStyle(), { borderTopWidth: '1px', hasRadius: true, hasShadow: true, hasInsetAura: true });
+        assert.deepEqual(await readPillStyle(), {
+          borderTopWidth: '1px',
+          hasRadius: true,
+          hasShadow: true,
+          hasInsetAura: true,
+          hasLuminousRim: true,
+        });
         await bar.screenshot({ animations: 'disabled', path: `${root}artifacts/tests/terminal-lease/zh-CN-wide.png` });
         await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
-        assert.deepEqual(await readPillStyle(), { borderTopWidth: '1px', hasRadius: true, hasShadow: true, hasInsetAura: true });
+        assert.deepEqual(await readPillStyle(), {
+          borderTopWidth: '1px',
+          hasRadius: true,
+          hasShadow: true,
+          hasInsetAura: true,
+          hasLuminousRim: true,
+        });
         await bar.screenshot({ animations: 'disabled', path: `${root}artifacts/tests/terminal-lease/zh-CN-dark.png` });
         await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
       }
@@ -1553,7 +1566,7 @@ try {
     const titleBar = host.locator('[data-tauri-drag-region]');
     // The translucent title bar is composited separately and can round a color channel by one unit.
     const titleBarColorTolerance = 1;
-    const assertMatchingTabBorders = async (bar, separator, name, colorTolerance = 0) => {
+    const assertMatchingTabBorders = async (bar, separator, name, colorTolerance = 0, expectClosedActiveBottom = false) => {
       const [barBox, separatorBox, samples] = await Promise.all([
         bar.boundingBox(),
         separator.boundingBox(),
@@ -1617,8 +1630,16 @@ try {
         const top = pixel(x, 1);
         const fill = pixel(x, barBox.height - 3);
         assert.notDeepEqual(fill, top, `${name}: active fill differs from top separator at x=${x}`);
-        assert.deepEqual(pixel(x, barBox.height + 1), fill,
-          `${name}: the bottom border breaks cleanly under the selected tab at x=${x}`);
+        if (expectClosedActiveBottom) {
+          const bottom = pixel(x, barBox.height + 1);
+          assert.ok(bottom.every((channel, index) => Math.abs(channel - top[index]) <= colorTolerance),
+            `${name}: the bottom border (${bottom}) closes cleanly under the active tab matching top (${top}) at x=${x}`);
+          assert.deepEqual(pixel(x, barBox.height), fill,
+            `${name}: the closed active bottom border is one pixel high at x=${x}`);
+        } else {
+          assert.deepEqual(pixel(x, barBox.height + 1), fill,
+            `${name}: the bottom border breaks cleanly under the selected tab at x=${x}`);
+        }
       }
       const nonSelectedSamples = [
         ...samples.inactives,
@@ -1705,6 +1726,46 @@ try {
         await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
         await assertMatchingTabBorders(tabBar, titleBar, `titlebar-tab-borders-${theme}-tab-${tabIndex}`, titleBarColorTolerance);
       }
+    }
+    await page.evaluate((sessionId) => {
+      window.runtime.agentTerminalLeaseState.set({
+        sessionId,
+        operationId: 'tab-border-aura-check',
+        agentSessionId: 'agent-tab-border-check',
+        state: 'acquired',
+        terminalOwned: false,
+        waitingForUserAction: false,
+        inputBlocked: false,
+        takeoverRequested: false,
+        takeoverFailed: false,
+        requestTakeover: () => {},
+      });
+    }, active);
+    try {
+      await host.locator(`[data-terminal-pane-session="${active}"] [data-testid="agent-visible-terminal-aura"]`).waitFor();
+      for (const theme of ['dark', 'light']) {
+        await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+        await assertMatchingTabBorders(tabBar, titleBar, `titlebar-tab-borders-aura-${theme}`, titleBarColorTolerance, true);
+      }
+      await page.evaluate((sessionId) => {
+        window.runtime.useTerminalStore.getState().toggleReadOnly(sessionId);
+      }, active);
+      await host.getByRole('button', { name: '解除只读', exact: true }).waitFor();
+      await assertMatchingTabBorders(tabBar, titleBar, 'titlebar-tab-borders-aura-readonly-light', titleBarColorTolerance, false);
+      await page.evaluate((sessionId) => {
+        window.runtime.useTerminalStore.getState().toggleReadOnly(sessionId);
+      }, active);
+      await host.getByRole('button', { name: '解除只读', exact: true }).waitFor({ state: 'detached' });
+      await host.locator(`[data-session-tab="${neighbor}"]`).click();
+      await tabBar.locator(`[data-session-tab="${neighbor}"][aria-selected="true"]`).waitFor();
+      await assertMatchingTabBorders(tabBar, titleBar, 'titlebar-tab-borders-aura-inactive-light', titleBarColorTolerance, false);
+      await host.locator(`[data-session-tab="${active}"]`).click();
+      await tabBar.locator(`[data-session-tab="${active}"][aria-selected="true"]`).waitFor();
+    } finally {
+      await page.evaluate((sessionId) => {
+        window.runtime.agentTerminalLeaseState.clear(sessionId, 'tab-border-aura-check');
+      }, active);
+      await host.locator(`[data-terminal-pane-session="${active}"] [data-testid="agent-visible-terminal-aura"]`).waitFor({ state: 'detached' });
     }
     await actions.click();
     await actionsMenu.getByRole('menuitem', { name: '向下分屏', exact: true }).click();
