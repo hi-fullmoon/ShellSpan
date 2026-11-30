@@ -1,6 +1,6 @@
 [package]
 name = "ShellSpan"
-version = "3.0.0-beta.6"
+version = "3.0.0-beta.7"
 description = "ShellSpan desktop SSH client"
 authors = ["Codex"]
 license = "MIT"
