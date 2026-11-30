@@ -33,7 +33,6 @@ import {
   ServerIcon,
   SettingsIcon,
   ShieldCheckIcon,
-  ZapIcon,
 } from 'lucide-react';
 import { UserAvatar } from '@/components/workbench/user-avatar';
 import { UserProfileDialog } from '@/components/workbench/user-profile-dialog';
@@ -135,11 +134,6 @@ export const WorkbenchSidebar: React.FC<WorkbenchSidebarProps> = ({
       icon: CableIcon,
       badge: activePortForwardCount > 0 ? activePortForwardCount : undefined,
       badgeTone: 'secondary',
-    },
-    {
-      key: 'quickActions',
-      label: t('workbench.quickActions.title'),
-      icon: ZapIcon,
     },
     {
       key: 'keychain',

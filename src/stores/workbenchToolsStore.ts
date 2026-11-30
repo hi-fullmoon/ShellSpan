@@ -18,11 +18,9 @@ export interface PendingPortForwardDraft {
 
 interface WorkbenchToolsState {
   portForwardProfileId: string;
-  quickActionsProfileId: string;
   overviewProfileId: string | null;
   pendingPortForwardDraft: PendingPortForwardDraft | null;
   selectPortForwardProfile: (profileId: string) => void;
-  selectQuickActionsProfile: (profileId: string) => void;
   openHostOverview: (profileId: string) => void;
   closeHostOverview: () => void;
   requestPortForwardDraft: (profileId: string, draft: PortForwardInitialDraft) => void;
@@ -33,12 +31,10 @@ let nextDraftToken = 1;
 
 export const useWorkbenchToolsStore = create<WorkbenchToolsState>()((set) => ({
   portForwardProfileId: 'all',
-  quickActionsProfileId: 'all',
   overviewProfileId: null,
   pendingPortForwardDraft: null,
 
   selectPortForwardProfile: (portForwardProfileId) => set({ portForwardProfileId }),
-  selectQuickActionsProfile: (quickActionsProfileId) => set({ quickActionsProfileId }),
   openHostOverview: (overviewProfileId) => set({ overviewProfileId }),
   closeHostOverview: () => set({ overviewProfileId: null }),
   requestPortForwardDraft: (profileId, draft) => set({

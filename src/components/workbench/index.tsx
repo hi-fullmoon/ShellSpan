@@ -10,7 +10,6 @@ import {
 } from '@/lib/app-actions/types';
 import { ConnectionList } from './connection-list';
 import { HostOverviewDialog } from './host-overview-dialog';
-import { HostQuickActionsPanel } from './host-quick-actions-panel';
 import { KnownHostsPanel } from './known-hosts-panel';
 import { KeychainPanel } from './keychain-panel';
 import { LogPanel } from './log-panel';
@@ -179,11 +178,6 @@ const Workbench: React.FC<WorkbenchProps> = ({
     setActiveTab('portForwards');
   }, [setActiveTab]);
 
-  const openQuickActions = useCallback((profile: ConnectionProfile): void => {
-    useWorkbenchToolsStore.getState().selectQuickActionsProfile(profile.id);
-    setActiveTab('quickActions');
-  }, [setActiveTab]);
-
   const openHostOverview = useCallback((profile: ConnectionProfile): void => {
     useWorkbenchToolsStore.getState().openHostOverview(profile.id);
   }, []);
@@ -321,7 +315,6 @@ const Workbench: React.FC<WorkbenchProps> = ({
               onConnectSftp={connectSftp}
               onOpenHealth={openRemoteHealth}
               onOpenPortForward={openPortForward}
-              onOpenQuickActions={openQuickActions}
               onOpenOverview={openHostOverview}
               onDuplicate={handleDuplicate}
               onToggleFavorite={(profile) => void handleToggleFavorite(profile)}
@@ -330,7 +323,6 @@ const Workbench: React.FC<WorkbenchProps> = ({
             />
           )}
           {activeTab === 'portForwards' && <PortForwardPanel />}
-          {activeTab === 'quickActions' && <HostQuickActionsPanel />}
           {activeTab === 'knownHosts' && (
             <KnownHostsPanel onCreateConnection={handleCreateFromKnownHost} />
           )}

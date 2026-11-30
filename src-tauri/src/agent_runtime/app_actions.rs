@@ -89,7 +89,7 @@ pub(crate) fn navigate_schema() -> Value {
             },
             "workbenchTab": {
                 "type": "string",
-                "enum": ["connections", "portForwards", "quickActions", "knownHosts", "keychain", "monitor", "logs"]
+                "enum": ["connections", "portForwards", "knownHosts", "keychain", "monitor", "logs"]
             },
             "settingsSection": {
                 "type": "string",
@@ -117,7 +117,7 @@ pub(crate) fn navigate_schema() -> Value {
             },
             "hostTool": {
                 "type": "string",
-                "enum": ["overview", "quickActions", "portForward"]
+                "enum": ["overview", "portForward"]
             },
             "agentSessionId": {
                 "type": "string",
@@ -1192,7 +1192,6 @@ fn execute_navigate(
                     &[
                         "connections",
                         "portForwards",
-                        "quickActions",
                         "knownHosts",
                         "keychain",
                         "monitor",
@@ -1222,7 +1221,6 @@ fn execute_navigate(
                 &[
                     "connections",
                     "portForwards",
-                    "quickActions",
                     "knownHosts",
                     "keychain",
                     "monitor",
@@ -1326,11 +1324,7 @@ fn execute_navigate(
             let tool = args
                 .host_tool
                 .ok_or("app_navigate target 'hostTool' requires 'hostTool'")?;
-            validate_allowed(
-                &tool,
-                &["overview", "quickActions", "portForward"],
-                "hostTool",
-            )?;
+            validate_allowed(&tool, &["overview", "portForward"], "hostTool")?;
             (
                 AppUiAction::OpenHostTool {
                     profile_id: profile_id.clone(),

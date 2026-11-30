@@ -3,7 +3,7 @@ import { invokeGetTerminalBrokerSnapshot, invokeRevealPath } from '@/lib/ipc/tau
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import type { SftpLocationRequest } from '@/stores/sftpStore';
 import { useProfileStore } from '@/stores/profileStore';
-import { openHostPath } from '@/lib/host/host-quick-actions';
+import { openHostPath } from '@/lib/host/host-navigation';
 import { sshRouteKey } from '@/lib/connections/ssh-route';
 import { agentTerminalLeaseState } from '@/components/terminal/agent-terminal-lease-state';
 import { terminalInputReadiness } from '@/components/terminal/terminal-input-readiness';
@@ -177,7 +177,7 @@ export function openTerminalSftpPath(
   const routeKey = session.sshRouteKey;
   if (!routeKey && (session.host !== profile.host || session.port !== profile.port
     || session.username !== profile.username || profile.jumpHost)) return false;
-  return openHostPath(profile, path, 'sftp', 'remote', { path, routeKey: routeKey ?? sshRouteKey(profile), ...options });
+  return openHostPath(profile, path, { path, routeKey: routeKey ?? sshRouteKey(profile), ...options });
 }
 
 export async function revealTerminalCurrentDirectory(sessionId: string): Promise<boolean> {

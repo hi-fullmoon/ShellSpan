@@ -158,7 +158,6 @@ pub(crate) fn parse_deep_link_url(raw: &str) -> Result<DeepLinkAction, String> {
                     &[
                         "connections",
                         "portForwards",
-                        "quickActions",
                         "knownHosts",
                         "keychain",
                         "monitor",
@@ -342,13 +341,6 @@ mod tests {
             DeepLinkAction::NavigateSection {
                 section: "workbench".into(),
                 workbench_tab: Some("portForwards".into()),
-            }
-        );
-        assert_eq!(
-            parse_deep_link_url("shellspan://open?section=workbench&tab=quickActions").unwrap(),
-            DeepLinkAction::NavigateSection {
-                section: "workbench".into(),
-                workbench_tab: Some("quickActions".into()),
             }
         );
         assert_eq!(

@@ -1,5 +1,5 @@
 import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
-import { openHostPath } from '@/lib/host/host-quick-actions';
+import { openHostPath } from '@/lib/host/host-navigation';
 import { t } from '@/locales';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAppStore } from '@/stores/appStore';
@@ -226,7 +226,7 @@ export function dispatchAppAction(
           detail: `Profile ${action.profileId} not found`,
         };
       }
-      openHostPath(profile, action.path, 'sftp', action.side ?? 'remote');
+      openHostPath(profile, action.path);
       useAppStore.getState().setActiveSection('sftp');
       return { status: 'applied', exitedFocusMode };
     }
@@ -245,16 +245,10 @@ export function dispatchAppAction(
       if (action.tool === 'portForward') {
         tools.selectPortForwardProfile(action.profileId);
         app.setActiveWorkbenchTab('portForwards');
-      } else if (action.tool === 'quickActions') {
-        tools.selectQuickActionsProfile(action.profileId);
-        app.setActiveWorkbenchTab('quickActions');
       } else {
         tools.openHostOverview(action.profileId);
         app.setActiveWorkbenchTab('connections');
       }
-      document.dispatchEvent(new CustomEvent('shellspan:open-host-tool', {
-        detail: { profileId: action.profileId, tool: action.tool },
-      }));
       return { status: 'applied', exitedFocusMode };
     }
     case 'openAgentSession': {

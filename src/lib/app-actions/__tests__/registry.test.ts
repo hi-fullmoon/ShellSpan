@@ -143,15 +143,6 @@ describe('app-actions registry', () => {
         profileId: SAMPLE_PROFILE.id,
         draft: expect.objectContaining({ name: 'Web UI', localPort: 8080 }),
       });
-
-      const quickToolResult = dispatchAppAction(
-        { type: 'openHostTool', profileId: SAMPLE_PROFILE.id, tool: 'quickActions' },
-        { source: 'user' },
-        dedupe,
-      );
-      expect(quickToolResult.status).toBe('applied');
-      expect(useAppStore.getState().activeWorkbenchTab).toBe('quickActions');
-      expect(useWorkbenchToolsStore.getState().quickActionsProfileId).toBe(SAMPLE_PROFILE.id);
     } finally {
       window.requestAnimationFrame = originalRaf;
       document.removeEventListener(OPEN_CONNECTION_DRAFT_EVENT, connectionListener);

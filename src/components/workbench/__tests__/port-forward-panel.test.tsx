@@ -90,7 +90,6 @@ describe('PortForwardPanel', () => {
     });
     useWorkbenchToolsStore.setState({
       portForwardProfileId: 'all',
-      quickActionsProfileId: 'all',
       overviewProfileId: null,
       pendingPortForwardDraft: null,
     });

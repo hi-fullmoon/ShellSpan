@@ -17,7 +17,7 @@ import type { AiLocalFileReference } from '@/lib/ai/file-reference';
 import { terminalLoginScopeKey } from '@/lib/ai/terminal-login-scope';
 import { CopyMenuItem } from '@/components/ui/copy-menu-item';
 import { sshRouteKey } from '@/lib/connections/ssh-route';
-import { findSftpPaneForLocation, openHostPath } from '@/lib/host/host-quick-actions';
+import { findSftpPaneForLocation, openHostPath } from '@/lib/host/host-navigation';
 import {
   buildRemoteConnectionRequest,
   invokeInspectLocalPath,
@@ -128,7 +128,7 @@ export function AiFileReferenceMenu({
     const name = segments[segments.length - 1]?.name;
     const entryName = name && name !== '.' && name !== '..' ? name : undefined;
     const directory = entryName ? parentPosixPath(path) : path;
-    if (!openHostPath(remoteProfile, directory, 'sftp', 'remote', { path: directory, entryName, routeKey })) {
+    if (!openHostPath(remoteProfile, directory, { path: directory, entryName, routeKey })) {
       toast.error(t('ai.path.sftpRouteUnavailable'));
     }
   };

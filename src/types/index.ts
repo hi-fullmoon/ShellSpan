@@ -18,7 +18,7 @@ export type TerminalColorScheme = (typeof TERMINAL_COLOR_SCHEME_IDS)[number];
 export type TerminalBellStyle = 'none' | 'sound';
 export type TerminalOsc52Policy = 'writeOnly' | 'disabled';
 export type SftpConflictPolicy = 'ask' | 'overwrite' | 'skip';
-export type WorkbenchTab = 'connections' | 'portForwards' | 'quickActions' | 'knownHosts' | 'keychain' | 'monitor' | 'logs';
+export type WorkbenchTab = 'connections' | 'portForwards' | 'knownHosts' | 'keychain' | 'monitor' | 'logs';
 export type SettingsSection = 'appearance' | 'general' | 'notifications' | 'terminal' | 'sftp' | 'ai' | 'shortcuts' | 'experimental' | 'feedback';
 export type SettingsTarget = 'terminal-title-template';
 export type NotificationTriggerPolicy = 'whenUnfocusedOrHidden' | 'whenWindowUnfocused' | 'always';
@@ -168,29 +168,6 @@ export type PortForwardErrorCategory =
   | 'invalidConfiguration'
   | 'other';
 
-export type HostConnectionAction = 'terminal' | 'sftp' | 'portForward' | 'overview';
-
-export type HostQuickAction =
-  | {
-      id: string;
-      kind: 'directory';
-      label: string;
-      path: string;
-      target: 'terminal' | 'sftp';
-    }
-  | {
-      id: string;
-      kind: 'command';
-      label: string;
-      command: string;
-    }
-  | {
-      id: string;
-      kind: 'connection';
-      label: string;
-      action: HostConnectionAction;
-    };
-
 export interface PortForwardRule {
   id: string;
   name: string;
@@ -234,7 +211,6 @@ export interface ConnectionProfile {
   favorite?: boolean;
   notes?: string;
   portForwards?: PortForwardRule[];
-  quickActions?: HostQuickAction[];
   sandboxMode?: SandboxMode;
   createdAt: number;
   updatedAt: number;
