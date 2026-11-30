@@ -57,7 +57,7 @@ through validated `shellspan://` URLs:
 - `shellspan://settings?section=<settingsSection>`
 - `shellspan://terminal/open?profile=<profileId>&dir=<optionalPath>`
 - `shellspan://terminal/local`
-- `shellspan://sftp/open?profile=<profileId>&path=<path>&side=remote|local`
+- `shellspan://sftp/open?profile=<profileId>&path=<path>`
 - `shellspan://agent/open?session=<sessionId>`
 - `shellspan://agent/draft?prompt=<encodedPrompt>&profile=<optionalProfileId>`
 

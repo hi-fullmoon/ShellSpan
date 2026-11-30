@@ -285,7 +285,7 @@ export type AppAction =
   | { type: 'terminal.focus'; sessionId: string }
   | { type: 'terminal.connectProfile'; profileId: string; bindAgentSessionId?: string }
   | { type: 'terminal.openLocal'; bindAgentSessionId?: string }
-  | { type: 'sftp.openPath'; profileId: string; path: string; side?: 'remote' | 'local' }
+  | { type: 'sftp.openPath'; profileId: string; path: string }
   | { type: 'host.openTool'; profileId: string; tool: HostToolKind }
   | { type: 'agent.openSession'; sessionId: string }
   | { type: 'proposal.openDraft'; proposalId: string; kind: AppProposalKind; draft: Record<string, unknown> };

@@ -63,7 +63,6 @@ describe('host navigation', () => {
       profileId: profile.id,
       target: 'sftp',
       initialDirectory: '/srv/api',
-      sftpSide: 'remote',
     });
     document.removeEventListener('shellspan:connect-profile', listener);
   });

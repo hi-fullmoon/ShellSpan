@@ -54,7 +54,6 @@ export function openHostPath(
       profileId: profile.id,
       target: 'sftp',
       initialDirectory: path,
-      sftpSide: 'remote',
       ...(locationRequest && { locationRequest }),
     },
   }));

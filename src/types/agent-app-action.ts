@@ -58,7 +58,6 @@ export type AppUiAction =
       readonly type: 'openSftpPath';
       readonly profileId: string;
       readonly path: string;
-      readonly side?: 'remote' | 'local';
     }
   | {
       readonly type: 'openHostTool';

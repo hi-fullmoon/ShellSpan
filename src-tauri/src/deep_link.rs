@@ -45,8 +45,6 @@ pub(crate) enum DeepLinkAction {
     OpenSftpPath {
         profile_id: String,
         path: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        side: Option<String>,
     },
     OpenAgentSession {
         agent_session_id: String,
@@ -231,14 +229,9 @@ pub(crate) fn parse_deep_link_url(raw: &str) -> Result<DeepLinkAction, String> {
                 return Err("Invalid deep-link SFTP path".into());
             }
             ensure_secret_free("path", remote_path)?;
-            let side = match query_param(&pairs, "side") {
-                Some(side) => Some(validate_allowed(side, &["remote", "local"], "side")?),
-                None => Some("remote".into()),
-            };
             Ok(DeepLinkAction::OpenSftpPath {
                 profile_id,
                 path: remote_path.to_string(),
-                side,
             })
         }
         "agent/open" => {
@@ -373,7 +366,6 @@ mod tests {
             DeepLinkAction::OpenSftpPath {
                 profile_id: "prod-1".into(),
                 path: "/etc/nginx".into(),
-                side: Some("remote".into()),
             }
         );
         assert_eq!(

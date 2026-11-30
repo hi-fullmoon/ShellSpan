@@ -5897,13 +5897,6 @@
           "minLength": 1,
           "maxLength": 1024
         },
-        "side": {
-          "type": "string",
-          "enum": [
-            "remote",
-            "local"
-          ]
-        },
         "tool": {
           "type": "string",
           "enum": [

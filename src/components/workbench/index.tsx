@@ -195,7 +195,6 @@ const Workbench: React.FC<WorkbenchProps> = ({
         target?: 'terminal' | 'sftp';
         initialDirectory?: string;
         locationRequest?: import('@/stores/sftpStore').SftpLocationRequest;
-        sftpSide?: 'local' | 'remote';
       }>).detail;
       const profile = detail?.profileId
         ? useProfileStore.getState().getProfile(detail.profileId)
@@ -205,7 +204,7 @@ const Workbench: React.FC<WorkbenchProps> = ({
         void openSftpConnection(
           profile,
           undefined,
-          detail.sftpSide ?? 'remote',
+          'remote',
           detail.locationRequest ?? detail.initialDirectory,
         );
       } else {
