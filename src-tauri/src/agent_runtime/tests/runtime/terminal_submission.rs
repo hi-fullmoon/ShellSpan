@@ -454,10 +454,12 @@ async fn losing_completion_after_real_execution_remains_unknown_and_blocks_write
         );
         scenario.start(&entry, "lost-turn", "lost-step");
         let marker = scenario.root.path().join("work/executed-once");
-        // Replacing the real shell closes its private lifecycle channel before
-        // an end record can be emitted; the marker proves execution took place.
+        // Abruptly killing the real shell closes its private lifecycle channel
+        // before an end record can be emitted without triggering the static
+        // top-level `exec`/`exit` pre-submission hazard gate; the marker proves
+        // execution took place.
         let source = format!(
-            "printf x >> {}; exec /bin/sleep 0.05",
+            "printf x >> {}; /bin/kill -KILL $$",
             shlex::try_quote(marker.to_str().unwrap()).unwrap()
         );
         scenario.runtime.tools.process_model_calls(&entry, "lost-turn", "lost-step", "lost-request", vec![
