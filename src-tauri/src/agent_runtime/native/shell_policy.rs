@@ -297,9 +297,7 @@ fn classify_top_level_command(
     let mut effective_name = name?;
     let mut arg_slice = args.as_slice();
     while effective_name == "builtin" {
-        let Some((first, rest)) = arg_slice.split_first() else {
-            return None;
-        };
+        let (first, rest) = arg_slice.split_first()?;
         effective_name = (*first)?;
         arg_slice = rest;
     }
