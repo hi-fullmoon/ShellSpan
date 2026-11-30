@@ -151,8 +151,15 @@ export function useTerminalAgentExecution(
     || (Boolean(profileId) && (!profileCheck || profileCheck.checking));
   const glibcMismatch = remoteGlibcMismatch(terminal?.integrationReason);
   const windowsPowerShell7Fallback = windowsPowerShell7Unavailable(terminal?.integrationReason);
+  const terminalIntegrationUnavailable = !localSandboxSupportsVisiblePty
+    && terminal?.status === 'connected'
+    && (terminal.integrationState === 'unavailable' || terminal.integrationState === 'degraded');
   const localDirectOnly = localSandbox && !localSandboxSupportsVisiblePty;
-  const creationSurface: AgentExecutionSurface = localDirectOnly || profileSandbox || glibcMismatch || windowsPowerShell7Fallback
+  const creationSurface: AgentExecutionSurface = localDirectOnly
+    || profileSandbox
+    || glibcMismatch
+    || windowsPowerShell7Fallback
+    || terminalIntegrationUnavailable
     ? 'direct'
     : localSandboxSupportsVisiblePty && !preference?.surfaceExplicit
       ? 'boundTerminal'

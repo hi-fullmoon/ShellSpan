@@ -15,12 +15,12 @@ const translations = vi.hoisted<Record<string, string>>(() => ({
   'agent.executionSurface.v1.state.busy': 'Terminal busy',
   'agent.executionSurface.v1.state.unavailable': 'Unavailable',
   'agent.executionSurface.v1.state.directFallback': 'Direct fallback',
-  'agent.executionSurface.v1.initializingDescription': 'Real-terminal command support is initializing. Use Direct for now.',
+  'agent.executionSurface.v1.initializingDescription': 'Visible command is initializing. Use Direct for now.',
   'agent.executionSurface.v1.readyDescription': 'Runs visibly with cooperative shell lifecycle. Use Direct for security-sensitive or untrusted code.',
   'agent.executionSurface.v1.sandboxReadyDescription': 'Runs visibly inside an isolated managed sandbox terminal with interactive handoff and diff syncback.',
   'agent.executionSurface.v1.busyDescription': 'This terminal is running a foreground program. Wait for the prompt to return, or use Direct.',
-  'agent.executionSurface.v1.unavailableDescription': 'Real-terminal command support is unavailable for this terminal. Choose Direct instead.',
-  'agent.executionSurface.v1.directFallbackDescription': 'The runtime fell back to Direct because real-terminal command support could not be used.',
+  'agent.executionSurface.v1.unavailableDescription': 'Visible command is unavailable for this terminal. Choose Direct instead.',
+  'agent.executionSurface.v1.directFallbackDescription': 'The runtime fell back to Direct because visible command could not be used.',
 }));
 
 vi.mock('@/hooks/useI18n', () => ({
@@ -34,10 +34,10 @@ vi.mock('@/hooks/useI18n', () => ({
 
 describe('AgentExecutionSurfaceSelector', () => {
   it.each([
-    ['initializing', 'Initializing', 'Real-terminal command support is initializing. Use Direct for now.'],
+    ['initializing', 'Initializing', 'Visible command is initializing. Use Direct for now.'],
     ['ready', 'Ready', 'Runs visibly with cooperative shell lifecycle. Use Direct for security-sensitive or untrusted code.'],
     ['busy', 'Terminal busy', 'This terminal is running a foreground program. Wait for the prompt to return, or use Direct.'],
-    ['unavailable', 'Unavailable', 'Real-terminal command support is unavailable for this terminal. Choose Direct instead.'],
+    ['unavailable', 'Unavailable', 'Visible command is unavailable for this terminal. Choose Direct instead.'],
   ] as const)(
     'presents the real-terminal %s state without changing the stored surface',
     async (state, stateLabel, description) => {
@@ -118,7 +118,7 @@ describe('AgentExecutionSurfaceSelector', () => {
     expect(trigger).toHaveAttribute('data-real-terminal-state', 'unavailable');
     expect(trigger).toHaveAttribute(
       'aria-description',
-      'The runtime fell back to Direct because real-terminal command support could not be used.',
+      'The runtime fell back to Direct because visible command could not be used.',
     );
 
     await userEvent.click(trigger);

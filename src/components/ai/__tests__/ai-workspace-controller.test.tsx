@@ -2421,4 +2421,70 @@ describe('Queue mutation controller', () => {
       agentTerminalLeaseState.clearAll();
     }
   });
+
+  it('does not treat in-flight tools during a running turn as locked uncertain outcomes in the unavailable notice', async () => {
+    connectedTerminal();
+    useTerminalStore.setState((state) => ({
+      sessions: state.sessions.map((session) => ({
+        ...session,
+        integrationState: 'unavailable',
+        integrationReason: 'nativeStartupTimedOut',
+        promptReady: false,
+      })),
+    }));
+    const base = runningAgentView();
+    const runningWithInFlightTool: AiSessionView = {
+      ...base,
+      status: 'running',
+      summary: { ...base.summary, status: 'running' },
+      snapshot: {
+        kind: 'agent',
+        value: {
+          ...base.snapshot.value,
+          status: 'running',
+          uncertainNativeEffects: true,
+          header: { ...base.snapshot.value.header, executionSurface: 'boundTerminal' },
+        },
+      },
+    };
+    const idleWithUncertainOutcome: AiSessionView = {
+      ...runningWithInFlightTool,
+      status: 'idle',
+      summary: { ...runningWithInFlightTool.summary, status: 'idle' },
+      snapshot: {
+        kind: 'agent',
+        value: {
+          ...runningWithInFlightTool.snapshot.value,
+          status: 'idle',
+          uncertainNativeEffects: true,
+        },
+      },
+    };
+    let publish: ((view: AiSessionView) => void) | undefined;
+    const agent = adapter({
+      list: vi.fn(async () => ({ sessions: [runningWithInFlightTool.summary] })),
+      open: vi.fn(async () => runningWithInFlightTool),
+      subscribe: vi.fn((_id, listener) => {
+        publish = listener;
+        return () => undefined;
+      }),
+    });
+    const { container } = render(<AiWorkspaceController scope="terminal" adapter={agent} />);
+
+    await waitFor(() => {
+      const notice = container.querySelector('[data-slot="terminal-busy-notice"]');
+      expect(notice).toHaveTextContent(t('agent.executionSurface.v1.nativeSshStartupTimedOut'));
+    });
+    const runningNotice = container.querySelector('[data-slot="terminal-busy-notice"]');
+    expect(runningNotice).not.toHaveTextContent(t('agent.executionSurface.v1.unavailableLockedDescription'));
+    expect(screen.getByRole('button', { name: t('agent.executionSurface.v1.switchDirect') })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: t('ai.workspace.status.reconnect') })).not.toBeInTheDocument();
+
+    act(() => publish?.(idleWithUncertainOutcome));
+    await waitFor(() => {
+      const notice = container.querySelector('[data-slot="terminal-busy-notice"]');
+      expect(notice).toHaveTextContent(t('agent.executionSurface.v1.unavailableLockedDescription'));
+    });
+    expect(screen.getByRole('button', { name: t('ai.workspace.status.reconnect') })).toBeEnabled();
+  });
 });

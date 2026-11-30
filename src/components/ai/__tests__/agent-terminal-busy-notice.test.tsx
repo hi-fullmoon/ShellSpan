@@ -223,4 +223,27 @@ describe('terminal busy feedback', () => {
     await userEvent.click(button);
     expect(reconnects).toBe(1);
   });
+
+  it('shows the SSH startup timeout explanation when unavailable due to nativeStartupTimedOut', () => {
+    const { rerender } = render(<AgentTerminalBusyNotice
+      disabled={false}
+      state="unavailable"
+      nativeStartupTimedOut
+      onSwitchDirect={() => undefined}
+    />);
+    expect(screen.getByRole('status')).toHaveTextContent(t('agent.executionSurface.v1.nativeSshStartupTimedOut'));
+    expect(screen.getByRole('button', { name: t('agent.executionSurface.v1.switchDirect') })).toBeEnabled();
+
+    rerender(<AgentTerminalBusyNotice
+      disabled
+      state="unavailable"
+      nativeStartupTimedOut
+      switchDirectLockedByUncertain
+      reconnectDisabled={false}
+      onReconnectTerminal={() => undefined}
+      onSwitchDirect={() => undefined}
+    />);
+    expect(screen.getByRole('status')).toHaveTextContent(t('agent.executionSurface.v1.unavailableLockedDescription'));
+    expect(screen.getByRole('button', { name: t('ai.workspace.status.reconnect') })).toBeEnabled();
+  });
 });

@@ -11,6 +11,7 @@ interface AgentTerminalBusyNoticeProps {
   readonly disabled: boolean;
   readonly state?: 'busy' | 'initializing' | 'unavailable' | 'recoveryRequired';
   readonly focusMode?: boolean;
+  readonly nativeStartupTimedOut?: boolean;
   readonly glibcMismatch?: RemoteGlibcMismatch | null;
   readonly windowsPowerShell7Fallback?: WindowsPowerShell7Unavailable | null;
   /** A new runtime rejection during this busy period, rather than a historical failure. */
@@ -58,6 +59,7 @@ function TerminalBusyFeedback({
   switchDirectLockedByUncertain = false,
   state = 'busy',
   focusMode = false,
+  nativeStartupTimedOut = false,
   blockedAttempt = null,
   glibcMismatch,
   windowsPowerShell7Fallback,
@@ -98,7 +100,9 @@ function TerminalBusyFeedback({
       ? windowsPowerShell7Message
       : unavailableLocked
         ? t('agent.executionSurface.v1.unavailableLockedDescription')
-        : t(descriptions[state][focusMode ? 'focus' : 'terminal']);
+        : state === 'unavailable' && nativeStartupTimedOut && !focusMode
+          ? t('agent.executionSurface.v1.nativeSshStartupTimedOut')
+          : t(descriptions[state][focusMode ? 'focus' : 'terminal']);
 
   return (
     <Alert variant="warning" size="sm" role="status" data-slot="terminal-busy-notice"

@@ -121,14 +121,15 @@ export function AiWorkspaceController({
     || existingSessionLocked;
   const runtimeSettingsLocked = modelSettingsLocked;
   const uncertainNativeEffects = Boolean(controller.view?.snapshot.value.uncertainNativeEffects);
+  const agentTurnActive = controller.composer.phase === 'submitting'
+    || controller.composer.phase === 'stopping'
+    || controller.view?.status === 'running'
+    || controller.view?.status === 'waiting';
   const executionSurfaceLocked = modelSettingsLocked
     || (!configuringContinuation && (
-      controller.composer.phase === 'submitting'
-      || controller.composer.phase === 'stopping'
+      agentTurnActive
       || (controller.view
-        ? controller.view.status === 'running'
-          || controller.view.status === 'waiting'
-          || uncertainNativeEffects
+        ? uncertainNativeEffects
           || Boolean(controller.view.pendingApproval || controller.view.pendingQuestion || controller.view.pendingSkillProposal)
         : Boolean(controller.composer.sessionId))
     ));
@@ -358,11 +359,12 @@ export function AiWorkspaceController({
             context={controller.submissionContext}
             disabled={executionSurfaceLocked}
             state={noticeState}
+            nativeStartupTimedOut={activeTerminalStatus === 'connected' && nativeStartupTimedOut}
             glibcMismatch={controller.glibcMismatch}
             windowsPowerShell7Fallback={controller.windowsPowerShell7Fallback}
             focusMode={focusMode}
             blockedAttempt={blockedAttempt}
-            switchDirectLockedByUncertain={!configuringContinuation && uncertainNativeEffects}
+            switchDirectLockedByUncertain={!configuringContinuation && !agentTurnActive && uncertainNativeEffects}
             reconnectDisabled={reconnectActionDisabled}
             onReconnectTerminal={handleReconnectTerminal}
             onSwitchDirect={focusMode || controller.selectedExecutionSurface === 'direct'
