@@ -317,6 +317,7 @@ async fn assemble_fresh_step_request(
         .skills
         .prepare_step(ctx.entry, ctx.turn_id, ctx.step_id)
         .await?;
+    ctx.tools.ensure_bound_terminal_open(&snapshot.header)?;
     ctx.tools
         .skills
         .republish_if_missing(&ctx.entry.session_id, ctx.turn_id, ctx.step_id)?;

@@ -556,6 +556,7 @@ fn specialize_tools_for_target(tools: &mut [AgentRequestToolSchema], header: &Ag
             }
         } else {
             command.description.push_str(" Never edit sudoers, use visudo, or ask the user to change sudo policy to run an Agent command.");
+            command.description.push_str(" Bound commands execute directly in the shared interactive shell: never run exit, logout, exec, or top-level shell-exit options such as set -e or set -o errexit that persist and terminate the terminal on a later error; wrap fail-fast scripts in a subshell such as ( set -e; ... ) or bash -ec.");
             command.description.push_str(" Keep full-screen programs such as Vim attached to the shared terminal for input and output. On Unix, keep terminal stdin even for scripted keystrokes such as vim -s <key-file> <path>. Never pipe stdin or redirect it to /dev/null for full-screen Vim. If an explicit stdin redirect is needed, use < /dev/tty. Otherwise Vim can exit successfully while leaving the shared terminal in a broken mode. For live Agent interaction, use the available terminal input tools after command observation ends.");
             if header.parent_session_id.is_none() {
                 command.description.push_str(" Use handoffToUser=true when the user asks to open Vim or another full-screen interactive program for their own use. On a confirmed handoff, tell the user the terminal is theirs and finish the turn.");
@@ -1756,5 +1757,19 @@ mod tests {
             parse(&runtime_context(&local, &tools()))["executionSurface"],
             "boundTerminal"
         );
+        let bound_command =
+            assemble_model_input(&local, crate::agent_runtime::default_model_tools())
+                .tools
+                .into_iter()
+                .find(|tool| tool.name == "run_terminal_command")
+                .unwrap();
+        assert!(bound_command
+            .description
+            .contains("shared interactive shell"));
+        assert!(bound_command.description.contains("set -e"));
+        assert!(bound_command.description.contains("( set -e; ... )"));
+        assert!(!local_command
+            .description
+            .contains("shared interactive shell"));
     }
 }

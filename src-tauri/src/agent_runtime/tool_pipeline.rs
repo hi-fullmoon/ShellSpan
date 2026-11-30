@@ -801,6 +801,41 @@ impl AgentToolPipeline {
         })
     }
 
+    fn bound_terminal_capabilities(
+        &self,
+        header: &super::AgentSessionHeader,
+    ) -> Result<Option<crate::terminal_broker::TerminalExecutionCapabilities>, String> {
+        if header.execution_surface != super::AgentExecutionSurface::BoundTerminal {
+            return Ok(None);
+        }
+        let Some(target) = header.target.as_ref() else {
+            return Ok(None);
+        };
+        let disconnected_error = || {
+            super::terminal_target_unavailable(if target.kind == "remote" {
+                "The frozen remote terminal is disconnected or its identity changed"
+            } else {
+                "The frozen local terminal is disconnected or its identity changed"
+            })
+        };
+        match self
+            .native
+            .terminal_execution_capabilities(&target.session_id)
+        {
+            Ok(Some(state)) if !state.open => Err(disconnected_error()),
+            Err(error) if error == "TERMINAL_BROKER_STALE_TRANSPORT" => Err(disconnected_error()),
+            Ok(state) => Ok(state),
+            Err(_) => Ok(None),
+        }
+    }
+
+    pub(crate) fn ensure_bound_terminal_open(
+        &self,
+        header: &super::AgentSessionHeader,
+    ) -> Result<(), String> {
+        self.bound_terminal_capabilities(header).map(|_| ())
+    }
+
     pub(crate) fn sync_terminal_execution_context(
         &self,
         header: &super::AgentSessionHeader,
@@ -815,6 +850,7 @@ impl AgentToolPipeline {
             let operations = self.native.configured_sudo_operations(target);
             super::prompt::apply_sudo_operations(&mut assembly.tools, &operations);
         }
+        let state = self.bound_terminal_capabilities(header)?;
         let observation_only = self
             .sessions
             .execution_observation_only(&header.session_id)?;
@@ -828,12 +864,6 @@ impl AgentToolPipeline {
             super::prompt::supersede_bound_terminal_execution_context(header, surface, assembly);
             return Ok(());
         }
-        let state = header.target.as_ref().and_then(|target| {
-            self.native
-                .terminal_execution_capabilities(&target.session_id)
-                .ok()
-                .flatten()
-        });
         if !observation_only
             && state
                 .as_ref()

@@ -2917,6 +2917,7 @@ export default {
   'ai.error.http': 'The AI service request failed (HTTP {status}). Check the service configuration.',
   'ai.error.timeout': 'The AI service timed out. Try again shortly.',
   'ai.error.connection': 'Could not connect to the AI service. Check the service URL and network connection.',
+  'ai.error.terminalTargetUnavailable': 'The bound terminal disconnected or changed. Reconnect the terminal and verify its execution state before continuing.',
   'ai.error.generic': 'The AI request could not be completed. Retry or check the service configuration.',
   'ai.scrollToLatest': 'Scroll to latest message',
   'ai.message.cancelled': 'Response stopped',

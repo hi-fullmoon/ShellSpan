@@ -40,6 +40,7 @@ export function aiErrorMessage(message: string, t: (key: LocaleKey, values?: Rec
   if (diagnostic.startsWith('ephemeralInputRecoveryRequired:')) return t('ai.error.ephemeralInputRecoveryRequired');
   if (diagnostic.startsWith('childRecoveryReplayBlocked:')) return t('ai.error.childRecoveryReplayBlocked');
   if (diagnostic.startsWith('subagentBudgetExhausted:')) return t('ai.error.childRecoveryBudgetExhausted');
+  if (diagnostic.startsWith('terminalTargetUnavailable:') || diagnostic === 'terminalTargetUnavailable') return t('ai.error.terminalTargetUnavailable');
   const code = /^(?:Error:\s*)?([A-Z][A-Z0-9_]+)(?=:|\s|$)/.exec(message.trim())?.[1];
   if (code === 'TERMINAL_AGENT_CONFLICT') return t('terminal.occupancy.conflict');
   if (code === 'INVALID_MODEL_SELECTION') return t('ai.error.invalidModelSelection');

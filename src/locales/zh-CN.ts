@@ -2915,6 +2915,7 @@ export default {
   'ai.error.http': 'AI 服务请求失败（HTTP {status}）。请检查服务配置。',
   'ai.error.timeout': 'AI 服务响应超时，请稍后重试。',
   'ai.error.connection': '无法连接 AI 服务。请检查服务地址和网络连接。',
+  'ai.error.terminalTargetUnavailable': '绑定的终端已断开或会话已变更，任务已停止。请重新连接终端并核实执行状态后再继续。',
   'ai.error.generic': 'AI 请求未能完成，请重试或检查服务配置。',
   'ai.scrollToLatest': '滚动到最新消息',
   'ai.message.cancelled': '回复已停止',

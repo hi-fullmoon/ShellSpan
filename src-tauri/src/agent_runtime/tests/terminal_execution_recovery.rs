@@ -318,3 +318,207 @@ fn direct_requirement_is_non_retryable_and_ordinary_failures_remain_ordinary() {
         ));
     }
 }
+
+struct StubTerminalCapabilitiesRuntime {
+    response: Result<Option<crate::terminal_broker::TerminalExecutionCapabilities>, String>,
+}
+
+impl NativeToolRuntime for StubTerminalCapabilitiesRuntime {
+    fn prepare(&self, _request: NativeToolRequest) -> Result<NativeToolPreparation, String> {
+        Err("unused".into())
+    }
+
+    fn execute(
+        &self,
+        _token: &str,
+        _approved: bool,
+        _cancellation: tokio_util::sync::CancellationToken,
+    ) -> Result<NativeToolResult, String> {
+        Err("unused".into())
+    }
+
+    fn abandon(&self, _token: &str) {}
+
+    fn terminal_execution_capabilities(
+        &self,
+        _transport_session_id: &str,
+    ) -> Result<Option<crate::terminal_broker::TerminalExecutionCapabilities>, String> {
+        self.response.clone()
+    }
+}
+
+#[test]
+fn closed_bound_terminal_stops_step_sync_even_during_observation_only() {
+    let make_pipeline = |response: Result<
+        Option<crate::terminal_broker::TerminalExecutionCapabilities>,
+        String,
+    >| {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = AgentSessionStore::default();
+        sessions.configure(root.path().to_path_buf()).unwrap();
+        let target: AgentSessionTarget = serde_json::from_value(serde_json::json!({
+            "kind": "remote",
+            "targetId": "terminal-remote",
+            "sessionId": "remote-1",
+            "host": "175.178.66.45",
+            "port": 22,
+            "username": "root",
+        }))
+        .unwrap();
+        sessions
+            .create(
+                serde_json::from_value(serde_json::json!({
+                    "sessionId": "agent",
+                    "taskId": "task",
+                    "goal": "Check rendering",
+                    "target": target,
+                    "permissionMode": "operator",
+                    "executionSurface": "boundTerminal",
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        sessions
+            .append(
+                "agent",
+                Some("turn".into()),
+                None,
+                AgentSessionEventPayload::TurnStart,
+            )
+            .unwrap();
+        let slot = Arc::new(NativeToolRuntimeSlot::default());
+        slot.install(Arc::new(StubTerminalCapabilitiesRuntime { response }))
+            .unwrap();
+        let pipeline = AgentToolPipeline::new(
+            Default::default(),
+            sessions,
+            Default::default(),
+            slot,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        );
+        let request = NativeToolRequest {
+            session_id: "agent".into(),
+            task_id: "task".into(),
+            goal: "Check rendering".into(),
+            success_criteria: vec![],
+            turn_id: "turn".into(),
+            step_id: "step-1".into(),
+            request_id: "request-1".into(),
+            model_call: ModelToolCall {
+                call_id: "call-1".into(),
+                provider_call_id: None,
+                name: "run_terminal_command".into(),
+                arguments: serde_json::json!({"command": "npm init -y", "explanation": "Init"}),
+            },
+            scratch_target: target.clone(),
+            target: target.clone(),
+            permission_mode: super::super::AgentSessionPermissionMode::Operator,
+            execution_surface: super::super::AgentExecutionSurface::BoundTerminal,
+        };
+        let mut call = super::super::recorded_tool_call(request.model_call.clone());
+        call.native_name = Some("terminal_execute".into());
+        call.target = Some(target);
+        call.effect = Some(AgentSessionEffect::ExternalSideEffect);
+        let preparation = NativeToolPreparation {
+            token: "unused".into(),
+            call,
+            requires_approval: false,
+            prompt: String::new(),
+            expires_at_unix_ms: u64::MAX,
+            idempotency: NativeToolIdempotency::Conditional,
+            parallel: false,
+            exclusive: true,
+        };
+        pipeline
+            .append_auto_approved_call(&request, &preparation)
+            .unwrap();
+        pipeline
+            .append_execution_dispatch(&request, &preparation)
+            .unwrap();
+        pipeline
+            .sessions
+            .append(
+                "agent",
+                Some("turn".into()),
+                Some("step-1".into()),
+                AgentSessionEventPayload::ToolResult {
+                    call_id: "call-1".into(),
+                    name: "run_terminal_command".into(),
+                    status: AgentToolResultStatus::Uncertain,
+                    summary: "Visible terminal command reached uncertain.".into(),
+                    data: Some(serde_json::json!({"state": "uncertain"})),
+                    evidence_refs: vec![],
+                    duration_ms: Some(3165),
+                },
+            )
+            .unwrap();
+        (root, pipeline)
+    };
+
+    // 1. Stale transport after broker close_transport() fails fast with terminalTargetUnavailable.
+    let (_root_stale, pipeline_stale) =
+        make_pipeline(Err("TERMINAL_BROKER_STALE_TRANSPORT".into()));
+    let snapshot = pipeline_stale.sessions.snapshot("agent").unwrap();
+    let mut assembly =
+        super::super::assemble_model_input(&snapshot.header, super::super::default_model_tools());
+    let stale_err = pipeline_stale
+        .sync_terminal_execution_context(&snapshot.header, &snapshot.surface, &mut assembly)
+        .unwrap_err();
+    assert!(
+        super::super::is_terminal_target_unavailable(&stale_err),
+        "unexpected error: {stale_err}"
+    );
+    assert!(
+        !assembly
+            .context
+            .iter()
+            .any(|item| item.source.label == "execution-observation-only"),
+        "closed terminal must not inject observation-only instructions"
+    );
+    assert!(super::super::is_terminal_target_unavailable(
+        &pipeline_stale
+            .ensure_bound_terminal_open(&snapshot.header)
+            .unwrap_err()
+    ));
+
+    // 2. Explicit open=false capabilities also fail fast with terminalTargetUnavailable.
+    let closed_caps = crate::terminal_broker::TerminalExecutionCapabilities {
+        terminal_generation: 1,
+        open: false,
+        shell: Some(TerminalShellKind::Bash),
+        prompt_ready: false,
+        integration_capabilities: vec![],
+        input_recovery_required: true,
+    };
+    let (_root_closed, pipeline_closed) = make_pipeline(Ok(Some(closed_caps)));
+    let snapshot = pipeline_closed.sessions.snapshot("agent").unwrap();
+    let mut assembly =
+        super::super::assemble_model_input(&snapshot.header, super::super::default_model_tools());
+    let closed_err = pipeline_closed
+        .sync_terminal_execution_context(&snapshot.header, &snapshot.surface, &mut assembly)
+        .unwrap_err();
+    assert!(super::super::is_terminal_target_unavailable(&closed_err));
+
+    // 3. An open terminal requiring input recovery during observation-only still allows read-only inspection.
+    let live_recovery_caps = crate::terminal_broker::TerminalExecutionCapabilities {
+        terminal_generation: 1,
+        open: true,
+        shell: Some(TerminalShellKind::Bash),
+        prompt_ready: false,
+        integration_capabilities: vec![],
+        input_recovery_required: true,
+    };
+    let (_root_live, pipeline_live) = make_pipeline(Ok(Some(live_recovery_caps)));
+    let snapshot = pipeline_live.sessions.snapshot("agent").unwrap();
+    let mut assembly =
+        super::super::assemble_model_input(&snapshot.header, super::super::default_model_tools());
+    pipeline_live
+        .sync_terminal_execution_context(&snapshot.header, &snapshot.surface, &mut assembly)
+        .unwrap();
+    assert!(assembly
+        .context
+        .iter()
+        .any(|item| item.source.label == "execution-observation-only"));
+}
