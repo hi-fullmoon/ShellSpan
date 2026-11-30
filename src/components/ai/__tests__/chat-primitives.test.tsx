@@ -757,4 +757,102 @@ describe('MessageScroller', () => {
     expect(scrollTop).toBe(80);
     expect(scrollTo).not.toHaveBeenCalled();
   });
+
+  it('detaches bottom following when expanding a disclosure trigger so height growth does not chase the bottom', async () => {
+    const resizeCallbacks: ResizeObserverCallback[] = [];
+    class ResizeObserverMock implements ResizeObserver {
+      constructor(callback: ResizeObserverCallback) { resizeCallbacks.push(callback); }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', ResizeObserverMock);
+
+    const { container } = render(
+      <MessageScroller followKey="completed">
+        <div data-ai-node-key="step">
+          <button type="button" data-slot="collapsible-trigger" aria-expanded="false">
+            Expand step
+          </button>
+          <button type="button" data-slot="collapsible-trigger" aria-expanded="true">
+            Collapse step
+          </button>
+          <button type="button" aria-haspopup="dialog" aria-expanded="false">
+            Usage popover
+          </button>
+        </div>
+      </MessageScroller>,
+    );
+    const scroller = container.querySelector<HTMLElement>('[data-slot="message-scroller"]')!;
+    const viewport = container.querySelector<HTMLElement>('[data-message-scroller-viewport]')!;
+    let height = 300;
+    let scrollTop = 200;
+    const scrollTo = vi.fn(({ top }: ScrollToOptions) => { scrollTop = Number(top ?? 0); });
+    Object.defineProperties(viewport, {
+      clientHeight: { configurable: true, value: 100 },
+      scrollHeight: { configurable: true, get: () => height },
+      scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => { scrollTop = value; } },
+      scrollTo: { configurable: true, value: scrollTo },
+    });
+    await waitFor(() => expect(scroller).not.toHaveClass('invisible'));
+    expect(scroller).toHaveAttribute('data-following', 'true');
+    scrollTo.mockClear();
+
+    // Popover triggers and collapsing already-open disclosures preserve bottom following.
+    fireEvent.click(container.querySelector('[aria-haspopup="dialog"]')!);
+    expect(scroller).toHaveAttribute('data-following', 'true');
+    fireEvent.click(container.querySelector('[data-slot="collapsible-trigger"][aria-expanded="true"]')!);
+    expect(scroller).toHaveAttribute('data-following', 'true');
+
+    // Expanding a collapsed disclosure switches to reading so animated height growth does not jitter the bottom.
+    fireEvent.click(container.querySelector('[data-slot="collapsible-trigger"][aria-expanded="false"]')!);
+    expect(scroller).toHaveAttribute('data-following', 'false');
+
+    height = 420;
+    act(() => {
+      for (const callback of resizeCallbacks) callback([], {} as ResizeObserver);
+    });
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    expect(scrollTop).toBe(200);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('synchronously aligns scrollTop during ResizeObserver while following before the next animation frame', async () => {
+    const resizeCallbacks: ResizeObserverCallback[] = [];
+    class ResizeObserverMock implements ResizeObserver {
+      constructor(callback: ResizeObserverCallback) { resizeCallbacks.push(callback); }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', ResizeObserverMock);
+
+    const { container } = render(
+      <MessageScroller followKey="streaming" generating>
+        <div data-ai-node-key="response">Streaming response</div>
+      </MessageScroller>,
+    );
+    const scroller = container.querySelector<HTMLElement>('[data-slot="message-scroller"]')!;
+    const viewport = container.querySelector<HTMLElement>('[data-message-scroller-viewport]')!;
+    let height = 300;
+    let scrollTop = 200;
+    const scrollTo = vi.fn(({ top }: ScrollToOptions) => { scrollTop = Number(top ?? 0); });
+    Object.defineProperties(viewport, {
+      clientHeight: { configurable: true, value: 100 },
+      scrollHeight: { configurable: true, get: () => height },
+      scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => { scrollTop = value; } },
+      scrollTo: { configurable: true, value: scrollTo },
+    });
+    await waitFor(() => expect(scroller).not.toHaveClass('invisible'));
+    scrollTo.mockClear();
+
+    height = 360;
+    act(() => {
+      for (const callback of resizeCallbacks) callback([], {} as ResizeObserver);
+    });
+
+    // Must already be aligned synchronously inside ResizeObserver, before any rAF runs.
+    expect(scrollTop).toBe(260);
+    expect(scrollTo).toHaveBeenCalledWith({ top: 260, behavior: 'instant' });
+  });
 });

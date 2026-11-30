@@ -107,7 +107,7 @@
   color: var(--ai-text);
 }
 
-.ai-turn-changes-review-row:hover {
+.ai-turn-changes-review-row:not([data-static]):hover {
   background: var(--ai-action-hover-solid);
   color: var(--ai-text);
 }

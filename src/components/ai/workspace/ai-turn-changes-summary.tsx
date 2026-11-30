@@ -468,11 +468,7 @@ const TurnReviewFileBody = memo(function TurnReviewFileBody({
       className="ai-turn-changes-review-body min-w-0 border-b border-app-border/40"
       data-ai-turn-changes-file-body=""
     >
-      {file.kind === 'deleted' ? (
-        <div className="px-4 py-3">
-          <AiTrashRecoveryNotice />
-        </div>
-      ) : fileDiff ? (
+      {fileDiff ? (
         <AiToolExpandedContent
           node={file.tool}
           compact
@@ -485,7 +481,7 @@ const TurnReviewFileBody = memo(function TurnReviewFileBody({
           diffModel={fileDiff}
         />
       ) : (
-        <div className="ai-turn-changes-saved-summary px-4 py-3 text-sm">
+        <div className="ai-turn-changes-saved-summary px-3.5 py-2 text-sm">
           {savedLineCount !== null
             ? t('ai.workspace.turnChanges.savedLines', { count: savedLineCount })
             : t('ai.workspace.turnChanges.savedNoDiff')}
@@ -528,6 +524,34 @@ const TurnReviewFileSection = memo(function TurnReviewFileSection({
     onTogglePath(file.path, open);
   }, [file.path, onTogglePath]);
 
+  if (file.kind === 'deleted') {
+    return (
+      <section
+        ref={handleSectionRef}
+        className="ai-turn-changes-review-section min-w-0"
+        data-ai-turn-changes-review-file={file.path}
+      >
+        <div
+          className="ai-turn-changes-review-row flex h-9 min-w-0 items-center justify-between gap-2 border-b border-app-border/40 px-3.5"
+          data-static=""
+          tabIndex={-1}
+          title={file.path}
+        >
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            <span className={cn('flex items-center gap-1', directory ? 'max-w-[60%] shrink-0' : 'min-w-0')}>
+              <FileChangeIcon path={file.path} kind={file.kind} />
+              <span className="ai-turn-changes-basename min-w-0 truncate">{basename}</span>
+            </span>
+            {directory && (
+              <span className="ai-turn-changes-dir min-w-0 truncate">{directory}</span>
+            )}
+          </span>
+          <span className="ai-turn-changes-deleted shrink-0 text-xs">{t('ai.workspace.turnChanges.deleted')}</span>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section
       ref={handleSectionRef}
@@ -557,14 +581,12 @@ const TurnReviewFileSection = memo(function TurnReviewFileSection({
               )}
             </span>
             <span className="flex shrink-0 items-center gap-2">
-              {file.kind === 'deleted' ? (
-                <span className="ai-turn-changes-deleted shrink-0 text-xs">{t('ai.workspace.turnChanges.deleted')}</span>
-              ) : file.added !== null && file.removed !== null ? (
+              {file.added !== null && file.removed !== null && (
                 <span className="ai-turn-changes-counts inline-flex shrink-0 items-center gap-1 tabular-nums">
                   <span data-diff-count="added">+{file.added}</span>
                   <span data-diff-count="removed">-{file.removed}</span>
                 </span>
-              ) : null}
+              )}
               {preparing ? (
                 <LoaderCircleIcon
                   className="ai-turn-changes-chevron size-3.5 shrink-0 animate-spin"
@@ -590,7 +612,7 @@ const TurnReviewFileSection = memo(function TurnReviewFileSection({
               />
             ) : (
               <div
-                className="ai-turn-changes-review-placeholder flex min-w-0 items-center gap-1 border-b border-app-border/40 px-4 py-3"
+                className="ai-turn-changes-review-placeholder flex min-w-0 items-center gap-1 border-b border-app-border/40 px-3.5 py-2"
                 style={{ minHeight: `${placeholderHeight}px` }}
                 data-ai-turn-changes-placeholder=""
               >
@@ -772,23 +794,35 @@ function TurnChangedFilesOverlay({
   const measuredHeightsRef = useRef<Map<string, number>>(new Map());
   const observerRef = useRef<IntersectionObserver | null>(null);
 
+  const expandableFiles = useMemo(
+    () => summary.files.filter((file) => file.kind !== 'deleted'),
+    [summary.files],
+  );
+  const hasDeletedFiles = expandableFiles.length < summary.files.length;
+  const initialExpandedPaths = useMemo(() => {
+    if (autoExpandAll) {
+      return expandableFiles.map((file) => file.path);
+    }
+    return expandableFiles.some((file) => file.path === initialFilePath)
+      ? [initialFilePath]
+      : [];
+  }, [autoExpandAll, expandableFiles, initialFilePath]);
+
   const [expandedPaths, setExpandedPaths] = useState<ReadonlySet<string>>(() => (
-    autoExpandAll
-      ? new Set(summary.files.map((file) => file.path))
-      : new Set([initialFilePath])
+    new Set(initialExpandedPaths)
   ));
   const [readyPaths, setReadyPaths] = useState<ReadonlySet<string>>(() => (
-    autoExpandAll
-      ? new Set(summary.files.map((file) => file.path))
-      : new Set([initialFilePath])
+    new Set(initialExpandedPaths)
   ));
   const [nearViewportPaths, setNearViewportPaths] = useState<ReadonlySet<string>>(() => (
     autoExpandAll || !hasIntersectionObserver
-      ? new Set(summary.files.map((file) => file.path))
-      : new Set([initialFilePath])
+      ? new Set(expandableFiles.map((file) => file.path))
+      : new Set(initialExpandedPaths)
   ));
   const [scrollTarget, setScrollTarget] = useState<{ readonly path: string; readonly nonce: number } | null>(() => (
-    summary.files.length > 1 ? { path: initialFilePath, nonce: 0 } : null
+    summary.files.length > 1 && initialFilePath !== summary.files[0]?.path
+      ? { path: initialFilePath, nonce: 0 }
+      : null
   ));
 
   const registerSection = useCallback((path: string, element: HTMLElement | null) => {
@@ -935,24 +969,27 @@ function TurnChangedFilesOverlay({
   }, [scrollTarget]);
 
   const handleJumpToFile = useCallback((path: string) => {
-    handleTogglePath(path, true);
+    const targetFile = summary.files.find((file) => file.path === path);
+    if (targetFile && targetFile.kind !== 'deleted') {
+      handleTogglePath(path, true);
+    }
     setScrollTarget((prev) => ({ path, nonce: (prev?.nonce ?? 0) + 1 }));
     const section = sectionElementsRef.current.get(path);
-    section?.querySelector<HTMLButtonElement>('.ai-turn-changes-review-trigger')?.focus();
-  }, [handleTogglePath]);
+    section?.querySelector<HTMLElement>('.ai-turn-changes-review-trigger, .ai-turn-changes-review-row')?.focus();
+  }, [handleTogglePath, summary.files]);
 
   const allExpanded = useMemo(
-    () => summary.files.length > 0 && summary.files.every((file) => expandedPaths.has(file.path)),
-    [expandedPaths, summary.files],
+    () => expandableFiles.length > 0 && expandableFiles.every((file) => expandedPaths.has(file.path)),
+    [expandableFiles, expandedPaths],
   );
 
   const handleToggleAll = useCallback(() => {
     if (allExpanded) {
       setExpandedPaths(new Set());
     } else {
-      setExpandedPaths(new Set(summary.files.map((file) => file.path)));
+      setExpandedPaths(new Set(expandableFiles.map((file) => file.path)));
     }
-  }, [allExpanded, summary.files]);
+  }, [allExpanded, expandableFiles]);
 
   useEffect(() => {
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -1057,7 +1094,7 @@ function TurnChangedFilesOverlay({
           {summary.files.length >= TURN_CHANGES_JUMP_MENU_MIN_FILES && (
             <TurnReviewFileJumpMenu files={summary.files} onJumpToFile={handleJumpToFile} />
           )}
-          {summary.files.length > 1 && (
+          {expandableFiles.length > 1 && (
             <Tooltip>
               <TooltipTrigger
                 render={(
@@ -1099,6 +1136,14 @@ function TurnChangedFilesOverlay({
       </div>
       <ScrollArea className="min-h-0 flex-1" viewportRef={viewportRef}>
         <div className="flex min-w-0 flex-col">
+          {hasDeletedFiles && (
+            <div
+              className="border-b border-app-border/40 px-3.5 py-2"
+              data-ai-turn-changes-trash-notice=""
+            >
+              <AiTrashRecoveryNotice />
+            </div>
+          )}
           {summary.files.map((file) => {
             const expanded = expandedPaths.has(file.path);
             const inViewport = !lazyVirtualize || !hasIntersectionObserver || nearViewportPaths.has(file.path);
@@ -1135,12 +1180,52 @@ export function AiTurnChangesSummary({
   const { t } = useI18n();
   const rootRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const prevOpenRef = useRef(false);
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
   const [portalContainer, setPortalContainer] = useState<HTMLElement | null>(null);
   const baselinesByTurn = useContext(AiTurnFileBaselinesContext);
   const onOpenRollback = useContext(AiTurnRollbackContext);
   const priorBaselines = process ? baselinesByTurn?.get(process.key) : undefined;
   const summary = useMemo(() => summarizeTurnFileChanges(process, priorBaselines), [process, priorBaselines]);
+
+  useLayoutEffect(() => {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!open || wasOpen) return;
+    const root = rootRef.current;
+    const viewport = root?.closest<HTMLElement>('[data-message-scroller-viewport]');
+    if (!root || !viewport) return;
+    const footer = root.closest<HTMLElement>('.ai-turn-tail') ?? root;
+    const content = root.closest<HTMLElement>('[data-slot="message-scroller-content"]');
+    const contentStyle = content ? getComputedStyle(content) : null;
+    const paddingBottom = contentStyle
+      ? Number.parseFloat(contentStyle.paddingBlockEnd) || Number.parseFloat(contentStyle.paddingBottom) || 0
+      : 0;
+    const paddingTop = contentStyle
+      ? Number.parseFloat(contentStyle.paddingBlockStart) || Number.parseFloat(contentStyle.paddingTop) || 0
+      : 0;
+    const viewportRect = viewport.getBoundingClientRect();
+    const rootRect = root.getBoundingClientRect();
+    const footerRect = footer.getBoundingClientRect();
+    const item = footer.closest<HTMLElement>('[data-slot="message-scroller-item"]');
+    const isLastItem = !item || !item.nextElementSibling?.hasAttribute('data-message-id');
+    const overflowBottom = footerRect.bottom + (isLastItem ? paddingBottom : 0) - viewportRect.bottom;
+    if (overflowBottom <= 0.5) return;
+    const maxShift = Math.max(0, rootRect.top - viewportRect.top - paddingTop);
+    const delta = Math.min(overflowBottom, maxShift);
+    if (delta > 0.5) {
+      const targetTop = Math.min(
+        Math.max(0, viewport.scrollHeight - viewport.clientHeight),
+        viewport.scrollTop + delta,
+      );
+      if (typeof viewport.scrollTo === 'function') {
+        viewport.scrollTo({ top: targetTop, behavior: 'instant' });
+      } else {
+        viewport.scrollTop = targetTop;
+      }
+    }
+  }, [open]);
+
   if (!summary) return null;
 
   const title = summary.files.length === 1
