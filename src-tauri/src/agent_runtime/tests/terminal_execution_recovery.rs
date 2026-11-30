@@ -522,3 +522,69 @@ fn closed_bound_terminal_stops_step_sync_even_during_observation_only() {
         .iter()
         .any(|item| item.source.label == "execution-observation-only"));
 }
+
+#[test]
+fn top_level_shell_exit_hazards_are_rejected_before_lease_or_pty_input() {
+    use crate::agent_runtime::{TerminalExecuteRegistry, TerminalLeaseManager};
+    use crate::terminal_command::protocol::InputMode;
+    use crate::terminal_command::registration::VerifiedNativeProfile;
+    use sha2::{Digest, Sha256};
+
+    let dir = tempfile::tempdir().unwrap();
+    let module = dir.path().join("adapter.so");
+    std::fs::write(&module, b"fixture-module").unwrap();
+    let module_sha = hex::encode(Sha256::digest(b"fixture-module"));
+    let shell_sha = hex::encode(Sha256::digest(b"fixture-shell"));
+    let profile = VerifiedNativeProfile::verify_remote(
+        "gnu-bash-5.3-readline-8.3.6-linux-x86_64-glibc-2.28-native",
+        &shell_sha,
+        &shell_sha,
+        &module,
+        &module_sha,
+        &module_sha,
+    )
+    .unwrap();
+    let broker = TerminalSessionBroker::phase3_enabled_for_test(4096);
+    broker
+        .attach_transport_with_mode(
+            "terminal",
+            None,
+            TerminalTransportKind::SshPty,
+            TerminalGeometry::new(120, 30),
+            InputMode::NativeInline,
+        )
+        .unwrap();
+    broker.register_native_channel("terminal", profile).unwrap();
+    let registry =
+        TerminalExecuteRegistry::new(TerminalLeaseManager::new(broker.clone()), broker.clone());
+    let sessions = crate::models::SessionManager::default();
+    let before = broker
+        .snapshot(Some("terminal"))
+        .unwrap()
+        .session
+        .unwrap()
+        .next_input_sequence;
+    for source in ["set -e\necho hi", "exit 1", "exec bash"] {
+        let error = registry
+            .start(&sessions, "terminal", "agent", "task", "op-1", source, "\r")
+            .unwrap_err();
+        assert!(
+            error.starts_with("TERMINAL_INPUT_UNSUPPORTED:"),
+            "expected TERMINAL_INPUT_UNSUPPORTED for {source:?}, got {error}"
+        );
+        assert!(
+            !super::super::terminal_execution_needs_user_action(&error),
+            "guard rejection must stay recoverable: {error}"
+        );
+        assert!(!registry.has_operation("terminal").unwrap());
+    }
+    assert_eq!(
+        broker
+            .snapshot(Some("terminal"))
+            .unwrap()
+            .session
+            .unwrap()
+            .next_input_sequence,
+        before
+    );
+}
