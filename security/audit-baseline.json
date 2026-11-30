@@ -29,6 +29,17 @@
     ]
   },
   "cargo": {
-    "allowedAdvisories": []
+    "allowedAdvisories": [
+      {
+        "id": "RUSTSEC-2023-0071",
+        "package": "rsa",
+        "reason": "Transitive Linux/FreeBSD-only dependency of dbus-secret-service-keyring-store 1.0.1 (latest upstream); no patched upstream release yet."
+      },
+      {
+        "id": "RUSTSEC-2026-0387",
+        "package": "crypto-bigint",
+        "reason": "Transitive Linux/FreeBSD-only dependency via rsa 0.9.10 under dbus-secret-service-keyring-store 1.0.1 (latest upstream); no patched upstream release yet."
+      }
+    ]
   }
 }

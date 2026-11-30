@@ -1243,7 +1243,9 @@ async fn question_asked_after_known_uncertain_execution_accepts_answer() {
     runtime
         .followup("uncertain-question", "user".into(), "inspect".into())
         .unwrap();
-    runtime.start("uncertain-question", provider(), None).unwrap();
+    runtime
+        .start("uncertain-question", provider(), None)
+        .unwrap();
     idle(&runtime, "uncertain-question").await;
     assert_eq!(native.executions.load(Ordering::Acquire), 1);
     assert_eq!(
@@ -1261,7 +1263,10 @@ async fn question_asked_after_known_uncertain_execution_accepts_answer() {
     );
     // The unknown execution itself still requires explicit reconciliation.
     assert_eq!(
-        runtime.inspect_recovery("uncertain-question").unwrap().status,
+        runtime
+            .inspect_recovery("uncertain-question")
+            .unwrap()
+            .status,
         crate::agent_runtime::AgentRecoveryStatus::Required
     );
 }
