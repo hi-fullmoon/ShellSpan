@@ -101,6 +101,45 @@ fn pending_executions(events: &[AgentSessionEvent]) -> PendingExecutions<'_> {
     pending
 }
 
+/// Recovery that remains once explicit uncertain outcomes committed before `seq`
+/// are treated as observed. The model already received those outcomes, so a later
+/// question must not wait on them; writes and replay stay blocked elsewhere.
+pub(super) fn checkpoint_after_observed_uncertainty(
+    events: &[AgentSessionEvent],
+    seq: u64,
+) -> AgentRecoveryCheckpoint {
+    let observed = pending_executions(&events[..events.partition_point(|event| event.seq < seq)]);
+    let settled = pending_executions(events)
+        .into_iter()
+        .filter(|(key, (_, uncertain))| {
+            *uncertain && observed.get(key).is_some_and(|(_, uncertain)| *uncertain)
+        })
+        .map(|((step_id, call_id), _)| (step_id.map(str::to_owned), call_id.to_owned()))
+        .collect::<std::collections::HashSet<_>>();
+    if settled.is_empty() {
+        return derive_recovery_checkpoint(events);
+    }
+    let events = events
+        .iter()
+        .cloned()
+        .map(|mut event| {
+            let step_id = event.step_id.clone();
+            if let AgentSessionEventPayload::ToolResult {
+                call_id, status, ..
+            } = &mut event.payload
+            {
+                if *status == super::AgentToolResultStatus::Uncertain
+                    && settled.contains(&(step_id, call_id.clone()))
+                {
+                    *status = super::AgentToolResultStatus::Completed;
+                }
+            }
+            event
+        })
+        .collect::<Vec<_>>();
+    derive_recovery_checkpoint(&events)
+}
+
 #[cfg(test)]
 pub(super) fn unresolved_execution_count(events: &[AgentSessionEvent]) -> usize {
     pending_executions(events).len()
