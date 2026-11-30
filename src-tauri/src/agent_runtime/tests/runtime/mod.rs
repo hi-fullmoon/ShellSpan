@@ -1351,6 +1351,7 @@ async fn one_shot_child_with_unfinished_plan_is_not_reported_as_completed() {
 
 #[tokio::test]
 async fn fleet_uses_distinct_role_children_and_persists_target_evidence() {
+    let reviewer_report = "Review complete.\n```json\n{\"verdict\":\"approve\",\"blocking_issues\":[],\"evidence_checked\":[\"list_directory:.\",\"verifier:verify-target\"]}\n```";
     let adapter = FakeAdapter::new(vec![
         reply("explorer evidence", &[]),
         reply("operator evidence", &[]),
@@ -1369,7 +1370,7 @@ async fn fleet_uses_distinct_role_children_and_persists_target_evidence() {
             }),
         }]),
         reply("verifier evidence", &[]),
-        reply("reviewer evidence", &[]),
+        reply(reviewer_report, &[]),
     ]);
     let (_root, runtime) = configured_with_native(
         adapter,
@@ -1404,13 +1405,13 @@ async fn fleet_uses_distinct_role_children_and_persists_target_evidence() {
     assert_eq!(finished.fleet.status.as_deref(), Some("completed"));
     assert_eq!(target.state, "completed");
     assert_eq!(target.child_session_ids.len(), 4);
-    assert_eq!(target.evidence_refs.len(), 1);
+    assert_eq!(target.evidence_refs.len(), 2);
     let events = all_events(&runtime, "fleet-parent");
     for (child_id, report) in target.child_session_ids.iter().zip([
         "explorer evidence",
         "operator evidence",
         "verifier evidence",
-        "reviewer evidence",
+        reviewer_report,
     ]) {
         assert!(events.iter().any(|event| matches!(
             &event.payload,
@@ -1432,6 +1433,178 @@ async fn fleet_uses_distinct_role_children_and_persists_target_evidence() {
     assert!(events.iter().any(|event| {
         matches!(event.payload, AgentSessionEventPayload::TaskEvidence { ref kind, .. } if kind == "independent-fleet-verification")
     }));
+    assert!(events.iter().any(|event| {
+        matches!(event.payload, AgentSessionEventPayload::TaskEvidence { ref kind, .. } if kind == "independent-fleet-review")
+    }));
+}
+
+#[tokio::test]
+async fn fleet_reviewer_blocks_or_rejects_invalid_review_contracts() {
+    let cases = [
+        (
+            "block",
+            "```json\n{\"verdict\":\"block\",\"blocking_issues\":[\"healthcheck endpoint returned 503\"],\"evidence_checked\":[\"verifier:verify-target\"]}\n```",
+            "Reviewer blocked target target-local: healthcheck endpoint returned 503",
+        ),
+        (
+            "needs-more-evidence",
+            "```json\n{\"verdict\":\"needs_more_evidence\",\"blocking_issues\":[],\"evidence_checked\":[\"list_directory:.\"]}\n```",
+            "Reviewer requested more evidence",
+        ),
+        (
+            "unstructured",
+            "Looks good to me.",
+            "Reviewer did not return a valid structured review contract",
+        ),
+        (
+            "empty-evidence",
+            "```json\n{\"verdict\":\"approve\",\"blocking_issues\":[],\"evidence_checked\":[]}\n```",
+            "evidence_checked",
+        ),
+    ];
+
+    for (label, reviewer_reply, expected_reason) in cases {
+        let adapter = FakeAdapter::new(vec![
+            reply("explorer evidence", &[]),
+            reply("operator evidence", &[]),
+            tool_response(vec![ModelToolCall {
+                call_id: "verify-read".into(),
+                provider_call_id: None,
+                name: "list_directory".into(),
+                arguments: json!({"path": "."}),
+            }]),
+            tool_response(vec![ModelToolCall {
+                call_id: "verify-plan".into(),
+                provider_call_id: None,
+                name: "update_plan".into(),
+                arguments: json!({
+                    "steps": [{"id": "verify-target", "title": "Check target", "status": "completed"}]
+                }),
+            }]),
+            reply("verifier evidence", &[]),
+            reply(reviewer_reply, &[]),
+        ]);
+        let (_root, runtime) = configured_with_native(
+            adapter,
+            AgentDriverConfig::default(),
+            RecordingNativeRuntime::new(false),
+        );
+        let session_id = format!("fleet-review-{label}");
+        create(&runtime, &session_id);
+        runtime.start(&session_id, provider(), None).unwrap();
+        runtime.await_idle(&session_id).await.unwrap();
+        let plan = runtime
+            .plan_fleet(AgentFleetPlanRequest {
+                parent_session_id: session_id.clone(),
+                targets: vec![AgentFleetTargetRequest {
+                    target_id: "target-local".into(),
+                    goal: "verify the target".into(),
+                }],
+                canary_size: 1,
+                wave_size: 1,
+                failure_threshold: 0,
+                budget: None,
+            })
+            .unwrap();
+        let finished = runtime
+            .start_fleet(AgentFleetControlRequest {
+                parent_session_id: session_id.clone(),
+                fleet_id: plan.fleet.fleet_id.unwrap(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            finished.fleet.status.as_deref(),
+            Some("failed"),
+            "case {label} should fail the fleet"
+        );
+        let target = &finished.fleet.targets[0];
+        assert_eq!(target.state, "failed", "case {label}");
+        assert!(
+            target
+                .recovery
+                .as_deref()
+                .is_some_and(|reason| reason.contains(expected_reason)),
+            "case {label} recovery was {:?}",
+            target.recovery
+        );
+        assert!(
+            !all_events(&runtime, &session_id).iter().any(|event| {
+                matches!(&event.payload, AgentSessionEventPayload::TaskEvidence { kind, .. } if kind == "independent-fleet-review")
+            }),
+            "case {label} must not record approval review evidence"
+        );
+    }
+}
+
+#[tokio::test]
+async fn standalone_reviewer_handoff_parses_structured_review_and_flags_violations() {
+    for (label, reviewer_reply, expect_valid) in [
+        (
+            "valid-block",
+            "```json\n{\"verdict\":\"block\",\"blocking_issues\":[\"config syntax error\"],\"evidence_checked\":[\"read_file:app.conf\"]}\n```",
+            true,
+        ),
+        ("invalid-prose", "Everything looks fine.", false),
+    ] {
+        let adapter = FakeAdapter::new(vec![
+            tool_response(vec![ModelToolCall {
+                call_id: format!("spawn-reviewer-{label}"),
+                provider_call_id: None,
+                name: "spawn_one_shot_agent".into(),
+                arguments: json!({
+                    "goal": "Review app.conf for regressions",
+                    "role": "reviewer",
+                    "inheritanceMode": "blank",
+                    "targetIds": ["target-local"],
+                    "requiredTools": ["read_file"]
+                }),
+            }]),
+            reply(reviewer_reply, &[]),
+            reply("Handled reviewer result.", &[]),
+        ]);
+        let (_root, runtime) = configured_with_native(
+            adapter,
+            AgentDriverConfig::default(),
+            RecordingNativeRuntime::new(false),
+        );
+        let session_id = format!("standalone-reviewer-{label}");
+        create(&runtime, &session_id);
+        runtime
+            .followup(&session_id, "initial".into(), "Review app.conf".into())
+            .unwrap();
+        runtime.start(&session_id, provider(), None).unwrap();
+        runtime.await_idle(&session_id).await.unwrap();
+        let events = all_events(&runtime, &session_id);
+        let result_data = events
+            .iter()
+            .find_map(|event| match &event.payload {
+                AgentSessionEventPayload::ToolResult {
+                    name, data: Some(data), ..
+                } if name == "spawn_one_shot_agent" => Some(data.clone()),
+                _ => None,
+            })
+            .expect("spawn_one_shot_agent tool result");
+        if expect_valid {
+            assert_eq!(result_data["review"]["verdict"], "block");
+            assert_eq!(result_data["review"]["blockingIssues"][0], "config syntax error");
+            assert_eq!(result_data["review"]["evidenceChecked"][0], "read_file:app.conf");
+            assert!(result_data["reviewContractError"].is_null());
+            assert!(result_data["nextAction"]
+                .as_str()
+                .unwrap()
+                .contains("verdict 'block'"));
+        } else {
+            assert!(result_data["review"].is_null());
+            assert!(result_data["reviewContractError"]
+                .as_str()
+                .is_some_and(|err| err.contains("missing JSON review object")));
+            assert!(result_data["nextAction"]
+                .as_str()
+                .unwrap()
+                .contains("Do not treat this result as approval"));
+        }
+    }
 }
 
 #[tokio::test]

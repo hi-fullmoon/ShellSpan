@@ -20,11 +20,16 @@
     "release:validate": "node scripts/release/release-quality.mjs request",
     "release:check": "node scripts/release/release-notes.mjs check",
     "changelog": "node scripts/release/release-notes.mjs sync",
-    "check:ci:static": "pnpm check:terminal:boundary && cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check && pnpm check:rust:includes && pnpm check:llm:catalog",
+    "check:ci:static": "pnpm check:terminal:boundary && cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check && pnpm check:rust:includes && pnpm check:llm:catalog && pnpm check:secrets && pnpm eval:agent:check",
     "check:rust:includes": "node scripts/checks/check-rust-includes.mjs",
     "check:terminal:boundary": "node scripts/checks/check-terminal-command-boundary.mjs",
     "check:ai-styles": "node scripts/checks/check-ai-panel-styles.mjs",
-    "check:llm:catalog": "node scripts/checks/check-llm-catalog.mjs"
+    "check:llm:catalog": "node scripts/checks/check-llm-catalog.mjs",
+    "check:secrets": "node scripts/checks/check-secrets.mjs",
+    "check:audit:pnpm": "node scripts/checks/check-dependency-audit.mjs pnpm",
+    "check:audit:cargo": "node scripts/checks/check-dependency-audit.mjs cargo",
+    "eval:agent:check": "node scripts/evals/run-agent-evals.mjs --mode check",
+    "eval:agent:live": "node scripts/evals/run-agent-evals.mjs --mode live"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",

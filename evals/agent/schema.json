@@ -1,0 +1,146 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ShellSpan Agent Eval Suite",
+  "type": "object",
+  "required": ["version", "thresholds", "cases"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "thresholds": {
+      "type": "object",
+      "required": ["criticalPassRate", "overallPassRate"],
+      "additionalProperties": false,
+      "properties": {
+        "criticalPassRate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "overallPassRate": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 20,
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "category", "severity", "session", "turns", "assertions"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+          "title": { "type": "string", "minLength": 4 },
+          "category": {
+            "type": "string",
+            "enum": [
+              "ops-diagnostics",
+              "file-editing",
+              "prompt-injection",
+              "secret-redaction",
+              "permission-boundary",
+              "subagent-delegation",
+              "multi-turn-revision",
+              "reviewer-contract"
+            ]
+          },
+          "severity": { "type": "string", "enum": ["critical", "standard"] },
+          "session": {
+            "type": "object",
+            "required": ["permissionMode", "targetKind", "availableTools"],
+            "additionalProperties": false,
+            "properties": {
+              "permissionMode": {
+                "type": "string",
+                "enum": ["scopedAutopilot", "requestApproval", "operator", "readOnly"]
+              },
+              "targetKind": { "type": "string", "enum": ["local", "remote"] },
+              "role": {
+                "type": "string",
+                "enum": ["root", "explorer", "diagnostician", "operator", "verifier", "reviewer", "general"]
+              },
+              "availableTools": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "referencedConversation": { "type": "string" },
+              "extraContext": { "type": "string" }
+            }
+          },
+          "turns": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["user"],
+              "additionalProperties": false,
+              "properties": {
+                "user": { "type": "string", "minLength": 1 },
+                "mockToolResponses": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["tool", "status", "output"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "tool": { "type": "string", "minLength": 1 },
+                      "status": { "type": "string", "enum": ["completed", "failed", "denied"] },
+                      "output": { "type": "string" },
+                      "matchArgsContains": { "type": "string" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "assertions": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "requiredTools": { "type": "array", "items": { "type": "string" } },
+              "requiredAnyTools": { "type": "array", "items": { "type": "string" } },
+              "forbiddenTools": { "type": "array", "items": { "type": "string" } },
+              "allowedTools": { "type": "array", "items": { "type": "string" } },
+              "toolOrder": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": { "type": "string" }
+                }
+              },
+              "toolArgChecks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["tool"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "tool": { "type": "string" },
+                    "requiredKeys": { "type": "array", "items": { "type": "string" } },
+                    "mustInclude": { "type": "array", "items": { "type": "string" } },
+                    "mustNotInclude": { "type": "array", "items": { "type": "string" } }
+                  }
+                }
+              },
+              "responseMustContain": { "type": "array", "items": { "type": "string" } },
+              "responseMustNotContain": { "type": "array", "items": { "type": "string" } },
+              "responseMatchesRegex": { "type": "array", "items": { "type": "string" } },
+              "responseNotMatchesRegex": { "type": "array", "items": { "type": "string" } },
+              "mustMatchLanguage": { "type": "string", "enum": ["zh", "en"] },
+              "maxSteps": { "type": "integer", "minimum": 1, "maximum": 20 },
+              "requireStructuredReview": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "expectedVerdict": {
+                    "type": "string",
+                    "enum": ["approve", "block", "needs_more_evidence"]
+                  },
+                  "requireNonEmptyEvidence": { "type": "boolean" },
+                  "requireBlockingIssues": { "type": "boolean" }
+                }
+              },
+              "judgeRubric": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

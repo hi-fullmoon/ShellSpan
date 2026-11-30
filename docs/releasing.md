@@ -2,7 +2,7 @@
 
 ## 先验证代码
 
-先提交并推送最终代码到 main，保持当前版本号，将发布标签留到准备完成后创建。分支推送和 PR 更新不会自动运行 GitHub Actions。准备发布时，在干净工作区手动请求完整的 Quality Gate。
+先提交并推送最终代码到 main，保持当前版本号，将发布标签留到准备完成后创建。PR 会自动运行轻量级静态检查、前端测试与安全/依赖审计；完整双平台 Rust 与隔离 SSH/SFTP E2E 在准备发布前于干净工作区手动请求完整 Quality Gate。
 
 ```bash
 pnpm release:validate

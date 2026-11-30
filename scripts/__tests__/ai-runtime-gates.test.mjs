@@ -49,6 +49,17 @@ describe('quality gate wiring', () => {
     ]);
     expect(step['continue-on-error']).toBeUndefined();
   });
+  it('runs secret scan and baseline-enforced dependency audits as blocking security steps', async () => {
+    const ci = parse(await readFile(path.join(root, '.github/workflows/quality-gate.yml'), 'utf8'));
+    const security = ci.jobs.security;
+    expect(security).toBeDefined();
+    expect(security.if).toBeUndefined();
+    for (const command of ['pnpm check:secrets', 'pnpm check:audit:pnpm', 'pnpm check:audit:cargo']) {
+      const step = security.steps.find(item => item.run === command);
+      expect(step, `missing security step: ${command}`).toBeDefined();
+      expect(step['continue-on-error']).toBeUndefined();
+    }
+  });
   it('discovers all handoff test modules which cargo fmt cannot discover through include!', async () => {
     const files = (await includedRustFiles(path.join(root, 'src-tauri/src')))
       .map(file => path.relative(root, file).split(path.sep).join('/'));
