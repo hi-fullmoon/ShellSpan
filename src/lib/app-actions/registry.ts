@@ -1,3 +1,4 @@
+import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { openHostPath } from '@/lib/host/host-quick-actions';
 import { t } from '@/locales';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
@@ -115,16 +116,25 @@ export function dispatchAppAction(
     return { status: 'deduplicated' };
   }
 
+  const focusBefore = useFocusStore.getState();
+  const focusTerminalWasClosed = focusBefore.enabled && !focusBefore.terminalOpen;
   const exitedFocusMode = maybeExitFocusModeFor(action, context.source);
 
   switch (action.type) {
     case 'navigateSection': {
       const app = useAppStore.getState();
+      const alreadyInView = !exitedFocusMode
+        && !app.settingsDialogOpen
+        && !(action.section === 'terminal' && focusTerminalWasClosed)
+        && app.activeSection === action.section
+        && (!action.workbenchTab || app.activeWorkbenchTab === action.workbenchTab);
       app.setActiveSection(action.section);
       if (action.workbenchTab) {
         app.setActiveWorkbenchTab(action.workbenchTab);
       }
-      return { status: 'applied', exitedFocusMode };
+      return alreadyInView
+        ? { status: 'applied', exitedFocusMode, alreadyInView: true }
+        : { status: 'applied', exitedFocusMode };
     }
     case 'navigateSettings': {
       useAppStore.getState().openSettings(action.settingsSection);
@@ -132,7 +142,8 @@ export function dispatchAppAction(
     }
     case 'focusTerminal': {
       const terminal = useTerminalStore.getState();
-      const target = terminal.sessions.find((session) => session.sessionId === action.terminalSessionId);
+      const target = terminal.sessions.find((session) => session.sessionId === action.terminalSessionId)
+        ?? terminal.sessions.find((session) => Boolean(session.replacedSessionIds?.includes(action.terminalSessionId)));
       if (!target) {
         return {
           status: 'targetNotFound',
@@ -140,13 +151,38 @@ export function dispatchAppAction(
           detail: `Terminal session ${action.terminalSessionId} not found`,
         };
       }
-      terminal.setActiveSession(action.terminalSessionId);
+      const app = useAppStore.getState();
       const focus = useFocusStore.getState();
+      const alreadyInView = !exitedFocusMode
+        && !app.settingsDialogOpen
+        && app.activeSection === 'terminal'
+        && terminal.activeSessionId === target.sessionId
+        && (!focus.enabled || focus.terminalOpen);
+      terminal.setActiveSession(target.sessionId);
       if (focus.enabled && !focus.terminalOpen) {
         focus.setTerminalOpen(true);
       }
-      useAppStore.getState().setActiveSection('terminal');
-      return { status: 'applied', exitedFocusMode };
+      app.setActiveSection('terminal');
+      if (context.source !== 'agent') {
+        requestAnimationFrame(() => {
+          const currentApp = useAppStore.getState();
+          if (
+            currentApp.settingsDialogOpen
+            || currentApp.activeSection !== 'terminal'
+            || useTerminalStore.getState().activeSessionId !== target.sessionId
+          ) {
+            return;
+          }
+          const currentFocus = useFocusStore.getState();
+          if (currentFocus.enabled && !currentFocus.terminalOpen) {
+            return;
+          }
+          terminalRegistry.get(target.sessionId)?.focus();
+        });
+      }
+      return alreadyInView
+        ? { status: 'applied', exitedFocusMode, alreadyInView: true, targetLabel: target.title }
+        : { status: 'applied', exitedFocusMode };
     }
     case 'connectTerminalProfile': {
       const profile = useProfileStore.getState().getProfile(action.profileId);
