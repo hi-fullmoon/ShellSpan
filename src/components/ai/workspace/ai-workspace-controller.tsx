@@ -180,7 +180,7 @@ export function AiWorkspaceController({
           refreshSignal={controller.view?.nodes.length ?? 0}
         />
       )
-    : session?.header.target
+    : session?.header.target && !controller.readOnlySession
       ? (
           <FileCheckpointRollbackDialog
             key={session.header.sessionId}

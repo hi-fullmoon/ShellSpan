@@ -39,10 +39,31 @@ pub(crate) struct AgentFileCheckpointNative {
     pub(crate) restored_at_unix_ms: Option<u64>,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) enum CheckpointTargetScopeNative {
+    Local {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+    },
+    Remote {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile_id: Option<String>,
+        host: String,
+        port: u16,
+        username: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        root_path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        local_root: Option<String>,
+    },
+}
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct CheckpointOriginalMetadataNative {
     pub(super) permissions: Option<u32>,
     pub(super) modified_unix_ms: Option<u64>,
+    pub(super) target_scope: Option<CheckpointTargetScopeNative>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -56,6 +77,8 @@ struct PersistedCheckpointNative {
     permissions: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     modified_unix_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target_scope: Option<CheckpointTargetScopeNative>,
 }
 
 #[derive(Debug, Clone)]
@@ -64,6 +87,7 @@ pub(crate) struct LoadedCheckpointNative {
     pub(crate) original_bytes: Option<Vec<u8>>,
     #[cfg(any(unix, test))]
     pub(crate) permissions: Option<u32>,
+    pub(crate) target_scope: Option<CheckpointTargetScopeNative>,
 }
 
 #[derive(Clone, Default)]
@@ -115,11 +139,17 @@ impl CheckpointStoreNative {
         };
         let record = PersistedCheckpointNative {
             snapshot: snapshot.clone(),
-            backup_file,
+            backup_file: backup_file.clone(),
             permissions: metadata.permissions,
             modified_unix_ms: metadata.modified_unix_ms,
+            target_scope: metadata.target_scope,
         };
-        write_record(&directory, &record)?;
+        if let Err(error) = write_record(&directory, &record) {
+            if let Some(file_name) = backup_file.as_deref() {
+                let _ = fs::remove_file(directory.join(file_name));
+            }
+            return Err(error);
+        }
         enforce_capacity_locked(&directory)?;
         Ok(snapshot)
     }
@@ -208,7 +238,33 @@ impl CheckpointStoreNative {
             original_bytes,
             #[cfg(any(unix, test))]
             permissions: record.permissions,
+            target_scope: record.target_scope,
         })
+    }
+
+    pub(crate) fn remove(
+        &self,
+        root: &Path,
+        task_id: &str,
+        checkpoint_id: &str,
+    ) -> Result<(), String> {
+        validate_checkpoint_id(checkpoint_id)?;
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| "checkpoint store is unavailable".to_string())?;
+        let directory = checkpoint_directory(root);
+        let record_path = directory.join(format!("{checkpoint_id}.json"));
+        if !record_path.exists() {
+            return Ok(());
+        }
+        let bytes = read_bounded(&record_path, 64 * 1024)?;
+        let record: PersistedCheckpointNative = serde_json::from_slice(&bytes)
+            .map_err(|error| format!("checkpoint metadata is invalid: {error}"))?;
+        if record.snapshot.checkpoint_id != checkpoint_id || record.snapshot.task_id != task_id {
+            return Err("CHECKPOINT_NOT_FOUND: checkpoint does not belong to this session".into());
+        }
+        remove_record_files(&directory, &record)
     }
 
     pub(crate) fn record_post_write_sha256(
@@ -349,9 +405,38 @@ fn load_records(directory: &Path) -> Result<Vec<PersistedCheckpointNative>, Stri
 }
 
 fn cleanup_locked(directory: &Path, now: u64) -> Result<(), String> {
+    let mut active_backups = std::collections::HashSet::new();
     for record in load_records(directory)? {
         if record.snapshot.expires_at_unix_ms <= now {
             remove_record_files(directory, &record)?;
+        } else if let Some(file_name) = record.backup_file {
+            active_backups.insert(file_name);
+        }
+    }
+    for entry in fs::read_dir(directory)
+        .map_err(|error| format!("failed to inspect checkpoint directory: {error}"))?
+    {
+        let entry =
+            entry.map_err(|error| format!("failed to inspect checkpoint entry: {error}"))?;
+        let path = entry.path();
+        if path.extension().and_then(|value| value.to_str()) != Some("bin") {
+            continue;
+        }
+        let Some(file_name) = path.file_name().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        if !file_name.starts_with("checkpoint-") || active_backups.contains(file_name) {
+            continue;
+        }
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                log::warn!(
+                    "Failed to remove orphan checkpoint backup {}: {error}",
+                    path.display()
+                );
+            }
         }
     }
     Ok(())
@@ -490,6 +575,7 @@ mod tests {
                 CheckpointOriginalMetadataNative {
                     permissions: Some(0o644),
                     modified_unix_ms: Some(1_700_000_000_000),
+                    target_scope: None,
                 },
             )
             .unwrap();
@@ -571,5 +657,62 @@ mod tests {
         let listed = store.list_for_task(directory.path(), "task-mixed").unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].checkpoint_id, workspace_cp.checkpoint_id);
+    }
+
+    #[test]
+    fn remove_deletes_checkpoint_and_cleanup_reclaims_orphan_backups() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = CheckpointStoreNative::default();
+        let scope = CheckpointTargetScopeNative::Local {
+            cwd: Some("/tmp/project".into()),
+        };
+        let cp = store
+            .create(
+                directory.path(),
+                "task-clean",
+                "terminal-1",
+                CheckpointTargetKindNative::Local,
+                "/tmp/project/a.txt",
+                Some(b"hello"),
+                CheckpointOriginalMetadataNative {
+                    target_scope: Some(scope.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let loaded = store
+            .load(directory.path(), "task-clean", &cp.checkpoint_id)
+            .unwrap();
+        assert_eq!(loaded.target_scope, Some(scope));
+
+        let checkpoint_dir = directory.path().join("agent-native-call-checkpoints");
+        let orphan_bin = checkpoint_dir.join("checkpoint-deadbeefdeadbeefdeadbeefdeadbeef.bin");
+        fs::write(&orphan_bin, b"orphan-payload").unwrap();
+
+        // Cross-task remove must fail closed.
+        assert!(store
+            .remove(directory.path(), "task-other", &cp.checkpoint_id)
+            .unwrap_err()
+            .contains("CHECKPOINT_NOT_FOUND"));
+        assert!(checkpoint_dir
+            .join(format!("{}.json", cp.checkpoint_id))
+            .is_file());
+
+        store
+            .remove(directory.path(), "task-clean", &cp.checkpoint_id)
+            .unwrap();
+        assert!(!checkpoint_dir
+            .join(format!("{}.json", cp.checkpoint_id))
+            .exists());
+        assert!(!checkpoint_dir
+            .join(format!("{}.bin", cp.checkpoint_id))
+            .exists());
+
+        // Listing triggers cleanup, which removes orphan .bin files.
+        assert!(store
+            .list_for_task(directory.path(), "task-clean")
+            .unwrap()
+            .is_empty());
+        assert!(!orphan_bin.exists());
     }
 }

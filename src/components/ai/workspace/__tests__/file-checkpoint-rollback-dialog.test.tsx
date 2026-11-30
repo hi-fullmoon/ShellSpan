@@ -380,4 +380,149 @@ describe('FileCheckpointRollbackDialog', () => {
     const batchBtn = await screen.findByTestId('file-checkpoint-batch-restore');
     expect(batchBtn.querySelector('svg')).toBeNull();
   });
+
+  it('disables single restore while switching previews and refreshes diff on refresh click', async () => {
+    const cp1 = {
+      checkpointId: 'cp-conflict',
+      taskId: 'task-1',
+      targetId: 'local-1',
+      targetKind: 'local' as const,
+      targetPath: '/tmp/conflicted.conf',
+      originalSha256: 'sha-1',
+      originalByteLength: 10,
+      createdAtUnixMs: 1_700_000_000_002,
+      expiresAtUnixMs: 1_700_604_800_002,
+    };
+    const cp2 = {
+      checkpointId: 'cp-clean',
+      taskId: 'task-1',
+      targetId: 'local-1',
+      targetKind: 'local' as const,
+      targetPath: '/tmp/clean.conf',
+      originalSha256: 'sha-2',
+      originalByteLength: 10,
+      createdAtUnixMs: 1_700_000_000_001,
+      expiresAtUnixMs: 1_700_604_800_001,
+    };
+    let resolveSecondPreview!: (value: unknown) => void;
+    invokeListFileCheckpoints.mockResolvedValue([cp1, cp2]);
+    invokePreviewFileCheckpoint
+      .mockResolvedValueOnce({
+        checkpointId: 'cp-conflict',
+        targetPath: '/tmp/conflicted.conf',
+        targetKind: 'local',
+        existedBefore: true,
+        currentExists: true,
+        unchanged: false,
+        modifiedAfterAgent: true,
+        isBinary: false,
+        truncated: false,
+        unifiedDiff: '@@ -1 +1 @@\n-manual\n+orig\n',
+      })
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveSecondPreview = resolve;
+      }))
+      .mockResolvedValueOnce({
+        checkpointId: 'cp-clean',
+        targetPath: '/tmp/clean.conf',
+        targetKind: 'local',
+        existedBefore: true,
+        currentExists: true,
+        unchanged: false,
+        modifiedAfterAgent: false,
+        isBinary: false,
+        truncated: false,
+        unifiedDiff: '@@ -1 +1 @@\n-refreshed\n+orig\n',
+      });
+
+    render(<FileCheckpointRollbackDialog sessionId="session-switch" />);
+    fireEvent.click(await screen.findByTestId('file-checkpoint-rollback-trigger'));
+    expect(await screen.findByTestId('file-checkpoint-conflict-alert')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('/tmp/clean.conf'));
+    const restoreBtn = screen.getByRole('button', { name: 'ai.checkpointRollback.restore' });
+    expect(restoreBtn).toBeDisabled();
+    expect(screen.queryByTestId('file-checkpoint-conflict-alert')).not.toBeInTheDocument();
+
+    resolveSecondPreview({
+      checkpointId: 'cp-clean',
+      targetPath: '/tmp/clean.conf',
+      targetKind: 'local',
+      existedBefore: true,
+      currentExists: true,
+      unchanged: false,
+      modifiedAfterAgent: false,
+      isBinary: false,
+      truncated: false,
+      unifiedDiff: '@@ -1 +1 @@\n-clean-new\n+orig\n',
+    });
+    expect(await screen.findByText(/-clean-new/)).toBeInTheDocument();
+    expect(restoreBtn).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'ai.checkpointRollback.refresh' }));
+    expect(await screen.findByText(/-refreshed/)).toBeInTheDocument();
+  });
+
+  it('keeps dialog mounted with empty state when snapshots disappear and reports forced batch conflicts', async () => {
+    const cp = {
+      checkpointId: 'cp-edge-1',
+      taskId: 'task-1',
+      targetId: 'local-1',
+      targetKind: 'local' as const,
+      targetPath: '/tmp/edge.conf',
+      originalSha256: 'sha-1',
+      originalByteLength: 10,
+      createdAtUnixMs: 1_700_000_000_000,
+      expiresAtUnixMs: 1_700_604_800_000,
+    };
+    invokeListFileCheckpoints
+      .mockResolvedValueOnce([cp])
+      .mockResolvedValueOnce([cp])
+      .mockResolvedValueOnce([cp])
+      .mockResolvedValueOnce([]);
+    invokePreviewFileCheckpoint.mockResolvedValue({
+      checkpointId: 'cp-edge-1',
+      targetPath: '/tmp/edge.conf',
+      targetKind: 'local',
+      existedBefore: true,
+      currentExists: true,
+      unchanged: false,
+      modifiedAfterAgent: false,
+      isBinary: false,
+      truncated: false,
+      unifiedDiff: '@@ -1 +1 @@\n-new\n+old\n',
+    });
+    invokeRestoreFileCheckpoint.mockRejectedValueOnce(
+      new Error('Error: CHECKPOINT_MANUAL_EDIT_CONFLICT: /tmp/edge.conf changed'),
+    );
+    invokeRestoreFileCheckpointsBatch
+      .mockResolvedValueOnce({ restored: [], conflicts: ['cp-edge-1'], failed: [] })
+      .mockResolvedValueOnce({ restored: [], conflicts: ['cp-edge-1'], failed: [] });
+
+    render(<FileCheckpointRollbackDialog sessionId="session-edge" />);
+    fireEvent.click(await screen.findByTestId('file-checkpoint-rollback-trigger'));
+    await screen.findByTestId('file-checkpoint-diff-viewer');
+
+    // Single restore handles "Error: CHECKPOINT_MANUAL_EDIT_CONFLICT" prefix.
+    fireEvent.click(screen.getByRole('button', { name: 'ai.checkpointRollback.restore' }));
+    const confirmButtons = await screen.findAllByRole('button', { name: 'ai.checkpointRollback.restore' });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
+    expect(
+      await screen.findByText('ai.checkpointRollback.confirmConflictRestore:{"path":"/tmp/edge.conf"}'),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+
+    // Forced batch restore reporting a mid-flight conflict shows an error toast instead of silence.
+    fireEvent.click(screen.getByRole('button', { name: 'ai.checkpointRollback.selectAll' }));
+    fireEvent.click(await screen.findByTestId('file-checkpoint-batch-restore'));
+    const batchConfirmButtons = await screen.findAllByRole('button', { name: 'ai.checkpointRollback.restore' });
+    fireEvent.click(batchConfirmButtons[batchConfirmButtons.length - 1]);
+    fireEvent.click(await screen.findByRole('button', { name: 'ai.checkpointRollback.confirmConflictOverwrite' }));
+    await waitFor(() => expect(showError).toHaveBeenCalledWith('ai.error.checkpointManualEditConflict'));
+
+    // Refreshing into an empty list keeps the dialog open and shows empty state.
+    fireEvent.click(screen.getByRole('button', { name: 'ai.checkpointRollback.refresh' }));
+    const emptyStates = await screen.findAllByText('ai.checkpointRollback.empty');
+    expect(emptyStates.length).toBeGreaterThan(0);
+  });
 });

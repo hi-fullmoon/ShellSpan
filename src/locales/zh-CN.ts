@@ -3050,6 +3050,7 @@ export default {
   'ai.error.checkpointNotFound': '该文件快照不存在或已过期。',
   'ai.error.checkpointCorrupted': '文件快照完整性校验失败，已拒绝回滚。',
   'ai.error.checkpointManualEditConflict': '检测到文件在 Agent 修改后又被人工编辑过，请确认冲突后再覆盖回滚。',
+  'ai.error.checkpointTargetMismatch': '该文件快照与当前会话目标不匹配，无法预览或回滚。',
   'ai.error.sandboxReadOnly': '当前连接处于只读沙箱模式，不允许写入或回滚文件。',
   'ai.error.sandboxSessionPolicyChanged': '此连接的沙箱要求已变更。请新建 Agent 会话，或恢复之前的连接配置。',
   'ai.workspace.approval.trashImpact': '仅移动此普通文件，执行前会重新核对内容。可从系统回收站恢复；失败不会改用永久删除。',

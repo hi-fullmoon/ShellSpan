@@ -5096,3 +5096,39 @@ async fn reconcile_recovery_on_unattached_session_settles_to_idle_instead_of_run
     assert_eq!(reconciled.status, AgentSessionStatus::Idle);
     assert!(!reconciled.uncertain_native_effects);
 }
+
+#[tokio::test]
+async fn checkpoint_restore_guard_serializes_unattached_sessions_and_blocks_wake() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = AgentRuntime::default();
+    runtime.configure(root.path().to_path_buf()).unwrap();
+    create(&runtime, "session-restore-guard");
+
+    // Unattached session acquires guard; a second concurrent restore must fail busy.
+    let (guard, snapshot) = runtime
+        .acquire_checkpoint_restore_guard("session-restore-guard")
+        .unwrap();
+    assert_eq!(snapshot.status, AgentSessionStatus::Idle);
+    assert!(runtime
+        .acquire_checkpoint_restore_guard("session-restore-guard")
+        .err()
+        .unwrap()
+        .starts_with("CHECKPOINT_RESTORE_BUSY"));
+
+    // Starting the session while rollback holds the guard must not spawn the driver yet.
+    runtime
+        .start("session-restore-guard", provider(), None)
+        .unwrap();
+    assert_eq!(
+        runtime.wake_with_outcome("session-restore-guard").unwrap(),
+        WakeOutcome::NotStarted
+    );
+
+    drop(guard);
+
+    // After releasing the guard, another restore guard can be acquired cleanly.
+    let (guard_again, _) = runtime
+        .acquire_checkpoint_restore_guard("session-restore-guard")
+        .unwrap();
+    drop(guard_again);
+}

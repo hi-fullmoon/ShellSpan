@@ -225,6 +225,7 @@ impl AgentRuntimeBuilder {
             terminal_submission_gate: Arc::new(Mutex::new(())),
             stopping_sessions: Arc::new(Mutex::new(HashSet::new())),
             recovering_sessions: Arc::new(Mutex::new(HashSet::new())),
+            restoring_checkpoints: Arc::new(Mutex::new(HashSet::new())),
             closing_terminals: Arc::new(Mutex::new(HashSet::new())),
             models: self.models,
             hooks: self.hooks,
@@ -250,6 +251,7 @@ pub(crate) struct AgentRuntime {
     terminal_submission_gate: Arc<Mutex<()>>,
     stopping_sessions: Arc<Mutex<HashSet<String>>>,
     recovering_sessions: Arc<Mutex<HashSet<String>>>,
+    restoring_checkpoints: Arc<Mutex<HashSet<String>>>,
     closing_terminals: Arc<Mutex<HashSet<String>>>,
     models: ModelRegistry,
     hooks: AgentHookBus,
@@ -294,14 +296,17 @@ impl Drop for CheckpointRestoreGuard {
     fn drop(&mut self) {
         if let Some(entry) = self.entry.take() {
             entry.release_driver();
-            if self
-                .runtime
-                .sessions
-                .has_ready_input(&self.session_id)
-                .unwrap_or(false)
-            {
-                let _ = self.runtime.wake(&self.session_id);
-            }
+        }
+        if let Ok(mut restoring) = self.runtime.restoring_checkpoints.lock() {
+            restoring.remove(&self.session_id);
+        }
+        if self
+            .runtime
+            .sessions
+            .has_ready_input(&self.session_id)
+            .unwrap_or(false)
+        {
+            let _ = self.runtime.wake(&self.session_id);
         }
     }
 }
@@ -3309,24 +3314,32 @@ impl AgentRuntime {
         session_id: &str,
     ) -> Result<(CheckpointRestoreGuard, AgentSessionSnapshot), String> {
         self.require_session_not_stopping(session_id)?;
-        let entry = self.agents.get(session_id)?;
-        let guarded_entry = match entry {
-            Some(entry) => {
-                if !entry.try_acquire_driver()? {
-                    return Err(
-                        "CHECKPOINT_RESTORE_BUSY: wait for the Agent session to become idle before rolling back files"
-                            .into(),
-                    );
-                }
-                Some(entry)
+        {
+            let mut restoring = self
+                .restoring_checkpoints
+                .lock()
+                .map_err(|_| "Agent checkpoint restore registry is unavailable".to_string())?;
+            if !restoring.insert(session_id.to_string()) {
+                return Err(
+                    "CHECKPOINT_RESTORE_BUSY: wait for the Agent session to become idle before rolling back files"
+                        .into(),
+                );
             }
-            None => None,
-        };
-        let guard = CheckpointRestoreGuard {
+        }
+        let mut guard = CheckpointRestoreGuard {
             runtime: self.clone(),
             session_id: session_id.to_string(),
-            entry: guarded_entry,
+            entry: None,
         };
+        if let Some(entry) = self.agents.get(session_id)? {
+            if !entry.try_acquire_driver()? {
+                return Err(
+                    "CHECKPOINT_RESTORE_BUSY: wait for the Agent session to become idle before rolling back files"
+                        .into(),
+                );
+            }
+            guard.entry = Some(entry);
+        }
         let snapshot = self.sessions.snapshot(session_id)?;
         if snapshot.status != super::AgentSessionStatus::Idle
             || snapshot.uncertain_native_effects
@@ -3682,6 +3695,15 @@ impl AgentRuntime {
             } else {
                 WakeOutcome::NotStarted
             });
+        }
+        let restoring = self
+            .restoring_checkpoints
+            .lock()
+            .map_err(|_| "Agent checkpoint restore registry is unavailable")?
+            .contains(session_id);
+        if restoring {
+            entry.release_driver();
+            return Ok(WakeOutcome::NotStarted);
         }
         super::driver::spawn_driver_loop(
             self.sessions.clone(),

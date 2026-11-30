@@ -3052,6 +3052,7 @@ export default {
   'ai.error.checkpointNotFound': 'This file snapshot does not exist or has expired.',
   'ai.error.checkpointCorrupted': 'File snapshot integrity check failed; rollback was refused.',
   'ai.error.checkpointManualEditConflict': 'This file was modified manually after the Agent wrote it. Confirm the conflict before overwriting.',
+  'ai.error.checkpointTargetMismatch': 'This file snapshot does not match the active session target and cannot be previewed or rolled back.',
   'ai.error.sandboxReadOnly': 'This connection uses a read-only sandbox and does not allow file rollback.',
   'ai.error.sandboxSessionPolicyChanged': 'This connection’s sandbox requirement changed. Start a new Agent session or restore the previous configuration.',
   'ai.workspace.approval.trashImpact': 'Moves only this regular file after rechecking its contents. Restore it from the system trash; failure never falls back to permanent deletion.',

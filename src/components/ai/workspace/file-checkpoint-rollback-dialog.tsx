@@ -194,6 +194,7 @@ export function FileCheckpointRollbackDialog({
   const loadPreview = useCallback(async (checkpointId: string) => {
     const seq = ++previewRequestSeqRef.current;
     setActiveId(checkpointId);
+    setPreview(null);
     setPreviewLoading(true);
     try {
       const next = await invokePreviewFileCheckpoint(sessionId, checkpointId);
@@ -280,14 +281,23 @@ export function FileCheckpointRollbackDialog({
     }
   };
 
+  const handleRefresh = useCallback(async () => {
+    const previousActiveId = activeIdRef.current;
+    const nextActiveId = await loadList(true);
+    if (nextActiveId && nextActiveId === previousActiveId) {
+      await loadPreview(nextActiveId);
+    }
+  }, [loadList, loadPreview]);
+
   const activeCheckpoint = checkpoints.find((item) => item.checkpointId === activeId) ?? null;
+  const activePreview = preview && preview.checkpointId === activeId ? preview : null;
   const unrestoredIds = checkpoints.filter((item) => !item.restoredAtUnixMs).map((item) => item.checkpointId);
   const allUnrestoredSelected = unrestoredIds.length > 0 && unrestoredIds.every((id) => selectedIds.includes(id));
 
   const parsedDiff = useMemo<ParsedUnifiedDiff | null>(() => {
-    if (!preview || preview.unchanged || preview.isBinary) return null;
-    return parseUnifiedDiff(preview.unifiedDiff);
-  }, [preview]);
+    if (!activePreview || activePreview.unchanged || activePreview.isBinary) return null;
+    return parseUnifiedDiff(activePreview.unifiedDiff);
+  }, [activePreview]);
 
   const toggleSelection = (checkpointId: string, checked: boolean) => {
     setSelectedIds((prev) => (
@@ -325,7 +335,8 @@ export function FileCheckpointRollbackDialog({
       await loadPreview(target.checkpointId);
     } catch (error) {
       const raw = error instanceof Error ? error.message : String(error);
-      if (raw.startsWith('CHECKPOINT_MANUAL_EDIT_CONFLICT') && !conflict) {
+      const normalizedRaw = raw.trim().replace(/^Error:\s*/, '');
+      if (normalizedRaw.startsWith('CHECKPOINT_MANUAL_EDIT_CONFLICT') && !conflict) {
         setSingleConfirm({ checkpoint: target, conflict: true });
         return;
       }
@@ -343,16 +354,20 @@ export function FileCheckpointRollbackDialog({
     setRestoring(true);
     try {
       const result = await invokeRestoreFileCheckpointsBatch(sessionId, checkpointIds, conflictOverwrite);
-      if (result.restored.length > 0 && result.failed.length === 0 && result.conflicts.length === 0) {
+      const unresolvedConflictCount = conflictOverwrite ? result.conflicts.length : 0;
+      const totalFailedCount = result.failed.length + unresolvedConflictCount;
+      if (result.restored.length > 0 && totalFailedCount === 0 && result.conflicts.length === 0) {
         showSuccess(t('ai.checkpointRollback.batchSuccess', { count: result.restored.length }));
         setSelectedIds([]);
-      } else if (result.restored.length > 0 && result.failed.length > 0) {
+      } else if (result.restored.length > 0 && totalFailedCount > 0) {
         showError(t('ai.checkpointRollback.batchPartial', {
           restored: result.restored.length,
-          failed: result.failed.length,
+          failed: totalFailedCount,
         }));
       } else if (result.failed.length > 0) {
         showError(t('ai.checkpointRollback.restoreFailed'));
+      } else if (unresolvedConflictCount > 0) {
+        showError(t('ai.error.checkpointManualEditConflict'));
       } else if (result.restored.length > 0 && result.conflicts.length > 0) {
         showSuccess(t('ai.checkpointRollback.batchSuccess', { count: result.restored.length }));
       }
@@ -373,7 +388,7 @@ export function FileCheckpointRollbackDialog({
     }
   };
 
-  if (checkpoints.length === 0) return null;
+  if (!open && checkpoints.length === 0) return null;
 
   const singleConfirmDescription = singleConfirm
     ? singleConfirm.conflict
@@ -400,23 +415,25 @@ export function FileCheckpointRollbackDialog({
 
   return (
     <>
-      <Tooltip disabled={open}>
-        <TooltipTrigger
-          render={(
-            <AiHeaderIconButton
-              type="button"
-              badgeCount={checkpoints.length}
-              badgeTone="neutral"
-              aria-label={triggerLabel}
-              data-testid="file-checkpoint-rollback-trigger"
-              onClick={() => handleOpenChange(true)}
-            />
-          )}
-        >
-          <FileDiffIcon aria-hidden="true" />
-        </TooltipTrigger>
-        <TooltipContent>{triggerLabel}</TooltipContent>
-      </Tooltip>
+      {checkpoints.length > 0 && (
+        <Tooltip disabled={open}>
+          <TooltipTrigger
+            render={(
+              <AiHeaderIconButton
+                type="button"
+                badgeCount={checkpoints.length}
+                badgeTone="neutral"
+                aria-label={triggerLabel}
+                data-testid="file-checkpoint-rollback-trigger"
+                onClick={() => handleOpenChange(true)}
+              />
+            )}
+          >
+            <FileDiffIcon aria-hidden="true" />
+          </TooltipTrigger>
+          <TooltipContent>{triggerLabel}</TooltipContent>
+        </Tooltip>
+      )}
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <CompactDialogContent className="h-[min(78vh,640px)] w-[min(58rem,calc(100vw-2rem))] max-w-none">
           <CompactDialogHeader
@@ -454,6 +471,8 @@ export function FileCheckpointRollbackDialog({
                       <p className="p-3 text-center text-xs text-muted-foreground">
                         {t('ai.checkpointRollback.loading')}
                       </p>
+                    ) : checkpoints.length === 0 ? (
+                      <PanelEmptyState size="sm" title={t('ai.checkpointRollback.empty')} />
                     ) : checkpoints.map((item) => {
                       const selected = item.checkpointId === activeId;
                       const checked = selectedIds.includes(item.checkpointId);
@@ -559,7 +578,7 @@ export function FileCheckpointRollbackDialog({
                           )}
                         </span>
                       )}
-                      {!previewLoading && preview?.modifiedAfterAgent && !preview.unchanged && (
+                      {!previewLoading && activePreview?.modifiedAfterAgent && !activePreview.unchanged && (
                         <Badge variant="destructive" size="sm">
                           {t('ai.checkpointRollback.badgeConflict')}
                         </Badge>
@@ -575,13 +594,16 @@ export function FileCheckpointRollbackDialog({
 
                 {previewLoading ? (
                   <PanelLoadingState label={t('ai.checkpointRollback.previewLoading')} />
-                ) : !preview ? (
-                  <PanelEmptyState size="sm" title={t('ai.checkpointRollback.selectPrompt')} />
-                ) : preview.unchanged ? (
+                ) : !activePreview ? (
+                  <PanelEmptyState
+                    size="sm"
+                    title={t(checkpoints.length === 0 ? 'ai.checkpointRollback.empty' : 'ai.checkpointRollback.selectPrompt')}
+                  />
+                ) : activePreview.unchanged ? (
                   <PanelEmptyState size="sm" title={t('ai.checkpointRollback.unchanged')} />
                 ) : (
                   <div className="flex min-h-0 flex-1 flex-col">
-                    {preview.modifiedAfterAgent && (
+                    {activePreview.modifiedAfterAgent && (
                       <div className="shrink-0 px-3 pt-3 pb-2">
                         <Alert variant="destructive" size="sm" data-testid="file-checkpoint-conflict-alert">
                           <AlertTriangleIcon aria-hidden="true" />
@@ -591,11 +613,11 @@ export function FileCheckpointRollbackDialog({
                         </Alert>
                       </div>
                     )}
-                    {preview.isBinary ? (
+                    {activePreview.isBinary ? (
                       <PanelEmptyState size="sm" title={t('ai.checkpointRollback.binaryPreview')} />
                     ) : (
                       <>
-                        {preview.truncated && (
+                        {activePreview.truncated && (
                           <div className="shrink-0 border-b border-app-border/50 bg-muted/20 px-3 py-1.5 text-xs text-muted-foreground">
                             {t('ai.checkpointRollback.truncatedDiff')}
                           </div>
@@ -650,7 +672,7 @@ export function FileCheckpointRollbackDialog({
               variant="outline"
               size="sm"
               disabled={loading || restoring}
-              onClick={() => void loadList(true)}
+              onClick={() => void handleRefresh()}
             >
               {t('ai.checkpointRollback.refresh')}
             </Button>
@@ -669,14 +691,14 @@ export function FileCheckpointRollbackDialog({
               )}
               <Button
                 type="button"
-                variant={preview?.modifiedAfterAgent ? 'destructive' : 'default'}
+                variant={activePreview?.modifiedAfterAgent ? 'destructive' : 'default'}
                 size="sm"
-                disabled={!activeCheckpoint || restoring || Boolean(preview?.unchanged)}
+                disabled={!activeCheckpoint || restoring || previewLoading || Boolean(activePreview?.unchanged)}
                 onClick={() => {
                   if (activeCheckpoint) {
                     setSingleConfirm({
                       checkpoint: activeCheckpoint,
-                      conflict: Boolean(preview?.modifiedAfterAgent),
+                      conflict: Boolean(activePreview?.modifiedAfterAgent),
                     });
                   }
                 }}
