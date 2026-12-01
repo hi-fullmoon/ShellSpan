@@ -66,10 +66,18 @@
 
 .agent-visible-terminal-aura {
   box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--terminal-agent-glow) 38%, transparent),
-    inset 0 0 10px color-mix(in srgb, var(--terminal-agent-glow) 11%, transparent),
-    inset 0 0 20px color-mix(in srgb, var(--terminal-agent-glow-secondary) 5%, transparent);
+    inset 0 0 0 1px color-mix(in srgb, var(--terminal-agent-glow) 55%, transparent),
+    inset 0 0 10px color-mix(in srgb, var(--terminal-agent-glow) 15%, transparent),
+    inset 0 0 20px color-mix(in srgb, var(--terminal-agent-glow-secondary) 7%, transparent);
   animation: terminal-agent-glow-pulse 2.8s ease-in-out infinite;
+}
+
+/* Vertical SplitPane dividers use -mt-px to overlap the preceding pane's bottom
+   pixel; inset the aura by 1px there so its bottom edge stays visible above the
+   divider instead of being painted over. */
+[data-direction='vertical'] > [data-slot='resizable-panel']:has(+ [data-slot='split-pane-divider'])
+  .agent-visible-terminal-aura {
+  bottom: 1px;
 }
 
 [data-theme='dark'] .agent-visible-terminal-aura {

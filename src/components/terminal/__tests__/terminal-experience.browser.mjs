@@ -1790,6 +1790,58 @@ try {
       await assertMatchingTabBorders(lowerBar, divider, `vertical-split-lower-focused-${theme}`);
     }
     await upperBar.getByRole('tab', { selected: true }).click();
+    const lowerSessionId = await lowerBar.getByRole('tab', { selected: true }).getAttribute('data-session-tab');
+    assert.ok(lowerSessionId, 'Vertical split lower pane must expose an active session tab');
+    await page.evaluate(([upperId, lowerId]) => {
+      for (const [sessionId, operationId] of [
+        [upperId, 'vertical-split-upper-aura'],
+        [lowerId, 'vertical-split-lower-aura'],
+      ]) {
+        window.runtime.agentTerminalLeaseState.set({
+          sessionId,
+          operationId,
+          agentSessionId: `agent-${operationId}`,
+          state: 'acquired',
+          terminalOwned: false,
+          waitingForUserAction: false,
+          inputBlocked: false,
+          takeoverRequested: false,
+          takeoverFailed: false,
+          requestTakeover: () => {},
+        });
+      }
+    }, [active, lowerSessionId]);
+    try {
+      const upperAura = groups.nth(0).locator('[data-testid="agent-visible-terminal-aura"]');
+      const lowerAura = groups.nth(1).locator('[data-testid="agent-visible-terminal-aura"]');
+      await upperAura.waitFor();
+      await lowerAura.waitFor();
+      const splitAuraMetrics = await page.evaluate(() => {
+        const groupNodes = [...document.querySelectorAll('[data-terminal-group]')];
+        const upperEl = groupNodes[0]?.querySelector('[data-testid="agent-visible-terminal-aura"]');
+        const lowerEl = groupNodes[1]?.querySelector('[data-testid="agent-visible-terminal-aura"]');
+        const dividerEl = document.querySelector('[data-direction="vertical"] > [data-slot="split-pane-divider"]');
+        const upperRect = upperEl?.getBoundingClientRect();
+        const dividerRect = dividerEl?.getBoundingClientRect();
+        return {
+          upperBottomStyle: upperEl ? getComputedStyle(upperEl).bottom : null,
+          lowerBottomStyle: lowerEl ? getComputedStyle(lowerEl).bottom : null,
+          upperClearedDivider: Boolean(upperRect && dividerRect && upperRect.bottom <= dividerRect.top + 0.5),
+        };
+      });
+      assert.deepEqual(splitAuraMetrics, {
+        upperBottomStyle: '1px',
+        lowerBottomStyle: '0px',
+        upperClearedDivider: true,
+      });
+    } finally {
+      await page.evaluate(([upperId, lowerId]) => {
+        window.runtime.agentTerminalLeaseState.clear(upperId, 'vertical-split-upper-aura');
+        window.runtime.agentTerminalLeaseState.clear(lowerId, 'vertical-split-lower-aura');
+      }, [active, lowerSessionId]);
+      await groups.nth(0).locator('[data-testid="agent-visible-terminal-aura"]').waitFor({ state: 'detached' });
+      await groups.nth(1).locator('[data-testid="agent-visible-terminal-aura"]').waitFor({ state: 'detached' });
+    }
     const extraSessionId = await page.evaluate(() => {
       const store = window.runtime.useTerminalStore.getState();
       const sessionId = crypto.randomUUID();
