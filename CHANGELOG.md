@@ -2,7 +2,7 @@
 
 Notable changes to ShellSpan from v2.1.0 onward are documented in this file.
 
-## [v3.0.0-beta.8](https://github.com/hi-fullmoon/ShellSpan/releases/tag/v3.0.0-beta.8) - 2026-11-30
+## [v3.0.0-beta.8](https://github.com/hi-fullmoon/ShellSpan/releases/tag/v3.0.0-beta.8) - 2026-12-01
 
 ### 新增功能
 
