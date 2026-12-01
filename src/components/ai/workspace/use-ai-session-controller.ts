@@ -407,8 +407,10 @@ export function useAiSessionController({
   const providers = useMemo(()=>routeSnapshot ? routeProviderConfigs(routeSnapshot,routeModels) : isTauriRuntime() ? [] : browserProviders,[routeSnapshot,routeModels,browserProviders]);
   const defaultProviderId = useAiSettingsStore((state) => state.defaultProviderId);
   const agentBusyPreference = useAiSettingsStore((state) => state.agentBusyPreference);
-  const preferredAgentPermission = useAgentPermissionStore((state) =>
-    state.preferences[activeTerminalId ?? '']?.mode ?? 'autoApproveReadOnly');
+  const defaultAgentPermission = useAiSettingsStore((state) => state.agentPermissionMode);
+  const terminalAgentPermission = useAgentPermissionStore((state) =>
+    state.preferences[activeTerminalId ?? '']?.mode);
+  const preferredAgentPermission = terminalAgentPermission ?? defaultAgentPermission;
   const provider = useMemo(() => {
     if (routeSnapshot) {
       if (!routeSnapshot.defaultSelection) return undefined;
@@ -2467,7 +2469,7 @@ export function useAiSessionController({
       const terminalSessionId = activeTerminal?.sessionId;
       if (scope === 'terminal' && viewRef.current?.summary.id === sessionId
         && terminalSessionId
-        && viewRef.current.snapshot.value.header.target?.sessionId === terminalSessionId) {
+        && matchesActiveTerminalTarget(viewRef.current, activeTerminal)) {
         useAgentPermissionStore.getState().setMode(terminalSessionId, mode);
       }
     }),

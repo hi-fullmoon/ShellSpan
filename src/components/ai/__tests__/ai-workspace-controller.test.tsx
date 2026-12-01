@@ -320,6 +320,68 @@ it('uses remembered Agent controls for new sessions while historical sessions ke
   })));
 });
 
+it('displays and submits the persisted permission preference when a terminal predates preference subscription', async () => {
+  connectedTerminal();
+  useAiSettingsStore.setState({ agentPermissionMode: 'fullAccess' });
+  useAgentPermissionStore.setState({ preferences: {}, bindings: {} });
+  const agent = adapter({
+    submit: vi.fn(async (_sessionId, input) => ({
+      sessionId: 'agent-persisted', clientOperationId: input.clientOperationId, mode: input.mode,
+    })),
+  });
+  const { result } = renderHook(() => useAiSessionController({ scope: 'terminal', adapter: agent }));
+
+  expect(result.current.selectedPermission).toBe('fullAccess');
+
+  act(() => { result.current.setDraft('Check the service'); result.current.submit('primary'); });
+  await waitFor(() => expect(agent.submit).toHaveBeenCalledWith(null, expect.objectContaining({
+    create: expect.objectContaining({ request: expect.objectContaining({
+      permissionMode: 'operator',
+    }) }),
+  })));
+});
+
+it('remembers permission changes made on a sandbox terminal bound to the active Agent session', async () => {
+  const base = runningAgentView();
+  useTerminalStore.getState().addSession({
+    sessionId: 'terminal-sandbox',
+    title: 'Sandbox',
+    host: 'local',
+    port: 0,
+    username: 'local',
+    ptyInfo: {
+      transportKind: 'localPty',
+      sandboxBinding: {
+        agentSessionId: base.summary.id,
+        kind: 'macNono',
+        workspaceRoot: '/tmp/sandbox',
+        policyDigest: 'digest-1',
+        networkMode: 'blocked',
+      },
+    },
+  });
+  useTerminalStore.getState().setStatus('terminal-sandbox', {
+    sessionId: 'terminal-sandbox',
+    status: 'connected',
+  });
+  useTerminalStore.getState().setActiveSession('terminal-sandbox');
+  const agent = adapter({
+    list: vi.fn(async () => ({ sessions: [base.summary] })),
+    open: vi.fn(async () => base),
+    setPermission: vi.fn(async () => undefined),
+  });
+  const { result } = renderHook(() => useAiSessionController({ scope: 'terminal', adapter: agent }));
+  await waitFor(() => expect(result.current.view?.summary.id).toBe(base.summary.id));
+
+  await act(async () => {
+    await result.current.selectPermission('fullAccess');
+  });
+
+  expect(agent.setPermission).toHaveBeenCalledWith(base.summary.id, 'operator');
+  expect(useAgentPermissionStore.getState().getMode('terminal-sandbox')).toBe('fullAccess');
+  expect(useAiSettingsStore.getState().agentPermissionMode).toBe('fullAccess');
+});
+
 it('keeps Ask session policy separate from remembered Agent controls', async () => {
   useAiSettingsStore.getState().setAgentPermissionMode('autoApproveReadOnly');
   useAiSettingsStore.getState().setAgentExecutionSurface('boundTerminal');
