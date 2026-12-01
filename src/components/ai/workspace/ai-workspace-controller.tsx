@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ShieldCheckIcon, ShieldOffIcon } from 'lucide-react';
 import type { AppSection } from '@/types';
 import { Button } from '@/components/ui/button';
@@ -6,6 +6,7 @@ import { AiControlTooltip } from '../ai-control-tooltip';
 import { useTerminalTaskNavigation } from '@/components/terminal/agent-terminal-task-navigation';
 import { latestTerminalBusyAttempt } from '@/lib/ai/terminal-busy-feedback';
 import { terminalExecutionRecovery } from '@/lib/ai/terminal-execution-recovery';
+import { canContinueOnReconnectedTerminal, isDirectReconnectedTerminal } from '@/lib/ai/reconnected-terminal';
 import { useResolvedModel } from '@/lib/ai/provider-contract';
 import { useFocusStore } from '@/stores/focusStore';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
@@ -185,13 +186,94 @@ export function AiWorkspaceController({
     terminalRecovery,
     reconnectSession,
   ]);
+  const pendingContinueAfterReconnectRef = useRef<{
+    terminalId: string;
+    sessionId: string;
+    started: boolean;
+  } | null>(null);
   const handleReconnectTerminal = activeTerminalId
     ? () => {
       // Stopping must settle first; reconnect must never bypass an active recovery gate.
       if (reconnectActionDisabled) return;
+      if (
+        !terminalRecovery
+        && !uncertainNativeEffects
+        && session
+        && (activeTerminalStatus === 'disconnected' || activeTerminalStatus === 'error')
+      ) {
+        pendingContinueAfterReconnectRef.current = {
+          terminalId: activeTerminalId,
+          sessionId: session.header.sessionId,
+          started: false,
+        };
+      }
       void reconnectSession(activeTerminalId);
     }
     : undefined;
+  const continueOnReconnectedTerminal = controller.continueOnReconnectedTerminal;
+  useEffect(() => {
+    const pending = pendingContinueAfterReconnectRef.current;
+    if (!pending) return;
+    const isSameOrReplacement = activeTerminalId === pending.terminalId
+      || activeTerminal?.replacesSessionId === pending.terminalId
+      || Boolean(activeTerminal?.replacedSessionIds?.includes(pending.terminalId));
+    if (
+      !isSameOrReplacement
+      || !session
+      || session.header.sessionId !== pending.sessionId
+      || terminalRecovery
+      || uncertainNativeEffects
+    ) {
+      pendingContinueAfterReconnectRef.current = null;
+      return;
+    }
+    if (terminalReconnecting || activeTerminalStatus === 'connecting') {
+      pending.started = true;
+      return;
+    }
+    if (activeTerminalStatus === 'connected' && activeTerminal) {
+      // Automatic broker-backed rebinding is already handled by useAiSessionController.
+      if (canContinueOnReconnectedTerminal(session, activeTerminal)) {
+        pendingContinueAfterReconnectRef.current = null;
+        return;
+      }
+      const sessionBlocked = ['running', 'waiting'].includes(session.status)
+        || Boolean(session.header.capabilityScope)
+        || session.inbox.nextTurn.length > 0
+        || session.inbox.nextStep.length > 0
+        || (session.recovery.kind !== 'executionInFlight' && (
+          session.recovery.status === 'available'
+          || session.recovery.status === 'required'
+          || session.recovery.status === 'reconciling'
+          || session.recovery.kind === 'authorizedBeforeExecute'
+        ));
+      if (!isDirectReconnectedTerminal(session, activeTerminal) || sessionBlocked) {
+        pendingContinueAfterReconnectRef.current = null;
+        return;
+      }
+      const integrationReady = session.header.executionSurface !== 'boundTerminal'
+        || (activeTerminal.integrationState === 'ready' && activeTerminal.promptReady === true);
+      if (!integrationReady) return;
+      if (continueOnReconnectedTerminal && !controller.terminalReconnectBusy) {
+        pendingContinueAfterReconnectRef.current = null;
+        continueOnReconnectedTerminal();
+      }
+      return;
+    }
+    if (pending.started && (activeTerminalStatus === 'disconnected' || activeTerminalStatus === 'error')) {
+      pendingContinueAfterReconnectRef.current = null;
+    }
+  }, [
+    activeTerminal,
+    activeTerminalId,
+    activeTerminalStatus,
+    continueOnReconnectedTerminal,
+    controller.terminalReconnectBusy,
+    session,
+    terminalReconnecting,
+    terminalRecovery,
+    uncertainNativeEffects,
+  ]);
   const handleStopAndReconnect = canStopAndReconnect && activeTerminalId
     ? () => {
       if (stoppingForReconnect || controller.composer.phase === 'stopping' || terminalReconnecting) return;
@@ -438,6 +520,8 @@ export function AiWorkspaceController({
       onRetrySync={controller.retrySync}
       onRetryModel={controller.canSubmitAgent ? controller.retryModel : undefined}
       retryingModel={controller.retryingModel}
+      onWakeRetry={controller.wakeRetry}
+      wakingRetry={controller.wakingRetry}
       onOpenModel={openAiSettings}
       onHistory={controller.openSessions}
       onRefreshSessions={controller.refreshSessions}

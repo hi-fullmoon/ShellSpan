@@ -120,10 +120,21 @@ Session, attaches its runtime and resumes that item. Process startup first repai
 committed claim intents, then durably pauses remaining root-session inputs. Merely
 opening a conversation or replaying a receipt does not authorize consuming them.
 
-Automatic model-request retry remains owned by the driver. Manual recovery uses
+Automatic model-request retry remains owned by the driver. While the driver is
+waiting in a retry backoff or network recovery window (`waitingForNetwork`),
+`agent_runtime_wake_retry({ sessionId })` wakes the pending retry delay
+immediately without cancelling the turn. Manual recovery after settlement uses
 `agent_runtime_retry_model({ sessionId, turnId })`, only for the latest settled
 turn whose final model failure is retryable. Configuration failures, pending
-inputs, tool calls in that turn and uncertain effects block this operation.
+inputs, non-observation or unsettled tool calls (including `timedOut`,
+`cancelled`, `uncertain`, `propose_skill`, questions, and skill proposals), and
+uncertain effects block this operation; settled read-only observation tools
+(`none`, `readOnly`, `sensitiveRead`) remain eligible for retry. When a failed
+model attempt preserved interrupted partial text output, manual retry continues
+seamlessly from the interrupted assistant message rather than repeating prior
+sections. When a remote Direct Exec process disconnects with an unknown
+outcome, its `uncertain` tool result retains `data.remoteReceipt` (`pidFile`
+and `exitFile`) so read-only verification can inspect the remote receipt files.
 The native boundary also enforces the recorded provider retry deadline.
 
 The command joins the failed runtime and records a runtime-source recovery input

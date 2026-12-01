@@ -613,6 +613,7 @@ pub fn run() {
             agent_runtime::agent_runtime_interrupt,
             agent_runtime::agent_runtime_resume,
             agent_runtime::agent_runtime_retry_model,
+            agent_runtime::agent_runtime_wake_retry,
             agent_runtime::agent_runtime_approve_tool,
             agent_runtime::agent_runtime_respond_sudo,
             agent_runtime::agent_runtime_reject_tool,

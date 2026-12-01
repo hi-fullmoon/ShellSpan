@@ -4,9 +4,10 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::agent_runtime::native::{
-    current_unix_ms, literal_sudo_command, spawn_local_process_native,
-    spawn_remote_process_with_pid_file_native, spawn_reviewed_local_process_native,
-    ProcessLifecycleNative, ProcessSnapshotNative, RemoteProcessStartNative, ReviewedReadCommand,
+    current_unix_ms, literal_sudo_command, remote_exit_file_for_pid_file,
+    spawn_local_process_native, spawn_remote_process_with_pid_file_native,
+    spawn_reviewed_local_process_native, ProcessLifecycleNative, ProcessSnapshotNative,
+    RemoteProcessStartNative, ReviewedReadCommand,
 };
 
 const DEFAULT_BACKGROUND_PROCESS_TIMEOUT_MS: u64 = 3_600_000;
@@ -23,8 +24,21 @@ fn effective_direct_timeout_ms(
     })
 }
 
+#[cfg(test)]
 fn wrap_posix_remote_pid_command(command: &str, pid_file: &str) -> String {
     format!("printf '%s\\n' \"$$\" > '{pid_file}' 2>/dev/null || true\n{command}")
+}
+
+fn wrap_posix_remote_receipt_command(
+    command: &str,
+    pid_file: &str,
+    exit_file: &str,
+    detach_hup: bool,
+) -> String {
+    let hup = if detach_hup { "trap '' HUP\n" } else { "" };
+    format!(
+        "printf '%s\\n' \"$$\" > '{pid_file}' 2>/dev/null || true\n{hup}(\n{command}\n)\nrc=$?\nprintf '%s\\n' \"$rc\" > '{exit_file}' 2>/dev/null || true\nexit \"$rc\""
+    )
 }
 use crate::agent_runtime::{
     AgentObservedEffectNative, AgentRequestNative, AgentToolCallNative, AgentToolResultNative,
@@ -470,8 +484,12 @@ impl NativeToolEngine {
                 {
                     let pid_file =
                         format!("/tmp/.shellspan-proc-{}.pid", uuid::Uuid::new_v4().simple());
+                    let exit_file = remote_exit_file_for_pid_file(&pid_file);
+                    let detach_hup = arguments.background.unwrap_or(false);
                     (
-                        wrap_posix_remote_pid_command(&command, &pid_file),
+                        wrap_posix_remote_receipt_command(
+                            &command, &pid_file, &exit_file, detach_hup,
+                        ),
                         Some(pid_file),
                     )
                 } else {
@@ -1183,6 +1201,24 @@ fn exec_process_result(
         }
     };
     let truncated = snapshot.stdout_truncated || snapshot.stderr_truncated;
+    let mut data = json!({
+        "channel": "direct",
+        "state": if snapshot.state == ProcessLifecycleNative::Running { "running" } else { "exited" },
+        "terminationConfirmed": snapshot.termination_confirmed,
+        "exitCode": snapshot.exit_code,
+        "stdout": snapshot.stdout,
+        "stderr": snapshot.stderr,
+        "processHandle": snapshot.process_handle,
+        "durationMs": snapshot.completed_at_unix_ms.unwrap_or_else(current_unix_ms)
+            .saturating_sub(snapshot.started_at_unix_ms),
+        "truncated": truncated,
+    });
+    if let Some(receipt) = snapshot.remote_receipt {
+        data["remoteReceipt"] = json!({
+            "pidFile": receipt.pid_file,
+            "exitFile": receipt.exit_file,
+        });
+    }
     AgentToolResultNative {
         request_id: request.request_id.clone(),
         call_id: call.call_id.clone(),
@@ -1196,18 +1232,7 @@ fn exec_process_result(
                 format!("Direct command reached {:?}.", snapshot.state)
             }
         }),
-        data: Some(json!({
-            "channel": "direct",
-            "state": if snapshot.state == ProcessLifecycleNative::Running { "running" } else { "exited" },
-            "terminationConfirmed": snapshot.termination_confirmed,
-            "exitCode": snapshot.exit_code,
-            "stdout": snapshot.stdout,
-            "stderr": snapshot.stderr,
-            "processHandle": snapshot.process_handle,
-            "durationMs": snapshot.completed_at_unix_ms.unwrap_or_else(current_unix_ms)
-                .saturating_sub(snapshot.started_at_unix_ms),
-            "truncated": truncated,
-        })),
+        data: Some(data),
         artifacts: Vec::new(),
         effects: vec![effect.clone()],
         truncated: Some(truncated),
@@ -1471,5 +1496,72 @@ mod tests {
         );
         assert!(wrapped.starts_with("printf '%s\\n' \"$$\" > '/tmp/.shellspan-proc-abc.pid'"));
         assert!(wrapped.ends_with("\nexec python3 -u /tmp/server.py"));
+
+        let fg_receipt = super::wrap_posix_remote_receipt_command(
+            "echo hi",
+            "/tmp/.shellspan-proc-abc.pid",
+            "/tmp/.shellspan-proc-abc.exit",
+            false,
+        );
+        assert!(!fg_receipt.contains("trap '' HUP"));
+        assert!(fg_receipt.contains("/tmp/.shellspan-proc-abc.exit"));
+
+        let bg_receipt = super::wrap_posix_remote_receipt_command(
+            "pnpm build",
+            "/tmp/.shellspan-proc-abc.pid",
+            "/tmp/.shellspan-proc-abc.exit",
+            true,
+        );
+        assert!(bg_receipt.contains("trap '' HUP"));
+        assert!(bg_receipt.contains("/tmp/.shellspan-proc-abc.exit"));
+
+        #[cfg(unix)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let pid_path = dir.path().join("proc.pid");
+            let exit_path = dir.path().join("proc.exit");
+            let script = super::wrap_posix_remote_receipt_command(
+                "exit 42",
+                pid_path.to_str().unwrap(),
+                exit_path.to_str().unwrap(),
+                true,
+            );
+            let status = std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(script)
+                .status()
+                .unwrap();
+            assert_eq!(status.code(), Some(42));
+            let pid_text = std::fs::read_to_string(&pid_path).unwrap();
+            assert!(pid_text.trim().parse::<u32>().is_ok(), "pid={pid_text}");
+            let exit_text = std::fs::read_to_string(&exit_path).unwrap();
+            assert_eq!(exit_text.trim(), "42");
+
+            // Commands that exec-replace the inner shell or install their own EXIT trap
+            // must still write the exit receipt via the outer wrapper shell.
+            for (cmd, expected_code) in [
+                ("exec /bin/sh -c 'exit 17'", 17),
+                ("trap 'echo inner >/dev/null' EXIT\nexit 23", 23),
+            ] {
+                let inner_pid = dir.path().join(format!("proc-{expected_code}.pid"));
+                let inner_exit = dir.path().join(format!("proc-{expected_code}.exit"));
+                let wrapped_cmd = super::wrap_posix_remote_receipt_command(
+                    cmd,
+                    inner_pid.to_str().unwrap(),
+                    inner_exit.to_str().unwrap(),
+                    false,
+                );
+                let inner_status = std::process::Command::new("/bin/sh")
+                    .arg("-c")
+                    .arg(wrapped_cmd)
+                    .status()
+                    .unwrap();
+                assert_eq!(inner_status.code(), Some(expected_code));
+                assert_eq!(
+                    std::fs::read_to_string(&inner_exit).unwrap().trim(),
+                    expected_code.to_string()
+                );
+            }
+        }
     }
 }

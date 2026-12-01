@@ -37,7 +37,7 @@ import { AiTurnRollbackContext } from './ai-turn-changes-summary';
 import { builtinSkills } from '@/lib/ai/builtin-skills';
 import { decodeDocumentMessage, encodeDocumentMessage } from '@/lib/ai/document-message';
 import { AiFailureRecoveryContext } from './ai-failure-recovery';
-import { latestFailureRecovery } from '@/lib/ai/failure-recovery';
+import { latestFailureRecovery, latestUncertainRemoteReceipt } from '@/lib/ai/failure-recovery';
 import { childBudgetExhausted } from '@/lib/ai/subagent-continuation';
 import { terminalExecutionRecovery } from '@/lib/ai/terminal-execution-recovery';
 import { AiTerminalRecoveryNotice } from './ai-terminal-recovery-notice';
@@ -281,6 +281,8 @@ export interface AiWorkspaceRootProps {
   readonly onOpenModel?: () => void;
   readonly onRetryModel?: (turnId: string) => void;
   readonly retryingModel?: boolean;
+  readonly onWakeRetry?: () => void;
+  readonly wakingRetry?: boolean;
   readonly onNewSession?: () => void;
   readonly onHistory?: () => void;
   readonly onRefreshSessions?: () => void;
@@ -389,6 +391,8 @@ export function AiWorkspaceRoot({
   onOpenModel,
   onRetryModel,
   retryingModel = false,
+  onWakeRetry,
+  wakingRetry = false,
   onNewSession,
   onHistory,
   onRefreshSessions,
@@ -798,13 +802,22 @@ export function AiWorkspaceRoot({
     }
     return null;
   }, [canContinueGeneration, conversationNodes]);
+  const failureRecovery = useMemo(
+    () => (view && (!readOnlySession || Boolean(subagent)) && !historicalTargetUnavailable
+      ? latestFailureRecovery(view)
+      : null),
+    [historicalTargetUnavailable, readOnlySession, subagent, view],
+  );
+  const failureRecoveryHandlesPartial = Boolean(
+    onRetryModel && failureRecovery?.kind === 'retry' && failureRecovery.hasPartialText,
+  );
   const continueGenerationContext = useMemo(
-    () => (latestInterruptedAssistantKey ? {
+    () => (latestInterruptedAssistantKey && !failureRecoveryHandlesPartial ? {
       latestAssistantKey: latestInterruptedAssistantKey,
       busy: activeComposerState?.phase === 'submitting' || activeComposerState?.phase === 'stopping',
       onContinue: () => { void onSubmit?.({ content: t('ai.workspace.continuePrompt') }); },
     } : undefined),
-    [activeComposerState?.phase, latestInterruptedAssistantKey, onSubmit, t],
+    [activeComposerState?.phase, failureRecoveryHandlesPartial, latestInterruptedAssistantKey, onSubmit, t],
   );
   const canExportMarkdown = useMemo(
     () => !hero && hasExportableConversationMessages(conversationNodes),
@@ -903,18 +916,34 @@ export function AiWorkspaceRoot({
     </Badge>
   ) : undefined;
 
-  const failureRecovery = useMemo(
-    () => (view && (!readOnlySession || Boolean(subagent)) && !historicalTargetUnavailable
-      ? latestFailureRecovery(view)
+  const uncertainRemoteReceipt = useMemo(
+    () => (failureRecovery?.uncertainEffects
+      ? latestUncertainRemoteReceipt(conversationNodes, failureRecovery.turnId)
       : null),
-    [historicalTargetUnavailable, readOnlySession, subagent, view],
+    [conversationNodes, failureRecovery?.turnId, failureRecovery?.uncertainEffects],
   );
+  const inspectReadOnlyRemote = view?.snapshot.value.header.target?.kind === 'remote'
+    || Boolean(uncertainRemoteReceipt);
   const failureRecoveryContextValue = useMemo(() => ({
     recovery: failureRecovery,
     busy: retryingModel || activeComposerState?.phase === 'submitting' || activeComposerState?.phase === 'stopping',
     onRetry: onRetryModel,
     onSettings: onOpenModel,
-  }), [activeComposerState?.phase, failureRecovery, onOpenModel, onRetryModel, retryingModel]);
+    inspectReadOnlyRemote,
+    onInspectReadOnly: canContinueGeneration && !subagent && failureRecovery?.uncertainEffects
+      ? () => {
+          const content = uncertainRemoteReceipt
+            ? t('ai.error.recovery.inspectReadOnlyReceiptPrompt', {
+                pidFile: uncertainRemoteReceipt.pidFile,
+                exitFile: uncertainRemoteReceipt.exitFile,
+              })
+            : t(inspectReadOnlyRemote
+                ? 'ai.error.recovery.inspectReadOnlyPrompt'
+                : 'ai.error.recovery.inspectReadOnlyLocalPrompt');
+          void onSubmit?.({ content });
+        }
+      : undefined,
+  }), [activeComposerState?.phase, canContinueGeneration, failureRecovery, inspectReadOnlyRemote, onOpenModel, onRetryModel, onSubmit, retryingModel, subagent, t, uncertainRemoteReceipt]);
   const failedDraftRecoveryContextValue = useMemo(() => ({
     composerState,
     syncRecovery: view?.syncRecovery,
@@ -1041,6 +1070,9 @@ export function AiWorkspaceRoot({
               statusReason={view?.statusReason ?? (view?.pendingQuestion ? 'waitingForUserQuestion'
                 : view?.pendingSkillProposal ? 'waitingForSkillProposal'
                 : view?.pendingApproval ? 'toolApprovalPending' : undefined)}
+              activeRetry={view?.activeRetry}
+              wakingRetry={wakingRetry}
+              onWakeRetry={readOnlySession || historicalTargetUnavailable ? undefined : onWakeRetry}
               throughSeq={view?.throughSeq ?? null}
               initialAnchor={scrollAnchor}
               onAnchorChange={onScrollAnchorChange}

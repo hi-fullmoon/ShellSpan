@@ -1108,10 +1108,21 @@ export interface AgentActivityNode {
   readonly data: unknown;
 }
 
+export interface AgentActiveRetry {
+  readonly requestId: string;
+  readonly attempt: number;
+  readonly maxAttempts?: number;
+  readonly delayMs?: number;
+  readonly retryAt?: number;
+  readonly reason: string;
+  readonly isNetworkRecovery: boolean;
+}
+
 export interface AgentActivityProjection {
   readonly sessionId?: string;
   readonly status: AgentSessionRuntimeStatus;
   readonly statusReason?: string;
+  readonly activeRetry?: AgentActiveRetry;
   readonly turns: readonly AgentActivityTurn[];
   /** `null` means the previous plan was retired by a new submission or turn. */
   readonly plan?: Readonly<{

@@ -4,7 +4,7 @@ use std::time::Instant;
 use uuid::Uuid;
 
 use crate::agent_runtime::{
-    cancellable_retry_delay, driver_metrics::TaskTokenBudgetDecision,
+    cancellable_wakeable_retry_delay, driver_metrics::TaskTokenBudgetDecision,
     model_tools::apply_file_edit_budget, request_budget::estimate_request_budget,
     request_log::request_events, skills::SKILL_TOOL, stream_writer::StreamWriter,
     subagent::child_budget_usage, tool_output::READ_TOOL_RESULT, AgentRequestBudget,
@@ -233,6 +233,11 @@ async fn await_pending_retry(
     let Some(pending) = state.pending_retry.take() else {
         return Ok(true);
     };
+    let _retry_wait_guard = ctx.entry.begin_retry_wait();
+    let retry_wake = ctx.entry.retry_wake();
+    let wake_notified = retry_wake.notified();
+    tokio::pin!(wake_notified);
+    wake_notified.as_mut().enable();
     if pending.wait_for_network {
         append_status(
             ctx.sessions,
@@ -268,7 +273,13 @@ async fn await_pending_retry(
             error_code,
         },
     )?;
-    if !cancellable_retry_delay(pending.plan.delay_ms, &ctx.entry.cancellation()).await {
+    if !cancellable_wakeable_retry_delay(
+        pending.plan.delay_ms,
+        &ctx.entry.cancellation(),
+        wake_notified,
+    )
+    .await
+    {
         return Ok(false);
     }
     if pending.wait_for_network {
@@ -1198,6 +1209,20 @@ fn handle_retryable_step_error(
             )?;
         }
         return Ok(ErrorResolution::Settle(StepSettlement::Cancelled));
+    }
+    if !partial_is_empty {
+        let partial = collected
+            .lock()
+            .map_err(|_| "model stream accumulator is unavailable".to_string())?
+            .content();
+        append_interrupted_message(
+            ctx.sessions,
+            ctx.entry,
+            ctx.turn_id,
+            ctx.step_id,
+            partial,
+            AgentStopReason::Other,
+        )?;
     }
     Ok(ErrorResolution::Settle(StepSettlement::Failed(
         model_error_reason(

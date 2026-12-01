@@ -248,6 +248,16 @@ pub(crate) async fn agent_runtime_retry_model(
         .await
 }
 
+#[tauri::command]
+pub(crate) fn agent_runtime_wake_retry(
+    app: AppHandle,
+    runtime: State<'_, AgentRuntime>,
+    input: AgentSessionIdInput,
+) -> Result<bool, String> {
+    configure_runtime(&app, &runtime)?;
+    runtime.wake_retry(&input.session_id)
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct AgentRuntimeModelSelectionInput {

@@ -4477,20 +4477,38 @@ async fn provider_attempt_budgets_cover_disabled_last_attempt_exhaustion_and_ter
                 .count(),
             failures as usize
         );
+        let preserve_exhausted_partial = !success && !terminal;
         assert_eq!(
             events
                 .iter()
                 .filter(|event| matches!(
                     event.payload,
-                    AgentSessionEventPayload::AssistantMessage { .. }
+                    AgentSessionEventPayload::AssistantMessage {
+                        interrupted: false,
+                        ..
+                    }
                 ))
                 .count(),
             usize::from(success)
         );
-        assert!(
-            !serde_json::to_string(&runtime.session("budget").unwrap().surface)
-                .unwrap()
-                .contains("uncommitted attempt")
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(
+                    event.payload,
+                    AgentSessionEventPayload::AssistantMessage {
+                        interrupted: true,
+                        ..
+                    }
+                ))
+                .count(),
+            usize::from(preserve_exhausted_partial)
+        );
+        let surface_json =
+            serde_json::to_string(&runtime.session("budget").unwrap().surface).unwrap();
+        assert_eq!(
+            surface_json.contains("uncommitted attempt"),
+            preserve_exhausted_partial
         );
         let requests = adapter.requests.lock().unwrap();
         for request in requests.iter().skip(1) {

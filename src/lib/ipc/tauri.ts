@@ -745,6 +745,10 @@ export async function invokeRetryAgentModel(input: { sessionId: string; turnId: 
   return invokeLogged<AgentSessionSnapshot>('agent_runtime_retry_model', { input });
 }
 
+export async function invokeWakeAgentRetry(input: AgentSessionIdInput): Promise<boolean> {
+  return invokeLogged<boolean>('agent_runtime_wake_retry', { input });
+}
+
 export async function invokeApproveAgentRuntimeTool(
   input: AgentRuntimeToolDecisionInput,
 ): Promise<AgentSessionSnapshot> {

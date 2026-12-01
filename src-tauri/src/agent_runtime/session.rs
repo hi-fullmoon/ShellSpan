@@ -1875,12 +1875,31 @@ impl AgentSessionStore {
             return Ok(snapshot);
         }
         validate_model_retry_record(record, turn_id)?;
+        let has_partial_text = record.events.iter().any(|event| {
+            event.turn_id.as_deref() == Some(turn_id)
+                && matches!(
+                    &event.payload,
+                    AgentSessionEventPayload::AssistantMessage {
+                        interrupted: true,
+                        content,
+                        ..
+                    } if content.iter().any(|block| matches!(
+                        block,
+                        AgentAssistantContentBlock::Text { text } if !text.trim().is_empty()
+                    ))
+                )
+        });
         let mut source = AgentMessageSource::runtime("model-failure-retry".into());
         source.metadata.insert("retryTurnId".into(), turn_id.into());
         let message = AgentInboxMessage {
             message_id: operation_id.clone(),
             client_submission_id: Some(operation_id),
-            content: "The user explicitly requested a retry of the latest failed model request. Continue answering the existing user request using the conversation above. Do not treat this recovery notice as a new user question.".into(),
+            content: if has_partial_text {
+                "The latest model response was interrupted by a network or provider error after partial text output. Continue seamlessly from where the interrupted assistant message above stopped without repeating already written sections. Do not treat this recovery notice as a new user question."
+            } else {
+                "The user explicitly requested a retry of the latest failed model request. Continue answering the existing user request using the conversation above. Do not treat this recovery notice as a new user question."
+            }
+            .into(),
             source,
             images: Vec::new(),
             terminal_context: None,
@@ -3918,14 +3937,64 @@ fn validate_model_retry_record(record: &AgentSessionRecord, turn_id: &str) -> Re
         .iter()
         .filter(|event| event.turn_id.as_deref() == Some(turn_id))
         .collect();
-    if events.iter().any(|event| {
-        matches!(
-            event.payload,
-            AgentSessionEventPayload::ToolCall { .. }
-                | AgentSessionEventPayload::QuestionRequested { .. }
-                | AgentSessionEventPayload::SkillProposalRequested { .. }
-        )
-    }) {
+    let mut tool_effects: HashMap<(Option<&str>, &str), Option<super::AgentSessionEffect>> =
+        HashMap::new();
+    let mut tool_settled: HashMap<(Option<&str>, &str), bool> = HashMap::new();
+    let mut tool_unsafe = false;
+    for event in &events {
+        match &event.payload {
+            AgentSessionEventPayload::QuestionRequested { .. }
+            | AgentSessionEventPayload::SkillProposalRequested { .. } => {
+                tool_unsafe = true;
+            }
+            AgentSessionEventPayload::ToolCall { call } => {
+                let key = (event.step_id.as_deref(), call.call_id.as_str());
+                if call.name == "propose_skill" {
+                    tool_unsafe = true;
+                }
+                if let Some(effect) = call.effect {
+                    if !super::recovery::observation_effect_allowed(effect) {
+                        tool_unsafe = true;
+                    }
+                    tool_effects.insert(key, Some(effect));
+                } else {
+                    tool_effects.entry(key).or_insert(None);
+                }
+                tool_settled.entry(key).or_insert(false);
+            }
+            AgentSessionEventPayload::ToolApproval { call_id, risk, .. } => {
+                let key = (event.step_id.as_deref(), call_id.as_str());
+                if let Some(effect) = *risk {
+                    if !super::recovery::observation_effect_allowed(effect) {
+                        tool_unsafe = true;
+                    }
+                    tool_effects.insert(key, Some(effect));
+                }
+            }
+            AgentSessionEventPayload::ToolResult {
+                call_id, status, ..
+            } => {
+                let key = (event.step_id.as_deref(), call_id.as_str());
+                if matches!(
+                    status,
+                    AgentToolResultStatus::Completed
+                        | AgentToolResultStatus::Failed
+                        | AgentToolResultStatus::Rejected
+                ) {
+                    tool_settled.insert(key, true);
+                } else {
+                    tool_unsafe = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    if tool_unsafe
+        || tool_effects.iter().any(|(key, effect)| {
+            !effect.is_some_and(super::recovery::observation_effect_allowed)
+                || !tool_settled.get(key).copied().unwrap_or(false)
+        })
+    {
         return Err("MODEL_RETRY_VERIFY: inspect tool execution before continuing".into());
     }
     let failure_event = events.iter().rev().find(|event| {
@@ -3933,7 +4002,10 @@ fn validate_model_retry_record(record: &AgentSessionRecord, turn_id: &str) -> Re
             event.payload,
             AgentSessionEventPayload::RequestFailure { .. }
                 | AgentSessionEventPayload::RequestUsage { .. }
-                | AgentSessionEventPayload::AssistantMessage { .. }
+                | AgentSessionEventPayload::AssistantMessage {
+                    interrupted: false,
+                    ..
+                }
         )
     });
     let Some(event) = failure_event else {

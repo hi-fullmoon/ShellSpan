@@ -65,6 +65,21 @@ impl ProcessLifecycleNative {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct RemoteProcessReceiptNative {
+    pub(crate) pid_file: String,
+    pub(crate) exit_file: String,
+}
+
+pub(crate) fn remote_exit_file_for_pid_file(pid_file: &str) -> String {
+    if let Some(prefix) = pid_file.strip_suffix(".pid") {
+        format!("{prefix}.exit")
+    } else {
+        format!("{pid_file}.exit")
+    }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ProcessSnapshotNative {
     pub(crate) process_handle: String,
     pub(crate) target_id: String,
@@ -84,6 +99,8 @@ pub(crate) struct ProcessSnapshotNative {
     pub(crate) started_at_unix_ms: u64,
     pub(crate) completed_at_unix_ms: Option<u64>,
     pub(crate) error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) remote_receipt: Option<RemoteProcessReceiptNative>,
 }
 
 #[derive(Debug)]
@@ -198,6 +215,7 @@ struct ProcessStateNative {
     termination_confirmed: bool,
     completed_at_unix_ms: Option<u64>,
     error: Option<String>,
+    remote_receipt: Option<RemoteProcessReceiptNative>,
 }
 
 enum ProcessControlNative {
@@ -265,6 +283,7 @@ impl ManagedProcessNative {
                 termination_confirmed: false,
                 completed_at_unix_ms: None,
                 error: None,
+                remote_receipt: None,
             }),
             changed: Condvar::new(),
             controls,
@@ -293,6 +312,17 @@ impl ManagedProcessNative {
         termination_confirmed: bool,
         error: Option<String>,
     ) {
+        self.finish_with_remote_receipt(lifecycle, exit_code, termination_confirmed, error, None);
+    }
+
+    fn finish_with_remote_receipt(
+        &self,
+        lifecycle: ProcessLifecycleNative,
+        exit_code: Option<i32>,
+        termination_confirmed: bool,
+        error: Option<String>,
+        remote_receipt: Option<RemoteProcessReceiptNative>,
+    ) {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
@@ -304,6 +334,7 @@ impl ManagedProcessNative {
         state.termination_confirmed = termination_confirmed;
         state.completed_at_unix_ms = Some(current_unix_ms());
         state.error = error.map(|value| redact_known_secrets(&value, &self.secrets));
+        state.remote_receipt = remote_receipt;
         self.changed.notify_all();
     }
 
@@ -355,6 +386,7 @@ impl ManagedProcessNative {
             started_at_unix_ms: self.started_at_unix_ms,
             completed_at_unix_ms: state.completed_at_unix_ms,
             error: state.error.clone(),
+            remote_receipt: state.remote_receipt.clone(),
         })
     }
 
@@ -473,6 +505,7 @@ impl ManagedProcessNative {
             started_at_unix_ms: self.started_at_unix_ms,
             completed_at_unix_ms: state.completed_at_unix_ms,
             error: state.error.clone(),
+            remote_receipt: state.remote_receipt.clone(),
         }
     }
 
@@ -2239,7 +2272,11 @@ fn run_remote_worker(
         if remote_diagnostic_interrupted(&process, io) {
             return;
         }
-        process.finish(ProcessLifecycleNative::Failed, None, false, Some(error));
+        if error.starts_with("EXECUTION_OUTCOME_UNKNOWN:") {
+            finish_remote_stream_disconnect(&process, pid_file.as_deref(), error);
+        } else {
+            process.finish(ProcessLifecycleNative::Failed, None, false, Some(error));
+        }
         return;
     }
     // Restore blocking mode before the channel is freed on every exit path.
@@ -2293,26 +2330,14 @@ fn run_remote_worker(
             if remote_diagnostic_interrupted(&process, io) {
                 return;
             }
-            if let Some(pid_file) = pid_file.as_deref() {
-                run_remote_auxiliary_command(
-                    &session.target,
-                    &remote_cleanup_pid_file_command(pid_file),
-                );
-            }
-            process.finish(ProcessLifecycleNative::Failed, None, false, Some(error));
+            finish_remote_stream_disconnect(&process, pid_file.as_deref(), error);
             return;
         }
         if let Err(error) = read_remote_stream(&mut channel.stderr(), &process, false) {
             if remote_diagnostic_interrupted(&process, io) {
                 return;
             }
-            if let Some(pid_file) = pid_file.as_deref() {
-                run_remote_auxiliary_command(
-                    &session.target,
-                    &remote_cleanup_pid_file_command(pid_file),
-                );
-            }
-            process.finish(ProcessLifecycleNative::Failed, None, false, Some(error));
+            finish_remote_stream_disconnect(&process, pid_file.as_deref(), error);
             return;
         }
         if channel.eof() {
@@ -2320,22 +2345,25 @@ fn run_remote_worker(
                 if remote_diagnostic_interrupted(&process, io) {
                     return;
                 }
-                if let Some(pid_file) = pid_file.as_deref() {
-                    run_remote_auxiliary_command(
-                        &session.target,
-                        &remote_cleanup_pid_file_command(pid_file),
-                    );
-                }
-                process.finish(ProcessLifecycleNative::Failed, None, false, Some(error));
+                finish_remote_stream_disconnect(&process, pid_file.as_deref(), error);
                 return;
             }
             set_diagnostic_phase(io, "finalization");
-            finish_remote_channel(&process, &mut channel, &controls, deadline, io);
-            if let Some(pid_file) = pid_file.as_deref() {
-                run_remote_auxiliary_command(
-                    &session.target,
-                    &remote_cleanup_pid_file_command(pid_file),
-                );
+            let confirmed = finish_remote_channel(
+                &process,
+                &mut channel,
+                &controls,
+                deadline,
+                io,
+                pid_file.as_deref(),
+            );
+            if confirmed {
+                if let Some(pid_file) = pid_file.as_deref() {
+                    run_remote_auxiliary_command(
+                        &session.target,
+                        &remote_cleanup_receipt_command(pid_file),
+                    );
+                }
             }
             return;
         }
@@ -2374,8 +2402,37 @@ fn remote_signal_command(pid_file: &str, signal: ProcessSignalNative, cleanup: b
     )
 }
 
+#[cfg(test)]
 fn remote_cleanup_pid_file_command(pid_file: &str) -> String {
     format!("rm -f '{pid_file}' 2>/dev/null || true")
+}
+
+fn remote_cleanup_receipt_command(pid_file: &str) -> String {
+    let exit_file = remote_exit_file_for_pid_file(pid_file);
+    format!("rm -f '{pid_file}' '{exit_file}' 2>/dev/null || true")
+}
+
+fn finish_remote_stream_disconnect(
+    process: &ManagedProcessNative,
+    pid_file: Option<&str>,
+    error: String,
+) {
+    let receipt = pid_file.map(|pid| RemoteProcessReceiptNative {
+        pid_file: pid.to_string(),
+        exit_file: remote_exit_file_for_pid_file(pid),
+    });
+    let message = if error.starts_with("EXECUTION_OUTCOME_UNKNOWN:") {
+        error
+    } else {
+        format!("EXECUTION_OUTCOME_UNKNOWN: {error}")
+    };
+    process.finish_with_remote_receipt(
+        ProcessLifecycleNative::Failed,
+        None,
+        false,
+        Some(message),
+        receipt,
+    );
 }
 
 fn run_remote_auxiliary_command(session: &ssh2::Session, command: &str) {
@@ -2433,9 +2490,8 @@ fn terminate_remote_channel(
             &remote_signal_command(pid_file, ProcessSignalNative::Kill, true),
         );
         exited = wait_remote_channel_eof(process, channel, Duration::from_secs(2));
-    } else {
-        run_remote_auxiliary_command(session, &remote_cleanup_pid_file_command(pid_file));
     }
+    run_remote_auxiliary_command(session, &remote_cleanup_receipt_command(pid_file));
     if exited {
         let close_deadline = Instant::now() + Duration::from_secs(2);
         while Instant::now() < close_deadline {
@@ -2530,12 +2586,13 @@ fn finish_remote_channel(
     controls: &mpsc::Receiver<ProcessControlNative>,
     deadline: Instant,
     io: Option<&DiagnosticProcessIo>,
-) {
+    pid_file: Option<&str>,
+) -> bool {
     loop {
         if remote_diagnostic_interrupted(process, io)
             || remote_finalization_interrupted(process, channel, controls, deadline)
         {
-            return;
+            return false;
         }
         match channel.wait_close() {
             Ok(()) => break,
@@ -2544,15 +2601,14 @@ fn finish_remote_channel(
             }
             Err(error) => {
                 if remote_diagnostic_interrupted(process, io) {
-                    return;
+                    return false;
                 }
-                process.finish(
-                    ProcessLifecycleNative::Failed,
-                    None,
-                    false,
-                    Some(format!("Failed to close remote process channel: {error}")),
+                finish_remote_stream_disconnect(
+                    process,
+                    pid_file,
+                    format!("Failed to close remote process channel: {error}"),
                 );
-                return;
+                return false;
             }
         }
     }
@@ -2560,29 +2616,26 @@ fn finish_remote_channel(
         if remote_diagnostic_interrupted(process, io)
             || remote_finalization_interrupted(process, channel, controls, deadline)
         {
-            return;
+            return false;
         }
         match channel.exit_status() {
             Ok(code) => {
                 process.finish(ProcessLifecycleNative::Exited, Some(code), true, None);
-                return;
+                return true;
             }
             Err(error) if error.code() == ErrorCode::Session(LIBSSH2_ERROR_EAGAIN) => {
                 thread::sleep(PROCESS_POLL_INTERVAL);
             }
             Err(error) => {
                 if remote_diagnostic_interrupted(process, io) {
-                    return;
+                    return false;
                 }
-                process.finish(
-                    ProcessLifecycleNative::Failed,
-                    None,
-                    false,
-                    Some(format!(
-                        "Failed to read remote process exit status: {error}"
-                    )),
+                finish_remote_stream_disconnect(
+                    process,
+                    pid_file,
+                    format!("Failed to read remote process exit status: {error}"),
                 );
-                return;
+                return false;
             }
         }
     }
@@ -3054,5 +3107,44 @@ mod tests {
             tx,
         );
         registry.insert(next).unwrap();
+    }
+
+    #[test]
+    fn remote_stream_disconnect_preserves_receipt_and_marks_outcome_unknown() {
+        assert_eq!(
+            super::remote_exit_file_for_pid_file("/tmp/.shellspan-proc-123.pid"),
+            "/tmp/.shellspan-proc-123.exit"
+        );
+        assert_eq!(
+            super::remote_cleanup_receipt_command("/tmp/.shellspan-proc-123.pid"),
+            "rm -f '/tmp/.shellspan-proc-123.pid' '/tmp/.shellspan-proc-123.exit' 2>/dev/null || true"
+        );
+        let (tx, _rx) = mpsc::channel();
+        let process = ManagedProcessNative::new(
+            "task-1".into(),
+            "req-1".into(),
+            "remote-1".into(),
+            AgentExecutionChannelNative::Direct,
+            Vec::new(),
+            tx,
+        );
+        super::finish_remote_stream_disconnect(
+            &process,
+            Some("/tmp/.shellspan-proc-123.pid"),
+            "SSH transport disconnected".into(),
+        );
+        let snapshot = process.snapshot().unwrap();
+        assert!(!snapshot.termination_confirmed);
+        assert!(snapshot
+            .error
+            .as_deref()
+            .is_some_and(|e| e.starts_with("EXECUTION_OUTCOME_UNKNOWN:")));
+        assert_eq!(
+            snapshot.remote_receipt,
+            Some(super::RemoteProcessReceiptNative {
+                pid_file: "/tmp/.shellspan-proc-123.pid".into(),
+                exit_file: "/tmp/.shellspan-proc-123.exit".into(),
+            })
+        );
     }
 }

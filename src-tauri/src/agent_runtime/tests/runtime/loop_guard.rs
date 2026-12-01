@@ -512,6 +512,106 @@ async fn network_recovery_wait_can_be_cancelled_without_another_request() {
 }
 
 #[tokio::test]
+async fn network_recovery_wait_can_be_woken_immediately() {
+    let model = FakeAdapter::new(vec![
+        FakeScript::Error(disconnected_model_error()),
+        reply("recovered immediately", &[]),
+    ]);
+    let (_root, runtime) = configured_with(
+        model.clone(),
+        AgentDriverConfig {
+            retry_policy: RetryPolicy {
+                max_attempts: 1,
+                initial_delay_ms: 0,
+                max_delay_ms: 0,
+                max_server_delay_ms: 0,
+                jitter_ratio: 0.0,
+            },
+            network_recovery_initial_delay_ms: 30_000,
+            ..AgentDriverConfig::default()
+        },
+    );
+    let id = "network-wait-wake";
+    create(&runtime, id);
+    assert!(!runtime.wake_retry(id).unwrap());
+    runtime
+        .followup(id, "initial".into(), "respond".into())
+        .unwrap();
+    runtime.start(id, provider(), None).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            if runtime.session(id).unwrap().status == AgentSessionStatus::Waiting {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(runtime.wake_retry(id).unwrap());
+    tokio::time::timeout(std::time::Duration::from_secs(2), runtime.await_idle(id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(model.request_count(), 2);
+    assert_eq!(
+        runtime.session(id).unwrap().status,
+        AgentSessionStatus::Idle
+    );
+    assert!(!runtime.wake_retry(id).unwrap());
+}
+
+#[tokio::test]
+async fn exhausted_retryable_failure_preserves_partial_streaming_output() {
+    let model = FakeAdapter::new(vec![FakeScript::PartialError {
+        deltas: vec![StreamDelta::Text {
+            index: 0,
+            text: "partial triage summary".into(),
+        }],
+        error: NormalizedModelError::new(
+            NormalizedModelErrorKind::Retryable,
+            "upstream unavailable",
+        ),
+    }]);
+    let (_root, runtime) = configured_with(
+        model,
+        AgentDriverConfig {
+            retry_policy: RetryPolicy {
+                max_attempts: 1,
+                initial_delay_ms: 0,
+                max_delay_ms: 0,
+                max_server_delay_ms: 0,
+                jitter_ratio: 0.0,
+            },
+            ..AgentDriverConfig::default()
+        },
+    );
+    let id = "partial-exhausted";
+    create(&runtime, id);
+    runtime
+        .followup(id, "initial".into(), "summarize".into())
+        .unwrap();
+    runtime.start(id, provider(), None).unwrap();
+    runtime.await_idle(id).await.unwrap();
+    assert_eq!(
+        runtime.session(id).unwrap().status,
+        AgentSessionStatus::Failed
+    );
+    let events = all_events(&runtime, id);
+    assert!(events.iter().any(|event| matches!(
+        &event.payload,
+        AgentSessionEventPayload::AssistantMessage {
+            interrupted: true,
+            content,
+            ..
+        } if content.iter().any(|block| matches!(
+            block,
+            crate::agent_runtime::AgentAssistantContentBlock::Text { text } if text == "partial triage summary"
+        ))
+    )));
+}
+
+#[tokio::test]
 async fn queued_followup_runs_after_stalled_turn_is_closed() {
     let mut third = response("");
     third.finish_reason = ModelFinishReason::ToolCalls;

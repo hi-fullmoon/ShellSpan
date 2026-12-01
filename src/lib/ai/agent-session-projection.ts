@@ -697,6 +697,8 @@ function createActivityProjection() {
   const artifacts: AgentActivityProjection['context']['artifacts'][number][] = [];
   let status: AgentSessionRuntimeStatus = 'idle';
   let statusReason: string | undefined;
+  let activeRetry: AgentActivityProjection['activeRetry'];
+  const failureMaxAttemptsByRequest = new Map<string, number>();
   let plan: AgentActivityProjection['plan'];
   let planTurnId: string | undefined;
   let activeTurnId: string | undefined;
@@ -797,6 +799,9 @@ function createActivityProjection() {
         status = event.data.status;
         if (status !== 'running' && status !== 'waiting') liveCompactions.clear();
         statusReason = event.data.reason;
+        if (status !== 'waiting' || statusReason !== 'waitingForNetwork') {
+          activeRetry = undefined;
+        }
         const current = agents.get(event.sessionId);
         agents.set(event.sessionId, {
           sessionId: event.sessionId,
@@ -814,12 +819,14 @@ function createActivityProjection() {
         liveCompactions.clear();
         status = 'idle';
         statusReason = undefined;
+        activeRetry = undefined;
         activeTurnId = undefined;
         break;
       case 'session/ended':
         liveCompactions.clear();
         status = event.data.status;
         statusReason = event.data.reason;
+        activeRetry = undefined;
         activeTurnId = undefined;
         break;
       case 'agent/inbox/spliced':
@@ -848,6 +855,7 @@ function createActivityProjection() {
           if (turnId === event.turnId) liveCompactions.delete(id);
         }
         if (event.turnId === activeTurnId) activeTurnId = undefined;
+        activeRetry = undefined;
         const turn = ensureTurn(event);
         turn.endedAt = event.timeUnixMs;
         turn.endReason = event.data.reason;
@@ -861,6 +869,7 @@ function createActivityProjection() {
         break;
       }
       case 'step/end': {
+        activeRetry = undefined;
         const step = ensureStep(event);
         step.endedAt = event.timeUnixMs;
         step.endReason = event.data.reason;
@@ -871,6 +880,9 @@ function createActivityProjection() {
       case 'request/start': {
         if (event.type === 'request/header') headers.set(event.data.requestId, event.data);
         if (event.type === 'request/header' && event.data.snapshotReason !== undefined) break;
+        if (activeRetry?.requestId === event.data.requestId) {
+          activeRetry = undefined;
+        }
         const header = event.type === 'request/header'
           ? event.data
           : headers.get(event.data.headerRequestId);
@@ -914,6 +926,20 @@ function createActivityProjection() {
       }
       case 'request/retry': {
         pendingRetryReason.set(event.data.requestId, event.data.reason);
+        const maxAttempts = event.data.previousRequestId
+          ? failureMaxAttemptsByRequest.get(event.data.previousRequestId)
+          : undefined;
+        activeRetry = {
+          requestId: event.data.requestId,
+          attempt: event.data.attempt,
+          ...(maxAttempts !== undefined ? { maxAttempts } : {}),
+          ...(event.data.delayMs !== undefined
+            ? { delayMs: event.data.delayMs, retryAt: event.timeUnixMs + event.data.delayMs }
+            : {}),
+          reason: event.data.reason,
+          isNetworkRecovery: statusReason === 'waitingForNetwork'
+            || event.data.reason.startsWith('network recovery'),
+        };
         updateActivityRequest(event.data.requestId, event, (request) => ({
           ...request,
           attempt: event.data.attempt,
@@ -922,6 +948,7 @@ function createActivityProjection() {
         break;
       }
       case 'request/failure': {
+        failureMaxAttemptsByRequest.set(event.data.requestId, event.data.maxAttempts);
         updateActivityRequest(event.data.requestId, event, (request) => withRequestTiming({
           ...request,
           finishReason: 'error',
@@ -1113,6 +1140,7 @@ function createActivityProjection() {
       sessionId: events[0]?.sessionId,
       status: liveCompactions.size > 0 ? 'running' : status,
       statusReason,
+      ...(activeRetry ? { activeRetry } : {}),
       turns: projectedTurns,
       plan,
       planActive: Boolean(plan?.steps.length && planTurnId && planTurnId === activeTurnId),

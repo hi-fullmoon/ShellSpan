@@ -2416,6 +2416,13 @@ impl AgentRuntime {
         self.stop_session(session_id, true).await
     }
 
+    pub(crate) fn wake_retry(&self, session_id: &str) -> Result<bool, String> {
+        Ok(self
+            .agents
+            .get(session_id)?
+            .is_some_and(|entry| entry.wake_retry()))
+    }
+
     pub(crate) async fn interrupt(&self, session_id: &str) -> Result<AgentSessionSnapshot, String> {
         let snapshot = self.sessions.snapshot(session_id)?;
         if snapshot.header.subagent.is_some() {

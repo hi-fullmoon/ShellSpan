@@ -1,5 +1,5 @@
-import { cleanup, render } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { act, cleanup, render } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AiConversation } from '../workspace/ai-conversation';
 import { projectAgentChatNodes } from '@/lib/ai/conversation-projection';
 import { initI18n } from '@/locales';
@@ -185,5 +185,134 @@ it.each([
     rerender(<AiConversation nodes={nodes} status="waiting" statusReason={reason} runningIndicator="none" throughSeq={null} />);
     expect(container.querySelector('[data-ai-running-indicator]')).toBeNull();
     unmount();
+  }
+});
+
+it('shows network recovery countdown, immediate retry action, and offline state', async () => {
+  const originalOnLine = Object.getOwnPropertyDescriptor(Navigator.prototype, 'onLine');
+  const setOnLine = (value: boolean) => {
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value });
+  };
+  try {
+    setOnLine(true);
+    useAppStore.setState({ locale: 'zh-CN' });
+    await initI18n('zh-CN');
+    let woken = 0;
+    const retryAt = Date.now() + 12_000;
+    const activeRetry = {
+      requestId: 'req-2',
+      attempt: 4,
+      maxAttempts: 8,
+      delayMs: 12_000,
+      retryAt,
+      reason: 'network recovery after model transport failure',
+      isNetworkRecovery: true,
+    };
+    const { container, rerender, unmount } = render(
+      <AiConversation
+        nodes={nodes}
+        status="waiting"
+        statusReason="waitingForNetwork"
+        activeRetry={activeRetry}
+        onWakeRetry={() => { woken += 1; }}
+        throughSeq={null}
+      />,
+    );
+    expect(container.querySelector('[data-ai-running-indicator]')).toHaveTextContent('等待网络恢复，12 秒后重试（第 4/8 次）');
+    const retryNow = container.querySelector('[data-ai-wake-retry]') as HTMLButtonElement;
+    expect(retryNow).not.toBeNull();
+    expect(retryNow).toHaveTextContent('立即重试');
+    retryNow.click();
+    expect(woken).toBe(1);
+
+    setOnLine(false);
+    act(() => {
+      window.dispatchEvent(new Event('offline'));
+    });
+    rerender(
+      <AiConversation
+        nodes={nodes}
+        status="waiting"
+        statusReason="waitingForNetwork"
+        activeRetry={activeRetry}
+        onWakeRetry={() => { woken += 1; }}
+        throughSeq={null}
+      />,
+    );
+    expect(container.querySelector('[data-ai-running-indicator]')).toHaveTextContent('当前设备已离线，联网后将自动重试');
+    // Manual retry stays available even when navigator.onLine reports false (e.g. localhost/LAN).
+    const offlineRetryNow = container.querySelector('[data-ai-wake-retry]') as HTMLButtonElement;
+    expect(offlineRetryNow).not.toBeNull();
+    offlineRetryNow.click();
+    expect(woken).toBe(2);
+    unmount();
+  } finally {
+    if (originalOnLine) {
+      Object.defineProperty(Navigator.prototype, 'onLine', originalOnLine);
+    } else {
+      delete (window.navigator as { onLine?: boolean }).onLine;
+    }
+  }
+});
+
+it('shows a calm slow-response hint after 15s of silence and resets when new output arrives', async () => {
+  vi.useFakeTimers();
+  try {
+    useAppStore.setState({ locale: 'zh-CN' });
+    await initI18n('zh-CN');
+    const { container, rerender, unmount } = render(
+      <AiConversation nodes={nodes} status="running" throughSeq={1} />,
+    );
+    expect(container.querySelector('[data-ai-running-indicator]')).toHaveTextContent('处理中');
+    await act(async () => {
+      vi.advanceTimersByTime(15_000);
+    });
+    expect(container.querySelector('[data-ai-running-indicator]')).toHaveTextContent('响应较慢，仍在等待模型输出…');
+    rerender(<AiConversation nodes={nodes} status="running" throughSeq={2} />);
+    expect(container.querySelector('[data-ai-running-indicator]')).toHaveTextContent('处理中');
+    unmount();
+
+    // Mid-stream stall renders only one slow-response hint instead of duplicating it in the process trigger.
+    const midStreamNodes = projectAgentChatNodes([
+      {
+        version: 5,
+        sessionId: 'session-1',
+        seq: 0,
+        timeUnixMs: 1_700_000_000_000,
+        turnId: 'turn-1',
+        type: 'turn/start',
+      },
+      {
+        version: 5,
+        sessionId: 'session-1',
+        seq: 1,
+        timeUnixMs: 1_700_000_000_100,
+        turnId: 'turn-1',
+        stepId: 'step-1',
+        type: 'assistant/chunk',
+        data: { requestId: 'req-1', reasoningDelta: 'thinking...' },
+      },
+      {
+        version: 5,
+        sessionId: 'session-1',
+        seq: 2,
+        timeUnixMs: 1_700_000_000_200,
+        turnId: 'turn-1',
+        stepId: 'step-1',
+        type: 'assistant/chunk',
+        data: { requestId: 'req-1', textDelta: 'partial answer' },
+      },
+    ]);
+    const midStream = render(
+      <AiConversation nodes={midStreamNodes} status="running" throughSeq={2} />,
+    );
+    await act(async () => {
+      vi.advanceTimersByTime(15_000);
+    });
+    const slowMatches = (midStream.container.textContent ?? '').match(/响应较慢，仍在等待模型输出…/g) ?? [];
+    expect(slowMatches).toHaveLength(1);
+    midStream.unmount();
+  } finally {
+    vi.useRealTimers();
   }
 });

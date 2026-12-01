@@ -207,6 +207,8 @@ export interface AiSessionController {
   readonly retrySync: () => Promise<void>;
   readonly retryModel: (turnId: string) => void;
   readonly retryingModel: boolean;
+  readonly wakeRetry: () => void;
+  readonly wakingRetry: boolean;
   readonly openSessions: () => void;
   readonly openSession: (summary: AiSessionSummary) => void;
   readonly newSession: () => void;
@@ -494,7 +496,9 @@ export function useAiSessionController({
   const viewRef = useRef(view);
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [retryingModelSession, setRetryingModelSession] = useState<string | null>(null);
+  const [wakingRetrySession, setWakingRetrySession] = useState<string | null>(null);
   const modelRetryPending = useRef(false);
+  const wakeRetryPending = useRef(false);
   const settingsPending = useRef(false);
   const currentProviderConfig = useCallback((): AiProviderConfig => {
     const selection = viewRef.current?.snapshot.value.header.modelSelection;
@@ -2378,6 +2382,47 @@ export function useAiSessionController({
     }
   };
 
+  const wakeRetry = useCallback(() => {
+    const current = viewRef.current;
+    const context = submissionContextRef.current;
+    if (!current || current.status !== 'waiting' || current.statusReason !== 'waitingForNetwork'
+      || readOnlySession || historicalTargetUnavailable
+      || wakeRetryPending.current || !adapter.wakeRetry) return;
+    const sessionId = current.summary.id;
+    wakeRetryPending.current = true;
+    setWakingRetrySession(sessionId);
+    void adapter.wakeRetry(sessionId).catch(error => {
+      if (mountedRef.current && submissionContextRef.current === context) {
+        toast.error(aiErrorMessage(normalizeAiSessionError(error).message, t));
+      }
+    }).finally(() => {
+      wakeRetryPending.current = false;
+      if (mountedRef.current) setWakingRetrySession(null);
+    });
+  }, [adapter, historicalTargetUnavailable, readOnlySession, t]);
+
+  const waitingForNetworkSessionId = view?.status === 'waiting' && view.statusReason === 'waitingForNetwork'
+    ? view.summary.id
+    : null;
+  useEffect(() => {
+    if (!waitingForNetworkSessionId || !adapter.wakeRetry) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const handleOnline = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (viewRef.current?.summary.id === waitingForNetworkSessionId) {
+          wakeRetry();
+        }
+      }, 300);
+    };
+    window.addEventListener('online', handleOnline);
+    return () => {
+      if (timer !== undefined) clearTimeout(timer);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [adapter, wakeRetry, waitingForNetworkSessionId]);
+
   return {
     submissionContext: submissionContextRef.current,
     imageDraft: {
@@ -2694,6 +2739,8 @@ export function useAiSessionController({
         : focusCommandsUnavailable ? t('focus.terminalCommandsUnavailable') : null),
     dismissError: () => dispatch({ type: 'error.dismissed' }),
     retryingModel: retryingModelSession === view?.summary.id,
+    wakingRetry: wakingRetrySession === view?.summary.id,
+    wakeRetry,
     retryModel: (turnId) => {
       const current = viewRef.current;
       const recovery = current && latestFailureRecovery(current);
