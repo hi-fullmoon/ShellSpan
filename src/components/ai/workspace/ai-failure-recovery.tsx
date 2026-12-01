@@ -53,6 +53,7 @@ export function AiFailureRecoveryAction({ turnId }: { readonly turnId: string | 
         {showInspect && (
           <AiNoticeAction
             data-ai-inspect-readonly=""
+            className="text-xs"
             disabled={context.busy}
             aria-busy={context.busy || undefined}
             onClick={context.onInspectReadOnly}
@@ -69,14 +70,14 @@ export function AiFailureRecoveryAction({ turnId }: { readonly turnId: string | 
     );
   }
   if (recovery.kind === 'settings') {
-    return context.onSettings && <AiNoticeAction disabled={context.busy} onClick={context.onSettings}>
+    return context.onSettings && <AiNoticeAction className="text-xs" disabled={context.busy} onClick={context.onSettings}>
       {t('ai.error.recovery.settings')}
     </AiNoticeAction>;
   }
   if (!context.onRetry) return null;
   const seconds = Math.max(0, Math.ceil(((retryAt ?? 0) - now) / 1000));
   const retryButton = (
-    <AiNoticeAction disabled={context.busy || seconds > 0}
+    <AiNoticeAction className="text-xs" disabled={context.busy || seconds > 0}
       aria-busy={context.busy || undefined} onClick={() => context.onRetry?.(recovery.turnId)}>
       {context.busy
         ? t('ai.error.recovery.retrying')
@@ -93,7 +94,7 @@ export function AiFailureRecoveryAction({ turnId }: { readonly turnId: string | 
       {showSettingsHint && (
         <AiNoticeAction
           data-ai-check-model=""
-          className="text-muted-foreground hover:text-foreground"
+          className="text-xs text-muted-foreground hover:text-foreground"
           disabled={context.busy}
           onClick={context.onSettings}
         >

@@ -673,8 +673,8 @@ function ErrorNodeView({ node }: { readonly node: AiConversationNodeOf<'error'> 
         <span className="ai-turn-error-title mr-1.5">{t('ai.requestFailed')}</span>
         <span>{errorNodeMessage(node, t)}</span>
         <Collapsible className="ai-error-details">
-          <div className="flex min-w-0 flex-wrap items-center gap-1">
-            <CollapsibleTrigger render={<AiNoticeAction className="text-muted-foreground" />}>{t('ai.error.details')}</CollapsibleTrigger>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+            <CollapsibleTrigger render={<AiNoticeAction className="text-xs text-muted-foreground" />}>{t('ai.error.details')}</CollapsibleTrigger>
             <AiFailureRecoveryAction turnId={node.turnId} />
           </div>
           <CollapsibleContent>

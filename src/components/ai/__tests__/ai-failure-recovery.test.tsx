@@ -68,6 +68,8 @@ describe('failed model recovery actions', () => {
         </AiFailureRecoveryContext.Provider>,
       );
       const checkModel = screen.getByRole('button', { name: '检查模型/代理' });
+      expect(checkModel).toHaveClass('text-xs');
+      expect(checkModel).not.toHaveClass('text-[11px]');
       fireEvent.click(checkModel);
       expect(openedSettings).toBe(1);
 

@@ -135,6 +135,7 @@ const AgentWaitingIndicator = memo(function AgentWaitingIndicator({
       {marker}
       <AiNoticeAction
         data-ai-wake-retry=""
+        className="text-xs"
         disabled={wakingRetry}
         aria-busy={wakingRetry || undefined}
         onClick={onWakeRetry}
