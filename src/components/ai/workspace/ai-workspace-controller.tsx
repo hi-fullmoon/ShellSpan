@@ -140,16 +140,63 @@ export function AiWorkspaceController({
     : realTerminalState !== 'ready'
       ? realTerminalState
       : null;
+  const [pendingReconnectTerminalId, setPendingReconnectTerminalId] = useState<string | null>(null);
   const reconnectActionDisabled = terminalReconnecting
     || controller.composer.phase === 'stopping'
     || Boolean(terminalRecovery && terminalRecovery.needsStop)
     || controller.view?.status === 'running'
     || controller.view?.status === 'waiting';
+  const canStopAndReconnect = Boolean(
+    activeTerminalId
+    && terminalNeedsRecovery
+    && agentTurnActive
+    && !terminalReconnecting
+    && !(terminalRecovery && terminalRecovery.needsStop),
+  );
+  const stoppingForReconnect = Boolean(
+    pendingReconnectTerminalId && pendingReconnectTerminalId === activeTerminalId,
+  );
+  useEffect(() => {
+    if (!pendingReconnectTerminalId) return;
+    if (
+      activeTerminalId !== pendingReconnectTerminalId
+      || activeTerminalStatus !== 'connected'
+      || !terminalNeedsRecovery
+    ) {
+      setPendingReconnectTerminalId(null);
+      return;
+    }
+    if (
+      agentTurnActive
+      || terminalReconnecting
+      || Boolean(terminalRecovery && terminalRecovery.needsStop)
+    ) {
+      return;
+    }
+    setPendingReconnectTerminalId(null);
+    void reconnectSession(activeTerminalId);
+  }, [
+    pendingReconnectTerminalId,
+    activeTerminalId,
+    activeTerminalStatus,
+    terminalNeedsRecovery,
+    agentTurnActive,
+    terminalReconnecting,
+    terminalRecovery,
+    reconnectSession,
+  ]);
   const handleReconnectTerminal = activeTerminalId
     ? () => {
       // Stopping must settle first; reconnect must never bypass an active recovery gate.
       if (reconnectActionDisabled) return;
       void reconnectSession(activeTerminalId);
+    }
+    : undefined;
+  const handleStopAndReconnect = canStopAndReconnect && activeTerminalId
+    ? () => {
+      if (stoppingForReconnect || controller.composer.phase === 'stopping' || terminalReconnecting) return;
+      setPendingReconnectTerminalId(activeTerminalId);
+      controller.stop();
     }
     : undefined;
   const imageDraftVisible = Boolean(
@@ -366,7 +413,10 @@ export function AiWorkspaceController({
             blockedAttempt={blockedAttempt}
             switchDirectLockedByUncertain={!configuringContinuation && !agentTurnActive && uncertainNativeEffects}
             reconnectDisabled={reconnectActionDisabled}
+            stopAndReconnectDisabled={terminalReconnecting || controller.composer.phase === 'stopping'}
+            stoppingForReconnect={stoppingForReconnect || (canStopAndReconnect && controller.composer.phase === 'stopping')}
             onReconnectTerminal={handleReconnectTerminal}
+            onStopAndReconnect={handleStopAndReconnect}
             onSwitchDirect={focusMode || controller.selectedExecutionSurface === 'direct'
               ? undefined : () => controller.selectExecutionSurface('direct')} />
         : undefined}

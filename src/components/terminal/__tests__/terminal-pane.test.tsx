@@ -395,6 +395,17 @@ describe('TerminalPane', () => {
     expect(requestTakeover).toHaveBeenCalledTimes(2);
   });
 
+  it('shows recovery status instead of turnRunning in the lease bar when native input recovery is required', () => {
+    setAgentLease({ terminalOwned: false });
+    render(<TerminalPane activeSession={makeSession({ nativeRecoveryRequired: true })} />);
+
+    const bar = screen.getByTestId('agent-terminal-lease-bar');
+    expect(bar).toHaveTextContent('terminal.agentLease.inputRecoveryRequired');
+    expect(bar).toHaveTextContent('terminal.agentLease.recoveryReconnectHint');
+    expect(bar).not.toHaveTextContent('terminal.agentLease.turnRunning');
+    expect(screen.getByRole('button', { name: 'terminal.agentLease.takeover' })).toBeEnabled();
+  });
+
   it('reports takeover failure once through a toast without replacing the lease hint', () => {
     setAgentLease({ takeoverFailed: true });
     render(<TerminalPane activeSession={makeSession()} />);

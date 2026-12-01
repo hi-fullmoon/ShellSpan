@@ -246,4 +246,30 @@ describe('terminal busy feedback', () => {
     expect(screen.getByRole('status')).toHaveTextContent(t('agent.executionSurface.v1.unavailableLockedDescription'));
     expect(screen.getByRole('button', { name: t('ai.workspace.status.reconnect') })).toBeEnabled();
   });
+
+  it('offers stop-and-reconnect when recovery is required while a turn is running', async () => {
+    let stops = 0;
+    const { rerender } = render(<AgentTerminalBusyNotice
+      disabled
+      state="recoveryRequired"
+      reconnectDisabled
+      onReconnectTerminal={() => undefined}
+      onStopAndReconnect={() => { stops++; }}
+    />);
+    expect(screen.getByRole('status')).toHaveTextContent(t('agent.executionSurface.v1.recoveryRequiredRunningDescription'));
+    const button = screen.getByRole('button', { name: t('ai.workspace.status.stopAndReconnect') });
+    expect(button).toBeEnabled();
+    await userEvent.click(button);
+    expect(stops).toBe(1);
+
+    rerender(<AgentTerminalBusyNotice
+      disabled
+      state="recoveryRequired"
+      reconnectDisabled
+      stoppingForReconnect
+      onReconnectTerminal={() => undefined}
+      onStopAndReconnect={() => { stops++; }}
+    />);
+    expect(screen.getByRole('button', { name: t('ai.workspace.terminalRecovery.stopping') })).toBeDisabled();
+  });
 });

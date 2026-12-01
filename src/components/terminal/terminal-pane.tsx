@@ -128,11 +128,13 @@ function isInteractiveDragTarget(target: EventTarget | null): boolean {
 const AgentTerminalStatusBar: React.FC<{
   lease: AgentTerminalLeaseView;
   inputLocked: boolean;
+  recoveryRequired?: boolean;
   offset?: FloatingBarOffset;
   onOffsetChange?: (next: FloatingBarOffset) => void;
 }> = ({
   lease,
   inputLocked,
+  recoveryRequired = false,
   offset = ZERO_FLOATING_BAR_OFFSET,
   onOffsetChange,
 }) => {
@@ -264,19 +266,28 @@ const AgentTerminalStatusBar: React.FC<{
     showError(t('terminal.agentLease.takeoverFailed'));
   }, [operationId, takeoverFailed, showError, t]);
   const feedback = lease.terminalOwned ? agentTerminalCommandFeedback(lease) : null;
-  const activityLabel = feedback
-    ? t(feedback.label)
-    : t(lease.waitingForUserAction ? 'terminal.agentLease.waitingForUserAction' : 'terminal.agentLease.turnRunning');
+  const activityLabel = recoveryRequired
+    ? t('terminal.agentLease.inputRecoveryRequired')
+    : feedback
+      ? t(feedback.label)
+      : t(lease.waitingForUserAction ? 'terminal.agentLease.waitingForUserAction' : 'terminal.agentLease.turnRunning');
   const interactionHint = feedback
     ? t(lease.inputBlocked ? 'terminal.agentLease.inputBlockedAccessibleHint' : feedback.hint)
     : null;
-  const modeLabel = t('terminal.agentLease.visibleCommandLabel');
+  const modeLabel = recoveryRequired
+    ? t('terminal.agentLease.recoveryReconnectHint')
+    : t('terminal.agentLease.visibleCommandLabel');
   const workspaceLabel = t(ownerWorkspace === 'focus' ? 'terminal.occupancy.focus' : 'terminal.occupancy.terminal');
   const inputLabel = inputLocked ? t('terminal.agentLease.inputLockedLabel') : null;
   const identity = (
-    <span className="grid size-5 shrink-0 place-items-center rounded-md bg-app-surface-muted/60 text-app-primary/80"
+    <span className={cn(
+      'grid size-5 shrink-0 place-items-center rounded-md',
+      recoveryRequired ? 'bg-warning/15 text-warning' : 'bg-app-surface-muted/60 text-app-primary/80',
+    )}
       data-testid="agent-terminal-lease-identity">
-      <TerminalIcon aria-hidden="true" className="size-3" />
+      {recoveryRequired
+        ? <TriangleAlertIcon aria-hidden="true" className="size-3" />
+        : <TerminalIcon aria-hidden="true" className="size-3" />}
     </span>
   );
 
@@ -932,6 +943,11 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
             <AgentTerminalStatusBar
               lease={activeLease}
               inputLocked={inputLocked}
+              recoveryRequired={Boolean(
+                activeSession?.status === 'connected'
+                && activeSession.nativeRecoveryRequired
+                && !activeSession.reconnecting,
+              )}
               offset={floatingLeaseBarOffset}
               onOffsetChange={handleFloatingLeaseBarOffsetChange}
             />

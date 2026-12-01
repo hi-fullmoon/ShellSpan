@@ -96,8 +96,11 @@ pub const BUILTIN_TOOL_DESCRIPTORS: [AgentToolDescriptorNative; 25] = [
     AgentToolDescriptorNative {
         name: "probe_http",
         target_kinds: LOCAL_REMOTE,
-        effect_mode: AgentToolEffectModeNative::Fixed,
-        allowed_effects: &[AgentEffectKindNative::ExternalSideEffect],
+        effect_mode: AgentToolEffectModeNative::NativeClassifier,
+        allowed_effects: &[
+            AgentEffectKindNative::ReadOnly,
+            AgentEffectKindNative::ExternalSideEffect,
+        ],
     },
     AgentToolDescriptorNative {
         name: "read_terminal",

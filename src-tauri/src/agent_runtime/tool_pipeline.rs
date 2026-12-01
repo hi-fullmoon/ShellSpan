@@ -855,8 +855,23 @@ impl AgentToolPipeline {
             .sessions
             .execution_observation_only(&header.session_id)?;
         if observation_only {
+            let terminal_recovery_required = header.execution_surface
+                == super::AgentExecutionSurface::BoundTerminal
+                && state
+                    .as_ref()
+                    .is_some_and(|state| state.input_recovery_required);
+            assembly.tools.retain(|tool| {
+                !is_observation_only_blocked_tool(&tool.name, terminal_recovery_required)
+            });
+            let terminal_note = if terminal_recovery_required {
+                " The bound terminal requires reconnect before running commands, so run_terminal_command is currently unavailable."
+            } else {
+                ""
+            };
             assembly.context.push(super::prompt::ModelContextInjection {
-                content: "An earlier execution has an unknown outcome. This conversation may continue for discussion and non-mutating inspection. Use read_file, inspect_service, query_logs or other authorized observation tools to gather evidence. Writes, delegated writes and replay of the uncertain operation are blocked by the runtime regardless of permission mode. Do not claim the earlier command failed, succeeded or did not run without authoritative evidence. A new user message or a reconnected terminal does not settle that outcome.".into(),
+                content: format!(
+                    "An earlier execution has an unknown outcome. This conversation may continue for discussion and non-mutating inspection. Use read_file, inspect_service, query_logs, read-only GET/HEAD probe_http (without body), or other authorized observation tools to gather evidence. Mutating tools have been removed from the tool list, and writes, delegated writes, and replay of the uncertain operation remain blocked by the runtime regardless of permission mode.{terminal_note} State this read-only fallback briefly once when switching; do not repeat the locked-terminal notice on every subsequent step. Do not claim the earlier command failed, succeeded or did not run without authoritative evidence. A new user message or a reconnected terminal does not settle that outcome."
+                ),
                 source: super::AgentMessageSource::runtime("execution-observation-only".into()),
             });
         }
@@ -3205,6 +3220,22 @@ fn current_unix_ms() -> u64 {
         .unwrap_or(u64::MAX)
 }
 
+fn is_observation_only_blocked_tool(name: &str, terminal_recovery_required: bool) -> bool {
+    matches!(
+        name,
+        "write_file"
+            | "edit_file"
+            | "apply_patch"
+            | "trash_file"
+            | "write_process_input"
+            | "kill_process"
+            | "write_terminal_input"
+            | crate::terminal_vim_bridge::INSERT
+            | crate::terminal_vim_bridge::SAVE
+            | crate::terminal_vim_bridge::CLOSE
+    ) || (terminal_recovery_required && name == "run_terminal_command")
+}
+
 #[cfg(test)]
 mod ephemeral_terminal_result_tests {
     use super::*;
@@ -3864,6 +3895,43 @@ mod ephemeral_terminal_result_tests {
             })
             .collect();
         assert_eq!(results, vec!["spawn-1", "spawn-2"]);
+    }
+
+    #[test]
+    fn observation_only_tool_filter_hides_mutating_and_unrecoverable_terminal_tools() {
+        for tool in [
+            "write_file",
+            "edit_file",
+            "apply_patch",
+            "trash_file",
+            "write_process_input",
+            "kill_process",
+            "write_terminal_input",
+        ] {
+            assert!(is_observation_only_blocked_tool(tool, false));
+            assert!(is_observation_only_blocked_tool(tool, true));
+        }
+        assert!(!is_observation_only_blocked_tool(
+            "run_terminal_command",
+            false
+        ));
+        assert!(is_observation_only_blocked_tool(
+            "run_terminal_command",
+            true
+        ));
+        for tool in [
+            "read_file",
+            "list_directory",
+            "search_text",
+            "inspect_service",
+            "query_logs",
+            "probe_http",
+            "read_terminal",
+            "wait_terminal",
+        ] {
+            assert!(!is_observation_only_blocked_tool(tool, false));
+            assert!(!is_observation_only_blocked_tool(tool, true));
+        }
     }
 }
 
