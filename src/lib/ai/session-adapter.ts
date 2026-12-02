@@ -95,6 +95,16 @@ export interface AiSessionSyncRecovery {
   readonly lastSyncedAt?: number;
 }
 
+export interface AiActiveRetry {
+  readonly requestId: string;
+  readonly attempt: number;
+  readonly maxAttempts?: number;
+  readonly delayMs?: number;
+  readonly retryAt?: number;
+  readonly reason: string;
+  readonly isNetworkRecovery: boolean;
+}
+
 export interface AiSessionView {
   readonly pendingQuestion?: import('@/types/agent-question').AgentQuestionView | null;
   readonly pendingSkillProposal?: import('@/types/agent-skill').AgentSkillProposalView | null;
@@ -110,6 +120,7 @@ export interface AiSessionView {
   readonly pendingApproval: AiPendingApproval | null;
   readonly status: AiSessionStatus;
   readonly statusReason?: string;
+  readonly activeRetry?: AiActiveRetry;
   /** Latest committed task recovery state, including updates after the initial snapshot. */
   readonly recovery?: import('@/types/agent-session').AgentSessionRecoveryState;
   readonly error: AiSessionError | null;
@@ -245,6 +256,7 @@ export interface AiSessionAdapter<Kind extends AiSessionKind = AiSessionKind> {
   refresh(sessionId: string): Promise<AiSessionView>;
   retrySync?(sessionId: string): Promise<AiSessionView>;
   retryModel?(sessionId: string, turnId: string): Promise<void>;
+  wakeRetry?(sessionId: string): Promise<boolean>;
   loadOlder(sessionId: string, cursor: string): Promise<readonly AiConversationNode[]>;
   loadArtifact(sessionId: string, artifactId: string, maxBytes: number): Promise<AgentArtifactResponse>;
   dispose(): void;

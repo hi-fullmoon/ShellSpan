@@ -201,7 +201,7 @@ describe('release publication gates', () => {
     expect(() => assertDraft({ draft: false, prerelease: false })).toThrow(/immutable/);
   });
 
-  it('runs automatically only for release tags', async () => {
+  it('runs release automatically only for tags and scopes PR quality checks to lightweight gates', async () => {
     const release = parse(await readFile(path.join(root, '.github/workflows/release.yml'), 'utf8'));
     const quality = parse(await readFile(path.join(root, '.github/workflows/quality-gate.yml'), 'utf8'));
     const cacheWarm = parse(await readFile(path.join(root, '.github/workflows/cache-warm.yml'), 'utf8'));
@@ -209,7 +209,10 @@ describe('release publication gates', () => {
       push: { tags: ['v*'] },
       workflow_dispatch: expect.any(Object),
     });
-    expect(quality.on).toEqual({ workflow_dispatch: null });
+    expect(quality.on).toEqual({
+      pull_request: null,
+      workflow_dispatch: null,
+    });
     expect(cacheWarm.on).toEqual({ workflow_dispatch: null });
   });
 
@@ -250,9 +253,11 @@ describe('release publication gates', () => {
       expect(producer.steps[uploadIndex].with).toMatchObject({ name: artifact, path: 'dist', 'if-no-files-found': 'error' });
     }
     expect(quality.jobs.frontend.if).toBeUndefined();
+    expect(quality.jobs.security.if).toBeUndefined();
     const rust = quality.jobs.rust;
     expect(rust.needs).toBe('frontend');
-    expect(rust.if).toBeUndefined();
+    expect(rust.if).toBe("github.event_name != 'pull_request'");
+    expect(quality.jobs['ssh-e2e'].if).toBe("github.event_name != 'pull_request'");
     expect(rust.steps.find(step => step.run === 'pnpm test').if).toBeUndefined();
     expect(rust.steps.map(step => step.run)).not.toContain('pnpm build');
     const download = rust.steps.find(step => step.uses?.startsWith('actions/download-artifact@'));

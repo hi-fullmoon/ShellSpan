@@ -58,6 +58,7 @@ import { renderTerminalTranscript } from '@/lib/terminal/terminal-output-buffer'
 import { cn } from '@/lib/utils';
 import type { LocaleKey } from '@/locales';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
+import { useToastStore } from '@/stores/toastStore';
 import { useLinkedAgentSessionStatus } from '@/hooks/useLinkedAgentSessionStatus';
 import { dispatchAppAction } from '@/lib/app-actions/registry';
 import type { AppUiAction } from '@/types/agent-app-action';
@@ -2402,6 +2403,14 @@ function sessionStatusBadgeVariant(
   return 'outline';
 }
 
+function notifyAppActionToast(message: string, variant: 'info' | 'error'): void {
+  const toastStore = useToastStore.getState();
+  if (toastStore.toasts.some((toast) => toast.message === message && toast.variant === variant)) {
+    return;
+  }
+  toastStore.addToast(message, variant);
+}
+
 function AppActionInlineBar({
   action,
   labelKey,
@@ -2415,6 +2424,28 @@ function AppActionInlineBar({
 }) {
   const { t } = useI18n();
   const liveStatus = useLinkedAgentSessionStatus(linkedSessionId, initialSessionStatus);
+  const handleClick = () => {
+    const result = dispatchAppAction(action, { source: 'user' });
+    if (result.status === 'targetNotFound') {
+      notifyAppActionToast(
+        t(action.type === 'focusTerminal' ? 'appAction.terminalNotFound' : 'appAction.targetNotFound'),
+        'info',
+      );
+      return;
+    }
+    if (result.status === 'invalidPayload') {
+      notifyAppActionToast(t('appAction.invalidPayload'), 'error');
+      return;
+    }
+    if (result.status === 'applied' && result.alreadyInView) {
+      notifyAppActionToast(
+        action.type === 'focusTerminal' && result.targetLabel
+          ? t('appAction.alreadyFocusedTerminal', { title: result.targetLabel })
+          : t('appAction.alreadyInView'),
+        'info',
+      );
+    }
+  };
   return (
     <div className="flex shrink-0 items-center gap-1.5" data-app-action-card="">
       {liveStatus && (
@@ -2434,7 +2465,7 @@ function AppActionInlineBar({
         variant="ghost"
         size="xs"
         className="ai-tool-app-action shrink-0"
-        onClick={() => dispatchAppAction(action, { source: 'user' })}
+        onClick={handleClick}
       >
         <span>{t(labelKey)}</span>
         <ArrowUpRightIcon aria-hidden="true" />

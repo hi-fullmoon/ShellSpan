@@ -169,4 +169,44 @@ describe('useTerminalAgentExecution', () => {
     expect(result.current.localSandboxKind).toBeUndefined();
     expect(result.current.creationSurface).toBe('direct');
   });
+
+  it('falls back new sessions to direct when connected terminal integration is unavailable or degraded', () => {
+    useAiSettingsStore.setState({ agentExecutionSurface: 'boundTerminal' });
+    const baseSession: TerminalSession = {
+      sessionId: 'ssh-unavailable',
+      title: 'Remote',
+      host: 'example.test',
+      port: 22,
+      username: 'root',
+      status: 'connected',
+      integrationState: 'initializing',
+    };
+    useTerminalStore.setState({ sessions: [baseSession], activeSessionId: baseSession.sessionId });
+
+    const { result, rerender } = renderHook(
+      ({ terminal }: { terminal: TerminalSession }) => useTerminalAgentExecution(terminal),
+      { initialProps: { terminal: baseSession } },
+    );
+
+    expect(result.current.creationSurface).toBe('boundTerminal');
+    expect(result.current.executionSurface).toBe('boundTerminal');
+
+    const unavailableSession: TerminalSession = {
+      ...baseSession,
+      integrationState: 'unavailable',
+      integrationReason: 'nativeStartupTimedOut',
+    };
+    rerender({ terminal: unavailableSession });
+    expect(result.current.creationSurface).toBe('direct');
+    expect(result.current.executionSurface).toBe('direct');
+
+    const degradedSession: TerminalSession = {
+      ...baseSession,
+      integrationState: 'degraded',
+      integrationReason: 'unsupportedShell',
+    };
+    rerender({ terminal: degradedSession });
+    expect(result.current.creationSurface).toBe('direct');
+    expect(result.current.executionSurface).toBe('direct');
+  });
 });

@@ -4,6 +4,7 @@ import { requestErrorMessageKey, requestRetryMessageKey } from '@/lib/ai/request
 describe('requestErrorMessageKey', () => {
   it.each([
     ['runtimeFailure: INVALID_MODEL_TOKEN_BUDGET: output consumes input space', 'ai.error.modelInputBudgetInvalid'],
+    ['runtimeFailure: terminalTargetUnavailable: The frozen remote terminal is disconnected or its identity changed; reconnect the terminal and verify its execution state before continuing', 'ai.error.terminalTargetUnavailable'],
     ['providerFailure: status=404 code=HTTP_404 message={"code":"model_not_found"}', 'ai.error.modelUnavailable'],
     ['runtimeFailure: semantic summary unavailable (inputBudget); preserved current Surface', 'ai.error.summaryUnavailable'],
     ['contextBudgetExceeded: semantic summary unavailable (inputBudget)', 'ai.error.contextBudgetExceeded'],

@@ -835,6 +835,7 @@ try {
         await page.setViewportSize({ width: 320, height: 800 });
       }
       if (locale === 'zh-CN' && width === 760) {
+        assert.equal(await bar.locator('[title]').count(), 0, 'Floating lease bar must not render native title tooltips');
         const readPillStyle = () => bar.evaluate(element => {
           const { borderTopWidth, borderRadius, boxShadow } = getComputedStyle(element.firstElementChild);
           const aura = element.parentElement.querySelector('[data-testid="agent-visible-terminal-aura"]');
@@ -844,17 +845,89 @@ try {
             hasRadius: Number.parseFloat(borderRadius) >= 6,
             hasShadow: boxShadow !== 'none',
             hasInsetAura: auraShadow.includes('inset'),
+            hasLuminousRim: auraShadow.includes('0px 0px 0px 1px'),
           };
         });
-        assert.deepEqual(await readPillStyle(), { borderTopWidth: '1px', hasRadius: true, hasShadow: true, hasInsetAura: true });
+        assert.deepEqual(await readPillStyle(), {
+          borderTopWidth: '1px',
+          hasRadius: true,
+          hasShadow: true,
+          hasInsetAura: true,
+          hasLuminousRim: true,
+        });
         await bar.screenshot({ animations: 'disabled', path: `${root}artifacts/tests/terminal-lease/zh-CN-wide.png` });
         await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
-        assert.deepEqual(await readPillStyle(), { borderTopWidth: '1px', hasRadius: true, hasShadow: true, hasInsetAura: true });
+        assert.deepEqual(await readPillStyle(), {
+          borderTopWidth: '1px',
+          hasRadius: true,
+          hasShadow: true,
+          hasInsetAura: true,
+          hasLuminousRim: true,
+        });
         await bar.screenshot({ animations: 'disabled', path: `${root}artifacts/tests/terminal-lease/zh-CN-dark.png` });
         await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
       }
     }
   }
+  await page.setViewportSize({ width: 760, height: 800 });
+  const draggablePill = leaseBar.locator('> div').first();
+  const dragDescription = draggablePill.locator('.agent-terminal-lease-description');
+  const readDragGeometry = () => leaseBar.evaluate(element => {
+    const pill = element.firstElementChild.getBoundingClientRect();
+    const host = element.parentElement.getBoundingClientRect();
+    return {
+      left: pill.left,
+      right: pill.right,
+      top: pill.top,
+      bottom: pill.bottom,
+      hostLeft: host.left,
+      hostRight: host.right,
+      hostTop: host.top,
+      hostBottom: host.bottom,
+    };
+  });
+  const beforeDrag = await readDragGeometry();
+  const dragHandle = await dragDescription.boundingBox();
+  await page.mouse.move(dragHandle.x + dragHandle.width / 2, dragHandle.y + dragHandle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(dragHandle.x + dragHandle.width / 2 + 120, dragHandle.y + dragHandle.height / 2 + 140, { steps: 6 });
+  await page.mouse.up();
+  const afterDrag = await readDragGeometry();
+  assert.ok(afterDrag.left > beforeDrag.left + 80, 'Dragging the floating lease bar must move it horizontally');
+  assert.ok(afterDrag.top > beforeDrag.top + 100, 'Dragging the floating lease bar must move it vertically');
+  assert.ok(
+    afterDrag.left >= afterDrag.hostLeft && afterDrag.right <= afterDrag.hostRight
+      && afterDrag.top >= afterDrag.hostTop && afterDrag.bottom <= afterDrag.hostBottom,
+    'Dragged floating lease bar must stay within terminal bounds',
+  );
+  // Drag far beyond bottom-right and confirm clamping, then shrink viewport and confirm re-clamping.
+  const movedHandle = await dragDescription.boundingBox();
+  await page.mouse.move(movedHandle.x + movedHandle.width / 2, movedHandle.y + movedHandle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(movedHandle.x + 800, movedHandle.y + 800, { steps: 4 });
+  await page.mouse.up();
+  const clampedWide = await readDragGeometry();
+  assert.ok(
+    clampedWide.right <= clampedWide.hostRight - 7 && clampedWide.bottom <= clampedWide.hostBottom - 7,
+    'Floating lease bar must clamp to terminal bounds on excessive drag',
+  );
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.waitForFunction(() => {
+    const bar = document.querySelector('[data-testid="agent-terminal-lease-bar"]');
+    if (!bar?.firstElementChild || !bar.parentElement) return false;
+    const pill = bar.firstElementChild.getBoundingClientRect();
+    const host = bar.parentElement.getBoundingClientRect();
+    return pill.left >= host.left && pill.right <= host.right && pill.top >= host.top && pill.bottom <= host.bottom;
+  });
+  const clampedNarrow = await readDragGeometry();
+  assert.ok(
+    clampedNarrow.left >= clampedNarrow.hostLeft && clampedNarrow.right <= clampedNarrow.hostRight
+      && clampedNarrow.top >= clampedNarrow.hostTop && clampedNarrow.bottom <= clampedNarrow.hostBottom,
+    'Dragged floating lease bar must re-clamp when viewport shrinks',
+  );
+  await dragDescription.dblclick();
+  const afterReset = await readDragGeometry();
+  assert.ok(afterReset.top - afterReset.hostTop <= 12, 'Double-clicking the floating lease bar must reset its position');
   await leaseBar.getByRole('button', { name: '停止并接管', exact: true }).click();
   await leaseBar.waitFor({ state: 'detached' });
   assert.deepEqual(await terminalBounds(), idleTerminalBounds.get(320), 'Releasing the terminal must preserve its viewport');
@@ -1493,7 +1566,7 @@ try {
     const titleBar = host.locator('[data-tauri-drag-region]');
     // The translucent title bar is composited separately and can round a color channel by one unit.
     const titleBarColorTolerance = 1;
-    const assertMatchingTabBorders = async (bar, separator, name, colorTolerance = 0) => {
+    const assertMatchingTabBorders = async (bar, separator, name, colorTolerance = 0, expectClosedActiveBottom = false) => {
       const [barBox, separatorBox, samples] = await Promise.all([
         bar.boundingBox(),
         separator.boundingBox(),
@@ -1557,8 +1630,16 @@ try {
         const top = pixel(x, 1);
         const fill = pixel(x, barBox.height - 3);
         assert.notDeepEqual(fill, top, `${name}: active fill differs from top separator at x=${x}`);
-        assert.deepEqual(pixel(x, barBox.height + 1), fill,
-          `${name}: the bottom border breaks cleanly under the selected tab at x=${x}`);
+        if (expectClosedActiveBottom) {
+          const bottom = pixel(x, barBox.height + 1);
+          assert.ok(bottom.every((channel, index) => Math.abs(channel - top[index]) <= colorTolerance),
+            `${name}: the bottom border (${bottom}) closes cleanly under the active tab matching top (${top}) at x=${x}`);
+          assert.deepEqual(pixel(x, barBox.height), fill,
+            `${name}: the closed active bottom border is one pixel high at x=${x}`);
+        } else {
+          assert.deepEqual(pixel(x, barBox.height + 1), fill,
+            `${name}: the bottom border breaks cleanly under the selected tab at x=${x}`);
+        }
       }
       const nonSelectedSamples = [
         ...samples.inactives,
@@ -1646,6 +1727,46 @@ try {
         await assertMatchingTabBorders(tabBar, titleBar, `titlebar-tab-borders-${theme}-tab-${tabIndex}`, titleBarColorTolerance);
       }
     }
+    await page.evaluate((sessionId) => {
+      window.runtime.agentTerminalLeaseState.set({
+        sessionId,
+        operationId: 'tab-border-aura-check',
+        agentSessionId: 'agent-tab-border-check',
+        state: 'acquired',
+        terminalOwned: false,
+        waitingForUserAction: false,
+        inputBlocked: false,
+        takeoverRequested: false,
+        takeoverFailed: false,
+        requestTakeover: () => {},
+      });
+    }, active);
+    try {
+      await host.locator(`[data-terminal-pane-session="${active}"] [data-testid="agent-visible-terminal-aura"]`).waitFor();
+      for (const theme of ['dark', 'light']) {
+        await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+        await assertMatchingTabBorders(tabBar, titleBar, `titlebar-tab-borders-aura-${theme}`, titleBarColorTolerance, true);
+      }
+      await page.evaluate((sessionId) => {
+        window.runtime.useTerminalStore.getState().toggleReadOnly(sessionId);
+      }, active);
+      await host.getByRole('button', { name: '解除只读', exact: true }).waitFor();
+      await assertMatchingTabBorders(tabBar, titleBar, 'titlebar-tab-borders-aura-readonly-light', titleBarColorTolerance, false);
+      await page.evaluate((sessionId) => {
+        window.runtime.useTerminalStore.getState().toggleReadOnly(sessionId);
+      }, active);
+      await host.getByRole('button', { name: '解除只读', exact: true }).waitFor({ state: 'detached' });
+      await host.locator(`[data-session-tab="${neighbor}"]`).click();
+      await tabBar.locator(`[data-session-tab="${neighbor}"][aria-selected="true"]`).waitFor();
+      await assertMatchingTabBorders(tabBar, titleBar, 'titlebar-tab-borders-aura-inactive-light', titleBarColorTolerance, false);
+      await host.locator(`[data-session-tab="${active}"]`).click();
+      await tabBar.locator(`[data-session-tab="${active}"][aria-selected="true"]`).waitFor();
+    } finally {
+      await page.evaluate((sessionId) => {
+        window.runtime.agentTerminalLeaseState.clear(sessionId, 'tab-border-aura-check');
+      }, active);
+      await host.locator(`[data-terminal-pane-session="${active}"] [data-testid="agent-visible-terminal-aura"]`).waitFor({ state: 'detached' });
+    }
     await actions.click();
     await actionsMenu.getByRole('menuitem', { name: '向下分屏', exact: true }).click();
     const upperBar = groups.nth(0).locator('[data-terminal-tab-bar]');
@@ -1669,6 +1790,58 @@ try {
       await assertMatchingTabBorders(lowerBar, divider, `vertical-split-lower-focused-${theme}`);
     }
     await upperBar.getByRole('tab', { selected: true }).click();
+    const lowerSessionId = await lowerBar.getByRole('tab', { selected: true }).getAttribute('data-session-tab');
+    assert.ok(lowerSessionId, 'Vertical split lower pane must expose an active session tab');
+    await page.evaluate(([upperId, lowerId]) => {
+      for (const [sessionId, operationId] of [
+        [upperId, 'vertical-split-upper-aura'],
+        [lowerId, 'vertical-split-lower-aura'],
+      ]) {
+        window.runtime.agentTerminalLeaseState.set({
+          sessionId,
+          operationId,
+          agentSessionId: `agent-${operationId}`,
+          state: 'acquired',
+          terminalOwned: false,
+          waitingForUserAction: false,
+          inputBlocked: false,
+          takeoverRequested: false,
+          takeoverFailed: false,
+          requestTakeover: () => {},
+        });
+      }
+    }, [active, lowerSessionId]);
+    try {
+      const upperAura = groups.nth(0).locator('[data-testid="agent-visible-terminal-aura"]');
+      const lowerAura = groups.nth(1).locator('[data-testid="agent-visible-terminal-aura"]');
+      await upperAura.waitFor();
+      await lowerAura.waitFor();
+      const splitAuraMetrics = await page.evaluate(() => {
+        const groupNodes = [...document.querySelectorAll('[data-terminal-group]')];
+        const upperEl = groupNodes[0]?.querySelector('[data-testid="agent-visible-terminal-aura"]');
+        const lowerEl = groupNodes[1]?.querySelector('[data-testid="agent-visible-terminal-aura"]');
+        const dividerEl = document.querySelector('[data-direction="vertical"] > [data-slot="split-pane-divider"]');
+        const upperRect = upperEl?.getBoundingClientRect();
+        const dividerRect = dividerEl?.getBoundingClientRect();
+        return {
+          upperBottomStyle: upperEl ? getComputedStyle(upperEl).bottom : null,
+          lowerBottomStyle: lowerEl ? getComputedStyle(lowerEl).bottom : null,
+          upperClearedDivider: Boolean(upperRect && dividerRect && upperRect.bottom <= dividerRect.top + 0.5),
+        };
+      });
+      assert.deepEqual(splitAuraMetrics, {
+        upperBottomStyle: '1px',
+        lowerBottomStyle: '0px',
+        upperClearedDivider: true,
+      });
+    } finally {
+      await page.evaluate(([upperId, lowerId]) => {
+        window.runtime.agentTerminalLeaseState.clear(upperId, 'vertical-split-upper-aura');
+        window.runtime.agentTerminalLeaseState.clear(lowerId, 'vertical-split-lower-aura');
+      }, [active, lowerSessionId]);
+      await groups.nth(0).locator('[data-testid="agent-visible-terminal-aura"]').waitFor({ state: 'detached' });
+      await groups.nth(1).locator('[data-testid="agent-visible-terminal-aura"]').waitFor({ state: 'detached' });
+    }
     const extraSessionId = await page.evaluate(() => {
       const store = window.runtime.useTerminalStore.getState();
       const sessionId = crypto.randomUUID();

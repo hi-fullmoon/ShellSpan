@@ -190,10 +190,11 @@ normal newline processing even when Vim saves the file and exits successfully.
 At the next primary prompt, ShellSpan's Bash and Zsh integrations restore the
 session's previous terminal modes when they detect the zeroed tty state left by
 affected Vim builds. Ordinary `stty` changes become the next saved settings.
-The terminal records display modes when a foreground program enters the
-alternate screen. At the next ordered primary-prompt marker from the integrated
-shell that confirms the application is no longer a live job, it leaves a
-lingering alternate screen and restores only the changed display modes.
+The terminal records prompt display modes at the ordered prompt or preexec
+boundary before a foreground program enters the alternate screen. At the next
+ordered primary-prompt marker from the integrated shell that confirms the
+application is no longer a live job, it leaves a lingering alternate screen and
+restores only the changed display modes.
 The command's final exit code can be masked by
 shell constructs such as `|| :`. Interactive command authorization and lifecycle
 continue to use the private control channel. The renderer applies recovery

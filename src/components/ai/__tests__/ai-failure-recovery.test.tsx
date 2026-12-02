@@ -45,4 +45,88 @@ describe('failed model recovery actions', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
     expect(screen.getByText(t('ai.error.recovery.verify'))).toBeVisible();
   });
+
+  it('distinguishes offline vs unreachable provider and offers read-only inspection for uncertain effects', async () => {
+    const originalOnLine = Object.getOwnPropertyDescriptor(Navigator.prototype, 'onLine');
+    const setOnLine = (value: boolean) => {
+      Object.defineProperty(window.navigator, 'onLine', { configurable: true, value });
+    };
+    try {
+      setOnLine(true);
+      useAppStore.setState({ locale: 'zh-CN' });
+      await initI18n('zh-CN');
+      let openedSettings = 0;
+      let inspected = 0;
+      const { rerender } = render(
+        <AiFailureRecoveryContext.Provider value={{
+          recovery: { turnId: 'latest', kind: 'retry', networkFailure: true },
+          busy: false,
+          onRetry: () => {},
+          onSettings: () => { openedSettings += 1; },
+        }}>
+          <AiFailureRecoveryAction turnId="latest" />
+        </AiFailureRecoveryContext.Provider>,
+      );
+      const checkModel = screen.getByRole('button', { name: '检查模型/代理' });
+      expect(checkModel).toHaveClass('text-xs');
+      expect(checkModel).not.toHaveClass('text-[11px]');
+      fireEvent.click(checkModel);
+      expect(openedSettings).toBe(1);
+
+      setOnLine(false);
+      fireEvent(window, new Event('offline'));
+      expect(screen.getByText('当前设备未连接网络，恢复联网后可重试。')).toBeVisible();
+      expect(screen.getByRole('button', { name: t('common.retry') })).toBeEnabled();
+      expect(screen.queryByRole('button', { name: '检查模型/代理' })).toBeNull();
+
+      setOnLine(true);
+      rerender(
+        <AiFailureRecoveryContext.Provider value={{
+          recovery: { turnId: 'latest', kind: 'verify', uncertainEffects: true },
+          busy: false,
+          inspectReadOnlyRemote: true,
+          onInspectReadOnly: () => { inspected += 1; },
+        }}>
+          <AiFailureRecoveryAction turnId="latest" />
+        </AiFailureRecoveryContext.Provider>,
+      );
+      const inspectButton = screen.getByRole('button', { name: '只读核查远端状态' });
+      fireEvent.click(inspectButton);
+      expect(inspected).toBe(1);
+
+      rerender(
+        <AiFailureRecoveryContext.Provider value={{
+          recovery: { turnId: 'latest', kind: 'verify', uncertainEffects: true },
+          busy: false,
+          inspectReadOnlyRemote: false,
+          onInspectReadOnly: () => { inspected += 1; },
+        }}>
+          <AiFailureRecoveryAction turnId="latest" />
+        </AiFailureRecoveryContext.Provider>,
+      );
+      const inspectLocalButton = screen.getByRole('button', { name: '只读核查当前状态' });
+      fireEvent.click(inspectLocalButton);
+      expect(inspected).toBe(2);
+
+      let continued = 0;
+      rerender(
+        <AiFailureRecoveryContext.Provider value={{
+          recovery: { turnId: 'latest', kind: 'retry', hasPartialText: true },
+          busy: false,
+          onRetry: () => { continued += 1; },
+        }}>
+          <AiFailureRecoveryAction turnId="latest" />
+        </AiFailureRecoveryContext.Provider>,
+      );
+      const continueBtn = screen.getByRole('button', { name: '从中断处继续' });
+      fireEvent.click(continueBtn);
+      expect(continued).toBe(1);
+    } finally {
+      if (originalOnLine) {
+        Object.defineProperty(Navigator.prototype, 'onLine', originalOnLine);
+      } else {
+        delete (window.navigator as { onLine?: boolean }).onLine;
+      }
+    }
+  });
 });

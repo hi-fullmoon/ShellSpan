@@ -66,7 +66,6 @@ import {
   InfoIcon,
   CableIcon,
   HeartPulseIcon,
-  ZapIcon,
   KeyRoundIcon,
   LockKeyholeIcon,
   FingerprintIcon,
@@ -104,7 +103,6 @@ export interface ConnectionListProps {
   onConnectSftp: (profile: ConnectionProfile) => void;
   onOpenHealth?: (profile: ConnectionProfile) => void;
   onOpenPortForward?: (profile: ConnectionProfile) => void;
-  onOpenQuickActions?: (profile: ConnectionProfile) => void;
   onOpenOverview?: (profile: ConnectionProfile) => void;
   onDuplicate: (profile: ConnectionProfile) => void;
   onToggleFavorite: (profile: ConnectionProfile) => void;
@@ -122,7 +120,6 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
   onConnectSftp,
   onOpenHealth = () => {},
   onOpenPortForward = () => {},
-  onOpenQuickActions = () => {},
   onOpenOverview,
   onDuplicate,
   onToggleFavorite,
@@ -364,7 +361,6 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
                 onToggleFavorite={onToggleFavorite}
                 onOverview={handleOverview}
                 onPortForward={onOpenPortForward}
-                onQuickActions={onOpenQuickActions}
               />
             ) : (
               <ConnectionCardGrid>
@@ -381,7 +377,6 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
                     onToggleFavorite={onToggleFavorite}
                     onOverview={handleOverview}
                     onPortForward={onOpenPortForward}
-                    onQuickActions={onOpenQuickActions}
                   />
                 ))}
               </ConnectionCardGrid>
@@ -407,7 +402,6 @@ interface ConnectionCardProps {
   onToggleFavorite: (profile: ConnectionProfile) => void;
   onOverview: (profile: ConnectionProfile) => void;
   onPortForward: (profile: ConnectionProfile) => void;
-  onQuickActions: (profile: ConnectionProfile) => void;
 }
 
 const ConnectionText: React.FC<{ text: string; className?: string; kind?: string }> = ({ text, className, kind = 'label' }) => {
@@ -465,7 +459,6 @@ const ConnectionActions = React.memo<ConnectionActionsProps>(
     onToggleFavorite,
     onOverview,
     onPortForward,
-    onQuickActions,
   }) => {
     const { t } = useI18n();
     const handleConnectTerminal = useDebouncedCallback(() => onConnectTerminal(profile), CARD_ACTION_DEBOUNCE_MS);
@@ -477,7 +470,6 @@ const ConnectionActions = React.memo<ConnectionActionsProps>(
     const handleToggleFavorite = useDebouncedCallback(() => onToggleFavorite(profile), CARD_ACTION_DEBOUNCE_MS);
     const handleOverview = useDebouncedCallback(() => onOverview(profile), CARD_ACTION_DEBOUNCE_MS);
     const handlePortForward = useDebouncedCallback(() => onPortForward(profile), CARD_ACTION_DEBOUNCE_MS);
-    const handleQuickActions = useDebouncedCallback(() => onQuickActions(profile), CARD_ACTION_DEBOUNCE_MS);
     const actionButtonClass = compact ? WORKBENCH_TABLE_ICON_BUTTON_CLASS : 'size-8';
 
     return (
@@ -548,10 +540,6 @@ const ConnectionActions = React.memo<ConnectionActionsProps>(
                 <CableIcon />
                 <span className="relative top-px">{t('portForward.open')}</span>
               </DropdownMenuItem>
-              <DropdownMenuItem className={CONNECTION_MENU_ITEM_CLASS} onClick={handleQuickActions}>
-                <ZapIcon />
-                <span className="relative top-px">{t('hostQuickActions.open')}</span>
-              </DropdownMenuItem>
               <DropdownMenuItem className={CONNECTION_MENU_ITEM_CLASS} onClick={handleOverview}>
                 <InfoIcon />
                 <span className="relative top-px">{t('hostOverview.open')}</span>
@@ -583,7 +571,6 @@ const ConnectionCard = React.memo<ConnectionCardProps>(
     onToggleFavorite,
     onOverview,
     onPortForward,
-    onQuickActions,
   }) => {
     const { t } = useI18n();
     const displayName = profile.name.trim() || profile.host;
@@ -685,7 +672,6 @@ const ConnectionCard = React.memo<ConnectionCardProps>(
             onToggleFavorite={onToggleFavorite}
             onOverview={onOverview}
             onPortForward={onPortForward}
-            onQuickActions={onQuickActions}
           />
         </div>
       </ManagementCard>
@@ -711,7 +697,6 @@ const ConnectionTableRow = React.memo<ConnectionCardProps>(
     onToggleFavorite,
     onOverview,
     onPortForward,
-    onQuickActions,
   }) => {
     const { t } = useI18n();
     const displayName = profile.name.trim() || profile.host;
@@ -836,7 +821,6 @@ const ConnectionTableRow = React.memo<ConnectionCardProps>(
             onToggleFavorite={onToggleFavorite}
             onOverview={onOverview}
             onPortForward={onPortForward}
-            onQuickActions={onQuickActions}
           />
         </TableCell>
       </TableRow>
@@ -857,7 +841,6 @@ const ConnectionTable: React.FC<ConnectionTableProps> = ({
   onToggleFavorite,
   onOverview,
   onPortForward,
-  onQuickActions,
 }) => {
   const { t } = useI18n();
 
@@ -919,7 +902,6 @@ const ConnectionTable: React.FC<ConnectionTableProps> = ({
               onToggleFavorite={onToggleFavorite}
               onOverview={onOverview}
               onPortForward={onPortForward}
-              onQuickActions={onQuickActions}
             />
           ))}
         </TableBody>

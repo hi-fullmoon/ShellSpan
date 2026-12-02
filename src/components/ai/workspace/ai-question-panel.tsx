@@ -383,8 +383,8 @@ export function AiQuestionPanel({
     <Card
       className={cn(
         'ai-question-panel min-h-0 max-h-[min(440px,40dvh)] shrink-0 gap-0 py-0',
-        userAction && 'max-h-[min(600px,65dvh)]',
-        submissionIssue && 'max-h-[min(600px,70dvh)]',
+        userAction && 'max-h-[min(480px,50dvh)]',
+        submissionIssue && 'max-h-[min(520px,55dvh)]',
       )}
       data-slot="ai-question-panel"
       data-question-id={question.identity.questionRequestId}

@@ -839,6 +839,55 @@ impl SubAgentManager {
                     )?;
                     fleet.targets[index].evidence_refs.push(evidence_id);
                 }
+                if role == AgentSubagentRole::Reviewer {
+                    let review = self.sessions.read_events(&child, fleet_review_report)?;
+                    match review {
+                        Ok(report) if report.verdict == AgentReviewVerdict::Approve => {
+                            let evidence_id = format!("fleet-reviewer-{}", Uuid::new_v4().simple());
+                            self.sessions.append(
+                                parent_session_id,
+                                None,
+                                None,
+                                AgentSessionEventPayload::TaskEvidence {
+                                    evidence_id: evidence_id.clone(),
+                                    kind: "independent-fleet-review".into(),
+                                    summary: format!(
+                                        "Reviewer Session {child} approved target {} after checking {} evidence item(s)",
+                                        target.target_id,
+                                        report.evidence_checked.len()
+                                    ),
+                                },
+                            )?;
+                            fleet.targets[index].evidence_refs.push(evidence_id);
+                        }
+                        Ok(report) if report.verdict == AgentReviewVerdict::Block => {
+                            let issues = report
+                                .blocking_issues
+                                .iter()
+                                .map(AgentReviewBlockingIssue::summary_text)
+                                .collect::<Vec<_>>()
+                                .join("; ");
+                            failed = Some(format!(
+                                "Reviewer blocked target {}: {issues}",
+                                target.target_id
+                            ));
+                            break;
+                        }
+                        Ok(_) => {
+                            failed = Some(format!(
+                                "Reviewer requested more evidence for target {} before approval",
+                                target.target_id
+                            ));
+                            break;
+                        }
+                        Err(reason) => {
+                            failed = Some(format!(
+                                "Reviewer did not return a valid structured review contract: {reason}"
+                            ));
+                            break;
+                        }
+                    }
+                }
             }
             let inspection = {
                 let mut fleets = self
@@ -2459,6 +2508,11 @@ pub(super) fn provider_descriptor(provider: &AiProviderConfig) -> AgentSubagentM
 }
 
 fn role_prompt(role: AgentSubagentRole, goal: &str) -> String {
+    if role == AgentSubagentRole::Reviewer {
+        return format!(
+            "You are a Reviewer child Agent. Stay within the structured tools and exact target scope supplied by ShellSpan. Do not modify state or delegate beyond your capability. Conclude with a fenced ```json block matching this exact contract: {{\"verdict\":\"approve\"|\"block\"|\"needs_more_evidence\",\"blocking_issues\":[],\"evidence_checked\":[\"concrete evidence or check inspected\"]}}. List every blocking issue when verdict is \"block\", leave blocking_issues empty when verdict is \"approve\", and always include at least one inspected item in evidence_checked. Goal: {goal}"
+        );
+    }
     format!(
         "You are a {:?} child Agent. Stay within the structured tools and exact target scope supplied by ShellSpan. Do not delegate beyond your capability. Goal: {goal}",
         role
@@ -2586,7 +2640,32 @@ fn child_handoff_data(
         }
         _ => false,
     });
-    Ok(json!({
+    let review_outcome = (subagent.role == AgentSubagentRole::Reviewer && !partial)
+        .then(|| fleet_review_report(events));
+    let next_action = if snapshot.child_failure_recovery.is_some() {
+        "Inspect saved progress and failureRecovery. For a transient failure, use retry_child_agent with this childSessionId and failureRecovery.turnId. For request/configuration errors, fix the cause first and provide content explaining the correction. Recovery retains completed operations and cumulative budgets."
+    } else if snapshot.status == AgentSessionStatus::Cancelled && timeout_reason.is_none() {
+        "Preserve saved evidence and respect cancellation. Do not automatically restart cancelled work."
+    } else if !partial {
+        match review_outcome.as_ref() {
+            Some(Ok(report)) if report.verdict == AgentReviewVerdict::Block => {
+                "Reviewer returned verdict 'block'. Resolve every item in review.blockingIssues before proceeding."
+            }
+            Some(Ok(report)) if report.verdict == AgentReviewVerdict::NeedsMoreEvidence => {
+                "Reviewer returned verdict 'needs_more_evidence'. Collect the missing evidence before re-reviewing or proceeding."
+            }
+            Some(Ok(_)) => "Inspect the child outcome, review verdict, and evidenceChecked.",
+            Some(Err(_)) => {
+                "Reviewer output did not satisfy the structured review contract. Do not treat this result as approval; request a structured verdict with evidence_checked or inspect the evidence directly."
+            }
+            None => "Inspect the child outcome and evidence.",
+        }
+    } else if can_continue {
+        "Inspect progress; if useful work remains, use send_child_input with this childSessionId. Continue from saved state without repeating completed actions."
+    } else {
+        "Inspect saved progress and other child outcomes. Take over only the remaining work within the parent's authorized tools and remaining budget, or report specific gaps. Do not repeat completed actions or create replacement children to bypass the exhausted budget. A child failure is not evidence that the target is unhealthy."
+    };
+    let mut payload = json!({
         "childSessionId": snapshot.header.session_id,
         "descriptorId": subagent.descriptor_id,
         "continuable": can_continue,
@@ -2600,18 +2679,28 @@ fn child_handoff_data(
         "plan": plan,
         "recentToolResults": if partial { partial_tool_results(events) } else { Vec::new() },
         "failureRecovery": snapshot.child_failure_recovery,
-        "nextAction": if snapshot.child_failure_recovery.is_some() {
-            "Inspect saved progress and failureRecovery. For a transient failure, use retry_child_agent with this childSessionId and failureRecovery.turnId. For request/configuration errors, fix the cause first and provide content explaining the correction. Recovery retains completed operations and cumulative budgets."
-        } else if snapshot.status == AgentSessionStatus::Cancelled && timeout_reason.is_none() {
-            "Preserve saved evidence and respect cancellation. Do not automatically restart cancelled work."
-        } else if !partial {
-            "Inspect the child outcome and evidence."
-        } else if can_continue {
-            "Inspect progress; if useful work remains, use send_child_input with this childSessionId. Continue from saved state without repeating completed actions."
-        } else {
-            "Inspect saved progress and other child outcomes. Take over only the remaining work within the parent's authorized tools and remaining budget, or report specific gaps. Do not repeat completed actions or create replacement children to bypass the exhausted budget. A child failure is not evidence that the target is unhealthy."
-        },
-    }))
+        "nextAction": next_action,
+    });
+    if let Some(outcome) = review_outcome {
+        if let Some(object) = payload.as_object_mut() {
+            match outcome {
+                Ok(report) => {
+                    object.insert(
+                        "review".into(),
+                        serde_json::to_value(report).map_err(|error| {
+                            format!("failed to serialize structured review report: {error}")
+                        })?,
+                    );
+                    object.insert("reviewContractError".into(), serde_json::Value::Null);
+                }
+                Err(error) => {
+                    object.insert("review".into(), serde_json::Value::Null);
+                    object.insert("reviewContractError".into(), json!(error));
+                }
+            }
+        }
+    }
+    Ok(payload)
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -2768,10 +2857,146 @@ fn fleet_role_goal(role: AgentSubagentRole, goal: &str) -> String {
             "Independently verify the target outcome with a read-only native tool on this target. After observing a successful check, record a completed step with id verify-target using update_plan. If the check fails or you cannot verify the outcome, leave that step failed or blocked and explain why. {goal}"
         ),
         AgentSubagentRole::Reviewer => format!(
-            "Review the target evidence and identify residual risk without changing state. {goal}"
+            "Review the target evidence and identify residual risk without changing state. Conclude with a fenced ```json review object containing verdict (\"approve\", \"block\", or \"needs_more_evidence\"), blocking_issues, and non-empty evidence_checked. {goal}"
         ),
         _ => goal.into(),
     }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AgentReviewVerdict {
+    Approve,
+    Block,
+    #[serde(alias = "needsMoreEvidence")]
+    NeedsMoreEvidence,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub(crate) enum AgentReviewBlockingIssue {
+    Detailed {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        severity: Option<String>,
+        message: String,
+        #[serde(
+            default,
+            alias = "evidence_ref",
+            rename = "evidenceRef",
+            skip_serializing_if = "Option::is_none"
+        )]
+        evidence_ref: Option<String>,
+    },
+    Summary(String),
+}
+
+impl AgentReviewBlockingIssue {
+    pub(crate) fn summary_text(&self) -> &str {
+        match self {
+            Self::Detailed { message, .. } => message.trim(),
+            Self::Summary(message) => message.trim(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AgentReviewReport {
+    pub(crate) verdict: AgentReviewVerdict,
+    #[serde(default, alias = "blocking_issues")]
+    pub(crate) blocking_issues: Vec<AgentReviewBlockingIssue>,
+    #[serde(default, alias = "evidence_checked")]
+    pub(crate) evidence_checked: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) summary: Option<String>,
+}
+
+fn extract_fenced_json_blocks(text: &str) -> Vec<&str> {
+    let mut blocks = Vec::new();
+    let mut rest = text;
+    while let Some(open_index) = rest.find("```") {
+        let after_open = &rest[open_index + 3..];
+        let Some(newline_index) = after_open.find('\n') else {
+            break;
+        };
+        let header = after_open[..newline_index].trim();
+        let body_and_after = &after_open[newline_index + 1..];
+        let Some(close_index) = body_and_after.find("```") else {
+            break;
+        };
+        if header.is_empty() || header.eq_ignore_ascii_case("json") {
+            let candidate = body_and_after[..close_index].trim();
+            if candidate.starts_with('{') && candidate.ends_with('}') {
+                blocks.push(candidate);
+            }
+        }
+        rest = &body_and_after[close_index + 3..];
+    }
+    blocks
+}
+
+pub(crate) fn parse_reviewer_report(text: &str) -> Result<AgentReviewReport, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err("reviewer reply was empty".into());
+    }
+    let mut parsed = None;
+    let mut last_error = None;
+    for candidate in extract_fenced_json_blocks(trimmed).into_iter().rev() {
+        match serde_json::from_str::<AgentReviewReport>(candidate) {
+            Ok(report) => {
+                parsed = Some(report);
+                break;
+            }
+            Err(error) => {
+                last_error = Some(error.to_string());
+            }
+        }
+    }
+    if parsed.is_none() && trimmed.starts_with('{') && trimmed.ends_with('}') {
+        match serde_json::from_str::<AgentReviewReport>(trimmed) {
+            Ok(report) => parsed = Some(report),
+            Err(error) => last_error = Some(error.to_string()),
+        }
+    }
+    let mut report = parsed.ok_or_else(|| {
+        last_error.map_or_else(
+            || {
+                "missing JSON review object with verdict, blocking_issues, and evidence_checked"
+                    .into()
+            },
+            |error| format!("invalid JSON review object: {error}"),
+        )
+    })?;
+    report.evidence_checked = report
+        .evidence_checked
+        .into_iter()
+        .map(|item| item.trim().to_string())
+        .filter(|item| !item.is_empty())
+        .collect();
+    if report.evidence_checked.is_empty() {
+        return Err("evidence_checked must contain at least one concrete inspected item".into());
+    }
+    if report
+        .blocking_issues
+        .iter()
+        .any(|issue| issue.summary_text().is_empty())
+    {
+        return Err("blocking_issues entries must be non-empty".into());
+    }
+    if report.verdict == AgentReviewVerdict::Approve && !report.blocking_issues.is_empty() {
+        return Err("verdict 'approve' cannot include blocking_issues".into());
+    }
+    if report.verdict == AgentReviewVerdict::Block && report.blocking_issues.is_empty() {
+        return Err("verdict 'block' must include at least one blocking_issues entry".into());
+    }
+    Ok(report)
+}
+
+fn fleet_review_report(events: &[super::AgentSessionEvent]) -> Result<AgentReviewReport, String> {
+    let text = assistant_summary(events)
+        .ok_or_else(|| "Reviewer produced no assistant response".to_string())?;
+    parse_reviewer_report(&text)
 }
 
 fn fleet_verification_evidence(
@@ -3268,5 +3493,55 @@ mod retry_policy_tests {
             encoded,
             serde_json::json!({"routeId":"proxy","modelId":"deepseek-flash"})
         );
+    }
+
+    #[test]
+    fn parse_reviewer_report_enforces_verdict_blocking_issues_and_evidence_contract() {
+        let approved = parse_reviewer_report(
+            "Looks safe.\n```json\n{\"verdict\":\"approve\",\"blocking_issues\":[],\"evidence_checked\":[\"list_directory:.\",\"verifier:verify-target\"]}\n```",
+        )
+        .unwrap();
+        assert_eq!(approved.verdict, AgentReviewVerdict::Approve);
+        assert!(approved.blocking_issues.is_empty());
+        assert_eq!(
+            approved.evidence_checked,
+            vec!["list_directory:.", "verifier:verify-target"]
+        );
+
+        let blocked = parse_reviewer_report(
+            "{\"verdict\":\"block\",\"blockingIssues\":[{\"severity\":\"high\",\"message\":\"nginx reload failed\",\"evidence_ref\":\"check-1\"}],\"evidenceChecked\":[\"inspect_service:nginx\"]}",
+        )
+        .unwrap();
+        assert_eq!(blocked.verdict, AgentReviewVerdict::Block);
+        assert_eq!(blocked.blocking_issues.len(), 1);
+        assert_eq!(
+            blocked.blocking_issues[0].summary_text(),
+            "nginx reload failed"
+        );
+
+        let needs_more = parse_reviewer_report(
+            "```json\n{\"verdict\":\"needs_more_evidence\",\"blocking_issues\":[],\"evidence_checked\":[\"read_file:nginx.conf\"]}\n```",
+        )
+        .unwrap();
+        assert_eq!(needs_more.verdict, AgentReviewVerdict::NeedsMoreEvidence);
+
+        assert!(parse_reviewer_report("plain prose without structured json")
+            .unwrap_err()
+            .contains("missing JSON review object"));
+        assert!(parse_reviewer_report(
+            "{\"verdict\":\"approve\",\"blocking_issues\":[],\"evidence_checked\":[]}"
+        )
+        .unwrap_err()
+        .contains("evidence_checked"));
+        assert!(parse_reviewer_report(
+            "{\"verdict\":\"approve\",\"blocking_issues\":[\"unverified port\"],\"evidence_checked\":[\"read_file:a\"]}"
+        )
+        .unwrap_err()
+        .contains("approve"));
+        assert!(parse_reviewer_report(
+            "{\"verdict\":\"block\",\"blocking_issues\":[],\"evidence_checked\":[\"read_file:a\"]}"
+        )
+        .unwrap_err()
+        .contains("block"));
     }
 }

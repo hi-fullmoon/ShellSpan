@@ -3,7 +3,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { TerminalSearchAddon } from '../terminal-search-addon';
 import { enableRealCanvas } from '@/tests/real-canvas';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { COPY_ON_SELECT_DEBOUNCE_MS, TerminalPane } from '../terminal-pane';
 import { resetTerminalLeader } from '../terminal-leader';
@@ -234,7 +234,8 @@ describe('TerminalPane', () => {
     expect(bar).not.toHaveTextContent('terminal.agentLease.runtime');
     expect(bar.querySelector('[aria-label="terminal.agentLease.runtime"]')).toBeNull();
     expect(bar).toHaveClass('@container/terminal-lease', 'pointer-events-none', 'absolute');
-    expect(bar.firstElementChild).toHaveClass('bg-app-surface/55', 'border-app-border/45', 'shadow-xs');
+    expect(bar.querySelector('[title]')).toBeNull();
+    expect(bar.firstElementChild).toHaveClass('bg-app-surface/55', 'border-app-border/45', 'shadow-xs', 'cursor-grab');
     expect(bar.firstElementChild).not.toHaveClass('shadow-md');
     expect(screen.getByTestId('agent-visible-terminal-aura'))
       .toHaveClass('agent-visible-terminal-aura', 'pointer-events-none', 'absolute', 'inset-0');
@@ -251,6 +252,64 @@ describe('TerminalPane', () => {
     act(() => agentTerminalLeaseState.clear('s1', 'operation-1'));
     expect(screen.queryByTestId('agent-terminal-lease-bar')).not.toBeInTheDocument();
     expect(screen.queryByTestId('agent-visible-terminal-aura')).not.toBeInTheDocument();
+  });
+
+  it('supports dragging the floating Agent lease bar within terminal bounds without interfering with takeover', () => {
+    const requestTakeover = setAgentLease();
+    render(<TerminalPane activeSession={makeSession()} />);
+
+    const bar = screen.getByTestId('agent-terminal-lease-bar');
+    const host = bar.parentElement as HTMLElement;
+    const pill = bar.firstElementChild as HTMLElement;
+    const takeoverButton = screen.getByRole('button', { name: 'terminal.agentLease.takeover' });
+
+    expect(bar.querySelector('[title]')).toBeNull();
+
+    vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 400));
+    vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 8, 784, 30));
+    vi.spyOn(pill, 'getBoundingClientRect').mockReturnValue(new DOMRect(250, 8, 300, 30));
+
+    // Dragging starting on the takeover button must not move the bar.
+    fireEvent.pointerDown(takeoverButton, { pointerId: 1, button: 0, clientX: 500, clientY: 20 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 620, clientY: 160 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 620, clientY: 160 });
+    expect(pill.style.left).toBe('');
+    expect(pill.style.top).toBe('');
+    fireEvent.click(takeoverButton);
+    expect(requestTakeover).toHaveBeenCalledOnce();
+
+    // Dragging the pill moves it and clamps to the terminal pane insets (8px).
+    fireEvent.pointerDown(pill, { pointerId: 2, button: 0, clientX: 350, clientY: 20 });
+    expect(pill).toHaveAttribute('data-dragging', 'true');
+    fireEvent.pointerMove(window, { pointerId: 2, clientX: 470, clientY: 140 });
+    expect(pill.style.left).toBe('120px');
+    expect(pill.style.top).toBe('120px');
+
+    // Excess drag beyond pane bounds clamps to maxX = (784 - 300) / 2 = 242 and maxY = 400 - 16 - 30 = 354.
+    fireEvent.pointerMove(window, { pointerId: 2, clientX: 1200, clientY: 900 });
+    expect(pill.style.left).toBe('242px');
+    expect(pill.style.top).toBe('354px');
+    fireEvent.pointerMove(window, { pointerId: 2, clientX: -500, clientY: -200 });
+    expect(pill.style.left).toBe('-242px');
+    expect(pill.style.top).toBe('0px');
+    fireEvent.pointerMove(window, { pointerId: 2, clientX: 430, clientY: 110 });
+    fireEvent.pointerUp(window, { pointerId: 2, clientX: 430, clientY: 110 });
+    expect(pill).not.toHaveAttribute('data-dragging');
+    expect(pill.style.left).toBe('80px');
+    expect(pill.style.top).toBe('90px');
+
+    // Position persists across a subsequent lease in the same terminal pane.
+    act(() => agentTerminalLeaseState.clear('s1', 'operation-1'));
+    expect(screen.queryByTestId('agent-terminal-lease-bar')).not.toBeInTheDocument();
+    act(() => { setAgentLease({ operationId: 'operation-2' }); });
+    const nextPill = screen.getByTestId('agent-terminal-lease-bar').firstElementChild as HTMLElement;
+    expect(nextPill.style.left).toBe('80px');
+    expect(nextPill.style.top).toBe('90px');
+
+    // Double-clicking the draggable pill resets its position.
+    fireEvent.doubleClick(nextPill);
+    expect(nextPill.style.left).toBe('');
+    expect(nextPill.style.top).toBe('');
   });
 
   it('hides the lease bar and aura when visible commands are idle', () => {
@@ -334,6 +393,17 @@ describe('TerminalPane', () => {
     expect(terminal.getCustomKeyEventHandlers()[0](escape)).toBe(false);
     expect(escape.defaultPrevented).toBe(true);
     expect(requestTakeover).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows recovery status instead of turnRunning in the lease bar when native input recovery is required', () => {
+    setAgentLease({ terminalOwned: false });
+    render(<TerminalPane activeSession={makeSession({ nativeRecoveryRequired: true })} />);
+
+    const bar = screen.getByTestId('agent-terminal-lease-bar');
+    expect(bar).toHaveTextContent('terminal.agentLease.inputRecoveryRequired');
+    expect(bar).toHaveTextContent('terminal.agentLease.recoveryReconnectHint');
+    expect(bar).not.toHaveTextContent('terminal.agentLease.turnRunning');
+    expect(screen.getByRole('button', { name: 'terminal.agentLease.takeover' })).toBeEnabled();
   });
 
   it('reports takeover failure once through a toast without replacing the lease hint', () => {

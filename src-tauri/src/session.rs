@@ -2000,6 +2000,7 @@ fn session_loop_inner(
             }
         }
 
+        let mut native_failed = false;
         if matches!(retry, None | Some(SshRetry::NativeRead)) {
             retry = None;
             if let Some(native) = native_integration
@@ -2008,9 +2009,9 @@ fn session_loop_inner(
             {
                 match native.drain(app, session_id) {
                     Ok(progress) => made_progress |= progress,
-                    Err(_) => native.fail(app, session_id),
+                    Err(_) => native_failed = true,
                 }
-                if native.active && ssh_wants_write(session) {
+                if !native_failed && native.active && ssh_wants_write(session) {
                     retry = Some(SshRetry::NativeRead);
                 }
             }
@@ -2119,6 +2120,21 @@ fn session_loop_inner(
             }
             if ssh_wants_write(session) {
                 retry = Some(SshRetry::PtyRead);
+            }
+        }
+
+        if native_failed && retry.is_none() {
+            if let Some(native) = native_integration
+                .as_deref_mut()
+                .filter(|native| native.active)
+            {
+                // Avoid waking the Agent with a stale `open: true` + `nativeControlClosed`
+                // transition when the remote shell PTY has already reached EOF.
+                if channel.eof() {
+                    info!("Remote shell exited session_id={session_id}");
+                    return Ok(Some("remote shell exited".to_string()));
+                }
+                native.fail(app, session_id);
             }
         }
 

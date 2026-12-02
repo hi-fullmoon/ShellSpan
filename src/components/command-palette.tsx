@@ -2,7 +2,6 @@ import React from 'react';
 import {
   BotIcon,
   CableIcon,
-  FolderIcon,
   FolderOpenIcon,
   FolderSyncIcon,
   InfoIcon,
@@ -20,7 +19,6 @@ import {
   SettingsIcon,
   SquareTerminalIcon,
   WrenchIcon,
-  ZapIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -34,11 +32,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { useI18n } from '@/hooks/useI18n';
 import { useToast } from '@/hooks/useToast';
-import {
-  insertHostCommandSnippet,
-  openHostPath,
-  runHostConnectionAction,
-} from '@/lib/host/host-quick-actions';
+import { openHostPath } from '@/lib/host/host-navigation';
 import { invokeListSftpBookmarks } from '@/lib/ipc/tauri';
 import type { LocaleKey } from '@/locales';
 import { cn } from '@/lib/utils';
@@ -54,7 +48,6 @@ import type { TerminalSession } from '@/stores/terminalStore';
 import type {
   AppSection,
   ConnectionProfile,
-  HostQuickAction,
   PortForwardRuntime,
   SettingsSection,
   SftpBookmarkRow,
@@ -66,7 +59,6 @@ type PaletteGroup =
   | 'connection'
   | 'session'
   | 'bookmark'
-  | 'quickAction'
   | 'forward'
   | 'settings';
 
@@ -98,11 +90,10 @@ interface BuildCommandPaletteItemsOptions {
   navigate: (section: AppSection, tab?: WorkbenchTab) => void;
   openSettings: (section: SettingsSection) => void;
   connect: (profileId: string, target: 'terminal' | 'sftp') => void;
-  openHostTool: (profileId: string, tool: 'overview' | 'portForward' | 'quickActions') => void;
+  openHostTool: (profileId: string, tool: 'overview' | 'portForward') => void;
   switchTerminal: (sessionId: string) => void;
   switchSftp: (connectionId: string) => void;
   openBookmark: (profile: ConnectionProfile, bookmark: SftpBookmarkRow) => void;
-  runQuickAction: (profile: ConnectionProfile, action: HostQuickAction) => void | Promise<void>;
   splitTerminal: (direction: 'right' | 'bottom') => void;
   canSplitTerminal?: (direction: 'right' | 'bottom') => boolean;
   startForward: (profile: ConnectionProfile, ruleId: string) => void | Promise<void>;
@@ -159,7 +150,6 @@ export function buildCommandPaletteItems({
   switchTerminal,
   switchSftp,
   openBookmark,
-  runQuickAction,
   splitTerminal,
   canSplitTerminal,
   startForward,
@@ -169,7 +159,6 @@ export function buildCommandPaletteItems({
     ['terminal', 'terminal', undefined, SquareTerminalIcon],
     ['sftp', 'sftp', undefined, FolderSyncIcon],
     ['portForwards', 'workbench', 'portForwards', CableIcon],
-    ['quickActions', 'workbench', 'quickActions', ZapIcon],
     ['logs', 'workbench', 'logs', LogsIcon],
     ['monitor', 'workbench', 'monitor', MonitorIcon],
   ].map(([id, section, tab, icon]) => ({
@@ -276,15 +265,6 @@ export function buildCommandPaletteItems({
       icon: CableIcon,
       run: () => openHostTool(profile.id, 'portForward'),
     },
-    {
-      id: `profile-quick-actions-${profile.id}`,
-      group: 'connection',
-      label: `${label('commandPalette.action.manageQuickActions')}: ${profile.name}`,
-      detail: `${profile.username}@${profile.host}:${profile.port}`,
-      keywords: `${profile.name} ${profile.host} pinned quick actions shortcuts snippets`,
-      icon: ZapIcon,
-      run: () => openHostTool(profile.id, 'quickActions'),
-    },
   ]);
 
   const openTerminalSessions = terminalSessions.map((session): CommandPaletteItem => ({
@@ -322,40 +302,6 @@ export function buildCommandPaletteItems({
       run: () => openBookmark(profile, bookmark),
     }];
   });
-
-  const quickActions = profiles.flatMap((profile) => (
-    (profile.quickActions ?? []).map((action): CommandPaletteItem => {
-      const hasConnectedTarget = terminalSessions.some((session) => (
-        session.profileId === profile.id && session.status === 'connected'
-      ));
-      const writableTarget = terminalSessions.some((session) => (
-        session.profileId === profile.id && session.status === 'connected' && !session.readOnly
-      ));
-      const commandDisabled = action.kind === 'command' && !writableTarget;
-      const detail = action.kind === 'directory'
-        ? `${profile.name} · ${action.path}`
-        : action.kind === 'command'
-          ? `${profile.name} · ${action.command}`
-          : `${profile.name} · ${label(`hostQuickActions.connection.${action.action}`)}`;
-      return {
-        id: `quick-action-${profile.id}-${action.id}`,
-        group: 'quickAction',
-        label: action.label,
-        detail,
-        keywords: `${profile.name} ${profile.host} ${action.kind} ${detail}`,
-        icon: action.kind === 'directory'
-          ? FolderIcon
-          : action.kind === 'command'
-            ? SquareTerminalIcon
-            : ZapIcon,
-        disabled: commandDisabled,
-        disabledReason: commandDisabled
-          ? label(hasConnectedTarget ? 'hostQuickActions.inputUnavailable' : 'hostQuickActions.noTerminal')
-          : undefined,
-        run: () => runQuickAction(profile, action),
-      };
-    })
-  ));
 
   const forwards = profiles.flatMap((profile) => (
     (profile.portForwards ?? []).map((rule): CommandPaletteItem => {
@@ -395,7 +341,6 @@ export function buildCommandPaletteItems({
     ...openTerminalSessions,
     ...openSftpSessions,
     ...bookmarkItems,
-    ...quickActions,
     ...forwards,
     ...settings,
   ];
@@ -423,7 +368,7 @@ export function findEnabledItemIndex(
 
 export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpen = false }) => {
   const { t } = useI18n();
-  const { error: showError, info } = useToast();
+  const { error: showError } = useToast();
   const profiles = useProfileStore((state) => state.profiles);
   const terminalSessions = useTerminalStore((state) => state.sessions);
   const activeTerminalSessionId = useTerminalStore((state) => state.activeSessionId);
@@ -496,22 +441,7 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
         switchSftpConnection(connectionId);
       },
       openBookmark: (profile, bookmark) => {
-        openHostPath(profile, bookmark.path, 'sftp', bookmark.side);
-      },
-      runQuickAction: async (profile, action) => {
-        if (action.kind === 'directory') {
-          openHostPath(profile, action.path, action.target);
-        } else if (action.kind === 'connection') {
-          runHostConnectionAction(profile.id, action.action);
-        } else {
-          try {
-            const result = await insertHostCommandSnippet(profile.id, action.command);
-            if (result === 'inserted') info(t('hostQuickActions.inserted'));
-            else showError(t('hostQuickActions.noTerminal'));
-          } catch {
-            showError(t('hostQuickActions.insertFailed'));
-          }
-        }
+        openHostPath(profile, bookmark.path);
       },
       splitTerminal: (direction) => {
         useAppStore.getState().setActiveSection('terminal');
@@ -539,7 +469,6 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
     }),
     [
       bookmarks,
-      info,
       portForwardRuntimes,
       profiles,
       sftpConnections,
@@ -575,7 +504,6 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
     'connection',
     'session',
     'bookmark',
-    'quickAction',
     'forward',
     'settings',
   ];

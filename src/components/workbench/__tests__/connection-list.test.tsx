@@ -689,7 +689,6 @@ describe('ConnectionList', () => {
       'common.duplicate',
       'remoteHealth.open',
       'portForward.open',
-      'hostQuickActions.open',
       'hostOverview.open',
       'common.delete',
     ];
@@ -697,7 +696,7 @@ describe('ConnectionList', () => {
     expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(menuActionNames);
     expect(Array.from(menu.querySelectorAll('[data-slot="dropdown-menu-group"]')).map(
       (group) => within(group as HTMLElement).getAllByRole('menuitem').map((item) => item.textContent),
-    )).toEqual([menuActionNames.slice(0, 3), menuActionNames.slice(3, 7), menuActionNames.slice(7)]);
+    )).toEqual([menuActionNames.slice(0, 3), menuActionNames.slice(3, 6), menuActionNames.slice(6)]);
 
     for (const name of menuActionNames) {
       const item = screen.getByRole('menuitem', { name });

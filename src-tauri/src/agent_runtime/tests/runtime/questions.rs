@@ -1170,3 +1170,103 @@ async fn question_does_not_hide_required_scheduler_reconciliation() {
     assert!(runtime.answer_question(input, None).is_err());
     assert_eq!(model.request_count(), 1);
 }
+
+/// Returns an explicit uncertain outcome for every native call.
+struct UncertainNativeRuntime {
+    executions: AtomicUsize,
+}
+
+impl NativeToolRuntime for UncertainNativeRuntime {
+    fn prepare(&self, request: NativeToolRequest) -> Result<NativeToolPreparation, String> {
+        let call_id = request.model_call.call_id.clone();
+        Ok(NativeToolPreparation {
+            token: format!("{}:{}", request.model_call.name, call_id),
+            call: RecordedToolCall {
+                call_id,
+                provider_call_id: request.model_call.provider_call_id,
+                name: request.model_call.name.clone(),
+                native_name: Some(request.model_call.name),
+                arguments: request.model_call.arguments,
+                title: Some("uncertain native test tool".into()),
+                effect: Some(AgentSessionEffect::StateChange),
+                target: Some(request.target),
+            },
+            requires_approval: false,
+            prompt: "Approve the uncertain native test tool?".into(),
+            expires_at_unix_ms: u64::MAX,
+            idempotency: NativeToolIdempotency::No,
+            parallel: false,
+            exclusive: true,
+        })
+    }
+
+    fn execute(
+        &self,
+        token: &str,
+        _approved: bool,
+        _cancellation: CancellationToken,
+    ) -> Result<NativeToolResult, String> {
+        self.executions.fetch_add(1, Ordering::AcqRel);
+        let (native_name, call_id) = token
+            .split_once(':')
+            .ok_or_else(|| "invalid fake native token".to_string())?;
+        Ok(NativeToolResult {
+            call_id: call_id.into(),
+            native_name: native_name.into(),
+            target_id: "target-local".into(),
+            effect: AgentSessionEffect::StateChange,
+            status: AgentToolResultStatus::Uncertain,
+            summary: "command completion was not confirmed".into(),
+            data: None,
+            duration_ms: Some(1),
+            evidence_refs: Vec::new(),
+            artifacts: Vec::new(),
+        })
+    }
+
+    fn abandon(&self, _token: &str) {}
+}
+
+#[tokio::test]
+async fn question_asked_after_known_uncertain_execution_accepts_answer() {
+    let native = Arc::new(UncertainNativeRuntime {
+        executions: AtomicUsize::new(0),
+    });
+    let model = FakeAdapter::new(vec![
+        tool_response(vec![native_call("cmd", "write_file")]),
+        tool_response(vec![question_call("q")]),
+        reply("Continuing with the answer", &[]),
+    ]);
+    let (_root, runtime) =
+        configured_with_native(model.clone(), AgentDriverConfig::default(), native.clone());
+    create(&runtime, "uncertain-question");
+    runtime
+        .followup("uncertain-question", "user".into(), "inspect".into())
+        .unwrap();
+    runtime
+        .start("uncertain-question", provider(), None)
+        .unwrap();
+    idle(&runtime, "uncertain-question").await;
+    assert_eq!(native.executions.load(Ordering::Acquire), 1);
+    assert_eq!(
+        runtime.inspect_recovery("uncertain-question").unwrap().kind,
+        crate::agent_runtime::AgentRecoveryCheckpointKind::ExecutionInFlight
+    );
+    let input = answer(&runtime, "uncertain-question");
+    runtime.answer_question(input, None).unwrap();
+    idle(&runtime, "uncertain-question").await;
+    assert_eq!(model.request_count(), 3, "the answer must reach the model");
+    assert_eq!(
+        native.executions.load(Ordering::Acquire),
+        1,
+        "answering must never replay the uncertain execution"
+    );
+    // The unknown execution itself still requires explicit reconciliation.
+    assert_eq!(
+        runtime
+            .inspect_recovery("uncertain-question")
+            .unwrap()
+            .status,
+        crate::agent_runtime::AgentRecoveryStatus::Required
+    );
+}

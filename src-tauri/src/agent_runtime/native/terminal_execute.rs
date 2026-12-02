@@ -813,6 +813,11 @@ impl TerminalExecuteRegistry {
         if !powershell && super::shell_policy::has_incomplete_heredoc(command) {
             return Err("TERMINAL_INPUT_UNSUPPORTED: heredoc has no explicit grammar end node; no input was sent".into());
         }
+        if !powershell && job_submission.is_none() {
+            if let Some(hazard) = super::shell_policy::interactive_shell_exit_hazard(command) {
+                return Err(hazard.rejection_message().into());
+            }
+        }
         if shell == TerminalShellKind::Zsh
             && (job_submission.is_some()
                 || command.len() > 512

@@ -154,7 +154,11 @@ describe('AiTurnChangesSummary', () => {
     const nginxReviewSection = dialog.querySelector('[data-ai-turn-changes-review-file="etc/nginx/nginx.conf"]')!;
     const oldReviewSection = dialog.querySelector('[data-ai-turn-changes-review-file="etc/nginx/old.conf"]')!;
     expect(nginxReviewSection.querySelector('.ai-turn-changes-review-trigger')).toHaveAttribute('aria-expanded', 'true');
-    expect(oldReviewSection.querySelector('.ai-turn-changes-review-trigger')).toHaveAttribute('aria-expanded', 'true');
+    expect(oldReviewSection.querySelector('.ai-turn-changes-review-trigger')).toBeNull();
+    expect(oldReviewSection.querySelector('.ai-turn-changes-review-row')).toHaveAttribute('data-static', '');
+    expect(oldReviewSection.querySelector('[data-ai-turn-changes-file-body]')).toBeNull();
+    expect(dialog.querySelectorAll('[data-ai-turn-changes-trash-notice]')).toHaveLength(1);
+    expect(dialog.querySelector('[data-ai-turn-changes-trash-notice]')).toHaveTextContent('Moved to the system trash');
 
     const embeddedDiff = nginxReviewSection.querySelector('[data-ai-turn-changes-file-body] [data-ai-tool-view="diff"]');
     expect(embeddedDiff).toBeInTheDocument();
@@ -164,9 +168,8 @@ describe('AiTurnChangesSummary', () => {
     expect(dialog.textContent).toContain('worker_processes auto;');
     expect(dialog.textContent).toContain('keepalive_timeout 30;');
 
-    fireEvent.click(oldReviewSection.querySelector<HTMLButtonElement>('.ai-turn-changes-review-trigger')!);
-    expect(oldReviewSection.querySelector('.ai-turn-changes-review-trigger')).toHaveAttribute('aria-expanded', 'false');
-    expect(nginxReviewSection.querySelector('.ai-turn-changes-review-trigger')).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(nginxReviewSection.querySelector<HTMLButtonElement>('.ai-turn-changes-review-trigger')!);
+    expect(nginxReviewSection.querySelector('.ai-turn-changes-review-trigger')).toHaveAttribute('aria-expanded', 'false');
 
     fireEvent.keyDown(dialog, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -174,7 +177,8 @@ describe('AiTurnChangesSummary', () => {
     const deletedButton = screen.getByRole('button', { name: 'View changes in etc/nginx/old.conf' });
     fireEvent.click(deletedButton);
     const reopenedDialog = screen.getByRole('dialog');
-    expect(reopenedDialog.querySelector('[data-ai-turn-changes-review-file="etc/nginx/old.conf"] .ai-turn-changes-review-trigger')).toHaveAttribute('aria-expanded', 'true');
+    expect(reopenedDialog.querySelectorAll('[data-ai-turn-changes-trash-notice]')).toHaveLength(1);
+    expect(reopenedDialog.querySelector('[data-ai-turn-changes-review-file="etc/nginx/old.conf"] .ai-turn-changes-review-row')).toHaveAttribute('data-static', '');
     expect(screen.queryByRole('button', { name: 'Copy path' })).not.toBeInTheDocument();
   });
 
@@ -606,5 +610,139 @@ describe('AiTurnChangesSummary', () => {
     fireEvent.click(dialog.querySelector<HTMLButtonElement>('[data-diff-pagination] .ai-diff-fold-main')!);
     expect(dialog.querySelectorAll('[data-diff="added"]')).toHaveLength(450);
     expect(dialog.querySelector('[data-diff-pagination]')).toBeNull();
+  });
+
+  it('synchronously scrolls the transcript viewport to reveal an expanded summary card clipped at the bottom', () => {
+    const writeTool = makeTool({
+      key: 'tool:reveal-write',
+      callId: 'call-reveal-write',
+      name: 'write_file',
+      nativeName: 'write_file',
+      input: { path: 'health-check.sh', content: '#!/bin/sh\necho ok\n' },
+    });
+    const process = makeProcess({
+      children: [writeTool],
+      childKeys: [writeTool.key],
+    });
+    const { container } = render(
+      <div data-message-scroller-viewport="">
+        <div data-slot="message-scroller-content" style={{ paddingTop: '20px', paddingBottom: '28px' }}>
+          <div className="ai-turn-tail">
+            <AiTurnChangesSummary process={process} />
+          </div>
+        </div>
+      </div>,
+    );
+
+    const viewport = container.querySelector<HTMLElement>('[data-message-scroller-viewport]')!;
+    const footer = container.querySelector<HTMLElement>('.ai-turn-tail')!;
+    const card = container.querySelector<HTMLElement>('[data-ai-turn-changes]')!;
+    let scrollTop = 200;
+    const rect = (top: number, height: number) => ({
+      top, bottom: top + height, height, left: 0, right: 320, width: 320, x: 0, y: top, toJSON: () => ({}),
+    });
+    Object.defineProperties(viewport, {
+      clientHeight: { configurable: true, value: 300 },
+      scrollHeight: { configurable: true, get: () => (card.hasAttribute('data-expanded') ? 533 : 500) },
+      scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => { scrollTop = value; } },
+      getBoundingClientRect: { configurable: true, value: () => rect(0, 300) },
+    });
+    card.getBoundingClientRect = () => rect(200, card.hasAttribute('data-expanded') ? 71 : 38);
+    footer.getBoundingClientRect = () => rect(200, card.hasAttribute('data-expanded') ? 105 : 72);
+
+    fireEvent.click(container.querySelector<HTMLButtonElement>('.ai-turn-changes-trigger')!);
+
+    expect(scrollTop).toBe(233);
+  });
+
+  it('does not scroll an earlier turn when its expanded summary card still fits inside the viewport', () => {
+    const writeTool = makeTool({
+      key: 'tool:earlier-write',
+      callId: 'call-earlier-write',
+      name: 'write_file',
+      nativeName: 'write_file',
+      input: { path: 'earlier.sh', content: 'echo ok\n' },
+    });
+    const process = makeProcess({
+      children: [writeTool],
+      childKeys: [writeTool.key],
+    });
+    const { container } = render(
+      <div data-message-scroller-viewport="">
+        <div data-slot="message-scroller-content" style={{ paddingTop: '20px', paddingBottom: '28px' }}>
+          <div data-slot="message-scroller-item" data-message-id="turn-1">
+            <div className="ai-turn-tail">
+              <AiTurnChangesSummary process={process} />
+            </div>
+          </div>
+          <div data-slot="message-scroller-item" data-message-id="turn-2">
+            Later turn
+          </div>
+        </div>
+      </div>,
+    );
+
+    const viewport = container.querySelector<HTMLElement>('[data-message-scroller-viewport]')!;
+    const footer = container.querySelector<HTMLElement>('.ai-turn-tail')!;
+    const card = container.querySelector<HTMLElement>('[data-ai-turn-changes]')!;
+    let scrollTop = 100;
+    const rect = (top: number, height: number) => ({
+      top, bottom: top + height, height, left: 0, right: 320, width: 320, x: 0, y: top, toJSON: () => ({}),
+    });
+    Object.defineProperties(viewport, {
+      clientHeight: { configurable: true, value: 300 },
+      scrollHeight: { configurable: true, get: () => 800 },
+      scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => { scrollTop = value; } },
+      getBoundingClientRect: { configurable: true, value: () => rect(0, 300) },
+    });
+    card.getBoundingClientRect = () => rect(180, card.hasAttribute('data-expanded') ? 71 : 38);
+    footer.getBoundingClientRect = () => rect(180, card.hasAttribute('data-expanded') ? 105 : 72);
+
+    fireEvent.click(container.querySelector<HTMLButtonElement>('.ai-turn-changes-trigger')!);
+
+    // Footer bottom is 285 <= 300 (viewport bottom); content bottom padding must not trigger scrolling on earlier turns.
+    expect(scrollTop).toBe(100);
+  });
+
+  it('renders a single shared trash notice and compact non-expandable rows when multiple files are moved to trash', () => {
+    const paths = [
+      'Desktop/Others/copy-1.jpg',
+      'Desktop/Others/invoice.pdf',
+      'Desktop/Others/archive.zip',
+      'Desktop/Work/guide.docx',
+      'Desktop/Work/app.apk',
+      'Desktop/Others/.DS_Store',
+      'Desktop/report.txt',
+    ];
+    const tools = paths.map((path, idx) => makeTool({
+      key: `tool:trash-${idx}`,
+      callId: `call-trash-${idx}`,
+      name: 'trash_file',
+      nativeName: 'trash_file',
+      input: { path },
+    }));
+    const process = makeProcess({
+      children: tools,
+      childKeys: tools.map((tool) => tool.key),
+    });
+    const { container } = render(
+      <div className="ai-panel-shell relative">
+        <AiTurnChangesSummary process={process} />
+      </div>,
+    );
+
+    fireEvent.click(container.querySelector<HTMLButtonElement>('.ai-turn-changes-trigger')!);
+    fireEvent.click(screen.getByRole('button', { name: 'View changes in Desktop/Others/copy-1.jpg' }));
+
+    const dialog = screen.getByRole('dialog');
+    const notices = dialog.querySelectorAll('[data-ai-turn-changes-trash-notice]');
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toHaveClass('px-3.5', 'py-2');
+    expect(dialog.querySelectorAll('[data-slot="alert"]')).toHaveLength(1);
+    expect(dialog.querySelectorAll('[data-ai-turn-changes-review-file]')).toHaveLength(7);
+    expect(dialog.querySelectorAll('.ai-turn-changes-review-row[data-static]')).toHaveLength(7);
+    expect(dialog.querySelectorAll('.ai-turn-changes-review-trigger')).toHaveLength(0);
+    expect(dialog.querySelectorAll('[data-ai-turn-changes-file-body]')).toHaveLength(0);
+    expect(screen.queryByTestId('turn-changes-toggle-all')).not.toBeInTheDocument();
   });
 });

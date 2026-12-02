@@ -333,6 +333,24 @@ pub(in crate::llm) fn normalize_stream_error(value: &serde_json::Value) -> Norma
     normalize_provider_error(status, &serde_json::json!({"error": error}).to_string())
 }
 
+pub(in crate::llm) const DEFAULT_NON_REASONING_STREAM_IDLE_MS: u64 = 45_000;
+pub(in crate::llm) const DEFAULT_REASONING_STREAM_IDLE_MS: u64 = 120_000;
+
+pub(in crate::llm) fn effective_stream_idle(
+    configured_ms: u64,
+    default_route_ms: u64,
+    reasoning_active: bool,
+) -> Duration {
+    if configured_ms != default_route_ms {
+        return Duration::from_millis(configured_ms);
+    }
+    Duration::from_millis(if reasoning_active {
+        DEFAULT_REASONING_STREAM_IDLE_MS
+    } else {
+        DEFAULT_NON_REASONING_STREAM_IDLE_MS
+    })
+}
+
 pub(in crate::llm) struct StreamDeadline {
     pub(in crate::llm) timer: Pin<Box<tokio::time::Sleep>>,
     pub(in crate::llm) first_byte_seen: bool,
@@ -351,7 +369,7 @@ impl StreamDeadline {
     }
 
     pub(in crate::llm) fn observe_bytes(&mut self, bytes: usize) {
-        if bytes > 0 && !self.first_byte_seen {
+        if bytes > 0 {
             self.first_byte_seen = true;
             self.reset(self.idle_timeout);
         }

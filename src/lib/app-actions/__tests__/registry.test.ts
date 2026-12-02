@@ -8,6 +8,7 @@ import {
   OPEN_PORT_FORWARD_DRAFT_EVENT,
   PREFILL_AGENT_PROMPT_EVENT,
 } from '../types';
+import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAppStore } from '@/stores/appStore';
 import { useFocusStore } from '@/stores/focusStore';
@@ -142,15 +143,6 @@ describe('app-actions registry', () => {
         profileId: SAMPLE_PROFILE.id,
         draft: expect.objectContaining({ name: 'Web UI', localPort: 8080 }),
       });
-
-      const quickToolResult = dispatchAppAction(
-        { type: 'openHostTool', profileId: SAMPLE_PROFILE.id, tool: 'quickActions' },
-        { source: 'user' },
-        dedupe,
-      );
-      expect(quickToolResult.status).toBe('applied');
-      expect(useAppStore.getState().activeWorkbenchTab).toBe('quickActions');
-      expect(useWorkbenchToolsStore.getState().quickActionsProfileId).toBe(SAMPLE_PROFILE.id);
     } finally {
       window.requestAnimationFrame = originalRaf;
       document.removeEventListener(OPEN_CONNECTION_DRAFT_EVENT, connectionListener);
@@ -255,6 +247,80 @@ describe('app-actions registry', () => {
     } finally {
       window.requestAnimationFrame = originalRaf;
       window.removeEventListener(PREFILL_AGENT_PROMPT_EVENT, prefillListener);
+    }
+  });
+
+  it('focuses an already-active terminal and resolves reconnected terminals via replacedSessionIds', () => {
+    const dedupe = new AppActionDedupeSet();
+    const focusSpy = vi.fn();
+    const registrySpy = vi.spyOn(terminalRegistry, 'get').mockReturnValue({
+      focus: focusSpy,
+    } as never);
+    const originalRaf = window.requestAnimationFrame;
+    window.requestAnimationFrame = (callback) => {
+      callback(0);
+      return 1;
+    };
+    try {
+      useTerminalStore.setState({
+        sessions: [
+          {
+            sessionId: 'term-new',
+            replacedSessionIds: ['term-old'],
+            title: '175.178.66.45',
+            host: '175.178.66.45',
+            port: 22,
+            username: 'admin',
+            status: 'connected',
+          },
+        ],
+        activeSessionId: 'term-new',
+      });
+
+      const alreadyActive = dispatchAppAction(
+        { type: 'focusTerminal', terminalSessionId: 'term-new' },
+        { source: 'user' },
+        dedupe,
+      );
+      expect(alreadyActive).toEqual({
+        status: 'applied',
+        exitedFocusMode: false,
+        alreadyInView: true,
+        targetLabel: '175.178.66.45',
+      });
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+
+      useAppStore.setState({ activeSection: 'workbench' });
+      const reconnected = dispatchAppAction(
+        { type: 'focusTerminal', terminalSessionId: 'term-old' },
+        { source: 'user' },
+        dedupe,
+      );
+      expect(reconnected).toEqual({
+        status: 'applied',
+        exitedFocusMode: false,
+      });
+      expect(useAppStore.getState().activeSection).toBe('terminal');
+      expect(useTerminalStore.getState().activeSessionId).toBe('term-new');
+      expect(focusSpy).toHaveBeenCalledTimes(2);
+
+      const agentFocus = dispatchAppAction(
+        { type: 'focusTerminal', terminalSessionId: 'term-new' },
+        { source: 'agent', actionId: 'act-agent-focus' },
+        dedupe,
+      );
+      expect(agentFocus.status).toBe('applied');
+      expect(focusSpy).toHaveBeenCalledTimes(2);
+
+      const missing = dispatchAppAction(
+        { type: 'focusTerminal', terminalSessionId: 'term-closed' },
+        { source: 'user' },
+        dedupe,
+      );
+      expect(missing.status).toBe('targetNotFound');
+    } finally {
+      window.requestAnimationFrame = originalRaf;
+      registrySpy.mockRestore();
     }
   });
 });

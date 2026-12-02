@@ -25,7 +25,6 @@ export interface WorkbenchTableSort<TColumn extends string = string> {
 export const WORKBENCH_VIEW_STORAGE_KEYS = {
   connections: 'shellspan.connections.viewMode',
   portForwards: 'shellspan.workbench.viewMode.portForwards',
-  quickActions: 'shellspan.workbench.viewMode.quickActions',
   keychain: 'shellspan.workbench.viewMode.keychain',
   knownHosts: 'shellspan.workbench.viewMode.knownHosts',
 } as const;

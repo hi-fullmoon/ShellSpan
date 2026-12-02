@@ -13,7 +13,7 @@ ShellSpan 的 Agent 底座在“终端执行、文件系统、子代理与多主
 | **会话与事件内核** | [event.rs](../../src-tauri/src/agent_runtime/event.rs) 与 [event-v5.schema.json](../../protocol/agent/runtime/event-v5.schema.json) 提供可持久、可恢复的 Event v5 状态机；通过 `agent-runtime-session-event` 推送到前端。 | 尚无声明式 UI 意图分发、前端执行回执、持久化跳转卡片与通用应用草稿提案事件。 |
 | **多会话编排** | [subagent.rs](../../src-tauri/src/agent_runtime/subagent.rs) 与 [synthetic-tools.json](../../protocol/agent/runtime/synthetic-tools.json) 已支持 `spawn_one_shot_agent`、`spawn_continuable_agent`、`fleet_*` 等子会话与车队编排。 | 缺少创建**平级独立顶层会话（Root Session）**的能力（例如“帮我另开一个会话连 prod-2 排查慢查询，不要混在当前对话里”）。 |
 | **工具契约与权限** | [built-in-tools.json](../../protocol/agent/runtime/built-in-tools.json) 与 [policy.rs](../../src-tauri/src/agent_runtime/native_contract/policy.rs) 已具备 `effectMode`、`requiredCapabilities`、`untrustedResultFields` 与 [agentPermissionStore.ts](../../src/stores/agentPermissionStore.ts) 审批流。 | 工具全部面向“已绑定的目标终端/文件/MCP”，缺少面向 ShellSpan 自身对象（连接配置、终端工作区、SFTP、端口转发、AI 会话）的控制面工具。 |
-| **前端动作入口** | [command-palette.tsx](../../src/components/command-palette.tsx)、[useAppShortcuts.ts](../../src/hooks/useAppShortcuts.ts)、[host-quick-actions.ts](../../src/lib/host/host-quick-actions.ts) 通过零散的 `document.dispatchEvent(new CustomEvent('shellspan:...'))` 与直接调用 Store 驱动界面。 | 缺少强类型、可校验、幂等去重的**人机统一 App Action Registry**，无法安全承接来自 Agent 或 Deep Link 的动作派发。 |
+| **前端动作入口** | [command-palette.tsx](../../src/components/command-palette.tsx)、[useAppShortcuts.ts](../../src/hooks/useAppShortcuts.ts)、[host-navigation.ts](../../src/lib/host/host-navigation.ts) 通过零散的 `document.dispatchEvent(new CustomEvent('shellspan:...'))` 与直接调用 Store 驱动界面。 | 缺少强类型、可校验、幂等去重的**人机统一 App Action Registry**，无法安全承接来自 Agent 或 Deep Link 的动作派发。 |
 | **人机提案模式** | `propose_skill`（[skill_proposals.rs](../../src-tauri/src/agent_runtime/skill_proposals.rs)）与 `ask_user_question`（[user_questions.rs](../../src-tauri/src/agent_runtime/user_questions.rs)）已验证“后端生成结构化草稿 -> 前端人机确认 -> 受控落盘”的范式。 | 尚未推广到高敏感应用资源（新建 SSH Profile、端口转发规则、Sandbox/Sudo 策略建议）。 |
 
 ### 1.1 非目标（Explicit Non-Goals）
@@ -135,7 +135,7 @@ sequenceDiagram
     "terminalSessionId": { "type": "string", "maxLength": 128 },
     "profileId": { "type": "string", "maxLength": 128 },
     "path": { "type": "string", "maxLength": 1024 },
-    "hostTool": { "type": "string", "enum": ["overview", "quickActions", "portForward", "preflight", "sandbox", "sudoPolicy"] },
+    "hostTool": { "type": "string", "enum": ["overview", "portForward", "preflight", "sandbox", "sudoPolicy"] },
     "agentSessionId": { "type": "string", "maxLength": 128 }
   },
   "required": ["target"],
@@ -285,7 +285,7 @@ export type AppAction =
   | { type: 'terminal.focus'; sessionId: string }
   | { type: 'terminal.connectProfile'; profileId: string; bindAgentSessionId?: string }
   | { type: 'terminal.openLocal'; bindAgentSessionId?: string }
-  | { type: 'sftp.openPath'; profileId: string; path: string; side?: 'remote' | 'local' }
+  | { type: 'sftp.openPath'; profileId: string; path: string }
   | { type: 'host.openTool'; profileId: string; tool: HostToolKind }
   | { type: 'agent.openSession'; sessionId: string }
   | { type: 'proposal.openDraft'; proposalId: string; kind: AppProposalKind; draft: Record<string, unknown> };
@@ -300,7 +300,7 @@ export interface AppActionDispatchContext {
 
 **收拢策略（最小影响原则）**：
 * [command-palette.tsx](../../src/components/command-palette.tsx) 和 [useAppShortcuts.ts](../../src/hooks/useAppShortcuts.ts) 中的导航、切换终端、打开 SFTP、打开设置等核心动作优先切到 `dispatchAppAction`。
-* 对于仍在监听 `shellspan:connect-profile`、`shellspan:open-sftp-path`、`shellspan:open-host-tool` 的既有组件（如 `workbench/index.tsx`、`connection-list.tsx`、`sftp-pane.tsx`），Phase 1 先由 `adapters.ts` 统一封装派发，避免一次性大改所有业务组件；后续按模块逐步内联为显式回调或 Store Action。
+* 对于仍在监听 `shellspan:connect-profile`、`shellspan:open-sftp-path` 的既有组件（如 `workbench/index.tsx`、`connection-list.tsx`、`sftp-pane.tsx`），Phase 1 先由 `adapters.ts` 统一封装派发，避免一次性大改所有业务组件；后续按模块逐步内联为显式回调或 Store Action。
 
 ---
 

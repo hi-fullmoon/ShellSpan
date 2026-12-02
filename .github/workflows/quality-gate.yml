@@ -1,6 +1,7 @@
 name: Quality Gate
 
 on:
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -54,9 +55,37 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  security:
+    name: Security Audit
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.95.0
+      - name: Run secret scan
+        run: pnpm check:secrets
+      - name: Run Node dependency audit
+        run: pnpm check:audit:pnpm
+      - name: Install cargo-audit
+        run: command -v cargo-audit >/dev/null 2>&1 || cargo install cargo-audit --locked
+      - name: Run Rust dependency audit
+        run: pnpm check:audit:cargo
+
   rust:
     name: Rust (${{ matrix.platform }})
     needs: frontend
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -127,6 +156,7 @@ jobs:
 
   ssh-e2e:
     name: Isolated SSH/SFTP E2E
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout

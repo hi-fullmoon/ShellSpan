@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { latestFailureRecovery, modelFailureRecovery, modelRetryConfirmation } from '../failure-recovery';
+import { latestFailureRecovery, latestUncertainRemoteReceipt, modelFailureRecovery, modelRetryConfirmation } from '../failure-recovery';
 import { agentSessionView } from '../agent-session-adapter';
 import { agentSessionFailedEventFixture, sessionEvent } from '@/tests/fixtures/agent-session';
 import type { AiErrorNode } from '../conversation-node';
@@ -129,7 +129,7 @@ describe('failure recovery', () => {
       sessionEvent(11, { type: 'session/ended', data: { status: 'failed', reason: 'failed' } }),
     ]);
     expect(withUncertain.snapshot.value.uncertainNativeEffects).toBe(true);
-    expect(latestFailureRecovery(withUncertain)).toMatchObject({ kind: 'verify', turnId: 'turn-failed' });
+    expect(latestFailureRecovery(withUncertain)).toMatchObject({ kind: 'verify', turnId: 'turn-failed', uncertainEffects: true });
 
     // A turn split by mid-turn steer still offers failure recovery.
     const steeredEvents: AgentSessionEvent[] = [
@@ -159,5 +159,184 @@ describe('failure recovery', () => {
     ];
     const steeredView = viewFor(steeredEvents);
     expect(latestFailureRecovery(steeredView)).toMatchObject({ kind: 'retry', turnId: 'turn-failed' });
+  });
+
+  it('allows one-click retry after settled read-only tools but requires verification after write tools', () => {
+    const base = failedEvents({ kind: 'transport', message: 'connection dropped' });
+    const withReadOnlyTool = viewFor([
+      ...base.slice(0, 5),
+      sessionEvent(5, {
+        turnId: 'turn-failed',
+        stepId: 'step-1',
+        type: 'tool/call',
+        data: { call: { callId: 'call-read', name: 'run_terminal_command', arguments: { command: 'tail -n 10 /var/log/syslog' }, effect: 'readOnly' } },
+      }),
+      sessionEvent(6, {
+        turnId: 'turn-failed',
+        stepId: 'step-1',
+        type: 'tool/result',
+        data: { callId: 'call-read', name: 'run_terminal_command', status: 'completed', summary: 'ok' },
+      }),
+      sessionEvent(7, {
+        turnId: 'turn-failed',
+        stepId: 'step-2',
+        type: 'request/failure',
+        data: { requestId: 'failed', attempt: 8, maxAttempts: 8, cumulativeDelayMs: 60_000, interrupted: true, failure: { kind: 'transport', message: 'dropped' } },
+      }),
+      sessionEvent(8, { turnId: 'turn-failed', stepId: 'step-2', type: 'step/end', data: { reason: 'networkRecoveryTimeout' } }),
+      sessionEvent(9, { turnId: 'turn-failed', type: 'turn/end', data: { reason: 'networkRecoveryTimeout' } }),
+      sessionEvent(10, { type: 'session/ended', data: { status: 'failed', reason: 'networkRecoveryTimeout' } }),
+    ]);
+    expect(latestFailureRecovery(withReadOnlyTool)).toMatchObject({ kind: 'retry', turnId: 'turn-failed', networkFailure: true });
+
+    const withWriteTool = viewFor([
+      ...base.slice(0, 5),
+      sessionEvent(5, {
+        turnId: 'turn-failed',
+        stepId: 'step-1',
+        type: 'tool/call',
+        data: { call: { callId: 'call-write', name: 'run_terminal_command', arguments: { command: 'systemctl reload nginx' }, effect: 'stateChange' } },
+      }),
+      sessionEvent(6, {
+        turnId: 'turn-failed',
+        stepId: 'step-1',
+        type: 'tool/result',
+        data: { callId: 'call-write', name: 'run_terminal_command', status: 'completed', summary: 'reloaded' },
+      }),
+      sessionEvent(7, {
+        turnId: 'turn-failed',
+        stepId: 'step-2',
+        type: 'request/failure',
+        data: { requestId: 'failed', attempt: 3, maxAttempts: 3, cumulativeDelayMs: 1000, interrupted: false, failure: { kind: 'transport', message: 'dropped' } },
+      }),
+      sessionEvent(8, { turnId: 'turn-failed', stepId: 'step-2', type: 'step/end', data: { reason: 'failed' } }),
+      sessionEvent(9, { turnId: 'turn-failed', type: 'turn/end', data: { reason: 'failed' } }),
+      sessionEvent(10, { type: 'session/ended', data: { status: 'failed', reason: 'failed' } }),
+    ]);
+    expect(latestFailureRecovery(withWriteTool)).toMatchObject({ kind: 'verify', turnId: 'turn-failed' });
+  });
+
+  it('projects activeRetry countdown details during network recovery and clears them on retry start', () => {
+    const prefix = agentSessionFailedEventFixture.slice(0, 5);
+    const waitingEvents: AgentSessionEvent[] = [
+      ...prefix,
+      sessionEvent(5, {
+        turnId: 'turn-failed',
+        stepId: 'step-failed',
+        type: 'request/failure',
+        data: {
+          requestId: 'req-1',
+          attempt: 3,
+          maxAttempts: 8,
+          cumulativeDelayMs: 750,
+          interrupted: false,
+          failure: { kind: 'transport', code: 'CONNECT', message: 'offline' },
+        },
+      }),
+      sessionEvent(6, { type: 'agent/status', data: { status: 'waiting', reason: 'waitingForNetwork' } }),
+      sessionEvent(7, {
+        turnId: 'turn-failed',
+        stepId: 'step-failed',
+        type: 'request/retry',
+        data: {
+          requestId: 'req-2',
+          previousRequestId: 'req-1',
+          attempt: 4,
+          reason: 'network recovery after model transport failure',
+          delayMs: 6_000,
+        },
+      }),
+    ];
+    const waitingView = viewFor(waitingEvents);
+    expect(waitingView.activeRetry).toEqual({
+      requestId: 'req-2',
+      attempt: 4,
+      maxAttempts: 8,
+      delayMs: 6_000,
+      retryAt: waitingEvents[7].timeUnixMs + 6_000,
+      reason: 'network recovery after model transport failure',
+      isNetworkRecovery: true,
+    });
+
+    const resumedView = viewFor([
+      ...waitingEvents,
+      sessionEvent(8, { type: 'agent/status', data: { status: 'running', reason: 'networkRetry' } }),
+    ]);
+    expect(resumedView.activeRetry).toBeUndefined();
+  });
+
+  it('marks hasPartialText on interrupted partial responses and extracts uncertain remoteReceipt paths', () => {
+    const base = failedEvents({ kind: 'transport', message: 'dropped mid-stream' });
+    const withPartial = viewFor([
+      ...base.slice(0, 6),
+      sessionEvent(6, {
+        turnId: 'turn-failed',
+        stepId: 'step-failed',
+        type: 'assistant/message',
+        data: {
+          messageId: 'msg-partial',
+          content: [{ type: 'text', text: 'Section 1: root cause found' }],
+          usage: { uncachedInputTokens: 0, outputTokens: 0 },
+          stopReason: 'other',
+          interrupted: true,
+        },
+      }),
+      sessionEvent(7, { turnId: 'turn-failed', stepId: 'step-failed', type: 'step/end', data: { reason: 'networkRecoveryTimeout' } }),
+      sessionEvent(8, { turnId: 'turn-failed', type: 'turn/end', data: { reason: 'networkRecoveryTimeout' } }),
+      sessionEvent(9, { type: 'session/ended', data: { status: 'failed', reason: 'networkRecoveryTimeout' } }),
+    ]);
+    expect(latestFailureRecovery(withPartial)).toMatchObject({
+      kind: 'retry',
+      turnId: 'turn-failed',
+      networkFailure: true,
+      hasPartialText: true,
+    });
+
+    const withReceipt = viewFor([
+      ...base.slice(0, 5),
+      sessionEvent(5, {
+        turnId: 'turn-failed',
+        stepId: 'step-1',
+        type: 'tool/call',
+        data: { call: { callId: 'call-build', name: 'exec_command', arguments: { command: 'pnpm build' }, effect: 'stateChange' } },
+      }),
+      sessionEvent(6, {
+        turnId: 'turn-failed',
+        stepId: 'step-1',
+        type: 'tool/execution',
+        data: { callId: 'call-build', idempotency: 'no', status: 'dispatched' },
+      }),
+      sessionEvent(7, {
+        turnId: 'turn-failed',
+        stepId: 'step-1',
+        type: 'tool/result',
+        data: {
+          callId: 'call-build',
+          name: 'exec_command',
+          status: 'uncertain',
+          summary: 'EXECUTION_OUTCOME_UNKNOWN: ssh disconnected',
+          data: {
+            remoteReceipt: {
+              pidFile: '/tmp/.shellspan-proc-abc.pid',
+              exitFile: '/tmp/.shellspan-proc-abc.exit',
+            },
+          },
+        },
+      }),
+      sessionEvent(8, {
+        turnId: 'turn-failed',
+        stepId: 'step-1',
+        type: 'request/failure',
+        data: { requestId: 'failed', attempt: 1, maxAttempts: 1, cumulativeDelayMs: 0, interrupted: false, failure: { kind: 'transport', message: 'dropped' } },
+      }),
+      sessionEvent(9, { turnId: 'turn-failed', stepId: 'step-1', type: 'step/end', data: { reason: 'failed' } }),
+      sessionEvent(10, { turnId: 'turn-failed', type: 'turn/end', data: { reason: 'failed' } }),
+      sessionEvent(11, { type: 'session/ended', data: { status: 'failed', reason: 'failed' } }),
+    ]);
+    expect(latestUncertainRemoteReceipt(withReceipt.nodes, 'turn-failed')).toEqual({
+      pidFile: '/tmp/.shellspan-proc-abc.pid',
+      exitFile: '/tmp/.shellspan-proc-abc.exit',
+    });
+    expect(latestUncertainRemoteReceipt(withReceipt.nodes, 'turn-other')).toBeNull();
   });
 });

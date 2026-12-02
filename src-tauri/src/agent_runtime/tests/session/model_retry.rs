@@ -314,3 +314,303 @@ fn model_retry_rejects_stale_paused_recovery_after_a_newer_turn() {
     assert_eq!(store.snapshot("session-1").unwrap(), before);
     assert_eq!(before.inbox.paused_ids, vec!["model-retry-turn-1"]);
 }
+
+#[test]
+fn model_retry_allows_settled_read_only_tools_and_interrupted_partial_output_while_blocking_writes()
+{
+    let (_root, store) = configured();
+    create(&store);
+    begin_prepared_request(&store);
+    store
+        .append(
+            "session-1",
+            Some("turn-1".into()),
+            Some("step-1".into()),
+            AgentSessionEventPayload::ToolCall {
+                call: RecordedToolCall {
+                    call_id: "read-log".into(),
+                    provider_call_id: None,
+                    name: "run_terminal_command".into(),
+                    native_name: None,
+                    arguments: serde_json::json!({"command":"tail -n 20 /var/log/nginx/error.log"}),
+                    title: None,
+                    effect: Some(super::super::AgentSessionEffect::ReadOnly),
+                    target: None,
+                },
+            },
+        )
+        .unwrap();
+    store
+        .append(
+            "session-1",
+            Some("turn-1".into()),
+            Some("step-1".into()),
+            AgentSessionEventPayload::ToolApproval {
+                request_id: "request-1".into(),
+                call_id: "read-log".into(),
+                approval_id: None,
+                status: super::super::AgentToolApprovalStatus::Approved,
+                risk: Some(super::super::AgentSessionEffect::ReadOnly),
+                reason: None,
+                expires_at_unix_ms: None,
+                prompt: None,
+            },
+        )
+        .unwrap();
+    store
+        .append(
+            "session-1",
+            Some("turn-1".into()),
+            Some("step-1".into()),
+            AgentSessionEventPayload::ToolExecution {
+                call_id: "read-log".into(),
+                status: super::super::AgentToolExecutionStatus::Dispatched,
+                idempotency: "yes".into(),
+            },
+        )
+        .unwrap();
+    store
+        .append(
+            "session-1",
+            Some("turn-1".into()),
+            Some("step-1".into()),
+            AgentSessionEventPayload::ToolResult {
+                call_id: "read-log".into(),
+                name: "run_terminal_command".into(),
+                status: super::super::AgentToolResultStatus::Completed,
+                summary: "read 20 lines".into(),
+                data: None,
+                duration_ms: Some(12),
+                evidence_refs: Vec::new(),
+            },
+        )
+        .unwrap();
+    store
+        .append(
+            "session-1",
+            Some("turn-1".into()),
+            Some("step-2".into()),
+            AgentSessionEventPayload::RequestFailure {
+                request_id: "request-2".into(),
+                attempt: 3,
+                max_attempts: 3,
+                cumulative_delay_ms: 500,
+                interrupted: true,
+                failure: super::super::model::NormalizedModelError::new(
+                    super::super::model::NormalizedModelErrorKind::Transport,
+                    "connection dropped",
+                ),
+            },
+        )
+        .unwrap();
+    store
+        .append(
+            "session-1",
+            Some("turn-1".into()),
+            Some("step-2".into()),
+            AgentSessionEventPayload::AssistantMessage {
+                message_id: "msg-partial".into(),
+                content: vec![super::super::AgentAssistantContentBlock::Text {
+                    text: "Partial triage report".into(),
+                }],
+                usage: super::super::AgentTokenUsage::default(),
+                stop_reason: super::super::AgentStopReason::Other,
+                interrupted: true,
+                replay: None,
+            },
+        )
+        .unwrap();
+    store
+        .append(
+            "session-1",
+            Some("turn-1".into()),
+            Some("step-2".into()),
+            AgentSessionEventPayload::StepEnd {
+                reason: "networkRecoveryTimeout".into(),
+            },
+        )
+        .unwrap();
+    store
+        .append(
+            "session-1",
+            Some("turn-1".into()),
+            None,
+            AgentSessionEventPayload::TurnEnd {
+                reason: "networkRecoveryTimeout".into(),
+            },
+        )
+        .unwrap();
+    store
+        .terminate(
+            "session-1",
+            AgentSessionStatus::Failed,
+            "networkRecoveryTimeout".into(),
+        )
+        .unwrap();
+    store.resume("session-1").unwrap();
+    let admitted = store.retry_model_failure("session-1", "turn-1").unwrap();
+    assert_eq!(admitted.inbox.next_turn.len(), 1);
+    assert!(admitted.inbox.next_turn[0].content.contains(
+        "Continue seamlessly from where the interrupted assistant message above stopped"
+    ));
+
+    // Mutating tools still require explicit human verification even when completed.
+    let (_root2, write_store) = configured();
+    create(&write_store);
+    begin_prepared_request(&write_store);
+    write_store
+        .append(
+            "session-1",
+            Some("turn-1".into()),
+            Some("step-1".into()),
+            AgentSessionEventPayload::ToolCall {
+                call: RecordedToolCall {
+                    call_id: "restart-svc".into(),
+                    provider_call_id: None,
+                    name: "run_terminal_command".into(),
+                    native_name: None,
+                    arguments: serde_json::json!({"command":"systemctl reload nginx"}),
+                    title: None,
+                    effect: Some(super::super::AgentSessionEffect::StateChange),
+                    target: None,
+                },
+            },
+        )
+        .unwrap();
+    write_store
+        .append(
+            "session-1",
+            Some("turn-1".into()),
+            Some("step-1".into()),
+            AgentSessionEventPayload::ToolApproval {
+                request_id: "request-1".into(),
+                call_id: "restart-svc".into(),
+                approval_id: None,
+                status: super::super::AgentToolApprovalStatus::Approved,
+                risk: Some(super::super::AgentSessionEffect::StateChange),
+                reason: None,
+                expires_at_unix_ms: None,
+                prompt: None,
+            },
+        )
+        .unwrap();
+    write_store
+        .append(
+            "session-1",
+            Some("turn-1".into()),
+            Some("step-1".into()),
+            AgentSessionEventPayload::ToolExecution {
+                call_id: "restart-svc".into(),
+                status: super::super::AgentToolExecutionStatus::Dispatched,
+                idempotency: "no".into(),
+            },
+        )
+        .unwrap();
+    write_store
+        .append(
+            "session-1",
+            Some("turn-1".into()),
+            Some("step-1".into()),
+            AgentSessionEventPayload::ToolResult {
+                call_id: "restart-svc".into(),
+                name: "run_terminal_command".into(),
+                status: super::super::AgentToolResultStatus::Completed,
+                summary: "reloaded".into(),
+                data: None,
+                duration_ms: Some(25),
+                evidence_refs: Vec::new(),
+            },
+        )
+        .unwrap();
+    close_model_retry_test_turn(
+        &write_store,
+        super::super::model::NormalizedModelError::new(
+            super::super::model::NormalizedModelErrorKind::Transport,
+            "connection dropped",
+        ),
+    );
+    assert!(write_store
+        .retry_model_failure("session-1", "turn-1")
+        .unwrap_err()
+        .contains("MODEL_RETRY_VERIFY"));
+
+    // Timed-out or cancelled read-only tools also require verification to match frontend rules.
+    let (_root3, timeout_store) = configured();
+    create(&timeout_store);
+    begin_prepared_request(&timeout_store);
+    timeout_store
+        .append(
+            "session-1",
+            Some("turn-1".into()),
+            Some("step-1".into()),
+            AgentSessionEventPayload::ToolCall {
+                call: RecordedToolCall {
+                    call_id: "read-timeout".into(),
+                    provider_call_id: None,
+                    name: "run_terminal_command".into(),
+                    native_name: None,
+                    arguments: serde_json::json!({"command":"find /var/log"}),
+                    title: None,
+                    effect: Some(super::super::AgentSessionEffect::ReadOnly),
+                    target: None,
+                },
+            },
+        )
+        .unwrap();
+    timeout_store
+        .append(
+            "session-1",
+            Some("turn-1".into()),
+            Some("step-1".into()),
+            AgentSessionEventPayload::ToolApproval {
+                request_id: "request-1".into(),
+                call_id: "read-timeout".into(),
+                approval_id: None,
+                status: super::super::AgentToolApprovalStatus::Approved,
+                risk: Some(super::super::AgentSessionEffect::ReadOnly),
+                reason: None,
+                expires_at_unix_ms: None,
+                prompt: None,
+            },
+        )
+        .unwrap();
+    timeout_store
+        .append(
+            "session-1",
+            Some("turn-1".into()),
+            Some("step-1".into()),
+            AgentSessionEventPayload::ToolExecution {
+                call_id: "read-timeout".into(),
+                status: super::super::AgentToolExecutionStatus::Dispatched,
+                idempotency: "yes".into(),
+            },
+        )
+        .unwrap();
+    timeout_store
+        .append(
+            "session-1",
+            Some("turn-1".into()),
+            Some("step-1".into()),
+            AgentSessionEventPayload::ToolResult {
+                call_id: "read-timeout".into(),
+                name: "run_terminal_command".into(),
+                status: super::super::AgentToolResultStatus::TimedOut,
+                summary: "timed out".into(),
+                data: None,
+                duration_ms: Some(10_000),
+                evidence_refs: Vec::new(),
+            },
+        )
+        .unwrap();
+    close_model_retry_test_turn(
+        &timeout_store,
+        super::super::model::NormalizedModelError::new(
+            super::super::model::NormalizedModelErrorKind::Transport,
+            "connection dropped",
+        ),
+    );
+    assert!(timeout_store
+        .retry_model_failure("session-1", "turn-1")
+        .unwrap_err()
+        .contains("MODEL_RETRY_VERIFY"));
+}

@@ -89,7 +89,7 @@ pub(crate) fn navigate_schema() -> Value {
             },
             "workbenchTab": {
                 "type": "string",
-                "enum": ["connections", "portForwards", "quickActions", "knownHosts", "keychain", "monitor", "logs"]
+                "enum": ["connections", "portForwards", "knownHosts", "keychain", "monitor", "logs"]
             },
             "settingsSection": {
                 "type": "string",
@@ -110,14 +110,9 @@ pub(crate) fn navigate_schema() -> Value {
                 "minLength": 1,
                 "maxLength": MAX_PATH_BYTES
             },
-            "side": {
-                "type": "string",
-                "enum": ["remote", "local"],
-                "default": "remote"
-            },
             "hostTool": {
                 "type": "string",
-                "enum": ["overview", "quickActions", "portForward"]
+                "enum": ["overview", "portForward"]
             },
             "agentSessionId": {
                 "type": "string",
@@ -283,8 +278,6 @@ pub(crate) enum AppUiAction {
     OpenSftpPath {
         profile_id: String,
         path: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        side: Option<String>,
     },
     OpenHostTool {
         profile_id: String,
@@ -831,8 +824,6 @@ struct AppNavigateArguments {
     #[serde(default)]
     path: Option<String>,
     #[serde(default)]
-    side: Option<String>,
-    #[serde(default)]
     host_tool: Option<String>,
     #[serde(default)]
     agent_session_id: Option<String>,
@@ -1192,7 +1183,6 @@ fn execute_navigate(
                     &[
                         "connections",
                         "portForwards",
-                        "quickActions",
                         "knownHosts",
                         "keychain",
                         "monitor",
@@ -1222,7 +1212,6 @@ fn execute_navigate(
                 &[
                     "connections",
                     "portForwards",
-                    "quickActions",
                     "knownHosts",
                     "keychain",
                     "monitor",
@@ -1298,8 +1287,6 @@ fn execute_navigate(
             if path.trim().is_empty() || path.len() > MAX_PATH_BYTES || path.contains('\0') {
                 return Err("Invalid SFTP path".into());
             }
-            let side = args.side.unwrap_or_else(|| "remote".into());
-            validate_allowed(&side, &["remote", "local"], "side")?;
             let profile_name = inspector
                 .and_then(|i| i.list_profiles().ok())
                 .and_then(|list| {
@@ -1311,7 +1298,6 @@ fn execute_navigate(
                 AppUiAction::OpenSftpPath {
                     profile_id: profile_id.clone(),
                     path: path.clone(),
-                    side: Some(side),
                 },
                 AppActionCardKind::SftpPath,
                 format!("Open SFTP {}", profile_name.unwrap_or(profile_id)),
@@ -1326,11 +1312,7 @@ fn execute_navigate(
             let tool = args
                 .host_tool
                 .ok_or("app_navigate target 'hostTool' requires 'hostTool'")?;
-            validate_allowed(
-                &tool,
-                &["overview", "quickActions", "portForward"],
-                "hostTool",
-            )?;
+            validate_allowed(&tool, &["overview", "portForward"], "hostTool")?;
             (
                 AppUiAction::OpenHostTool {
                     profile_id: profile_id.clone(),

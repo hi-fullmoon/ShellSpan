@@ -107,6 +107,14 @@ function canNestedViewportScrollX(viewport: HTMLElement, target: EventTarget, de
   return false;
 }
 
+function isExpandingDisclosureTrigger(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  const trigger = target.closest<HTMLElement>(
+    '[data-slot="collapsible-trigger"], [aria-expanded]:not([aria-haspopup])',
+  );
+  return trigger?.getAttribute('aria-expanded') === 'false';
+}
+
 function wantsScrollAnchor(child: React.ReactNode): boolean {
   return React.isValidElement<{ role?: string; scrollAnchor?: boolean }>(child)
     && (child.props.scrollAnchor ?? child.props.role === 'user');
@@ -199,6 +207,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
   const followIntentRef = useRef(following);
   followIntentRef.current = following;
   const setScrollMode = useCallback((mode: ConversationScrollMode) => {
+    if (mode !== 'following') smoothFollowInFlightRef.current = false;
     if (modeRef.current === mode) return;
     modeRef.current = mode;
     followIntentRef.current = mode === 'following';
@@ -208,6 +217,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
     setScrollMode(following ? 'following' : 'reading');
   }, [setScrollMode]);
   const resumeFollowOnScrollRef = useRef(false);
+  const smoothFollowInFlightRef = useRef(false);
   const pointerScrollStartRef = useRef<number | null>(null);
   const wheelScrollStartRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef<number | null>(null);
@@ -267,6 +277,18 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
     // must reflect the actual scroll range, including composer/content resizes.
     let fillFrame: number | null = null;
     const observer = new ResizeObserver(() => {
+      if (
+        followIntentRef.current
+        && !suppressProgrammaticFollowRef.current
+        && positionReady
+        && !selectionPausedRef.current
+        && !smoothFollowInFlightRef.current
+        && distanceToBottom(viewport) > 0.5
+      ) {
+        // Compensate before paint instead of waiting for the primitive's
+        // next-frame rAF so bottom-pinned content does not drop and snap back.
+        scrollToEnd({ behavior: 'instant' });
+      }
       updateBottomVisibility();
       if (modeRef.current !== 'anchored' || fillFrame !== null) return;
       fillFrame = requestAnimationFrame(() => { fillFrame = null; followFilledTurn(); });
@@ -277,7 +299,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
       observer.disconnect();
       if (fillFrame !== null) cancelAnimationFrame(fillFrame);
     };
-  }, [followFilledTurn, updateBottomVisibility]);
+  }, [followFilledTurn, positionReady, scrollToEnd, updateBottomVisibility]);
   const messageItems = childItems.map((child, index) => {
     const itemKey = React.isValidElement(child) && child.key !== null ? child.key : index;
     const messageId = messageItemId(child, index);
@@ -372,6 +394,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
       && !!viewportRef.current && !isNearBottom(viewportRef.current)
       && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     setFollowIntent(true);
+    smoothFollowInFlightRef.current = smooth;
     // Explicit navigation owns follow intent immediately. Keep the primitive
     // in bottom mode so streamed resizes retarget this same navigation rather
     // than competing with a detached scroll-to-message animation.
@@ -398,10 +421,19 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
 
   const handlePointerDown = useCallback(() => {
     wheelScrollStartRef.current = null;
+    smoothFollowInFlightRef.current = false;
     if (modeRef.current === 'anchored') setFollowIntent(false);
     interruptRestore();
     resumeFollowOnScrollRef.current = false;
     pointerScrollStartRef.current = viewportRef.current?.scrollTop ?? null;
+  }, [interruptRestore, setFollowIntent]);
+
+  const handleContentClickCapture = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (!isExpandingDisclosureTrigger(event.target)) return;
+    if (modeRef.current === 'reading') return;
+    smoothFollowInFlightRef.current = false;
+    setFollowIntent(false);
+    interruptRestore();
   }, [interruptRestore, setFollowIntent]);
 
   useEffect(() => {
@@ -423,8 +455,9 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
     // neither move this scrollport nor establish intent to resume following.
     if (event.target !== event.currentTarget) return;
     updateBottomVisibility();
-    if (pauseForSelection()) return;
     const viewport = viewportRef.current;
+    if (viewport && isNearBottom(viewport)) smoothFollowInFlightRef.current = false;
+    if (pauseForSelection()) return;
     const wheelStart = wheelScrollStartRef.current;
     lastScrollTopRef.current = viewport?.scrollTop ?? null;
     if (viewport && wheelStart !== null && viewport.scrollTop > wheelStart + 0.5) {
@@ -548,6 +581,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
       // Layout compensation must finish before paint, even while a submission
       // transition has temporarily enabled native smooth scrolling. Checking
       // geometry also makes child and parent commits share one correction.
+      smoothFollowInFlightRef.current = false;
       scrollToEnd({ behavior: 'instant' });
     }
   }, [followFilledTurn, pauseForSelection, positionReady, scrollToEnd]);
@@ -699,6 +733,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
             history controls in the viewport, outside the message sequence. */}
         {header && <div className="shrink-0 pt-5" onClickCapture={preserveHistoryPosition}>{header}</div>}
         <MessageScrollerContent ref={contentRef} spacerClassName={needsTurnSpacer ? undefined : 'hidden'}
+          onClickCapture={handleContentClickCapture}
           className={cn('min-h-0 grow shrink-0 gap-4 px-3 py-4', contentClassName)}>
           <MessageLayoutContext.Provider value={commitMessageLayout}>
             {messageItems}

@@ -2,10 +2,58 @@ import type { AiConversationNode, AiErrorNode } from './conversation-node';
 import type { AiSessionView } from './session-adapter';
 import { childBudgetExhausted } from './subagent-continuation';
 
+const OBSERVATION_TOOL_EFFECTS = new Set(['none', 'readOnly', 'sensitiveRead']);
+const SETTLED_TOOL_STATES = new Set(['succeeded', 'failed', 'rejected']);
+
+function nodeNeedsVerification(node: AiConversationNode): boolean {
+  if (node.kind === 'question') return true;
+  if (node.kind !== 'tool') return false;
+  if (node.name === 'propose_skill') return true;
+  return !OBSERVATION_TOOL_EFFECTS.has(node.effect) || !SETTLED_TOOL_STATES.has(node.state);
+}
+
+export interface AiRemoteProcessReceipt {
+  readonly pidFile: string;
+  readonly exitFile: string;
+}
+
+export function latestUncertainRemoteReceipt(
+  nodes: readonly AiConversationNode[],
+  turnId?: string,
+): AiRemoteProcessReceipt | null {
+  const extract = (node: AiConversationNode): AiRemoteProcessReceipt | null => {
+    if (turnId !== undefined && node.turnId !== turnId) return null;
+    if (node.kind !== 'tool' || node.state !== 'uncertain') return null;
+    if (typeof node.output !== 'object' || node.output === null || !('remoteReceipt' in node.output)) return null;
+    const raw = (node.output as { remoteReceipt?: unknown }).remoteReceipt;
+    if (typeof raw !== 'object' || raw === null) return null;
+    const pidFile = 'pidFile' in raw && typeof raw.pidFile === 'string' ? raw.pidFile : null;
+    const exitFile = 'exitFile' in raw && typeof raw.exitFile === 'string' ? raw.exitFile : null;
+    return pidFile && exitFile ? { pidFile, exitFile } : null;
+  };
+  for (let index = nodes.length - 1; index >= 0; index -= 1) {
+    const node = nodes[index];
+    if (node.kind === 'turnProcess') {
+      if (turnId !== undefined && node.turnId !== turnId) continue;
+      for (let childIndex = node.children.length - 1; childIndex >= 0; childIndex -= 1) {
+        const found = extract(node.children[childIndex]);
+        if (found) return found;
+      }
+    } else {
+      const found = extract(node);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
 export type AiFailureRecovery = Readonly<{
   turnId: string;
   kind: 'retry' | 'settings' | 'input' | 'verify';
   retryAt?: number;
+  networkFailure?: boolean;
+  uncertainEffects?: boolean;
+  hasPartialText?: boolean;
 }>;
 
 export function modelFailureRecovery(error: AiErrorNode): AiFailureRecovery['kind'] {
@@ -71,8 +119,12 @@ export function latestFailureRecovery(view: AiSessionView, now = Date.now()): Ai
   }
   const kind = modelFailureRecovery(error);
   if (kind !== 'retry') return { turnId: latest.turnId, kind };
-  if (snapshot.uncertainNativeEffects || allChildren.some(node => node.kind === 'tool' || node.kind === 'question')) {
-    return { turnId: latest.turnId, kind: 'verify' };
+  if (snapshot.uncertainNativeEffects || allChildren.some(nodeNeedsVerification)) {
+    return {
+      turnId: latest.turnId,
+      kind: 'verify',
+      ...(snapshot.uncertainNativeEffects ? { uncertainEffects: true } : {}),
+    };
   }
   const pending = view.inbox.filter(item => !item.consumed);
   // A restart pauses the durable recovery input. Keep its human recovery action
@@ -81,5 +133,19 @@ export function latestFailureRecovery(view: AiSessionView, now = Date.now()): Ai
     || item.provenance?.label !== 'model-failure-retry'
     || item.provenance.metadata?.retryTurnId !== latest.turnId
     || item.state !== 'queued' || !item.paused)) return null;
-  return { turnId: latest.turnId, kind, retryAt: error.retryAt };
+  const networkFailure = error.failure !== undefined
+    && ['transport', 'timeout', 'retryable'].includes(error.failure.kind);
+  const hasPartialText = [...allChildren, ...view.nodes].some(
+    node => node.kind === 'assistantMessage'
+      && node.turnId === latest.turnId
+      && node.state === 'interrupted'
+      && node.blocks.some(block => block.type === 'text' && block.text.trim().length > 0),
+  );
+  return {
+    turnId: latest.turnId,
+    kind,
+    retryAt: error.retryAt,
+    ...(networkFailure ? { networkFailure: true } : {}),
+    ...(hasPartialText ? { hasPartialText: true } : {}),
+  };
 }

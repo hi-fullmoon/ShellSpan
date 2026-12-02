@@ -1053,7 +1053,7 @@ function createChatProjection() {
         break;
       }
       case 'assistant/message': {
-        if (event.turnId) failures.delete(event.turnId);
+        if (event.turnId && !event.data.interrupted) failures.delete(event.turnId);
         const requestId = event.stepId ? activeRequestByStep.get(event.stepId) ?? null : null;
         const reasoning = reasoningContent(event.data.content);
         if (reasoning) {

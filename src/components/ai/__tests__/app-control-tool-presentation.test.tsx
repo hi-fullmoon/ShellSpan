@@ -1,10 +1,13 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AiToolRow } from '@/components/ai/workspace/ai-tool-presentation';
+import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { OPEN_AGENT_SESSION_EVENT, OPEN_CONNECTION_DRAFT_EVENT } from '@/lib/app-actions/types';
 import type { AiConversationNodeOf } from '@/lib/ai/conversation-node';
 import { initI18n } from '@/locales';
 import { useAppStore } from '@/stores/appStore';
+import { useTerminalStore } from '@/stores/terminalStore';
+import { useToastStore } from '@/stores/toastStore';
 
 function createToolNode(overrides: Partial<AiConversationNodeOf<'tool'>>): AiConversationNodeOf<'tool'> {
   return {
@@ -58,6 +61,11 @@ describe('App control tool presentation', () => {
       activeWorkbenchTab: 'connections',
       settingsDialogOpen: false,
     });
+    useTerminalStore.setState({
+      sessions: [],
+      activeSessionId: null,
+    });
+    useToastStore.setState({ toasts: [] });
   });
 
   it('renders a clickable Open button inline on the tool header row without toggling disclosure', () => {
@@ -154,6 +162,99 @@ describe('App control tool presentation', () => {
     } finally {
       window.requestAnimationFrame = originalRaf;
       window.removeEventListener(OPEN_AGENT_SESSION_EVENT, sessionListener);
+    }
+  });
+
+  it('focuses an already-active terminal with deduplicated feedback and warns when closed', () => {
+    const focusSpy = vi.fn();
+    const registrySpy = vi.spyOn(terminalRegistry, 'get').mockReturnValue({
+      focus: focusSpy,
+    } as never);
+    const originalRaf = window.requestAnimationFrame;
+    window.requestAnimationFrame = (callback) => {
+      callback(0);
+      return 1;
+    };
+    try {
+      useTerminalStore.setState({
+        sessions: [
+          {
+            sessionId: 'term-1',
+            title: '175.178.66.45',
+            host: '175.178.66.45',
+            port: 22,
+            username: 'admin',
+            status: 'connected',
+          },
+        ],
+        activeSessionId: 'term-1',
+      });
+
+      const { rerender } = render(
+        <AiToolRow
+          node={createToolNode({
+            input: { target: 'terminal', terminalSessionId: 'term-1' },
+            output: {
+              actionId: 'app-act-term-1',
+              cardId: 'app-card-term-1',
+              cardKind: 'terminal',
+              title: 'Focus terminal',
+              subtitle: '175.178.66.45',
+              action: {
+                type: 'focusTerminal',
+                terminalSessionId: 'term-1',
+              },
+            },
+            summary: 'Dispatched UI navigation: Focus terminal (175.178.66.45)',
+          })}
+        />,
+      );
+
+      const openButton = screen.getByRole('button', { name: /^Open$/ });
+      fireEvent.click(openButton);
+      fireEvent.click(openButton);
+
+      expect(focusSpy).toHaveBeenCalledTimes(2);
+      expect(useToastStore.getState().toasts).toEqual([
+        expect.objectContaining({
+          variant: 'info',
+          message: 'Focused terminal: 175.178.66.45',
+        }),
+      ]);
+
+      useToastStore.setState({ toasts: [] });
+      useTerminalStore.setState({ sessions: [], activeSessionId: null });
+      rerender(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-app-term-missing',
+            input: { target: 'terminal', terminalSessionId: 'term-missing' },
+            output: {
+              actionId: 'app-act-term-missing',
+              cardId: 'app-card-term-missing',
+              cardKind: 'terminal',
+              title: 'Focus terminal',
+              subtitle: '175.178.66.45',
+              action: {
+                type: 'focusTerminal',
+                terminalSessionId: 'term-missing',
+              },
+            },
+            summary: 'Dispatched UI navigation: Focus terminal (175.178.66.45)',
+          })}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /^Open$/ }));
+      expect(useToastStore.getState().toasts).toEqual([
+        expect.objectContaining({
+          variant: 'info',
+          message: 'Target terminal is closed or unavailable',
+        }),
+      ]);
+    } finally {
+      window.requestAnimationFrame = originalRaf;
+      registrySpy.mockRestore();
     }
   });
 });

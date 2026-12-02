@@ -29,6 +29,7 @@ import {
   invokeInterruptAgentRuntime,
   invokeResumeAgentRuntime,
   invokeRetryAgentModel,
+  invokeWakeAgentRetry,
   invokeCreateAgentRuntimeSession,
   invokeContinueAgentRuntimeOnTarget,
   invokeReconnectAgentTerminal,
@@ -109,6 +110,7 @@ export interface AgentSessionAdapterDependencies {
   readonly cancelChild: typeof invokeCancelAgentRuntimeChild;
   readonly resume?: typeof invokeResumeAgentRuntime;
   readonly retryModel?: typeof invokeRetryAgentModel;
+  readonly wakeRetry?: typeof invokeWakeAgentRetry;
   readonly approve: typeof invokeApproveAgentRuntimeTool;
   readonly reject: typeof invokeRejectAgentRuntimeTool;
   readonly approvalArguments?: typeof invokeGetPendingAgentRuntimeApprovalArguments;
@@ -140,6 +142,7 @@ const defaultDependencies: AgentSessionAdapterDependencies = {
   cancelChild: invokeCancelAgentRuntimeChild,
   resume: invokeResumeAgentRuntime,
   retryModel: invokeRetryAgentModel,
+  wakeRetry: invokeWakeAgentRetry,
   approve: invokeApproveAgentRuntimeTool,
   reject: invokeRejectAgentRuntimeTool,
   approvalArguments: invokeGetPendingAgentRuntimeApprovalArguments,
@@ -583,6 +586,7 @@ export function agentSessionView(state: AgentSessionStreamState, projected?: {
     pendingSkillProposal: terminalOrArchived ? null : derived.pendingSkillProposal,
     status,
     statusReason: storageFault ? 'journalWriteFailed' : activity.statusReason,
+    activeRetry: terminalOrArchived ? undefined : activity.activeRetry,
     recovery,
     error: storageFault ? { kind: 'terminal', message: 'journalWriteFailed', retryable: false }
       : status === 'failed' || status === 'cancelled' ? terminalError(nodes) : null,
@@ -1323,6 +1327,9 @@ export function createAgentSessionAdapter(
         confirmed: modelRetryConfirmation(before, turnId),
       });
     },
+    async wakeRetry(sessionId): Promise<boolean> {
+      return (dependencies.wakeRetry ?? invokeWakeAgentRetry)({ sessionId });
+    },
     async loadOlder(_sessionId: string, _cursor: string): Promise<readonly AiConversationNode[]> {
       return [];
     },
@@ -1378,5 +1385,6 @@ export function createAgentSessionAdapter(
     refresh: protect(adapter.refresh, id => id),
     retrySync: protect(adapter.retrySync, id => id),
     retryModel: protect(adapter.retryModel, id => id),
+    wakeRetry: protect(adapter.wakeRetry, id => id),
   };
 }

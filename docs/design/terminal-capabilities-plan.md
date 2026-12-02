@@ -37,7 +37,7 @@
    - **广播输入**：仅在用户主动键盘/粘贴输入时路由分发；必须硬跳过 `readOnly`、未连接、`preparingInput` 以及被 `agentTerminalLeaseState` 占用的目标会话；广播态下对多行/大文本粘贴联动二次确认。
    - **会话日志与录制**：写盘前必须经过[内容脱敏模块](../../src-tauri/src/redaction.rs)过滤凭证与敏感字段；后端消费 PTY 字节流必须使用有界异步通道，高负载时宁可记录丢帧统计也不阻塞 PTY 主循环。
    - **2FA / Keyboard-Interactive**：质询回答仅保存在内存并以 `zeroize` 清理，严禁写入应用日志、调试快照或 SQLite。
-   - **命令片段与拖入**：延续[主机快捷动作](../../src/lib/host/host-quick-actions.ts)的安全默认——片段插入与路径转义默认仅填入命令行，**不静默附带换行自动执行**，并过滤控制字符。
+   - **命令片段与拖入**：沿用安全默认——片段插入与路径转义默认仅填入命令行，**不静默附带换行自动执行**，并过滤控制字符。
 
 5. **UI、布局与双语规范**
    - 严格遵守[仓库工作约定](../../AGENTS.md)：所有用户可见文案同步更新[中文文案](../../src/locales/zh-CN.ts)与[英文文案](../../src/locales/en-US.ts)并保持键集合一致。
@@ -71,7 +71,7 @@
 - **涉及文件**：
   - [终端 Broker](../../src-tauri/src/terminal_broker.rs)、[终端会话协议契约](../../protocol/agent/runtime/terminal-protocol-rfc.md)
   - [终端控制层](../../src/components/terminal/terminal-controller-layer.tsx)、[终端注册表](../../src/components/terminal/registry/terminal-registry.ts)、[终端状态 Store](../../src/stores/terminalStore.ts)
-  - [标签标题工具](../../src/lib/terminal/tab-title.ts)、[标签标题设置](../../src/components/terminal/terminal-title-settings.tsx)、[终端目录探测](../../src/lib/terminal/terminal-current-directory.ts)、[主机快捷动作](../../src/lib/host/host-quick-actions.ts)、[标签右键菜单](../../src/components/terminal/terminal-context-menu.tsx)
+  - [标签标题工具](../../src/lib/terminal/tab-title.ts)、[标签标题设置](../../src/components/terminal/terminal-title-settings.tsx)、[终端目录探测](../../src/lib/terminal/terminal-current-directory.ts)、[主机路径导航](../../src/lib/host/host-navigation.ts)、[标签右键菜单](../../src/components/terminal/terminal-context-menu.tsx)
 - **具体方案**：
   1. **透出实时 CWD 与 OSC 标题**：
      - 在 Rust `TerminalIntegrationStateEvent`（`terminal_broker.rs`）中增加可选字段 `current_directory: Option<String>`，并在状态变更与命令结束刷新时同步推送给前端 `TerminalSession.currentDirectory`。
@@ -79,7 +79,7 @@
   2. **扩展标题模板**：
      - `tab-title.ts` 与 `terminal-title-settings.tsx` 新增 `${cwd}`（如末级目录名/路径缩写）与 `${title}`（优先取 `oscTitle`，空时回退会话名）变量及配套预设。
   3. **终端当前目录直达 SFTP / 系统文件管理器**：
-     - 升级 `terminal-context-menu.tsx` 的 `handleOpenSftp`：优先使用 `session.currentDirectory`，缺省且为远端空闲会话时异步调用 `readTerminalCurrentDirectory(session)` 探测，再用 `openHostPath(profile, cwd, 'sftp')` 直接定位远端窗格。
+     - 升级 `terminal-context-menu.tsx` 的 `handleOpenSftp`：优先使用 `session.currentDirectory`，缺省且为远端空闲会话时异步调用 `readTerminalCurrentDirectory(session)` 探测，再用 `openHostPath(profile, cwd)` 直接定位远端窗格。
      - 本地会话（`host === 'local' && port === 0`）在标签/内容右键菜单补充「在系统文件管理器中打开当前目录」（调用现有 `invokeRevealPath`）。
 - **验证要点**：
   - `tab-title` 单测覆盖 `${cwd}`、`${title}`、缺失值回退及控制字符清洗；右键菜单单测验证有 CWD、需探针回退、以及无 CWD 时的安全降级。
@@ -194,7 +194,7 @@
 
 ### WP 2.4 全局参数化命令片段库（Global Snippets）
 
-- **目标**：补齐跨主机复用的模板化命令库（与当前仅绑定单主机的[主机快捷动作](../../src/components/workbench/host-quick-actions-dialog.tsx)形成互补）。
+- **目标**：补齐跨主机复用的模板化命令库。
 - **涉及文件**：
   - [数据库模块](../../src-tauri/src/db.rs)、[模型定义](../../src-tauri/src/models.rs)、[命令处理](../../src-tauri/src/commands.rs)、[Rust 入口](../../src-tauri/src/lib.rs)
   - 新增 `src/lib/terminal/snippet-template.ts`、`src/stores/snippetStore.ts`、片段管理及参数填写 UI 组件

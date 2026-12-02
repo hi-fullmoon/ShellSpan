@@ -10,7 +10,7 @@ export type AppActionCardKind =
 
 export type AppProposalKind = 'connectionProfile' | 'portForward';
 
-export type AppHostToolKind = 'overview' | 'quickActions' | 'portForward';
+export type AppHostToolKind = 'overview' | 'portForward';
 
 export interface ConnectionProfileDraft {
   readonly name?: string;
@@ -58,7 +58,6 @@ export type AppUiAction =
       readonly type: 'openSftpPath';
       readonly profileId: string;
       readonly path: string;
-      readonly side?: 'remote' | 'local';
     }
   | {
       readonly type: 'openHostTool';

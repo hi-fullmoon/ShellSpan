@@ -118,7 +118,7 @@ describe('user operation within the existing question card', () => {
     expect(screen.queryByRole('group', { name: 'Choose access method' })).not.toBeInTheDocument();
     expect(screen.getByText(action.instructions)).toBeVisible();
     expect(screen.getByText(action.verification_command)).toBeVisible();
-    expect(container.querySelector('[data-slot="ai-question-panel"]')).toHaveClass('max-h-[min(600px,65dvh)]');
+    expect(container.querySelector('[data-slot="ai-question-panel"]')).toHaveClass('max-h-[min(480px,50dvh)]');
     expect(container.querySelector('.ai-question-panel-header [data-slot="card-action"]')).toBeInTheDocument();
     expect(container.querySelector('.ai-question-panel-content')).toHaveClass('min-h-0', 'overflow-y-auto', 'max-h-none');
     expect(container.querySelector('.ai-question-panel-content')).not.toHaveClass('max-h-65');

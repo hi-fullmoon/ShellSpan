@@ -40,21 +40,6 @@ const profile: ConnectionProfile = {
     remotePort: 5432,
     autoStart: false,
   }],
-  quickActions: [
-    {
-      id: 'directory-1',
-      kind: 'directory',
-      label: 'Open releases',
-      path: '/srv/releases',
-      target: 'sftp',
-    },
-    {
-      id: 'command-1',
-      kind: 'command',
-      label: 'Check status',
-      command: 'systemctl status api',
-    },
-  ],
   createdAt: 1,
   updatedAt: 1,
 };
@@ -88,7 +73,6 @@ function buildOptions(
     switchTerminal: vi.fn(),
     switchSftp: vi.fn(),
     openBookmark: vi.fn(),
-    runQuickAction: vi.fn(),
     splitTerminal: vi.fn(),
     startForward: vi.fn(),
     ...overrides,
@@ -118,7 +102,6 @@ describe('CommandPalette', () => {
   it('builds every roadmap action family without losing its host target', () => {
     const connect = vi.fn();
     const openBookmark = vi.fn();
-    const runQuickAction = vi.fn();
     const startForward = vi.fn();
     const bookmark: SftpBookmarkRow = {
       id: 'bookmark-1',
@@ -145,30 +128,34 @@ describe('CommandPalette', () => {
       bookmarks: [{ profileId: profile.id, bookmark }],
       connect,
       openBookmark,
-      runQuickAction,
       startForward,
     }));
 
     items.find((item) => item.id === 'profile-sftp-profile-1')?.run();
     items.find((item) => item.id === 'bookmark-profile-1-bookmark-1')?.run();
-    items.find((item) => item.id === 'quick-action-profile-1-directory-1')?.run();
     items.find((item) => item.id === 'forward-profile-1-forward-1')?.run();
 
     expect(connect).toHaveBeenCalledWith('profile-1', 'sftp');
     expect(openBookmark).toHaveBeenCalledWith(profile, bookmark);
-    expect(runQuickAction).toHaveBeenCalledWith(profile, profile.quickActions?.[0]);
     expect(startForward).toHaveBeenCalledWith(profile, 'forward-1');
     expect(items.map((item) => item.group)).toEqual(expect.arrayContaining([
       'navigation',
       'connection',
       'session',
       'bookmark',
-      'quickAction',
       'forward',
       'settings',
     ]));
     expect(items.some((item) => item.id === 'navigation-runbooks')).toBe(false);
     expect(items.some((item) => item.id === 'navigation-deployments')).toBe(false);
+  });
+
+  it('does not expose removed host quick action entries', () => {
+    const items = buildCommandPaletteItems(buildOptions());
+
+    expect(items.some((item) => item.id === 'navigation-quickActions')).toBe(false);
+    expect(items.some((item) => item.id.startsWith('profile-quick-actions-'))).toBe(false);
+    expect(items.some((item) => item.id.startsWith('quick-action-'))).toBe(false);
   });
 
   it('hides global and host-specific deployment entries', () => {
@@ -204,31 +191,7 @@ describe('CommandPalette', () => {
     ]);
   });
 
-  it('disables snippets without a connected terminal and skips disabled rows by keyboard', () => {
-    const items = buildCommandPaletteItems(buildOptions({ terminalSessions: [] }));
-    expect(items.find((item) => item.id === 'quick-action-profile-1-command-1')).toMatchObject({
-      disabled: true,
-      disabledReason: 'hostQuickActions.noTerminal',
-    });
-
-    const readOnlyOnly = buildCommandPaletteItems(buildOptions({
-      terminalSessions: [{ ...terminalSession, readOnly: true }],
-    }));
-    expect(readOnlyOnly.find((item) => item.id === 'quick-action-profile-1-command-1')).toMatchObject({
-      disabled: true,
-      disabledReason: 'hostQuickActions.inputUnavailable',
-    });
-
-    const withWritableFallback = buildCommandPaletteItems(buildOptions({
-      terminalSessions: [
-        { ...terminalSession, readOnly: true },
-        { ...terminalSession, sessionId: 'session-2', readOnly: false },
-      ],
-    }));
-    expect(withWritableFallback.find((item) => item.id === 'quick-action-profile-1-command-1')).toMatchObject({
-      disabled: false,
-    });
-
+  it('skips disabled rows by keyboard', () => {
     const keyboardItems = [
       { id: 'enabled-1', disabled: false },
       { id: 'disabled', disabled: true },

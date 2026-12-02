@@ -21,7 +21,6 @@ const server = await createServer({
   optimizeDeps: {
     entries: [
       'src/components/workbench/port-forward-panel.tsx',
-      'src/components/workbench/host-quick-actions-panel.tsx',
       'src/components/workbench/workbench-sidebar.tsx',
     ],
     include: ['react', 'react-dom/client'],
@@ -58,7 +57,6 @@ try {
       const { default: ReactDOM } = await import('/@id/react-dom/client');
       const { ConnectionList } = await import('/src/components/workbench/connection-list.tsx');
       const { PortForwardPanel } = await import('/src/components/workbench/port-forward-panel.tsx');
-      const { HostQuickActionsPanel } = await import('/src/components/workbench/host-quick-actions-panel.tsx');
       const { WorkbenchSidebar } = await import('/src/components/workbench/workbench-sidebar.tsx');
       const { useAppStore } = await import('/src/stores/appStore.ts');
       const { useProfileStore } = await import('/src/stores/profileStore.ts');
@@ -82,10 +80,6 @@ try {
             { id: 'r1', name: 'PostgreSQL 隧道', kind: 'local', localPort: 5432, remoteHost: '127.0.0.1', remotePort: 5432, autoStart: true },
             { id: 'r2', name: 'Redis 调试', kind: 'local', localPort: 6379, remoteHost: '127.0.0.1', remotePort: 6379, autoStart: false },
           ],
-          quickActions: [
-            { id: 'q1', kind: 'directory', label: '日志目录', path: '/var/log/postgresql', target: 'sftp' },
-            { id: 'q2', kind: 'command', label: '查看最近日志', command: 'tail -n 100 /var/log/postgresql/main.log' },
-          ],
           createdAt: 1,
           updatedAt: 1,
         },
@@ -98,9 +92,6 @@ try {
           authMethod: 'key',
           portForwards: [
             { id: 'r3', name: '内网代理', kind: 'dynamic', localPort: 1080, remoteHost: '', remotePort: 0, autoStart: false },
-          ],
-          quickActions: [
-            { id: 'q3', kind: 'connection', label: '管理端口转发', action: 'portForward' },
           ],
           createdAt: 2,
           updatedAt: 2,
@@ -177,9 +168,7 @@ try {
                   onImport() {},
                   onExport() {},
                 })
-              : activeTab === 'portForwards'
-                ? React.createElement(PortForwardPanel)
-                : React.createElement(HostQuickActionsPanel),
+              : React.createElement(PortForwardPanel),
           ),
         );
       }
@@ -236,39 +225,7 @@ try {
       await page.keyboard.press('Escape');
       await pfDrawer.waitFor({ state: 'hidden' });
 
-      await page.locator('nav').getByRole('button', { name: /^快捷操作/ }).click();
-      await page.getByText('日志目录').waitFor();
-
-      const qaSearchBox = await page.getByRole('textbox', { name: /搜索名称/ }).locator('..').boundingBox();
-      const qaAddBox = await page.getByRole('button', { name: '添加快捷操作' }).boundingBox();
-      assert.ok(Math.abs(qaSearchBox.height - qaAddBox.height) <= 1, `QA header height mismatch at ${width}: ${qaSearchBox.height} vs ${qaAddBox.height}`);
-
-      const qaAllBox = await page.getByRole('button', { name: '全部', exact: true }).boundingBox();
-      const qaHostBox = await page.getByRole('combobox', { name: '按主机筛选' }).boundingBox();
-      assert.ok(Math.abs(qaAllBox.height - qaHostBox.height) <= 1, `QA toolbar height mismatch at ${width}: ${qaAllBox.height} vs ${qaHostBox.height}`);
-
-      if (width === 1200) {
-        await page.screenshot({ path: path.join(output, 'quick-actions-1200.png') });
-      }
-      await page.getByRole('button', { name: '添加快捷操作' }).click();
-      const qaDrawer = page.getByRole('dialog');
-      await qaDrawer.waitFor();
-      await page.waitForFunction(
-        () => {
-          const el = document.querySelector('[data-slot="drawer-content"]');
-          return el && getComputedStyle(el).opacity === '1';
-        },
-      );
-      const qaFooterBorder = await qaDrawer.locator('[data-slot="drawer-footer"]').evaluate(el => getComputedStyle(el).borderTopWidth);
-      assert.equal(qaFooterBorder, '0px', 'QA drawer footer must have no top border');
-      if (width === 1200) {
-        await page.screenshot({ path: path.join(output, 'quick-actions-drawer-1200.png') });
-      }
-      await page.keyboard.press('Escape');
-      await qaDrawer.waitFor({ state: 'hidden' });
-      if (width === 640) {
-        await page.screenshot({ path: path.join(output, 'quick-actions-640.png') });
-      }
+      assert.equal(await page.locator('nav').getByRole('button', { name: /^快捷操作/ }).count(), 0, 'Quick actions entry must be removed from the workbench sidebar');
     }
 
     console.log('Workbench host-tools layout checks passed at 1200px and 640px.');

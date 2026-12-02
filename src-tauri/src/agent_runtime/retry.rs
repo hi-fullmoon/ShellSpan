@@ -113,6 +113,22 @@ pub(crate) async fn cancellable_retry_delay(
     }
 }
 
+pub(crate) async fn cancellable_wakeable_retry_delay(
+    delay_ms: u64,
+    cancellation: &CancellationToken,
+    wake: std::pin::Pin<&mut tokio::sync::futures::Notified<'_>>,
+) -> bool {
+    if cancellation.is_cancelled() {
+        return false;
+    }
+    tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => false,
+        _ = wake => !cancellation.is_cancelled(),
+        _ = tokio::time::sleep(Duration::from_millis(delay_ms)) => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,5 +268,24 @@ mod tests {
         tokio::task::yield_now().await;
         cancellation.cancel();
         assert!(!waiting.await.unwrap());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn backoff_wait_can_be_woken_immediately_without_advancing_the_clock() {
+        let cancellation = CancellationToken::new();
+        let wake = std::sync::Arc::new(tokio::sync::Notify::new());
+        let waiting = tokio::spawn({
+            let cancellation = cancellation.clone();
+            let wake = std::sync::Arc::clone(&wake);
+            async move {
+                let notified = wake.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                cancellable_wakeable_retry_delay(30_000, &cancellation, notified).await
+            }
+        });
+        tokio::task::yield_now().await;
+        wake.notify_waiters();
+        assert!(waiting.await.unwrap());
     }
 }

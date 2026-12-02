@@ -40,6 +40,7 @@ export function aiErrorMessage(message: string, t: (key: LocaleKey, values?: Rec
   if (diagnostic.startsWith('ephemeralInputRecoveryRequired:')) return t('ai.error.ephemeralInputRecoveryRequired');
   if (diagnostic.startsWith('childRecoveryReplayBlocked:')) return t('ai.error.childRecoveryReplayBlocked');
   if (diagnostic.startsWith('subagentBudgetExhausted:')) return t('ai.error.childRecoveryBudgetExhausted');
+  if (diagnostic.startsWith('terminalTargetUnavailable:') || diagnostic === 'terminalTargetUnavailable') return t('ai.error.terminalTargetUnavailable');
   const code = /^(?:Error:\s*)?([A-Z][A-Z0-9_]+)(?=:|\s|$)/.exec(message.trim())?.[1];
   if (code === 'TERMINAL_AGENT_CONFLICT') return t('terminal.occupancy.conflict');
   if (code === 'INVALID_MODEL_SELECTION') return t('ai.error.invalidModelSelection');
@@ -62,6 +63,7 @@ export function aiErrorMessage(message: string, t: (key: LocaleKey, values?: Rec
   if (code === 'CHECKPOINT_NOT_FOUND') return t('ai.error.checkpointNotFound');
   if (code === 'CHECKPOINT_CORRUPTED') return t('ai.error.checkpointCorrupted');
   if (code === 'CHECKPOINT_MANUAL_EDIT_CONFLICT') return t('ai.error.checkpointManualEditConflict');
+  if (code === 'CHECKPOINT_TARGET_MISMATCH') return t('ai.error.checkpointTargetMismatch');
   if (code === 'SANDBOX_READ_ONLY') return t('ai.error.sandboxReadOnly');
   if (code === 'SANDBOX_SESSION_POLICY_CHANGED') return t('ai.error.sandboxSessionPolicyChanged');
   if (code === 'AUTO_REVIEW_CHANGED') return t('ai.error.autoReviewChanged');

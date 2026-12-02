@@ -98,25 +98,42 @@ impl NativeToolEngine {
         let (stderr, stderr_cut) = truncate_utf8(&snapshot.stderr, limit / 4);
         let truncated =
             snapshot.stdout_truncated || snapshot.stderr_truncated || stdout_cut || stderr_cut;
-        Ok(completed_result(
+        let mut data = json!({
+            "state": if snapshot.state == ProcessLifecycleNative::Running { "running" } else { "exited" },
+            "terminationConfirmed": snapshot.termination_confirmed,
+            "exitCode": snapshot.exit_code,
+            "stdout": stdout,
+            "stderr": stderr,
+            "truncated": truncated,
+        });
+        if let Some(receipt) = snapshot.remote_receipt {
+            data["remoteReceipt"] = json!({
+                "pidFile": receipt.pid_file,
+                "exitFile": receipt.exit_file,
+            });
+        }
+        let mut result = completed_result(
             &context.request,
             call,
             effect,
-            if snapshot.state == ProcessLifecycleNative::Running {
-                "Process is still running."
-            } else {
-                "Process reached a terminal state."
-            },
-            json!({
-                "state": if snapshot.state == ProcessLifecycleNative::Running { "running" } else { "exited" },
-                "terminationConfirmed": snapshot.termination_confirmed,
-                "exitCode": snapshot.exit_code,
-                "stdout": stdout,
-                "stderr": stderr,
-                "truncated": truncated,
-            }),
+            snapshot.error.as_deref().unwrap_or(
+                if snapshot.state == ProcessLifecycleNative::Running {
+                    "Process is still running."
+                } else {
+                    "Process reached a terminal state."
+                },
+            ),
+            data,
             truncated,
-        ))
+        );
+        if snapshot
+            .error
+            .as_deref()
+            .is_some_and(|error| error.starts_with("EXECUTION_OUTCOME_UNKNOWN:"))
+        {
+            result.status = AgentToolResultStatusNative::Uncertain;
+        }
+        Ok(result)
     }
 
     pub(super) fn kill_process(

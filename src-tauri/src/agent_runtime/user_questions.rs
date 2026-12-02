@@ -984,7 +984,24 @@ impl super::AgentToolPipeline {
                 super::AgentRecoveryStatus::Required | super::AgentRecoveryStatus::Reconciling
             )
         {
-            return Err("question cannot bypass required recovery reconciliation".into());
+            // Uncertain outcomes the model saw before asking do not block the answer.
+            let asked_at = events.iter().find_map(|event| match &event.payload {
+                AgentSessionEventPayload::QuestionRequested { identity, .. }
+                    if *identity == input.identity =>
+                {
+                    Some(event.seq)
+                }
+                _ => None,
+            });
+            let blocked = asked_at.is_none_or(|seq| {
+                matches!(
+                    super::recovery::checkpoint_after_observed_uncertainty(&events, seq).status,
+                    super::AgentRecoveryStatus::Required | super::AgentRecoveryStatus::Reconciling
+                )
+            });
+            if blocked {
+                return Err("question cannot bypass required recovery reconciliation".into());
+            }
         }
         if record.cancelled || entry.cancellation().is_cancelled() {
             return Err("question was cancelled".into());

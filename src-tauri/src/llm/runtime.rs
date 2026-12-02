@@ -259,6 +259,36 @@ fn canonicalize_tool_call_ids(
     }
 }
 
+pub(in crate::llm) fn is_reasoning_active(provider: &AiProviderConfig) -> bool {
+    match provider.reasoning_effort.as_deref().map(str::trim) {
+        Some(effort) if !effort.is_empty() => !matches!(
+            effort.to_ascii_lowercase().as_str(),
+            "off" | "none" | "disabled" | "false" | "0"
+        ),
+        _ => super::catalog::resolve(provider)
+            .ok()
+            .is_some_and(|resolved| {
+                if resolved.compat.default_thinking || resolved.compat.think_tag_fallback {
+                    return true;
+                }
+                if !resolved.reasoning.is_empty() {
+                    let has_off_option = resolved.reasoning.iter().any(|option| {
+                        matches!(option.id.to_ascii_lowercase().as_str(), "off" | "none")
+                    });
+                    // Anthropic adaptive thinking is off unless reasoning_effort is explicitly sent.
+                    let is_anthropic_adaptive = resolved.compat.reasoning_encoding
+                        == super::catalog::ReasoningEncoding::AnthropicAdaptive;
+                    return !has_off_option && !is_anthropic_adaptive;
+                }
+                let model = resolved.model_id.to_ascii_lowercase();
+                model.contains("thinking")
+                    || model.contains("reasoner")
+                    || model.ends_with("-r1")
+                    || model.contains("-r1-")
+            }),
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct LlmRuntime {
     pub routes: RouteStore,
@@ -283,6 +313,7 @@ impl LlmRuntime {
                 provider.kind,
                 route.retry_policy.max_server_delay_ms,
             );
+            let reasoning_active = is_reasoning_active(&provider);
             let adapter = super::registry::create_adapter(super::transport::HttpConfig {
                 client: super::transport::shared_streaming_client()?,
                 provider: provider.clone(),
@@ -292,7 +323,11 @@ impl LlmRuntime {
                         route.timeouts.request_headers_ms,
                     ),
                     first_byte: std::time::Duration::from_millis(route.timeouts.first_byte_ms),
-                    stream_idle: std::time::Duration::from_millis(route.timeouts.stream_idle_ms),
+                    stream_idle: super::transport::effective_stream_idle(
+                        route.timeouts.stream_idle_ms,
+                        super::routes::RouteTimeouts::default().stream_idle_ms,
+                        reasoning_active,
+                    ),
                 },
                 limiter: Some(limiter.clone()),
             });

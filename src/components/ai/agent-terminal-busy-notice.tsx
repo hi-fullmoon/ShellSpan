@@ -11,6 +11,7 @@ interface AgentTerminalBusyNoticeProps {
   readonly disabled: boolean;
   readonly state?: 'busy' | 'initializing' | 'unavailable' | 'recoveryRequired';
   readonly focusMode?: boolean;
+  readonly nativeStartupTimedOut?: boolean;
   readonly glibcMismatch?: RemoteGlibcMismatch | null;
   readonly windowsPowerShell7Fallback?: WindowsPowerShell7Unavailable | null;
   /** A new runtime rejection during this busy period, rather than a historical failure. */
@@ -19,8 +20,11 @@ interface AgentTerminalBusyNoticeProps {
   readonly context?: object;
   readonly switchDirectLockedByUncertain?: boolean;
   readonly reconnectDisabled?: boolean;
+  readonly stopAndReconnectDisabled?: boolean;
+  readonly stoppingForReconnect?: boolean;
   readonly onSwitchDirect?: () => void | Promise<void>;
   readonly onReconnectTerminal?: () => void | Promise<void>;
+  readonly onStopAndReconnect?: () => void | Promise<void>;
 }
 
 const descriptions = {
@@ -54,10 +58,14 @@ function TerminalBusyFeedback({
   disabled,
   onSwitchDirect,
   onReconnectTerminal,
+  onStopAndReconnect,
   reconnectDisabled,
+  stopAndReconnectDisabled,
+  stoppingForReconnect = false,
   switchDirectLockedByUncertain = false,
   state = 'busy',
   focusMode = false,
+  nativeStartupTimedOut = false,
   blockedAttempt = null,
   glibcMismatch,
   windowsPowerShell7Fallback,
@@ -75,13 +83,20 @@ function TerminalBusyFeedback({
   if (state === 'busy' && !blocked) return null;
 
   const unavailableLocked = state === 'unavailable' && !glibcMismatch && !windowsPowerShell7Fallback && !focusMode && switchDirectLockedByUncertain;
-  const action = state === 'recoveryRequired' || unavailableLocked
-    ? (onReconnectTerminal
-      ? { label: t('ai.workspace.status.reconnect'), disabled: reconnectDisabled ?? disabled, onClick: onReconnectTerminal }
-      : null)
-    : (onSwitchDirect
-      ? { label: t('agent.executionSurface.v1.switchDirect'), disabled, onClick: onSwitchDirect }
-      : null);
+  const recoveryStopAndReconnect = state === 'recoveryRequired' && Boolean(onStopAndReconnect);
+  const action = recoveryStopAndReconnect && onStopAndReconnect
+    ? {
+      label: t(stoppingForReconnect ? 'ai.workspace.terminalRecovery.stopping' : 'ai.workspace.status.stopAndReconnect'),
+      disabled: Boolean(stoppingForReconnect || stopAndReconnectDisabled),
+      onClick: onStopAndReconnect,
+    }
+    : state === 'recoveryRequired' || unavailableLocked
+      ? (onReconnectTerminal
+        ? { label: t('ai.workspace.status.reconnect'), disabled: reconnectDisabled ?? disabled, onClick: onReconnectTerminal }
+        : null)
+      : (onSwitchDirect
+        ? { label: t('agent.executionSurface.v1.switchDirect'), disabled, onClick: onSwitchDirect }
+        : null);
   const windowsPowerShell7Message = windowsPowerShell7Fallback
     ? windowsPowerShell7Fallback.kind === 'missing'
       ? t('agent.executionSurface.v1.windowsPowerShell7Missing', { minimum: windowsPowerShell7Fallback.minimum })
@@ -98,7 +113,11 @@ function TerminalBusyFeedback({
       ? windowsPowerShell7Message
       : unavailableLocked
         ? t('agent.executionSurface.v1.unavailableLockedDescription')
-        : t(descriptions[state][focusMode ? 'focus' : 'terminal']);
+        : recoveryStopAndReconnect
+          ? t('agent.executionSurface.v1.recoveryRequiredRunningDescription')
+          : state === 'unavailable' && nativeStartupTimedOut && !focusMode
+            ? t('agent.executionSurface.v1.nativeSshStartupTimedOut')
+            : t(descriptions[state][focusMode ? 'focus' : 'terminal']);
 
   return (
     <Alert variant="warning" size="sm" role="status" data-slot="terminal-busy-notice"

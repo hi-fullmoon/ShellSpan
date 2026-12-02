@@ -1,7 +1,8 @@
 use crate::agent_runtime::{
     AgentEffectKindNative, AgentObservedEffectNative, AgentToolCallNative,
-    ApplyPatchArgumentsNative, ExecCommandArgumentsNative, TerminalExecuteArgumentsNative,
-    TransferDirectionNative, TransferFileArgumentsNative,
+    ApplyPatchArgumentsNative, ExecCommandArgumentsNative, HttpProbeMethodNative,
+    ProbeHttpArgumentsNative, TerminalExecuteArgumentsNative, TransferDirectionNative,
+    TransferFileArgumentsNative,
 };
 
 use super::inspect_call_policy_scope_native;
@@ -37,6 +38,19 @@ pub(crate) fn assess_effect_native(
                 serde_json::from_value::<TerminalExecuteArgumentsNative>(call.arguments.clone())
                     .map_err(|_| "terminal_execute arguments cannot be classified".to_string())?;
             classify_command_effect(&arguments.command)
+        }
+        ToolEffectModeNative::NativeClassifier if call.tool_name == "probe_http" => {
+            let arguments =
+                serde_json::from_value::<ProbeHttpArgumentsNative>(call.arguments.clone())
+                    .map_err(|_| "probe_http arguments cannot be classified".to_string())?;
+            match arguments.method {
+                HttpProbeMethodNative::Get | HttpProbeMethodNative::Head
+                    if arguments.body.is_none() =>
+                {
+                    AgentEffectKindNative::ReadOnly
+                }
+                _ => AgentEffectKindNative::ExternalSideEffect,
+            }
         }
         ToolEffectModeNative::NativeClassifier if call.tool_name == "apply_patch" => {
             let arguments =
@@ -889,6 +903,43 @@ mod tests {
                 AgentEffectKindNative::StateChange,
                 "{command} must not be classified as a bounded log read"
             );
+        }
+    }
+
+    #[test]
+    fn probe_http_classifies_bodyless_get_and_head_as_read_only() {
+        let registry = super::super::registry::ToolRegistryNative::from_builtin_manifest().unwrap();
+        let descriptor = &registry.get("probe_http").unwrap().descriptor;
+        let make_call = |arguments: serde_json::Value| AgentToolCallNative {
+            request_id: "req-probe".into(),
+            call_id: "call-probe".into(),
+            tool_name: "probe_http".into(),
+            capability_id: "cap-probe".into(),
+            arguments,
+            target: crate::agent_runtime::AgentToolTargetNative::Local {
+                target_id: "local".into(),
+                session_id: "session-probe".into(),
+                cwd: None,
+            },
+        };
+
+        for args in [
+            serde_json::json!({ "method": "get", "port": 80, "path": "/health" }),
+            serde_json::json!({ "method": "head", "port": 80, "path": "/health" }),
+        ] {
+            let observed = assess_effect_native(descriptor, &make_call(args)).unwrap();
+            assert_eq!(observed.kind, AgentEffectKindNative::ReadOnly);
+        }
+
+        for args in [
+            serde_json::json!({ "method": "get", "port": 80, "path": "/search", "body": "q=1" }),
+            serde_json::json!({ "method": "post", "port": 80, "path": "/api", "body": "{}" }),
+            serde_json::json!({ "method": "put", "port": 80, "path": "/api/1" }),
+            serde_json::json!({ "method": "patch", "port": 80, "path": "/api/1" }),
+            serde_json::json!({ "method": "delete", "port": 80, "path": "/api/1" }),
+        ] {
+            let observed = assess_effect_native(descriptor, &make_call(args)).unwrap();
+            assert_eq!(observed.kind, AgentEffectKindNative::ExternalSideEffect);
         }
     }
 }

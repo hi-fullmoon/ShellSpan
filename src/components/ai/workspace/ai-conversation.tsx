@@ -1,4 +1,4 @@
-import { memo, useId, useLayoutEffect, useMemo, useRef, type ComponentProps, type ReactNode } from 'react';
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Marker, MarkerContent, MarkerIcon } from '@/components/ui/marker';
 import { BrainIcon } from 'lucide-react';
@@ -6,9 +6,11 @@ import { useI18n } from '@/hooks/useI18n';
 import type { LocaleKey } from '@/locales';
 import { cn } from '@/lib/utils';
 import type { AiConversationNode, AiConversationNodeOf, AiSessionStatus } from '@/lib/ai/conversation-node';
+import type { AiActiveRetry } from '@/lib/ai/session-adapter';
 import type { AiScrollAnchor } from '@/lib/ai/panel-route';
 import { useConversationHistory } from './use-conversation-history';
-import { AiProcessingStatus } from './ai-processing-status';
+import { AiNoticeAction } from './ai-notice-action';
+import { AiProcessingStatus, AiSlowResponseContext } from './ai-processing-status';
 import { MessageScroller } from '../chat-primitives';
 import { AiConversationNodeSeat, isUserVisibleContextInjection, type AiConversationNodeRendererMap } from './ai-conversation-node-seat';
 import { AiTurnFileBaselinesContext, buildConversationTurnBaselines } from './ai-turn-changes-summary';
@@ -18,9 +20,10 @@ import { processDisclosureKey, registerProcessMember, useProcessDisclosure } fro
 
 const statusItemClassName = '[content-visibility:visible] [contain-intrinsic-size:none]';
 const HISTORY_PAGE_SIZE = 80;
+export const SLOW_RESPONSE_HINT_DELAY_MS = 15_000;
 
-const PendingResponseIndicator = memo(function PendingResponseIndicator({ processing, continuing = false }: {
-  scrollItemClassName: string; processing: boolean; continuing?: boolean;
+const PendingResponseIndicator = memo(function PendingResponseIndicator({ processing, continuing = false, slow = false }: {
+  scrollItemClassName: string; processing: boolean; continuing?: boolean; slow?: boolean;
 }) {
   const { t } = useI18n();
   return (
@@ -31,10 +34,11 @@ const PendingResponseIndicator = memo(function PendingResponseIndicator({ proces
       data-ai-thinking-indicator={continuing ? undefined : ''}
       data-ai-running-indicator={continuing ? '' : undefined}
       data-ai-processing={processing || undefined}
+      data-ai-slow-response={slow || undefined}
     >
-      {processing ? <AiProcessingStatus /> : <>
+      {processing ? <AiProcessingStatus slow={slow} /> : <>
         <MarkerIcon><BrainIcon aria-hidden="true" /></MarkerIcon>
-        <MarkerContent className="shimmer">{t('ai.thinking.inProgress')}</MarkerContent>
+        <MarkerContent className="shimmer">{t(slow ? 'ai.workspace.turnProcess.slow' : 'ai.thinking.inProgress')}</MarkerContent>
       </>}
     </Marker>
   );
@@ -56,17 +60,89 @@ function waitingLabelKey(reason: string | undefined): LocaleKey {
   }
 }
 
-const AgentWaitingIndicator = memo(function AgentWaitingIndicator({ reason }: { readonly reason?: string }) {
+const AgentWaitingIndicator = memo(function AgentWaitingIndicator({
+  reason,
+  activeRetry,
+  wakingRetry = false,
+  onWakeRetry,
+}: {
+  readonly reason?: string;
+  readonly activeRetry?: AiActiveRetry;
+  readonly wakingRetry?: boolean;
+  readonly onWakeRetry?: () => void;
+}) {
   const { t } = useI18n();
-  return (
+  const isNetworkWait = reason === 'waitingForNetwork';
+  const retryAt = isNetworkWait ? activeRetry?.retryAt : undefined;
+  const [now, setNow] = useState(Date.now);
+  const [offline, setOffline] = useState(() => (
+    typeof navigator !== 'undefined' && navigator.onLine === false
+  ));
+  useEffect(() => {
+    if (!isNetworkWait) return;
+    const syncOnline = () => setOffline(typeof navigator !== 'undefined' && navigator.onLine === false);
+    syncOnline();
+    window.addEventListener('online', syncOnline);
+    window.addEventListener('offline', syncOnline);
+    return () => {
+      window.removeEventListener('online', syncOnline);
+      window.removeEventListener('offline', syncOnline);
+    };
+  }, [isNetworkWait]);
+  useEffect(() => {
+    setNow(Date.now());
+    if (retryAt === undefined || retryAt <= Date.now()) return;
+    const timer = setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= retryAt) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [retryAt]);
+
+  const seconds = retryAt !== undefined ? Math.max(0, Math.ceil((retryAt - now) / 1000)) : 0;
+  let label: string;
+  if (isNetworkWait && offline) {
+    label = t('agent.session.waiting.networkOffline');
+  } else if (isNetworkWait && activeRetry && seconds > 0) {
+    label = activeRetry.maxAttempts !== undefined
+      ? t('agent.session.waiting.networkCountdownProgress', {
+          seconds,
+          attempt: activeRetry.attempt,
+          maxAttempts: activeRetry.maxAttempts,
+        })
+      : t('agent.session.waiting.networkCountdown', { seconds });
+  } else {
+    label = t(waitingLabelKey(reason));
+  }
+
+  const showRetryNow = isNetworkWait && Boolean(onWakeRetry);
+  const marker = (
     <Marker
       className="ai-turn-status inline-flex min-h-6.5 max-w-full w-fit self-start items-center gap-1"
       role="status"
       aria-live="polite"
       data-ai-running-indicator=""
     >
-      <MarkerContent className={reason === 'terminalExecutionRecoveryRequired' ? undefined : 'shimmer'}>{t(waitingLabelKey(reason))}</MarkerContent>
+      <MarkerContent className={reason === 'terminalExecutionRecoveryRequired' ? undefined : 'shimmer'}>
+        {label}
+      </MarkerContent>
     </Marker>
+  );
+  if (!showRetryNow) return marker;
+  return (
+    <div className="inline-flex max-w-full flex-wrap items-center gap-2 self-start">
+      {marker}
+      <AiNoticeAction
+        data-ai-wake-retry=""
+        className="text-xs"
+        disabled={wakingRetry}
+        aria-busy={wakingRetry || undefined}
+        onClick={onWakeRetry}
+      >
+        {wakingRetry ? t('ai.error.recovery.retrying') : t('agent.session.waiting.retryNow')}
+      </AiNoticeAction>
+    </div>
   );
 });
 
@@ -126,6 +202,9 @@ export interface AiConversationProps {
   readonly imageSubmissionId?: string;
   readonly status: AiSessionStatus;
   readonly statusReason?: string;
+  readonly activeRetry?: AiActiveRetry;
+  readonly wakingRetry?: boolean;
+  readonly onWakeRetry?: () => void;
   readonly throughSeq: number | null;
   readonly initialAnchor?: AiScrollAnchor;
   readonly onAnchorChange?: (anchor: AiScrollAnchor) => void;
@@ -143,6 +222,9 @@ export const AiConversation = memo(function AiConversation({
   pending = false,
   status,
   statusReason,
+  activeRetry,
+  wakingRetry = false,
+  onWakeRetry,
   throughSeq,
   initialAnchor,
   onAnchorChange,
@@ -238,23 +320,49 @@ export const AiConversation = memo(function AiConversation({
     || (sameActiveTurn && Boolean(processResponseStarted)
       && (lastNode?.kind === 'artifact' || lastNode?.kind === 'compaction'));
   const compacting = allNodes.some(node => node.kind === 'compaction' && node.state === 'running');
-  const showAgentProcessing = status === 'running' && runningIndicator === 'agent' && !processingAtTail && !compacting;
+  const hasRunningTool = Boolean(latestProcess?.children.some(node => node.kind === 'tool' && node.state === 'running'));
+  const activeFollowKey = followKey(nodes, throughSeq);
+  const trackSlowModelResponse = (status === 'running' || showAskThinking)
+    && !compacting
+    && !hasRunningTool
+    && runningIndicator !== 'none';
+  const [slowResponse, setSlowResponse] = useState(false);
+  useEffect(() => {
+    setSlowResponse(false);
+    if (!trackSlowModelResponse) return;
+    const timer = setTimeout(() => setSlowResponse(true), SLOW_RESPONSE_HINT_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [activeFollowKey, trackSlowModelResponse]);
+  const stalledMidStream = slowResponse
+    && status === 'running'
+    && runningIndicator === 'agent'
+    && sameActiveTurn
+    && lastNode?.kind === 'assistantMessage'
+    && (lastNode.state === 'streaming' || lastNode.partialReason !== undefined);
+  const showAgentProcessing = (status === 'running' && runningIndicator === 'agent' && !processingAtTail && !compacting)
+    || stalledMidStream;
   // Keep the trailing status in the last message row. A separate status item
   // would hide an inserted user row from the primitive's append detection.
   const indicator =
     showAskThinking || showAgentProcessing ? (
       <PendingResponseIndicator processing={showAgentProcessing} continuing={showAgentProcessing && !showAgentThinking}
-        scrollItemClassName={statusItemClassName} />
+        slow={slowResponse} scrollItemClassName={statusItemClassName} />
     ) : status === 'waiting' && runningIndicator === 'agent' ? (
-      <AgentWaitingIndicator reason={statusReason} />
+      <AgentWaitingIndicator
+        reason={statusReason}
+        activeRetry={activeRetry}
+        wakingRetry={wakingRetry}
+        onWakeRetry={onWakeRetry}
+      />
     ) : null;
   const turnFileBaselines = useMemo(() => buildConversationTurnBaselines(allNodes), [allNodes]);
   return (
+    <AiSlowResponseContext.Provider value={slowResponse && !stalledMidStream}>
     <AiTurnFileBaselinesContext.Provider value={turnFileBaselines}>
       <MessageScroller
       className="min-h-0 flex-1"
       contentClassName="ai-conversation-content mx-auto min-w-0 w-[min(calc(100%-var(--ai-shell-clearance)-var(--ai-transcript-extra-inset)-var(--ai-shell-clearance)-var(--ai-transcript-extra-inset)),var(--ai-chat-content-max-width))] gap-0 px-0 pt-5 pb-7"
-      followKey={followKey(nodes, throughSeq)}
+      followKey={activeFollowKey}
       scrollToBottomKeys={latestTurnIndex >= 0 ? [conversationItemId(allNodes[latestTurnIndex])] : []}
       generating={pending || submitting || (status === 'running' && !latestProcess?.hasEndBoundary)}
       ariaLabel={t('ai.conversation')}
@@ -303,5 +411,6 @@ export const AiConversation = memo(function AiConversation({
       {!nodes.length && indicator}
     </MessageScroller>
     </AiTurnFileBaselinesContext.Provider>
+    </AiSlowResponseContext.Provider>
   );
 });

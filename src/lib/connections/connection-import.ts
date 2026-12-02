@@ -1,12 +1,10 @@
 import type {
   AuthMethod,
   ConnectionProfile,
-  HostQuickAction,
   JumpHostConfig,
   PortForwardRule,
 } from '@/types';
 import { redactTerminalSecrets } from '@/lib/terminal/terminal-output-buffer';
-import { sanitizeHostQuickActions } from '@/lib/host/host-quick-action-model';
 
 export interface ConnectionImportCandidate {
   id: string;
@@ -23,7 +21,6 @@ export interface ConnectionImportCandidate {
   favorite?: boolean;
   notes?: string;
   portForwards?: PortForwardRule[];
-  quickActions?: HostQuickAction[];
   warnings: string[];
 }
 
@@ -176,7 +173,6 @@ interface ExportedProfile {
   favorite?: boolean;
   notes?: string;
   portForwards?: PortForwardRule[];
-  quickActions?: HostQuickAction[];
 }
 
 function cleanOptionalText(value: unknown): string | undefined {
@@ -294,7 +290,6 @@ export function exportConnections(
       favorite: Boolean(profile.favorite),
       notes: profile.notes ? redactTerminalSecrets(profile.notes) : undefined,
       portForwards: sanitizePortForwardRules(profile.portForwards),
-      quickActions: sanitizeHostQuickActions(profile.quickActions),
     })),
   };
   return JSON.stringify(payload, null, 2);
@@ -335,7 +330,6 @@ export function parseConnectionExport(content: string): ConnectionImportCandidat
         favorite: candidate.favorite === true,
         notes: cleanOptionalText(candidate.notes),
         portForwards: sanitizePortForwardRules(candidate.portForwards),
-        quickActions: sanitizeHostQuickActions(candidate.quickActions),
         warnings: candidate.authMethod === 'key' ? ['key-rebind-required'] : [],
       }];
     });
@@ -410,7 +404,6 @@ export async function importConnectionsTransactionally(
         favorite: candidate.favorite,
         notes: candidate.notes,
         portForwards: candidate.portForwards,
-        quickActions: candidate.quickActions,
       });
       profileIds.push(profile.id);
     }

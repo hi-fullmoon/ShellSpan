@@ -30,7 +30,7 @@ use crate::remote_sandbox::{AgentSftp, AgentSftpConnection, Binding, Control};
 use super::{
     connection_for_remote_target, sha256_hex, AgentFileCheckpointNative,
     CheckpointOriginalMetadataNative, CheckpointStoreNative, CheckpointTargetKindNative,
-    LoadedCheckpointNative,
+    CheckpointTargetScopeNative, LoadedCheckpointNative,
 };
 
 const DEFAULT_READ_BYTES: u64 = 256 * 1024;
@@ -395,15 +395,7 @@ fn validate_trash_file(call: &AgentToolCallNative) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn execute_trash_file(
-    context: &FileExecutionContextNative<'_>,
-    operation: &FileOperationGuardNative,
-) -> Result<FileToolOutputNative, String> {
-    operation.ensure_active()?;
-    let path = validate_trash_file(context.call)?;
-    operation.ensure_active()?;
-    // The platform trash operation is not interruptible or transactional. Never
-    // fall back to remove_file, and never retry automatically after an error.
+fn move_local_file_to_trash(path: &Path) -> Result<(), String> {
     let trash_context = trash::TrashContext::new();
     #[cfg(target_os = "macos")]
     let trash_context = {
@@ -414,7 +406,21 @@ fn execute_trash_file(
         context.set_delete_method(DeleteMethod::NsFileManager);
         context
     };
-    trash_context.delete(&path).map_err(|error| format!(
+    trash_context
+        .delete(path)
+        .map_err(|error| error.to_string())
+}
+
+fn execute_trash_file(
+    context: &FileExecutionContextNative<'_>,
+    operation: &FileOperationGuardNative,
+) -> Result<FileToolOutputNative, String> {
+    operation.ensure_active()?;
+    let path = validate_trash_file(context.call)?;
+    operation.ensure_active()?;
+    // The platform trash operation is not interruptible or transactional. Never
+    // fall back to remove_file, and never retry automatically after an error.
+    move_local_file_to_trash(&path).map_err(|error| format!(
         "trash_file failed: {error}. No permanent-delete fallback was attempted. Inspect the source and system trash before retrying."
     ))?;
     let path = path.to_string_lossy().into_owned();
@@ -664,17 +670,21 @@ fn execute_write_file(
         preview.before.as_deref(),
         preview.metadata.clone(),
     )?;
-    operation.ensure_active()?;
-    write_target_file(
-        &context.call.target,
-        &preview.path,
-        &preview.after,
-        preview.before_sha256.as_deref(),
-        context.database,
-        context.credentials,
-        context.known_hosts_path,
-        operation,
-    )?;
+    if let Err(error) = operation.ensure_active().and_then(|()| {
+        write_target_file(
+            &context.call.target,
+            &preview.path,
+            &preview.after,
+            preview.before_sha256.as_deref(),
+            context.database,
+            context.credentials,
+            context.known_hosts_path,
+            operation,
+        )
+    }) {
+        discard_checkpoint_on_error(context, checkpoint.as_ref());
+        return Err(error);
+    }
     let (_, verified, _) = read_target_file(
         &context.call.target,
         &preview.path,
@@ -688,12 +698,17 @@ fn execute_write_file(
         return Err("write_file write verification failed".into());
     }
     if let Some(checkpoint) = &checkpoint {
-        let _ = context.checkpoints.record_post_write_sha256(
+        if let Err(error) = context.checkpoints.record_post_write_sha256(
             context.checkpoint_root,
             context.task_id,
             &checkpoint.checkpoint_id,
             &preview.after_sha256,
-        );
+        ) {
+            log::warn!(
+                "Failed to record post-write digest for checkpoint {}: {error}",
+                checkpoint.checkpoint_id
+            );
+        }
     }
     let mut data = json!({
         "written": true,
@@ -749,17 +764,21 @@ fn execute_apply_patch(
         Some(&preview.before),
         preview.metadata.clone(),
     )?;
-    operation.ensure_active()?;
-    write_target_file(
-        &context.call.target,
-        &preview.path,
-        &preview.after,
-        Some(&preview.before_sha256),
-        context.database,
-        context.credentials,
-        context.known_hosts_path,
-        operation,
-    )?;
+    if let Err(error) = operation.ensure_active().and_then(|()| {
+        write_target_file(
+            &context.call.target,
+            &preview.path,
+            &preview.after,
+            Some(&preview.before_sha256),
+            context.database,
+            context.credentials,
+            context.known_hosts_path,
+            operation,
+        )
+    }) {
+        discard_checkpoint_on_error(context, checkpoint.as_ref());
+        return Err(error);
+    }
     let (_, verified, _) = read_target_file(
         &context.call.target,
         &preview.path,
@@ -776,12 +795,17 @@ fn execute_apply_patch(
         ));
     }
     if let Some(checkpoint) = &checkpoint {
-        let _ = context.checkpoints.record_post_write_sha256(
+        if let Err(error) = context.checkpoints.record_post_write_sha256(
             context.checkpoint_root,
             context.task_id,
             &checkpoint.checkpoint_id,
             &preview.after_sha256,
-        );
+        ) {
+            log::warn!(
+                "Failed to record post-write digest for checkpoint {}: {error}",
+                checkpoint.checkpoint_id
+            );
+        }
     }
     let mut data = json!({
         "applied": true,
@@ -857,24 +881,32 @@ fn execute_transfer_file(
                 CheckpointOriginalMetadataNative::default(),
                 CheckpointTargetKindNative::Remote,
             )?;
-            write_remote_atomic(
+            if let Err(error) = write_remote_atomic(
                 sftp,
                 &remote_root,
                 &remote_destination,
                 &bytes,
                 existing.as_deref().map(sha256_hex).as_deref(),
                 operation,
-            )?;
+            ) {
+                discard_checkpoint_on_error(context, Some(&checkpoint));
+                return Err(error);
+            }
             let verified = read_remote_bounded(sftp, &remote_destination, max_bytes, operation)?;
             if sha256_hex(&verified) != expected {
                 return Err("Remote upload digest verification failed".into());
             }
-            let _ = context.checkpoints.record_post_write_sha256(
+            if let Err(error) = context.checkpoints.record_post_write_sha256(
                 context.checkpoint_root,
                 context.task_id,
                 &checkpoint.checkpoint_id,
                 expected,
-            );
+            ) {
+                log::warn!(
+                    "Failed to record post-write digest for checkpoint {}: {error}",
+                    checkpoint.checkpoint_id
+                );
+            }
             (
                 local_source.to_string_lossy().to_string(),
                 remote_destination,
@@ -900,23 +932,31 @@ fn execute_transfer_file(
                 local_metadata(&local_destination).unwrap_or_default(),
                 CheckpointTargetKindNative::Local,
             )?;
-            write_local_atomic(
+            if let Err(error) = write_local_atomic(
                 &local_root,
                 &local_destination,
                 &bytes,
                 existing.as_deref().map(sha256_hex).as_deref(),
                 operation,
-            )?;
+            ) {
+                discard_checkpoint_on_error(context, Some(&checkpoint));
+                return Err(error);
+            }
             let verified = read_local_bounded(&local_destination, max_bytes, operation)?;
             if sha256_hex(&verified) != expected {
                 return Err("Local download digest verification failed".into());
             }
-            let _ = context.checkpoints.record_post_write_sha256(
+            if let Err(error) = context.checkpoints.record_post_write_sha256(
                 context.checkpoint_root,
                 context.task_id,
                 &checkpoint.checkpoint_id,
                 expected,
-            );
+            ) {
+                log::warn!(
+                    "Failed to record post-write digest for checkpoint {}: {error}",
+                    checkpoint.checkpoint_id
+                );
+            }
             (
                 remote_source,
                 local_destination.to_string_lossy().to_string(),
@@ -993,6 +1033,7 @@ fn compute_write_preview(
         credentials,
         known_hosts_path,
         operation,
+        MAX_FILE_BYTES,
     )?;
     let before_sha256 = before.as_deref().map(sha256_hex);
     match &arguments.precondition {
@@ -1228,31 +1269,140 @@ pub(crate) struct FileCheckpointBatchRestoreResult {
     pub(crate) failed: Vec<FileCheckpointBatchFailure>,
 }
 
-fn validate_checkpoint_target(
-    snapshot: &AgentFileCheckpointNative,
+fn checkpoint_target_scope(target: &AgentToolTargetNative) -> Option<CheckpointTargetScopeNative> {
+    match target {
+        AgentToolTargetNative::Local { cwd, .. } => {
+            Some(CheckpointTargetScopeNative::Local { cwd: cwd.clone() })
+        }
+        AgentToolTargetNative::Remote {
+            profile_id,
+            host,
+            port,
+            username,
+            root_path,
+            local_root,
+            ..
+        } => Some(CheckpointTargetScopeNative::Remote {
+            profile_id: profile_id.clone(),
+            host: host.clone(),
+            port: *port,
+            username: username.clone(),
+            root_path: root_path.clone(),
+            local_root: local_root.clone(),
+        }),
+        AgentToolTargetNative::Process { .. } => None,
+    }
+}
+
+fn resolve_checkpoint_execution_target(
+    loaded: &LoadedCheckpointNative,
     target: &AgentToolTargetNative,
-) -> Result<(), String> {
-    let (expected_kind, expected_target_id) = match target {
-        AgentToolTargetNative::Local { target_id, .. } => {
-            (CheckpointTargetKindNative::Local, target_id.as_str())
-        }
-        AgentToolTargetNative::Remote { target_id, .. } => {
-            (CheckpointTargetKindNative::Remote, target_id.as_str())
-        }
-        AgentToolTargetNative::Process { .. } => {
-            return Err(format!(
-                "CHECKPOINT_TARGET_MISMATCH: checkpoint {} requires a local or remote file target",
-                snapshot.checkpoint_id
-            ));
-        }
+) -> Result<AgentToolTargetNative, String> {
+    let snapshot = &loaded.snapshot;
+    let Some(active_scope) = checkpoint_target_scope(target) else {
+        return Err(format!(
+            "CHECKPOINT_TARGET_MISMATCH: checkpoint {} requires a local or remote file target",
+            snapshot.checkpoint_id
+        ));
     };
-    if snapshot.target_kind != expected_kind || snapshot.target_id != expected_target_id {
+    let target_matches = match loaded.target_scope.as_ref() {
+        Some(recorded_scope) => recorded_scope == &active_scope,
+        None => snapshot.target_id == target.target_id(),
+    };
+    if !target_matches {
         return Err(format!(
             "CHECKPOINT_TARGET_MISMATCH: checkpoint {} does not match the active session target",
             snapshot.checkpoint_id
         ));
     }
-    Ok(())
+    match (target, snapshot.target_kind) {
+        (AgentToolTargetNative::Local { .. }, CheckpointTargetKindNative::Local)
+        | (AgentToolTargetNative::Remote { .. }, CheckpointTargetKindNative::Remote) => {
+            Ok(target.clone())
+        }
+        (
+            AgentToolTargetNative::Remote {
+                target_id,
+                session_id,
+                local_root: Some(local_root),
+                ..
+            },
+            CheckpointTargetKindNative::Local,
+        ) => Ok(AgentToolTargetNative::Local {
+            target_id: target_id.clone(),
+            session_id: session_id.clone(),
+            cwd: Some(local_root.clone()),
+        }),
+        _ => Err(format!(
+            "CHECKPOINT_TARGET_MISMATCH: checkpoint {} does not match the active session target",
+            snapshot.checkpoint_id
+        )),
+    }
+}
+
+fn compare_checkpoints_chronologically(
+    left: &AgentFileCheckpointNative,
+    left_idx: usize,
+    right: &AgentFileCheckpointNative,
+    right_idx: usize,
+) -> std::cmp::Ordering {
+    left.created_at_unix_ms
+        .cmp(&right.created_at_unix_ms)
+        .then_with(|| {
+            if left.post_write_sha256.is_some()
+                && left.post_write_sha256 == right.original_sha256
+                && right.post_write_sha256 != left.original_sha256
+            {
+                std::cmp::Ordering::Less
+            } else if right.post_write_sha256.is_some()
+                && right.post_write_sha256 == left.original_sha256
+                && left.post_write_sha256 != right.original_sha256
+            {
+                std::cmp::Ordering::Greater
+            } else {
+                // `list_for_task` returns newest-first, so larger input index is older.
+                right_idx.cmp(&left_idx)
+            }
+        })
+}
+
+fn path_chain_context(
+    checkpoint_root: &Path,
+    checkpoints: &CheckpointStoreNative,
+    task_id: &str,
+    target_checkpoint: &AgentFileCheckpointNative,
+) -> Result<(Option<String>, Vec<String>), String> {
+    let mut same_path: Vec<(usize, AgentFileCheckpointNative)> = checkpoints
+        .list_for_task(checkpoint_root, task_id)?
+        .into_iter()
+        .enumerate()
+        .filter(|(_, item)| {
+            item.target_kind == target_checkpoint.target_kind
+                && item.target_path == target_checkpoint.target_path
+        })
+        .collect();
+    same_path.sort_by(|(left_idx, left), (right_idx, right)| {
+        compare_checkpoints_chronologically(left, *left_idx, right, *right_idx)
+    });
+    let Some(pos) = same_path
+        .iter()
+        .position(|(_, item)| item.checkpoint_id == target_checkpoint.checkpoint_id)
+    else {
+        return Ok((target_checkpoint.post_write_sha256.clone(), Vec::new()));
+    };
+    let tail = &same_path[pos..];
+    let expected_post_write_sha = tail
+        .iter()
+        .rev()
+        .find(|(_, item)| item.restored_at_unix_ms.is_none() && item.post_write_sha256.is_some())
+        .and_then(|(_, item)| item.post_write_sha256.clone())
+        .or_else(|| target_checkpoint.post_write_sha256.clone());
+    let newer_ids = tail
+        .iter()
+        .skip(1)
+        .map(|(_, item)| item.checkpoint_id.clone())
+        .collect();
+    Ok((expected_post_write_sha, newer_ids))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1269,7 +1419,9 @@ pub(crate) fn preview_file_checkpoint_native(
     sandbox: Option<&Binding>,
 ) -> Result<FileCheckpointDiffPreview, String> {
     let loaded = checkpoints.load(checkpoint_root, task_id, checkpoint_id)?;
-    validate_checkpoint_target(&loaded.snapshot, target)?;
+    let io_target = resolve_checkpoint_execution_target(&loaded, target)?;
+    let (expected_post_write_sha, _) =
+        path_chain_context(checkpoint_root, checkpoints, task_id, &loaded.snapshot)?;
     let operation = operations.begin_with_policy(
         task_id,
         &format!(
@@ -1280,21 +1432,20 @@ pub(crate) fn preview_file_checkpoint_native(
         CancellationToken::new(),
     )?;
     let (_, current_bytes, _) = read_write_destination(
-        target,
+        &io_target,
         &loaded.snapshot.target_path,
         database,
         credentials,
         known_hosts_path,
         &operation,
+        MAX_TRANSFER_BYTES,
     )?;
     let existed_before = loaded.original_bytes.is_some();
     let current_exists = current_bytes.is_some();
     let unchanged = current_bytes == loaded.original_bytes;
     let current_sha = current_bytes.as_deref().map(sha256_hex);
     let modified_after_agent = !unchanged
-        && loaded
-            .snapshot
-            .post_write_sha256
+        && expected_post_write_sha
             .as_deref()
             .is_some_and(|expected| current_sha.as_deref() != Some(expected));
     let is_binary = current_bytes
@@ -1366,8 +1517,9 @@ pub(crate) fn restore_file_checkpoint_native(
     allow_conflict_overwrite: bool,
 ) -> Result<FileCheckpointRestoreResult, String> {
     let loaded = checkpoints.load(checkpoint_root, task_id, checkpoint_id)?;
-    let expected_post_write_sha = loaded.snapshot.post_write_sha256.clone();
-    restore_loaded_checkpoint_native(
+    let (expected_post_write_sha, newer_ids) =
+        path_chain_context(checkpoint_root, checkpoints, task_id, &loaded.snapshot)?;
+    let result = restore_loaded_checkpoint_native(
         checkpoint_root,
         checkpoints,
         operations,
@@ -1380,7 +1532,11 @@ pub(crate) fn restore_file_checkpoint_native(
         known_hosts_path,
         sandbox,
         allow_conflict_overwrite,
-    )
+    )?;
+    for newer_id in newer_ids {
+        let _ = checkpoints.mark_restored(checkpoint_root, task_id, &newer_id);
+    }
+    Ok(result)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1399,7 +1555,7 @@ fn restore_loaded_checkpoint_native(
     allow_conflict_overwrite: bool,
 ) -> Result<FileCheckpointRestoreResult, String> {
     let checkpoint_id = loaded.snapshot.checkpoint_id.as_str();
-    validate_checkpoint_target(&loaded.snapshot, target)?;
+    let io_target = resolve_checkpoint_execution_target(loaded, target)?;
     let operation = operations.begin_with_policy(
         task_id,
         &format!("checkpoint-restore-{checkpoint_id}"),
@@ -1407,12 +1563,13 @@ fn restore_loaded_checkpoint_native(
         CancellationToken::new(),
     )?;
     let (resolved_path, current_bytes, _) = read_write_destination(
-        target,
+        &io_target,
         &loaded.snapshot.target_path,
         database,
         credentials,
         known_hosts_path,
         &operation,
+        MAX_TRANSFER_BYTES,
     )?;
     if current_bytes == loaded.original_bytes {
         let checkpoint = checkpoints.mark_restored(checkpoint_root, task_id, checkpoint_id)?;
@@ -1433,7 +1590,7 @@ fn restore_loaded_checkpoint_native(
     let action = match loaded.original_bytes.as_deref() {
         Some(original) => {
             write_target_file(
-                target,
+                &io_target,
                 &resolved_path,
                 original,
                 current_sha.as_deref(),
@@ -1443,14 +1600,15 @@ fn restore_loaded_checkpoint_native(
                 &operation,
             )?;
             #[cfg(unix)]
-            if let (AgentToolTargetNative::Local { .. }, Some(mode)) = (target, loaded.permissions)
+            if let (AgentToolTargetNative::Local { .. }, Some(mode)) =
+                (&io_target, loaded.permissions)
             {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = fs::set_permissions(&resolved_path, fs::Permissions::from_mode(mode));
             }
             "restored"
         }
-        None => match target {
+        None => match &io_target {
             AgentToolTargetNative::Local {
                 cwd: Some(root), ..
             } => {
@@ -1471,8 +1629,7 @@ fn restore_loaded_checkpoint_native(
                         ));
                     }
                 }
-                trash::TrashContext::new()
-                    .delete(&path)
+                move_local_file_to_trash(&path)
                     .map_err(|error| format!("Failed to move file to Trash: {error}"))?;
                 "trashed"
             }
@@ -1481,7 +1638,7 @@ fn restore_loaded_checkpoint_native(
                 ..
             } => {
                 let connected =
-                    operation.connect(target, database, credentials, known_hosts_path)?;
+                    operation.connect(&io_target, database, credentials, known_hosts_path)?;
                 let sftp = connected.sftp();
                 let root = resolve_remote_root(&sftp, root)?;
                 let remote_file =
@@ -1494,12 +1651,13 @@ fn restore_loaded_checkpoint_native(
                 }
                 if let Some(expected) = current_sha.as_deref() {
                     let (_, latest_bytes, _) = read_write_destination(
-                        target,
+                        &io_target,
                         &loaded.snapshot.target_path,
                         database,
                         credentials,
                         known_hosts_path,
                         &operation,
+                        MAX_TRANSFER_BYTES,
                     )?;
                     if latest_bytes.as_deref().map(sha256_hex).as_deref() != Some(expected) {
                         return Err(format!(
@@ -1577,31 +1735,32 @@ pub(crate) fn restore_file_checkpoints_batch_native(
     let mut conflicts = Vec::new();
     for (_, mut group) in grouped_by_path {
         group.sort_by(|(left_idx, left), (right_idx, right)| {
-            left.snapshot
-                .created_at_unix_ms
-                .cmp(&right.snapshot.created_at_unix_ms)
-                .then_with(|| {
-                    if left.snapshot.post_write_sha256.is_some()
-                        && left.snapshot.post_write_sha256 == right.snapshot.original_sha256
-                        && right.snapshot.post_write_sha256 != left.snapshot.original_sha256
-                    {
-                        std::cmp::Ordering::Less
-                    } else if right.snapshot.post_write_sha256.is_some()
-                        && right.snapshot.post_write_sha256 == left.snapshot.original_sha256
-                        && left.snapshot.post_write_sha256 != right.snapshot.original_sha256
-                    {
-                        std::cmp::Ordering::Greater
-                    } else {
-                        // `list_for_task` returns newest-first, so larger input index is older.
-                        right_idx.cmp(left_idx)
-                    }
-                })
+            compare_checkpoints_chronologically(
+                &left.snapshot,
+                *left_idx,
+                &right.snapshot,
+                *right_idx,
+            )
         });
         let earliest = &group[0].1;
         let latest = &group[group.len() - 1].1;
         let checkpoint_id = earliest.snapshot.checkpoint_id.clone();
         let target_path = earliest.snapshot.target_path.clone();
-        let expected_post_write_sha = latest.snapshot.post_write_sha256.as_deref();
+        let (chain_post_write_sha, newer_chain_ids) =
+            match path_chain_context(checkpoint_root, checkpoints, task_id, &earliest.snapshot) {
+                Ok(context) => context,
+                Err(error) => {
+                    failed.push(FileCheckpointBatchFailure {
+                        checkpoint_id,
+                        target_path: Some(target_path),
+                        error,
+                    });
+                    continue;
+                }
+            };
+        let expected_post_write_sha = chain_post_write_sha
+            .as_deref()
+            .or(latest.snapshot.post_write_sha256.as_deref());
         match restore_loaded_checkpoint_native(
             checkpoint_root,
             checkpoints,
@@ -1617,12 +1776,20 @@ pub(crate) fn restore_file_checkpoints_batch_native(
             allow_conflict_overwrite,
         ) {
             Ok(result) => {
+                let mut marked = std::collections::HashSet::new();
                 for (_, newer) in group.iter().skip(1) {
-                    let _ = checkpoints.mark_restored(
-                        checkpoint_root,
-                        task_id,
-                        &newer.snapshot.checkpoint_id,
-                    );
+                    if marked.insert(newer.snapshot.checkpoint_id.clone()) {
+                        let _ = checkpoints.mark_restored(
+                            checkpoint_root,
+                            task_id,
+                            &newer.snapshot.checkpoint_id,
+                        );
+                    }
+                }
+                for newer_id in newer_chain_ids {
+                    if marked.insert(newer_id.clone()) {
+                        let _ = checkpoints.mark_restored(checkpoint_root, task_id, &newer_id);
+                    }
                 }
                 restored.push(result);
             }
@@ -1641,6 +1808,24 @@ pub(crate) fn restore_file_checkpoints_batch_native(
         conflicts,
         failed,
     })
+}
+
+fn discard_checkpoint_on_error(
+    context: &FileExecutionContextNative<'_>,
+    checkpoint: Option<&AgentFileCheckpointNative>,
+) {
+    if let Some(cp) = checkpoint {
+        if let Err(error) =
+            context
+                .checkpoints
+                .remove(context.checkpoint_root, context.task_id, &cp.checkpoint_id)
+        {
+            log::warn!(
+                "Failed to clean up checkpoint {} after write failure: {error}",
+                cp.checkpoint_id
+            );
+        }
+    }
 }
 
 fn checkpoint_target_file(
@@ -1664,9 +1849,10 @@ fn checkpoint_target_file_with_kind(
     context: &FileExecutionContextNative<'_>,
     path: &str,
     original: Option<&[u8]>,
-    metadata: CheckpointOriginalMetadataNative,
+    mut metadata: CheckpointOriginalMetadataNative,
     kind: CheckpointTargetKindNative,
 ) -> Result<AgentFileCheckpointNative, String> {
+    metadata.target_scope = checkpoint_target_scope(&context.call.target);
     context.checkpoints.create(
         context.checkpoint_root,
         context.task_id,
@@ -1685,6 +1871,7 @@ fn read_write_destination(
     credentials: &CredentialManager,
     known_hosts_path: &Path,
     operation: &FileOperationGuardNative,
+    limit: u64,
 ) -> Result<(String, Option<Vec<u8>>, CheckpointOriginalMetadataNative), String> {
     match target {
         AgentToolTargetNative::Local {
@@ -1692,7 +1879,7 @@ fn read_write_destination(
         } => {
             let root = canonical_local_root(Path::new(root))?;
             let path = resolve_local_destination(&root, requested_path)?;
-            let before = read_local_optional(&path, MAX_FILE_BYTES, operation)?;
+            let before = read_local_optional(&path, limit, operation)?;
             let metadata = local_metadata(&path)?;
             Ok((path.to_string_lossy().to_string(), before, metadata))
         }
@@ -1708,13 +1895,14 @@ fn read_write_destination(
                 Ok(stat) => CheckpointOriginalMetadataNative {
                     permissions: stat.perm,
                     modified_unix_ms: stat.mtime.map(|value| value.saturating_mul(1_000)),
+                    target_scope: None,
                 },
                 Err(error) if is_sftp_missing(&error) => {
                     CheckpointOriginalMetadataNative::default()
                 }
                 Err(error) => return Err(format!("Failed to inspect remote file: {error}")),
             };
-            let before = read_remote_optional(&sftp, &path, MAX_FILE_BYTES, operation)?;
+            let before = read_remote_optional(&sftp, &path, limit, operation)?;
             Ok((path, before, metadata))
         }
         AgentToolTargetNative::Local { cwd: None, .. } => {
@@ -1782,6 +1970,7 @@ fn read_target_file(
                 CheckpointOriginalMetadataNative {
                     permissions: stat.perm,
                     modified_unix_ms: stat.mtime.map(|value| value.saturating_mul(1_000)),
+                    target_scope: None,
                 },
             ))
         }
@@ -2456,6 +2645,7 @@ fn local_metadata(path: &Path) -> Result<CheckpointOriginalMetadataNative, Strin
     Ok(CheckpointOriginalMetadataNative {
         permissions,
         modified_unix_ms,
+        target_scope: None,
     })
 }
 
@@ -4452,5 +4642,416 @@ mod tests {
             assert_eq!(preview.checkpoint_id, checkpoint.checkpoint_id);
             assert!(!preview.unchanged);
         }
+    }
+
+    #[test]
+    fn reconnected_target_and_remote_download_checkpoints_can_preview_and_restore() {
+        let workspace = tempfile::tempdir().unwrap();
+        let other_workspace = tempfile::tempdir().unwrap();
+        let runtime_root = tempfile::tempdir().unwrap();
+        let file_path = workspace.path().join("reconnected.conf");
+        fs::write(&file_path, "before\n").unwrap();
+
+        let original_target = AgentToolTargetNative::Local {
+            target_id: "terminal-old".into(),
+            session_id: "old".into(),
+            cwd: Some(workspace.path().to_string_lossy().to_string()),
+        };
+        let reconnected_target = AgentToolTargetNative::Local {
+            target_id: "terminal-new".into(),
+            session_id: "new".into(),
+            cwd: Some(workspace.path().to_string_lossy().to_string()),
+        };
+        let different_root_target = AgentToolTargetNative::Local {
+            target_id: "terminal-other".into(),
+            session_id: "other".into(),
+            cwd: Some(other_workspace.path().to_string_lossy().to_string()),
+        };
+
+        let checkpoints = CheckpointStoreNative::default();
+        let operations = FileOperationRegistryNative::default();
+        let database = Database::open(&runtime_root.path().join("db.sqlite")).unwrap();
+        let credentials = CredentialManager::in_memory_for_tests();
+        let known_hosts_path = runtime_root.path().join("known_hosts");
+
+        let write_call = AgentToolCallNative {
+            request_id: "req-reconnect".into(),
+            call_id: "call-reconnect".into(),
+            tool_name: "write_file".into(),
+            arguments: json!({
+                "path": "reconnected.conf",
+                "content": "after\n",
+                "precondition": { "sha256": sha256_hex(b"before\n") }
+            }),
+            target: original_target,
+            capability_id: "cap-1".into(),
+        };
+        let cp_id = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task-reconnect",
+            call: &write_call,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts_path,
+            checkpoint_root: runtime_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .unwrap()
+        .data["checkpointId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Different root must still be rejected.
+        assert!(preview_file_checkpoint_native(
+            runtime_root.path(),
+            &checkpoints,
+            &operations,
+            "task-reconnect",
+            &cp_id,
+            &different_root_target,
+            &database,
+            &credentials,
+            &known_hosts_path,
+            None,
+        )
+        .unwrap_err()
+        .starts_with("CHECKPOINT_TARGET_MISMATCH"));
+
+        // Reconnected terminal with same frozen root succeeds on preview & restore.
+        let preview = preview_file_checkpoint_native(
+            runtime_root.path(),
+            &checkpoints,
+            &operations,
+            "task-reconnect",
+            &cp_id,
+            &reconnected_target,
+            &database,
+            &credentials,
+            &known_hosts_path,
+            None,
+        )
+        .unwrap();
+        assert!(!preview.unchanged);
+        assert!(!preview.modified_after_agent);
+
+        let restored = restore_file_checkpoint_native(
+            runtime_root.path(),
+            &checkpoints,
+            &operations,
+            "task-reconnect",
+            &cp_id,
+            &reconnected_target,
+            &database,
+            &credentials,
+            &known_hosts_path,
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(restored.action, "restored");
+        assert_eq!(fs::read_to_string(&file_path).unwrap(), "before\n");
+
+        // Remote target with local_root supports local download checkpoints.
+        let canonical_workspace = fs::canonicalize(workspace.path()).unwrap();
+        let downloaded = canonical_workspace.join("downloaded.txt");
+        fs::write(&downloaded, "downloaded-content\n").unwrap();
+        let remote_target = AgentToolTargetNative::Remote {
+            target_id: "terminal-ssh-1".into(),
+            session_id: "ssh-1".into(),
+            profile_id: Some("profile-1".into()),
+            host: "10.0.0.1".into(),
+            port: 22,
+            username: "deploy".into(),
+            root_path: Some("/srv/app".into()),
+            local_root: Some(workspace.path().to_string_lossy().to_string()),
+        };
+        let remote_reconnected = AgentToolTargetNative::Remote {
+            target_id: "terminal-ssh-2".into(),
+            session_id: "ssh-2".into(),
+            profile_id: Some("profile-1".into()),
+            host: "10.0.0.1".into(),
+            port: 22,
+            username: "deploy".into(),
+            root_path: Some("/srv/app".into()),
+            local_root: Some(workspace.path().to_string_lossy().to_string()),
+        };
+        let dl_cp = checkpoints
+            .create(
+                runtime_root.path(),
+                "task-download",
+                "terminal-ssh-1",
+                CheckpointTargetKindNative::Local,
+                &downloaded.to_string_lossy(),
+                Some(b"old-local\n"),
+                CheckpointOriginalMetadataNative {
+                    target_scope: checkpoint_target_scope(&remote_target),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        checkpoints
+            .record_post_write_sha256(
+                runtime_root.path(),
+                "task-download",
+                &dl_cp.checkpoint_id,
+                &sha256_hex(b"downloaded-content\n"),
+            )
+            .unwrap();
+
+        let dl_preview = preview_file_checkpoint_native(
+            runtime_root.path(),
+            &checkpoints,
+            &operations,
+            "task-download",
+            &dl_cp.checkpoint_id,
+            &remote_reconnected,
+            &database,
+            &credentials,
+            &known_hosts_path,
+            None,
+        )
+        .unwrap();
+        assert!(!dl_preview.unchanged);
+        assert!(!dl_preview.modified_after_agent);
+
+        let dl_restored = restore_file_checkpoint_native(
+            runtime_root.path(),
+            &checkpoints,
+            &operations,
+            "task-download",
+            &dl_cp.checkpoint_id,
+            &remote_reconnected,
+            &database,
+            &credentials,
+            &known_hosts_path,
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(dl_restored.action, "restored");
+        assert_eq!(fs::read_to_string(&downloaded).unwrap(), "old-local\n");
+    }
+
+    #[test]
+    fn single_and_batch_multi_edit_rollback_avoid_false_conflicts_and_mark_chain_restored() {
+        let workspace = tempfile::tempdir().unwrap();
+        let runtime_root = tempfile::tempdir().unwrap();
+        let file_a = workspace.path().join("single-chain.conf");
+        let file_b = workspace.path().join("batch-conflict-chain.conf");
+        fs::write(&file_a, "v0\n").unwrap();
+        fs::write(&file_b, "b0\n").unwrap();
+
+        let target = AgentToolTargetNative::Local {
+            target_id: "local-chain".into(),
+            session_id: "term-chain".into(),
+            cwd: Some(workspace.path().to_string_lossy().to_string()),
+        };
+        let checkpoints = CheckpointStoreNative::default();
+        let operations = FileOperationRegistryNative::default();
+        let database = Database::open(&runtime_root.path().join("db.sqlite")).unwrap();
+        let credentials = CredentialManager::in_memory_for_tests();
+        let known_hosts_path = runtime_root.path().join("known_hosts");
+
+        let write_step = |task_id: &str, call_id: &str, path: &str, before: &[u8], after: &str| {
+            let call = AgentToolCallNative {
+                request_id: format!("req-{call_id}"),
+                call_id: call_id.into(),
+                tool_name: "write_file".into(),
+                arguments: json!({
+                    "path": path,
+                    "content": after,
+                    "precondition": { "sha256": sha256_hex(before) }
+                }),
+                target: target.clone(),
+                capability_id: "cap-1".into(),
+            };
+            execute_file_tool_native(FileExecutionContextNative {
+                task_id,
+                call: &call,
+                database: &database,
+                credentials: &credentials,
+                known_hosts_path: &known_hosts_path,
+                checkpoint_root: runtime_root.path(),
+                checkpoints: &checkpoints,
+                operations: &operations,
+            })
+            .unwrap()
+            .data["checkpointId"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+
+        // 1. Single preview/restore on older cp1 does not falsely report manual conflict.
+        let a_cp1 = write_step(
+            "task-single-chain",
+            "a1",
+            "single-chain.conf",
+            b"v0\n",
+            "v1\n",
+        );
+        let a_cp2 = write_step(
+            "task-single-chain",
+            "a2",
+            "single-chain.conf",
+            b"v1\n",
+            "v2\n",
+        );
+        let preview_a1 = preview_file_checkpoint_native(
+            runtime_root.path(),
+            &checkpoints,
+            &operations,
+            "task-single-chain",
+            &a_cp1,
+            &target,
+            &database,
+            &credentials,
+            &known_hosts_path,
+            None,
+        )
+        .unwrap();
+        assert!(!preview_a1.modified_after_agent);
+
+        let restored_a1 = restore_file_checkpoint_native(
+            runtime_root.path(),
+            &checkpoints,
+            &operations,
+            "task-single-chain",
+            &a_cp1,
+            &target,
+            &database,
+            &credentials,
+            &known_hosts_path,
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(restored_a1.action, "restored");
+        assert_eq!(fs::read_to_string(&file_a).unwrap(), "v0\n");
+        let listed_a = checkpoints
+            .list_for_task(runtime_root.path(), "task-single-chain")
+            .unwrap();
+        assert_eq!(listed_a.len(), 2);
+        assert!(listed_a
+            .iter()
+            .any(|c| c.checkpoint_id == a_cp2 && c.restored_at_unix_ms.is_some()));
+
+        // 2. Batch conflict retry passing only result.conflicts still marks entire chain restored.
+        let b_cp1 = write_step(
+            "task-batch-chain",
+            "b1",
+            "batch-conflict-chain.conf",
+            b"b0\n",
+            "b1\n",
+        );
+        let b_cp2 = write_step(
+            "task-batch-chain",
+            "b2",
+            "batch-conflict-chain.conf",
+            b"b1\n",
+            "b2\n",
+        );
+        fs::write(&file_b, "manual-edit\n").unwrap();
+
+        let first = restore_file_checkpoints_batch_native(
+            runtime_root.path(),
+            &checkpoints,
+            &operations,
+            "task-batch-chain",
+            &[b_cp2.clone(), b_cp1.clone()],
+            &target,
+            &database,
+            &credentials,
+            &known_hosts_path,
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(first.conflicts, vec![b_cp1.clone()]);
+        assert!(first.restored.is_empty());
+
+        let forced = restore_file_checkpoints_batch_native(
+            runtime_root.path(),
+            &checkpoints,
+            &operations,
+            "task-batch-chain",
+            &first.conflicts,
+            &target,
+            &database,
+            &credentials,
+            &known_hosts_path,
+            None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(forced.restored.len(), 1);
+        assert!(forced.conflicts.is_empty());
+        assert_eq!(fs::read_to_string(&file_b).unwrap(), "b0\n");
+        let listed_b = checkpoints
+            .list_for_task(runtime_root.path(), "task-batch-chain")
+            .unwrap();
+        assert_eq!(listed_b.len(), 2);
+        assert!(listed_b.iter().all(|c| c.restored_at_unix_ms.is_some()));
+        assert!(listed_b.iter().any(|c| c.checkpoint_id == b_cp2));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_write_discards_orphan_checkpoint() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let workspace = tempfile::tempdir().unwrap();
+        let locked_dir = workspace.path().join("readonly-dir");
+        fs::create_dir_all(&locked_dir).unwrap();
+        let runtime_root = tempfile::tempdir().unwrap();
+        let file_path = locked_dir.join("fail.conf");
+        fs::write(&file_path, "v0\n").unwrap();
+        // Make the parent directory read-only so preview and checkpoint creation
+        // succeed, while atomic temp-file creation during write_target_file fails.
+        fs::set_permissions(&locked_dir, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let target = AgentToolTargetNative::Local {
+            target_id: "local-fail".into(),
+            session_id: "term-fail".into(),
+            cwd: Some(workspace.path().to_string_lossy().to_string()),
+        };
+        let checkpoints = CheckpointStoreNative::default();
+        let operations = FileOperationRegistryNative::default();
+        let database = Database::open(&runtime_root.path().join("db.sqlite")).unwrap();
+        let credentials = CredentialManager::in_memory_for_tests();
+        let known_hosts_path = runtime_root.path().join("known_hosts");
+
+        let call = AgentToolCallNative {
+            request_id: "req-fail".into(),
+            call_id: "call-fail".into(),
+            tool_name: "write_file".into(),
+            arguments: json!({
+                "path": "readonly-dir/fail.conf",
+                "content": "v1\n",
+                "precondition": { "sha256": sha256_hex(b"v0\n") }
+            }),
+            target,
+            capability_id: "cap-1".into(),
+        };
+        let result = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task-fail",
+            call: &call,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts_path,
+            checkpoint_root: runtime_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        });
+        // Restore permissions so tempdir cleanup succeeds even if assertions fail.
+        let _ = fs::set_permissions(&locked_dir, fs::Permissions::from_mode(0o755));
+
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(&file_path).unwrap(), "v0\n");
+        assert!(checkpoints
+            .list_for_task(runtime_root.path(), "task-fail")
+            .unwrap()
+            .is_empty());
     }
 }

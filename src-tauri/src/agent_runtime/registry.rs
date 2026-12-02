@@ -53,9 +53,21 @@ pub(crate) struct AgentEntry {
     phase: Mutex<AgentLifecyclePhase>,
     scope: Mutex<Option<AgentActiveScope>>,
     idle: Notify,
+    retry_wake: Arc<Notify>,
+    waiting_for_retry: Arc<AtomicBool>,
     changes: watch::Sender<()>,
     #[cfg(test)]
     lifecycle: Mutex<Vec<&'static str>>,
+}
+
+pub(crate) struct RetryWaitGuard {
+    waiting_for_retry: Arc<AtomicBool>,
+}
+
+impl Drop for RetryWaitGuard {
+    fn drop(&mut self) {
+        self.waiting_for_retry.store(false, Ordering::Release);
+    }
 }
 
 impl AgentEntry {
@@ -100,6 +112,8 @@ impl AgentEntry {
             phase: Mutex::new(initial_phase),
             scope: Mutex::new(None),
             idle: Notify::new(),
+            retry_wake: Arc::new(Notify::new()),
+            waiting_for_retry: Arc::new(AtomicBool::new(false)),
             changes: watch::channel(()).0,
             #[cfg(test)]
             lifecycle: Mutex::new(Vec::new()),
@@ -108,6 +122,25 @@ impl AgentEntry {
 
     pub(crate) fn cancellation(&self) -> CancellationToken {
         self.cancellation.clone()
+    }
+
+    pub(crate) fn retry_wake(&self) -> Arc<Notify> {
+        Arc::clone(&self.retry_wake)
+    }
+
+    pub(crate) fn begin_retry_wait(&self) -> RetryWaitGuard {
+        self.waiting_for_retry.store(true, Ordering::Release);
+        RetryWaitGuard {
+            waiting_for_retry: Arc::clone(&self.waiting_for_retry),
+        }
+    }
+
+    pub(crate) fn wake_retry(&self) -> bool {
+        if !self.waiting_for_retry.load(Ordering::Acquire) {
+            return false;
+        }
+        self.retry_wake.notify_waiters();
+        true
     }
 
     pub(crate) fn claim_title_generation(&self) -> bool {

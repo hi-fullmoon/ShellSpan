@@ -259,9 +259,6 @@ pub(crate) fn emit_closed(
         recorder.close(session_id);
     }
     if let Some(runtime) = app.try_state::<agent_runtime::AgentRuntime>() {
-        if let Err(error) = runtime.terminal_closed(session_id) {
-            log::warn!("Failed to clean Agent terminal lease after terminal close session_id={session_id}: {error}");
-        }
         let broker_reason = match reason_kind {
             ClosedReasonKind::LocalClose => {
                 terminal_broker::TerminalGenerationCloseReason::UserClosed
@@ -279,6 +276,9 @@ pub(crate) fn emit_closed(
             log::warn!(
                 "Failed to close terminal broker generation session_id={session_id}: {error}"
             );
+        }
+        if let Err(error) = runtime.terminal_closed(session_id) {
+            log::warn!("Failed to clean Agent terminal lease after terminal close session_id={session_id}: {error}");
         }
         commands::emit_terminal_integration_state(app, session_id);
     }
@@ -613,6 +613,7 @@ pub fn run() {
             agent_runtime::agent_runtime_interrupt,
             agent_runtime::agent_runtime_resume,
             agent_runtime::agent_runtime_retry_model,
+            agent_runtime::agent_runtime_wake_retry,
             agent_runtime::agent_runtime_approve_tool,
             agent_runtime::agent_runtime_respond_sudo,
             agent_runtime::agent_runtime_reject_tool,

@@ -758,6 +758,111 @@ async fn active_stream_can_run_beyond_the_removed_120_second_total_timeout() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn stream_deadline_resets_idle_on_heartbeat_bytes_and_grades_default_timeouts() {
+    let default_route_ms = crate::llm::routes::RouteTimeouts::default().stream_idle_ms;
+    assert_eq!(
+        effective_stream_idle(default_route_ms, default_route_ms, false),
+        Duration::from_millis(DEFAULT_NON_REASONING_STREAM_IDLE_MS)
+    );
+    assert_eq!(
+        effective_stream_idle(default_route_ms, default_route_ms, true),
+        Duration::from_millis(DEFAULT_REASONING_STREAM_IDLE_MS)
+    );
+    assert_eq!(
+        effective_stream_idle(180_000, default_route_ms, false),
+        Duration::from_millis(180_000)
+    );
+
+    let cfg =
+        |kind: AiProviderKind, profile: &str, model: &str, effort: Option<&str>| AiProviderConfig {
+            id: "route-1".into(),
+            kind,
+            base_url: "https://example.com".into(),
+            model: model.into(),
+            requires_api_key: true,
+            api_key: None,
+            reasoning_effort: effort.map(str::to_string),
+            profile: profile.into(),
+            model_definition: None,
+            retry_policy: None,
+        };
+    assert!(!crate::llm::runtime::is_reasoning_active(&cfg(
+        AiProviderKind::OpenAi,
+        "openai",
+        "gpt-4.1",
+        None
+    )));
+    assert!(!crate::llm::runtime::is_reasoning_active(&cfg(
+        AiProviderKind::AnthropicMessages,
+        "anthropic",
+        "claude-sonnet-5",
+        None
+    )));
+    assert!(crate::llm::runtime::is_reasoning_active(&cfg(
+        AiProviderKind::AnthropicMessages,
+        "anthropic",
+        "claude-sonnet-5",
+        Some("high")
+    )));
+    assert!(!crate::llm::runtime::is_reasoning_active(&cfg(
+        AiProviderKind::OpenAiCompatible,
+        "deepseek",
+        "deepseek-flash",
+        None
+    )));
+    assert!(crate::llm::runtime::is_reasoning_active(&cfg(
+        AiProviderKind::OpenAiCompatible,
+        "deepseek",
+        "deepseek-flash",
+        Some("high")
+    )));
+    assert!(crate::llm::runtime::is_reasoning_active(&cfg(
+        AiProviderKind::OpenAi,
+        "openai",
+        "o3",
+        None
+    )));
+    assert!(crate::llm::runtime::is_reasoning_active(&cfg(
+        AiProviderKind::OpenAiCompatible,
+        "glm",
+        "glm-5",
+        None
+    )));
+    assert!(!crate::llm::runtime::is_reasoning_active(&cfg(
+        AiProviderKind::OpenAiCompatible,
+        "glm",
+        "glm-5",
+        Some("off")
+    )));
+    assert!(crate::llm::runtime::is_reasoning_active(&cfg(
+        AiProviderKind::OpenAiCompatible,
+        "qwen",
+        "qwen3-thinking-2507",
+        None
+    )));
+
+    let timeouts = ModelTimeoutPolicy {
+        request_headers: Duration::from_secs(10),
+        first_byte: Duration::from_secs(10),
+        stream_idle: Duration::from_secs(45),
+    };
+    let mut deadline = StreamDeadline::new(timeouts);
+    deadline.observe_bytes(16);
+    for _ in 0..3 {
+        tokio::time::advance(Duration::from_secs(40)).await;
+        assert!(!deadline.timer.is_elapsed());
+        // Simulates an SSE comment heartbeat such as `: keep-alive\n\n`.
+        deadline.observe_bytes(14);
+    }
+    assert!(!deadline.timer.is_elapsed());
+    deadline.timer.as_mut().await;
+    assert_eq!(
+        deadline.timeout_error().code.as_deref(),
+        Some("STREAM_IDLE_TIMEOUT")
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn cancellation_wins_while_waiting_for_first_byte_or_idle() {
     for first_byte_seen in [false, true] {
         let cancellation = CancellationToken::new();

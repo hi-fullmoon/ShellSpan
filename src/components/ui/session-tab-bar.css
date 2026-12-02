@@ -34,10 +34,17 @@
 }
 
 /* Paint the top edge (when standalone) and the non-selected bottom edge above
-   the tabs and the inactive split-pane shading. */
+   the tabs and the inactive split-pane shading. When the active terminal pane
+   directly beneath renders the visible-command agent aura, close the active
+   tab's bottom edge too so the aura sits inside a complete frame instead of
+   creating an unbordered seam beneath the tab. */
 [data-terminal-tab-bar]::before,
 [data-sftp-tab-bar]::before,
 :is([data-terminal-tab-bar], [data-sftp-tab-bar]) .session-tab-slot:has(> .session-tab[aria-selected='false'])::after,
+[data-terminal-tab-bar]:has(
+  + [data-terminal-workspace-area] > [data-terminal-content] > [data-terminal-pane-session] > :first-child > .agent-visible-terminal-aura,
+  + [data-terminal-content] > [data-terminal-pane-session] > :first-child > .agent-visible-terminal-aura
+) .session-tab-slot::after,
 [data-terminal-tab-bar] [data-terminal-tab-actions]::after {
   @apply pointer-events-none absolute inset-x-0 z-20;
   content: '';
@@ -51,6 +58,10 @@
 }
 
 :is([data-terminal-tab-bar], [data-sftp-tab-bar]) .session-tab-slot:has(> .session-tab[aria-selected='false'])::after,
+[data-terminal-tab-bar]:has(
+  + [data-terminal-workspace-area] > [data-terminal-content] > [data-terminal-pane-session] > :first-child > .agent-visible-terminal-aura,
+  + [data-terminal-content] > [data-terminal-pane-session] > :first-child > .agent-visible-terminal-aura
+) .session-tab-slot::after,
 [data-terminal-tab-bar] [data-terminal-tab-actions]::after {
   bottom: 0;
   border-bottom: 1px solid var(--terminal-tab-edge-color);
