@@ -2164,6 +2164,95 @@ fn latest_plan_for_turn<'a>(
         .unwrap_or_default()
 }
 
+const TASK_PLAN_REMINDER_STEP_THRESHOLD: usize = 3;
+const TASK_PLAN_REMINDER_MAX_STEPS: usize = 32;
+const TASK_PLAN_REMINDER_MAX_TITLE_CHARS: usize = 160;
+
+fn truncate_reminder_title(title: &str) -> String {
+    let mut chars = title.chars();
+    let prefix = chars
+        .by_ref()
+        .take(TASK_PLAN_REMINDER_MAX_TITLE_CHARS)
+        .collect::<String>();
+    if chars.next().is_some() {
+        format!("{prefix}…")
+    } else {
+        prefix
+    }
+}
+
+pub(super) fn task_plan_progress_reminder_message(
+    events: &[super::AgentSessionEvent],
+    turn_id: &str,
+) -> Option<String> {
+    let (latest_plan_index, steps) =
+        events
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, event)| match &event.payload {
+                AgentSessionEventPayload::TaskPlan { steps, .. }
+                    if event.turn_id.as_deref() == Some(turn_id) =>
+                {
+                    Some((index, steps.as_slice()))
+                }
+                _ => None,
+            })?;
+    let mut in_progress = 0usize;
+    let mut pending = 0usize;
+    for step in steps {
+        match step.status {
+            super::AgentPlanStepStatus::InProgress => in_progress += 1,
+            super::AgentPlanStepStatus::Pending => pending += 1,
+            _ => {}
+        }
+    }
+    if in_progress == 0 && pending == 0 {
+        return None;
+    }
+    let mut work_steps = std::collections::HashSet::new();
+    for event in &events[latest_plan_index + 1..] {
+        if event.turn_id.as_deref() != Some(turn_id) {
+            continue;
+        }
+        if let AgentSessionEventPayload::ToolResult { name, .. } = &event.payload {
+            if name != "update_plan" {
+                if let Some(step_id) = event.step_id.as_deref() {
+                    work_steps.insert(step_id);
+                }
+            }
+        }
+    }
+    if work_steps.len() < TASK_PLAN_REMINDER_STEP_THRESHOLD {
+        return None;
+    }
+    let compact_steps = steps
+        .iter()
+        .take(TASK_PLAN_REMINDER_MAX_STEPS)
+        .map(|step| {
+            serde_json::json!({
+                "id": step.id,
+                "status": step.status,
+                "title": truncate_reminder_title(&step.title),
+            })
+        })
+        .collect::<Vec<_>>();
+    let omitted = steps.len().saturating_sub(compact_steps.len());
+    let overflow_note = if omitted > 0 {
+        format!(" (+{omitted} more steps)")
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "[Runtime task-plan reminder — not a new user request] {} tool steps have completed since the last update_plan call, and the current turn's plan still has {} inProgress and {} pending steps. If any step's state changed based on observed tool results, call update_plan now before continuing so progress stays current (mark verified steps completed, keep the active step inProgress, or mark blocked/failed with details). Current steps: {}{}",
+        work_steps.len(),
+        in_progress,
+        pending,
+        serde_json::to_string(&compact_steps).expect("compact task plan is JSON-serializable"),
+        overflow_note,
+    ))
+}
+
 fn append_interrupted_message(
     sessions: &AgentSessionStore,
     entry: &Arc<AgentEntry>,

@@ -383,6 +383,46 @@ fn parse_update_plan_arguments(
     Ok((next_version, arguments))
 }
 
+fn check_same_step_completion_after_tool_failure(
+    events: &[super::AgentSessionEvent],
+    turn_id: &str,
+    step_id: &str,
+    next_steps: &[AgentPlanStep],
+) -> Result<(), String> {
+    let failed_tool = events.iter().rev().find_map(|event| {
+        if event.turn_id.as_deref() != Some(turn_id) || event.step_id.as_deref() != Some(step_id) {
+            return None;
+        }
+        match &event.payload {
+            AgentSessionEventPayload::ToolResult { name, status, .. }
+                if name != "update_plan" && *status != AgentToolResultStatus::Completed =>
+            {
+                Some((name.as_str(), *status))
+            }
+            _ => None,
+        }
+    });
+    let Some((tool_name, status)) = failed_tool else {
+        return Ok(());
+    };
+    let current_plan = super::projection::derive_task(events).plan;
+    let newly_completed = next_steps.iter().any(|step| {
+        step.status == super::AgentPlanStepStatus::Completed
+            && !current_plan.as_ref().is_some_and(|plan| {
+                plan.steps.iter().any(|previous| {
+                    previous.id == step.id
+                        && previous.status == super::AgentPlanStepStatus::Completed
+                })
+            })
+    });
+    if newly_completed {
+        return Err(format!(
+            "Cannot mark new plan steps completed in the same step after an earlier tool call did not complete ({tool_name}: {status:?}). Inspect the tool result in the next step before updating the task plan."
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct OrchestrationToolRequest {
     pub(crate) parent_session_id: String,
@@ -1980,7 +2020,15 @@ impl AgentToolPipeline {
         let parsed = self
             .sessions
             .read_events(&entry.session_id, |events| {
-                parse_update_plan_arguments(call.arguments.clone(), events)
+                let (plan_version, arguments) =
+                    parse_update_plan_arguments(call.arguments.clone(), events)?;
+                check_same_step_completion_after_tool_failure(
+                    events,
+                    turn_id,
+                    step_id,
+                    &arguments.steps,
+                )?;
+                Ok((plan_version, arguments))
             })
             .and_then(|parsed| parsed);
         let mut payloads = vec![

@@ -403,12 +403,25 @@ async fn assemble_fresh_step_request(
                 output_limit_continuation_count(events, ctx.turn_id)
             })?,
     );
-    if let Some(child) = &ctx.entry.subagent {
-        let final_wrap_up =
-            is_final_child_step(Some(child), ctx.config.max_steps_per_turn, ctx.step_index);
-        if final_wrap_up {
-            request.tool_choice = crate::llm::types::ModelToolChoice::None;
+    let final_wrap_up = ctx.entry.subagent.as_ref().is_some_and(|child| {
+        is_final_child_step(Some(child), ctx.config.max_steps_per_turn, ctx.step_index)
+    });
+    if final_wrap_up {
+        request.tool_choice = crate::llm::types::ModelToolChoice::None;
+    }
+    if !final_wrap_up && request.tools.iter().any(|tool| tool.name == "update_plan") {
+        if let Some(reminder) = ctx
+            .sessions
+            .read_turn_events(&ctx.entry.session_id, |events| {
+                task_plan_progress_reminder_message(events, ctx.turn_id)
+            })?
+        {
+            request
+                .messages
+                .push(ModelMessage::User { content: reminder });
         }
+    }
+    if let Some(child) = &ctx.entry.subagent {
         let now = current_unix_ms()?;
         let usage = ctx.sessions.read_events(&ctx.entry.session_id, |events| {
             child_budget_usage(events, now)
