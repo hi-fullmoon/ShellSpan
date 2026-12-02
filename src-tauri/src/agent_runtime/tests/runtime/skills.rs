@@ -191,6 +191,22 @@ async fn skill_builtin_rootless_local_remote_slash_model_permissions_and_replay(
             .entries
             .is_empty());
         assert!(runtime
+            .list_skills("restricted")
+            .await
+            .unwrap()
+            .entries
+            .is_empty());
+        let restricted_observations = all_events(&runtime, "restricted")
+            .into_iter()
+            .filter(|event| {
+                matches!(
+                    event.payload,
+                    AgentSessionEventPayload::SkillCatalogObserved { .. }
+                )
+            })
+            .count();
+        assert_eq!(restricted_observations, 1);
+        assert!(runtime
             .tools
             .skills
             .load(

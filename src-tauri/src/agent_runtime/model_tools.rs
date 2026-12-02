@@ -59,6 +59,8 @@ pub(crate) fn apply_file_edit_budget(
     }
 }
 
+pub(super) const FILE_SCOPE_SCRATCH_DESCRIPTION_SUFFIX: &str = " Set fileScope=scratch for temporary scripts and intermediate files. The result returns scratchRoot for absolute script execution; fileScope=workspace (default) keeps the frozen project root. Scratch does not grant extra tool or execution permissions. Scratch files may be collected after they are no longer in use; export deliverables to the workspace explicitly.";
+
 pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
     let mut tools = vec![
         ModelToolDefinition {
@@ -451,7 +453,8 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
                 "type": "string", "enum": ["workspace", "scratch"], "default": "workspace",
                 "description": "Use scratch for temporary execution scripts and intermediate files outside the project. Paths resolve only inside this session's private temporary file root. Omit for project files."
             });
-            tool.description.push_str(" Set fileScope=scratch for temporary scripts and intermediate files. The result returns scratchRoot for absolute script execution; fileScope=workspace (default) keeps the frozen project root. Scratch does not grant extra tool or execution permissions. Scratch files may be collected after they are no longer in use; export deliverables to the workspace explicitly.");
+            tool.description
+                .push_str(FILE_SCOPE_SCRATCH_DESCRIPTION_SUFFIX);
         }
     }
     tools.extend(super::diagnostic_model_tools());

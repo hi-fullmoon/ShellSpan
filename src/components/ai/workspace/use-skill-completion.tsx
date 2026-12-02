@@ -28,13 +28,16 @@ export function useSkillCompletion({ text, update, query, scopeKey, disabled, ed
   const [focused, setFocused] = useState(false);
   const [composing, setComposing] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
+  const queryRef = useRef(query);
+  queryRef.current = query;
+  const hasQuery = Boolean(query);
   const cache = useMemo(() => ({
-    query, scopeKey, result: null as SkillUserList | null, error: false,
+    hasQuery, scopeKey, result: null as SkillUserList | null, error: false,
     pending: null as Promise<void> | null, updatedAt: 0,
-  }), [query, scopeKey]);
+  }), [hasQuery, scopeKey]);
   const [, refresh] = useReducer(value => value + 1, 0);
   const { result, error } = cache;
-  const loading = Boolean(query && !result && !error);
+  const loading = Boolean(hasQuery && !result && !error);
   const [index, setIndex] = useState(0);
   const id = useId();
   const knownCommands = useRef({ scopeKey, names: new Set(builtinSkills.map(skill => skill.name)) });
@@ -44,13 +47,14 @@ export function useSkillCompletion({ text, update, query, scopeKey, disabled, ed
   const token = activeSkillToken(text, ...selection);
   const key = JSON.stringify([scopeKey, text, ...selection]);
   useEffect(() => { setDismissed(previous => previous === key ? previous : null); }, [key]);
-  const open = Boolean(query && token && focused && !disabled && !composing && dismissed !== key && editor.current?.completionAllowed !== false);
+  const open = Boolean(hasQuery && token && focused && !disabled && !composing && dismissed !== key && editor.current?.completionAllowed !== false);
   useEffect(() => {
-    if (!cache.query || disabled) return;
+    if (!cache.hasQuery || disabled) return;
     // Preload once per scope; reopening within 30 seconds reuses the same result.
     // An expired result remains selectable while its replacement is fetched.
     if (!cache.pending && (!cache.updatedAt || (open && Date.now() - cache.updatedAt >= 30_000))) {
-      const request = cache.query;
+      const request = queryRef.current;
+      if (!request) return;
       cache.pending = Promise.resolve().then(() => request()).then(value => {
         cache.result = value;
         cache.error = false;

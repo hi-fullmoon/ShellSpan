@@ -409,6 +409,41 @@ impl SkillRuntime {
         Ok(())
     }
 
+    fn append_observation_if_changed(
+        &self,
+        session_id: &str,
+        observation: &SkillObservation,
+    ) -> Result<(), String> {
+        let unchanged = self.sessions.read_events(session_id, |events| {
+            for event in events.iter().rev() {
+                if matches!(
+                    event.payload,
+                    AgentSessionEventPayload::SessionTerminalReconnected { .. }
+                ) {
+                    return false;
+                }
+                if let AgentSessionEventPayload::SkillCatalogObserved {
+                    observation: existing,
+                } = &event.payload
+                {
+                    return existing == observation;
+                }
+            }
+            false
+        })?;
+        if !unchanged {
+            self.sessions.append(
+                session_id,
+                None,
+                None,
+                AgentSessionEventPayload::SkillCatalogObserved {
+                    observation: observation.clone(),
+                },
+            )?;
+        }
+        Ok(())
+    }
+
     async fn observe(
         &self,
         session_id: &str,
@@ -419,14 +454,7 @@ impl SkillRuntime {
             let result = SkillReadResult::unavailable(
                 "Skills are outside the frozen target or capability scope",
             );
-            self.sessions.append(
-                session_id,
-                None,
-                None,
-                AgentSessionEventPayload::SkillCatalogObserved {
-                    observation: result.observation.clone(),
-                },
-            )?;
+            self.append_observation_if_changed(session_id, &result.observation)?;
             return Ok(result);
         }
         let events = self.sessions.all_events(session_id)?;
@@ -513,32 +541,7 @@ impl SkillRuntime {
         if cancellation.is_cancelled() {
             return Err("Skills cancelled".into());
         }
-        let unchanged = self.sessions.read_events(session_id, |events| {
-            for event in events.iter().rev() {
-                if matches!(
-                    event.payload,
-                    AgentSessionEventPayload::SessionTerminalReconnected { .. }
-                ) {
-                    return false;
-                }
-                if let AgentSessionEventPayload::SkillCatalogObserved { observation } =
-                    &event.payload
-                {
-                    return observation == &result.observation;
-                }
-            }
-            false
-        })?;
-        if !unchanged {
-            self.sessions.append(
-                session_id,
-                None,
-                None,
-                AgentSessionEventPayload::SkillCatalogObserved {
-                    observation: result.observation.clone(),
-                },
-            )?;
-        }
+        self.append_observation_if_changed(session_id, &result.observation)?;
         Ok(result)
     }
     fn last_good(&self, session_id: &str) -> Result<Option<SkillSnapshot>, String> {

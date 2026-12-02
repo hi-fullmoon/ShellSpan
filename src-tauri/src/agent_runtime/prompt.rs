@@ -111,7 +111,11 @@ pub(crate) fn assemble_model_input(
         sections.push(("File references", "An @path or @\"path with spaces\" in the user's prompt refers only to a path relative to the frozen target root. A trailing slash denotes a directory. Completion does not read or attach content. Use read_file (or list_directory for a directory) explicitly when contents are needed; do not claim to have inspected a path before reading it.".into()));
     }
     if tools.iter().any(|t| {
-        t.name == "write_file" && t.input_schema.pointer("/properties/fileScope").is_some()
+        t.name == "write_file"
+            && t.input_schema
+                .pointer("/properties/fileScope/enum")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|values| values.iter().any(|value| value == "scratch"))
     }) {
         sections.push(("Temporary execution files", "Prefer stateless terminal commands (inline commands, stdin, or short heredocs) for simple diagnostics, checks, and one-off queries instead of creating temporary files on the host. Only when a temporary diagnostic, analysis, or verification script is too long for a single command or needs iterative editing/reuse, use the existing file tools with fileScope=scratch instead of writing process files into the project. Use a relative file name in that scope. Each session has its own private root; obtain scratchRoot from a successful file-tool result and invoke the interpreter on the absolute script path through run_terminal_command. Keep the existing command working directory and selected execution surface; do not cd into scratch or change the visible shell's global environment. Write intermediate outputs and interpreter caches into scratch when supported. Project-relative imports and dependency lookup may need explicit configuration. Never put credentials in scripts. Files required as deliverables or maintained project source belong in the normal workspace. Scratch is not a sandbox. Completed unused files are retained for 24 hours, failed files for 7 days; running, pending and uncertain operations pin their workspace. Missing collected files must be recreated through file tools, never by replaying a prior command. Remote scratch requires the supplied credential-backed file tools.".into()));
     }
@@ -589,6 +593,26 @@ fn specialize_tools_for_target(tools: &mut [AgentRequestToolSchema], header: &Ag
                 }
             }
             tool.description.push_str(" No project root is frozen: fileScope=scratch is required; workspace access is unavailable.");
+        }
+    } else if header.target.as_ref().is_some_and(|target| {
+        target.local_sandbox_required.is_some() || target.remote_sandbox_required == Some(true)
+    }) {
+        for tool in tools
+            .iter_mut()
+            .filter(|tool| super::scratch::is_file_tool(&tool.name))
+        {
+            tool.input_schema["properties"]["fileScope"] = json!({
+                "type": "string",
+                "enum": ["workspace"],
+                "default": "workspace",
+                "description": "Scratch scope is disabled inside a sandbox; omit or set to workspace."
+            });
+            if let Some(prefix) = tool
+                .description
+                .strip_suffix(super::model_tools::FILE_SCOPE_SCRATCH_DESCRIPTION_SUFFIX)
+            {
+                tool.description = prefix.to_owned();
+            }
         }
     }
     let remote_without_profile = header
@@ -1585,6 +1609,19 @@ mod tests {
         assert!(assembled
             .system_prompt
             .contains("Outbound network access is blocked"));
+        assert!(!assembled
+            .system_prompt
+            .contains("## Temporary execution files"));
+        let list_dir = assembled
+            .tools
+            .iter()
+            .find(|tool| tool.name == "list_directory")
+            .unwrap();
+        assert_eq!(
+            list_dir.input_schema["properties"]["fileScope"]["enum"],
+            json!(["workspace"])
+        );
+        assert!(!list_dir.description.contains("fileScope=scratch"));
     }
 
     #[test]

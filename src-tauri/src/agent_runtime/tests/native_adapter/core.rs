@@ -872,3 +872,35 @@
         );
         assert!(project_native_result_target(&host, "forged-target", host.target_id()).is_err());
     }
+
+    #[test]
+    fn local_sandbox_allows_explicit_workspace_file_scope_but_rejects_scratch_and_non_file_tools() {
+        assert!(!disallows_local_sandbox_file_scope(
+            "list_directory",
+            &json!({"path": "."})
+        ));
+        assert!(!disallows_local_sandbox_file_scope(
+            "list_directory",
+            &json!({"path": ".", "fileScope": "workspace"})
+        ));
+        assert!(!disallows_local_sandbox_file_scope(
+            "read_file",
+            &json!({"path": "a.txt", "fileScope": "workspace"})
+        ));
+        assert!(disallows_local_sandbox_file_scope(
+            "list_directory",
+            &json!({"path": ".", "fileScope": "scratch"})
+        ));
+        assert!(disallows_local_sandbox_file_scope(
+            "list_directory",
+            &json!({"path": ".", "fileScope": "other"})
+        ));
+        assert!(disallows_local_sandbox_file_scope(
+            "run_terminal_command",
+            &json!({"command": "echo hi", "fileScope": "workspace"})
+        ));
+        assert!(disallows_local_sandbox_file_scope(
+            "trash_file",
+            &json!({"path": "a.txt", "fileScope": "workspace"})
+        ));
+    }

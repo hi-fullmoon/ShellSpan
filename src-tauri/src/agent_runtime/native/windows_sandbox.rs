@@ -425,11 +425,35 @@ impl Workspace {
             {
                 parents.push(directory(ancestor)?.0);
             }
-            let (handle, info) = directory(&path)?;
+            let (handle, info) = directory(&path).map_err(|error| {
+                if error.kind() == io::ErrorKind::NotFound {
+                    io::Error::new(
+                        io::ErrorKind::NotFound,
+                        "Managed sandbox workspace directory is missing; restore it or start a new session",
+                    )
+                } else {
+                    error
+                }
+            })?;
             parents.push(handle);
             let user = user_sid()?;
             let digest = workspace_digest(&path, &user, &info);
-            if fs::read_to_string(identity_record(&path))? != digest {
+            let recorded = fs::read_to_string(identity_record(&path)).map_err(|error| {
+                if error.kind() == io::ErrorKind::NotFound {
+                    io::Error::new(
+                        io::ErrorKind::NotFound,
+                        "Managed sandbox workspace identity record (.identity) is missing; restore it or start a new session",
+                    )
+                } else {
+                    io::Error::new(
+                        error.kind(),
+                        format!(
+                            "Failed to read managed sandbox workspace identity record: {error}"
+                        ),
+                    )
+                }
+            })?;
+            if recorded != digest {
                 return Err(io::Error::other(
                     "Managed sandbox workspace identity changed",
                 ));
@@ -860,5 +884,40 @@ mod tests {
         fs::create_dir(&outside).unwrap();
         assert!(remove_workspace(data.path(), &outside).is_err());
         assert!(outside.exists());
+    }
+
+    #[test]
+    fn open_reports_clear_reason_when_identity_or_workspace_is_missing() {
+        let data = tempfile::tempdir().unwrap();
+        let root = create_workspace(data.path(), "missing-identity-test").unwrap();
+        let root_path = PathBuf::from(&root);
+        let identity_path = identity_record(&root_path);
+        let saved_identity = fs::read_to_string(&identity_path).unwrap();
+
+        fs::remove_file(&identity_path).unwrap();
+        let missing_identity = Workspace::open(data.path(), &root_path)
+            .err()
+            .expect("missing identity must fail");
+        assert!(
+            missing_identity.starts_with(START_FAILED),
+            "{missing_identity}"
+        );
+        assert!(
+            missing_identity.contains("identity record (.identity) is missing"),
+            "{missing_identity}"
+        );
+
+        fs::write(&identity_path, &saved_identity).unwrap();
+        assert!(Workspace::open(data.path(), &root_path).is_ok());
+
+        remove_workspace(data.path(), &root_path).unwrap();
+        let missing_dir = Workspace::open(data.path(), &root_path)
+            .err()
+            .expect("missing directory must fail");
+        assert!(missing_dir.starts_with(START_FAILED), "{missing_dir}");
+        assert!(
+            missing_dir.contains("workspace directory is missing"),
+            "{missing_dir}"
+        );
     }
 }

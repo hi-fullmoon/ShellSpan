@@ -123,6 +123,15 @@ describe('slash skill menu', () => {
     await act(async () => calls[2]({ ...builtinSkillPreview, entries: [] }));
     expect(await screen.findByText('No matching skills')).toBeVisible();
   });
+  it('keeps cached skills when onListSkills identity changes within the same scope', async () => {
+    const fetchSkills = vi.fn(async () => builtinSkillPreview);
+    const { rerender } = render(<AiComposerSeat phase="hero" status="idle" skillsScopeKey="same-scope" onListSkills={() => fetchSkills()} />);
+    await waitFor(() => expect(fetchSkills).toHaveBeenCalledTimes(1));
+    rerender(<AiComposerSeat phase="hero" status="idle" skillsScopeKey="same-scope" onListSkills={() => fetchSkills()} />);
+    rerender(<AiComposerSeat phase="hero" status="idle" skillsScopeKey="same-scope" onListSkills={() => fetchSkills()} />);
+    await act(async () => { await Promise.resolve(); });
+    expect(fetchSkills).toHaveBeenCalledTimes(1);
+  });
   it('searches Chinese descriptions and preserves file completion', async () => {
     useAppStore.setState({ locale: 'zh-CN' }); await initI18n('zh-CN');
     const user = userEvent.setup(); const files = vi.fn(async () => ({ status: 'ready' as const, scope: null, code: null, excluded: 0, entries: [{ path: 'log.txt', kind: 'file' as const }] }));

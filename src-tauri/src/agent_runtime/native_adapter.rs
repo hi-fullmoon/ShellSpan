@@ -319,7 +319,10 @@ impl NativeToolRuntime for NativeToolAdapter {
                     .arguments
                     .get("sudoOperationId")
                     .is_some()
-                || request.model_call.arguments.get("fileScope").is_some()
+                || disallows_local_sandbox_file_scope(
+                    &request.model_call.name,
+                    &request.model_call.arguments,
+                )
             {
                 return Err("WINDOWS_SANDBOX_DIRECT_REQUIRED".into());
             }
@@ -343,7 +346,10 @@ impl NativeToolRuntime for NativeToolAdapter {
                     .arguments
                     .get("sudoOperationId")
                     .is_some()
-                || request.model_call.arguments.get("fileScope").is_some()
+                || disallows_local_sandbox_file_scope(
+                    &request.model_call.name,
+                    &request.model_call.arguments,
+                )
             {
                 return Err("MAC_SANDBOX_DIRECT_REQUIRED".into());
             }
@@ -1530,6 +1536,12 @@ pub(super) fn target_native(target: &AgentSessionTarget) -> Result<AgentToolTarg
         }),
         _ => Err("Agent Session target is not a native host target".into()),
     }
+}
+
+fn disallows_local_sandbox_file_scope(name: &str, arguments: &Value) -> bool {
+    arguments.get("fileScope").is_some_and(|value| {
+        !super::scratch::is_file_tool(name) || value.as_str() != Some("workspace")
+    })
 }
 
 fn permission_mode_native(mode: AgentSessionPermissionMode) -> AgentPermissionModeNative {

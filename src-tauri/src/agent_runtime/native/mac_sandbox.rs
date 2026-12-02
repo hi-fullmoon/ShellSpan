@@ -279,11 +279,43 @@ fn verify_managed_workspace_files(
     workspace: &Path,
 ) -> io::Result<((u64, u64), (u64, u64))> {
     validate_managed_anchor_path(anchor, parent)?;
-    let anchor_id = entry_identity(anchor, true)?;
-    let workspace_id = entry_identity(workspace, true)?;
+    let anchor_id = entry_identity(anchor, true).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "Managed macOS sandbox workspace directory is missing; restore it or start a new session",
+            )
+        } else {
+            error
+        }
+    })?;
+    let workspace_id = entry_identity(workspace, true).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "Managed macOS sandbox workspace directory is missing; restore it or start a new session",
+            )
+        } else {
+            error
+        }
+    })?;
     let _ = entry_identity(&anchor.join("temporary"), true)?;
     let _ = entry_identity(&anchor.join("data"), true)?;
-    let recorded = fs::read_to_string(identity_file(anchor))?;
+    let recorded = fs::read_to_string(identity_file(anchor)).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "Managed macOS sandbox workspace identity record is missing; restore it or start a new session",
+            )
+        } else {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "Failed to read managed macOS sandbox workspace identity record: {error}"
+                ),
+            )
+        }
+    })?;
     let expected = workspace_identity_digest(workspace, anchor_id, workspace_id);
     if recorded != expected {
         return Err(io::Error::other(
