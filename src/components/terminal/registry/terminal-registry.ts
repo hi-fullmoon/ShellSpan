@@ -295,6 +295,7 @@ class TerminalControllerImpl implements TerminalController {
     this.requestReconnect = requestReconnect;
     this.removeFromRegistry = removeFromRegistry;
     this.preferences = preferences;
+    this.hasConnected = getStatus(sessionId) === 'connected';
 
     this.terminal = new Terminal({
       // Search result counts and match highlights use xterm's decoration API.
@@ -665,6 +666,7 @@ class TerminalControllerImpl implements TerminalController {
   private applySessionStatus(sessionId: string, payload: StatusEvent): void {
     this.setStatus(sessionId, payload);
     if (payload.status === 'connected') {
+      this.hasConnected = true;
       this.resetNoticeState();
     } else if (payload.status === 'error' && payload.message) {
       this.writeConnectionFailure(payload.message);
@@ -782,8 +784,9 @@ class TerminalControllerImpl implements TerminalController {
       logger.info(`Session ${sessionId} closed${event.payload.reason ? `: ${event.payload.reason}` : ''}`);
       this.emitLifecycle({ type: 'closed', sessionId, payload: event.payload });
       this.setClosed(sessionId, event.payload);
+      const alreadyReportedFailure = Boolean(event.payload.reason && this.failureMessage === event.payload.reason);
       const showClosed = () => {
-        if (this.disposed || sessionId !== this.sessionId) return;
+        if (this.disposed || sessionId !== this.sessionId || alreadyReportedFailure) return;
         this.writeSystemLine(
         formatTerminalNoticeLine(t('terminal.notice.closedLabel'), event.payload.reason ? `: ${event.payload.reason}` : undefined, '31'),
         );
@@ -1470,6 +1473,7 @@ class TerminalControllerImpl implements TerminalController {
   }
 
   private failureMessage: string | undefined;
+  private hasConnected = false;
 
   writeConnectionFailure(message: string): void {
     if (this.failureMessage === message) return;
@@ -1478,7 +1482,10 @@ class TerminalControllerImpl implements TerminalController {
     this.terminal.write('\r\n\u001b[?25l', this.displayOutputParsedCallback('\r\n\u001b[?25l', 'local'));
     this.writeSystemLine(formatTerminalStatusLine('error', message));
     if (!this.isReadOnly()) {
-      this.writeSystemLine(formatTerminalNoticeLine(t('terminal.notice.hintLabel'), t('terminal.notice.connectionFailedHint')));
+      this.writeSystemLine(formatTerminalNoticeLine(
+        t('terminal.notice.hintLabel'),
+        t(this.hasConnected ? 'terminal.notice.disconnectedHint' : 'terminal.notice.connectionFailedHint'),
+      ));
     }
     this.inputBlockedNoticeRef = true;
   }
@@ -1498,6 +1505,7 @@ class TerminalControllerImpl implements TerminalController {
     if (this.disposed || sessionId === this.sessionId) return;
     this.restoringDisplay = false;
     this.failureMessage = undefined;
+    this.hasConnected = this.getStatus(sessionId) === 'connected';
     if (!options?.resetBuffer) {
       this.emitDisplayOutput('\u001b[?25h', 'local');
       this.terminal.write('\u001b[?25h', this.displayOutputParsedCallback('\u001b[?25h', 'local'));

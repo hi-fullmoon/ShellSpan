@@ -1323,6 +1323,41 @@ describe('terminalRegistry', () => {
     expect(requestReconnect).not.toHaveBeenCalled();
   });
 
+  it('shows disconnected hint once without duplicating the same error on closed after an established session drops', async () => {
+    const { listenToSshStatus, listenToSshClosed } = await import('@/lib/ipc/tauri');
+    let statusHandler: Parameters<typeof listenToSshStatus>[1] | undefined;
+    let closedHandler: Parameters<typeof listenToSshClosed>[1] | undefined;
+    vi.mocked(listenToSshStatus).mockImplementationOnce(async (_id, handler) => {
+      statusHandler = handler;
+      return () => {};
+    });
+    vi.mocked(listenToSshClosed).mockImplementationOnce(async (_id, handler) => {
+      closedHandler = handler;
+      return () => {};
+    });
+
+    const controller = terminalRegistry.create('s-drop', vi.fn(), vi.fn(), () => 'connecting', vi.fn());
+    await controller.whenOutputReady();
+
+    statusHandler!({ event: 'ssh:status', id: 1, payload: { sessionId: 's-drop', status: 'connected' } });
+    const reason = 'failed to read remote output: transport read';
+    statusHandler!({ event: 'ssh:status', id: 2, payload: { sessionId: 's-drop', status: 'error', message: reason } });
+    closedHandler!({ event: 'ssh:closed', id: 3, payload: { sessionId: 's-drop', reason, reasonKind: 'error', retryable: true } });
+    await act(async () => { await Promise.resolve(); });
+    await new Promise<void>((resolve) => controller.terminal.write('', resolve));
+
+    const buffer = controller.terminal.buffer.active;
+    const content = Array.from(
+      { length: buffer.length },
+      (_, index) => buffer.getLine(index)?.translateToString(true) ?? '',
+    ).join('\n');
+    expect(content).toContain(t('terminal.notice.disconnectedHint'));
+    expect(content).not.toContain(t('terminal.notice.connectionFailedHint'));
+    expect(content).not.toContain(t('terminal.notice.closedLabel'));
+    expect(content).not.toContain(t('terminal.notice.pressEnterReconnect'));
+    expect(content.split(reason)).toHaveLength(2);
+  });
+
   it('broadcasts user input without forwarding protocol auto-replies and delivers paste to unopened targets', async () => {
     const { invokeWriteSession } = await import('@/lib/ipc/tauri');
     const store = useTerminalStore.getState();
