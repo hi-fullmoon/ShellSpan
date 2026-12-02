@@ -154,13 +154,15 @@ async fn record_child_failure(
         )
         .unwrap();
     }
-    // Hold a real bound socket without listening. The OS refuses connections;
-    // no HTTP server fabricates an error or a model response.
+    // Bind an ephemeral loopback port and release it so the OS immediately
+    // refuses connections (ECONNREFUSED) across macOS/Linux/Windows without
+    // hitting the 10-second TCP connect timeout.
     let socket = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
     socket
         .bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into())
         .unwrap();
     let endpoint = socket.local_addr().unwrap().as_socket().unwrap();
+    drop(socket);
     let mut provider = entry.model().unwrap().provider;
     provider.base_url = format!("http://{endpoint}");
     let adapter = manager.models.resolve(provider, None).unwrap();

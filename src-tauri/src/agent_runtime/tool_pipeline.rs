@@ -31,6 +31,37 @@ use ephemeral::{
 };
 
 pub(crate) const DEFAULT_NATIVE_APPROVAL_TTL_MS: u64 = 60_000;
+
+#[cfg(test)]
+static TEST_NATIVE_APPROVAL_TTL_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(DEFAULT_NATIVE_APPROVAL_TTL_MS);
+
+pub(crate) fn native_approval_ttl_ms() -> u64 {
+    #[cfg(test)]
+    {
+        TEST_NATIVE_APPROVAL_TTL_MS.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    #[cfg(not(test))]
+    {
+        DEFAULT_NATIVE_APPROVAL_TTL_MS
+    }
+}
+
+#[cfg(test)]
+pub(crate) struct NativeApprovalTtlGuard(u64);
+
+#[cfg(test)]
+impl Drop for NativeApprovalTtlGuard {
+    fn drop(&mut self) {
+        TEST_NATIVE_APPROVAL_TTL_MS.store(self.0, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn override_native_approval_ttl_for_test(ttl_ms: u64) -> NativeApprovalTtlGuard {
+    let previous = TEST_NATIVE_APPROVAL_TTL_MS.swap(ttl_ms, std::sync::atomic::Ordering::Relaxed);
+    NativeApprovalTtlGuard(previous)
+}
 const MAX_INLINE_TOOL_DATA_BYTES: usize = 8 * 1024;
 const DEFAULT_PARALLEL_TOOL_CALLS: usize = 4;
 const MAX_PARALLEL_TOOL_CALLS: usize = 16;
@@ -2243,7 +2274,7 @@ impl AgentToolPipeline {
             effect: Some(effect),
             target: Some(target.clone()),
         };
-        let expires_at_unix_ms = current_unix_ms().saturating_add(DEFAULT_NATIVE_APPROVAL_TTL_MS);
+        let expires_at_unix_ms = current_unix_ms().saturating_add(native_approval_ttl_ms());
         if entry
             .with_input_admission(|| {
                 self.sessions.append_batch(
@@ -2335,7 +2366,7 @@ impl AgentToolPipeline {
         for call in &calls {
             self.ensure_capability(entry, &call.name, effect, &target.target_id)?;
         }
-        let expires_at_unix_ms = current_unix_ms().saturating_add(DEFAULT_NATIVE_APPROVAL_TTL_MS);
+        let expires_at_unix_ms = current_unix_ms().saturating_add(native_approval_ttl_ms());
         let mut admitted = Vec::with_capacity(calls.len());
         for call in calls {
             let recorded = RecordedToolCall {

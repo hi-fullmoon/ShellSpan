@@ -49,8 +49,8 @@ async function output(command, args, root) {
 
 export async function verifyAgentTerminalContracts() {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-  const compiler = spawn('cargo', ['test', '--manifest-path', 'src-tauri/Cargo.toml', '--locked',
-    '--lib', '--no-run', '--message-format=json-render-diagnostics'], {
+  const compiler = spawn('cargo', ['test', '--manifest-path', 'src-tauri/Cargo.toml',
+    '--all-features', '--locked', '--lib', '--no-run', '--message-format=json-render-diagnostics'], {
     cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'],
   });
   const done = completion(compiler, 'Native Rust contract build');

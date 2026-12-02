@@ -8,6 +8,7 @@ import { parse as parseToml } from 'smol-toml';
 import { editTomlVersion, generateCandidates, latestAncestorStableTag } from '../release/bump-version.mjs';
 import { command, validateNotes, updateChangelog, changelogSection, assertBaseline, latestStable, validVersion, readVersions, REVIEW_MARKER } from '../release/release-notes.mjs';
 import { ASSET_SUFFIXES, assertDraft, findReleaseByTag, stageAssets } from '../release/publish-release.mjs';
+import { discoverPlatformTestFiles } from '../checks/run-platform-vitest.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const directories = [];
@@ -213,7 +214,28 @@ describe('release publication gates', () => {
       pull_request: null,
       workflow_dispatch: null,
     });
-    expect(cacheWarm.on).toEqual({ workflow_dispatch: null });
+    expect(cacheWarm.on).toEqual({
+      push: {
+        branches: ['main'],
+        paths: [
+          'src-tauri/Cargo.lock',
+          'src-tauri/Cargo.toml',
+          'rust-toolchain.toml',
+          'scripts/dependency-builds/**',
+          'scripts/native-input/**',
+          'src-tauri/native-input-adapter/**',
+          'src-tauri/native-input-editors/**',
+          'src-tauri/src/terminal_command/protocol.rs',
+          'src-tauri/src/terminal_jobs.rs',
+          'src-tauri/src/terminal_jobs.ps1',
+          'src-tauri/src/terminal_job_host.cs',
+          'src-tauri/src/terminal_console_signals.cs',
+          '.github/workflows/cache-warm.yml',
+        ],
+      },
+      schedule: [{ cron: '0 4 * * 1' }],
+      workflow_dispatch: null,
+    });
   });
 
   it('enforces preflight quality verification without duplicating quality gate in release and serializes publication', async () => {
@@ -244,22 +266,37 @@ describe('release publication gates', () => {
     const release = parse(await readFile(path.join(root, '.github/workflows/release.yml'), 'utf8'));
     const quality = parse(await readFile(path.join(root, '.github/workflows/quality-gate.yml'), 'utf8'));
     const artifact = 'frontend-dist';
-    for (const producer of [quality.jobs.frontend, release.jobs['build-frontend']]) {
+    for (const [producer, expectedRuns] of [
+      [quality.jobs['build-frontend'], ['pnpm build']],
+      [release.jobs['build-frontend'], ['pnpm check:ci:static', 'pnpm build']],
+    ]) {
       expect(producer['runs-on']).toBe('ubuntu-24.04');
       const uploadIndex = producer.steps.findIndex(step => step.uses?.startsWith('actions/upload-artifact@'));
       expect(producer.steps.slice(0, uploadIndex).map(step => step.run)).toEqual(
-        expect.arrayContaining(['pnpm check:ci:static', 'pnpm test', 'pnpm build']),
+        expect.arrayContaining(expectedRuns),
       );
       expect(producer.steps[uploadIndex].with).toMatchObject({ name: artifact, path: 'dist', 'if-no-files-found': 'error' });
     }
+    expect(quality.jobs.frontend['runs-on']).toBe('ubuntu-24.04');
+    expect(quality.jobs.frontend.steps.map(step => step.run)).toEqual(
+      expect.arrayContaining(['pnpm check:ci:static', 'pnpm test']),
+    );
+    expect(quality.jobs['build-frontend'].if).toBeUndefined();
     expect(quality.jobs.frontend.if).toBeUndefined();
     expect(quality.jobs.security.if).toBeUndefined();
     const rust = quality.jobs.rust;
-    expect(rust.needs).toBe('frontend');
+    expect(rust.needs).toBe('build-frontend');
     expect(rust.if).toBe("github.event_name != 'pull_request'");
     expect(quality.jobs['ssh-e2e'].if).toBe("github.event_name != 'pull_request'");
-    expect(rust.steps.find(step => step.run === 'pnpm test').if).toBeUndefined();
+    expect(rust.steps.find(step => step.run === 'node scripts/checks/run-platform-vitest.mjs').if).toBeUndefined();
     expect(rust.steps.map(step => step.run)).not.toContain('pnpm build');
+    const platformFiles = await discoverPlatformTestFiles(root);
+    expect(platformFiles).toEqual(expect.arrayContaining([
+      'scripts/__tests__/release-pipeline.test.mjs',
+      'src/components/terminal/__tests__/mac-daily-input-plan.test.ts',
+      'src/components/terminal/__tests__/native-job-descendant-plan.test.ts',
+    ]));
+    expect(platformFiles.every(file => !file.includes('.native.test.'))).toBe(true);
     const download = rust.steps.find(step => step.uses?.startsWith('actions/download-artifact@'));
     expect(download.if).toBeUndefined();
     expect(download.with).toEqual({ name: artifact, path: 'dist' });
@@ -277,11 +314,19 @@ describe('release publication gates', () => {
     const { strategy, steps } = quality.jobs.rust;
     expect(strategy.matrix.include).toContainEqual({ platform: 'macos', runner: 'xcode-27' });
     const preparation = steps.slice(0, steps.findIndex(step => step.name === 'Run Agent terminal contract tests'));
+    const cacheBash = preparation.find(step => step.name === 'Cache pinned Bash and Readline test resources');
+    expect(cacheBash.if).toBe("runner.os == 'macOS'");
+    expect(cacheBash.uses).toMatch(/^actions\/cache@[a-f0-9]{40}$/);
+    expect(cacheBash.with.key).toContain('bash-build-inputs.json');
     const buildBash = preparation.find(step => step.name === 'Build pinned Bash and Readline test resources');
-    expect(buildBash.if).toBe("runner.os == 'macOS'");
+    expect(buildBash.if).toBe("runner.os == 'macOS' && steps.cache-native-bash.outputs.cache-hit != 'true'");
     expect(buildBash.env.SHELLSPAN_NATIVE_BUILD_ROOT).toBe('artifacts/tests');
+    const cacheZsh = preparation.find(step => step.name === 'Cache pinned Zsh and ZLE test resources');
+    expect(cacheZsh.if).toBe("runner.os == 'macOS'");
+    expect(cacheZsh.uses).toMatch(/^actions\/cache@[a-f0-9]{40}$/);
+    expect(cacheZsh.with.key).toContain('scripts/dependency-builds/zsh/**');
     const build = preparation.find(step => step.name === 'Build pinned Zsh and ZLE test resources');
-    expect(build.if).toBe("runner.os == 'macOS'");
+    expect(build.if).toBe("runner.os == 'macOS' && steps.cache-native-zsh.outputs.cache-hit != 'true'");
     expect(build.env.SHELLSPAN_NATIVE_BUILD_ROOT).toBe('artifacts/tests');
     expect(preparation.find(step => step.name === 'Download pinned Zsh and ZLE test resources')).toBeUndefined();
     expect(preparation.find(step => step.name === 'Install downloaded Zsh test resources')).toBeUndefined();
@@ -293,6 +338,20 @@ describe('release publication gates', () => {
     expect(upload.with.path.trim().split('\n').every(path => path.startsWith(buildRoot + '/'))).toBe(true);
     const releaseDownload = release.jobs.build.steps.find(step => step.with?.name === upload.with.name);
     expect(releaseDownload.with.path).toBe(buildRoot);
+
+    const cacheWarm = parse(await readFile(path.join(root, '.github/workflows/cache-warm.yml'), 'utf8'));
+    for (const [warmJob, warmStepId, releaseJob, releaseStepId] of [
+      ['warm', 'cache-release-macos-bash', 'build', 'cache-release-macos-bash'],
+      ['warm-native-linux', 'cache-release-linux-shell', 'build-native-bash', 'cache-release-linux-shell'],
+      ['warm-native-macos-editor', 'cache-release-macos-editor', 'build-native-macos-editor', 'cache-release-macos-editor'],
+    ]) {
+      const producerCache = cacheWarm.jobs[warmJob].steps.find(step => step.id === warmStepId);
+      const consumerCache = release.jobs[releaseJob].steps.find(step => step.id === releaseStepId);
+      expect(producerCache.uses).toMatch(/^actions\/cache@[a-f0-9]{40}$/);
+      expect(consumerCache.uses).toMatch(/^actions\/cache\/restore@[a-f0-9]{40}$/);
+      expect(consumerCache.with.key).toBe(producerCache.with.key);
+      expect(consumerCache.with.path.trim()).toBe(producerCache.with.path.trim());
+    }
   });
 
   it('checks out release source bytes without CRLF conversion on Windows', async () => {

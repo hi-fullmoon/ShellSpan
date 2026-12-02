@@ -16,6 +16,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  build-frontend:
+    name: Build Frontend
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build frontend
+        run: pnpm build
+      - name: Upload frontend dist
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: frontend-dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 1
+
   frontend:
     name: Frontend and Audit
     runs-on: ubuntu-24.04
@@ -45,15 +72,6 @@ jobs:
         run: pnpm check:ci:static
       - name: Run frontend tests
         run: pnpm test
-      - name: Build frontend
-        run: pnpm build
-      - name: Upload frontend dist
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: frontend-dist
-          path: dist
-          if-no-files-found: error
-          retention-days: 1
 
   security:
     name: Security Audit
@@ -78,13 +96,15 @@ jobs:
       - name: Run Node dependency audit
         run: pnpm check:audit:pnpm
       - name: Install cargo-audit
-        run: command -v cargo-audit >/dev/null 2>&1 || cargo install cargo-audit --locked
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
+        with:
+          tool: cargo-audit
       - name: Run Rust dependency audit
         run: pnpm check:audit:cargo
 
   rust:
     name: Rust (${{ matrix.platform }})
-    needs: frontend
+    needs: build-frontend
     if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -121,8 +141,8 @@ jobs:
       - name: Install ripgrep on Windows
         if: runner.os == 'Windows'
         run: choco install ripgrep --yes --no-progress
-      - name: Run frontend tests
-        run: pnpm test
+      - name: Run platform frontend tests
+        run: node scripts/checks/run-platform-vitest.mjs
       - name: Download tested frontend dist
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
@@ -133,13 +153,37 @@ jobs:
         with:
           workspaces: src-tauri -> target
           cache-on-failure: true
-      - name: Build pinned Bash and Readline test resources
+      - name: Cache pinned Bash and Readline test resources
         if: runner.os == 'macOS'
+        id: cache-native-bash
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            artifacts/tests/native-input/integration/resources/native-input/gnu-bash-5.3-readline-8.3.6-macos-arm64-native
+            artifacts/tests/native-input/integration/resources/native-input/catalogue-macos-arm64.json
+            artifacts/tests/native-input/integration/resources/native-input/sources
+            artifacts/tests/native-input/integration/resources/native-input/README.txt
+            artifacts/tests/native-input/integration/producers
+            artifacts/tests/native-input/integration/bash-darwin.json
+          key: native-bash-5.3-${{ matrix.runner }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'scripts/dependency-builds/bash-native/**', 'scripts/native-input/build_paths.py', 'scripts/native-input/integration/build.py', 'scripts/native-input/integration/bash-build-inputs.json', 'scripts/native-input/prototype/**', 'src-tauri/native-input-adapter/**', 'src-tauri/src/terminal_command/protocol.rs') }}
+      - name: Build pinned Bash and Readline test resources
+        if: runner.os == 'macOS' && steps.cache-native-bash.outputs.cache-hit != 'true'
         env:
           SHELLSPAN_NATIVE_BUILD_ROOT: artifacts/tests
         run: python3 -B scripts/native-input/integration/build.py --versions 5.3
-      - name: Build pinned Zsh and ZLE test resources
+      - name: Cache pinned Zsh and ZLE test resources
         if: runner.os == 'macOS'
+        id: cache-native-zsh
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            artifacts/tests/native-input/integration/resources/native-input/zsh-5.9-zle-5.9-macos-arm64-native
+            artifacts/tests/native-input/integration/resources/native-input/editors-macos-arm64.json
+            artifacts/tests/native-input/acceptance/producer-macos-arm64.json
+            artifacts/tests/native-input/acceptance/dependencies/zsh-5.9.tar.xz
+          key: native-zsh-5.9-${{ matrix.runner }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'scripts/dependency-builds/zsh/**', 'scripts/native-input/acceptance/build.mjs', 'scripts/native-input/acceptance/build-macos-editor.sh', 'scripts/native-input/acceptance/build-scoped-core.mjs', 'scripts/native-input/acceptance/zsh-build-check.c', 'scripts/native-input/integration/resource-paths.mjs', 'src-tauri/native-input-editors/**', 'src-tauri/src/terminal_command/protocol.rs', 'src-tauri/src/terminal_jobs.rs', 'src-tauri/src/terminal_jobs.ps1', 'src-tauri/src/terminal_job_host.cs', 'src-tauri/src/terminal_console_signals.cs') }}
+      - name: Build pinned Zsh and ZLE test resources
+        if: runner.os == 'macOS' && steps.cache-native-zsh.outputs.cache-hit != 'true'
         env:
           SHELLSPAN_NATIVE_BUILD_ROOT: artifacts/tests
         run: bash scripts/native-input/acceptance/build-macos-editor.sh

@@ -8,11 +8,18 @@ fn main() {
     std::fs::create_dir_all(&native_resources)
         .expect("failed to create native resource staging directory");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        let launcher_manifest = native_resources.join("sandbox/launcher-manifest.json");
-        println!("cargo:rerun-if-changed={}", launcher_manifest.display());
-        if let Ok(raw) = std::fs::read_to_string(&launcher_manifest) {
-            if let Some(sha) = extract_launcher_sha256(&raw) {
-                println!("cargo:rustc-env=SHELLSPAN_MAC_SANDBOX_LAUNCHER_RELEASE_SHA256={sha}");
+        let sandbox_dir = native_resources.join("sandbox");
+        let launcher_manifest = sandbox_dir.join("launcher-manifest.json");
+        println!("cargo:rerun-if-changed={}", native_resources.display());
+        if sandbox_dir.exists() {
+            println!("cargo:rerun-if-changed={}", sandbox_dir.display());
+        }
+        if launcher_manifest.exists() {
+            println!("cargo:rerun-if-changed={}", launcher_manifest.display());
+            if let Ok(raw) = std::fs::read_to_string(&launcher_manifest) {
+                if let Some(sha) = extract_launcher_sha256(&raw) {
+                    println!("cargo:rustc-env=SHELLSPAN_MAC_SANDBOX_LAUNCHER_RELEASE_SHA256={sha}");
+                }
             }
         }
     }
