@@ -143,7 +143,14 @@ describe('NotificationSettingsSection', () => {
     expect(await screen.findByText('settings.notifications.permission.granted')).toBeInTheDocument();
   });
 
-  it('refreshes permission status automatically when the window regains focus', async () => {
+  it('refreshes permission status automatically when the window regains focus without flashing busy controls', async () => {
+    let resolveFocusRefresh!: (value: {
+      supported: boolean;
+      permission: 'granted';
+      canRequestPermission: boolean;
+      canOpenSystemSettings: boolean;
+      platform: 'windows';
+    }) => void;
     ipcMocks.getStatus
       .mockResolvedValueOnce({
         supported: true,
@@ -152,13 +159,9 @@ describe('NotificationSettingsSection', () => {
         canOpenSystemSettings: true,
         platform: 'windows',
       })
-      .mockResolvedValueOnce({
-        supported: true,
-        permission: 'granted',
-        canRequestPermission: false,
-        canOpenSystemSettings: true,
-        platform: 'windows',
-      });
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveFocusRefresh = resolve;
+      }));
 
     render(<NotificationSettingsSection />);
 
@@ -166,7 +169,101 @@ describe('NotificationSettingsSection', () => {
 
     fireEvent.focus(window);
 
+    expect(screen.getByText('settings.notifications.permission.denied')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'settings.notifications.recheckPermission' })).toBeEnabled();
+
+    resolveFocusRefresh({
+      supported: true,
+      permission: 'granted',
+      canRequestPermission: false,
+      canOpenSystemSettings: true,
+      platform: 'windows',
+    });
+
     expect(await screen.findByText('settings.notifications.permission.granted')).toBeInTheDocument();
     expect(ipcMocks.getStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the status badge stable and reserves action button label widths during pending recheck and test sends', async () => {
+    let resolveRecheck!: (value: {
+      supported: boolean;
+      permission: 'granted';
+      canRequestPermission: boolean;
+      canOpenSystemSettings: boolean;
+      platform: 'windows';
+    }) => void;
+    let resolveSendTest!: () => void;
+
+    ipcMocks.getStatus
+      .mockResolvedValueOnce({
+        supported: true,
+        permission: 'granted',
+        canRequestPermission: false,
+        canOpenSystemSettings: true,
+        platform: 'windows',
+      })
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveRecheck = resolve;
+      }));
+    ipcMocks.sendNotification.mockImplementationOnce(() => new Promise<void>((resolve) => {
+      resolveSendTest = resolve;
+    }));
+
+    render(<NotificationSettingsSection />);
+
+    expect(await screen.findByText('settings.notifications.permission.granted')).toBeInTheDocument();
+
+    const recheckButton = screen.getByRole('button', { name: 'settings.notifications.recheckPermission' });
+    expect(recheckButton.querySelector('[data-slot="stable-action-label"]')).toHaveAttribute(
+      'data-reserve-label',
+      'settings.notifications.permission.checking',
+    );
+
+    const testButton = screen.getByRole('button', { name: 'settings.notifications.sendTest' });
+    expect(testButton.querySelector('[data-slot="stable-action-label"]')).toHaveAttribute(
+      'data-reserve-label',
+      'settings.notifications.sendingTest',
+    );
+
+    fireEvent.click(recheckButton);
+
+    expect(screen.getByRole('status')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByText('settings.notifications.permission.granted')).toBeInTheDocument();
+    expect(recheckButton).toBeDisabled();
+    expect(recheckButton).toHaveTextContent('settings.notifications.permission.checking');
+    expect(recheckButton.querySelector('[data-slot="stable-action-label"]')).toHaveAttribute(
+      'data-reserve-label',
+      'settings.notifications.recheckPermission',
+    );
+
+    resolveRecheck({
+      supported: true,
+      permission: 'granted',
+      canRequestPermission: false,
+      canOpenSystemSettings: true,
+      platform: 'windows',
+    });
+
+    await waitFor(() => {
+      expect(recheckButton).toBeEnabled();
+    });
+    expect(recheckButton).toHaveTextContent('settings.notifications.recheckPermission');
+    expect(screen.getByRole('status')).toHaveAttribute('aria-busy', 'false');
+
+    fireEvent.click(testButton);
+
+    expect(testButton).toBeDisabled();
+    expect(testButton).toHaveTextContent('settings.notifications.sendingTest');
+    expect(testButton.querySelector('[data-slot="stable-action-label"]')).toHaveAttribute(
+      'data-reserve-label',
+      'settings.notifications.sendTest',
+    );
+
+    resolveSendTest();
+
+    await waitFor(() => {
+      expect(testButton).toBeEnabled();
+    });
+    expect(testButton).toHaveTextContent('settings.notifications.sendTest');
   });
 });

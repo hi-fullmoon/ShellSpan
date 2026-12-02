@@ -43,6 +43,21 @@ const TRIGGER_POLICIES: readonly NotificationTriggerPolicy[] = [
 
 const COMMAND_THRESHOLDS = [0, 5, 10, 30, 60] as const;
 
+interface StableActionLabelProps {
+  label: string;
+  reserveLabel: string;
+}
+
+const StableActionLabel: React.FC<StableActionLabelProps> = ({ label, reserveLabel }) => (
+  <span
+    data-slot="stable-action-label"
+    data-reserve-label={reserveLabel}
+    className="inline-grid place-items-center after:pointer-events-none after:invisible after:col-start-1 after:row-start-1 after:select-none after:content-[attr(data-reserve-label)]"
+  >
+    <span className="col-start-1 row-start-1">{label}</span>
+  </span>
+);
+
 export const NotificationSettingsSection: React.FC = () => {
   const { t } = useI18n();
   const notificationsEnabled = useAppStore((state) => state.notificationsEnabled);
@@ -65,7 +80,7 @@ export const NotificationSettingsSection: React.FC = () => {
   const setSftpCompletionNotification = useAppStore((state) => state.setSftpCompletionNotification);
 
   const [status, setStatus] = useState<DesktopNotificationStatus | null>(null);
-  const [checkingPermission, setCheckingPermission] = useState(false);
+  const [checkingPermission, setCheckingPermission] = useState(() => isTauriRuntime());
   const [sendingTest, setSendingTest] = useState(false);
   const [openingSystemSettings, setOpeningSystemSettings] = useState(false);
   const mountedRef = useRef(true);
@@ -74,7 +89,11 @@ export const NotificationSettingsSection: React.FC = () => {
   const tRef = useRef(t);
   tRef.current = t;
 
-  const refreshPermissionStatus = useCallback(async (requestPermission = false): Promise<void> => {
+  const refreshPermissionStatus = useCallback(async (
+    requestPermission = false,
+    options: { silent?: boolean } = {},
+  ): Promise<void> => {
+    const { silent = false } = options;
     if (!isTauriRuntime()) {
       setStatus({
         supported: false,
@@ -83,12 +102,15 @@ export const NotificationSettingsSection: React.FC = () => {
         canOpenSystemSettings: false,
         platform: resolveFallbackPlatform(),
       });
+      setCheckingPermission(false);
       return;
     }
     if (!requestPermission && inFlightRef.current) return;
     const seq = ++requestSeqRef.current;
     inFlightRef.current = true;
-    setCheckingPermission(true);
+    if (!silent) {
+      setCheckingPermission(true);
+    }
     try {
       const next = requestPermission
         ? await invokeRequestDesktopNotificationPermission()
@@ -112,7 +134,7 @@ export const NotificationSettingsSection: React.FC = () => {
     } finally {
       if (requestSeqRef.current === seq) {
         inFlightRef.current = false;
-        if (mountedRef.current) {
+        if (mountedRef.current && !silent) {
           setCheckingPermission(false);
         }
       }
@@ -124,7 +146,7 @@ export const NotificationSettingsSection: React.FC = () => {
     void refreshPermissionStatus(false);
     const handleWindowFocus = (): void => {
       if (isTauriRuntime()) {
-        void refreshPermissionStatus(false);
+        void refreshPermissionStatus(false, { silent: true });
       }
     };
     window.addEventListener('focus', handleWindowFocus);
@@ -153,18 +175,28 @@ export const NotificationSettingsSection: React.FC = () => {
   );
 
   const permissionState: DesktopNotificationPermission = status?.permission ?? 'unknown';
+  const showInitialPermissionChecking = notificationsEnabled && checkingPermission && status === null;
   const permissionBadgeLabel = !notificationsEnabled
     ? t('settings.notifications.permission.disabled')
-    : checkingPermission
+    : showInitialPermissionChecking
       ? t('settings.notifications.permission.checking')
       : t(PERMISSION_LABEL_KEYS[permissionState]);
   const permissionBadgeVariant = !notificationsEnabled
     ? 'outline'
-    : permissionState === 'granted'
-      ? 'default'
-      : permissionState === 'denied'
-        ? 'destructive'
-        : 'outline';
+    : showInitialPermissionChecking
+      ? 'outline'
+      : permissionState === 'granted'
+        ? 'default'
+        : permissionState === 'denied'
+          ? 'destructive'
+          : 'outline';
+
+  const permissionActionIdleLabel = status?.canRequestPermission
+    ? t('settings.notifications.requestPermission')
+    : t('settings.notifications.recheckPermission');
+  const permissionActionBusyLabel = t('settings.notifications.permission.checking');
+  const testActionIdleLabel = t('settings.notifications.sendTest');
+  const testActionBusyLabel = t('settings.notifications.sendingTest');
 
   const handleSendTest = async (): Promise<void> => {
     if (sendingTest) return;
@@ -222,7 +254,7 @@ export const NotificationSettingsSection: React.FC = () => {
             aria-atomic="true"
             aria-busy={checkingPermission}
           >
-            <Badge variant={permissionBadgeVariant}>
+            <Badge variant={permissionBadgeVariant} className="transition-colors">
               {permissionBadgeLabel}
             </Badge>
           </div>
@@ -279,11 +311,10 @@ export const NotificationSettingsSection: React.FC = () => {
               disabled={checkingPermission}
               onClick={() => void refreshPermissionStatus(Boolean(status?.canRequestPermission))}
             >
-              {checkingPermission
-                ? t('settings.notifications.permission.checking')
-                : status?.canRequestPermission
-                  ? t('settings.notifications.requestPermission')
-                  : t('settings.notifications.recheckPermission')}
+              <StableActionLabel
+                label={checkingPermission ? permissionActionBusyLabel : permissionActionIdleLabel}
+                reserveLabel={checkingPermission ? permissionActionIdleLabel : permissionActionBusyLabel}
+              />
             </Button>
             {status?.canOpenSystemSettings && (
               <Button
@@ -304,9 +335,10 @@ export const NotificationSettingsSection: React.FC = () => {
               disabled={!notificationsEnabled || sendingTest}
               onClick={() => void handleSendTest()}
             >
-              {sendingTest
-                ? t('settings.notifications.sendingTest')
-                : t('settings.notifications.sendTest')}
+              <StableActionLabel
+                label={sendingTest ? testActionBusyLabel : testActionIdleLabel}
+                reserveLabel={sendingTest ? testActionIdleLabel : testActionBusyLabel}
+              />
             </Button>
           </div>
         </div>
