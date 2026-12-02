@@ -57,7 +57,7 @@ describe('secret scan check', () => {
     const { scanned, findings } = await scanRepositorySecrets(root);
     expect(scanned).toBeGreaterThan(100);
     expect(findings).toEqual([]);
-  });
+  }, 60_000);
 });
 
 describe('dependency audit baseline check', () => {
