@@ -1,6 +1,32 @@
 import type { AgentSessionEvent, AgentSessionMessageSource } from '@/types/agent-session';
-import type { LoadedSkill } from '@/types/agent-skill';
+import type { LoadedSkill, SkillObservation } from '@/types/agent-skill';
 export interface SkillContext { readonly id: string; readonly content: string; readonly source: AgentSessionMessageSource; readonly loaded?: LoadedSkill }
+
+function skillObservationKey(observation: SkillObservation): string {
+  return JSON.stringify([
+    observation.protocolVersion,
+    observation.status,
+    observation.snapshot?.snapshotRevision ?? null,
+    observation.diagnostics.map((d) => [d.path, d.code, d.message]),
+  ]);
+}
+
+/** Deduplicate consecutive identical skill/catalog_observed records (e.g. legacy bloated logs). */
+export function createSkillObservationDeduplicator() {
+  let previous: string | undefined;
+  return {
+    reset(): void {
+      previous = undefined;
+    },
+    accept(observation: SkillObservation): boolean {
+      const key = skillObservationKey(observation);
+      if (key === previous) return false;
+      previous = key;
+      return true;
+    },
+  };
+}
+
 export function skillContexts(event: AgentSessionEvent): readonly SkillContext[] {
   const make = (id: string, label: string, content: string, kind: 'skill-catalog' | 'skill-invocation', loaded?: LoadedSkill): SkillContext => ({
     id: `skills:${event.seq}:${id}`, content, source: { kind, label, producerId: 'shellspan.skills.v1', metadata: {} }, ...(loaded ? { loaded } : {}),

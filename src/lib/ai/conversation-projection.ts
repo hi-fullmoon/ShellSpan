@@ -1,4 +1,4 @@
-import { skillContexts } from './skill-projection';
+import { createSkillObservationDeduplicator, skillContexts } from './skill-projection';
 import { createCommittedEventProjection } from './committed-event-projection';
 import { createQuestionProjector } from './question-projection';
 import { conversationTurnTimeline } from './conversation-turn-timeline';
@@ -288,6 +288,7 @@ export function createAgentChatProjector(): (events: readonly AgentSessionEvent[
 
 function createChatProjection() {
   const projectQuestions = createQuestionProjector();
+  const skillObservations = createSkillObservationDeduplicator();
   const turns = new Map<string, TurnState>();
   const dirtyTurns = new Set<string>();
   const abandonedPreparations = new Set<string>();
@@ -647,7 +648,6 @@ function createChatProjection() {
       case 'session/model_selected':
       case 'session/permission_changed':
       case 'session/execution_surface_changed':
-      case 'session/terminal_reconnected':
       case 'session/project_root_bound':
       case 'session/renamed':
       case 'request/context':
@@ -660,6 +660,9 @@ function createChatProjection() {
       case 'task/plan':
       case 'task/state':
       case 'task/evidence':
+        break;
+      case 'session/terminal_reconnected':
+        skillObservations.reset();
         break;
       case 'compaction/start': {
         const id = event.data.compactionId;
@@ -845,6 +848,7 @@ function createChatProjection() {
       case 'skill/catalog_published':
       case 'skill/catalog_observed':
       case 'skill/step_prepared': {
+        if (event.type === 'skill/catalog_observed' && !skillObservations.accept(event.data.observation)) break;
         for (const context of skillContexts(event)) putProcessChild(eventTurnId(event), {
           kind: 'contextInjection', key: context.id, sourceKind: 'agent', sessionId: event.sessionId,
           turnId: eventTurnId(event), stepId: eventStepId(event), firstSeq: event.seq, lastSeq: event.seq,

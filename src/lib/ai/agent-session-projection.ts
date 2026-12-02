@@ -1,4 +1,4 @@
-import { skillContexts } from './skill-projection';
+import { createSkillObservationDeduplicator, skillContexts } from './skill-projection';
 import { createQuestionProjection } from './question-projection';
 import { questionKey } from '@/types/agent-question';
 import { createCommittedEventProjection } from './committed-event-projection';
@@ -137,6 +137,7 @@ interface ActivityNodeState {
 
 function createActivityNodesProjection() {
   const questionProjection = createQuestionProjection();
+  const skillObservations = createSkillObservationDeduplicator();
   const nodes: ActivityNodeState[] = [];
   const nodesByKey = new Map<string, ActivityNodeState>();
   const currentRequestByStep = new Map<string, string>();
@@ -235,8 +236,10 @@ function createActivityNodesProjection() {
       case 'session/model_selected':
       case 'session/permission_changed':
       case 'session/execution_surface_changed':
-      case 'session/terminal_reconnected':
       case 'session/project_root_bound':
+        break;
+      case 'session/terminal_reconnected':
+        skillObservations.reset();
         break;
       case 'session/created':
         taskKey = `activity:task:${event.data.taskId}`;
@@ -364,6 +367,7 @@ function createActivityNodesProjection() {
       case 'skill/catalog_published':
       case 'skill/catalog_observed':
       case 'skill/step_prepared':
+        if (event.type === 'skill/catalog_observed' && !skillObservations.accept(event.data.observation)) break;
         for (const context of skillContexts(event)) upsert(context.id, 'inbox', event, 'completed', context.source.label, context.content, { ...event.data, loadedSkill: context.loaded });
         break;
       case 'user/message':

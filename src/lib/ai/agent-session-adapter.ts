@@ -607,11 +607,16 @@ export function createAgentSessionViewProjector(): (state: AgentSessionStreamSta
   let cachedDerivedMetadata: DerivedSessionMetadata | undefined;
   const chat = createAgentChatProjector();
   const activity = createAgentActivityProjector();
-  // Chunks affect chat and Activity, but never inbox/configuration/question state.
+  // Chunks and skill observations affect chat/Activity, never inbox, header,
+  // question, skill proposal, or context-usage metadata.
   const metadata = createCommittedEventProjection(() => {
     const events: AgentSessionEvent[] = [];
     return {
-      apply(event) { if (event.type !== 'assistant/chunk') events.push(event); },
+      apply(event) {
+        if (event.type !== 'assistant/chunk' && event.type !== 'skill/catalog_observed') {
+          events.push(event);
+        }
+      },
       snapshot() { return events; },
     };
   });
