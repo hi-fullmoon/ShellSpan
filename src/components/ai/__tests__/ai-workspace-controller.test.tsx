@@ -2618,4 +2618,24 @@ describe('Queue mutation controller', () => {
     expect(screen.getByText(t('ai.terminal.connectingContext', { target: 'ops@10.0.0.9:22' }))).toBeVisible();
     expect(screen.queryByText(t('ai.terminal.disconnectedContext', { target: 'ops@10.0.0.9:22' }))).not.toBeInTheDocument();
   });
+
+  it('hides the terminal disconnected notice while a dropped terminal is auto-reconnecting', () => {
+    useTerminalStore.setState({
+      activeSessionId: 'terminal-reconnecting',
+      sessions: [{
+        sessionId: 'terminal-reconnecting',
+        title: 'Reconnecting host',
+        host: '10.0.0.9',
+        port: 22,
+        username: 'ops',
+        status: 'error',
+        reconnecting: true,
+      }],
+    });
+    const agent = adapter();
+    render(<AiWorkspaceController scope="terminal" adapter={agent} />);
+
+    expect(screen.getByText(t('ai.terminal.reconnectingContext', { target: 'ops@10.0.0.9:22' }))).toBeVisible();
+    expect(screen.queryByText(t('agent.availability.terminalDisconnected'))).not.toBeInTheDocument();
+  });
 });

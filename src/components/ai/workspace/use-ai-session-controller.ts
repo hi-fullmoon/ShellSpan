@@ -689,6 +689,7 @@ export function useAiSessionController({
     && view?.storageFaultAtSeq === undefined;
   const terminalUnavailableReason = scope === 'terminal' && !canStartAgent && !focusMode
     && activeTerminal?.status !== 'connecting'
+    && !activeTerminal?.reconnecting
     ? t(activeTerminal ? 'agent.availability.terminalDisconnected' : 'agent.availability.needsTerminal')
     : null;
   const hasProvider = Boolean(

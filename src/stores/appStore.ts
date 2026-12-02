@@ -282,7 +282,7 @@ function getDefaultPreferences(): AppPreferences {
     terminalMinimumContrastRatio: DEFAULT_TERMINAL_MINIMUM_CONTRAST_RATIO,
     terminalMultiLinePasteWarning: true,
     terminalLargePasteWarning: true,
-    terminalAutoReconnect: false,
+    terminalAutoReconnect: true,
     terminalLineHeight: 1,
     terminalLetterSpacing: 0,
     terminalUrlDetection: true,

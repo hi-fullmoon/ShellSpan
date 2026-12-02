@@ -39,10 +39,11 @@ vi.mock('@/lib/ipc/tauri', async (importActual) => ({
   listenToSshData: vi.fn().mockResolvedValue(() => {}),
   listenToSshStatus: vi.fn().mockResolvedValue(() => {}),
   listenToSshClosed: vi.fn().mockResolvedValue(() => {}),
-  buildSessionCreateRequest: vi.fn((_profile, cols, rows, replacesSessionId) => ({
+  buildSessionCreateRequest: vi.fn((_profile, cols, rows, replacesSessionId, initialDirectory) => ({
     terminalCols: cols,
     terminalRows: rows,
     ...(replacesSessionId ? { replacesSessionId } : {}),
+    ...(initialDirectory ? { initialDirectory } : {}),
   })),
 }));
 
@@ -441,7 +442,7 @@ describe('useReconnectSession', () => {
     useAppStore.setState({ terminalAutoReconnect: true });
     useProfileStore.setState({ profiles: [{
       id: 'p1', name: 'Alpha', host: 'h', port: 22, username: 'u',
-      authMethod: 'password', createdAt: 0, updatedAt: 0,
+      authMethod: 'password', password: 'saved-pass', createdAt: 0, updatedAt: 0,
     }] });
     useTerminalStore.getState().addSession(
       { sessionId: 's1', title: 'A', host: 'h', port: 22, username: 'u' }, 'p1',
@@ -530,5 +531,96 @@ describe('useReconnectSession', () => {
     });
 
     expect(useTerminalStore.getState().sessions[0]?.status).toBe('connected');
+  });
+
+  it('skips automatic reconnect without prompting when credentials are not saved', async () => {
+    useProfileStore.setState({ profiles: [{
+      id: 'p1', name: 'Alpha', host: 'h', port: 22, username: 'u',
+      authMethod: 'password', createdAt: 0, updatedAt: 0,
+    }] });
+    useTerminalStore.getState().addSession(
+      { sessionId: 's1', title: 'A', host: 'h', port: 22, username: 'u' }, 'p1',
+    );
+    useTerminalStore.getState().setStatus('s1', { sessionId: 's1', status: 'error', message: 'transport read' });
+
+    const { invokeCreateSession } = await import('@/lib/ipc/tauri');
+    const { result } = renderHook(() => useReconnectSession());
+    await act(async () => {
+      await result.current('s1', true);
+    });
+
+    expect(promptForMissingPassword).not.toHaveBeenCalled();
+    expect(invokeCreateSession).not.toHaveBeenCalled();
+    expect(useTerminalStore.getState().sessions[0]?.reconnecting).toBe(false);
+  });
+
+  it('skips automatic reconnect when native recovery is required or terminal is read-only', async () => {
+    useProfileStore.setState({ profiles: [{
+      id: 'p1', name: 'Alpha', host: 'h', port: 22, username: 'u',
+      authMethod: 'password', password: 'saved-pass', createdAt: 0, updatedAt: 0,
+    }] });
+    useTerminalStore.getState().addSession(
+      { sessionId: 's1', title: 'A', host: 'h', port: 22, username: 'u' }, 'p1',
+    );
+    useTerminalStore.setState((state) => ({
+      sessions: state.sessions.map((session) => (
+        session.sessionId === 's1'
+          ? { ...session, status: 'error', nativeRecoveryRequired: true }
+          : session
+      )),
+    }));
+
+    const { invokeCreateSession } = await import('@/lib/ipc/tauri');
+    const { result } = renderHook(() => useReconnectSession());
+    await act(async () => {
+      await result.current('s1', true);
+    });
+    expect(invokeCreateSession).not.toHaveBeenCalled();
+
+    useTerminalStore.setState((state) => ({
+      sessions: state.sessions.map((session) => (
+        session.sessionId === 's1'
+          ? { ...session, nativeRecoveryRequired: false, readOnly: true }
+          : session
+      )),
+    }));
+    await act(async () => {
+      await result.current('s1', true);
+    });
+    expect(invokeCreateSession).not.toHaveBeenCalled();
+  });
+
+  it('preserves currentDirectory on reconnect and writes a reconnected notice', async () => {
+    useProfileStore.setState({ profiles: [{
+      id: 'p1', name: 'Alpha', host: 'h', port: 22, username: 'u',
+      authMethod: 'password', password: 'saved-pass', createdAt: 0, updatedAt: 0,
+    }] });
+    useTerminalStore.getState().addSession(
+      { sessionId: 's1', title: 'A', host: 'h', port: 22, username: 'u' }, 'p1',
+    );
+    useTerminalStore.setState((state) => ({
+      sessions: state.sessions.map((session) => (
+        session.sessionId === 's1'
+          ? { ...session, status: 'error', currentDirectory: '/root/apps/for-you/logs' }
+          : session
+      )),
+    }));
+    const controller = terminalRegistry.create('s1', vi.fn(), vi.fn(), () => 'error', vi.fn());
+    const noticeSpy = vi.spyOn(controller, 'writeReconnectedNotice');
+
+    const { buildSessionCreateRequest } = await import('@/lib/ipc/tauri');
+    const { result } = renderHook(() => useReconnectSession());
+    await act(async () => {
+      await result.current('s1', true);
+    });
+
+    expect(buildSessionCreateRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'p1' }),
+      controller.terminal.cols,
+      controller.terminal.rows,
+      undefined,
+      '/root/apps/for-you/logs',
+    );
+    expect(noticeSpy).toHaveBeenCalledWith('/root/apps/for-you/logs');
   });
 });

@@ -18,9 +18,10 @@ import {
 import { usePortForwardStore } from '@/stores/portForwardStore';
 import { useAppStore } from '@/stores/appStore';
 import { useToastStore } from '@/stores/toastStore';
+import { useKeychainStore } from '@/stores/keychainStore';
 import { useI18n } from '@/hooks/useI18n';
 import { beginSshConnection } from '@/lib/terminal/ssh-connection-attempt';
-import type { SessionSummary } from '@/types';
+import type { ConnectionProfile, SessionSummary } from '@/types';
 
 const logger = createLogger('reconnect');
 
@@ -37,6 +38,45 @@ function brokerReconnectPredecessor(session: TerminalSession): string | undefine
     && (session.terminalGeneration ?? 0) >= 1
     ? session.sessionId
     : undefined;
+}
+
+function reconnectInitialDirectory(
+  session: TerminalSession,
+  options?: RebindSessionOptions,
+): string | undefined {
+  if (options?.resetBuffer) return undefined;
+  const dir = session.currentDirectory?.trim();
+  if (!dir || /[\u0000-\u001f\u007f]/.test(dir)) return undefined;
+  return dir;
+}
+
+function hasSilentReconnectCredentials(profile: ConnectionProfile): boolean {
+  if (profile.authMethod === 'password' && !profile.password) return false;
+  if (profile.authMethod === 'keyboardInteractive') return false;
+  if (profile.jumpHost?.authMethod === 'password' && !profile.jumpHost.password) return false;
+  if (profile.jumpHost?.authMethod === 'keyboardInteractive') return false;
+  return true;
+}
+
+async function canSilentlyUseKeychainKeys(profile: ConnectionProfile): Promise<boolean> {
+  const mainKeyId = profile.authMethod === 'key' ? profile.keychainKeyId : undefined;
+  const jumpKeyId = profile.jumpHost?.authMethod === 'key' ? profile.jumpHost.keychainKeyId : undefined;
+  if (!mainKeyId && !jumpKeyId) return true;
+
+  const keychain = useKeychainStore.getState();
+  if (!keychain.initialized) {
+    try {
+      await keychain.hydrate();
+    } catch {
+      return false;
+    }
+  }
+  const latest = useKeychainStore.getState();
+  if (latest.loadError) return false;
+  const keyExists = (id: string): boolean => latest.keys.some((key) => key.id === id);
+  if (mainKeyId && !keyExists(mainKeyId)) return false;
+  if (jumpKeyId && !keyExists(jumpKeyId)) return false;
+  return true;
 }
 
 function retryableConnectionError(error: unknown): boolean {
@@ -87,6 +127,11 @@ export function useReconnectSession(): (
     if (!session || session.pendingConnection) {
       return;
     }
+    if (automatic && (session.readOnly || session.nativeRecoveryRequired)) {
+      logger.info(`Skipping automatic reconnect for guarded session ${sessionId}`);
+      useTerminalStore.getState().setReconnecting(sessionId, false);
+      return;
+    }
 
     reconnectInFlight.add(sessionId);
     let connection: ReturnType<typeof beginSshConnection> | undefined;
@@ -102,6 +147,8 @@ export function useReconnectSession(): (
       // backend must attach those transports as fresh logical sessions after
       // restart instead of resolving an ephemeral predecessor.
       const replacesSessionId = brokerReconnectPredecessor(session);
+      const initialDirectory = reconnectInitialDirectory(session, options);
+      const wasDisconnected = session.status === 'disconnected' || session.status === 'error';
 
       // Sessions without a profile are local shells; recreate them directly.
       if (!session.profileId) {
@@ -145,19 +192,29 @@ export function useReconnectSession(): (
       const profileWithSavedSecrets = await useProfileStore
         .getState()
         .ensurePassword(profile);
-      const profileWithPassword = await promptForMissingPassword(profileWithSavedSecrets);
-      if (!profileWithPassword) {
-        logger.info(`Reconnect cancelled by user for session ${sessionId}`);
-        return;
-      }
+      let preparedProfile: ConnectionProfile;
+      if (automatic) {
+        if (!hasSilentReconnectCredentials(profileWithSavedSecrets)
+          || !(await canSilentlyUseKeychainKeys(profileWithSavedSecrets))) {
+          logger.info(`Skipping automatic reconnect for ${sessionId}; interactive credentials required`);
+          controller?.writeDisconnectedHint();
+          return;
+        }
+        preparedProfile = profileWithSavedSecrets;
+      } else {
+        const profileWithPassword = await promptForMissingPassword(profileWithSavedSecrets);
+        if (!profileWithPassword) {
+          logger.info(`Reconnect cancelled by user for session ${sessionId}`);
+          return;
+        }
 
-      const profileWithKey = await ensureKeychainKeyForProfile(profileWithPassword);
-      if (!profileWithKey) {
-        logger.info(`Reconnect cancelled by user for session ${sessionId}`);
-        return;
+        const profileWithKey = await ensureKeychainKeyForProfile(profileWithPassword);
+        if (!profileWithKey) {
+          logger.info(`Reconnect cancelled by user for session ${sessionId}`);
+          return;
+        }
+        preparedProfile = profileWithKey;
       }
-
-      const preparedProfile = profileWithKey;
       let activeProfile = preparedProfile;
       if (!useTerminalStore.getState().sessions.some((item) => item.sessionId === sessionId)) return;
       connection = beginSshConnection(sessionId, 'replacement');
@@ -169,6 +226,11 @@ export function useReconnectSession(): (
       const updateReconnectStatus = (status: 'connecting' | 'disconnected', message: string): void => {
         if (!predecessorConnected()) setStatus(sessionId, { sessionId, status, message });
       };
+      const createRequest = (targetProfile: ConnectionProfile) => (
+        initialDirectory
+          ? buildSessionCreateRequest(targetProfile, cols, rows, replacesSessionId, initialDirectory)
+          : buildSessionCreateRequest(targetProfile, cols, rows, replacesSessionId)
+      );
       const replaceSession = async (
         summary: SessionSummary,
       ): Promise<void> => {
@@ -178,6 +240,9 @@ export function useReconnectSession(): (
             logger.warn(`Failed to close orphaned replacement session ${summary.sessionId}`, error);
           });
           return;
+        }
+        if (wasDisconnected && !options?.resetBuffer) {
+          controller?.writeReconnectedNotice(initialDirectory);
         }
         terminalRegistry.rebindSession(sessionId, summary.sessionId, summary.ptyInfo, options);
         reconnectSession(sessionId, summary, profile.id);
@@ -213,16 +278,14 @@ export function useReconnectSession(): (
         }
         updateReconnectStatus('connecting', t('terminal.notice.reconnectingLabel'));
         try {
-          const summary = await connection.connect(
-            buildSessionCreateRequest(activeProfile, cols, rows, replacesSessionId),
-          );
+          const summary = await connection.connect(createRequest(activeProfile));
           if (!summary) return;
           await replaceSession(summary);
           return;
         } catch (failure) {
           if (connection.signal.aborted) return;
           let error: unknown = failure;
-          const missingKeyTarget = !keyRecoveryUsed
+          const missingKeyTarget = !automatic && !keyRecoveryUsed
             ? getMissingKeychainKeyTarget(activeProfile, getErrorMessage(error)) : null;
           if (missingKeyTarget) {
             keyRecoveryUsed = true;
@@ -234,9 +297,7 @@ export function useReconnectSession(): (
             }
             activeProfile = recoveredProfile;
             try {
-              const summary = await connection.connect(
-                buildSessionCreateRequest(activeProfile, cols, rows, replacesSessionId),
-              );
+              const summary = await connection.connect(createRequest(activeProfile));
               if (!summary) return;
               await replaceSession(summary);
               return;

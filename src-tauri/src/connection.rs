@@ -23,8 +23,8 @@ use std::{
     time::Duration,
 };
 
-const SSH_TCP_KEEPALIVE_TIME_SECS: u64 = 30;
-const SSH_TCP_KEEPALIVE_INTERVAL_SECS: u64 = 15;
+const SSH_TCP_KEEPALIVE_TIME_SECS: u64 = 20;
+const SSH_TCP_KEEPALIVE_INTERVAL_SECS: u64 = 10;
 const SSH_SESSION_IO_TIMEOUT_MS: u32 = 15_000;
 const SSH_TRANSFER_IO_TIMEOUT_MS: u32 = 120_000;
 const JUMP_BRIDGE_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -32,7 +32,7 @@ const JUMP_BRIDGE_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 /// Every resolved address is attempted sequentially, so dual-stack hosts can
 /// spend up to twice this before connect fails.
 pub(crate) const TCP_CONNECT_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(12);
-pub(crate) const SSH_SESSION_KEEPALIVE_INTERVAL_SECS: u32 = 30;
+pub(crate) const SSH_SESSION_KEEPALIVE_INTERVAL_SECS: u32 = 20;
 
 pub(crate) struct TransferTimeoutGuard<'a> {
     session: &'a Session,

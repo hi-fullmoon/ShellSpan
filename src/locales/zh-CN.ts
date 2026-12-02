@@ -1116,11 +1116,15 @@ export default {
   'terminal.feedback.pasteUnavailable': '目标终端当前无法接收粘贴，请在终端就绪后重试',
 
   'terminal.message.shellReady': 'Shell 已就绪',
+  'terminal.message.transportDisconnected': '连接已断开（网络波动、空闲超时或远端关闭）',
   'terminal.resize.dimensions': '{cols} 列 × {rows} 行',
 
   'terminal.notice.preparing': '正在准备终端...',
   'terminal.notice.reconnectingLabel': '正在重连',
   'terminal.notice.reconnectingMessage': '请稍候...',
+  'terminal.notice.autoReconnectingHint': '连接已断开（网络波动、空闲超时或远端关闭），正在自动重连…',
+  'terminal.notice.reconnectedLabel': '已重新连接',
+  'terminal.notice.reconnectedDirectory': '已恢复目录 {directory}',
   'terminal.notice.reconnectRetryIn': '{seconds} 秒后重试',
   'terminal.notice.hintLabel': '提示',
   'terminal.notice.disconnectedHint': '会话已断开，按回车重连',

@@ -1116,11 +1116,15 @@ export default {
   'terminal.feedback.pasteUnavailable': 'The target terminal cannot accept pasted text right now. Try again when it is ready.',
 
   'terminal.message.shellReady': 'Shell ready',
+  'terminal.message.transportDisconnected': 'Connection lost (network jitter, idle timeout, or remote close)',
   'terminal.resize.dimensions': '{cols} columns × {rows} rows',
 
   'terminal.notice.preparing': 'Preparing terminal...',
   'terminal.notice.reconnectingLabel': 'Reconnecting',
   'terminal.notice.reconnectingMessage': 'Please wait...',
+  'terminal.notice.autoReconnectingHint': 'Connection lost (network jitter, idle timeout, or remote close). Reconnecting automatically…',
+  'terminal.notice.reconnectedLabel': 'Reconnected',
+  'terminal.notice.reconnectedDirectory': 'Restored directory {directory}',
   'terminal.notice.reconnectRetryIn': 'Retrying in {seconds}s',
   'terminal.notice.hintLabel': 'Hint',
   'terminal.notice.disconnectedHint': 'Session disconnected. Press Enter to reconnect',

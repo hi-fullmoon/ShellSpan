@@ -1245,6 +1245,7 @@ export function buildSessionCreateRequest(
   cols: number,
   rows: number,
   replacesSessionId?: string,
+  initialDirectory?: string,
 ): SessionCreateRequest {
   return {
     operationId: createOperationId('ssh-connect'),
@@ -1262,6 +1263,7 @@ export function buildSessionCreateRequest(
     terminalRows: rows,
     jumpHost: profile.jumpHost ? mapJumpHostAuthMethod(profile.jumpHost) : undefined,
     ...(replacesSessionId ? { replacesSessionId } : {}),
+    ...(initialDirectory ? { initialDirectory } : {}),
   };
 }
 

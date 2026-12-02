@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
-import { useTerminalStore } from '@/stores/terminalStore';
+import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import { useReconnectSession } from '@/hooks/useReconnectSession';
 import { terminalRegistry, type TerminalController } from './registry/terminal-registry';
 import { terminalInputReadiness } from './terminal-input-readiness';
@@ -22,6 +22,20 @@ import {
 } from './agent-terminal-lease-coordinator';
 
 const logger = createLogger('agent-terminal-lease');
+const RESUME_AUTO_RECONNECT_COOLDOWN_MS = 5_000;
+
+function isEligibleForResumeReconnect(session: TerminalSession | undefined): session is TerminalSession {
+  return Boolean(
+    session
+    && !session.pendingConnection
+    && !session.reconnecting
+    && !session.readOnly
+    && !session.nativeRecoveryRequired
+    && (session.status === 'disconnected' || session.status === 'error')
+    && session.closed?.retryable === true
+    && session.closed.reasonKind === 'transport_disconnect',
+  );
+}
 
 export {
   createAgentTerminalLeaseCoordinator,
@@ -31,6 +45,7 @@ export {
 
 export const TerminalControllerLayer: React.FC = () => {
   const sessions = useTerminalStore((s) => s.sessions);
+  const activeSessionId = useTerminalStore((s) => s.activeSessionId);
   const setStatus = useTerminalStore((s) => s.setStatus);
   const setClosed = useTerminalStore((s) => s.setClosed);
   const setIntegrationState = useTerminalStore((s) => s.setIntegrationState);
@@ -54,6 +69,8 @@ export const TerminalControllerLayer: React.FC = () => {
   const terminalBellStyle = useAppStore((s) => s.terminalBellStyle);
   const knownRef = useRef<Set<string>>(new Set());
   const restoringControllers = useRef(new WeakMap<TerminalController, string>());
+  const prevActiveSessionIdRef = useRef<string | null>(activeSessionId);
+  const lastResumeReconnectAtRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     terminalRegistry.updateOptions({
@@ -146,10 +163,57 @@ export const TerminalControllerLayer: React.FC = () => {
     for (const sessionId of knownRef.current) {
       if (!currentIds.has(sessionId)) {
         terminalRegistry.dispose(sessionId);
+        lastResumeReconnectAtRef.current.delete(sessionId);
       }
     }
     knownRef.current = currentIds;
   }, [sessions, setStatus, setClosed, setIntegrationState, reconnectSession]);
+
+  useEffect(() => {
+    const attemptResumeReconnect = (targetSessionId: string | null): void => {
+      if (!targetSessionId || !useAppStore.getState().terminalAutoReconnect) return;
+      const target = useTerminalStore.getState().sessions.find(
+        (session) => session.sessionId === targetSessionId,
+      );
+      if (!isEligibleForResumeReconnect(target)) return;
+      const now = Date.now();
+      const lastAttempt = lastResumeReconnectAtRef.current.get(targetSessionId) ?? 0;
+      if (now - lastAttempt < RESUME_AUTO_RECONNECT_COOLDOWN_MS) return;
+      lastResumeReconnectAtRef.current.set(targetSessionId, now);
+      void reconnectSession(targetSessionId, true);
+    };
+
+    const handleOnline = (): void => {
+      attemptResumeReconnect(useTerminalStore.getState().activeSessionId);
+    };
+    const handleVisibilityChange = (): void => {
+      if (document.visibilityState === 'visible') {
+        attemptResumeReconnect(useTerminalStore.getState().activeSessionId);
+      }
+    };
+
+    window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [reconnectSession]);
+
+  useEffect(() => {
+    const previous = prevActiveSessionIdRef.current;
+    prevActiveSessionIdRef.current = activeSessionId;
+    if (!activeSessionId || activeSessionId === previous || !terminalAutoReconnect) return;
+    const target = useTerminalStore.getState().sessions.find(
+      (session) => session.sessionId === activeSessionId,
+    );
+    if (!isEligibleForResumeReconnect(target)) return;
+    const now = Date.now();
+    const lastAttempt = lastResumeReconnectAtRef.current.get(activeSessionId) ?? 0;
+    if (now - lastAttempt < RESUME_AUTO_RECONNECT_COOLDOWN_MS) return;
+    lastResumeReconnectAtRef.current.set(activeSessionId, now);
+    void reconnectSession(activeSessionId, true);
+  }, [activeSessionId, terminalAutoReconnect, reconnectSession]);
 
   useEffect(() => {
     let disposed = false;
