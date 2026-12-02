@@ -13,6 +13,7 @@ import { useTerminalBroadcastStore } from '@/stores/terminalBroadcastStore';
 import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { agentTerminalLeaseState } from '../agent-terminal-lease-state';
+import baseCss from '../../../styles/base.css?raw';
 
 const toastMocks = vi.hoisted(() => ({ error: vi.fn() }));
 const backingTerminals: Terminal[] = [];
@@ -239,6 +240,10 @@ describe('TerminalPane', () => {
     expect(bar.firstElementChild).not.toHaveClass('shadow-md');
     expect(screen.getByTestId('agent-visible-terminal-aura'))
       .toHaveClass('agent-visible-terminal-aura', 'pointer-events-none', 'absolute', 'inset-0');
+    const lightAuraBlock = baseCss.match(/\.agent-visible-terminal-aura\s*\{[^}]+\}/)?.[0] ?? '';
+    const darkAuraBlock = baseCss.match(/\[data-theme='dark'\]\s+\.agent-visible-terminal-aura\s*\{[^}]+\}/)?.[0] ?? '';
+    expect(lightAuraBlock).toContain('inset 0 0 0 2px');
+    expect(darkAuraBlock).toContain('inset 0 0 0 2px');
     expect(bar).not.toHaveTextContent('[Agent] $ echo [REDACTED]');
     expect(screen.getByRole('button', { name: 'terminal.agentLease.takeover' }))
       .toHaveAttribute('data-slot', 'button');

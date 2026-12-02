@@ -845,7 +845,7 @@ try {
             hasRadius: Number.parseFloat(borderRadius) >= 6,
             hasShadow: boxShadow !== 'none',
             hasInsetAura: auraShadow.includes('inset'),
-            hasLuminousRim: auraShadow.includes('0px 0px 0px 1px'),
+            hasLuminousRim: auraShadow.includes('0px 0px 0px 2px'),
           };
         });
         assert.deepEqual(await readPillStyle(), {
@@ -1746,6 +1746,22 @@ try {
       for (const theme of ['dark', 'light']) {
         await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
         await assertMatchingTabBorders(tabBar, titleBar, `titlebar-tab-borders-aura-${theme}`, titleBarColorTolerance, true);
+        const auraBox = await host.locator(`[data-terminal-pane-session="${active}"] [data-testid="agent-visible-terminal-aura"]`).boundingBox();
+        const workspaceShot = await loadImage(await host.screenshot({
+          animations: 'disabled',
+          path: `${root}artifacts/tests/terminal-lease/aura-workspace-${theme}.png`,
+        }));
+        const hostBox = await host.boundingBox();
+        const canvas = createCanvas(workspaceShot.width, workspaceShot.height);
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(workspaceShot, 0, 0);
+        const sampleX = Math.round(auraBox.x - hostBox.x + auraBox.width / 2);
+        const bottomEdgeY = Math.round(auraBox.y - hostBox.y + auraBox.height) - 2;
+        const [edgeR, , edgeB] = ctx.getImageData(sampleX, bottomEdgeY, 1, 1).data;
+        assert.ok(
+          edgeB - edgeR >= 40,
+          `aura-${theme}: second pixel from bottom edge must remain visibly blue-tinted (edge=[${edgeR},${edgeB}])`,
+        );
       }
       await page.evaluate((sessionId) => {
         window.runtime.useTerminalStore.getState().toggleReadOnly(sessionId);
