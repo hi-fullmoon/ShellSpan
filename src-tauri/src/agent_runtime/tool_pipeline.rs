@@ -32,32 +32,32 @@ use ephemeral::{
 
 pub(crate) const DEFAULT_NATIVE_APPROVAL_TTL_MS: u64 = 60_000;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 static TEST_NATIVE_APPROVAL_TTL_MS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(DEFAULT_NATIVE_APPROVAL_TTL_MS);
 
 pub(crate) fn native_approval_ttl_ms() -> u64 {
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     {
         TEST_NATIVE_APPROVAL_TTL_MS.load(std::sync::atomic::Ordering::Relaxed)
     }
-    #[cfg(not(test))]
+    #[cfg(not(all(test, unix)))]
     {
         DEFAULT_NATIVE_APPROVAL_TTL_MS
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) struct NativeApprovalTtlGuard(u64);
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 impl Drop for NativeApprovalTtlGuard {
     fn drop(&mut self) {
         TEST_NATIVE_APPROVAL_TTL_MS.store(self.0, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn override_native_approval_ttl_for_test(ttl_ms: u64) -> NativeApprovalTtlGuard {
     let previous = TEST_NATIVE_APPROVAL_TTL_MS.swap(ttl_ms, std::sync::atomic::Ordering::Relaxed);
     NativeApprovalTtlGuard(previous)
