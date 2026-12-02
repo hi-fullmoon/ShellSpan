@@ -542,25 +542,41 @@ fn task_plan_progress_reminder_triggers_after_stale_tool_steps_and_resets_on_upd
     );
     assert!(reminder_for("turn-1").is_none());
 
-    // Two distinct tool steps are still below the threshold (multiple calls in one step count once).
+    // Steps 1-4 stay below the 5-step interval (multiple calls in one step count once).
     append_tool_result("turn-1", "step-2", "run_terminal_command", "c1");
     append_tool_result("turn-1", "step-2", "read_file", "c2");
     append_tool_result("turn-1", "step-3", "run_terminal_command", "c3");
+    append_tool_result("turn-1", "step-4", "run_terminal_command", "c4");
+    append_tool_result("turn-1", "step-5", "run_terminal_command", "c5");
     assert!(reminder_for("turn-1").is_none());
 
-    // Third distinct tool step triggers the compact ephemeral reminder.
-    append_tool_result("turn-1", "step-4", "run_terminal_command", "c4");
-    let reminder = reminder_for("turn-1").expect("reminder should trigger after 3 tool steps");
+    // Fifth distinct tool step triggers the compact ephemeral reminder.
+    append_tool_result("turn-1", "step-6", "run_terminal_command", "c6");
+    let reminder = reminder_for("turn-1").expect("reminder should trigger at 5 tool steps");
     assert!(reminder.starts_with("[Runtime task-plan reminder"));
-    assert!(reminder.contains("3 tool steps"));
+    assert!(reminder.contains("5 tool steps"));
     assert!(reminder.contains("1 inProgress and 1 pending"));
     assert!(reminder.contains("\"id\":\"inspect\""));
     assert!(reminder.contains("\"id\":\"verify\""));
 
+    // Steps 6-9 do not spam the reminder; step 10 triggers the next periodic reminder.
+    for (step, call) in [
+        ("step-7", "c7"),
+        ("step-8", "c8"),
+        ("step-9", "c9"),
+        ("step-10", "c10"),
+    ] {
+        append_tool_result("turn-1", step, "run_terminal_command", call);
+        assert!(reminder_for("turn-1").is_none());
+    }
+    append_tool_result("turn-1", "step-11", "run_terminal_command", "c11");
+    let tenth = reminder_for("turn-1").expect("reminder should trigger again at 10 tool steps");
+    assert!(tenth.contains("10 tool steps"));
+
     // Updating the plan resets the stale step counter.
     append(
         "turn-1",
-        Some("step-5"),
+        Some("step-12"),
         AgentSessionEventPayload::TaskPlan {
             version: 2,
             steps: vec![
@@ -592,15 +608,21 @@ fn task_plan_progress_reminder_triggers_after_stale_tool_steps_and_resets_on_upd
         },
     );
     append("turn-2", None, AgentSessionEventPayload::TurnStart);
-    for (step, call) in [("s1", "t1"), ("s2", "t2"), ("s3", "t3")] {
+    for (step, call) in [
+        ("s1", "t1"),
+        ("s2", "t2"),
+        ("s3", "t3"),
+        ("s4", "t4"),
+        ("s5", "t5"),
+    ] {
         append_tool_result("turn-2", step, "run_terminal_command", call);
     }
     assert!(reminder_for("turn-2").is_none());
 
-    // Once all steps are blocked/completed, no reminder is emitted even after more tool steps.
+    // Once all steps are blocked/completed, no reminder is emitted even after 5 tool steps.
     append(
         "turn-2",
-        Some("s4"),
+        Some("s6"),
         AgentSessionEventPayload::TaskPlan {
             version: 3,
             steps: vec![
@@ -621,7 +643,13 @@ fn task_plan_progress_reminder_triggers_after_stale_tool_steps_and_resets_on_upd
             ],
         },
     );
-    for (step, call) in [("s5", "t5"), ("s6", "t6"), ("s7", "t7")] {
+    for (step, call) in [
+        ("s7", "t7"),
+        ("s8", "t8"),
+        ("s9", "t9"),
+        ("s10", "t10"),
+        ("s11", "t11"),
+    ] {
         append_tool_result("turn-2", step, "run_terminal_command", call);
     }
     assert!(reminder_for("turn-2").is_none());

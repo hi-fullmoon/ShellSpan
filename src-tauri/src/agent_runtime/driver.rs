@@ -2164,7 +2164,7 @@ fn latest_plan_for_turn<'a>(
         .unwrap_or_default()
 }
 
-const TASK_PLAN_REMINDER_STEP_THRESHOLD: usize = 3;
+const TASK_PLAN_REMINDER_STEP_INTERVAL: usize = 5;
 const TASK_PLAN_REMINDER_MAX_STEPS: usize = 32;
 const TASK_PLAN_REMINDER_MAX_TITLE_CHARS: usize = 160;
 
@@ -2223,7 +2223,10 @@ pub(super) fn task_plan_progress_reminder_message(
             }
         }
     }
-    if work_steps.len() < TASK_PLAN_REMINDER_STEP_THRESHOLD {
+    let stale_steps = work_steps.len();
+    if stale_steps < TASK_PLAN_REMINDER_STEP_INTERVAL
+        || !stale_steps.is_multiple_of(TASK_PLAN_REMINDER_STEP_INTERVAL)
+    {
         return None;
     }
     let compact_steps = steps
@@ -2244,8 +2247,8 @@ pub(super) fn task_plan_progress_reminder_message(
         String::new()
     };
     Some(format!(
-        "[Runtime task-plan reminder — not a new user request] {} tool steps have completed since the last update_plan call, and the current turn's plan still has {} inProgress and {} pending steps. If any step's state changed based on observed tool results, call update_plan now before continuing so progress stays current (mark verified steps completed, keep the active step inProgress, or mark blocked/failed with details). Current steps: {}{}",
-        work_steps.len(),
+        "[Runtime task-plan reminder — not a new user request] {} tool steps have completed since the last update_plan call, and the current turn's plan still has {} inProgress and {} pending steps. If any step's state changed based on observed tool results, call update_plan now before continuing so progress stays current (mark verified steps completed, keep the active step inProgress, or mark blocked/failed with details); if the active step is still unchanged, continue without an extra update_plan call. Current steps: {}{}",
+        stale_steps,
         in_progress,
         pending,
         serde_json::to_string(&compact_steps).expect("compact task plan is JSON-serializable"),
