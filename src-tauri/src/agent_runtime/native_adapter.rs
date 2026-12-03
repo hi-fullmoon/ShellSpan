@@ -1855,9 +1855,7 @@ fn check_segment_interactive_editor(words: &[ShellWord]) -> Option<&'static str>
     }
 
     loop {
-        let Some(head) = clean.get(pos) else {
-            return None;
-        };
+        let head = clean.get(pos)?;
         if head.quoted {
             break;
         }
@@ -1979,9 +1977,7 @@ fn check_segment_interactive_editor(words: &[ShellWord]) -> Option<&'static str>
             return None;
         }
         if arg == "-S" {
-            let Some(script) = args.get(arg_index + 1) else {
-                return None;
-            };
+            let script = args.get(arg_index + 1)?;
             if is_vim_bridge_var(&script.text) {
                 arg_index += 2;
                 continue;
