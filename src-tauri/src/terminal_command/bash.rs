@@ -65,6 +65,8 @@ __shellspan_native_prompt() {{
     __shellspan_job_armed_handle=
   fi
   builtin ss_native_input_status "$__shellspan_status" "$PWD"
+  builtin printf '\033]133;A\007'
+  return "$__shellspan_status"
 }}
 __shellspan_prompt_declaration=$(declare -p PROMPT_COMMAND 2>/dev/null)
 __shellspan_prompt_supported=0
@@ -97,4 +99,19 @@ fn bash_bootstrap_embeds_tty_recovery_as_posix_source() {
     assert!(source.contains("__shellspan_saved_prompt_tty=\n"));
     assert!(source.contains("\n__shellspan_recover_prompt_tty() {\n"));
     assert!(!source.contains('\r'));
+}
+
+#[test]
+fn bash_bootstrap_emits_prompt_start_marker_after_native_status() {
+    let source = bootstrap_source(Path::new("/tmp/adapter.so"), Path::new("/tmp/control")).unwrap();
+    let status = source
+        .find("builtin ss_native_input_status \"$__shellspan_status\" \"$PWD\"")
+        .expect("native status call");
+    let marker = source
+        .find("builtin printf '\\033]133;A\\007'")
+        .expect("OSC 133;A prompt boundary");
+    let preserve_status = source
+        .find("return \"$__shellspan_status\"")
+        .expect("exit status preservation");
+    assert!(status < marker && marker < preserve_status);
 }

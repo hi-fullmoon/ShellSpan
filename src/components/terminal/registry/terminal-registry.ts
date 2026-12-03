@@ -13,6 +13,7 @@ import { createTerminalResizeHandler, installTerminalScrollbarVisibility, measur
 import { installTerminalEdgeBackground } from './terminal-edge-background';
 import { installTerminalCommandDecorations } from './terminal-command-decorations';
 import { attachNativeInputDisplay, type NativeInputDisplayController } from '@/lib/terminal/native-input-display';
+import { installPartialLinePromptGuard } from '@/lib/terminal/partial-line-prompt';
 import { attachRawInputDisplay } from '@/lib/terminal/raw-input-display';
 import { observeNativePromptOrigin } from '@/lib/terminal/native-prompt-origin';
 import { terminalInputReadiness } from '../terminal-input-readiness';
@@ -263,6 +264,7 @@ class TerminalControllerImpl implements TerminalController {
   private resizeRetryTimer: number | null = null;
   private resizeRetryAttempts = 0;
   private edgeBackground?: IDisposable;
+  private partialLinePromptGuard: IDisposable;
   private commandDecorations: ReturnType<typeof installTerminalCommandDecorations>;
   private scrollbarVisibility?: IDisposable;
   private pendingOutputCharacters = 0;
@@ -324,6 +326,7 @@ class TerminalControllerImpl implements TerminalController {
     this.searchAddon = new TerminalSearchAddon();
     this.terminal.loadAddon(this.fitAddon);
     this.terminal.loadAddon(this.searchAddon);
+    this.partialLinePromptGuard = installPartialLinePromptGuard(this.terminal);
     this.commandDecorations = this.installInputRendering(ptyInfo);
 
     this.container = document.createElement('div');
@@ -1692,6 +1695,7 @@ class TerminalControllerImpl implements TerminalController {
     this.clearListeners();
     this.linkProviderDisposable?.dispose();
     this.edgeBackground?.dispose();
+    this.partialLinePromptGuard.dispose();
     this.commandDecorations.dispose();
     this.nativeDisplay?.dispose();
     this.rawDisplay?.dispose();

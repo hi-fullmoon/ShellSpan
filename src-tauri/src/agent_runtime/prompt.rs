@@ -562,12 +562,29 @@ fn specialize_tools_for_target(tools: &mut [AgentRequestToolSchema], header: &Ag
             command.description.push_str(" Never edit sudoers, use visudo, or ask the user to change sudo policy to run an Agent command.");
             command.description.push_str(" Bound commands execute directly in the shared interactive shell: never run exit, logout, exec, or top-level shell-exit options such as set -e or set -o errexit that persist and terminate the terminal on a later error; wrap fail-fast scripts in a subshell such as ( set -e; ... ) or bash -ec.");
             command.description.push_str(" Keep full-screen programs such as Vim attached to the shared terminal for input and output. On Unix, keep terminal stdin even for scripted keystrokes such as vim -s <key-file> <path>. Never pipe stdin or redirect it to /dev/null for full-screen Vim. If an explicit stdin redirect is needed, use < /dev/tty. Otherwise Vim can exit successfully while leaving the shared terminal in a broken mode. For live Agent interaction, use the available terminal input tools after command observation ends.");
+            let independent_background = header.target.as_ref().is_some_and(|target| {
+                target.local_sandbox_required.is_none()
+                    && target.remote_sandbox_required != Some(true)
+                    && (target.kind == "local"
+                        || (target.kind == "remote" && target.profile_id.is_some()))
+            });
+            if independent_background {
+                if let Some(background) = command.input_schema["properties"]
+                    .get_mut("background")
+                    .and_then(serde_json::Value::as_object_mut)
+                {
+                    background.insert(
+                        "description".into(),
+                        json!("Run asynchronously in an independent non-PTY background proc-* process with isolated stdout/stderr and without temporary interactive shell variables or aliases. Never use background=true for full-screen interactive programs such as Vim or Neovim."),
+                    );
+                }
+            }
             if header.parent_session_id.is_none() {
                 command.description.push_str(" Use handoffToUser=true when the user asks to open Vim or another full-screen interactive program for their own use. On a confirmed handoff, tell the user the terminal is theirs and finish the turn.");
                 if header.target.as_ref().is_some_and(|target| {
                     target.kind == "remote" && target.remote_sandbox_required != Some(true)
                 }) {
-                    command.description.push_str(" On a bound SSH terminal, when opening Vim or Neovim for the user without clean or debugging flags (such as --clean or -u), pass -S \"$SHELLSPAN_VIM_BRIDGE\" before file paths so the editor attaches automatically.");
+                    command.description.push_str(" On a bound SSH terminal, when opening Vim or Neovim for the user without clean or debugging flags (such as --clean or -u), pass -S \"$SHELLSPAN_VIM_BRIDGE\" before file paths in the foreground (never with background=true) so the editor attaches to the bound PTY automatically.");
                 }
             } else if let Some(properties) = command.input_schema["properties"].as_object_mut() {
                 properties.remove("handoffToUser");
@@ -1486,11 +1503,25 @@ mod tests {
 
         session.execution_surface = crate::agent_runtime::AgentExecutionSurface::BoundTerminal;
         session.target.as_mut().unwrap().kind = "remote".into();
-        let bound = description(&session);
+        session.target.as_mut().unwrap().profile_id = Some("profile-remote".into());
+        let bound_tool =
+            assemble_model_input(&session, crate::agent_runtime::default_model_tools())
+                .tools
+                .into_iter()
+                .find(|tool| tool.name == "run_terminal_command")
+                .unwrap();
+        let bound = bound_tool.description;
         assert!(bound.contains("keep terminal stdin even for scripted keystrokes"));
         assert!(bound.contains("Never pipe stdin or redirect it to /dev/null"));
         assert!(bound.contains("use < /dev/tty"));
         assert!(bound.contains("-S \"$SHELLSPAN_VIM_BRIDGE\""));
+        assert!(bound.contains("never with background=true"));
+        assert!(bound_tool
+            .input_schema
+            .pointer("/properties/background/description")
+            .and_then(serde_json::Value::as_str)
+            .unwrap()
+            .contains("Never use background=true for full-screen interactive programs"));
 
         session.target.as_mut().unwrap().kind = "local".into();
         assert!(!description(&session).contains("-S \"$SHELLSPAN_VIM_BRIDGE\""));
