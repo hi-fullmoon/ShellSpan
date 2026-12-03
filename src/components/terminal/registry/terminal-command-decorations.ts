@@ -1,6 +1,5 @@
 import type { IDisposable, IMarker, Terminal } from '@xterm/xterm';
 import type { NativeInputDisplayBinding } from '@/lib/terminal/native-input-display';
-import { ensurePromptStartsOnFreshLine } from '@/lib/terminal/partial-line-prompt';
 import { agentTerminalLeaseState } from '../agent-terminal-lease-state';
 
 interface CommandRange {
@@ -217,7 +216,6 @@ export function installTerminalCommandDecorations(
     })
     : terminal.parser.registerOscHandler(133, data => {
       if (data === 'A' && terminal.buffer.active.type === 'normal') {
-        ensurePromptStartsOnFreshLine(terminal);
         const pending = pendingCommands[0];
         if (pending?.anchored) {
           if (pending.range) remove(pending.range);

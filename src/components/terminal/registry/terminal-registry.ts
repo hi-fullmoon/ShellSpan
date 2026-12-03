@@ -13,7 +13,7 @@ import { createTerminalResizeHandler, installTerminalScrollbarVisibility, measur
 import { installTerminalEdgeBackground } from './terminal-edge-background';
 import { installTerminalCommandDecorations } from './terminal-command-decorations';
 import { attachNativeInputDisplay, type NativeInputDisplayController } from '@/lib/terminal/native-input-display';
-import { installPartialLinePromptGuard } from '@/lib/terminal/partial-line-prompt';
+import { createPartialLinePromptWriter, type PartialLinePromptWriter } from '@/lib/terminal/partial-line-prompt';
 import { attachRawInputDisplay } from '@/lib/terminal/raw-input-display';
 import { observeNativePromptOrigin } from '@/lib/terminal/native-prompt-origin';
 import { terminalInputReadiness } from '../terminal-input-readiness';
@@ -265,7 +265,7 @@ class TerminalControllerImpl implements TerminalController {
   private resizeRetryTimer: number | null = null;
   private resizeRetryAttempts = 0;
   private edgeBackground?: IDisposable;
-  private partialLinePromptGuard: IDisposable;
+  private terminalWriter: PartialLinePromptWriter;
   private commandDecorations: ReturnType<typeof installTerminalCommandDecorations>;
   private scrollbarVisibility?: IDisposable;
   private pendingOutputCharacters = 0;
@@ -328,7 +328,7 @@ class TerminalControllerImpl implements TerminalController {
     this.searchAddon = new TerminalSearchAddon();
     this.terminal.loadAddon(this.fitAddon);
     this.terminal.loadAddon(this.searchAddon);
-    this.partialLinePromptGuard = installPartialLinePromptGuard(this.terminal);
+    this.terminalWriter = createPartialLinePromptWriter(this.terminal);
     this.commandDecorations = this.installInputRendering(ptyInfo);
 
     this.container = document.createElement('div');
@@ -458,8 +458,8 @@ class TerminalControllerImpl implements TerminalController {
     const display = this.nativeDisplay;
     const rawDisplay = this.rawDisplay;
     this.nativeDisplay = undefined;
+    await new Promise<void>(resolve => this.terminalWriter.write('', resolve));
     if (display) await display.closeAfterPendingOutput();
-    else await new Promise<void>(resolve => this.terminal.write('', resolve));
     rawDisplay?.dispose();
     if (this.rawDisplay === rawDisplay) this.rawDisplay = undefined;
   }
@@ -750,14 +750,15 @@ class TerminalControllerImpl implements TerminalController {
           snapshotNeeded = false;
           const snapshot = await invokeGetTerminalDisplaySnapshot(sessionId, restore);
           if (!isCurrent() || recoveryFailed) return;
-          await new Promise<void>((resolve) => this.terminal.write('', resolve));
+          await new Promise<void>((resolve) => this.terminalWriter.write('', resolve));
           if (!isCurrent() || recoveryFailed) return;
           this.terminal.resize(snapshot.columns, snapshot.rows);
+          this.terminalWriter.reset();
           this.terminal.reset();
           clearTerminalOutput(sessionId);
           this.recentOutputTail = '';
           replay.apply(snapshot);
-          await new Promise<void>((resolve) => this.terminal.write('', resolve));
+          await new Promise<void>((resolve) => this.terminalWriter.write('', resolve));
         } while (isCurrent() && !recoveryFailed && snapshotNeeded);
         if (isCurrent() && !recoveryFailed && replay.ready()) {
           this.restoringDisplay = false;
@@ -823,7 +824,7 @@ class TerminalControllerImpl implements TerminalController {
           if (this.disposed || sessionId !== this.sessionId) return;
           // A standard ST closes only the old stream's partial escape.
           this.emitDisplayOutput('\u001b\\', 'local');
-          this.terminal.write('\u001b\\', this.displayOutputParsedCallback('\u001b\\', 'local'));
+          this.terminalWriter.write('\u001b\\', this.displayOutputParsedCallback('\u001b\\', 'local'));
           showClosed();
         });
       }
@@ -942,7 +943,7 @@ class TerminalControllerImpl implements TerminalController {
     }
     this.emitDisplayOutput(chunk, 'session');
     const parsed = this.displayOutputParsedCallback(chunk, 'session');
-    this.terminal.write(chunk, () => {
+    this.terminalWriter.write(chunk, () => {
       parsed?.();
       if (this.disposed || generation !== this.outputGeneration) return;
       this.pendingOutputCharacters = Math.max(0, this.pendingOutputCharacters - length);
@@ -1352,7 +1353,7 @@ class TerminalControllerImpl implements TerminalController {
           let settled = false;
           const finish = (value: boolean) => {if (settled) return;settled = true;clearTimeout(timer);resolve(value);};
           const timer = setTimeout(() => finish(false), Math.max(1, end - Date.now()));
-          this.terminal.write('', () => finish(true));
+          this.terminalWriter.write('', () => finish(true));
         });
         if (!drained) return;
         if (!current()) return;
@@ -1516,7 +1517,7 @@ class TerminalControllerImpl implements TerminalController {
 
   write(chunk: string): void {
     this.emitDisplayOutput(chunk, 'local');
-    this.terminal.write(chunk, this.displayOutputParsedCallback(chunk, 'local'));
+    this.terminalWriter.write(chunk, this.displayOutputParsedCallback(chunk, 'local'));
   }
 
   private failureMessage: string | undefined;
@@ -1527,7 +1528,7 @@ class TerminalControllerImpl implements TerminalController {
     if (this.failureMessage === message) return;
     this.failureMessage = message;
     this.emitDisplayOutput('\r\n\u001b[?25l', 'local');
-    this.terminal.write('\r\n\u001b[?25l', this.displayOutputParsedCallback('\r\n\u001b[?25l', 'local'));
+    this.terminalWriter.write('\r\n\u001b[?25l', this.displayOutputParsedCallback('\r\n\u001b[?25l', 'local'));
     const willAutoReconnect = this.hasConnected
       && this.unlisten.closed !== undefined
       && this.preferences.autoReconnect
@@ -1585,7 +1586,7 @@ class TerminalControllerImpl implements TerminalController {
     this.hasConnected = this.getStatus(sessionId) === 'connected';
     if (!options?.resetBuffer) {
       this.emitDisplayOutput('\u001b[?25h', 'local');
-      this.terminal.write('\u001b[?25h', this.displayOutputParsedCallback('\u001b[?25h', 'local'));
+      this.terminalWriter.write('\u001b[?25h', this.displayOutputParsedCallback('\u001b[?25h', 'local'));
     }
     const previousSessionId = this.sessionId;
     terminalInputReadiness.finish(previousSessionId);
@@ -1637,6 +1638,7 @@ class TerminalControllerImpl implements TerminalController {
       // parser mutation, or replaying a separately stored copy of the text.
       this.terminal.options.windowsPty = resolveWindowsPty(ptyInfo);
       if (options?.resetBuffer) {
+        this.terminalWriter.reset();
         this.terminal.reset();
         this.terminal.clearSelection();
       } else {
@@ -1644,7 +1646,7 @@ class TerminalControllerImpl implements TerminalController {
           ? `\u001b\\\u001b[${this.terminal.rows};1H${'\r\n'.repeat(this.terminal.rows)}\u001b[H`
           : '\u001b\\';
         this.emitDisplayOutput(boundary, 'local');
-        this.terminal.write(boundary, this.displayOutputParsedCallback(boundary, 'local'));
+        this.terminalWriter.write(boundary, this.displayOutputParsedCallback(boundary, 'local'));
       }
       this.commandDecorations = this.installInputRendering(ptyInfo);
       return this.startListenerSetup(true);
@@ -1778,7 +1780,7 @@ class TerminalControllerImpl implements TerminalController {
     this.clearListeners();
     this.linkProviderDisposable?.dispose();
     this.edgeBackground?.dispose();
-    this.partialLinePromptGuard.dispose();
+    this.terminalWriter.dispose();
     this.commandDecorations.dispose();
     this.nativeDisplay?.dispose();
     this.rawDisplay?.dispose();

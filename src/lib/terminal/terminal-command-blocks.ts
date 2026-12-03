@@ -1,6 +1,5 @@
 import type { IMarker, Terminal } from '@xterm/xterm';
 import type { TerminalCommandLifecycleEvent } from '@/types';
-import { ensurePromptStartsOnFreshLine } from './partial-line-prompt';
 
 interface Position {
   marker: IMarker;
@@ -60,7 +59,6 @@ export function createTerminalCommandBlocks(terminal: Terminal) {
   const osc = terminal.parser.registerOscHandler(133, (payload) => {
     if (terminal.buffer.active.type !== 'normal') return false;
     if (payload === 'A') {
-      ensurePromptStartsOnFreshLine(terminal);
       pendingPrompt?.dispose();
       pendingPrompt = terminal.registerMarker(0);
       return false;
