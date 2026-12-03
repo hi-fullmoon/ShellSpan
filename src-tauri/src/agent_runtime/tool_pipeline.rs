@@ -3008,7 +3008,8 @@ impl AgentToolPipeline {
             loaded.validate()?;
             super::skills::unchanged_by_redaction(&loaded)?;
         }
-        if data_size > MAX_INLINE_TOOL_DATA_BYTES && !complete_skill {
+        let inline_result_read = request.model_call.name == super::tool_output::READ_TOOL_RESULT;
+        if data_size > MAX_INLINE_TOOL_DATA_BYTES && !complete_skill && !inline_result_read {
             let artifact = self.artifacts.store_json(
                 &request.session_id,
                 "tool-result",
@@ -3895,6 +3896,148 @@ mod ephemeral_terminal_result_tests {
             })
             .collect();
         assert_eq!(results, vec!["spawn-1", "spawn-2"]);
+    }
+
+    #[tokio::test]
+    async fn read_tool_result_default_page_stays_inline_without_chaining_artifacts() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = AgentSessionStore::default();
+        sessions.configure(dir.path().to_path_buf()).unwrap();
+        let artifacts = AgentArtifactStore::default();
+        artifacts.configure(dir.path()).unwrap();
+        let target: AgentSessionTarget = serde_json::from_value(serde_json::json!({
+            "kind": "local",
+            "targetId": "local-1",
+            "sessionId": "terminal-1",
+            "cwd": dir.path().to_string_lossy().to_string(),
+        }))
+        .unwrap();
+        sessions
+            .create(super::super::CreateAgentSessionRequest {
+                session_id: "result-read-inline".into(),
+                task_id: "task-result-read".into(),
+                goal: "read stored tool result without re-offloading".into(),
+                parent_session_id: None,
+                continued_from_session_id: None,
+                target: Some(target),
+                permission_mode: Some(super::super::AgentSessionPermissionMode::Operator),
+                execution_surface: super::super::AgentExecutionSurface::Direct,
+                success_criteria: vec![],
+                capability_scope: None,
+                subagent: None,
+            })
+            .unwrap();
+        let large_text = "\"vimrc line\"\n".repeat(900);
+        let stored = artifacts
+            .store_json(
+                "result-read-inline",
+                "tool-result",
+                "Output for read_file",
+                &serde_json::json!({ "path": "/root/.vimrc", "content": large_text }),
+            )
+            .unwrap();
+        super::super::tool_output::publish_artifact(
+            &sessions,
+            "result-read-inline",
+            "turn-1",
+            "step-1",
+            &stored,
+        )
+        .unwrap();
+
+        let registry = super::super::AgentRegistry::default();
+        let provider: crate::ai::AiProviderConfig = serde_json::from_value(serde_json::json!({
+            "profile": "ollama",
+            "id": "ollama",
+            "kind": "ollama",
+            "baseUrl": "http://127.0.0.1:11434",
+            "model": "qwen3",
+            "requiresApiKey": false,
+        }))
+        .unwrap();
+        use crate::llm::adapter::ModelAdapterFactory;
+        let adapter = crate::llm::registry::HttpModelAdapterFactory
+            .create(provider.clone(), None)
+            .unwrap();
+        let _handle = registry
+            .attach(
+                sessions.clone(),
+                "result-read-inline".into(),
+                provider,
+                adapter,
+            )
+            .unwrap();
+        let entry = registry.get("result-read-inline").unwrap().unwrap();
+        let pipeline = AgentToolPipeline::new(
+            registry,
+            sessions.clone(),
+            Default::default(),
+            Arc::new(NativeToolRuntimeSlot::default()),
+            artifacts,
+            OrchestrationToolRuntimeSlot::default(),
+            Default::default(),
+        );
+        let calls = vec![ModelToolCall {
+            call_id: "read-page-1".into(),
+            provider_call_id: None,
+            name: super::super::tool_output::READ_TOOL_RESULT.into(),
+            arguments: serde_json::json!({ "artifactId": stored.artifact_id }),
+        }];
+
+        let settlement = pipeline
+            .process_model_calls(&entry, "turn-1", "step-2", "req-2", calls)
+            .await
+            .unwrap();
+        assert!(matches!(settlement, ToolPipelineSettlement::Completed));
+
+        let events = sessions.all_events("result-read-inline").unwrap();
+        let artifact_events: Vec<&str> = events
+            .iter()
+            .filter_map(|event| match &event.payload {
+                AgentSessionEventPayload::ContextArtifact { artifact_id, .. } => {
+                    Some(artifact_id.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            artifact_events,
+            vec![stored.artifact_id.as_str()],
+            "read_tool_result must never offload its own page into a chained artifact"
+        );
+        let data = events
+            .iter()
+            .find_map(|event| match &event.payload {
+                AgentSessionEventPayload::ToolResult {
+                    call_id,
+                    status,
+                    data,
+                    ..
+                } if call_id == "read-page-1" => {
+                    assert_eq!(*status, AgentToolResultStatus::Completed);
+                    data.clone()
+                }
+                _ => None,
+            })
+            .expect("read_tool_result ToolResult event");
+        assert_eq!(data["artifactRef"], serde_json::json!(stored.artifact_id));
+        assert!(data.get("truncated").is_none());
+        assert_eq!(
+            data["readBytes"],
+            serde_json::json!(super::super::tool_output::READ_TOOL_RESULT_PAGE_BYTES)
+        );
+        let excerpt = data["untrustedExcerpt"]
+            .as_str()
+            .expect("inline untrustedExcerpt");
+        assert_eq!(
+            excerpt.len(),
+            super::super::tool_output::READ_TOOL_RESULT_PAGE_BYTES
+        );
+        assert!(excerpt.contains("vimrc line"));
+        assert!(
+            serde_json::to_vec(&data).unwrap().len() > MAX_INLINE_TOOL_DATA_BYTES,
+            "test must cover a default page whose serialized JSON exceeds MAX_INLINE_TOOL_DATA_BYTES"
+        );
     }
 
     #[test]

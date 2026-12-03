@@ -53,13 +53,25 @@ endfunction
 function! s:file_path(root) abort
     let path = simplify(expand('%:p'))
     if empty(path) || &l:buftype !=# '' || path =~# '[[:cntrl:]]'
-                \ || resolve(path) !=# path || getftype(path) !=# 'file'
-                \ || !s:inside(path, a:root) || !filereadable(path)
+                \ || resolve(path) !=# path || !s:inside(path, a:root)
+        call s:fail('unsupportedFile')
+    endif
+    let ftype = getftype(path)
+    if ftype ==# 'file'
+        if !filereadable(path) || getfsize(path) > s:limit
+            call s:fail('unsupportedFile')
+        endif
+    elseif ftype ==# ''
+        let dir = fnamemodify(path, ':h')
+        if empty(dir) || !isdirectory(dir) || resolve(dir) !=# dir
+            call s:fail('unsupportedFile')
+        endif
+    else
         call s:fail('unsupportedFile')
     endif
     if &encoding !=# 'utf-8' || (&l:fileencoding !=# '' && &l:fileencoding !=# 'utf-8')
                 \ || &l:binary || index(['unix', 'dos'], &l:fileformat) < 0
-                \ || getfsize(path) > s:limit || line2byte(line('$') + 1) > s:limit
+                \ || line2byte(line('$') + 1) > s:limit
         call s:fail('unsupportedFile')
     endif
     return path
@@ -107,8 +119,8 @@ function! s:baseline(buffer) abort
     return get(s:baselines, a:buffer, {})
 endfunction
 
-function! s:record_baseline(buffer, path, disk) abort
-    let s:baselines[a:buffer] = {'path': a:path, 'digest': a:disk}
+function! s:record_baseline(buffer, path, disk, is_new) abort
+    let s:baselines[a:buffer] = {'path': a:path, 'digest': a:disk, 'newFile': a:is_new ? 1 : 0}
     if has_key(s:conflicts, a:buffer)
         call remove(s:conflicts, a:buffer)
     endif
@@ -132,9 +144,15 @@ function! s:remember_current(buffer, file) abort
         if !empty(a:file) && simplify(fnamemodify(a:file, ':p')) !=# path
             return
         endif
+        if getftype(path) ==# ''
+            if !&l:modified && getline(1, '$') ==# [''] && wordcount().bytes == 0
+                call s:record_baseline(a:buffer, path, '', 1)
+            endif
+            return
+        endif
         let digest = s:disk_digest(path)
         if s:buffer_digest(0) ==# digest
-            call s:record_baseline(a:buffer, path, digest)
+            call s:record_baseline(a:buffer, path, digest, 0)
         endif
     catch
         " These events also run during ordinary manual editing of unsupported files.
@@ -235,6 +253,25 @@ function! s:check_disk(state) abort
     if baseline !=# s:baseline(a:state.bufferId)
         call s:fail('snapshotChanged')
     endif
+    if get(baseline, 'newFile', 0)
+        if has_key(s:conflicts, a:state.bufferId) || getftype(a:state.path) !=# ''
+                    \ || resolve(a:state.path) !=# a:state.path
+            let s:conflicts[a:state.bufferId] = 1
+            call s:fail('diskChanged')
+        endif
+        let dir = fnamemodify(a:state.path, ':h')
+        if empty(dir) || !isdirectory(dir) || resolve(dir) !=# dir
+            call s:fail('unsupportedFile')
+        endif
+        if filewritable(dir) != 2
+            call s:fail('readOnly')
+        endif
+        return
+    endif
+    if getftype(a:state.path) !=# 'file' || resolve(a:state.path) !=# a:state.path
+        let s:conflicts[a:state.bufferId] = 1
+        call s:fail('diskChanged')
+    endif
     call s:check_links(a:state.path)
     if s:disk_digest(a:state.path) !=# baseline.digest || has_key(s:conflicts, a:state.bufferId)
         let s:conflicts[a:state.bufferId] = 1
@@ -243,6 +280,8 @@ function! s:check_disk(state) abort
     if exists('#FileChangedShell')
         call s:fail('unsupportedChangeHook')
     endif
+    let saved_confirm = &confirm
+    let &confirm = 0
     augroup ShellSpanVimBridgeCheck
         autocmd!
         autocmd FileChangedShell * call <SID>file_changed()
@@ -251,6 +290,7 @@ function! s:check_disk(state) abort
         execute 'checktime ' . a:state.bufferId
     finally
         autocmd! ShellSpanVimBridgeCheck
+        let &confirm = saved_confirm
     endtry
     if has_key(s:conflicts, a:state.bufferId)
         call s:fail('diskChanged')
@@ -284,18 +324,22 @@ function! s:save(request, state) abort
     call s:check_disk(a:state)
     call s:assert_snapshot(a:request)
     let expected = s:buffer_digest(1)
+    let saved_confirm = &confirm
+    let &confirm = 0
     try
         silent write
         let disk = s:disk_digest(a:state.path)
         let current = s:state(a:request.root)
     catch
         call s:fail('saveUnverified')
+    finally
+        let &confirm = saved_confirm
     endtry
     if disk !=# expected || current.modified || current.bufferId != a:state.bufferId
                 \ || current.windowId != a:state.windowId || current.path !=# a:state.path
         call s:fail('saveUnverified')
     endif
-    call s:record_baseline(current.bufferId, current.path, disk)
+    call s:record_baseline(current.bufferId, current.path, disk, 0)
     return current
 endfunction
 
@@ -543,6 +587,8 @@ augroup ShellSpanVimBridge
     autocmd VimSuspend * call <SID>suspend()
     autocmd VimResume * call <SID>resume()
     autocmd BufReadPre,BufFilePost,BufWipeout * call <SID>forget_baseline(str2nr(expand('<abuf>')))
+    autocmd BufNewFile * call <SID>forget_baseline(str2nr(expand('<abuf>')))
+                \ | call <SID>remember_current(str2nr(expand('<abuf>')), expand('<afile>'))
     autocmd BufReadPost,BufWritePost * call <SID>remember_current(str2nr(expand('<abuf>')), expand('<afile>'))
     autocmd BufLeave,WinLeave * let s:window_generation += 1
 augroup END

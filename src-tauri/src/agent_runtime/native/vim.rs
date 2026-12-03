@@ -9,6 +9,24 @@ use crate::terminal_vim_bridge::{
     EditorSnapshot, EditorTarget, InsertArguments,
 };
 
+fn editor_rejection_summary(code: EditorError) -> &'static str {
+    match code {
+        EditorError::EditorNotReady => "The editor is attached, but it is not ready in Normal mode (it may be in Insert, Visual, Command-line, or a confirmation prompt, suspended, or not in the foreground). Ask the user to return to Normal mode or dismiss any open prompt in the editor before continuing.",
+        EditorError::UnsupportedFile => "The active editor buffer is not a supported UTF-8 named file inside the workspace (for example, unnamed, special buffer, symlink, binary, missing parent directory, or larger than 1 MiB). Never create or modify the disk file externally to work around this; ask the user to open a supported file in the editor.",
+        EditorError::SnapshotChanged => "The editor buffer, cursor, or window changed after the snapshot was taken. Re-inspect the buffer before taking further action.",
+        EditorError::NotEditable => "The active editor buffer is not modifiable or exceeds the editable size limit.",
+        EditorError::UnsupportedCursor => "The editor cursor is not at a valid UTF-8 character boundary. Ask the user to move the cursor or insert at start/end.",
+        EditorError::DiskBaselineUnavailable => "The editor has no verified disk version for this buffer. Ask the user to compare the on-disk file with their edits and save it manually if intended.",
+        EditorError::MultipleHardLinks => "The file has multiple hard links. The editor did not save it.",
+        EditorError::DiskChanged => "The file on disk changed since this buffer was read or saved. The editor did not overwrite it.",
+        EditorError::UnsupportedChangeHook => "The editor has a custom FileChangedShell autocommand that prevents safe save verification. Ask the user to save manually.",
+        EditorError::ReadOnly => "The active buffer or target directory is read-only. The editor did not save it.",
+        EditorError::UnsavedChanges => "The editor has unsaved changes. Leave it open and ask the user whether to save or discard them.",
+        EditorError::OperationExpired => "The prepared editor operation expired before commit. Re-inspect the buffer before retrying.",
+        _ => "The editor refused the operation. The requested action did not run.",
+    }
+}
+
 impl NativeToolEngine {
     pub(super) fn execute_vim_tool(
         &self,
@@ -99,13 +117,7 @@ impl NativeToolEngine {
             match reply {
             EditorReply::Rejected { code } => result(
                 AgentToolResultStatusNative::Rejected,
-                match code {
-                    EditorError::DiskBaselineUnavailable => "The editor has no verified disk version for this buffer. Ask the user to compare the on-disk file with their edits and save it manually if intended.",
-                    EditorError::MultipleHardLinks => "The file has multiple hard links. The editor did not save it.",
-                    EditorError::DiskChanged => "The file on disk changed since this buffer was read or saved. The editor did not overwrite it.",
-                    EditorError::UnsavedChanges => "The editor has unsaved changes. Leave it open and ask the user whether to save or discard them.",
-                    _ => "The editor refused the operation. The requested mutation did not run.",
-                },
+                editor_rejection_summary(code),
                 json!({ "reason": code }),
             ),
             EditorReply::Uncertain { code } => result(
@@ -320,5 +332,28 @@ impl NativeToolEngine {
                 Err(failure) => failed(failure),
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::editor_rejection_summary;
+    use crate::terminal_vim_bridge::EditorError;
+
+    #[test]
+    fn editor_rejection_summary_explains_non_normal_mode_and_unsupported_files() {
+        let not_ready = editor_rejection_summary(EditorError::EditorNotReady);
+        assert!(not_ready.contains("Normal mode"));
+        assert!(not_ready.contains("confirmation prompt"));
+
+        let unsupported = editor_rejection_summary(EditorError::UnsupportedFile);
+        assert!(unsupported.contains("UTF-8"));
+        assert!(unsupported.contains("Never create or modify the disk file externally"));
+
+        let read_only = editor_rejection_summary(EditorError::ReadOnly);
+        assert!(read_only.contains("read-only"));
+
+        let snapshot_changed = editor_rejection_summary(EditorError::SnapshotChanged);
+        assert!(snapshot_changed.contains("Re-inspect"));
     }
 }

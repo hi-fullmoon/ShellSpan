@@ -762,6 +762,96 @@ fn isolated_ssh_vim_bridge_guards_disk_versions_and_resumes() {
             assert_eq!(disk(&terminal, &format!("{root}/{file}")), bytes);
         }
 
+        // A brand-new file buffer ([New]) that does not exist on disk yet must be inspectable,
+        // editable, and savable without triggering W13 or requiring external touch workarounds.
+        let fresh = format!("{root}/fresh-poem.txt");
+        editor_command(&mut terminal, &mut bridge, ":edit! fresh-poem.txt");
+        let fresh_observed = inspect(&mut terminal, &mut bridge, &root);
+        assert_eq!(fresh_observed.path, fresh);
+        assert!(!fresh_observed.modified);
+        let fresh_insert = prepare(
+            &mut terminal,
+            &mut bridge,
+            &root,
+            fresh_observed,
+            EditAction::Insert {
+                position: InsertPosition::Start,
+                text: "new file line 1\nnew file line 2".into(),
+            },
+        );
+        let EditorReply::Inserted {
+            snapshot: fresh_inserted,
+        } = commit(&mut terminal, &mut bridge, fresh_insert)
+        else {
+            panic!("{editor} expected insertion into new file buffer");
+        };
+        assert_eq!(fresh_inserted.line_count, 2);
+        let fresh_save = prepare(
+            &mut terminal,
+            &mut bridge,
+            &root,
+            fresh_inserted,
+            EditAction::Save,
+        );
+        assert!(
+            matches!(
+                commit(&mut terminal, &mut bridge, fresh_save),
+                EditorReply::Saved { .. }
+            ),
+            "{editor} should save a brand-new file buffer cleanly"
+        );
+        assert_eq!(
+            disk(&terminal, &fresh),
+            "new file line 1\nnew file line 2\n"
+        );
+
+        // If a [New] buffer's path is created externally before saving (even as 0 bytes),
+        // save must reject cleanly with DiskChanged instead of blocking Vim on W13.
+        let raced = format!("{root}/raced-new.txt");
+        editor_command(&mut terminal, &mut bridge, ":edit! raced-new.txt");
+        let raced_observed = inspect(&mut terminal, &mut bridge, &root);
+        let raced_insert = prepare(
+            &mut terminal,
+            &mut bridge,
+            &root,
+            raced_observed,
+            EditAction::Insert {
+                position: InsertPosition::Start,
+                text: "draft before external touch".into(),
+            },
+        );
+        let EditorReply::Inserted {
+            snapshot: raced_inserted,
+        } = commit(&mut terminal, &mut bridge, raced_insert)
+        else {
+            panic!("{editor} expected insertion into raced new file buffer");
+        };
+        terminal.session.set_blocking(true);
+        run_ssh_setup_command(&terminal.session, &format!(": > {raced}")).unwrap();
+        terminal.session.set_blocking(false);
+        let raced_save = prepare(
+            &mut terminal,
+            &mut bridge,
+            &root,
+            raced_inserted,
+            EditAction::Save,
+        );
+        assert!(
+            matches!(
+                commit(&mut terminal, &mut bridge, raced_save),
+                EditorReply::Rejected {
+                    code: EditorError::DiskChanged
+                }
+            ),
+            "{editor} must reject externally created [New] target without blocking on W13"
+        );
+        assert_eq!(disk(&terminal, &raced), "");
+        // Editor must remain responsive in Normal mode immediately after the conflict rejection.
+        let post_race = inspect(&mut terminal, &mut bridge, &root);
+        assert_eq!(post_race.path, raced);
+        assert!(post_race.modified);
+        editor_command(&mut terminal, &mut bridge, ":edit! crlf.txt");
+
         if editor == "vim" {
             let observed = inspect(&mut terminal, &mut bridge, &root);
             let prepared = prepare(
