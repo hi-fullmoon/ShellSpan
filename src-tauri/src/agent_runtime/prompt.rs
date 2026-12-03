@@ -580,11 +580,11 @@ fn specialize_tools_for_target(tools: &mut [AgentRequestToolSchema], header: &Ag
                 }
             }
             if header.parent_session_id.is_none() {
-                command.description.push_str(" Use handoffToUser=true when the user asks to open Vim or another full-screen interactive program for their own use. On a confirmed handoff, tell the user the terminal is theirs and finish the turn.");
+                command.description.push_str(" Always set handoffToUser=true when launching an interactive full-screen program such as Vim, Neovim, or nano in the bound terminal (never run interactive Vim/Neovim with handoffToUser=false). On a confirmed handoff, tell the user the terminal is theirs and finish the turn unless the SSH Vim bridge attached and the task asks you to edit inside that live Vim session.");
                 if header.target.as_ref().is_some_and(|target| {
                     target.kind == "remote" && target.remote_sandbox_required != Some(true)
                 }) {
-                    command.description.push_str(" On a bound SSH terminal, when opening Vim or Neovim for the user without clean or debugging flags (such as --clean or -u), pass -S \"$SHELLSPAN_VIM_BRIDGE\" before file paths in the foreground (never with background=true) so the editor attaches to the bound PTY automatically.");
+                    command.description.push_str(" On a bound SSH terminal, when opening Vim or Neovim interactively without clean or debugging flags (such as --clean or -u), pass -S \"$SHELLSPAN_VIM_BRIDGE\" before file paths in the foreground with handoffToUser=true (never with background=true) so the editor attaches to the bound PTY automatically; once handed off and attached, use inspect_vim_buffer, insert_vim_text, save_vim_buffer, and close_vim_editor instead of run_terminal_command.");
                 }
             } else if let Some(properties) = command.input_schema["properties"].as_object_mut() {
                 properties.remove("handoffToUser");
@@ -1516,6 +1516,10 @@ mod tests {
         assert!(bound.contains("use < /dev/tty"));
         assert!(bound.contains("-S \"$SHELLSPAN_VIM_BRIDGE\""));
         assert!(bound.contains("never with background=true"));
+        assert!(bound.contains("never run interactive Vim/Neovim with handoffToUser=false"));
+        assert!(bound.contains(
+            "inspect_vim_buffer, insert_vim_text, save_vim_buffer, and close_vim_editor"
+        ));
         assert!(bound_tool
             .input_schema
             .pointer("/properties/background/description")

@@ -2418,6 +2418,8 @@ export default {
   'ai.workspace.tool.failed': '失败',
   'ai.workspace.tool.uncertain': '执行结果未知',
   'ai.error.executionOutcomeUnknown': '旧命令的执行结果仍未知，可以继续聊天和只读排查；暂不执行写操作，也不会自动重跑旧命令。',
+  'ai.error.interactiveEditorHandoffRequired': '交互式全屏编辑器（如 Vim / Neovim / nano）不能作为普通命令直接等待退出，已提前拦截。请使用文件工具直接读写，或开启前台交接后再打开编辑器。',
+  'ai.error.interactiveEditorUnsupported': '当前执行模式不支持运行交互式全屏编辑器（如 Vim / Neovim / nano），已提前拦截。请改用文件工具或非交互命令。',
   'ai.workspace.tool.failureSummary': '调用失败，展开查看详情',
   'ai.workspace.tool.recovered': '读取已恢复',
   'ai.workspace.tool.recoveredSummary': '重试读取成功，展开查看原始错误',

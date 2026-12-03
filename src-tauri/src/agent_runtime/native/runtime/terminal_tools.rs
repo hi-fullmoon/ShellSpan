@@ -252,15 +252,47 @@ impl NativeToolEngine {
                 )
             })
             .transpose()?;
+        let mut vim_bridge_attached = false;
+        if handed_off && sessions.has_vim_bridge(&session_id) {
+            vim_bridge_attached = sessions.vim_bridge_attached(&session_id);
+            if !vim_bridge_attached
+                && (arguments.command.contains("SHELLSPAN_VIM_BRIDGE")
+                    || crate::agent_runtime::native_adapter::detect_interactive_fullscreen_editor(
+                        &arguments.command,
+                    )
+                    .is_some_and(|editor| matches!(editor, "vim" | "nvim")))
+            {
+                let attach_deadline = Instant::now() + Duration::from_millis(500);
+                while !cancellation.is_cancelled() && Instant::now() < attach_deadline {
+                    if sessions.vim_bridge_attached(&session_id) {
+                        vim_bridge_attached = true;
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+            }
+        }
+        let uncertain_in_alternate_screen = !handed_off
+            && snapshot.state == crate::terminal_broker::TerminalCommandState::Uncertain
+            && (sessions.vim_bridge_attached(&session_id)
+                || self
+                    .terminal_broker
+                    .screen_snapshot(&session_id)
+                    .ok()
+                    .is_some_and(|screen| {
+                        screen.active_buffer
+                            == crate::terminal_screen::TerminalScreenBuffer::Alternate
+                    }));
         let summary = crate::redaction::redact_sensitive_text(&match &snapshot.input_rejection {
             Some(reason) => format!("{reason}: native parser refused the approved source; no source statement was executed. Wait for the clean prompt before retrying."),
             None => match &job {
                 Some(job) => format!("Native shell job launchConfirmed={}, jobState={}; output remains shared with the terminal.",job.launch_confirmed,job.state),
+                None if handed_off && vim_bridge_attached => "The foreground command entered the alternate screen and the SSH Vim bridge attached. Terminal input was handed to the user. If the task requires editing in Vim, continue with inspect_vim_buffer, insert_vim_text, save_vim_buffer, or close_vim_editor without sending raw terminal input; otherwise tell the user the terminal is theirs and finish the turn.".into(),
                 None if handed_off => "The foreground command entered the alternate screen. Terminal input was handed to the user. Finish the turn without sending more terminal input.".into(),
+                None if uncertain_in_alternate_screen => "Visible terminal command reached uncertain while the terminal is still in a full-screen alternate screen (such as Vim). Terminal input remains locked by the active Agent lease until the user selects 'Stop and take over' (or presses Esc) to unlock the keyboard and exit the program.".into(),
                 None => format!("Visible terminal command reached {state}."),
             },
         });
-        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
         let mut data = json!({
             "contractVersion": 1,
             "channel": "terminal",
@@ -296,6 +328,11 @@ impl NativeToolEngine {
             "job": job,
             "outputScope": "sharedTerminal",
         });
+        if handed_off && sessions.has_vim_bridge(&session_id) {
+            if let Some(obj) = data.as_object_mut() {
+                obj.insert("vimBridgeAttached".into(), json!(vim_bridge_attached));
+            }
+        }
         #[cfg(target_os = "macos")]
         if context.mac_sandbox_required {
             if let Some(obj) = data.as_object_mut() {

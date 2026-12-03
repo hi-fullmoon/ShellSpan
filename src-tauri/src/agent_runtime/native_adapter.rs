@@ -722,7 +722,21 @@ impl NativeToolRuntime for NativeToolAdapter {
                 normalize_sudo_operation(database, &request.model_call.arguments, &target)?,
             )
         } else {
-            normalize_arguments(&request, &target, visible_route, direct_lifecycle_required)?
+            normalize_arguments(&request, &target, visible_route, direct_lifecycle_required)
+                .map_err(|error| {
+                    if error
+                        == "TERMINAL_VISIBLE_COMMAND_UNAVAILABLE: cooperative terminal execution is not available"
+                        && matches!(
+                            &target,
+                            AgentToolTargetNative::Remote { session_id, .. }
+                                if sessions.vim_bridge_attached(session_id)
+                        )
+                    {
+                        "TERMINAL_VISIBLE_COMMAND_UNAVAILABLE: cooperative terminal execution is not available while an attached Vim/Neovim editor occupies the foreground terminal. Use inspect_vim_buffer, insert_vim_text, save_vim_buffer, or close_vim_editor to work with the live editor instead of running shell commands.".into()
+                    } else {
+                        error
+                    }
+                })?
         };
         let elevated = native_name == "exec_command" && arguments["elevated"] == json!(true);
         let internal_call_id = stable_native_id(
@@ -1225,6 +1239,32 @@ fn normalize_arguments(
         {
             return Err("TERMINAL_HANDOFF_UNAVAILABLE: handoffToUser requires cooperative foreground execution in the bound terminal".into());
         }
+        if !arguments.handoff_to_user {
+            if let Some(editor) = detect_interactive_fullscreen_editor(&arguments.command) {
+                let handoff_eligible = request.execution_surface
+                    == super::AgentExecutionSurface::BoundTerminal
+                    && !background
+                    && !direct_lifecycle_required
+                    && !terminal_command_requires_direct_lifecycle(request)?
+                    && request.target.local_sandbox_required.is_none()
+                    && request.target.remote_sandbox_required != Some(true);
+                if handoff_eligible {
+                    if matches!(target, AgentToolTargetNative::Remote { .. })
+                        && matches!(editor, "vim" | "nvim")
+                    {
+                        return Err(format!(
+                            "TERMINAL_INTERACTIVE_EDITOR_HANDOFF_REQUIRED: launching interactive `{editor}` without handoffToUser=true will time out and lock the terminal; no command was executed. Use file tools (write_file, edit_file, apply_patch) to create or edit files directly. To open `{editor}` interactively in the bound SSH terminal (including before using inspect_vim_buffer, insert_vim_text, or save_vim_buffer), re-run run_terminal_command with handoffToUser=true and pass -S \"$SHELLSPAN_VIM_BRIDGE\" before file paths unless using clean or debugging flags."
+                        ));
+                    }
+                    return Err(format!(
+                        "TERMINAL_INTERACTIVE_EDITOR_HANDOFF_REQUIRED: launching interactive `{editor}` without handoffToUser=true will time out and lock the terminal; no command was executed. Use file tools (write_file, edit_file, apply_patch) to create or edit files directly, or re-run run_terminal_command with handoffToUser=true to open `{editor}` interactively in the bound terminal."
+                    ));
+                }
+                return Err(format!(
+                    "TERMINAL_INTERACTIVE_EDITOR_UNSUPPORTED: interactive `{editor}` cannot run in background, Direct, sandboxed, or directRequired execution; no command was executed. Use file tools (write_file, edit_file, apply_patch) or non-interactive commands instead."
+                ));
+            }
+        }
         return match request.execution_surface {
             super::AgentExecutionSurface::Direct => Ok((
                 "exec_command".into(),
@@ -1446,6 +1486,567 @@ fn terminal_command_requires_direct_lifecycle(request: &NativeToolRequest) -> Re
         return Ok(arguments.lifecycle_trust == TerminalLifecycleTrust::DirectRequired);
     }
     Ok(arguments.background || arguments.lifecycle_trust == TerminalLifecycleTrust::DirectRequired)
+}
+
+#[derive(Debug, Clone)]
+struct ShellWord {
+    text: String,
+    raw: String,
+    quoted: bool,
+}
+
+#[derive(Debug)]
+struct HeredocDelimiter {
+    delimiter: String,
+    strip_tabs: bool,
+}
+
+fn is_shell_assignment(word: &ShellWord) -> bool {
+    let Some((name, _)) = word.raw.split_once('=') else {
+        return false;
+    };
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+fn is_vim_bridge_var(value: &str) -> bool {
+    matches!(
+        value.trim(),
+        "$SHELLSPAN_VIM_BRIDGE" | "${SHELLSPAN_VIM_BRIDGE}"
+    )
+}
+
+fn classify_redirection(word: &str) -> Option<(bool, bool)> {
+    // Returns Some((is_stdin_redirection, needs_target_word)).
+    let trimmed = word.trim_start_matches(|ch: char| ch.is_ascii_digit());
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix("<<<") {
+        return Some((true, rest.is_empty()));
+    }
+    if let Some(rest) = trimmed.strip_prefix("<<-") {
+        return Some((true, rest.is_empty()));
+    }
+    if let Some(rest) = trimmed.strip_prefix("<<") {
+        return Some((true, rest.is_empty()));
+    }
+    if let Some(rest) = trimmed.strip_prefix("<&") {
+        return Some((true, rest.is_empty()));
+    }
+    if let Some(rest) = trimmed.strip_prefix("<>") {
+        return Some((false, rest.is_empty()));
+    }
+    if let Some(rest) = trimmed.strip_prefix('<') {
+        return Some((true, rest.is_empty()));
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("&>>")
+        .or_else(|| trimmed.strip_prefix("&>"))
+        .or_else(|| trimmed.strip_prefix(">>"))
+        .or_else(|| trimmed.strip_prefix(">|"))
+        .or_else(|| trimmed.strip_prefix(">&"))
+        .or_else(|| trimmed.strip_prefix('>'))
+    {
+        return Some((false, rest.is_empty()));
+    }
+    None
+}
+
+fn redirection_inline_target(word: &str) -> Option<&str> {
+    let trimmed = word.trim_start_matches(|ch: char| ch.is_ascii_digit());
+    let rest = trimmed
+        .strip_prefix("<<<")
+        .or_else(|| trimmed.strip_prefix("<<-"))
+        .or_else(|| trimmed.strip_prefix("<<"))
+        .or_else(|| trimmed.strip_prefix("<&"))
+        .or_else(|| trimmed.strip_prefix('<'))?;
+    (!rest.is_empty()).then_some(rest)
+}
+
+fn split_line_segments(
+    line: &str,
+    heredocs: &mut Vec<HeredocDelimiter>,
+    single_quote: &mut bool,
+    double_quote: &mut bool,
+) -> Vec<(bool, Vec<ShellWord>)> {
+    let mut segments: Vec<(bool, Vec<ShellWord>)> = Vec::new();
+    let mut words: Vec<ShellWord> = Vec::new();
+    let mut current = String::new();
+    let mut current_raw = String::new();
+    let mut current_quoted = *single_quote || *double_quote;
+    let mut in_word = *single_quote || *double_quote;
+    let mut piped = false;
+    let mut escaped = false;
+    let mut pending_heredoc: Option<bool> = None;
+
+    let flush_word = |words: &mut Vec<ShellWord>,
+                      current: &mut String,
+                      current_raw: &mut String,
+                      current_quoted: &mut bool,
+                      in_word: &mut bool,
+                      pending_heredoc: &mut Option<bool>,
+                      heredocs: &mut Vec<HeredocDelimiter>| {
+        if *in_word {
+            let text = std::mem::take(current);
+            let raw = std::mem::take(current_raw);
+            let quoted = *current_quoted;
+            *current_quoted = false;
+            *in_word = false;
+            if let Some(strip_tabs) = pending_heredoc.take() {
+                if !text.is_empty() {
+                    heredocs.push(HeredocDelimiter {
+                        delimiter: text.clone(),
+                        strip_tabs,
+                    });
+                }
+            } else {
+                let raw_trimmed = raw.trim_start_matches(|ch: char| ch.is_ascii_digit());
+                let text_trimmed = text.trim_start_matches(|ch: char| ch.is_ascii_digit());
+                if raw_trimmed.starts_with("<<-") {
+                    let rest = text_trimmed.strip_prefix("<<-").unwrap_or("");
+                    if rest.is_empty() {
+                        *pending_heredoc = Some(true);
+                    } else {
+                        heredocs.push(HeredocDelimiter {
+                            delimiter: rest.to_string(),
+                            strip_tabs: true,
+                        });
+                    }
+                } else if raw_trimmed.starts_with("<<") && !raw_trimmed.starts_with("<<<") {
+                    let rest = text_trimmed.strip_prefix("<<").unwrap_or("");
+                    if rest.is_empty() {
+                        *pending_heredoc = Some(false);
+                    } else {
+                        heredocs.push(HeredocDelimiter {
+                            delimiter: rest.to_string(),
+                            strip_tabs: false,
+                        });
+                    }
+                }
+            }
+            words.push(ShellWord { text, raw, quoted });
+        }
+    };
+
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if escaped {
+            current.push(ch);
+            current_raw.push(ch);
+            in_word = true;
+            escaped = false;
+            continue;
+        }
+        if *single_quote {
+            current_raw.push(ch);
+            if ch == '\'' {
+                *single_quote = false;
+            } else {
+                current.push(ch);
+            }
+            in_word = true;
+            continue;
+        }
+        if *double_quote {
+            current_raw.push(ch);
+            if ch == '"' {
+                *double_quote = false;
+            } else if ch == '\\' {
+                if let Some(&next) = chars.peek() {
+                    if matches!(next, '"' | '\\' | '$' | '`') {
+                        chars.next();
+                        current.push(next);
+                        current_raw.push(next);
+                    } else {
+                        current.push('\\');
+                    }
+                } else {
+                    current.push('\\');
+                }
+            } else {
+                current.push(ch);
+            }
+            in_word = true;
+            continue;
+        }
+        match ch {
+            '\\' => {
+                escaped = true;
+                current_raw.push(ch);
+                in_word = true;
+            }
+            '\'' => {
+                *single_quote = true;
+                current_quoted = true;
+                current_raw.push(ch);
+                in_word = true;
+            }
+            '"' => {
+                *double_quote = true;
+                current_quoted = true;
+                current_raw.push(ch);
+                in_word = true;
+            }
+            '#' if !in_word => break,
+            c if c.is_ascii_whitespace() => {
+                flush_word(
+                    &mut words,
+                    &mut current,
+                    &mut current_raw,
+                    &mut current_quoted,
+                    &mut in_word,
+                    &mut pending_heredoc,
+                    heredocs,
+                );
+            }
+            ';' => {
+                flush_word(
+                    &mut words,
+                    &mut current,
+                    &mut current_raw,
+                    &mut current_quoted,
+                    &mut in_word,
+                    &mut pending_heredoc,
+                    heredocs,
+                );
+                if !words.is_empty() {
+                    segments.push((piped, std::mem::take(&mut words)));
+                }
+                piped = false;
+            }
+            '|' => {
+                if chars.peek() == Some(&'|') {
+                    chars.next();
+                    flush_word(
+                        &mut words,
+                        &mut current,
+                        &mut current_raw,
+                        &mut current_quoted,
+                        &mut in_word,
+                        &mut pending_heredoc,
+                        heredocs,
+                    );
+                    if !words.is_empty() {
+                        segments.push((piped, std::mem::take(&mut words)));
+                    }
+                    piped = false;
+                } else if in_word && current.ends_with('>') {
+                    current.push('|');
+                    current_raw.push('|');
+                } else {
+                    flush_word(
+                        &mut words,
+                        &mut current,
+                        &mut current_raw,
+                        &mut current_quoted,
+                        &mut in_word,
+                        &mut pending_heredoc,
+                        heredocs,
+                    );
+                    piped = true;
+                }
+            }
+            '&' => {
+                if chars.peek() == Some(&'&') {
+                    chars.next();
+                    flush_word(
+                        &mut words,
+                        &mut current,
+                        &mut current_raw,
+                        &mut current_quoted,
+                        &mut in_word,
+                        &mut pending_heredoc,
+                        heredocs,
+                    );
+                    if !words.is_empty() {
+                        segments.push((piped, std::mem::take(&mut words)));
+                    }
+                    piped = false;
+                } else if chars.peek() == Some(&'>')
+                    || (in_word && (current.ends_with('>') || current.ends_with('<')))
+                {
+                    current.push('&');
+                    current_raw.push('&');
+                    in_word = true;
+                } else {
+                    flush_word(
+                        &mut words,
+                        &mut current,
+                        &mut current_raw,
+                        &mut current_quoted,
+                        &mut in_word,
+                        &mut pending_heredoc,
+                        heredocs,
+                    );
+                    if !words.is_empty() {
+                        segments.push((piped, std::mem::take(&mut words)));
+                    }
+                    piped = false;
+                }
+            }
+            other => {
+                current.push(other);
+                current_raw.push(other);
+                in_word = true;
+            }
+        }
+    }
+    flush_word(
+        &mut words,
+        &mut current,
+        &mut current_raw,
+        &mut current_quoted,
+        &mut in_word,
+        &mut pending_heredoc,
+        heredocs,
+    );
+    if !words.is_empty() {
+        segments.push((piped, words));
+    }
+    segments
+}
+
+fn check_segment_interactive_editor(words: &[ShellWord]) -> Option<&'static str> {
+    let mut clean: Vec<&ShellWord> = Vec::with_capacity(words.len());
+    let mut index = 0usize;
+    while index < words.len() {
+        let word = &words[index];
+        if !word.raw.starts_with(['\'', '"', '\\']) {
+            if let Some((is_stdin, needs_target)) = classify_redirection(&word.text) {
+                if is_stdin {
+                    let target = if needs_target {
+                        words.get(index + 1).map(|w| w.text.as_str())
+                    } else {
+                        redirection_inline_target(&word.text)
+                    };
+                    if target != Some("/dev/tty") {
+                        return None;
+                    }
+                }
+                index += if needs_target { 2 } else { 1 };
+                continue;
+            }
+        }
+        clean.push(word);
+        index += 1;
+    }
+
+    let mut pos = 0usize;
+    while pos < clean.len() {
+        if !clean[pos].quoted
+            && matches!(
+                clean[pos].text.as_str(),
+                "then" | "do" | "else" | "elif" | "!" | "time" | "{"
+            )
+        {
+            pos += 1;
+            continue;
+        }
+        if is_shell_assignment(clean[pos]) {
+            pos += 1;
+            continue;
+        }
+        break;
+    }
+
+    loop {
+        let Some(head) = clean.get(pos) else {
+            return None;
+        };
+        if head.quoted {
+            break;
+        }
+        match head.text.as_str() {
+            "command" => {
+                pos += 1;
+                while let Some(arg) = clean.get(pos) {
+                    if arg.quoted {
+                        break;
+                    }
+                    match arg.text.as_str() {
+                        "-v" | "-V" => return None,
+                        "-p" => pos += 1,
+                        "--" => {
+                            pos += 1;
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            "exec" => {
+                pos += 1;
+                while let Some(arg) = clean.get(pos) {
+                    if arg.quoted {
+                        break;
+                    }
+                    match arg.text.as_str() {
+                        "-c" | "-l" => pos += 1,
+                        "-a" => pos += 2,
+                        "--" => {
+                            pos += 1;
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            "env" => {
+                pos += 1;
+                while let Some(arg) = clean.get(pos) {
+                    if is_shell_assignment(arg) {
+                        pos += 1;
+                        continue;
+                    }
+                    if arg.quoted {
+                        break;
+                    }
+                    match arg.text.as_str() {
+                        "-i" | "-0" | "--ignore-environment" => pos += 1,
+                        "-u" | "-C" => pos += 2,
+                        "--" => {
+                            pos += 1;
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            _ => break,
+        }
+    }
+
+    let program = clean.get(pos)?.text.as_str();
+    let basename = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    let args = &clean[pos + 1..];
+
+    let editor = match basename {
+        "vim" => "vim",
+        "nvim" => "nvim",
+        "vi" => "vi",
+        "view" => "view",
+        "vimdiff" => "vimdiff",
+        "nano" => "nano",
+        _ => return None,
+    };
+
+    if editor == "nano" {
+        for arg in args {
+            if arg.text == "--" {
+                break;
+            }
+            if matches!(
+                arg.text.as_str(),
+                "-h" | "--help" | "-V" | "--version" | "-"
+            ) {
+                return None;
+            }
+        }
+        return Some("nano");
+    }
+
+    let mut arg_index = 0usize;
+    while arg_index < args.len() {
+        let arg = args[arg_index].text.as_str();
+        if arg == "--" {
+            break;
+        }
+        if arg == "-"
+            || arg.starts_with('+')
+            || matches!(
+                arg,
+                "-e" | "-E"
+                    | "-es"
+                    | "-Es"
+                    | "-h"
+                    | "--help"
+                    | "--version"
+                    | "--headless"
+                    | "--embed"
+                    | "--serverlist"
+            )
+            || arg.starts_with("-s")
+            || arg.starts_with("-c")
+            || arg == "--cmd"
+            || arg.starts_with("--cmd=")
+            || arg.starts_with("--remote")
+        {
+            return None;
+        }
+        if arg == "-S" {
+            let Some(script) = args.get(arg_index + 1) else {
+                return None;
+            };
+            if is_vim_bridge_var(&script.text) {
+                arg_index += 2;
+                continue;
+            }
+            return None;
+        }
+        if let Some(script) = arg.strip_prefix("-S") {
+            if is_vim_bridge_var(script) {
+                arg_index += 1;
+                continue;
+            }
+            return None;
+        }
+        if matches!(
+            arg,
+            "-u" | "-U" | "-Nu" | "-i" | "-T" | "-w" | "-W" | "-r" | "--startuptime" | "--listen"
+        ) {
+            arg_index += 2;
+            continue;
+        }
+        arg_index += 1;
+    }
+
+    Some(editor)
+}
+
+/// Detects an interactive full-screen editor launch (such as `vim`, `nvim`, or `nano`)
+/// that does not pass a scripted/non-interactive exit flag and would therefore block
+/// until command timeout if submitted without `handoffToUser: true`.
+pub(crate) fn detect_interactive_fullscreen_editor(command: &str) -> Option<&'static str> {
+    let mut pending_heredocs: Vec<HeredocDelimiter> = Vec::new();
+    let mut single_quote = false;
+    let mut double_quote = false;
+    for raw_line in command.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        if !single_quote && !double_quote {
+            if let Some(expected) = pending_heredocs.first() {
+                let candidate = if expected.strip_tabs {
+                    line.trim_start_matches('\t')
+                } else {
+                    line
+                };
+                if candidate == expected.delimiter {
+                    pending_heredocs.remove(0);
+                }
+                continue;
+            }
+        }
+        let started_quoted = single_quote || double_quote;
+        let segments = split_line_segments(
+            line,
+            &mut pending_heredocs,
+            &mut single_quote,
+            &mut double_quote,
+        );
+        for (idx, (piped, words)) in segments.into_iter().enumerate() {
+            if piped || (started_quoted && idx == 0) {
+                continue;
+            }
+            if let Some(editor) = check_segment_interactive_editor(&words) {
+                return Some(editor);
+            }
+        }
+    }
+    None
 }
 
 fn is_model_process_tool(name: &str) -> bool {

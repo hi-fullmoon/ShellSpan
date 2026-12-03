@@ -172,13 +172,26 @@ input to a foreground program. For example, less accepts
 returns, the same Agent/task's next command releases its interactive lease before
 acquiring the command lease. The uncertain command result remains uncertain and
 is never replayed or retrospectively reported as completed.
-When the user asks to open a full-screen interactive program for their own use,
+When the user asks to open a full-screen interactive program (including opening
+Vim or Neovim on SSH to edit via live Vim buffer tools),
 `run_terminal_command` accepts `handoffToUser: true` for a cooperative foreground
-command in the bound terminal. The broker requires the native start receipt and
+command in the bound terminal. Launching an interactive full-screen editor such
+as `vim`, `nvim`, `vi`, `view`, `vimdiff`, or `nano` without a non-interactive
+or scripted-exit flag and without `handoffToUser: true` is rejected before
+submission (`TERMINAL_INTERACTIVE_EDITOR_HANDOFF_REQUIRED` when handoff is
+eligible, or `TERMINAL_INTERACTIVE_EDITOR_UNSUPPORTED` otherwise) so it does not
+time out, fail to interrupt on `Ctrl+C`, or leave the terminal lease locked in
+an uncertain state. The broker requires the native start receipt and
 alternate-screen output within that command's capture fence. The tool returns
-`handedOffToUser: true`, `execution: running`, and a null exit status. The user
-can type immediately and retains input across subsequent Agent turns until the
-command exits and the shell confirms a clean prompt. Stopping the Agent does
+`handedOffToUser: true`, `execution: running`, and a null exit status (and
+`vimBridgeAttached` when the bound SSH session has a registered Vim bridge). The
+user can type immediately and retains input across subsequent Agent turns until
+the command exits and the shell confirms a clean prompt. When the SSH Vim bridge
+attaches after handoff, the Agent can immediately use `inspect_vim_buffer`,
+`insert_vim_text`, `save_vim_buffer`, and `close_vim_editor` without sending raw
+terminal input; ordinary `run_terminal_command` calls while the attached editor
+occupies the foreground remain rejected with
+`TERMINAL_VISIBLE_COMMAND_UNAVAILABLE`. Stopping the Agent does
 not interrupt the handed-off program. Manual verification still requires a
 command with a confirmed exit status and rejects handoff mode. Normal submission
 approval and input recovery checks also apply to handoff mode.

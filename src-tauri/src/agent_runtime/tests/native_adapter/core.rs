@@ -904,3 +904,185 @@
             &json!({"path": "a.txt", "fileScope": "workspace"})
         ));
     }
+
+    #[test]
+    fn detects_interactive_fullscreen_editors_without_blocking_scripted_or_non_editor_commands() {
+        for (command, expected) in [
+            ("vim ~/script.md", Some("vim")),
+            ("nvim notes.txt", Some("nvim")),
+            ("vim -S \"$SHELLSPAN_VIM_BRIDGE\" ~/script.md", Some("vim")),
+            ("nvim -S \"${SHELLSPAN_VIM_BRIDGE}\" notes.md", Some("nvim")),
+            ("cd ~/work && vim ~/script.md", Some("vim")),
+            ("TERM=xterm-256color vim file.md", Some("vim")),
+            ("FOO=\"bar baz\" vim file.md", Some("vim")),
+            ("env TERM=xterm-256color nvim file.md", Some("nvim")),
+            ("command vim file.md", Some("vim")),
+            ("/usr/bin/vim -n file.md", Some("vim")),
+            ("vim file.md < /dev/tty", Some("vim")),
+            ("nano notes.txt", Some("nano")),
+            ("vi /tmp/test.txt", Some("vi")),
+        ] {
+            assert_eq!(
+                detect_interactive_fullscreen_editor(command),
+                expected,
+                "expected interactive detection for: {command}"
+            );
+        }
+
+        for allowed in [
+            "vim --version",
+            "nvim --help",
+            "nano --version",
+            "vim -Nu NONE -i NONE -n -s keys document",
+            "vim -Nu NONE -i NONE -n -c 'wq' document",
+            "vim +wq document",
+            "vim -es -u NONE -c '%s/a/b/g' -c 'wq' file",
+            "nvim --headless -c 'qa'",
+            "vim -S batch.vim file.txt",
+            "timeout 30 vim -Nu NONE -i NONE -n document",
+            "command -v vim",
+            "which vim",
+            "echo \"vim ~/script.md\"",
+            "EDITOR=vim git status",
+            "printf 'hello' | vim -",
+            "vim file.txt < input.txt",
+            "vim file.txt <\"input.txt\"",
+            "cat <<'EOF' > run.sh\nvim ~/script.md\nEOF",
+            "printf '%s\\n' \"line 1\nvim ~/script.md\nline 3\" > notes.txt",
+            "printf '%s\\n' 'line 1\nvim ~/script.md\nline 3' > notes.txt",
+        ] {
+            assert_eq!(
+                detect_interactive_fullscreen_editor(allowed),
+                None,
+                "expected allowed non-interactive/scripted command: {allowed}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_interactive_editor_launches_unless_handed_off_on_bound_terminal() {
+        let remote = AgentSessionTarget {
+            target_id: "remote-1".into(),
+            kind: "remote".into(),
+            session_id: "ssh-1".into(),
+            profile_id: Some("profile-1".into()),
+            host: Some("10.0.0.1".into()),
+            port: Some(22),
+            username: Some("root".into()),
+            cwd: None,
+            root_path: Some("/root".into()),
+            local_root: None,
+            local_sandbox_required: None,
+            remote_sandbox_required: None,
+            label: Some("root@10.0.0.1".into()),
+        };
+        let remote_native = target_native(&remote).unwrap();
+
+        let mut plain_vim = request(
+            "run_terminal_command",
+            json!({
+                "command": "vim ~/script.md",
+                "explanation": "Open script in Vim"
+            }),
+        );
+        plain_vim.target = remote.clone();
+        plain_vim.execution_surface = AgentExecutionSurface::BoundTerminal;
+        let error = normalize_arguments(
+            &plain_vim,
+            &remote_native,
+            Some(TerminalVisibleCommandRoute::TerminalExecute),
+            false,
+        )
+        .unwrap_err();
+        assert!(
+            error.starts_with("TERMINAL_INTERACTIVE_EDITOR_HANDOFF_REQUIRED:"),
+            "unexpected error: {error}"
+        );
+        assert!(error.contains("handoffToUser=true"));
+        assert!(error.contains("$SHELLSPAN_VIM_BRIDGE"));
+
+        let mut bridge_without_handoff = request(
+            "run_terminal_command",
+            json!({
+                "command": "vim -S \"$SHELLSPAN_VIM_BRIDGE\" ~/script.md",
+                "explanation": "Open script in Vim with bridge"
+            }),
+        );
+        bridge_without_handoff.target = remote.clone();
+        bridge_without_handoff.execution_surface = AgentExecutionSurface::BoundTerminal;
+        let bridge_error = normalize_arguments(
+            &bridge_without_handoff,
+            &remote_native,
+            Some(TerminalVisibleCommandRoute::TerminalExecute),
+            false,
+        )
+        .unwrap_err();
+        assert!(
+            bridge_error.starts_with("TERMINAL_INTERACTIVE_EDITOR_HANDOFF_REQUIRED:"),
+            "unexpected error: {bridge_error}"
+        );
+
+        let mut handed_off = request(
+            "run_terminal_command",
+            json!({
+                "command": "vim -S \"$SHELLSPAN_VIM_BRIDGE\" ~/script.md",
+                "explanation": "Open script in Vim with handoff",
+                "handoffToUser": true
+            }),
+        );
+        handed_off.target = remote.clone();
+        handed_off.execution_surface = AgentExecutionSurface::BoundTerminal;
+        let (name, args) = normalize_arguments(
+            &handed_off,
+            &remote_native,
+            Some(TerminalVisibleCommandRoute::TerminalExecute),
+            false,
+        )
+        .unwrap();
+        assert_eq!(name, "terminal_execute");
+        assert_eq!(args["handoffToUser"], true);
+
+        let mut direct_vim = plain_vim.clone();
+        direct_vim.execution_surface = AgentExecutionSurface::Direct;
+        let direct_error =
+            normalize_arguments(&direct_vim, &remote_native, None, false).unwrap_err();
+        assert!(
+            direct_error.starts_with("TERMINAL_INTERACTIVE_EDITOR_UNSUPPORTED:"),
+            "unexpected error: {direct_error}"
+        );
+
+        let mut background_vim = request(
+            "run_terminal_command",
+            json!({
+                "command": "vim ~/script.md",
+                "explanation": "Try opening Vim in background",
+                "background": true
+            }),
+        );
+        background_vim.target = remote.clone();
+        background_vim.execution_surface = AgentExecutionSurface::BoundTerminal;
+        let background_error =
+            normalize_arguments(&background_vim, &remote_native, None, false).unwrap_err();
+        assert!(
+            background_error.starts_with("TERMINAL_INTERACTIVE_EDITOR_UNSUPPORTED:"),
+            "unexpected error: {background_error}"
+        );
+
+        let mut scripted_vim = request(
+            "run_terminal_command",
+            json!({
+                "command": "vim -Nu NONE -i NONE -n -s keys document",
+                "explanation": "Run scripted Vim keystrokes"
+            }),
+        );
+        scripted_vim.target = remote;
+        scripted_vim.execution_surface = AgentExecutionSurface::BoundTerminal;
+        let (scripted_name, _) = normalize_arguments(
+            &scripted_vim,
+            &remote_native,
+            Some(TerminalVisibleCommandRoute::TerminalExecute),
+            false,
+        )
+        .unwrap();
+        assert_eq!(scripted_name, "terminal_execute");
+    }

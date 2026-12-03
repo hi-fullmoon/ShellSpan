@@ -2420,6 +2420,8 @@ export default {
   'ai.workspace.tool.failed': 'Failed',
   'ai.workspace.tool.uncertain': 'Execution outcome unknown',
   'ai.error.executionOutcomeUnknown': 'An earlier command still has an unknown outcome. You can continue chatting and inspecting with read-only tools; writes and automatic replay remain blocked.',
+  'ai.error.interactiveEditorHandoffRequired': 'Interactive full-screen editors (such as Vim, Neovim, or nano) cannot run as ordinary foreground commands and were blocked before execution. Use file tools directly, or enable foreground handoff to open the editor.',
+  'ai.error.interactiveEditorUnsupported': 'Interactive full-screen editors (such as Vim, Neovim, or nano) are not supported in this execution mode and were blocked before execution. Use file tools or non-interactive commands instead.',
   'ai.workspace.tool.failureSummary': 'Call failed; expand for details',
   'ai.workspace.tool.recovered': 'Read recovered',
   'ai.workspace.tool.recoveredSummary': 'Read retry succeeded; expand for the original error',
