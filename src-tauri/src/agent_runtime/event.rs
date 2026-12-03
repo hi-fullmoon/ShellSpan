@@ -615,6 +615,7 @@ pub(crate) enum AgentToolResultStatus {
 #[serde(rename_all = "camelCase")]
 pub(crate) enum AgentPlanStepStatus {
     Pending,
+    #[serde(alias = "in_progress")]
     InProgress,
     Completed,
     Blocked,

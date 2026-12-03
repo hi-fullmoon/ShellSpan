@@ -21,10 +21,10 @@ use crate::models::{SessionManager, SessionStatus, SessionTerminalKind};
 use crate::terminal_broker::TerminalVisibleCommandRoute;
 
 use super::{
-    normalize_terminal_target_lookup_error, terminal_target_unavailable, AgentSessionEffect,
-    AgentSessionPermissionMode, AgentSessionTarget, AgentToolResultStatus, ModelToolCall,
-    NativeToolArtifact, NativeToolIdempotency, NativeToolPreparation, NativeToolRequest,
-    NativeToolResult, NativeToolRuntime, RecordedToolCall, DEFAULT_NATIVE_APPROVAL_TTL_MS,
+    native_approval_ttl_ms, normalize_terminal_target_lookup_error, terminal_target_unavailable,
+    AgentSessionEffect, AgentSessionPermissionMode, AgentSessionTarget, AgentToolResultStatus,
+    ModelToolCall, NativeToolArtifact, NativeToolIdempotency, NativeToolPreparation,
+    NativeToolRequest, NativeToolResult, NativeToolRuntime, RecordedToolCall,
 };
 
 enum PreparedAuthorization {
@@ -454,7 +454,7 @@ impl NativeToolRuntime for NativeToolAdapter {
                 &request.session_id,
                 &request.task_id,
                 &request.scratch_target,
-                current_unix_ms().saturating_add(DEFAULT_NATIVE_APPROVAL_TTL_MS),
+                current_unix_ms().saturating_add(native_approval_ttl_ms()),
                 scratch_scope,
                 reservation,
                 &services,
@@ -635,8 +635,7 @@ impl NativeToolRuntime for NativeToolAdapter {
                 },
                 requires_approval: request.permission_mode != AgentSessionPermissionMode::Operator,
                 prompt: prepared.native_prompt.clone(),
-                expires_at_unix_ms: current_unix_ms()
-                    .saturating_add(DEFAULT_NATIVE_APPROVAL_TTL_MS),
+                expires_at_unix_ms: current_unix_ms().saturating_add(native_approval_ttl_ms()),
                 idempotency: NativeToolIdempotency::No,
                 parallel: false,
                 exclusive: true,
@@ -751,7 +750,7 @@ impl NativeToolRuntime for NativeToolAdapter {
                 tool_name: native_name.clone(),
                 arguments,
                 target,
-                ttl_ms: Some(DEFAULT_NATIVE_APPROVAL_TTL_MS),
+                ttl_ms: Some(native_approval_ttl_ms()),
             },
             sessions,
             database,
@@ -811,7 +810,7 @@ impl NativeToolRuntime for NativeToolAdapter {
                 json!(super::native::MAC_SANDBOX_ACCEPTANCE_EXECUTOR);
             call.arguments["connectionPolicyBinding"] = json!(digest);
         }
-        let expires_at_unix_ms = current_unix_ms().saturating_add(DEFAULT_NATIVE_APPROVAL_TTL_MS);
+        let expires_at_unix_ms = current_unix_ms().saturating_add(native_approval_ttl_ms());
         let preparation = NativeToolPreparation {
             token: token.clone(),
             call,

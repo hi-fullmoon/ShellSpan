@@ -36,7 +36,7 @@ import {
   invokeRespondTerminalPromptOrigin,
   type TerminalPromptOriginRequest,
 } from '@/lib/ipc/tauri';
-import { formatTerminalNoticeLine, formatTerminalStatusLine, shouldDisableTerminalInput, shouldReconnectFromInput } from '@/lib/terminal/terminal';
+import { formatTerminalNoticeLine, formatTerminalStatusLine, isTransportDisconnectMessage, normalizeTerminalStatusMessage, shouldDisableTerminalInput, shouldReconnectFromInput } from '@/lib/terminal/terminal';
 import { t } from '@/locales';
 import { createLogger } from '@/lib/logger';
 import {
@@ -201,6 +201,7 @@ export interface TerminalController {
   subscribeLifecycle(listener: TerminalLifecycleCallback): () => void;
   write(chunk: string): void;
   writeDisconnectedHint(): void;
+  writeReconnectedNotice(directory?: string): void;
   writeConnectionFailure(message: string): void;
   clearConnectionFailure(): void;
   rebindSession(sessionId: string, ptyInfo?: SessionPtyInfo, options?: RebindSessionOptions): void;
@@ -297,6 +298,7 @@ class TerminalControllerImpl implements TerminalController {
     this.requestReconnect = requestReconnect;
     this.removeFromRegistry = removeFromRegistry;
     this.preferences = preferences;
+    this.hasConnected = getStatus(sessionId) === 'connected';
 
     this.terminal = new Terminal({
       // Search result counts and match highlights use xterm's decoration API.
@@ -482,6 +484,10 @@ class TerminalControllerImpl implements TerminalController {
     }
 
     if (shouldReconnectFromInput(status, data)) {
+      if (this.autoReconnectTimer !== undefined) {
+        this.cancelAutoReconnectTimer();
+        this.reconnectRequestedRef = false;
+      }
       if (!this.reconnectRequestedRef) {
         this.reconnectRequestedRef = true;
         // The password dialog (if needed) or the ReconnectingIndicator/Ui
@@ -663,11 +669,13 @@ class TerminalControllerImpl implements TerminalController {
   private resetNoticeState(): void {
     this.inputBlockedNoticeRef = false;
     this.reconnectRequestedRef = false;
+    this.disconnectedHintShown = false;
   }
 
   private applySessionStatus(sessionId: string, payload: StatusEvent): void {
     this.setStatus(sessionId, payload);
     if (payload.status === 'connected') {
+      this.hasConnected = true;
       this.resetNoticeState();
     } else if (payload.status === 'error' && payload.message) {
       this.writeConnectionFailure(payload.message);
@@ -785,12 +793,27 @@ class TerminalControllerImpl implements TerminalController {
       logger.info(`Session ${sessionId} closed${event.payload.reason ? `: ${event.payload.reason}` : ''}`);
       this.emitLifecycle({ type: 'closed', sessionId, payload: event.payload });
       this.setClosed(sessionId, event.payload);
+      const alreadyReportedFailure = Boolean(event.payload.reason && this.failureMessage === event.payload.reason);
+      const willAutoReconnect = Boolean(
+        event.payload.retryable
+        && this.preferences.autoReconnect
+        && !this.reconnectRequestedRef
+        && !this.isReadOnly()
+        && !this.isRecoveryRequired(),
+      );
       const showClosed = () => {
-        if (this.disposed || sessionId !== this.sessionId) return;
+        if (this.disposed || sessionId !== this.sessionId || alreadyReportedFailure) return;
+        const normalizedReason = event.payload.reason
+          ? normalizeTerminalStatusMessage(event.payload.reason)
+          : undefined;
         this.writeSystemLine(
-        formatTerminalNoticeLine(t('terminal.notice.closedLabel'), event.payload.reason ? `: ${event.payload.reason}` : undefined, '31'),
+          formatTerminalNoticeLine(
+            t('terminal.notice.closedLabel'),
+            normalizedReason ? `: ${normalizedReason}` : undefined,
+            '31',
+          ),
         );
-        if (!this.isReadOnly()) {
+        if (!this.isReadOnly() && !willAutoReconnect) {
           this.writeSystemLine(formatTerminalNoticeLine(t('terminal.notice.hintLabel'), t('terminal.notice.pressEnterReconnect')));
         }
       };
@@ -805,15 +828,26 @@ class TerminalControllerImpl implements TerminalController {
         });
       }
       this.inputBlockedNoticeRef = true;
-      if (event.payload.retryable && this.preferences.autoReconnect && !this.reconnectRequestedRef) {
+      if (willAutoReconnect) {
         this.reconnectRequestedRef = true;
         const reconnectSessionId = this.sessionId;
-        window.setTimeout(() => {
+        useTerminalStore.getState().setReconnecting(reconnectSessionId, true);
+        this.autoReconnectTimer = window.setTimeout(() => {
+          this.autoReconnectTimer = undefined;
           if (this.disposed || this.sessionId !== reconnectSessionId) return;
-          this.writeSystemLine(formatTerminalNoticeLine(t('terminal.notice.reconnectingLabel'), t('terminal.notice.reconnectingMessage'), '36'));
+          if (!this.preferences.autoReconnect || this.isReadOnly() || this.isRecoveryRequired()) {
+            this.reconnectRequestedRef = false;
+            useTerminalStore.getState().setReconnecting(reconnectSessionId, false);
+            this.writeDisconnectedHint();
+            return;
+          }
+          if (!alreadyReportedFailure) {
+            this.writeSystemLine(formatTerminalNoticeLine(t('terminal.notice.reconnectingLabel'), t('terminal.notice.reconnectingMessage'), '36'));
+          }
           Promise.resolve(this.requestReconnect(reconnectSessionId, true)).finally(() => {
             if (this.disposed || this.sessionId !== reconnectSessionId) return;
             this.reconnectRequestedRef = false;
+            useTerminalStore.getState().setReconnecting(reconnectSessionId, false);
           });
         }, 1500);
       }
@@ -1262,6 +1296,19 @@ class TerminalControllerImpl implements TerminalController {
     return useTerminalStore.getState().sessions.some((session) => session.sessionId === this.sessionId && session.readOnly);
   }
 
+  private isRecoveryRequired(): boolean {
+    return useTerminalStore.getState().sessions.some((session) => session.sessionId === this.sessionId && session.nativeRecoveryRequired);
+  }
+
+  private autoReconnectTimer: number | undefined;
+
+  private cancelAutoReconnectTimer(): void {
+    if (this.autoReconnectTimer !== undefined) {
+      window.clearTimeout(this.autoReconnectTimer);
+      this.autoReconnectTimer = undefined;
+    }
+  }
+
   private canWriteUserInput(): boolean {
     if (this.isReadOnly()) return false;
     const blockers = [...this.userInputSuppressions].filter(({ shouldBlock }) => !shouldBlock || shouldBlock());
@@ -1473,34 +1520,69 @@ class TerminalControllerImpl implements TerminalController {
   }
 
   private failureMessage: string | undefined;
+  private disconnectedHintShown = false;
+  private hasConnected = false;
 
   writeConnectionFailure(message: string): void {
     if (this.failureMessage === message) return;
     this.failureMessage = message;
     this.emitDisplayOutput('\r\n\u001b[?25l', 'local');
     this.terminal.write('\r\n\u001b[?25l', this.displayOutputParsedCallback('\r\n\u001b[?25l', 'local'));
-    this.writeSystemLine(formatTerminalStatusLine('error', message));
-    if (!this.isReadOnly()) {
-      this.writeSystemLine(formatTerminalNoticeLine(t('terminal.notice.hintLabel'), t('terminal.notice.connectionFailedHint')));
+    const willAutoReconnect = this.hasConnected
+      && this.unlisten.closed !== undefined
+      && this.preferences.autoReconnect
+      && !this.isReadOnly()
+      && !this.isRecoveryRequired()
+      && isTransportDisconnectMessage(message);
+    if (willAutoReconnect) {
+      this.writeSystemLine(formatTerminalNoticeLine(
+        t('terminal.status.disconnected'),
+        t('terminal.notice.autoReconnectingHint'),
+        '33',
+      ));
+    } else {
+      this.writeSystemLine(formatTerminalStatusLine('error', message));
+      if (!this.isReadOnly()) {
+        this.writeSystemLine(formatTerminalNoticeLine(
+          t('terminal.notice.hintLabel'),
+          t(this.hasConnected ? 'terminal.notice.disconnectedHint' : 'terminal.notice.connectionFailedHint'),
+        ));
+        this.disconnectedHintShown = true;
+      }
     }
     this.inputBlockedNoticeRef = true;
   }
 
   clearConnectionFailure(): void {
     this.failureMessage = undefined;
+    this.disconnectedHintShown = false;
   }
 
   writeDisconnectedHint(): void {
+    if (this.disconnectedHintShown) return;
+    this.disconnectedHintShown = true;
     this.writeSystemLine(this.isReadOnly()
       ? formatTerminalNoticeLine(t('terminal.notice.closedLabel'), undefined, '31')
       : formatTerminalNoticeLine(t('terminal.notice.hintLabel'), t('terminal.notice.disconnectedHint')));
     this.inputBlockedNoticeRef = true;
   }
 
+  writeReconnectedNotice(directory?: string): void {
+    this.disconnectedHintShown = false;
+    this.writeSystemLine(formatTerminalNoticeLine(
+      t('terminal.notice.reconnectedLabel'),
+      directory ? t('terminal.notice.reconnectedDirectory', { directory }) : undefined,
+      '36',
+    ));
+  }
+
   rebindSession(sessionId: string, ptyInfo?: SessionPtyInfo, options?: RebindSessionOptions): void {
     if (this.disposed || sessionId === this.sessionId) return;
+    this.cancelAutoReconnectTimer();
     this.restoringDisplay = false;
     this.failureMessage = undefined;
+    this.disconnectedHintShown = false;
+    this.hasConnected = this.getStatus(sessionId) === 'connected';
     if (!options?.resetBuffer) {
       this.emitDisplayOutput('\u001b[?25h', 'local');
       this.terminal.write('\u001b[?25h', this.displayOutputParsedCallback('\u001b[?25h', 'local'));
@@ -1685,6 +1767,7 @@ class TerminalControllerImpl implements TerminalController {
     terminalInputReadiness.finish(this.sessionId);
     logger.debug(`Terminal disposed for session ${this.sessionId}`);
     this.emitLifecycle({ type: 'disposed', sessionId: this.sessionId });
+    this.cancelAutoReconnectTimer();
     this.cancelOutputResumeRetry();
     this.cancelResizeRetry();
     this.queuedResizeDimensions = null;

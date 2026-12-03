@@ -83,6 +83,11 @@ vi.mock('@/lib/ipc/tauri', () => ({
   }),
 }));
 
+const mockReconnectSession = vi.fn().mockResolvedValue(undefined);
+vi.mock('@/hooks/useReconnectSession', () => ({
+  useReconnectSession: () => mockReconnectSession,
+}));
+
 const initialState = useTerminalStore.getState();
 beforeAll(enableRealCanvas);
 const terminalHosts = new Set<HTMLElement>();
@@ -1247,6 +1252,103 @@ describe('TerminalControllerLayer', () => {
       coordinator.dispose();
       getSpy.mockRestore();
     }
+  });
+
+  it('triggers active-tab reconnect on online and visibility resume with cooldown', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-02T10:00:00Z'));
+      useAppStore.setState({ terminalAutoReconnect: true });
+      render(<TerminalControllerLayer />);
+      act(() => {
+        addSession('s1');
+        useTerminalStore.getState().setStatus('s1', { sessionId: 's1', status: 'error', message: 'transport read' });
+        useTerminalStore.getState().setClosed('s1', {
+          sessionId: 's1',
+          reasonKind: 'transport_disconnect',
+          retryable: true,
+        });
+      });
+
+      act(() => {
+        window.dispatchEvent(new Event('online'));
+      });
+      expect(mockReconnectSession).toHaveBeenCalledTimes(1);
+      expect(mockReconnectSession).toHaveBeenCalledWith('s1', true);
+
+      // Within the 5s cooldown, a second resume event is ignored.
+      act(() => {
+        Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(mockReconnectSession).toHaveBeenCalledTimes(1);
+
+      // Once cooldown elapses, returning to foreground triggers another reconnect attempt.
+      act(() => {
+        vi.advanceTimersByTime(5_000);
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(mockReconnectSession).toHaveBeenCalledTimes(2);
+      expect(mockReconnectSession).toHaveBeenLastCalledWith('s1', true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lazily reconnects a background transport-disconnected tab when switched to active, while skipping non-eligible sessions', () => {
+    useAppStore.setState({ terminalAutoReconnect: true });
+    render(<TerminalControllerLayer />);
+    act(() => {
+      addSession('s-active');
+      addSession('s-bg-drop');
+      addSession('s-bg-exit');
+      addSession('s-bg-recovery');
+      useTerminalStore.getState().setActiveSession('s-active');
+
+      useTerminalStore.getState().setStatus('s-bg-drop', { sessionId: 's-bg-drop', status: 'error', message: 'transport read' });
+      useTerminalStore.getState().setClosed('s-bg-drop', {
+        sessionId: 's-bg-drop',
+        reasonKind: 'transport_disconnect',
+        retryable: true,
+      });
+
+      useTerminalStore.getState().setStatus('s-bg-exit', { sessionId: 's-bg-exit', status: 'disconnected' });
+      useTerminalStore.getState().setClosed('s-bg-exit', {
+        sessionId: 's-bg-exit',
+        reasonKind: 'remote_exit',
+        retryable: false,
+      });
+
+      useTerminalStore.getState().setStatus('s-bg-recovery', { sessionId: 's-bg-recovery', status: 'error' });
+      useTerminalStore.getState().setClosed('s-bg-recovery', {
+        sessionId: 's-bg-recovery',
+        reasonKind: 'transport_disconnect',
+        retryable: true,
+      });
+      useTerminalStore.setState((state) => ({
+        sessions: state.sessions.map((session) => (
+          session.sessionId === 's-bg-recovery' ? { ...session, nativeRecoveryRequired: true } : session
+        )),
+      }));
+    });
+
+    expect(mockReconnectSession).not.toHaveBeenCalled();
+
+    act(() => {
+      useTerminalStore.getState().setActiveSession('s-bg-exit');
+    });
+    expect(mockReconnectSession).not.toHaveBeenCalled();
+
+    act(() => {
+      useTerminalStore.getState().setActiveSession('s-bg-recovery');
+    });
+    expect(mockReconnectSession).not.toHaveBeenCalled();
+
+    act(() => {
+      useTerminalStore.getState().setActiveSession('s-bg-drop');
+    });
+    expect(mockReconnectSession).toHaveBeenCalledTimes(1);
+    expect(mockReconnectSession).toHaveBeenCalledWith('s-bg-drop', true);
   });
 
 });

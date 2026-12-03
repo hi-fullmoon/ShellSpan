@@ -407,9 +407,11 @@ export function AiWorkspaceController({
       canStartAgent={controller.canStartAgent}
       submissionDisabled={!controller.canSubmitAgent}
       agentUnavailableReason={controller.agentUnavailableReason}
+      agentUnavailableAction={controller.agentUnavailableAction}
       terminalConflict={controller.terminalConflict}
       historyScopeLabel={controller.historyScopeLabel}
       terminalConnected={activeTerminalStatus === 'connected'}
+      terminalConnecting={activeTerminalStatus === 'connecting'}
       terminalReconnecting={terminalReconnecting}
       readOnlySession={controller.readOnlySession}
       historicalTargetUnavailable={controller.historicalTargetUnavailable}
@@ -509,7 +511,7 @@ export function AiWorkspaceController({
       onContinueOnReconnectedTerminal={controller.continueOnReconnectedTerminal ?? undefined}
       terminalReconnectBusy={controller.terminalReconnectBusy}
       onReconnectTerminal={scope === 'terminal' && activeTerminalId
-        && (terminalRecovery || terminalNeedsRecovery || activeTerminalStatus === 'disconnected' || activeTerminalStatus === 'error')
+        && (terminalRecovery || controller.agentUnavailableAction === 'reconnect')
         ? handleReconnectTerminal : undefined}
       historicalContinuationAvailable={controller.historicalContinuationAvailable}
       historicalContinuationBusy={controller.historicalContinuationBusy}

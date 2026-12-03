@@ -179,22 +179,35 @@ export function listTrackedFiles(root) {
   return stdout.split('\0').filter(Boolean);
 }
 
+const SCAN_READ_CONCURRENCY = 32;
+
 export async function scanRepositorySecrets(root, { files } = {}) {
   const tracked = files ?? listTrackedFiles(root);
+  const candidates = tracked.filter(
+    relativePath => !shouldSkipPath(relativePath) && !isTestFixturePath(relativePath),
+  );
   const findings = [];
   let scanned = 0;
 
-  for (const relativePath of tracked) {
-    if (shouldSkipPath(relativePath) || isTestFixturePath(relativePath)) continue;
-    const absolutePath = path.join(root, relativePath);
-    let content;
-    try {
-      content = await readFile(absolutePath, 'utf8');
-    } catch {
-      continue;
+  for (let offset = 0; offset < candidates.length; offset += SCAN_READ_CONCURRENCY) {
+    const batch = candidates.slice(offset, offset + SCAN_READ_CONCURRENCY);
+    const results = await Promise.all(
+      batch.map(async relativePath => {
+        const absolutePath = path.join(root, relativePath);
+        try {
+          const content = await readFile(absolutePath, 'utf8');
+          return { relativePath, content };
+        } catch {
+          return null;
+        }
+      }),
+    );
+
+    for (const entry of results) {
+      if (!entry) continue;
+      scanned += 1;
+      findings.push(...scanContentForSecrets(entry.content, entry.relativePath));
     }
-    scanned += 1;
-    findings.push(...scanContentForSecrets(content, relativePath));
   }
 
   return { scanned, findings };

@@ -6,6 +6,26 @@ name: Warm Rust Cache
 # Rust build cache for release runs (release.yml, `save-if: false`).
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'src-tauri/Cargo.lock'
+      - 'src-tauri/Cargo.toml'
+      - 'rust-toolchain.toml'
+      - 'scripts/dependency-builds/**'
+      - 'scripts/native-input/**'
+      - 'src-tauri/native-input-adapter/**'
+      - 'src-tauri/native-input-editors/**'
+      - 'src-tauri/src/terminal_command/protocol.rs'
+      - 'src-tauri/src/terminal_jobs.rs'
+      - 'src-tauri/src/terminal_jobs.ps1'
+      - 'src-tauri/src/terminal_job_host.cs'
+      - 'src-tauri/src/terminal_console_signals.cs'
+      - '.github/workflows/cache-warm.yml'
+  schedule:
+    # GitHub evicts unused caches after 7 days; refresh weekly on main.
+    - cron: '0 4 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -57,3 +77,103 @@ jobs:
       - name: Build release dependencies
         working-directory: src-tauri
         run: cargo build --release --locked --target ${{ matrix.rust_target }}
+
+      - name: Cache macOS native Bash resources
+        if: runner.os == 'macOS'
+        id: cache-release-macos-bash
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            src-tauri/target/native-input/integration/resources/native-input/gnu-bash-5.3-readline-8.3.6-macos-arm64-native
+            src-tauri/target/native-input/integration/resources/native-input/catalogue-macos-arm64.json
+            src-tauri/target/native-input/integration/resources/native-input/sources
+            src-tauri/target/native-input/integration/resources/native-input/README.txt
+          key: release-native-bash-5.3-macos-15-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'scripts/dependency-builds/bash-native/**', 'scripts/native-input/build_paths.py', 'scripts/native-input/integration/build.py', 'scripts/native-input/integration/bash-build-inputs.json', 'scripts/native-input/prototype/**', 'src-tauri/native-input-adapter/**', 'src-tauri/src/terminal_command/protocol.rs') }}
+
+      - name: Build macOS native Bash resources
+        if: runner.os == 'macOS' && steps.cache-release-macos-bash.outputs.cache-hit != 'true'
+        env:
+          SHELLSPAN_NATIVE_BUILD_ROOT: src-tauri/target/native-input
+        run: python3 -B scripts/native-input/integration/build.py
+
+  warm-native-linux:
+    name: Warm Linux Shell resources (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    concurrency:
+      group: cache-warm-native-linux-${{ matrix.arch }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Cache Linux Shell resources
+        id: cache-release-linux-shell
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: src-tauri/target/native-input/integration/resources/native-input
+          key: release-native-linux-shell-${{ matrix.arch }}-${{ hashFiles('rust-toolchain.toml', 'scripts/dependency-builds/bash-native/**', 'scripts/dependency-builds/zsh/**', 'scripts/native-input/build_paths.py', 'scripts/native-input/integration/Dockerfile*', 'scripts/native-input/integration/build.py', 'scripts/native-input/integration/bash-build-inputs.json', 'scripts/native-input/integration/resource-paths.mjs', 'scripts/native-input/prototype/**', 'scripts/native-input/acceptance/Dockerfile', 'scripts/native-input/acceptance/linux-build.sh', 'scripts/native-input/acceptance/publish-linux.py', 'scripts/native-input/acceptance/build-scoped-core.mjs', 'scripts/native-input/acceptance/zsh-build-check.c', 'src-tauri/native-input-adapter/**', 'src-tauri/native-input-editors/**', 'src-tauri/src/terminal_command/protocol.rs', 'src-tauri/src/terminal_jobs.rs', 'src-tauri/src/terminal_jobs.ps1', 'src-tauri/src/terminal_job_host.cs', 'src-tauri/src/terminal_console_signals.cs') }}
+
+      - name: Build pinned GNU/Linux Bash resources
+        if: steps.cache-release-linux-shell.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          DOCKER_PLATFORM: linux/${{ matrix.arch }}
+          BASH_ARCH: ${{ matrix.arch }}
+        run: |
+          dockerfile=scripts/native-input/integration/Dockerfile
+          if [[ "$BASH_ARCH" == amd64 ]]; then dockerfile="$dockerfile.amd64"; fi
+          docker build --platform "$DOCKER_PLATFORM" -t shellspan-native-input-p2:local -f "$dockerfile" scripts/native-input/integration
+          docker run --rm --platform "$DOCKER_PLATFORM" --user "$(id -u):$(id -g)" -e CARGO_HOME=/tmp/cargo -e SHELLSPAN_NATIVE_BUILD_ROOT=src-tauri/target/native-input -v "$PWD:/work" shellspan-native-input-p2:local python3 -B scripts/native-input/integration/build.py
+
+      - name: Build pinned Linux ARM64 Zsh resources
+        if: matrix.arch == 'arm64' && steps.cache-release-linux-shell.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          docker build -t shellspan-native-input-p3:local -f scripts/native-input/acceptance/Dockerfile scripts/native-input/acceptance
+          docker run --rm --user "$(id -u):$(id -g)" -e CARGO_HOME=/tmp/cargo -e SHELLSPAN_NATIVE_BUILD_ROOT=src-tauri/target/native-input -v "$PWD:/work" shellspan-native-input-p3:local sh scripts/native-input/acceptance/linux-build.sh
+
+  warm-native-macos-editor:
+    name: Warm macOS Zsh resources
+    runs-on: xcode-27
+    concurrency:
+      group: cache-warm-native-macos-editor
+      cancel-in-progress: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Cache macOS Zsh resources
+        id: cache-release-macos-editor
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            src-tauri/target/native-input/integration/resources/native-input/editors-macos-arm64.json
+            src-tauri/target/native-input/integration/resources/native-input/zsh-5.9-zle-5.9-macos-arm64-native
+            src-tauri/target/native-input/acceptance/dependencies/zsh-5.9.tar.xz
+          key: release-native-macos-editor-5.9-xcode-27-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'scripts/dependency-builds/zsh/**', 'scripts/native-input/acceptance/build.mjs', 'scripts/native-input/acceptance/build-macos-editor.sh', 'scripts/native-input/acceptance/build-scoped-core.mjs', 'scripts/native-input/acceptance/zsh-build-check.c', 'scripts/native-input/integration/resource-paths.mjs', 'src-tauri/native-input-editors/**', 'src-tauri/src/terminal_command/protocol.rs', 'src-tauri/src/terminal_jobs.rs', 'src-tauri/src/terminal_jobs.ps1', 'src-tauri/src/terminal_job_host.cs', 'src-tauri/src/terminal_console_signals.cs') }}
+
+      - name: Setup Node.js
+        if: steps.cache-release-macos-editor.outputs.cache-hit != 'true'
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+
+      - name: Setup Rust toolchain
+        if: steps.cache-release-macos-editor.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.95.0
+
+      - name: Build pinned Zsh, ZLE and adapter
+        if: steps.cache-release-macos-editor.outputs.cache-hit != 'true'
+        env:
+          SHELLSPAN_NATIVE_BUILD_ROOT: src-tauri/target/native-input
+        run: bash scripts/native-input/acceptance/build-macos-editor.sh

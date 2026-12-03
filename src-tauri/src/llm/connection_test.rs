@@ -98,10 +98,11 @@ fn terminal_error(message: impl Into<String>) -> NormalizedModelError {
     NormalizedModelError::new(NormalizedModelErrorKind::Terminal, message)
 }
 
-async fn run(
+async fn run_with_deadline(
     runtime: LlmRuntime,
     mut provider: AiProviderConfig,
     token: CancellationToken,
+    deadline: Duration,
 ) -> Result<(), NormalizedModelError> {
     // Credential lookup can involve the OS keychain; keep it off the async executor.
     let api_key = tokio::task::spawn_blocking(move || {
@@ -138,9 +139,9 @@ async fn run(
         provider,
         api_key,
         timeouts: super::transport::ModelTimeoutPolicy {
-            request_headers: DEADLINE,
-            first_byte: DEADLINE,
-            stream_idle: DEADLINE,
+            request_headers: deadline,
+            first_byte: deadline,
+            stream_idle: deadline,
         },
         limiter: None,
     });
@@ -178,11 +179,20 @@ async fn bounded_run(
     provider: AiProviderConfig,
     token: CancellationToken,
 ) -> ConnectionTestResult {
+    bounded_run_with_deadline(runtime, provider, token, DEADLINE).await
+}
+
+async fn bounded_run_with_deadline(
+    runtime: LlmRuntime,
+    provider: AiProviderConfig,
+    token: CancellationToken,
+    deadline: Duration,
+) -> ConnectionTestResult {
     let started = Instant::now();
     let result = tokio::select! {
         biased;
         _ = token.cancelled() => Err(NormalizedModelError::cancelled()),
-        result = tokio::time::timeout(DEADLINE, run(runtime, provider, token.clone())) => {
+        result = tokio::time::timeout(deadline, run_with_deadline(runtime, provider, token.clone(), deadline)) => {
             result.unwrap_or_else(|_| Err(NormalizedModelError::new(NormalizedModelErrorKind::Timeout, "connection test timed out")))
         }
     };
@@ -360,6 +370,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_stalled_real_http_connection_hits_the_total_deadline() {
+        assert_eq!(DEADLINE, Duration::from_secs(30));
+        let test_deadline = Duration::from_millis(250);
         let (_directory, _database, runtime) = runtime();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let provider = test_provider(provider(format!(
@@ -367,14 +379,19 @@ mod tests {
             listener.local_addr().unwrap()
         )))
         .unwrap();
-        let request = tokio::spawn(bounded_run(runtime, provider, CancellationToken::new()));
+        let request = tokio::spawn(bounded_run_with_deadline(
+            runtime,
+            provider,
+            CancellationToken::new(),
+            test_deadline,
+        ));
         let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
             .await
             .unwrap()
             .unwrap();
         let mut buffer = [0; 1024];
         assert!(socket.read(&mut buffer).await.unwrap() > 0);
-        let result = tokio::time::timeout(DEADLINE + Duration::from_secs(2), request)
+        let result = tokio::time::timeout(test_deadline + Duration::from_secs(2), request)
             .await
             .unwrap()
             .unwrap();

@@ -339,11 +339,12 @@ describe('appStore', () => {
 
   it('updates terminal safety and continuity preferences', () => {
     const state = useAppStore.getState();
+    expect(state.terminalAutoReconnect).toBe(true);
     state.setTerminalColorScheme('solarizedDark');
     state.setTerminalMinimumContrastRatio(7);
     state.setTerminalMultiLinePasteWarning(false);
     state.setTerminalLargePasteWarning(false);
-    state.setTerminalAutoReconnect(true);
+    state.setTerminalAutoReconnect(false);
     state.setConfirmBeforeExit(false);
     state.setRestoreWorkspace(false);
     state.setTerminalLineHeight(1.2);
@@ -357,7 +358,7 @@ describe('appStore', () => {
       terminalMinimumContrastRatio: 7,
       terminalMultiLinePasteWarning: false,
       terminalLargePasteWarning: false,
-      terminalAutoReconnect: true,
+      terminalAutoReconnect: false,
       confirmBeforeExit: false,
       restoreWorkspace: false,
       terminalLineHeight: 1.2,

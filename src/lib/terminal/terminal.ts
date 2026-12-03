@@ -16,16 +16,34 @@ function statusLabel(status: SessionStatus): string {
   }
 }
 
+const TRANSPORT_DISCONNECT_PATTERNS = [
+  'ssh transport disconnected',
+  'transport read',
+  'connection reset',
+  'connection aborted',
+  'broken pipe',
+  'draining incoming flow',
+] as const;
+
+export function isTransportDisconnectMessage(message?: string): boolean {
+  if (!message) return false;
+  const lower = message.toLowerCase();
+  return TRANSPORT_DISCONNECT_PATTERNS.some((pattern) => lower.includes(pattern));
+}
+
 export function normalizeTerminalStatusMessage(message?: string): string {
   if (!message) {
     return '';
   }
 
-  switch (message.trim()) {
+  const trimmed = message.trim();
+  switch (trimmed) {
     case 'shell ready':
       return t('terminal.message.shellReady');
     default:
-      return message;
+      return isTransportDisconnectMessage(trimmed)
+        ? t('terminal.message.transportDisconnected')
+        : message;
   }
 }
 

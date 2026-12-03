@@ -258,9 +258,11 @@ export interface AiWorkspaceRootProps {
   readonly canStartAgent?: boolean;
   readonly submissionDisabled?: boolean;
   readonly agentUnavailableReason?: string | null;
+  readonly agentUnavailableAction?: import('./use-ai-session-controller').AiAvailabilityAction;
   readonly terminalConflict?: boolean;
   readonly historyScopeLabel?: string | null;
   readonly terminalConnected?: boolean;
+  readonly terminalConnecting?: boolean;
   readonly terminalReconnecting?: boolean;
   readonly readOnlySession?: boolean;
   readonly historicalTargetUnavailable?: boolean;
@@ -368,9 +370,11 @@ export function AiWorkspaceRoot({
   canStartAgent = false,
   submissionDisabled = false,
   agentUnavailableReason: rawAgentUnavailableReason = null,
+  agentUnavailableAction,
   terminalConflict = false,
   historyScopeLabel = null,
   terminalConnected = canStartAgent,
+  terminalConnecting = false,
   terminalReconnecting = false,
   readOnlySession = false,
   historicalTargetUnavailable = false,
@@ -498,13 +502,15 @@ export function AiWorkspaceRoot({
     : sessionTarget && (terminalLoginLabel(sessionTarget) ?? sessionTarget.label ?? sessionTarget.host);
   const terminalContext = readOnlySession || historicalTargetUnavailable
     ? t('ai.terminal.readOnlyContext', { target: historicalTargetLabel || t('section.terminal') })
-    : historyScopeLabel || terminalConnected || terminalReconnecting
+    : historyScopeLabel || terminalConnected || terminalConnecting || terminalReconnecting
       ? t(
         terminalConnected
           ? 'ai.terminal.connectedContext'
           : terminalReconnecting
             ? 'ai.terminal.reconnectingContext'
-            : 'ai.terminal.disconnectedContext',
+            : terminalConnecting
+              ? 'ai.terminal.connectingContext'
+              : 'ai.terminal.disconnectedContext',
         { target: historyScopeLabel ?? t('section.terminal') },
       )
       : t('ai.terminal.noTerminalContext');
@@ -752,23 +758,32 @@ export function AiWorkspaceRoot({
   }, [navigation.returnFocus, onRouteReturnComplete, route.kind]);
 
   // Update the icon inset and text padding in the same render as the action.
-  const verifyingConnection = !terminalConflict && !onReconnectTerminal && Boolean(onContinueOnReconnectedTerminal);
+  const resolvedAvailabilityAction = agentUnavailableAction ?? (
+    terminalConflict ? 'none'
+      : onReconnectTerminal ? 'reconnect'
+        : onContinueOnReconnectedTerminal ? 'continue'
+          : !readOnlySession && canStartAgent && onOpenModel ? 'openSettings'
+            : 'none'
+  );
+  const verifyingConnection = resolvedAvailabilityAction === 'continue' && Boolean(onContinueOnReconnectedTerminal);
   const verificationReady = t('ai.workspace.reconnectAvailable');
   const verificationPending = t('ai.workspace.reconnectChecking');
   const availabilityDescription = agentUnavailableReason ?? (onContinueOnReconnectedTerminal
     ? (terminalReconnectBusy ? verificationPending : verificationReady)
     : t('ai.workspace.sessions.previousTerminalReadOnly'));
-  const availabilityAction = terminalConflict ? null
-    : onReconnectTerminal ? <AiNoticeAction onClick={onReconnectTerminal}>{t('ai.workspace.status.reconnect')}</AiNoticeAction>
-      : onContinueOnReconnectedTerminal ? <AiNoticeAction
+  const availabilityAction = resolvedAvailabilityAction === 'reconnect' && onReconnectTerminal
+    ? <AiNoticeAction onClick={onReconnectTerminal}>{t('ai.workspace.status.reconnect')}</AiNoticeAction>
+    : resolvedAvailabilityAction === 'continue' && onContinueOnReconnectedTerminal
+      ? <AiNoticeAction
         disabled={terminalReconnectBusy}
         aria-busy={terminalReconnectBusy || undefined}
         onClick={onContinueOnReconnectedTerminal}>
         <StableContent className="justify-items-end" active={terminalReconnectBusy ? 1 : 0}
           variants={[t('ai.workspace.continueOnReconnectedTerminal'), verificationPending]} />
       </AiNoticeAction>
-        : !readOnlySession && canStartAgent && onOpenModel
-          ? <AiNoticeAction onClick={onOpenModel}>{t('ai.workspace.status.openSettings')}</AiNoticeAction> : null;
+      : resolvedAvailabilityAction === 'openSettings' && onOpenModel
+        ? <AiNoticeAction onClick={onOpenModel}>{t('ai.workspace.status.openSettings')}</AiNoticeAction>
+        : null;
   const availabilityCopyClass = cn('min-w-0 flex-1 basis-48', availabilityAction && 'py-1');
 
   const canContinueGeneration = Boolean(
@@ -1002,7 +1017,7 @@ export function AiWorkspaceRoot({
             renamingId={renamingSessionId}
             renameError={renameError}
             canStartAgent={canStartAgent}
-            agentUnavailableReason={agentUnavailableReason}
+            agentUnavailableReason={agentUnavailableReason ?? (terminalConnecting || terminalReconnecting ? t('agent.availability.terminalConnecting') : null)}
             scopeLabel={historyScopeLabel}
             onBack={() => onBack?.()}
             onNew={() => onNewSession?.()}

@@ -134,6 +134,8 @@ export interface UseAiSessionControllerInput {
   readonly resolveTerminalDirectory?: (session: TerminalSession) => Promise<string | null>;
 }
 
+export type AiAvailabilityAction = 'reconnect' | 'continue' | 'openSettings' | 'none';
+
 export interface AiSessionController {
   readonly selectedProvider?: AiProviderConfig;
   readonly selectedPermission?: AgentPermissionMode;
@@ -173,6 +175,7 @@ export interface AiSessionController {
   readonly canSubmitAgent: boolean;
   readonly realTerminalState: RealTerminalPresentationState;
   readonly agentUnavailableReason: string | null;
+  readonly agentUnavailableAction: AiAvailabilityAction;
   readonly terminalConflict: boolean;
   readonly historyScopeLabel: string | null;
   readonly readOnlySession: boolean;
@@ -653,12 +656,17 @@ export function useAiSessionController({
   const sandboxNeedsDirect = !focusMode && (sandboxConfigured || localSandboxDirectOnly) && sameSandboxTarget
     && view?.snapshot.value.header.executionSurface === 'boundTerminal';
   const visibleExecutionRequired = focusMode && Boolean(view && view.snapshot.value.header.executionSurface !== 'boundTerminal');
-  const sandboxUnavailableReason =
-    localSandbox && !agentSandboxEnabled ? t('ai.error.sandboxDisabled')
+  const sandboxUnavailable: { readonly reason: string; readonly action: AiAvailabilityAction } | null =
+    localSandbox && !agentSandboxEnabled
+      ? { reason: t('ai.error.sandboxDisabled'), action: 'openSettings' }
     : focusMode && sandboxDirectOnly
-      ? t(localSandbox ? 'focus.localSandboxRequiresDirect' : 'focus.sandboxRequiresDirect')
-    : sandboxSessionChanged ? t('ai.error.sandboxSessionPolicyChanged')
-    : sandboxNeedsDirect ? t(localSandbox ? 'ai.error.localSandboxDirectRequired' : 'ai.error.sandboxDirectRequired') : null;
+      ? { reason: t(localSandbox ? 'focus.localSandboxRequiresDirect' : 'focus.sandboxRequiresDirect'), action: 'none' }
+    : sandboxSessionChanged
+      ? { reason: t('ai.error.sandboxSessionPolicyChanged'), action: 'none' }
+    : sandboxNeedsDirect
+      ? { reason: t(localSandbox ? 'ai.error.localSandboxDirectRequired' : 'ai.error.sandboxDirectRequired'), action: 'none' }
+    : null;
+  const sandboxUnavailableReason = sandboxUnavailable?.reason ?? null;
   const canStartAgent = !terminalSessionRestoring && !visibleExecutionRequired && (scope === 'workbench'
     || activeTerminal?.status === 'connected');
   const realTerminalState: RealTerminalPresentationState = activeTerminal?.status === 'connected' && activeTerminal.integrationState === 'ready'
@@ -681,7 +689,8 @@ export function useAiSessionController({
     && view?.storageFaultAtSeq === undefined;
   const terminalUnavailableReason = scope === 'terminal' && !canStartAgent && !focusMode
     && activeTerminal?.status !== 'connecting'
-    ? t('agent.availability.needsTerminal')
+    && !activeTerminal?.reconnecting
+    ? t(activeTerminal ? 'agent.availability.terminalDisconnected' : 'agent.availability.needsTerminal')
     : null;
   const hasProvider = Boolean(
     view?.snapshot.value.header.modelSelection?.modelId.trim()
@@ -1635,15 +1644,34 @@ export function useAiSessionController({
   );
   const terminalConflict = !terminalSessionRestoring && !isSubagent && scope === 'terminal' && selectedExecutionSurface === 'boundTerminal'
     && Boolean(terminalOccupancy && !terminalOwnedByCurrentSession);
-  const agentUnavailableReason = terminalSessionRestoring ? null
-    : sandboxUnavailableReason ?? (terminalConflict ? t('terminal.occupancy.submitBlocked') : visibleExecutionRequired ? t('focus.visibleRequired') : oneShotSubagent
-    ? t('ai.workspace.subagents.oneShotReadOnly')
-    : subagentBudgetExhausted ? t('ai.error.childRecoveryBudgetExhausted')
-    : canVerifyCurrentTerminal ? t(terminalReconnectBusy ? 'ai.workspace.reconnectChecking' : 'ai.workspace.reconnectAvailable')
-    : canContinueHistoricalView ? terminalUnavailableReason
-      : sessionProviderResolution.error
-      ?? (historicalTargetUnavailable && !canContinueReconnectedView
-        ? t('ai.workspace.sessions.previousTerminalReadOnly') : terminalUnavailableReason));
+  const terminalUnavailable: { readonly reason: string; readonly action: AiAvailabilityAction } | null =
+    terminalUnavailableReason
+      ? { reason: terminalUnavailableReason, action: activeTerminal ? 'reconnect' : 'none' }
+      : null;
+  const agentUnavailable: { readonly reason: string | null; readonly action: AiAvailabilityAction } =
+    terminalSessionRestoring
+      ? { reason: null, action: 'none' }
+    : sandboxUnavailable
+      ? sandboxUnavailable
+    : terminalConflict
+      ? { reason: t('terminal.occupancy.submitBlocked'), action: 'none' }
+    : visibleExecutionRequired
+      ? { reason: t('focus.visibleRequired'), action: 'none' }
+    : oneShotSubagent
+      ? { reason: t('ai.workspace.subagents.oneShotReadOnly'), action: 'none' }
+    : subagentBudgetExhausted
+      ? { reason: t('ai.error.childRecoveryBudgetExhausted'), action: 'none' }
+    : canVerifyCurrentTerminal
+      ? { reason: t(terminalReconnectBusy ? 'ai.workspace.reconnectChecking' : 'ai.workspace.reconnectAvailable'), action: 'continue' }
+    : canContinueHistoricalView
+      ? (terminalUnavailable ?? { reason: null, action: 'none' })
+    : sessionProviderResolution.error
+      ? { reason: sessionProviderResolution.error, action: readOnlySession ? 'none' : 'openSettings' }
+    : historicalTargetUnavailable && !canContinueReconnectedView
+      ? { reason: t('ai.workspace.sessions.previousTerminalReadOnly'), action: 'none' }
+    : terminalUnavailable ?? { reason: null, action: 'none' };
+  const agentUnavailableReason = agentUnavailable.reason;
+  const agentUnavailableAction = agentUnavailable.action;
   const pendingNodes = useMemo(() => (
     view ? [] : withOptimisticConversationNodes([], retainedOptimistic, workspaceScopeKey, null)
   ), [retainedOptimistic, view, workspaceScopeKey]);
@@ -2559,6 +2587,7 @@ export function useAiSessionController({
     canSubmitAgent,
     realTerminalState,
     agentUnavailableReason,
+    agentUnavailableAction,
     terminalConflict,
     historyScopeLabel: scope === 'terminal' && activeTerminal
       ? terminalLoginLabel(activeTerminal) : null,

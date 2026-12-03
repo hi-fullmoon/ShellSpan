@@ -1429,7 +1429,9 @@ describe('AiWorkspaceController', () => {
     const agent = adapter();
     render(<AiWorkspaceController scope="terminal" adapter={agent} />);
 
-    expect(await screen.findByRole('status', { name: 'Agent is unavailable' })).toHaveTextContent('Open a connected terminal');
+    expect(await screen.findByRole('status', { name: 'Agent is unavailable' }))
+      .toHaveTextContent(t('agent.availability.terminalDisconnected'));
+    expect(screen.getByRole('button', { name: t('ai.workspace.status.reconnect') })).toBeEnabled();
     expect(screen.getByRole('textbox')).toHaveAttribute('contenteditable', 'true');
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
     expect(agent.submit).not.toHaveBeenCalled();
@@ -2548,5 +2550,92 @@ describe('Queue mutation controller', () => {
       expect(notice).toHaveTextContent(t('agent.executionSurface.v1.unavailableLockedDescription'));
     });
     expect(screen.getByRole('button', { name: t('ai.workspace.status.reconnect') })).toBeEnabled();
+  });
+
+  it('does not attach the active terminal reconnect button to a read-only history session from another host', async () => {
+    connectedTerminal();
+    useTerminalStore.setState((state) => ({
+      sessions: state.sessions.map((session) => (
+        session.sessionId === 'terminal-1' ? { ...session, status: 'disconnected' } : session
+      )),
+    }));
+    const otherHostSession = runningAgentView('agent-other-host', 'terminal-other');
+    if (otherHostSession.snapshot.kind !== 'agent') throw new Error('Agent fixture required');
+    const historyView: AiSessionView = {
+      ...otherHostSession,
+      status: 'idle',
+      summary: { ...otherHostSession.summary, status: 'idle', title: 'Other host history' },
+      snapshot: {
+        kind: 'agent',
+        value: {
+          ...otherHostSession.snapshot.value,
+          status: 'idle',
+          ended: true,
+          header: {
+            ...otherHostSession.snapshot.value.header,
+            target: {
+              kind: 'remote',
+              targetId: 'terminal-other',
+              sessionId: 'terminal-other',
+              profileId: 'p-other',
+              host: 'other.example.test',
+              port: 22,
+              username: 'other',
+            },
+          },
+        },
+      },
+    };
+    const agent = adapter({
+      list: vi.fn(async () => ({ sessions: [historyView.summary] })),
+      open: vi.fn(async () => historyView),
+    });
+    render(<AiWorkspaceController scope="terminal" adapter={agent} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('status', { name: t('agent.availability.title') }))
+        .toHaveTextContent(t('ai.workspace.sessions.previousTerminalReadOnly'));
+    });
+    expect(screen.queryByRole('button', { name: t('ai.workspace.status.reconnect') })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: t('ai.workspace.status.openSettings') })).not.toBeInTheDocument();
+  });
+
+  it('shows the connecting context label instead of disconnected while a terminal is connecting', () => {
+    useTerminalStore.setState({
+      activeSessionId: 'terminal-connecting',
+      sessions: [{
+        sessionId: 'terminal-connecting',
+        title: 'Connecting host',
+        host: '10.0.0.9',
+        port: 22,
+        username: 'ops',
+        status: 'connecting',
+      }],
+    });
+    const agent = adapter();
+    render(<AiWorkspaceController scope="terminal" adapter={agent} />);
+
+    expect(screen.getByText(t('ai.terminal.connectingContext', { target: 'ops@10.0.0.9:22' }))).toBeVisible();
+    expect(screen.queryByText(t('ai.terminal.disconnectedContext', { target: 'ops@10.0.0.9:22' }))).not.toBeInTheDocument();
+  });
+
+  it('hides the terminal disconnected notice while a dropped terminal is auto-reconnecting', () => {
+    useTerminalStore.setState({
+      activeSessionId: 'terminal-reconnecting',
+      sessions: [{
+        sessionId: 'terminal-reconnecting',
+        title: 'Reconnecting host',
+        host: '10.0.0.9',
+        port: 22,
+        username: 'ops',
+        status: 'error',
+        reconnecting: true,
+      }],
+    });
+    const agent = adapter();
+    render(<AiWorkspaceController scope="terminal" adapter={agent} />);
+
+    expect(screen.getByText(t('ai.terminal.reconnectingContext', { target: 'ops@10.0.0.9:22' }))).toBeVisible();
+    expect(screen.queryByText(t('agent.availability.terminalDisconnected'))).not.toBeInTheDocument();
   });
 });

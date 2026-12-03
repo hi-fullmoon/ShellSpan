@@ -340,7 +340,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
                                 "id": identifier_schema(),
                                 "title": { "type": "string", "minLength": 1, "maxLength": 256, "description": "Required for a new step. Omit only to preserve the title of the same id in the current committed plan." },
                                 "status": { "type": "string", "enum": ["pending", "inProgress", "completed", "blocked", "failed"] },
-                                "detail": bounded_string(131072),
+                                "detail": bounded_string(4096),
                                 "evidenceRefs": { "type": "array", "maxItems": 128, "uniqueItems": true, "items": evidence_reference_schema() }
                             }),
                         )
@@ -866,6 +866,7 @@ mod tests {
             .contains("Required for a new step"));
         assert_eq!(step["title"]["minLength"], 1);
         assert_eq!(step["title"]["maxLength"], 256);
+        assert_eq!(step["detail"]["maxLength"], 4096);
         assert_eq!(step["id"]["pattern"], "^[A-Za-z0-9_-]+$");
         assert_eq!(step["evidenceRefs"]["items"]["pattern"], "^[A-Za-z0-9_-]+$");
     }

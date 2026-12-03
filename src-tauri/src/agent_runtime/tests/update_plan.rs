@@ -266,3 +266,103 @@ fn update_plan_inherits_retained_titles_but_not_retired_titles_after_a_new_turn(
         }
     }
 }
+
+#[test]
+fn update_plan_accepts_in_progress_alias_and_normalizes_to_camel_case() {
+    let (_root, sessions) = plan_store();
+    let version = commit_plan(
+        &sessions,
+        json!({"steps": [
+            {"id": "inspect", "title": "Inspect host", "status": "in_progress"},
+            {"id": "verify", "title": "Verify fix", "status": "pending"}
+        ]}),
+    )
+    .unwrap();
+    assert_eq!(version, 1);
+    let plan = sessions.snapshot(SESSION).unwrap().task.plan.unwrap();
+    assert_eq!(
+        plan.steps[0].status,
+        super::super::AgentPlanStepStatus::InProgress
+    );
+    let serialized = serde_json::to_value(&plan.steps[0]).unwrap();
+    assert_eq!(serialized["status"], json!("inProgress"));
+}
+
+#[test]
+fn update_plan_rejects_new_completions_in_same_step_after_failed_tool_result() {
+    let (_root, sessions) = plan_store();
+    seed_plan(&sessions);
+    sessions
+        .append(
+            SESSION,
+            Some("turn-1".into()),
+            Some("step-2".into()),
+            AgentSessionEventPayload::ToolCall {
+                call: RecordedToolCall {
+                    call_id: "call-cmd".into(),
+                    provider_call_id: None,
+                    name: "run_terminal_command".into(),
+                    native_name: None,
+                    arguments: json!({"command": "false", "explanation": "check"}),
+                    title: None,
+                    effect: Some(AgentSessionEffect::ReadOnly),
+                    target: None,
+                },
+            },
+        )
+        .unwrap();
+    sessions
+        .append(
+            SESSION,
+            Some("turn-1".into()),
+            Some("step-2".into()),
+            AgentSessionEventPayload::ToolResult {
+                call_id: "call-cmd".into(),
+                name: "run_terminal_command".into(),
+                status: AgentToolResultStatus::Failed,
+                summary: "Command failed".into(),
+                data: None,
+                duration_ms: None,
+                evidence_refs: Vec::new(),
+            },
+        )
+        .unwrap();
+    let events = sessions.all_events(SESSION).unwrap();
+
+    // Newly marking "verify" completed in the same step after a failed tool is rejected.
+    let (_, optimistic) = parse_update_plan_arguments(
+        json!({"steps": [
+            {"id": "inspect", "status": "completed"},
+            {"id": "verify", "status": "completed"},
+            {"id": "report", "status": "inProgress"}
+        ]}),
+        &events,
+    )
+    .unwrap();
+    let error = check_same_step_completion_after_tool_failure(
+        &events,
+        "turn-1",
+        "step-2",
+        &optimistic.steps,
+    )
+    .unwrap_err();
+    assert!(error.contains("Cannot mark new plan steps completed"));
+    assert!(error.contains("run_terminal_command"));
+
+    // Keeping already-completed steps and marking current work blocked/inProgress is allowed.
+    let (_, realistic) = parse_update_plan_arguments(
+        json!({"steps": [
+            {"id": "inspect", "status": "completed"},
+            {"id": "verify", "status": "blocked", "detail": "Command failed"},
+            {"id": "report", "status": "pending"}
+        ]}),
+        &events,
+    )
+    .unwrap();
+    check_same_step_completion_after_tool_failure(&events, "turn-1", "step-2", &realistic.steps)
+        .unwrap();
+
+    // In a later step (after the model has inspected the failure), completing steps is allowed.
+    check_same_step_completion_after_tool_failure(&events, "turn-1", "step-3", &optimistic.steps)
+        .unwrap();
+}

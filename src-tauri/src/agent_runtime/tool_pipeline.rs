@@ -31,6 +31,37 @@ use ephemeral::{
 };
 
 pub(crate) const DEFAULT_NATIVE_APPROVAL_TTL_MS: u64 = 60_000;
+
+#[cfg(all(test, unix))]
+static TEST_NATIVE_APPROVAL_TTL_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(DEFAULT_NATIVE_APPROVAL_TTL_MS);
+
+pub(crate) fn native_approval_ttl_ms() -> u64 {
+    #[cfg(all(test, unix))]
+    {
+        TEST_NATIVE_APPROVAL_TTL_MS.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    #[cfg(not(all(test, unix)))]
+    {
+        DEFAULT_NATIVE_APPROVAL_TTL_MS
+    }
+}
+
+#[cfg(all(test, unix))]
+pub(crate) struct NativeApprovalTtlGuard(u64);
+
+#[cfg(all(test, unix))]
+impl Drop for NativeApprovalTtlGuard {
+    fn drop(&mut self) {
+        TEST_NATIVE_APPROVAL_TTL_MS.store(self.0, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[cfg(all(test, unix))]
+pub(crate) fn override_native_approval_ttl_for_test(ttl_ms: u64) -> NativeApprovalTtlGuard {
+    let previous = TEST_NATIVE_APPROVAL_TTL_MS.swap(ttl_ms, std::sync::atomic::Ordering::Relaxed);
+    NativeApprovalTtlGuard(previous)
+}
 const MAX_INLINE_TOOL_DATA_BYTES: usize = 8 * 1024;
 const DEFAULT_PARALLEL_TOOL_CALLS: usize = 4;
 const MAX_PARALLEL_TOOL_CALLS: usize = 16;
@@ -350,6 +381,46 @@ fn parse_update_plan_arguments(
     super::session::validate_task_plan(next_version, &arguments.steps)
         .map_err(|error| format!("Invalid update_plan arguments: {error}"))?;
     Ok((next_version, arguments))
+}
+
+fn check_same_step_completion_after_tool_failure(
+    events: &[super::AgentSessionEvent],
+    turn_id: &str,
+    step_id: &str,
+    next_steps: &[AgentPlanStep],
+) -> Result<(), String> {
+    let failed_tool = events.iter().rev().find_map(|event| {
+        if event.turn_id.as_deref() != Some(turn_id) || event.step_id.as_deref() != Some(step_id) {
+            return None;
+        }
+        match &event.payload {
+            AgentSessionEventPayload::ToolResult { name, status, .. }
+                if name != "update_plan" && *status != AgentToolResultStatus::Completed =>
+            {
+                Some((name.as_str(), *status))
+            }
+            _ => None,
+        }
+    });
+    let Some((tool_name, status)) = failed_tool else {
+        return Ok(());
+    };
+    let current_plan = super::projection::derive_task(events).plan;
+    let newly_completed = next_steps.iter().any(|step| {
+        step.status == super::AgentPlanStepStatus::Completed
+            && !current_plan.as_ref().is_some_and(|plan| {
+                plan.steps.iter().any(|previous| {
+                    previous.id == step.id
+                        && previous.status == super::AgentPlanStepStatus::Completed
+                })
+            })
+    });
+    if newly_completed {
+        return Err(format!(
+            "Cannot mark new plan steps completed in the same step after an earlier tool call did not complete ({tool_name}: {status:?}). Inspect the tool result in the next step before updating the task plan."
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone)]
@@ -1949,7 +2020,15 @@ impl AgentToolPipeline {
         let parsed = self
             .sessions
             .read_events(&entry.session_id, |events| {
-                parse_update_plan_arguments(call.arguments.clone(), events)
+                let (plan_version, arguments) =
+                    parse_update_plan_arguments(call.arguments.clone(), events)?;
+                check_same_step_completion_after_tool_failure(
+                    events,
+                    turn_id,
+                    step_id,
+                    &arguments.steps,
+                )?;
+                Ok((plan_version, arguments))
             })
             .and_then(|parsed| parsed);
         let mut payloads = vec![
@@ -2243,7 +2322,7 @@ impl AgentToolPipeline {
             effect: Some(effect),
             target: Some(target.clone()),
         };
-        let expires_at_unix_ms = current_unix_ms().saturating_add(DEFAULT_NATIVE_APPROVAL_TTL_MS);
+        let expires_at_unix_ms = current_unix_ms().saturating_add(native_approval_ttl_ms());
         if entry
             .with_input_admission(|| {
                 self.sessions.append_batch(
@@ -2335,7 +2414,7 @@ impl AgentToolPipeline {
         for call in &calls {
             self.ensure_capability(entry, &call.name, effect, &target.target_id)?;
         }
-        let expires_at_unix_ms = current_unix_ms().saturating_add(DEFAULT_NATIVE_APPROVAL_TTL_MS);
+        let expires_at_unix_ms = current_unix_ms().saturating_add(native_approval_ttl_ms());
         let mut admitted = Vec::with_capacity(calls.len());
         for call in calls {
             let recorded = RecordedToolCall {

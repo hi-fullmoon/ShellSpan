@@ -54,7 +54,7 @@ it.each(['zh-CN', 'en-US'] as const)(
           ? { ...session, status } : session),
       })));
       if (status === 'error' || status === 'disconnected') {
-        expect(notice()).toHaveTextContent(t('agent.availability.needsTerminal'));
+        expect(notice()).toHaveTextContent(t('agent.availability.terminalDisconnected'));
         expect(send()).toBeDisabled();
       } else {
         await waitFor(() => expect(notice()).not.toBeInTheDocument());

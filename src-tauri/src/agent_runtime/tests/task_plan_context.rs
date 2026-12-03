@@ -438,3 +438,219 @@ fn task_plan_updates_keep_system_prompt_stable_and_deduplicate_context() {
         &super::super::AgentMessageSource::task_plan()
     ));
 }
+
+#[test]
+fn task_plan_progress_reminder_triggers_after_stale_tool_steps_and_resets_on_update() {
+    use super::super::AgentPlanStepStatus::{Blocked, Completed, InProgress, Pending};
+
+    let (_root, sessions) = task_plan_context_store();
+    let append = |turn: &str, step: Option<&str>, payload| {
+        sessions
+            .append(
+                "plan-context",
+                Some(turn.into()),
+                step.map(str::to_string),
+                payload,
+            )
+            .unwrap();
+    };
+    let append_tool_result = |turn: &str, step: &str, name: &str, call_id: &str| {
+        append(
+            turn,
+            Some(step),
+            AgentSessionEventPayload::ToolCall {
+                call: super::super::RecordedToolCall {
+                    call_id: call_id.into(),
+                    provider_call_id: None,
+                    name: name.into(),
+                    native_name: None,
+                    arguments: serde_json::json!({}),
+                    title: None,
+                    effect: Some(super::super::AgentSessionEffect::ReadOnly),
+                    target: None,
+                },
+            },
+        );
+        append(
+            turn,
+            Some(step),
+            AgentSessionEventPayload::ToolApproval {
+                request_id: format!("req-{call_id}"),
+                call_id: call_id.into(),
+                approval_id: None,
+                status: super::super::AgentToolApprovalStatus::Approved,
+                risk: Some(super::super::AgentSessionEffect::ReadOnly),
+                reason: Some("testApproved".into()),
+                expires_at_unix_ms: None,
+                prompt: None,
+            },
+        );
+        append(
+            turn,
+            Some(step),
+            AgentSessionEventPayload::ToolExecution {
+                call_id: call_id.into(),
+                status: super::super::AgentToolExecutionStatus::Dispatched,
+                idempotency: "yes".into(),
+            },
+        );
+        append(
+            turn,
+            Some(step),
+            AgentSessionEventPayload::ToolResult {
+                call_id: call_id.into(),
+                name: name.into(),
+                status: super::super::AgentToolResultStatus::Completed,
+                summary: "ok".into(),
+                data: None,
+                duration_ms: None,
+                evidence_refs: Vec::new(),
+            },
+        );
+    };
+    let reminder_for = |turn: &str| {
+        sessions
+            .read_turn_events("plan-context", |events| {
+                task_plan_progress_reminder_message(events, turn)
+            })
+            .unwrap()
+    };
+
+    append("turn-1", None, AgentSessionEventPayload::TurnStart);
+    append(
+        "turn-1",
+        Some("step-1"),
+        AgentSessionEventPayload::TaskPlan {
+            version: 1,
+            steps: vec![
+                super::super::AgentPlanStep {
+                    id: "inspect".into(),
+                    title: "Inspect host".into(),
+                    status: InProgress,
+                    detail: None,
+                    evidence_refs: vec![],
+                },
+                super::super::AgentPlanStep {
+                    id: "verify".into(),
+                    title: "Verify config".into(),
+                    status: Pending,
+                    detail: None,
+                    evidence_refs: vec![],
+                },
+            ],
+        },
+    );
+    assert!(reminder_for("turn-1").is_none());
+
+    // Steps 1-4 stay below the 5-step interval (multiple calls in one step count once).
+    append_tool_result("turn-1", "step-2", "run_terminal_command", "c1");
+    append_tool_result("turn-1", "step-2", "read_file", "c2");
+    append_tool_result("turn-1", "step-3", "run_terminal_command", "c3");
+    append_tool_result("turn-1", "step-4", "run_terminal_command", "c4");
+    append_tool_result("turn-1", "step-5", "run_terminal_command", "c5");
+    assert!(reminder_for("turn-1").is_none());
+
+    // Fifth distinct tool step triggers the compact ephemeral reminder.
+    append_tool_result("turn-1", "step-6", "run_terminal_command", "c6");
+    let reminder = reminder_for("turn-1").expect("reminder should trigger at 5 tool steps");
+    assert!(reminder.starts_with("[Runtime task-plan reminder"));
+    assert!(reminder.contains("5 tool steps"));
+    assert!(reminder.contains("1 inProgress and 1 pending"));
+    assert!(reminder.contains("\"id\":\"inspect\""));
+    assert!(reminder.contains("\"id\":\"verify\""));
+
+    // Steps 6-9 do not spam the reminder; step 10 triggers the next periodic reminder.
+    for (step, call) in [
+        ("step-7", "c7"),
+        ("step-8", "c8"),
+        ("step-9", "c9"),
+        ("step-10", "c10"),
+    ] {
+        append_tool_result("turn-1", step, "run_terminal_command", call);
+        assert!(reminder_for("turn-1").is_none());
+    }
+    append_tool_result("turn-1", "step-11", "run_terminal_command", "c11");
+    let tenth = reminder_for("turn-1").expect("reminder should trigger again at 10 tool steps");
+    assert!(tenth.contains("10 tool steps"));
+
+    // Updating the plan resets the stale step counter.
+    append(
+        "turn-1",
+        Some("step-12"),
+        AgentSessionEventPayload::TaskPlan {
+            version: 2,
+            steps: vec![
+                super::super::AgentPlanStep {
+                    id: "inspect".into(),
+                    title: "Inspect host".into(),
+                    status: Completed,
+                    detail: None,
+                    evidence_refs: vec![],
+                },
+                super::super::AgentPlanStep {
+                    id: "verify".into(),
+                    title: "Verify config".into(),
+                    status: InProgress,
+                    detail: None,
+                    evidence_refs: vec![],
+                },
+            ],
+        },
+    );
+    assert!(reminder_for("turn-1").is_none());
+
+    // A plan retained in a later turn (not owned by turn-2) never triggers a reminder.
+    append(
+        "turn-1",
+        None,
+        AgentSessionEventPayload::TurnEnd {
+            reason: "incomplete".into(),
+        },
+    );
+    append("turn-2", None, AgentSessionEventPayload::TurnStart);
+    for (step, call) in [
+        ("s1", "t1"),
+        ("s2", "t2"),
+        ("s3", "t3"),
+        ("s4", "t4"),
+        ("s5", "t5"),
+    ] {
+        append_tool_result("turn-2", step, "run_terminal_command", call);
+    }
+    assert!(reminder_for("turn-2").is_none());
+
+    // Once all steps are blocked/completed, no reminder is emitted even after 5 tool steps.
+    append(
+        "turn-2",
+        Some("s6"),
+        AgentSessionEventPayload::TaskPlan {
+            version: 3,
+            steps: vec![
+                super::super::AgentPlanStep {
+                    id: "inspect".into(),
+                    title: "Inspect host".into(),
+                    status: Completed,
+                    detail: None,
+                    evidence_refs: vec![],
+                },
+                super::super::AgentPlanStep {
+                    id: "verify".into(),
+                    title: "Verify config".into(),
+                    status: Blocked,
+                    detail: Some("Waiting on credentials".into()),
+                    evidence_refs: vec![],
+                },
+            ],
+        },
+    );
+    for (step, call) in [
+        ("s7", "t7"),
+        ("s8", "t8"),
+        ("s9", "t9"),
+        ("s10", "t10"),
+        ("s11", "t11"),
+    ] {
+        append_tool_result("turn-2", step, "run_terminal_command", call);
+    }
+    assert!(reminder_for("turn-2").is_none());
+}

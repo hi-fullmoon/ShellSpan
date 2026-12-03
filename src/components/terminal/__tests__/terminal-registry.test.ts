@@ -1323,6 +1323,169 @@ describe('terminalRegistry', () => {
     expect(requestReconnect).not.toHaveBeenCalled();
   });
 
+  it('shows disconnected hint once without duplicating the same error on closed after an established session drops', async () => {
+    const { listenToSshStatus, listenToSshClosed } = await import('@/lib/ipc/tauri');
+    let statusHandler: Parameters<typeof listenToSshStatus>[1] | undefined;
+    let closedHandler: Parameters<typeof listenToSshClosed>[1] | undefined;
+    vi.mocked(listenToSshStatus).mockImplementationOnce(async (_id, handler) => {
+      statusHandler = handler;
+      return () => {};
+    });
+    vi.mocked(listenToSshClosed).mockImplementationOnce(async (_id, handler) => {
+      closedHandler = handler;
+      return () => {};
+    });
+
+    const controller = terminalRegistry.create('s-drop', vi.fn(), vi.fn(), () => 'connecting', vi.fn());
+    await controller.whenOutputReady();
+
+    statusHandler!({ event: 'ssh:status', id: 1, payload: { sessionId: 's-drop', status: 'connected' } });
+    const reason = 'failed to read remote output: transport read';
+    statusHandler!({ event: 'ssh:status', id: 2, payload: { sessionId: 's-drop', status: 'error', message: reason } });
+    closedHandler!({ event: 'ssh:closed', id: 3, payload: { sessionId: 's-drop', reason, reasonKind: 'error', retryable: true } });
+    await act(async () => { await Promise.resolve(); });
+    await new Promise<void>((resolve) => controller.terminal.write('', resolve));
+
+    const buffer = controller.terminal.buffer.active;
+    const content = Array.from(
+      { length: buffer.length },
+      (_, index) => buffer.getLine(index)?.translateToString(true) ?? '',
+    ).join('\n');
+    expect(content).toContain(t('terminal.notice.disconnectedHint'));
+    expect(content).toContain(t('terminal.message.transportDisconnected'));
+    expect(content).not.toContain('transport read');
+    expect(content).not.toContain(t('terminal.notice.connectionFailedHint'));
+    expect(content).not.toContain(t('terminal.notice.closedLabel'));
+    expect(content).not.toContain(t('terminal.notice.pressEnterReconnect'));
+    expect(content.split(t('terminal.message.transportDisconnected'))).toHaveLength(2);
+  });
+
+  it('shows auto-reconnecting notice and skips Enter hint when autoReconnect handles a transport drop', async () => {
+    vi.useFakeTimers();
+    try {
+      const { listenToSshStatus, listenToSshClosed } = await import('@/lib/ipc/tauri');
+      let statusHandler: Parameters<typeof listenToSshStatus>[1] | undefined;
+      let closedHandler: Parameters<typeof listenToSshClosed>[1] | undefined;
+      vi.mocked(listenToSshStatus).mockImplementationOnce(async (_id, handler) => {
+        statusHandler = handler;
+        return () => {};
+      });
+      vi.mocked(listenToSshClosed).mockImplementationOnce(async (_id, handler) => {
+        closedHandler = handler;
+        return () => {};
+      });
+
+      terminalRegistry.updateOptions({
+        fontSize: 14,
+        fontFamily: 'system',
+        cursorBlink: true,
+        cursorStyle: 'block',
+        scrollback: 10000,
+        colorScheme: 'app',
+        autoReconnect: true,
+        lineHeight: 1,
+        letterSpacing: 0,
+        urlDetection: true,
+        bellStyle: 'none',
+      });
+
+      const store = useTerminalStore.getState();
+      store.addSession({ sessionId: 's-auto', title: 'Auto', host: 'h', port: 22, username: 'u' });
+      const requestReconnect = vi.fn().mockResolvedValue(undefined);
+      const controller = terminalRegistry.create('s-auto', vi.fn(), vi.fn(), () => 'error', requestReconnect);
+      await controller.whenOutputReady();
+
+      statusHandler!({ event: 'ssh:status', id: 1, payload: { sessionId: 's-auto', status: 'connected' } });
+      const reason = 'failed to read remote output: ssh transport disconnected: transport read';
+      statusHandler!({ event: 'ssh:status', id: 2, payload: { sessionId: 's-auto', status: 'error', message: reason } });
+      closedHandler!({ event: 'ssh:closed', id: 3, payload: { sessionId: 's-auto', reason, reasonKind: 'transport_disconnect', retryable: true } });
+
+      expect(useTerminalStore.getState().sessions[0]?.reconnecting).toBe(true);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      expect(requestReconnect).toHaveBeenCalledWith('s-auto', true);
+      expect(useTerminalStore.getState().sessions[0]?.reconnecting).toBe(false);
+
+      const buffer = controller.terminal.buffer.active;
+      const content = Array.from(
+        { length: buffer.length },
+        (_, index) => buffer.getLine(index)?.translateToString(true) ?? '',
+      ).join('\n');
+      expect(content).toContain(t('terminal.notice.autoReconnectingHint'));
+      expect(content).not.toContain(t('terminal.notice.disconnectedHint'));
+      expect(content).not.toContain(t('terminal.notice.pressEnterReconnect'));
+
+      // After closed cleared listeners (e.g. retries exhausted), a subsequent
+      // transport error must show the manual Enter hint instead of looping
+      // the auto-reconnecting notice, and duplicate disconnected hints stay deduplicated.
+      controller.clearConnectionFailure();
+      controller.writeConnectionFailure('connection reset');
+      controller.writeDisconnectedHint();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      const afterExhausted = Array.from(
+        { length: buffer.length },
+        (_, index) => buffer.getLine(index)?.translateToString(true) ?? '',
+      ).join('\n');
+      expect(afterExhausted.split(t('terminal.notice.disconnectedHint'))).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not auto-reconnect when nativeRecoveryRequired is active on the session', async () => {
+    vi.useFakeTimers();
+    try {
+      const { listenToSshClosed } = await import('@/lib/ipc/tauri');
+      let closedHandler: Parameters<typeof listenToSshClosed>[1] | undefined;
+      vi.mocked(listenToSshClosed).mockImplementationOnce(async (_id, handler) => {
+        closedHandler = handler;
+        return () => {};
+      });
+
+      terminalRegistry.updateOptions({
+        fontSize: 14,
+        fontFamily: 'system',
+        cursorBlink: true,
+        cursorStyle: 'block',
+        scrollback: 10000,
+        colorScheme: 'app',
+        autoReconnect: true,
+        lineHeight: 1,
+        letterSpacing: 0,
+        urlDetection: true,
+        bellStyle: 'none',
+      });
+
+      const store = useTerminalStore.getState();
+      store.addSession({ sessionId: 's-recovery', title: 'Recovery', host: 'h', port: 22, username: 'u' });
+      useTerminalStore.setState((state) => ({
+        sessions: state.sessions.map((session) => (
+          session.sessionId === 's-recovery' ? { ...session, nativeRecoveryRequired: true } : session
+        )),
+      }));
+
+      const requestReconnect = vi.fn().mockResolvedValue(undefined);
+      const controller = terminalRegistry.create('s-recovery', vi.fn(), vi.fn(), () => 'error', requestReconnect);
+      await controller.whenOutputReady();
+
+      closedHandler!({
+        event: 'ssh:closed',
+        id: 1,
+        payload: { sessionId: 's-recovery', reasonKind: 'transport_disconnect', retryable: true },
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(requestReconnect).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('broadcasts user input without forwarding protocol auto-replies and delivers paste to unopened targets', async () => {
     const { invokeWriteSession } = await import('@/lib/ipc/tauri');
     const store = useTerminalStore.getState();
