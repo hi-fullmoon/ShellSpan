@@ -297,4 +297,42 @@ describe('CommandPalette', () => {
       });
     });
   });
+
+  it('exposes ANSI export and asciinema recording commands for the active terminal', () => {
+    const exportTerminal = vi.fn();
+    const changeTerminalRecording = vi.fn();
+    const items = buildCommandPaletteItems(buildOptions({
+      exportTerminal,
+      changeTerminalRecording,
+    }));
+
+    const ansiItem = items.find((item) => item.id === 'terminal-export-ansi');
+    const castItem = items.find((item) => item.id === 'terminal-recording-cast');
+    expect(ansiItem?.disabled).toBeFalsy();
+    expect(castItem?.disabled).toBeFalsy();
+
+    ansiItem?.run();
+    castItem?.run();
+    expect(exportTerminal).toHaveBeenCalledWith(terminalSession.sessionId, 'ansi');
+    expect(changeTerminalRecording).toHaveBeenCalledWith(terminalSession.sessionId, 'asciinema-v2');
+
+    const disconnectedItems = buildCommandPaletteItems(buildOptions({
+      terminalSessions: [{ ...terminalSession, status: 'disconnected' }],
+    }));
+    const disconnectedCast = disconnectedItems.find((item) => item.id === 'terminal-recording-cast');
+    expect(disconnectedCast?.disabled).toBe(true);
+    expect(disconnectedCast?.disabledReason).toBe('terminal.recording.requiresConnection');
+
+    const recordingItems = buildCommandPaletteItems(buildOptions({
+      terminalSessions: [{
+        ...terminalSession,
+        recording: { path: '/tmp/demo.cast', active: false, droppedFrames: 0 },
+      }],
+      changeTerminalRecording,
+    }));
+    expect(recordingItems.find((item) => item.id === 'terminal-recording-cast')).toBeUndefined();
+    const stopItem = recordingItems.find((item) => item.id === 'terminal-recording-stop');
+    stopItem?.run();
+    expect(changeTerminalRecording).toHaveBeenCalledWith(terminalSession.sessionId);
+  });
 });

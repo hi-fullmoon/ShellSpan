@@ -1,15 +1,13 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Terminal } from '@xterm/xterm';
-import { ContextMenu, ContextMenuContent, ContextMenuGroup, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from '@/components/ui/context-menu';
+import { ContextMenu, ContextMenuContent, ContextMenuGroup, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import { useI18n } from '@/hooks/useI18n';
 import { useToast } from '@/hooks/useToast';
-import { useToastStore } from '@/stores/toastStore';
 import { useReconnectSession } from '@/hooks/useReconnectSession';
 import { readClipboardText, writeClipboardText } from '@/lib/clipboard';
-import { invokeExportTerminalBuffer, invokeGetTerminalRecordingStatus, invokeOpenUrl, invokeRevealPath, isTauriRuntime,
-  invokeStartTerminalRecording, invokeStopTerminalRecording, type TerminalExportFormat, type TerminalRecordingFormat } from '@/lib/ipc/tauri';
-import { serializeTerminalBuffer } from '@/lib/terminal/terminal-buffer-export';
+import { invokeGetTerminalRecordingStatus, invokeOpenUrl, isTauriRuntime } from '@/lib/ipc/tauri';
+import { changeTerminalRecording, exportTerminalOutput, isTerminalRecordingBusy, subscribeTerminalRecordingBusy } from '@/lib/terminal/terminal-buffer-export';
 import { getPlatform } from '@/lib/platform';
 import { getShortcutKeys } from '@/lib/shortcuts';
 import { revealTerminalCurrentDirectory } from '@/lib/terminal/terminal-current-directory';
@@ -98,7 +96,7 @@ interface Props {
 
 export function TerminalContentMenu({ session, terminal, onPaste, onSearch, children }: Props) {
   const { t } = useI18n();
-  const { error: showError, success: showSuccess } = useToast();
+  const { error: showError } = useToast();
   const reconnect = useReconnectSession();
   const [open, setOpen] = useState(false);
   const [snapshot, setSnapshot] = useState({ selection: '', url: undefined as string | undefined, path: undefined as string | undefined });
@@ -106,7 +104,6 @@ export function TerminalContentMenu({ session, terminal, onPaste, onSearch, chil
   const [clipboard, setClipboard] = useState<string | null>(null);
   const [clearTarget, setClearTarget] = useState<Terminal | null>(null);
   const [reconnectConfirmSessionId, setReconnectConfirmSessionId] = useState<string | null>(null);
-  const [recordingBusy, setRecordingBusy] = useState(false);
   const opening = useRef(0);
   const mounted = useRef(true);
   const currentTerminal = useRef(terminal);
@@ -133,6 +130,7 @@ export function TerminalContentMenu({ session, terminal, onPaste, onSearch, chil
     && hasProfile;
   const preparing = useSyncExternalStore(terminalInputReadiness.subscribe, () => terminalInputReadiness.isPreparing(sessionId ?? null));
   const lease = useSyncExternalStore(agentTerminalLeaseState.subscribe, () => agentTerminalLeaseState.get(sessionId ?? null));
+  const recordingBusy = useSyncExternalStore(subscribeTerminalRecordingBusy, () => isTerminalRecordingBusy(sessionId));
   const canPaste = connected && !session?.readOnly && !preparing && (!lease || lease.waitingForUserAction || session?.foregroundHandoffActive);
   useEffect(() => {
     if (!open || !sessionId || !connected || !isTauriRuntime()) return;
@@ -148,40 +146,6 @@ export function TerminalContentMenu({ session, terminal, onPaste, onSearch, chil
   const run = (action: () => void): void => { if (valid()) action(); };
   const copyText = (text: string): void => run(() => {
     void writeClipboardText(text).catch(() => showError(t('terminal.feedback.copyFailed')));
-  });
-  const exportOutput = (format: TerminalExportFormat): void => run(() => {
-    if (!terminal) return;
-    void serializeTerminalBuffer(terminal, format).then((content) => invokeExportTerminalBuffer(format, content))
-      .then((path) => { if (path) showSuccess(t('terminal.recording.exported')); })
-      .catch(() => showError(t('terminal.recording.exportFailed')));
-  });
-  const changeRecording = (format?: TerminalRecordingFormat): void => run(() => {
-    if (!sessionId || !terminal || recordingBusy) return;
-    setRecordingBusy(true);
-    const request = format ? invokeStartTerminalRecording(sessionId, format, terminal.cols, terminal.rows)
-      : invokeStopTerminalRecording(sessionId);
-    void request.then((status) => {
-      if (format && !status) return;
-      useTerminalStore.getState().setRecording(sessionId, status?.active ? status : undefined);
-      if (!format && status) {
-        useToastStore.getState().addToast(
-          status.droppedFrames > 0
-            ? t('terminal.recording.stopped', { dropped: status.droppedFrames })
-            : t('terminal.recording.stoppedClean'),
-          'success',
-          undefined,
-          {
-            label: t('terminal.recording.reveal'),
-            onClick: () => {
-              void invokeRevealPath(status.path).catch(() => showError(t('ai.path.revealFailed')));
-            },
-          },
-        );
-      }
-    }).catch(() => {
-      if (!format) useTerminalStore.getState().setRecording(sessionId);
-      showError(t('terminal.recording.failed'));
-    }).finally(() => setRecordingBusy(false));
   });
   const transfer = (analyze: boolean): void => run(() => {
     if (!snapshot.selection || !sessionId) return;
@@ -266,37 +230,22 @@ export function TerminalContentMenu({ session, terminal, onPaste, onSearch, chil
         </ContextMenuGroup></>}
         <ContextMenuSeparator />
         <ContextMenuGroup>
-          {session?.recording && (
-            <ContextMenuItem disabled={recordingBusy} onClick={() => changeRecording()}>
+          <ContextMenuItem onClick={() => run(() => { if (terminal) void exportTerminalOutput(terminal, 'text', t); })}>
+            {t('terminal.recording.exportText')}
+          </ContextMenuItem>
+          {session?.recording ? (
+            <ContextMenuItem disabled={recordingBusy} onClick={() => run(() => {
+              if (sessionId && terminal) void changeTerminalRecording(sessionId, terminal, undefined, t);
+            })}>
               {t('terminal.recording.stop')}
             </ContextMenuItem>
+          ) : (
+            <ContextMenuItem disabled={!connected || recordingBusy} onClick={() => run(() => {
+              if (sessionId && terminal) void changeTerminalRecording(sessionId, terminal, 'plain-log', t);
+            })}>
+              {t('terminal.recording.startLog')}
+            </ContextMenuItem>
           )}
-          <ContextMenuSub>
-            <ContextMenuSubTrigger>{t('terminal.recording.submenu')}</ContextMenuSubTrigger>
-            <ContextMenuSubContent className="focus-visible:outline-hidden! [&_[role=menuitem]:focus-visible]:outline-hidden!">
-              <ContextMenuGroup>
-                <ContextMenuItem onClick={() => exportOutput('text')}>{t('terminal.recording.exportText')}</ContextMenuItem>
-                <ContextMenuItem onClick={() => exportOutput('ansi')}>{t('terminal.recording.exportAnsi')}</ContextMenuItem>
-              </ContextMenuGroup>
-              <ContextMenuSeparator />
-              <ContextMenuGroup>
-                {session?.recording ? (
-                  <ContextMenuItem disabled={recordingBusy} onClick={() => changeRecording()}>
-                    {t('terminal.recording.stop')}
-                  </ContextMenuItem>
-                ) : (
-                  <>
-                    <ContextMenuItem disabled={!connected || recordingBusy} onClick={() => changeRecording('plain-log')}>
-                      {t('terminal.recording.startLog')}
-                    </ContextMenuItem>
-                    <ContextMenuItem disabled={!connected || recordingBusy} onClick={() => changeRecording('asciinema-v2')}>
-                      {t('terminal.recording.startCast')}
-                    </ContextMenuItem>
-                  </>
-                )}
-              </ContextMenuGroup>
-            </ContextMenuSubContent>
-          </ContextMenuSub>
         </ContextMenuGroup>
         <ContextMenuSeparator />
         <ContextMenuGroup>

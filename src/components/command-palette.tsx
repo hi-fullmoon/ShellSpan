@@ -2,6 +2,8 @@ import React from 'react';
 import {
   BotIcon,
   CableIcon,
+  CircleDotIcon,
+  DownloadIcon,
   FolderOpenIcon,
   FolderSyncIcon,
   InfoIcon,
@@ -17,6 +19,7 @@ import {
   ServerIcon,
   Settings2Icon,
   SettingsIcon,
+  SquareIcon,
   SquareTerminalIcon,
   WrenchIcon,
 } from 'lucide-react';
@@ -33,7 +36,19 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/in
 import { useI18n } from '@/hooks/useI18n';
 import { useToast } from '@/hooks/useToast';
 import { openHostPath } from '@/lib/host/host-navigation';
-import { invokeListSftpBookmarks } from '@/lib/ipc/tauri';
+import {
+  invokeGetTerminalRecordingStatus,
+  invokeListSftpBookmarks,
+  isTauriRuntime,
+  type TerminalExportFormat,
+  type TerminalRecordingFormat,
+} from '@/lib/ipc/tauri';
+import {
+  changeTerminalRecording,
+  exportTerminalOutput,
+  isTerminalRecordingBusy,
+  subscribeTerminalRecordingBusy,
+} from '@/lib/terminal/terminal-buffer-export';
 import type { LocaleKey } from '@/locales';
 import { cn } from '@/lib/utils';
 import { useAppStore } from '@/stores/appStore';
@@ -43,6 +58,7 @@ import { isPortForwardActive, usePortForwardStore } from '@/stores/portForwardSt
 import { useProfileStore } from '@/stores/profileStore';
 import { useSftpStore, type SftpConnection } from '@/stores/sftpStore';
 import { useTerminalStore } from '@/stores/terminalStore';
+import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { canSplitTerminalPane, getTerminalGroups } from '@/components/terminal/terminal-split';
 import type { TerminalSession } from '@/stores/terminalStore';
 import type {
@@ -97,6 +113,9 @@ interface BuildCommandPaletteItemsOptions {
   splitTerminal: (direction: 'right' | 'bottom') => void;
   canSplitTerminal?: (direction: 'right' | 'bottom') => boolean;
   startForward: (profile: ConnectionProfile, ruleId: string) => void | Promise<void>;
+  exportTerminal?: (sessionId: string, format: TerminalExportFormat) => void | Promise<void>;
+  changeTerminalRecording?: (sessionId: string, format?: TerminalRecordingFormat) => void | Promise<void>;
+  recordingBusy?: boolean;
 }
 
 const SETTINGS: Array<{ id: SettingsSection; icon: React.ElementType }> = [
@@ -153,6 +172,9 @@ export function buildCommandPaletteItems({
   splitTerminal,
   canSplitTerminal,
   startForward,
+  exportTerminal,
+  changeTerminalRecording,
+  recordingBusy,
 }: BuildCommandPaletteItemsOptions): CommandPaletteItem[] {
   const navigation: CommandPaletteItem[] = [
     ['workbench', 'workbench', undefined, WrenchIcon],
@@ -180,14 +202,50 @@ export function buildCommandPaletteItems({
   });
 
   const activeTerminal = terminalSessions.find((session) => session.sessionId === activeTerminalSessionId);
-  if (activeTerminal && !activeTerminal.pendingConnection) navigation.push({
-    id: 'terminal-toggle-read-only',
-    group: 'navigation',
-    label: label(activeTerminal.readOnly ? 'terminal.inputLock.unlock' : 'terminal.inputLock.lock'),
-    keywords: 'terminal input lock read only',
-    icon: LockIcon,
-    run: () => useTerminalStore.getState().toggleReadOnly(activeTerminal.sessionId),
-  });
+  if (activeTerminal && !activeTerminal.pendingConnection) {
+    navigation.push({
+      id: 'terminal-toggle-read-only',
+      group: 'navigation',
+      label: label(activeTerminal.readOnly ? 'terminal.inputLock.unlock' : 'terminal.inputLock.lock'),
+      keywords: 'terminal input lock read only',
+      icon: LockIcon,
+      run: () => useTerminalStore.getState().toggleReadOnly(activeTerminal.sessionId),
+    });
+    navigation.push({
+      id: 'terminal-export-ansi',
+      group: 'navigation',
+      label: label('terminal.recording.exportAnsi'),
+      detail: activeTerminal.title,
+      keywords: 'terminal export ansi formatting color output 导出 终端 输出 格式',
+      icon: DownloadIcon,
+      run: () => exportTerminal?.(activeTerminal.sessionId, 'ansi'),
+    });
+    if (activeTerminal.recording) {
+      navigation.push({
+        id: 'terminal-recording-stop',
+        group: 'navigation',
+        label: label('terminal.recording.stop'),
+        detail: activeTerminal.title,
+        keywords: 'terminal recording stop asciinema log 停止 录制 日志',
+        icon: SquareIcon,
+        disabled: Boolean(recordingBusy),
+        run: () => changeTerminalRecording?.(activeTerminal.sessionId),
+      });
+    } else {
+      const disconnected = activeTerminal.status !== 'connected';
+      navigation.push({
+        id: 'terminal-recording-cast',
+        group: 'navigation',
+        label: label('terminal.recording.startCast'),
+        detail: activeTerminal.title,
+        keywords: 'terminal record asciinema cast recording session 录制 会话',
+        icon: CircleDotIcon,
+        disabled: disconnected || Boolean(recordingBusy),
+        disabledReason: disconnected ? label('terminal.recording.requiresConnection') : undefined,
+        run: () => changeTerminalRecording?.(activeTerminal.sessionId, 'asciinema-v2'),
+      });
+    }
+  }
   if (terminalSessions.filter((session) => session.status === 'connected' && !session.pendingConnection).length >= 2) navigation.push({
     id: 'terminal-configure-broadcast',
     group: 'navigation',
@@ -379,12 +437,28 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
   const [query, setQuery] = React.useState('');
   const [activeIndex, setActiveIndex] = React.useState(0);
   const [bookmarks, setBookmarks] = React.useState<ProfileBookmark[]>([]);
+  const recordingBusy = React.useSyncExternalStore(
+    subscribeTerminalRecordingBusy,
+    () => isTerminalRecordingBusy(activeTerminalSessionId),
+  );
+  const activeTerminalConnected = terminalSessions.some(
+    (session) => session.sessionId === activeTerminalSessionId && session.status === 'connected',
+  );
 
   React.useEffect(() => {
     const handleOpen = (): void => setOpen(true);
     document.addEventListener('shellspan:open-command-palette', handleOpen);
     return () => document.removeEventListener('shellspan:open-command-palette', handleOpen);
   }, []);
+
+  React.useEffect(() => {
+    if (!open || !activeTerminalSessionId || !activeTerminalConnected || !isTauriRuntime()) return;
+    let cancelled = false;
+    void invokeGetTerminalRecordingStatus(activeTerminalSessionId).then((status) => {
+      if (!cancelled) useTerminalStore.getState().setRecording(activeTerminalSessionId, status ?? undefined);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [open, activeTerminalSessionId, activeTerminalConnected]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -466,11 +540,21 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
         const rule = profile.portForwards?.find((candidate) => candidate.id === ruleId);
         if (rule) await usePortForwardStore.getState().startRule(profile, rule, 'manual');
       },
+      exportTerminal: (sessionId, format) => {
+        const terminal = terminalRegistry.get(sessionId)?.terminal;
+        if (terminal) return exportTerminalOutput(terminal, format, t);
+      },
+      changeTerminalRecording: (sessionId, format) => {
+        const terminal = terminalRegistry.get(sessionId)?.terminal;
+        return changeTerminalRecording(sessionId, terminal, format, t);
+      },
+      recordingBusy,
     }),
     [
       bookmarks,
       portForwardRuntimes,
       profiles,
+      recordingBusy,
       sftpConnections,
       showError,
       t,
