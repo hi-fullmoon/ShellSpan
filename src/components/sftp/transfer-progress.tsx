@@ -1,9 +1,20 @@
 import React from 'react';
-import { ChevronDownIcon, ChevronUpIcon, CircleAlertIcon, FileIcon, Trash2Icon, XIcon } from 'lucide-react';
+import {
+  ArrowLeftRightIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  CircleAlertIcon,
+  DownloadIcon,
+  Trash2Icon,
+  UploadIcon,
+  XIcon,
+} from 'lucide-react';
 import { cn, formatBytes } from '@/lib/utils';
 import { useI18n } from '@/hooks/useI18n';
 import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Progress } from '@/components/ui/progress';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTransferStore, isTransferComplete, formatTransferProgress, type TransferOperation } from '@/stores/transferStore';
 
@@ -148,7 +159,10 @@ export const TransferProgress: React.FC = () => {
   }, [primaryOperation?.operationId]);
 
   React.useEffect(() => {
-    if (operations.length === 0) setExpanded(false);
+    if (otherOperations.length === 0) setExpanded(false);
+  }, [otherOperations.length]);
+
+  React.useEffect(() => {
     const completedIds = new Set(
       operations.filter((operation) => operation.kind !== 'delete' && isTransferComplete(operation)).map((operation) => operation.operationId),
     );
@@ -179,182 +193,460 @@ export const TransferProgress: React.FC = () => {
 
   if (operations.length === 0) return null;
 
-  const renderOperation = (op: TransferOperation, primary: boolean) => {
-        const progress = op.totalBytes > 0 ? Math.max(0, Math.min(100, (op.processedBytes / op.totalBytes) * 100)) : 0;
-        const isFinalizing = (op.status === 'running' || op.status === undefined)
-          && op.phase === 'finalizing' && !isTransferComplete(op);
-        const showProgress = op.totalBytes > 0 && op.kind !== 'delete'
-          && (op.status === 'running' || op.status === undefined) && !isFinalizing && !isTransferComplete(op);
-        const speed = speeds.get(op.operationId);
-        const showSpeed = speed !== undefined && speed > 0
-          && (op.status === 'running' || op.status === undefined) && !isFinalizing && !isTransferComplete(op);
-        // A delete that finished (or was cancelled) leaves the remote entry
-        // gone, so its row dims instead of staying red/struck through.
-        const isDeleteFinished = op.kind === 'delete' && (isTransferComplete(op) || op.status === 'cancelled');
-        // The primary row stays mounted for the queue toggle's focus, but
-        // task actions must remount so a held press cannot target its successor.
-        return (
-          <div
-            key={primary ? 'primary-transfer' : op.operationId}
-            data-error-category={op.errorCategory}
-            data-slot="transfer-task-row"
-            className={cn('flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-app-border/50 px-2 py-1 text-xs last:border-b-0', primary ? 'min-h-9' : 'min-h-8')}
-          >
-            <div className="flex min-w-0 flex-1 basis-24 items-center gap-1">
-            {op.kind === 'delete' ? (
-              <Trash2Icon
-                className={cn('size-4 shrink-0 -translate-y-px', isDeleteFinished ? 'text-muted-foreground/40' : 'text-muted-foreground/70')}
-                aria-hidden="true"
-              />
-            ) : (
-              <FileIcon className="size-4 shrink-0 -translate-y-px text-app-primary" aria-hidden="true" />
-            )}
-            <Tooltip>
-              <TooltipTrigger render={
-                <span
-                  className={cn(
-                    'min-w-0 flex-1 truncate font-medium',
-                    op.kind === 'delete' ? (isDeleteFinished ? 'text-muted-foreground/70' : 'text-app-text/70') : 'text-app-text',
-                  )}
-                  tabIndex={op.route ? 0 : undefined}
-                />
-              }>
-                {displayTransferPath(op)}
-              </TooltipTrigger>
-              <TooltipContent className="max-h-[70vh] overflow-y-auto whitespace-pre-wrap break-all">
-                {op.route
-                  ? `${t('sftp.transfer.source')}: ${op.route.source.host ?? t('sftp.local')}\n${op.route.source.path}\n${t('sftp.transfer.destination')}: ${op.route.destination.host ?? t('sftp.local')}\n${op.route.destination.path}`
-                  : op.currentPath}
-              </TooltipContent>
-            </Tooltip>
-            </div>
+  const getOperationView = (op: TransferOperation) => {
+    const progress = op.totalBytes > 0 ? Math.max(0, Math.min(100, (op.processedBytes / op.totalBytes) * 100)) : 0;
+    const isFinalizing = (op.status === 'running' || op.status === undefined)
+      && op.phase === 'finalizing' && !isTransferComplete(op);
+    const showProgress = op.totalBytes > 0 && op.kind !== 'delete'
+      && (op.status === 'running' || op.status === undefined) && !isFinalizing && !isTransferComplete(op);
+    const speed = speeds.get(op.operationId);
+    const showSpeed = speed !== undefined && speed > 0
+      && (op.status === 'running' || op.status === undefined) && !isFinalizing && !isTransferComplete(op);
+    // A delete that finished (or was cancelled) leaves the remote entry
+    // gone, so its row dims instead of staying red/struck through.
+    const isDeleteFinished = op.kind === 'delete' && (isTransferComplete(op) || op.status === 'cancelled');
+    const OperationIcon = op.kind === 'delete'
+      ? Trash2Icon
+      : op.kind === 'download'
+        ? DownloadIcon
+        : op.kind === 'remote-copy'
+          ? ArrowLeftRightIcon
+          : UploadIcon;
+    const iconColorClass = op.kind === 'delete'
+      ? (isDeleteFinished ? 'text-muted-foreground/40' : 'text-muted-foreground/70')
+      : op.status === 'pending' || op.status === 'cancelled'
+        ? 'text-muted-foreground/50'
+        : 'text-muted-foreground/80';
 
-            {op.status === 'failed' ? (
-              <div key={`failed-actions-${op.operationId}`} className="flex shrink-0 items-center gap-1">
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <span className="flex cursor-help items-center gap-1 text-destructive">
-                        <CircleAlertIcon className="size-4" aria-hidden="true" />
-                        {t(
-                          op.kind === 'delete'
-                            ? 'sftp.transfer.failed'
-                            : op.kind === 'download'
-                              ? 'sftp.transfer.downloadFailed'
-                              : op.kind === 'remote-copy'
-                                ? 'sftp.transfer.remoteCopyFailed'
-                                : 'sftp.transfer.uploadFailed',
-                        )}
-                      </span>
-                    }
-                  />
-                  <TooltipContent className="break-all">{op.error}</TooltipContent>
-                </Tooltip>
-                {op.retry && (
-                  <Button variant="link" size="xs" onClick={() => void retryOperation(op.operationId)}>
-                    {t('common.retry')}
-                  </Button>
-                )}
-                <Button variant="ghost" size="xs" onClick={() => removeOperation(op.operationId)}>
-                  {t('sftp.transfer.discard')}
-                </Button>
-              </div>
-            ) : (
-              <div className={cn('flex max-w-full flex-wrap items-center gap-x-3 gap-y-1 tabular-nums', op.status !== 'pending' && '@max-[740px]/transfer:order-last @max-[740px]/transfer:w-full')}>
-                {showProgress && (
-                  <div className="flex w-48 shrink-0 items-center gap-1">
-                    <Progress value={progress} aria-label={displayTransferPath(op)} className="min-w-0 flex-1" />
-                    <span className="w-8 text-right">{Math.round(progress)}%</span>
-                  </div>
-                )}
-                {op.status !== 'pending' && op.totalBytes > 0 && <span
-                  data-slot="transfer-bytes"
-                  className="whitespace-nowrap text-right text-muted-foreground @min-[560px]/transfer:min-w-34"
-                >
-                  {`${formatBytes(op.processedBytes)} / ${formatBytes(op.totalBytes)}`}
-                </span>}
-                {(showProgress || showSpeed) && <span
-                  data-slot="transfer-speed"
-                  aria-hidden={!showSpeed || undefined}
-                  className={cn(
-                    'whitespace-nowrap text-right text-muted-foreground/60 @min-[560px]/transfer:min-w-22',
-                    !showSpeed && '@max-[560px]/transfer:hidden',
-                  )}
-                >
-                  {showSpeed ? `${formatBytes(speed)}/s` : null}
-                </span>}
-                {(!showProgress || op.totalSteps > 0) && (op.totalSteps > 0 || !isFinalizing) && <span
-                  data-slot="transfer-status"
-                  className={cn(
-                    'whitespace-nowrap text-right',
-                    op.totalSteps > 0 && '@min-[560px]/transfer:min-w-22',
-                    isTransferComplete(op) ? 'text-app-success' : 'text-muted-foreground',
-                  )}
-                >
-                  {op.status === 'cancelling'
-                    ? t(op.kind === 'delete' ? 'sftp.transfer.cancellingDelete' : 'sftp.transfer.cancelling')
-                    : op.status === 'cancelled'
-                      ? t('sftp.transfer.cancelled')
-                      : op.status === 'pending'
-                        ? t('sftp.transfer.pending')
-                        : <><span className={cn(isTransferComplete(op) && 'text-app-success')}>{formatTransferProgress(op)}</span>{op.totalSteps > 0 && ` ${t('sftp.transfer.items')}`}</>}
-                </span>}
-                {isFinalizing && (
-                  <span
-                    data-slot="transfer-phase"
-                    className="whitespace-nowrap text-right text-muted-foreground"
-                  >
-                    {t('sftp.transfer.finalizing')}
-                  </span>
-                )}
-              </div>
+    const showBytes = op.status !== 'pending' && op.totalBytes > 0;
+    const hideSingleItemCount = showProgress && op.totalSteps === 1 && op.completedSteps < op.totalSteps;
+    const showStatus = !hideSingleItemCount && (!showProgress || op.totalSteps > 0) && (op.totalSteps > 0 || !isFinalizing);
+
+    const metrics: React.ReactNode[] = [];
+    if (op.status !== 'failed') {
+      if (showBytes) {
+        metrics.push(
+          <span
+            key="bytes"
+            data-slot="transfer-bytes"
+            className="whitespace-nowrap text-muted-foreground"
+          >
+            {`${formatBytes(op.processedBytes)} / ${formatBytes(op.totalBytes)}`}
+          </span>,
+        );
+      }
+      if (showSpeed) {
+        metrics.push(
+          <span
+            key="speed"
+            data-slot="transfer-speed"
+            className="whitespace-nowrap text-muted-foreground/60"
+          >
+            {`${formatBytes(speed)}/s`}
+          </span>,
+        );
+      }
+      if (showStatus) {
+        metrics.push(
+          <span
+            key="status"
+            data-slot="transfer-status"
+            className={cn(
+              'whitespace-nowrap',
+              isTransferComplete(op) ? 'text-app-success' : 'text-muted-foreground',
             )}
-            {op.status !== 'failed' && (
-              <div key={`transfer-actions-${op.operationId}`} className="flex shrink-0 items-center gap-1">
-                {(op.cancel || op.status === 'pending') && op.status !== 'cancelling' && op.status !== 'cancelled' && !isFinalizing && !isTransferComplete(op) && (
-                  <Button variant="ghost" size="xs" onClick={() => op.cancel ? void cancelOperation(op.operationId) : removeOperation(op.operationId)}>
-                    {t(op.status === 'pending' ? 'sftp.transfer.removeQueued' : 'common.cancel')}
-                  </Button>
-                )}
-                {(isTransferComplete(op) || op.status === 'cancelled') && <Button
+          >
+            {op.status === 'cancelling'
+              ? t(op.kind === 'delete' ? 'sftp.transfer.cancellingDelete' : 'sftp.transfer.cancelling')
+              : op.status === 'cancelled'
+                ? t('sftp.transfer.cancelled')
+                : op.status === 'pending'
+                  ? t('sftp.transfer.pending')
+                  : <><span className={cn(isTransferComplete(op) && 'text-app-success')}>{formatTransferProgress(op)}</span>{op.totalSteps > 0 && ` ${t('sftp.transfer.items')}`}</>}
+          </span>,
+        );
+      }
+      if (isFinalizing) {
+        metrics.push(
+          <span
+            key="phase"
+            data-slot="transfer-phase"
+            className="whitespace-nowrap text-muted-foreground"
+          >
+            {t('sftp.transfer.finalizing')}
+          </span>,
+        );
+      }
+    }
+
+    const showCancel = (op.cancel || op.status === 'pending')
+      && op.status !== 'cancelling'
+      && op.status !== 'cancelled'
+      && !isFinalizing
+      && !isTransferComplete(op);
+    const showClose = isTransferComplete(op) || op.status === 'cancelled';
+    const failureLabel = t(
+      op.kind === 'delete'
+        ? 'sftp.transfer.failed'
+        : op.kind === 'download'
+          ? 'sftp.transfer.downloadFailed'
+          : op.kind === 'remote-copy'
+            ? 'sftp.transfer.remoteCopyFailed'
+            : 'sftp.transfer.uploadFailed',
+    );
+
+    return {
+      progress,
+      showProgress,
+      isDeleteFinished,
+      OperationIcon,
+      iconColorClass,
+      metrics,
+      showCancel,
+      showClose,
+      failureLabel,
+    };
+  };
+
+  const renderIdentity = (
+    op: TransferOperation,
+    OperationIcon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>,
+    iconColorClass: string,
+    isDeleteFinished: boolean,
+  ) => (
+    <div
+      data-slot="transfer-identity"
+      className="flex min-w-0 flex-1 items-center gap-1"
+    >
+      <OperationIcon
+        className={cn('size-4 shrink-0 -translate-y-px', iconColorClass)}
+        aria-hidden="true"
+      />
+      <Tooltip>
+        <TooltipTrigger render={
+          <span
+            className={cn(
+              'min-w-0 flex-1 truncate font-medium',
+              op.kind === 'delete' ? (isDeleteFinished ? 'text-muted-foreground/70' : 'text-app-text/70') : 'text-app-text',
+            )}
+            tabIndex={op.route ? 0 : undefined}
+          />
+        }>
+          {displayTransferPath(op)}
+        </TooltipTrigger>
+        <TooltipContent className="max-h-[70vh] overflow-y-auto whitespace-pre-wrap break-all">
+          {op.route
+            ? `${t('sftp.transfer.source')}: ${op.route.source.host ?? t('sftp.local')}\n${op.route.source.path}\n${t('sftp.transfer.destination')}: ${op.route.destination.host ?? t('sftp.local')}\n${op.route.destination.path}`
+            : op.currentPath}
+        </TooltipContent>
+      </Tooltip>
+    </div>
+  );
+
+  const renderMetricsList = (metrics: React.ReactNode[], className?: string) => (
+    <div
+      data-slot="transfer-metrics"
+      className={cn('flex min-w-0 items-center gap-1.5 whitespace-nowrap tabular-nums', className)}
+    >
+      {metrics.map((metric, index) => (
+        <React.Fragment key={index}>
+          {index > 0 && (
+            <span aria-hidden="true" className="select-none text-muted-foreground/40">
+              ·
+            </span>
+          )}
+          {metric}
+        </React.Fragment>
+      ))}
+    </div>
+  );
+
+  const renderQueuedOperation = (op: TransferOperation) => {
+    const {
+      progress,
+      showProgress,
+      isDeleteFinished,
+      OperationIcon,
+      iconColorClass,
+      metrics,
+      showCancel,
+      showClose,
+      failureLabel,
+    } = getOperationView(op);
+
+    return (
+      <div
+        key={op.operationId}
+        data-error-category={op.errorCategory}
+        data-slot="transfer-task-row"
+        className="border-b border-app-border/50 px-3 py-2 text-xs last:border-b-0"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          {renderIdentity(op, OperationIcon, iconColorClass, isDeleteFinished)}
+          {op.status === 'failed' ? (
+            <div key={`failed-actions-${op.operationId}`} className="flex shrink-0 items-center gap-1">
+              {op.retry && (
+                <Button variant="link" size="xs" onClick={() => void retryOperation(op.operationId)}>
+                  {t('common.retry')}
+                </Button>
+              )}
+              <Button variant="ghost" size="xs" onClick={() => removeOperation(op.operationId)}>
+                {t('sftp.transfer.discard')}
+              </Button>
+            </div>
+          ) : (showCancel || showClose) ? (
+            <div key={`transfer-actions-${op.operationId}`} className="flex shrink-0 items-center gap-1">
+              {showCancel && (
+                <Button variant="ghost" size="xs" onClick={() => op.cancel ? void cancelOperation(op.operationId) : removeOperation(op.operationId)}>
+                  {t(op.status === 'pending' ? 'sftp.transfer.removeQueued' : 'common.cancel')}
+                </Button>
+              )}
+              {showClose && (
+                <Button
                   variant="ghost"
                   size="icon-xs"
                   aria-label={t('common.close')}
                   onClick={() => removeOperation(op.operationId)}
                 >
                   <XIcon />
-                </Button>}
+                </Button>
+              )}
+            </div>
+          ) : null}
+        </div>
+
+        {op.status === 'failed' ? (
+          <div className="mt-1 flex min-w-0 items-center pl-5 text-[11px]">
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span className="flex min-w-0 max-w-full cursor-help items-center gap-1">
+                    <span className="flex shrink-0 items-center gap-1 text-destructive">
+                      <CircleAlertIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                      {failureLabel}
+                    </span>
+                    {op.error && (
+                      <>
+                        <span aria-hidden="true" className="shrink-0 select-none text-muted-foreground/40">·</span>
+                        <span className="min-w-0 truncate text-muted-foreground">{op.error}</span>
+                      </>
+                    )}
+                  </span>
+                }
+              />
+              <TooltipContent className="break-all">{op.error}</TooltipContent>
+            </Tooltip>
+          </div>
+        ) : showProgress ? (
+          <div className="mt-1.5 pl-5">
+            <div data-slot="transfer-progress-bar" className="w-full">
+              <Progress
+                value={progress}
+                aria-label={displayTransferPath(op)}
+                className="w-full [&_[data-slot=progress-track]]:h-1.5 [&_[data-slot=progress-track]]:bg-app-border"
+              />
+            </div>
+            <div className="mt-1 flex items-center justify-between gap-2 text-[11px] tabular-nums">
+              {metrics.length > 0 ? renderMetricsList(metrics) : <span />}
+              <span className="shrink-0 font-medium text-app-text">{Math.round(progress)}%</span>
+            </div>
+          </div>
+        ) : metrics.length > 0 ? (
+          <div className="mt-0.5 pl-5 text-[11px]">
+            {renderMetricsList(metrics)}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
+  const renderPrimaryOperation = (op: TransferOperation) => {
+    const {
+      progress,
+      showProgress,
+      isDeleteFinished,
+      OperationIcon,
+      iconColorClass,
+      metrics,
+      showCancel,
+      showClose,
+      failureLabel,
+    } = getOperationView(op);
+
+    const showQueueToggle = otherOperations.length > 0;
+    const hasTaskAction = op.status === 'failed' || showCancel || showClose;
+    const hasProgressCluster = op.status !== 'failed' && (showProgress || metrics.length > 0);
+    const queueLabel = failedCount > 0
+      ? t('sftp.transfer.failedCount', { count: failedCount })
+      : waitingCount > 0
+        ? t('sftp.transfer.waitingCount', { count: waitingCount })
+        : t('sftp.transfer.taskCount', { count: otherOperations.length });
+
+    // The primary row stays mounted for the queue toggle's focus, but
+    // task actions must remount so a held press cannot target its successor.
+    return (
+      <div
+        key="primary-transfer"
+        data-error-category={op.errorCategory}
+        data-slot="transfer-task-row"
+        className={cn(
+          'flex min-h-9 min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-2 text-xs',
+          showProgress ? 'py-1.5 @min-[760px]/transfer:py-1' : 'py-1',
+        )}
+      >
+        {renderIdentity(op, OperationIcon, iconColorClass, isDeleteFinished)}
+
+        {hasProgressCluster && (
+          <div
+            data-slot="transfer-progress-cluster"
+            className={cn(
+              'flex max-w-full items-center gap-x-3 gap-y-1 tabular-nums',
+              showProgress && '@max-[760px]/transfer:order-last @max-[760px]/transfer:w-full @max-[760px]/transfer:flex-wrap',
+            )}
+          >
+            {metrics.length > 0 && renderMetricsList(
+              metrics,
+              showProgress ? '@max-[760px]/transfer:order-last' : undefined,
+            )}
+            {showProgress && (
+              <div
+                data-slot="transfer-progress-bar"
+                className="flex shrink-0 items-center gap-2 @max-[760px]/transfer:min-w-0 @max-[760px]/transfer:flex-1 @min-[760px]/transfer:w-44"
+              >
+                <Progress
+                  value={progress}
+                  aria-label={displayTransferPath(op)}
+                  className="min-w-0 flex-1 [&_[data-slot=progress-track]]:h-1.5 [&_[data-slot=progress-track]]:bg-app-border"
+                />
+                <span className="w-8 shrink-0 text-left font-medium text-app-text">
+                  {Math.round(progress)}%
+                </span>
               </div>
             )}
+          </div>
+        )}
 
-            {primary && otherOperations.length > 0 && (
-              <Button
-                variant="ghost"
-                size="xs"
-                className={cn('ml-auto shrink-0', failedCount > 0 && 'text-destructive')}
-                aria-label={t(expanded ? 'sftp.transfer.collapseQueue' : 'sftp.transfer.expandQueue')}
-                aria-expanded={expanded}
-                aria-controls={queueId}
-                onClick={() => setExpanded((value) => !value)}
-              >
-                {failedCount > 0
-                  ? t('sftp.transfer.failedCount', { count: failedCount })
-                  : waitingCount > 0
-                    ? t('sftp.transfer.waitingCount', { count: waitingCount })
-                    : t('sftp.transfer.taskCount', { count: otherOperations.length })}
-                {expanded ? <ChevronUpIcon data-icon="inline-end" /> : <ChevronDownIcon data-icon="inline-end" />}
-              </Button>
+        {(hasTaskAction || showQueueToggle) && (
+          <div
+            data-slot="transfer-meta"
+            className="flex shrink-0 items-center gap-2"
+          >
+            {hasProgressCluster && (
+              <span
+                aria-hidden="true"
+                className={cn('h-3 w-px shrink-0 bg-app-border', showProgress && '@max-[760px]/transfer:hidden')}
+              />
+            )}
+
+            {op.status === 'failed' ? (
+              <div key={`failed-actions-${op.operationId}`} className="flex shrink-0 items-center gap-1.5">
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <span className="flex cursor-help items-center gap-1 whitespace-nowrap text-destructive">
+                        <CircleAlertIcon className="size-4 shrink-0" aria-hidden="true" />
+                        {failureLabel}
+                      </span>
+                    }
+                  />
+                  <TooltipContent className="break-all">{op.error}</TooltipContent>
+                </Tooltip>
+                <span aria-hidden="true" className="h-3 w-px shrink-0 bg-app-border" />
+                <div className="flex shrink-0 items-center gap-1">
+                  {op.retry && (
+                    <Button variant="link" size="xs" onClick={() => void retryOperation(op.operationId)}>
+                      {t('common.retry')}
+                    </Button>
+                  )}
+                  <Button variant="ghost" size="xs" onClick={() => removeOperation(op.operationId)}>
+                    {t('sftp.transfer.discard')}
+                  </Button>
+                </div>
+              </div>
+            ) : (showCancel || showClose) ? (
+              <div key={`transfer-actions-${op.operationId}`} className="flex shrink-0 items-center gap-1">
+                {showCancel && (
+                  <Button variant="ghost" size="xs" onClick={() => op.cancel ? void cancelOperation(op.operationId) : removeOperation(op.operationId)}>
+                    {t(op.status === 'pending' ? 'sftp.transfer.removeQueued' : 'common.cancel')}
+                  </Button>
+                )}
+                {showClose && (
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={t('common.close')}
+                    onClick={() => removeOperation(op.operationId)}
+                  >
+                    <XIcon />
+                  </Button>
+                )}
+              </div>
+            ) : null}
+
+            {showQueueToggle && (
+              <>
+                {hasTaskAction && (
+                  <span aria-hidden="true" className="h-3 w-px shrink-0 bg-app-border" />
+                )}
+                <Popover open={expanded} onOpenChange={setExpanded}>
+                  <PopoverTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        className={cn(
+                          'shrink-0',
+                          expanded && 'bg-accent',
+                          failedCount > 0 && 'text-destructive hover:text-destructive',
+                        )}
+                        aria-label={t(expanded ? 'sftp.transfer.collapseQueue' : 'sftp.transfer.expandQueue')}
+                      />
+                    }
+                  >
+                    {queueLabel}
+                    {expanded ? <ChevronDownIcon data-icon="inline-end" /> : <ChevronUpIcon data-icon="inline-end" />}
+                  </PopoverTrigger>
+                  <PopoverContent
+                    id={queueId}
+                    side="top"
+                    align="end"
+                    sideOffset={12}
+                    collisionPadding={8}
+                    initialFocus={false}
+                    data-slot="transfer-queue-popover"
+                    className="max-h-[min(24rem,var(--available-height))] w-[min(440px,calc(100vw-16px))] gap-0 overflow-hidden p-0 text-xs"
+                  >
+                    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-app-border/60 px-3 py-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-medium text-app-text">{t('sftp.transfers.title')}</span>
+                        <span className="rounded-full bg-app-surface-muted px-1.5 py-0.5 text-[11px] leading-none text-muted-foreground tabular-nums">
+                          {otherOperations.length}
+                        </span>
+                      </div>
+                      {(failedCount > 0 || waitingCount > 0) && (
+                        <span className={cn('text-[11px] tabular-nums', failedCount > 0 ? 'text-destructive' : 'text-muted-foreground')}>
+                          {failedCount > 0
+                            ? t('sftp.transfer.failedCount', { count: failedCount })
+                            : t('sftp.transfer.waitingCount', { count: waitingCount })}
+                        </span>
+                      )}
+                    </div>
+                    <ScrollArea size="thin" className="min-h-0 flex-1">
+                      {otherOperations.map((queuedOp) => renderQueuedOperation(queuedOp))}
+                    </ScrollArea>
+                  </PopoverContent>
+                </Popover>
+              </>
             )}
           </div>
-        );
+        )}
+      </div>
+    );
   };
 
   return (
     <div className="@container/transfer shrink-0 border-t border-app-border/50 bg-app-surface">
-      {renderOperation(primaryOperation, true)}
-      <div id={queueId} hidden={!expanded || otherOperations.length === 0} className="max-h-64 overflow-y-auto">
-        {expanded && otherOperations.map((op) => renderOperation(op, false))}
-      </div>
+      {renderPrimaryOperation(primaryOperation)}
     </div>
   );
 };

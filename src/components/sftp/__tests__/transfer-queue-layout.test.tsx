@@ -53,18 +53,18 @@ describe('compact transfer queue with the real scheduler', () => {
       expect(toggle).toHaveTextContent(waiting);
       expect(toggle).toHaveClass('hover:bg-accent', 'h-6');
       expect(toggle).toHaveAttribute('aria-expanded', 'false');
-      const queue = document.getElementById(toggle.getAttribute('aria-controls')!);
-      expect(queue).toHaveClass('max-h-64', 'overflow-y-auto');
-      expect(queue).not.toHaveClass('border-t');
-      expect(queue).not.toBeVisible();
+      expect(document.querySelector('[data-slot="transfer-queue-popover"]')).toBeNull();
 
       toggle.focus();
       await user.keyboard('{Enter}');
       expect(screen.getByRole('button', { name: collapse })).toHaveAttribute('aria-expanded', 'true');
+      const queue = document.querySelector('[data-slot="transfer-queue-popover"]');
+      expect(queue).not.toBeNull();
       expect(queue).toBeVisible();
+      expect(queue!.querySelector('[data-slot="scroll-area"]')).toHaveClass('min-h-0', 'flex-1');
       const row = screen.getByText('first-waiting').closest('[data-slot="transfer-task-row"]')!;
-      expect(row).toHaveClass('min-h-8', 'flex-wrap');
-      for (const taskRow of document.querySelectorAll('[data-slot="transfer-task-row"]')) {
+      expect(row).toHaveClass('border-b', 'border-app-border/50', 'last:border-b-0');
+      for (const taskRow of queue!.querySelectorAll('[data-slot="transfer-task-row"]')) {
         expect(taskRow).toHaveClass('border-b', 'border-app-border/50', 'last:border-b-0');
       }
       await user.click(within(row as HTMLElement).getByRole('button', { name: remove }));

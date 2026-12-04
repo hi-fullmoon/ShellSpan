@@ -107,7 +107,8 @@ describe('TransferProgress', () => {
 
     expect(screen.getByRole('progressbar', { name: 'apple-touch-icon.png' })).toHaveAttribute('aria-valuenow', '20');
     expect(screen.getByText('20%')).toBeInTheDocument();
-    expect(screen.getByText('20%').parentElement).toHaveClass('w-48', 'shrink-0');
+    expect(screen.getByText('20%').parentElement).toHaveAttribute('data-slot', 'transfer-progress-bar');
+    expect(screen.getByText('20%').parentElement).toHaveClass('@min-[760px]/transfer:w-44', 'shrink-0');
     expect(document.body.querySelector('[data-slot="progress-track"]')).not.toHaveClass('absolute', 'bottom-0');
   });
 
@@ -355,7 +356,7 @@ describe('TransferProgress', () => {
     expect(filenameGroup.querySelector('svg')).toHaveClass('size-4', 'shrink-0', '-translate-y-px');
   });
 
-  it('reserves stable metric slots during active transfers so the progress bar does not shift', () => {
+  it('places dynamic metrics ahead of the fixed-width progress bar without empty speed placeholders', () => {
     useTransferStore.setState({
       operations: [{
         ...failedUpload,
@@ -370,16 +371,62 @@ describe('TransferProgress', () => {
     });
     const { container } = render(<TransferProgress />);
 
+    const cluster = container.querySelector('[data-slot="transfer-progress-cluster"]');
+    const metricsSlot = container.querySelector('[data-slot="transfer-metrics"]');
+    const progressSlot = container.querySelector('[data-slot="transfer-progress-bar"]');
     const bytesSlot = container.querySelector('[data-slot="transfer-bytes"]');
     const speedSlot = container.querySelector('[data-slot="transfer-speed"]');
     const statusSlot = container.querySelector('[data-slot="transfer-status"]');
 
-    expect(bytesSlot).toHaveClass('text-right', '@min-[560px]/transfer:min-w-34');
-    expect(speedSlot).toBeInTheDocument();
-    expect(speedSlot).toHaveAttribute('aria-hidden', 'true');
-    expect(speedSlot).toHaveClass('text-right', '@min-[560px]/transfer:min-w-22', '@max-[560px]/transfer:hidden');
-    expect(speedSlot).toBeEmptyDOMElement();
-    expect(statusSlot).toHaveClass('text-right', '@min-[560px]/transfer:min-w-22');
+    expect(cluster).not.toBeNull();
+    expect(cluster!.firstElementChild).toBe(metricsSlot);
+    expect(cluster!.lastElementChild).toBe(progressSlot);
+    expect(progressSlot).toHaveClass('@min-[760px]/transfer:w-44', 'shrink-0');
+    expect(bytesSlot).toBeInTheDocument();
+    expect(speedSlot).not.toBeInTheDocument();
+    expect(statusSlot).toHaveTextContent('1/152 sftp.transfer.items');
+  });
+
+  it('omits the redundant 0/1 item count during active single-file byte transfers', () => {
+    useTransferStore.setState({
+      operations: [{
+        ...failedUpload,
+        status: 'running',
+        error: undefined,
+        retry: undefined,
+        processedBytes: 0,
+        totalBytes: 3 * 1024 * 1024,
+        completedSteps: 0,
+        totalSteps: 1,
+      }],
+    });
+    const { container } = render(<TransferProgress />);
+
+    expect(container.querySelector('[data-slot="transfer-bytes"]')).toHaveTextContent('0 B / 3.0 MB');
+    expect(container.querySelector('[data-slot="transfer-status"]')).not.toBeInTheDocument();
+  });
+
+  it('renders direction icons matching the transfer kind', () => {
+    for (const [kind, selector] of [
+      ['upload', 'svg.lucide-upload'],
+      ['download', 'svg.lucide-download'],
+      ['remote-copy', 'svg.lucide-arrow-left-right'],
+    ] as const) {
+      useTransferStore.setState({
+        operations: [{
+          ...failedUpload,
+          kind,
+          status: 'running',
+          error: undefined,
+          retry: undefined,
+        }],
+      });
+      const { container, unmount } = render(<TransferProgress />);
+      const icon = container.querySelector(`[data-slot="transfer-identity"] ${selector}`);
+      expect(icon).not.toBeNull();
+      expect(icon).toHaveClass('text-muted-foreground/80');
+      unmount();
+    }
   });
 
   it('throttles transfer speed display updates within the display interval', () => {
