@@ -29,6 +29,13 @@ export const WORKBENCH_VIEW_STORAGE_KEYS = {
   knownHosts: 'shellspan.workbench.viewMode.knownHosts',
 } as const;
 
+export const WORKBENCH_TABLE_LAYOUT_STORAGE_KEYS = {
+  connections: 'shellspan.workbench.tableColumns.connections',
+  portForwards: 'shellspan.workbench.tableColumns.portForwards',
+  keychain: 'shellspan.workbench.tableColumns.keychain',
+  knownHosts: 'shellspan.workbench.tableColumns.knownHosts',
+} as const;
+
 export function isWorkbenchViewMode(value: unknown): value is WorkbenchViewMode {
   return WORKBENCH_VIEW_MODES.some((mode) => mode === value);
 }
@@ -158,7 +165,7 @@ export const WORKBENCH_TABLE_ROW_CLASS =
   'group border-0 bg-card transition-colors hover:bg-accent/65 dark:bg-background dark:hover:bg-accent/55';
 
 export const WORKBENCH_TABLE_CELL_CLASS =
-  'min-w-0 border-b border-app-border/45 px-3 py-2 align-middle first:pl-3.5 last:pr-3.5 in-data-[has-overflow-y]:last:pr-4';
+  'min-w-0 overflow-hidden border-b border-app-border/45 px-3 py-2 align-middle first:pl-3.5 last:pr-3.5 in-data-[has-overflow-y]:last:pr-4';
 
 export const WORKBENCH_TABLE_ACTION_CELL_CLASS =
   'w-[7.25rem] border-b border-app-border/45 px-3 py-1.5 text-right align-middle last:pr-3 in-data-[has-overflow-y]:last:pr-4';

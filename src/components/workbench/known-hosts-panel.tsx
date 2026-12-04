@@ -9,7 +9,7 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/compone
 import { CopyButton } from '@/components/ui/copy-button';
 import type { KnownHostEntry } from '@/types';
 import { ResponsiveCardGrid } from '@/components/ui/responsive-card-grid';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Table, TableBody, TableCell, TableRow } from '@/components/ui/table';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ConfirmDeleteDialog } from '@/components/ui/confirm-delete-dialog';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -40,22 +40,31 @@ import {
   WORKBENCH_TABLE_CELL_CLASS,
   WORKBENCH_TABLE_COMPACT_ACTION_CELL_CLASS,
   WORKBENCH_TABLE_DESTRUCTIVE_ICON_BUTTON_CLASS,
-  WORKBENCH_TABLE_HEAD_CLASS,
-  WORKBENCH_TABLE_HEADER_CLASS,
-  WORKBENCH_TABLE_HEADER_ROW_CLASS,
   WORKBENCH_TABLE_ICON_BUTTON_CLASS,
+  WORKBENCH_TABLE_LAYOUT_STORAGE_KEYS,
   WORKBENCH_TABLE_ROW_CLASS,
   WORKBENCH_TABLE_TAG_CLASS,
   WORKBENCH_VIEW_STORAGE_KEYS,
-  WorkbenchSortableHead,
   WorkbenchTableFrame,
   WorkbenchViewModeToggle,
   nextWorkbenchTableSort,
   useWorkbenchViewMode,
   type WorkbenchTableSort,
 } from './workbench-view-mode';
+import {
+  WorkbenchInteractiveTableHeader,
+  useWorkbenchTableColumns,
+  type WorkbenchInteractiveColumnHeaderItem,
+  type WorkbenchTableColumnDef,
+} from './workbench-table-columns';
 
 type KnownHostSortColumn = 'host';
+type KnownHostTableColumnId = 'host' | 'keys';
+
+const KNOWN_HOST_TABLE_COLUMNS: readonly WorkbenchTableColumnDef<KnownHostTableColumnId>[] = [
+  { id: 'host', defaultWeight: 28, minWidth: 120 },
+  { id: 'keys', defaultWeight: 72, minWidth: 160, responsiveClassName: 'hidden @min-[40rem]:table-cell' },
+];
 
 export interface KnownHostsPanelProps {
   onCreateConnection?: (host: string, port: number) => void;
@@ -74,6 +83,29 @@ export const KnownHostsPanel: React.FC<KnownHostsPanelProps> = ({
   const [query, setQuery] = useState('');
   const [viewMode, setViewMode] = useWorkbenchViewMode(WORKBENCH_VIEW_STORAGE_KEYS.knownHosts);
   const [tableSort, setTableSort] = useState<WorkbenchTableSort<KnownHostSortColumn> | null>(null);
+  const {
+    orderedColumns: orderedTableColumns,
+    columnOrder: tableColumnOrder,
+    weights: tableColumnWeights,
+    reorderColumns: reorderTableColumns,
+    setWeights: setTableColumnWeights,
+    resetAdjacentWeights: resetTableAdjacentWeights,
+  } = useWorkbenchTableColumns(WORKBENCH_TABLE_LAYOUT_STORAGE_KEYS.knownHosts, KNOWN_HOST_TABLE_COLUMNS);
+
+  const tableHeaderColumns = useMemo<
+    WorkbenchInteractiveColumnHeaderItem<KnownHostTableColumnId, KnownHostSortColumn>[]
+  >(
+    () =>
+      orderedTableColumns.map((column) => {
+        switch (column.id) {
+          case 'host':
+            return { ...column, label: t('workbench.knownHosts.table.host'), sortColumn: 'host' };
+          case 'keys':
+            return { ...column, label: t('workbench.knownHosts.table.keys') };
+        }
+      }),
+    [orderedTableColumns, t],
+  );
 
   useEffect(() => {
     loadHosts();
@@ -217,23 +249,17 @@ export const KnownHostsPanel: React.FC<KnownHostsPanelProps> = ({
               containerClassName="overflow-visible"
               className="table-fixed text-xs"
             >
-              <TableHeader className={WORKBENCH_TABLE_HEADER_CLASS}>
-                <TableRow className={WORKBENCH_TABLE_HEADER_ROW_CLASS}>
-                  <WorkbenchSortableHead
-                    column="host"
-                    label={t('workbench.knownHosts.table.host')}
-                    sort={tableSort}
-                    onSort={(column) => setTableSort((current) => nextWorkbenchTableSort(current, column))}
-                    className="@min-[40rem]:w-[30%] @min-[56rem]:w-[26%]"
-                  />
-                  <TableHead className={cn(WORKBENCH_TABLE_HEAD_CLASS, 'hidden @min-[40rem]:table-cell')}>
-                    {t('workbench.knownHosts.table.keys')}
-                  </TableHead>
-                  <TableHead className={cn(WORKBENCH_TABLE_HEAD_CLASS, 'w-[5.25rem] text-right')}>
-                    {t('workbench.knownHosts.table.actions')}
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
+              <WorkbenchInteractiveTableHeader
+                columns={tableHeaderColumns}
+                weights={tableColumnWeights}
+                sort={tableSort}
+                onSort={(column) => setTableSort((current) => nextWorkbenchTableSort(current, column))}
+                onReorder={reorderTableColumns}
+                onWeightsChange={setTableColumnWeights}
+                onResetAdjacentWeights={resetTableAdjacentWeights}
+                actionLabel={t('workbench.knownHosts.table.actions')}
+                actionWidth="compact"
+              />
               <TableBody className="[&_tr:last-child]:border-b">
                 {tableHosts.map((host) => (
                   <TableRow
@@ -241,76 +267,86 @@ export const KnownHostsPanel: React.FC<KnownHostsPanelProps> = ({
                     data-slot="known-hosts-table-row"
                     className={WORKBENCH_TABLE_ROW_CLASS}
                   >
-                    <TableCell className={cn(WORKBENCH_TABLE_CELL_CLASS, 'align-top')}>
-                      <div className="flex min-w-0 items-center gap-2">
-                        <ShieldCheckIcon
-                          className="size-4 shrink-0 text-muted-foreground/75 transition-colors group-hover:text-foreground"
-                          aria-hidden
-                        />
-                        <div className="flex min-w-0 flex-1 flex-col gap-1">
-                          <ManagementCardText
-                            text={`${host.host}:${host.port}`}
-                            className="font-mono text-[13px] font-medium tabular-nums text-foreground"
-                          />
-                          <div className="flex flex-col gap-1 @min-[40rem]:hidden">
-                            {host.keys.map((key) => {
-                              const prefix = `${key.keyType} `;
-                              const fingerprint = key.fingerprint.startsWith(prefix)
-                                ? key.fingerprint.slice(prefix.length)
-                                : key.fingerprint;
-                              return (
-                                <div key={`${key.keyType}:${key.fingerprint}`} className="flex min-w-0 items-center gap-1">
-                                  <Badge variant="secondary" size="sm" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'shrink-0 bg-muted/80 font-mono text-[10px] text-foreground/85')}>
-                                    {key.keyType}
-                                  </Badge>
-                                  <ManagementCardText
-                                    text={fingerprint}
-                                    className="flex-1 font-mono text-[11px] text-muted-foreground"
-                                  />
-                                  <CopyButton
-                                    text={fingerprint}
-                                    label={t('workbench.knownHosts.copyFingerprint', { keyType: key.keyType })}
-                                    errorLabel={t('workbench.knownHosts.copyFailed')}
-                                    iconOnly
-                                    size="icon-xs"
-                                    className="size-6! shrink-0 text-muted-foreground opacity-75 hover:text-foreground group-hover:opacity-100"
-                                  />
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[40rem]:table-cell')}>
-                      <div className="flex min-w-0 flex-col gap-1">
-                        {host.keys.map((key) => {
-                          const prefix = `${key.keyType} `;
-                          const fingerprint = key.fingerprint.startsWith(prefix)
-                            ? key.fingerprint.slice(prefix.length)
-                            : key.fingerprint;
+                    {tableColumnOrder.map((columnId) => {
+                      switch (columnId) {
+                        case 'host':
                           return (
-                            <div key={`${key.keyType}:${key.fingerprint}`} className="flex min-w-0 items-center gap-1.5">
-                              <Badge variant="secondary" size="sm" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'shrink-0 bg-muted/80 font-mono text-[10px] text-foreground/85')}>
-                                {key.keyType}
-                              </Badge>
-                              <ManagementCardText
-                                text={fingerprint}
-                                className="flex-1 font-mono text-[11px] text-muted-foreground"
-                              />
-                              <CopyButton
-                                text={fingerprint}
-                                label={t('workbench.knownHosts.copyFingerprint', { keyType: key.keyType })}
-                                errorLabel={t('workbench.knownHosts.copyFailed')}
-                                iconOnly
-                                size="icon-xs"
-                                className="size-6! shrink-0 text-muted-foreground opacity-70 hover:text-foreground group-hover:opacity-100"
-                              />
-                            </div>
+                            <TableCell key="host" className={cn(WORKBENCH_TABLE_CELL_CLASS, 'align-top')}>
+                              <div className="flex min-w-0 items-center gap-2">
+                                <ShieldCheckIcon
+                                  className="size-4 shrink-0 text-muted-foreground/75 transition-colors group-hover:text-foreground"
+                                  aria-hidden
+                                />
+                                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                                  <ManagementCardText
+                                    text={`${host.host}:${host.port}`}
+                                    className="font-mono text-[13px] font-medium tabular-nums text-foreground"
+                                  />
+                                  <div className="flex flex-col gap-1 @min-[40rem]:hidden">
+                                    {host.keys.map((key) => {
+                                      const prefix = `${key.keyType} `;
+                                      const fingerprint = key.fingerprint.startsWith(prefix)
+                                        ? key.fingerprint.slice(prefix.length)
+                                        : key.fingerprint;
+                                      return (
+                                        <div key={`${key.keyType}:${key.fingerprint}`} className="flex min-w-0 items-center gap-1">
+                                          <Badge variant="secondary" size="sm" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'shrink-0 bg-muted/80 font-mono text-[10px] text-foreground/85')}>
+                                            {key.keyType}
+                                          </Badge>
+                                          <ManagementCardText
+                                            text={fingerprint}
+                                            className="flex-1 font-mono text-[11px] text-muted-foreground"
+                                          />
+                                          <CopyButton
+                                            text={fingerprint}
+                                            label={t('workbench.knownHosts.copyFingerprint', { keyType: key.keyType })}
+                                            errorLabel={t('workbench.knownHosts.copyFailed')}
+                                            iconOnly
+                                            size="icon-xs"
+                                            className="size-6! shrink-0 text-muted-foreground opacity-75 hover:text-foreground group-hover:opacity-100"
+                                          />
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              </div>
+                            </TableCell>
                           );
-                        })}
-                      </div>
-                    </TableCell>
+                        case 'keys':
+                          return (
+                            <TableCell key="keys" className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[40rem]:table-cell')}>
+                              <div className="flex min-w-0 flex-col gap-1">
+                                {host.keys.map((key) => {
+                                  const prefix = `${key.keyType} `;
+                                  const fingerprint = key.fingerprint.startsWith(prefix)
+                                    ? key.fingerprint.slice(prefix.length)
+                                    : key.fingerprint;
+                                  return (
+                                    <div key={`${key.keyType}:${key.fingerprint}`} className="flex min-w-0 items-center gap-1.5">
+                                      <Badge variant="secondary" size="sm" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'shrink-0 bg-muted/80 font-mono text-[10px] text-foreground/85')}>
+                                        {key.keyType}
+                                      </Badge>
+                                      <ManagementCardText
+                                        text={fingerprint}
+                                        className="flex-1 font-mono text-[11px] text-muted-foreground"
+                                      />
+                                      <CopyButton
+                                        text={fingerprint}
+                                        label={t('workbench.knownHosts.copyFingerprint', { keyType: key.keyType })}
+                                        errorLabel={t('workbench.knownHosts.copyFailed')}
+                                        iconOnly
+                                        size="icon-xs"
+                                        className="size-6! shrink-0 text-muted-foreground opacity-70 hover:text-foreground group-hover:opacity-100"
+                                      />
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </TableCell>
+                          );
+                      }
+                    })}
                     <TableCell className={cn(WORKBENCH_TABLE_COMPACT_ACTION_CELL_CLASS, 'align-top')}>
                       <div className={WORKBENCH_TABLE_ACTION_GROUP_CLASS}>
                         {onCreateConnection && (

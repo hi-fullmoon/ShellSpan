@@ -504,6 +504,8 @@ export default {
   'workbench.connections.table.notes': '备注',
   'workbench.connections.table.actions': '操作',
   'workbench.connections.table.sortBy': '按{column}排序',
+  'workbench.table.resizeColumn': '调整{column}列宽',
+  'workbench.table.resizeColumnHint': '拖动调整列宽，双击恢复默认',
   'workbench.connections.sortLabel': '连接排序',
   'workbench.connections.sort.default': '当前顺序',
   'workbench.connections.sort.name': '名称升序',

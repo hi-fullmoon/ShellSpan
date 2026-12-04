@@ -8,7 +8,7 @@ import { PanelEmptyState, PanelLoadingState } from '@/components/ui/empty-state'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Badge } from '@/components/ui/badge';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Table, TableBody, TableCell, TableRow } from '@/components/ui/table';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -34,18 +34,21 @@ import {
   WORKBENCH_TABLE_ACTION_CELL_CLASS,
   WORKBENCH_TABLE_ACTION_GROUP_CLASS,
   WORKBENCH_TABLE_CELL_CLASS,
-  WORKBENCH_TABLE_HEAD_CLASS,
-  WORKBENCH_TABLE_HEADER_CLASS,
-  WORKBENCH_TABLE_HEADER_ROW_CLASS,
   WORKBENCH_TABLE_ICON_BUTTON_CLASS,
+  WORKBENCH_TABLE_LAYOUT_STORAGE_KEYS,
   WORKBENCH_TABLE_ROW_CLASS,
   WORKBENCH_TABLE_TAG_CLASS,
   WORKBENCH_VIEW_STORAGE_KEYS,
-  WorkbenchSortableHead,
   WorkbenchTableFrame,
   WorkbenchViewModeToggle,
   useWorkbenchViewMode,
 } from './workbench-view-mode';
+import {
+  WorkbenchInteractiveTableHeader,
+  useWorkbenchTableColumns,
+  type WorkbenchInteractiveColumnHeaderItem,
+  type WorkbenchTableColumnDef,
+} from './workbench-table-columns';
 import { cn } from '@/lib/utils';
 import {
   CopyIcon,
@@ -679,15 +682,30 @@ const ConnectionCard = React.memo<ConnectionCardProps>(
   },
 );
 
+type ConnectionTableColumnId = 'name' | 'address' | 'auth' | 'group' | 'notes';
+
+const CONNECTION_TABLE_COLUMNS: readonly WorkbenchTableColumnDef<ConnectionTableColumnId>[] = [
+  { id: 'name', defaultWeight: 28, minWidth: 120 },
+  { id: 'address', defaultWeight: 24, minWidth: 120, responsiveClassName: 'hidden @min-[36rem]:table-cell' },
+  { id: 'auth', defaultWeight: 13, minWidth: 84, responsiveClassName: 'hidden @min-[52rem]:table-cell' },
+  { id: 'group', defaultWeight: 18, minWidth: 96, responsiveClassName: 'hidden @min-[44rem]:table-cell' },
+  { id: 'notes', defaultWeight: 17, minWidth: 88, responsiveClassName: 'hidden @min-[62rem]:table-cell' },
+];
+
 interface ConnectionTableProps extends Omit<ConnectionCardProps, 'profile'> {
   profiles: ConnectionProfile[];
   sort: ConnectionTableSort | null;
   onSort: (column: ConnectionTableSortColumn) => void;
 }
 
-const ConnectionTableRow = React.memo<ConnectionCardProps>(
+interface ConnectionTableRowProps extends ConnectionCardProps {
+  columnOrder: readonly ConnectionTableColumnId[];
+}
+
+const ConnectionTableRow = React.memo<ConnectionTableRowProps>(
   ({
     profile,
+    columnOrder,
     onEdit,
     onDelete,
     onConnectTerminal,
@@ -705,107 +723,128 @@ const ConnectionTableRow = React.memo<ConnectionCardProps>(
     const authLabel = t(`connection.form.auth.${profile.authMethod}`);
     const AuthIcon = AUTH_METHOD_ICONS[profile.authMethod];
 
+    const renderCell = (columnId: ConnectionTableColumnId): React.ReactNode => {
+      switch (columnId) {
+        case 'name':
+          return (
+            <TableCell key="name" className={WORKBENCH_TABLE_CELL_CLASS}>
+              <div className="flex min-w-0 items-center gap-2">
+                <MonitorIcon
+                  className="size-4 shrink-0 text-muted-foreground/75 transition-colors group-hover:text-foreground"
+                  aria-hidden
+                />
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <div className="flex min-w-0 items-center gap-1">
+                    <ConnectionText text={displayName} kind="name" className="text-[13px] font-medium text-foreground" />
+                    {profile.favorite && (
+                      <StarIcon
+                        className="size-3.5 shrink-0 fill-current text-app-warning"
+                        aria-label={t('workbench.connections.filter.favorites')}
+                      />
+                    )}
+                    {profile.sandboxMode && (
+                      <Badge
+                        variant="secondary"
+                        size="sm"
+                        className={cn(WORKBENCH_TABLE_TAG_CLASS, 'max-w-24 shrink-0 gap-1 bg-muted/75 text-muted-foreground')}
+                        data-connection-sandbox-mode={profile.sandboxMode}
+                      >
+                        <ShieldCheckIcon aria-hidden="true" className="size-3 shrink-0" />
+                        <ConnectionText text={t(`connection.sandbox.badge.${profile.sandboxMode}`)} kind="sandbox" />
+                      </Badge>
+                    )}
+                  </div>
+                  <span className="truncate font-mono text-[11px] tabular-nums text-muted-foreground @min-[36rem]:hidden">
+                    {address}
+                  </span>
+                </div>
+              </div>
+            </TableCell>
+          );
+        case 'address':
+          return (
+            <TableCell key="address" className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[36rem]:table-cell')}>
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <ConnectionText text={address} kind="address" className="font-mono text-xs tabular-nums text-foreground/85" />
+                {profile.jumpHost && (
+                  <div className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground/80">
+                    <CornerDownRightIcon className="size-3 shrink-0 opacity-65" aria-hidden />
+                    <ConnectionText
+                      text={`${t('connection.form.jumpHost')}: ${profile.jumpHost.username}@${profile.jumpHost.host}:${profile.jumpHost.port}`}
+                      kind="jump-host"
+                      className="font-mono tabular-nums"
+                    />
+                  </div>
+                )}
+              </div>
+            </TableCell>
+          );
+        case 'auth':
+          return (
+            <TableCell key="auth" className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[52rem]:table-cell')}>
+              <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-xs text-muted-foreground">
+                <AuthIcon className="size-3.5 shrink-0 opacity-75" aria-hidden />
+                <span className="truncate">{authLabel}</span>
+              </span>
+            </TableCell>
+          );
+        case 'group':
+          return (
+            <TableCell key="group" className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[44rem]:table-cell')}>
+              {profile.group || tags.length > 0 ? (
+                <div className="flex min-w-0 flex-nowrap items-center gap-1">
+                  {profile.group && (
+                    <Badge variant="secondary" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'min-w-0 max-w-28 shrink-0 bg-muted/80 text-foreground/85')}>
+                      <ConnectionText text={profile.group} />
+                    </Badge>
+                  )}
+                  {tags[0] && (
+                    <Badge variant="outline" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'min-w-0 max-w-24 shrink border-app-border/75 text-muted-foreground')}>
+                      <ConnectionText text={tags[0]} />
+                    </Badge>
+                  )}
+                  {tags.length > 1 && (
+                    <Popover>
+                      <PopoverTrigger
+                        aria-label={t('workbench.connections.moreTags', { count: tags.length })}
+                        render={<Badge variant="outline" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'border-app-border/75 text-muted-foreground hover:text-foreground')} render={<button type="button" />} />}
+                      >
+                        <span>+{tags.length - 1}</span>
+                      </PopoverTrigger>
+                      <PopoverContent align="end">
+                        <PopoverTitle>{t('connection.form.tags')}</PopoverTitle>
+                        <div className="flex flex-wrap gap-1">
+                          {tags.map((tag) => (
+                            <Badge key={tag} variant="outline" className="min-w-0 max-w-24">
+                              <ConnectionText text={tag} />
+                            </Badge>
+                          ))}
+                        </div>
+                      </PopoverContent>
+                    </Popover>
+                  )}
+                </div>
+              ) : (
+                <span className="text-muted-foreground/40" aria-hidden="true">—</span>
+              )}
+            </TableCell>
+          );
+        case 'notes':
+          return (
+            <TableCell key="notes" className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[62rem]:table-cell')} data-slot="connection-notes">
+              {profile.notes?.trim() ? (
+                <ConnectionText text={profile.notes} kind="notes" className="text-xs text-muted-foreground" />
+              ) : (
+                <span className="text-muted-foreground/40" aria-hidden="true">—</span>
+              )}
+            </TableCell>
+          );
+      }
+    };
+
     return (
       <TableRow data-slot="connection-table-row" className={WORKBENCH_TABLE_ROW_CLASS}>
-        <TableCell className={WORKBENCH_TABLE_CELL_CLASS}>
-          <div className="flex min-w-0 items-center gap-2">
-            <MonitorIcon
-              className="size-4 shrink-0 text-muted-foreground/75 transition-colors group-hover:text-foreground"
-              aria-hidden
-            />
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <div className="flex min-w-0 items-center gap-1">
-                <ConnectionText text={displayName} kind="name" className="text-[13px] font-medium text-foreground" />
-                {profile.favorite && (
-                  <StarIcon
-                    className="size-3.5 shrink-0 fill-current text-app-warning"
-                    aria-label={t('workbench.connections.filter.favorites')}
-                  />
-                )}
-                {profile.sandboxMode && (
-                  <Badge
-                    variant="secondary"
-                    size="sm"
-                    className={cn(WORKBENCH_TABLE_TAG_CLASS, 'max-w-24 shrink-0 gap-1 bg-muted/75 text-muted-foreground')}
-                    data-connection-sandbox-mode={profile.sandboxMode}
-                  >
-                    <ShieldCheckIcon aria-hidden="true" className="size-3 shrink-0" />
-                    <ConnectionText text={t(`connection.sandbox.badge.${profile.sandboxMode}`)} kind="sandbox" />
-                  </Badge>
-                )}
-              </div>
-              <span className="truncate font-mono text-[11px] tabular-nums text-muted-foreground @min-[36rem]:hidden">
-                {address}
-              </span>
-            </div>
-          </div>
-        </TableCell>
-        <TableCell className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[36rem]:table-cell')}>
-          <div className="flex min-w-0 flex-col gap-0.5">
-            <ConnectionText text={address} kind="address" className="font-mono text-xs tabular-nums text-foreground/85" />
-            {profile.jumpHost && (
-              <div className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground/80">
-                <CornerDownRightIcon className="size-3 shrink-0 opacity-65" aria-hidden />
-                <ConnectionText
-                  text={`${t('connection.form.jumpHost')}: ${profile.jumpHost.username}@${profile.jumpHost.host}:${profile.jumpHost.port}`}
-                  kind="jump-host"
-                  className="font-mono tabular-nums"
-                />
-              </div>
-            )}
-          </div>
-        </TableCell>
-        <TableCell className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[52rem]:table-cell')}>
-          <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-xs text-muted-foreground">
-            <AuthIcon className="size-3.5 shrink-0 opacity-75" aria-hidden />
-            <span className="truncate">{authLabel}</span>
-          </span>
-        </TableCell>
-        <TableCell className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[44rem]:table-cell')}>
-          {profile.group || tags.length > 0 ? (
-            <div className="flex min-w-0 flex-nowrap items-center gap-1">
-              {profile.group && (
-                <Badge variant="secondary" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'min-w-0 max-w-28 shrink-0 bg-muted/80 text-foreground/85')}>
-                  <ConnectionText text={profile.group} />
-                </Badge>
-              )}
-              {tags[0] && (
-                <Badge variant="outline" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'min-w-0 max-w-24 shrink border-app-border/75 text-muted-foreground')}>
-                  <ConnectionText text={tags[0]} />
-                </Badge>
-              )}
-              {tags.length > 1 && (
-                <Popover>
-                  <PopoverTrigger
-                    aria-label={t('workbench.connections.moreTags', { count: tags.length })}
-                    render={<Badge variant="outline" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'border-app-border/75 text-muted-foreground hover:text-foreground')} render={<button type="button" />} />}
-                  >
-                    <span>+{tags.length - 1}</span>
-                  </PopoverTrigger>
-                  <PopoverContent align="end">
-                    <PopoverTitle>{t('connection.form.tags')}</PopoverTitle>
-                    <div className="flex flex-wrap gap-1">
-                      {tags.map((tag) => (
-                        <Badge key={tag} variant="outline" className="min-w-0 max-w-24">
-                          <ConnectionText text={tag} />
-                        </Badge>
-                      ))}
-                    </div>
-                  </PopoverContent>
-                </Popover>
-              )}
-            </div>
-          ) : (
-            <span className="text-muted-foreground/40" aria-hidden="true">—</span>
-          )}
-        </TableCell>
-        <TableCell className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[62rem]:table-cell')} data-slot="connection-notes">
-          {profile.notes?.trim() ? (
-            <ConnectionText text={profile.notes} kind="notes" className="text-xs text-muted-foreground" />
-          ) : (
-            <span className="text-muted-foreground/40" aria-hidden="true">—</span>
-          )}
-        </TableCell>
+        {columnOrder.map(renderCell)}
         <TableCell className={WORKBENCH_TABLE_ACTION_CELL_CLASS}>
           <ConnectionActions
             profile={profile}
@@ -843,6 +882,33 @@ const ConnectionTable: React.FC<ConnectionTableProps> = ({
   onPortForward,
 }) => {
   const { t } = useI18n();
+  const {
+    orderedColumns,
+    columnOrder,
+    weights,
+    reorderColumns,
+    setWeights,
+    resetAdjacentWeights,
+  } = useWorkbenchTableColumns(WORKBENCH_TABLE_LAYOUT_STORAGE_KEYS.connections, CONNECTION_TABLE_COLUMNS);
+
+  const headerColumns = useMemo<WorkbenchInteractiveColumnHeaderItem<ConnectionTableColumnId, ConnectionTableSortColumn>[]>(
+    () =>
+      orderedColumns.map((column) => {
+        switch (column.id) {
+          case 'name':
+            return { ...column, label: t('workbench.connections.table.name'), sortColumn: 'name' };
+          case 'address':
+            return { ...column, label: t('workbench.connections.table.address'), sortColumn: 'address' };
+          case 'auth':
+            return { ...column, label: t('workbench.connections.table.auth'), sortColumn: 'auth' };
+          case 'group':
+            return { ...column, label: t('workbench.connections.table.organization'), sortColumn: 'group' };
+          case 'notes':
+            return { ...column, label: t('workbench.connections.table.notes') };
+        }
+      }),
+    [orderedColumns, t],
+  );
 
   return (
     <WorkbenchTableFrame slot="connection-table">
@@ -851,48 +917,22 @@ const ConnectionTable: React.FC<ConnectionTableProps> = ({
         containerClassName="overflow-visible"
         className="table-fixed text-xs"
       >
-        <TableHeader className={WORKBENCH_TABLE_HEADER_CLASS}>
-          <TableRow className={WORKBENCH_TABLE_HEADER_ROW_CLASS}>
-            <WorkbenchSortableHead
-              column="name"
-              label={t('workbench.connections.table.name')}
-              sort={sort}
-              onSort={onSort}
-            />
-            <WorkbenchSortableHead
-              column="address"
-              label={t('workbench.connections.table.address')}
-              sort={sort}
-              onSort={onSort}
-              className="hidden @min-[36rem]:table-cell @min-[36rem]:w-[38%] @min-[44rem]:w-[30%] @min-[52rem]:w-[25%] @min-[62rem]:w-[22%]"
-            />
-            <WorkbenchSortableHead
-              column="auth"
-              label={t('workbench.connections.table.auth')}
-              sort={sort}
-              onSort={onSort}
-              className="hidden w-28 @min-[52rem]:table-cell"
-            />
-            <WorkbenchSortableHead
-              column="group"
-              label={t('workbench.connections.table.organization')}
-              sort={sort}
-              onSort={onSort}
-              className="hidden @min-[44rem]:table-cell @min-[44rem]:w-[24%] @min-[52rem]:w-[21%] @min-[62rem]:w-[17%]"
-            />
-            <TableHead className={cn(WORKBENCH_TABLE_HEAD_CLASS, 'hidden @min-[62rem]:table-cell @min-[62rem]:w-[16%]')}>
-              {t('workbench.connections.table.notes')}
-            </TableHead>
-            <TableHead className={cn(WORKBENCH_TABLE_HEAD_CLASS, 'w-[7.25rem] text-right')}>
-              {t('workbench.connections.table.actions')}
-            </TableHead>
-          </TableRow>
-        </TableHeader>
+        <WorkbenchInteractiveTableHeader
+          columns={headerColumns}
+          weights={weights}
+          sort={sort}
+          onSort={onSort}
+          onReorder={reorderColumns}
+          onWeightsChange={setWeights}
+          onResetAdjacentWeights={resetAdjacentWeights}
+          actionLabel={t('workbench.connections.table.actions')}
+        />
         <TableBody className="[&_tr:last-child]:border-b">
           {profiles.map((profile) => (
             <ConnectionTableRow
               key={profile.id}
               profile={profile}
+              columnOrder={columnOrder}
               onEdit={onEdit}
               onDelete={onDelete}
               onConnectTerminal={onConnectTerminal}

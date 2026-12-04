@@ -10,6 +10,7 @@ import {
   saveConnectionViewMode,
 } from '@/lib/connections/connection-view';
 import { saveLocalState } from '@/lib/preferences/local-state';
+import { WORKBENCH_TABLE_LAYOUT_STORAGE_KEYS } from '../workbench-view-mode';
 
 vi.mock('@/hooks/useI18n', () => ({
   useI18n: () => ({
@@ -37,6 +38,7 @@ describe('ConnectionList', () => {
   beforeEach(() => {
     saveConnectionSort('default');
     saveConnectionViewMode('card');
+    saveLocalState(WORKBENCH_TABLE_LAYOUT_STORAGE_KEYS.connections, '');
     useRecentProfilesStore.setState({ recentIds: [], initialized: true });
   });
 
@@ -984,5 +986,93 @@ describe('ConnectionList', () => {
   it('falls back to card view when local view preference is invalid', () => {
     saveLocalState('shellspan.connections.viewMode', 'invalid');
     expect(readConnectionViewMode()).toBe('card');
+  });
+
+  it('supports reordering and resizing connection table columns with local persistence while keeping actions pinned', () => {
+    saveConnectionViewMode('table');
+    const profiles = [
+      makeProfile({
+        id: 'p1',
+        name: 'Gateway',
+        host: '10.0.0.1',
+        group: 'prod',
+        notes: 'Primary node',
+      }),
+    ];
+
+    const { unmount } = render(
+      <ConnectionList
+        profiles={profiles}
+        initialized
+        onAdd={() => {}}
+        onEdit={() => {}}
+        onDelete={() => {}}
+        onConnectTerminal={() => {}}
+        onConnectSftp={() => {}}
+        onDuplicate={() => {}}
+        onToggleFavorite={() => {}}
+        onImport={() => {}}
+        onExport={() => {}}
+      />,
+    );
+
+    const getColumnOrder = () =>
+      Array.from(screen.getByRole('table').querySelectorAll('th[data-workbench-column-id]')).map((el) =>
+        el.getAttribute('data-workbench-column-id'),
+      );
+
+    expect(getColumnOrder()).toEqual(['name', 'address', 'auth', 'group', 'notes']);
+
+    // Reorder 'name' right by one slot via keyboard and resize via pointer drag
+    const nameHead = screen.getByRole('table').querySelector('th[data-workbench-column-id="name"]') as HTMLTableCellElement;
+    fireEvent.keyDown(nameHead, { key: 'ArrowRight', altKey: true });
+    expect(getColumnOrder()).toEqual(['address', 'name', 'auth', 'group', 'notes']);
+
+    // Actions header remains last and un-draggable
+    const allHeaders = within(screen.getByRole('table')).getAllByRole('columnheader');
+    expect(allHeaders[allHeaders.length - 1]).toHaveTextContent('workbench.connections.table.actions');
+    expect(allHeaders[allHeaders.length - 1]).not.toHaveAttribute('data-workbench-column-id');
+
+    const firstResizer = within(screen.getByRole('table')).getAllByRole('separator')[0];
+    const initialAddressWidth = (
+      screen.getByRole('table').querySelector('th[data-workbench-column-id="address"]') as HTMLTableCellElement
+    ).style.width;
+    fireEvent.pointerDown(firstResizer, { button: 0, clientX: 100 });
+    fireEvent.pointerMove(window, { clientX: 160 });
+    fireEvent.pointerUp(window, { clientX: 160 });
+
+    const resizedAddressWidth = (
+      screen.getByRole('table').querySelector('th[data-workbench-column-id="address"]') as HTMLTableCellElement
+    ).style.width;
+    expect(resizedAddressWidth).not.toBe(initialAddressWidth);
+
+    // Persists across remount and keeps row cell order aligned with header order
+    unmount();
+    render(
+      <ConnectionList
+        profiles={profiles}
+        initialized
+        onAdd={() => {}}
+        onEdit={() => {}}
+        onDelete={() => {}}
+        onConnectTerminal={() => {}}
+        onConnectSftp={() => {}}
+        onDuplicate={() => {}}
+        onToggleFavorite={() => {}}
+        onImport={() => {}}
+        onExport={() => {}}
+      />,
+    );
+
+    expect(getColumnOrder()).toEqual(['address', 'name', 'auth', 'group', 'notes']);
+    expect(
+      (screen.getByRole('table').querySelector('th[data-workbench-column-id="address"]') as HTMLTableCellElement).style
+        .width,
+    ).toBe(resizedAddressWidth);
+    const firstRowCells = within(
+      screen.getByRole('table').querySelectorAll<HTMLTableRowElement>('tbody tr')[0],
+    ).getAllByRole('cell');
+    expect(firstRowCells[0].querySelector('[data-connection-text="address"]')).not.toBeNull();
+    expect(firstRowCells[1].querySelector('[data-connection-text="name"]')).not.toBeNull();
   });
 });

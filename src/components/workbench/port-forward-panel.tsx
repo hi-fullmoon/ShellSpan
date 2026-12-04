@@ -49,7 +49,7 @@ import {
 } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Table, TableBody, TableCell, TableRow } from '@/components/ui/table';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
@@ -79,22 +79,34 @@ import {
   WORKBENCH_TABLE_ACTION_GROUP_CLASS,
   WORKBENCH_TABLE_CELL_CLASS,
   WORKBENCH_TABLE_DESTRUCTIVE_ICON_BUTTON_CLASS,
-  WORKBENCH_TABLE_HEAD_CLASS,
-  WORKBENCH_TABLE_HEADER_CLASS,
-  WORKBENCH_TABLE_HEADER_ROW_CLASS,
   WORKBENCH_TABLE_ICON_BUTTON_CLASS,
+  WORKBENCH_TABLE_LAYOUT_STORAGE_KEYS,
   WORKBENCH_TABLE_ROW_CLASS,
   WORKBENCH_VIEW_STORAGE_KEYS,
-  WorkbenchSortableHead,
   WorkbenchTableFrame,
   WorkbenchViewModeToggle,
   nextWorkbenchTableSort,
   useWorkbenchViewMode,
   type WorkbenchTableSort,
 } from './workbench-view-mode';
+import {
+  WorkbenchInteractiveTableHeader,
+  useWorkbenchTableColumns,
+  type WorkbenchInteractiveColumnHeaderItem,
+  type WorkbenchTableColumnDef,
+} from './workbench-table-columns';
 
 type StatusFilter = 'all' | 'active' | 'failed';
 type PortForwardSortColumn = 'name' | 'status' | 'host';
+type PortForwardTableColumnId = 'name' | 'route' | 'host' | 'status' | 'traffic';
+
+const PORT_FORWARD_TABLE_COLUMNS: readonly WorkbenchTableColumnDef<PortForwardTableColumnId>[] = [
+  { id: 'name', defaultWeight: 25, minWidth: 120 },
+  { id: 'route', defaultWeight: 26, minWidth: 120, responsiveClassName: 'hidden @min-[44rem]:table-cell' },
+  { id: 'host', defaultWeight: 18, minWidth: 100, responsiveClassName: 'hidden @min-[52rem]:table-cell' },
+  { id: 'status', defaultWeight: 12, minWidth: 84, responsiveClassName: 'hidden @min-[36rem]:table-cell' },
+  { id: 'traffic', defaultWeight: 19, minWidth: 100, responsiveClassName: 'hidden @min-[62rem]:table-cell' },
+];
 
 interface RuleDraft {
   id?: string;
@@ -192,6 +204,35 @@ export const PortForwardPanel: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [viewMode, setViewMode] = useWorkbenchViewMode(WORKBENCH_VIEW_STORAGE_KEYS.portForwards);
   const [tableSort, setTableSort] = useState<WorkbenchTableSort<PortForwardSortColumn> | null>(null);
+  const {
+    orderedColumns: orderedTableColumns,
+    columnOrder: tableColumnOrder,
+    weights: tableColumnWeights,
+    reorderColumns: reorderTableColumns,
+    setWeights: setTableColumnWeights,
+    resetAdjacentWeights: resetTableAdjacentWeights,
+  } = useWorkbenchTableColumns(WORKBENCH_TABLE_LAYOUT_STORAGE_KEYS.portForwards, PORT_FORWARD_TABLE_COLUMNS);
+
+  const tableHeaderColumns = useMemo<
+    WorkbenchInteractiveColumnHeaderItem<PortForwardTableColumnId, PortForwardSortColumn>[]
+  >(
+    () =>
+      orderedTableColumns.map((column) => {
+        switch (column.id) {
+          case 'name':
+            return { ...column, label: t('portForward.table.name'), sortColumn: 'name' };
+          case 'route':
+            return { ...column, label: t('portForward.table.route') };
+          case 'host':
+            return { ...column, label: t('portForward.table.host'), sortColumn: 'host' };
+          case 'status':
+            return { ...column, label: t('portForward.table.status'), sortColumn: 'status' };
+          case 'traffic':
+            return { ...column, label: t('portForward.table.traffic') };
+        }
+      }),
+    [orderedTableColumns, t],
+  );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [draft, setDraft] = useState<RuleDraft>();
   const [showValidation, setShowValidation] = useState(false);
@@ -601,39 +642,16 @@ export const PortForwardPanel: React.FC = () => {
                   containerClassName="overflow-visible"
                   className="table-fixed text-xs"
                 >
-                  <TableHeader className={WORKBENCH_TABLE_HEADER_CLASS}>
-                    <TableRow className={WORKBENCH_TABLE_HEADER_ROW_CLASS}>
-                      <WorkbenchSortableHead
-                        column="name"
-                        label={t('portForward.table.name')}
-                        sort={tableSort}
-                        onSort={(column) => setTableSort((current) => nextWorkbenchTableSort(current, column))}
-                      />
-                      <TableHead className={cn(WORKBENCH_TABLE_HEAD_CLASS, 'hidden @min-[44rem]:table-cell @min-[44rem]:w-[29%] @min-[62rem]:w-[25%]')}>
-                        {t('portForward.table.route')}
-                      </TableHead>
-                      <WorkbenchSortableHead
-                        column="host"
-                        label={t('portForward.table.host')}
-                        sort={tableSort}
-                        onSort={(column) => setTableSort((current) => nextWorkbenchTableSort(current, column))}
-                        className="hidden @min-[52rem]:table-cell @min-[52rem]:w-[20%] @min-[62rem]:w-[17%]"
-                      />
-                      <WorkbenchSortableHead
-                        column="status"
-                        label={t('portForward.table.status')}
-                        sort={tableSort}
-                        onSort={(column) => setTableSort((current) => nextWorkbenchTableSort(current, column))}
-                        className="hidden w-24 @min-[36rem]:table-cell"
-                      />
-                      <TableHead className={cn(WORKBENCH_TABLE_HEAD_CLASS, 'hidden @min-[62rem]:table-cell @min-[62rem]:w-[18%]')}>
-                        {t('portForward.table.traffic')}
-                      </TableHead>
-                      <TableHead className={cn(WORKBENCH_TABLE_HEAD_CLASS, 'w-[7.25rem] text-right')}>
-                        {t('portForward.table.actions')}
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
+                  <WorkbenchInteractiveTableHeader
+                    columns={tableHeaderColumns}
+                    weights={tableColumnWeights}
+                    sort={tableSort}
+                    onSort={(column) => setTableSort((current) => nextWorkbenchTableSort(current, column))}
+                    onReorder={reorderTableColumns}
+                    onWeightsChange={setTableColumnWeights}
+                    onResetAdjacentWeights={resetTableAdjacentWeights}
+                    actionLabel={t('portForward.table.actions')}
+                  />
                   <TableBody className="[&_tr:last-child]:border-b">
                     {tableEntries.map(({ profile, rule, runtime, active }) => (
                       <TableRow
@@ -641,148 +659,167 @@ export const PortForwardPanel: React.FC = () => {
                         data-slot="port-forward-table-row"
                         className={WORKBENCH_TABLE_ROW_CLASS}
                       >
-                        <TableCell className={WORKBENCH_TABLE_CELL_CLASS}>
-                          <div className="flex min-w-0 items-center gap-2">
-                            <CableIcon
-                              className="size-4 shrink-0 text-muted-foreground/75 transition-colors group-hover:text-foreground"
-                              aria-hidden
-                            />
-                            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                              <div className="flex min-w-0 items-center gap-1.5">
-                                <ManagementCardText
-                                  text={rule.name}
-                                  className="text-[13px] font-medium text-foreground"
-                                />
-                                <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground @min-[36rem]:hidden">
-                                  <span className={cn('size-1.5 rounded-full', statusDotClass(runtime?.status))} aria-hidden />
-                                  {t(`portForward.status.${runtime?.status ?? 'idle'}`)}
-                                </span>
-                              </div>
-                              <span className="truncate font-mono text-[11px] tabular-nums text-muted-foreground @min-[44rem]:hidden">
-                                {ruleRouteSummary(rule)}
-                              </span>
-                              {runtime?.lastError ? (
-                                <Tooltip>
-                                  <TooltipTrigger
-                                    render={
-                                      <div
-                                        role="alert"
-                                        tabIndex={0}
-                                        className="flex min-w-0 items-center gap-1 text-[11px] leading-4 text-destructive"
-                                      />
-                                    }
-                                  >
-                                    <AlertCircleIcon className="size-3 shrink-0" aria-hidden />
-                                    <span className="min-w-0 truncate">
-                                      {runtime.errorCategory === 'portInUse'
-                                        ? t('portForward.error.portInUseTitle')
-                                        : runtime.lastError}
-                                    </span>
-                                  </TooltipTrigger>
-                                  <TooltipContent className="max-w-sm whitespace-pre-wrap break-words">
-                                    <div className="font-medium">
-                                      {runtime.errorCategory === 'portInUse'
-                                        ? t('portForward.error.portInUseTitle')
-                                        : t('portForward.error.title')}
+                        {tableColumnOrder.map((columnId) => {
+                          switch (columnId) {
+                            case 'name':
+                              return (
+                                <TableCell key="name" className={WORKBENCH_TABLE_CELL_CLASS}>
+                                  <div className="flex min-w-0 items-center gap-2">
+                                    <CableIcon
+                                      className="size-4 shrink-0 text-muted-foreground/75 transition-colors group-hover:text-foreground"
+                                      aria-hidden
+                                    />
+                                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                      <div className="flex min-w-0 items-center gap-1.5">
+                                        <ManagementCardText
+                                          text={rule.name}
+                                          className="text-[13px] font-medium text-foreground"
+                                        />
+                                        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground @min-[36rem]:hidden">
+                                          <span className={cn('size-1.5 rounded-full', statusDotClass(runtime?.status))} aria-hidden />
+                                          {t(`portForward.status.${runtime?.status ?? 'idle'}`)}
+                                        </span>
+                                      </div>
+                                      <span className="truncate font-mono text-[11px] tabular-nums text-muted-foreground @min-[44rem]:hidden">
+                                        {ruleRouteSummary(rule)}
+                                      </span>
+                                      {runtime?.lastError ? (
+                                        <Tooltip>
+                                          <TooltipTrigger
+                                            render={
+                                              <div
+                                                role="alert"
+                                                tabIndex={0}
+                                                className="flex min-w-0 items-center gap-1 text-[11px] leading-4 text-destructive"
+                                              />
+                                            }
+                                          >
+                                            <AlertCircleIcon className="size-3 shrink-0" aria-hidden />
+                                            <span className="min-w-0 truncate">
+                                              {runtime.errorCategory === 'portInUse'
+                                                ? t('portForward.error.portInUseTitle')
+                                                : runtime.lastError}
+                                            </span>
+                                          </TooltipTrigger>
+                                          <TooltipContent className="max-w-sm whitespace-pre-wrap break-words">
+                                            <div className="font-medium">
+                                              {runtime.errorCategory === 'portInUse'
+                                                ? t('portForward.error.portInUseTitle')
+                                                : t('portForward.error.title')}
+                                            </div>
+                                            <div>{runtime.lastError}</div>
+                                          </TooltipContent>
+                                        </Tooltip>
+                                      ) : null}
                                     </div>
-                                    <div>{runtime.lastError}</div>
-                                  </TooltipContent>
-                                </Tooltip>
-                              ) : null}
-                            </div>
-                          </div>
-                        </TableCell>
-                        <TableCell className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[44rem]:table-cell')}>
-                          <div className="flex min-w-0 flex-col gap-0.5">
-                            <ManagementCardText
-                              text={ruleRouteSummary(rule)}
-                              className="font-mono text-xs tabular-nums text-foreground/85"
-                            />
-                            <span className="truncate text-[11px] text-muted-foreground/80">
-                              {t(`portForward.kind.${rule.kind}`)} · {rule.autoStart ? t('portForward.mode.auto') : t('portForward.mode.manual')}
-                            </span>
-                          </div>
-                        </TableCell>
-                        <TableCell className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[52rem]:table-cell')}>
-                          <div className="flex min-w-0 flex-col gap-0.5">
-                            <ManagementCardText
-                              text={profileDisplayName(profile)}
-                              className="text-xs text-foreground/85"
-                            />
-                            <span className="truncate font-mono text-[11px] tabular-nums text-muted-foreground/80">
-                              {profile.host}:{profile.port}
-                            </span>
-                          </div>
-                        </TableCell>
-                        <TableCell className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[36rem]:table-cell')}>
-                          <span
-                            className={cn(
-                              'inline-flex items-center gap-1.5 text-xs',
-                              runtime?.status === 'running'
-                                ? 'font-medium text-foreground'
-                                : runtime?.status === 'failed'
-                                  ? 'text-destructive'
-                                  : 'text-muted-foreground',
-                            )}
-                          >
-                            <span className={cn('size-1.5 shrink-0 rounded-full', statusDotClass(runtime?.status))} aria-hidden />
-                            <span className="truncate">{t(`portForward.status.${runtime?.status ?? 'idle'}`)}</span>
-                          </span>
-                        </TableCell>
-                        <TableCell className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[62rem]:table-cell')}>
-                          {runtime && (runtime.startedAt || runtime.bytesSent > 0 || runtime.bytesReceived > 0) ? (
-                            <div data-slot="port-forward-metrics" className="flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground">
-                              <div className="flex min-w-0 items-center gap-2 font-mono tabular-nums">
-                                <Tooltip>
-                                  <TooltipTrigger
-                                    render={
-                                      <span
-                                        aria-label={`${t('portForward.sent')}: ${formatBytes(runtime.bytesSent)}`}
-                                        className="inline-flex items-center gap-1 rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                                        tabIndex={0}
-                                      />
-                                    }
-                                  >
-                                    <ArrowUpIcon className="size-3 shrink-0 text-muted-foreground/70" aria-hidden />
-                                    <span className={cn(active && 'font-medium text-foreground/90')}>
-                                      {formatBytes(runtime.bytesSent)}
+                                  </div>
+                                </TableCell>
+                              );
+                            case 'route':
+                              return (
+                                <TableCell key="route" className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[44rem]:table-cell')}>
+                                  <div className="flex min-w-0 flex-col gap-0.5">
+                                    <ManagementCardText
+                                      text={ruleRouteSummary(rule)}
+                                      className="font-mono text-xs tabular-nums text-foreground/85"
+                                    />
+                                    <span className="truncate text-[11px] text-muted-foreground/80">
+                                      {t(`portForward.kind.${rule.kind}`)} · {rule.autoStart ? t('portForward.mode.auto') : t('portForward.mode.manual')}
                                     </span>
-                                  </TooltipTrigger>
-                                  <TooltipContent>
-                                    {t('portForward.sent')}: {formatBytes(runtime.bytesSent)}
-                                  </TooltipContent>
-                                </Tooltip>
-                                <Tooltip>
-                                  <TooltipTrigger
-                                    render={
-                                      <span
-                                        aria-label={`${t('portForward.received')}: ${formatBytes(runtime.bytesReceived)}`}
-                                        className="inline-flex items-center gap-1 rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                                        tabIndex={0}
-                                      />
-                                    }
-                                  >
-                                    <ArrowDownIcon className="size-3 shrink-0 text-muted-foreground/70" aria-hidden />
-                                    <span className={cn(active && 'font-medium text-foreground/90')}>
-                                      {formatBytes(runtime.bytesReceived)}
+                                  </div>
+                                </TableCell>
+                              );
+                            case 'host':
+                              return (
+                                <TableCell key="host" className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[52rem]:table-cell')}>
+                                  <div className="flex min-w-0 flex-col gap-0.5">
+                                    <ManagementCardText
+                                      text={profileDisplayName(profile)}
+                                      className="text-xs text-foreground/85"
+                                    />
+                                    <span className="truncate font-mono text-[11px] tabular-nums text-muted-foreground/80">
+                                      {profile.host}:{profile.port}
                                     </span>
-                                  </TooltipTrigger>
-                                  <TooltipContent>
-                                    {t('portForward.received')}: {formatBytes(runtime.bytesReceived)}
-                                  </TooltipContent>
-                                </Tooltip>
-                              </div>
-                              {runtime.startedAt ? (
-                                <span className="inline-flex items-center gap-1 truncate font-mono text-[11px] tabular-nums text-muted-foreground/75">
-                                  <Clock3Icon className="size-3 shrink-0 opacity-70" aria-hidden />
-                                  <span className="truncate">{new Date(runtime.startedAt).toLocaleTimeString()}</span>
-                                </span>
-                              ) : null}
-                            </div>
-                          ) : (
-                            <span className="text-muted-foreground/40" aria-hidden="true">—</span>
-                          )}
-                        </TableCell>
+                                  </div>
+                                </TableCell>
+                              );
+                            case 'status':
+                              return (
+                                <TableCell key="status" className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[36rem]:table-cell')}>
+                                  <span
+                                    className={cn(
+                                      'inline-flex items-center gap-1.5 text-xs',
+                                      runtime?.status === 'running'
+                                        ? 'font-medium text-foreground'
+                                        : runtime?.status === 'failed'
+                                          ? 'text-destructive'
+                                          : 'text-muted-foreground',
+                                    )}
+                                  >
+                                    <span className={cn('size-1.5 shrink-0 rounded-full', statusDotClass(runtime?.status))} aria-hidden />
+                                    <span className="truncate">{t(`portForward.status.${runtime?.status ?? 'idle'}`)}</span>
+                                  </span>
+                                </TableCell>
+                              );
+                            case 'traffic':
+                              return (
+                                <TableCell key="traffic" className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[62rem]:table-cell')}>
+                                  {runtime && (runtime.startedAt || runtime.bytesSent > 0 || runtime.bytesReceived > 0) ? (
+                                    <div data-slot="port-forward-metrics" className="flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground">
+                                      <div className="flex min-w-0 items-center gap-2 font-mono tabular-nums">
+                                        <Tooltip>
+                                          <TooltipTrigger
+                                            render={
+                                              <span
+                                                aria-label={`${t('portForward.sent')}: ${formatBytes(runtime.bytesSent)}`}
+                                                className="inline-flex items-center gap-1 rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                                                tabIndex={0}
+                                              />
+                                            }
+                                          >
+                                            <ArrowUpIcon className="size-3 shrink-0 text-muted-foreground/70" aria-hidden />
+                                            <span className={cn(active && 'font-medium text-foreground/90')}>
+                                              {formatBytes(runtime.bytesSent)}
+                                            </span>
+                                          </TooltipTrigger>
+                                          <TooltipContent>
+                                            {t('portForward.sent')}: {formatBytes(runtime.bytesSent)}
+                                          </TooltipContent>
+                                        </Tooltip>
+                                        <Tooltip>
+                                          <TooltipTrigger
+                                            render={
+                                              <span
+                                                aria-label={`${t('portForward.received')}: ${formatBytes(runtime.bytesReceived)}`}
+                                                className="inline-flex items-center gap-1 rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                                                tabIndex={0}
+                                              />
+                                            }
+                                          >
+                                            <ArrowDownIcon className="size-3 shrink-0 text-muted-foreground/70" aria-hidden />
+                                            <span className={cn(active && 'font-medium text-foreground/90')}>
+                                              {formatBytes(runtime.bytesReceived)}
+                                            </span>
+                                          </TooltipTrigger>
+                                          <TooltipContent>
+                                            {t('portForward.received')}: {formatBytes(runtime.bytesReceived)}
+                                          </TooltipContent>
+                                        </Tooltip>
+                                      </div>
+                                      {runtime.startedAt ? (
+                                        <span className="inline-flex items-center gap-1 truncate font-mono text-[11px] tabular-nums text-muted-foreground/75">
+                                          <Clock3Icon className="size-3 shrink-0 opacity-70" aria-hidden />
+                                          <span className="truncate">{new Date(runtime.startedAt).toLocaleTimeString()}</span>
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  ) : (
+                                    <span className="text-muted-foreground/40" aria-hidden="true">—</span>
+                                  )}
+                                </TableCell>
+                              );
+                          }
+                        })}
                         <TableCell className={WORKBENCH_TABLE_ACTION_CELL_CLASS}>
                           <div className={WORKBENCH_TABLE_ACTION_GROUP_CLASS}>
                             {active && runtime ? (

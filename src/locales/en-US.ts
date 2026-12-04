@@ -504,6 +504,8 @@ export default {
   'workbench.connections.table.notes': 'Notes',
   'workbench.connections.table.actions': 'Actions',
   'workbench.connections.table.sortBy': 'Sort by {column}',
+  'workbench.table.resizeColumn': 'Resize {column} column',
+  'workbench.table.resizeColumnHint': 'Drag to resize column, double-click to reset',
   'workbench.connections.sortLabel': 'Sort connections',
   'workbench.connections.sort.default': 'Current order',
   'workbench.connections.sort.name': 'Name (A–Z)',
