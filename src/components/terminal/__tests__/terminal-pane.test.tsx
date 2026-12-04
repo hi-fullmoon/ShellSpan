@@ -473,6 +473,25 @@ describe('TerminalPane', () => {
     expect(screen.queryByPlaceholderText('terminal.search.placeholder')).toBeNull();
   });
 
+  it('inherits the shared app focus ring tokens in the terminal search bar', () => {
+    const previousScheme = useAppStore.getState().terminalColorScheme;
+    try {
+      render(<TerminalPane activeSession={makeSession()} />);
+      act(() => document.dispatchEvent(new Event('shellspan:find-terminal')));
+
+      const searchBar = document.querySelector<HTMLElement>('[data-terminal-search]');
+      expect(searchBar).not.toBeNull();
+      expect(searchBar!.style.getPropertyValue('--ring')).toBe('');
+      expect(searchBar!.style.getPropertyValue('--ring-halo')).toBe('');
+
+      act(() => useAppStore.setState({ terminalColorScheme: 'catppuccinMocha' }));
+      expect(searchBar!.style.getPropertyValue('--ring')).toBe('');
+      expect(searchBar!.style.getPropertyValue('--ring-halo')).toBe('');
+    } finally {
+      act(() => useAppStore.setState({ terminalColorScheme: previousScheme }));
+    }
+  });
+
   it('shows the connecting overlay when status is connecting', () => {
     render(<TerminalPane activeSession={makeSession({ status: 'connecting' })} />);
     const overlay = document.querySelector('div.absolute.inset-0.z-10');

@@ -223,12 +223,12 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
       }}
       className={cn(
         'relative flex h-7 w-full cursor-default items-center gap-1 rounded-md px-2 text-left text-xs outline-none transition-colors select-none',
-        dragPreview && 'session-tab-drag-preview w-44',
+        dragPreview && 'session-tab-drag-preview max-w-44',
         !dragPreview && (active
           ? 'bg-app-tab-active font-medium text-foreground'
           : paneActive
             ? 'bg-accent/55 font-normal text-foreground'
-            : 'bg-transparent font-normal text-muted-foreground hover:bg-accent/65 hover:text-foreground'),
+            : 'bg-transparent font-normal text-muted-foreground group-hover/session-tab-slot:bg-accent/65 group-hover/session-tab-slot:text-foreground'),
         dragging && !dragPreview && 'opacity-50',
       )}
       style={session.color ? {
@@ -247,7 +247,7 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
           className="pointer-events-none absolute inset-x-1.5 -bottom-px z-10 h-0.5 rounded-full bg-app-primary"
         />
       )}
-      <div className={cn('flex min-w-0 flex-1 items-center gap-1', hasAction && 'pr-5')}>
+      <div className={cn('flex min-w-0 flex-1 items-center gap-1', hasAction && !dragPreview && 'pr-5')}>
         {session.pendingConnection ? (
           <Spinner className="size-3 shrink-0 text-app-warning" />
         ) : session.ptyInfo?.sandboxBinding ? (
@@ -1317,7 +1317,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
       >
         <div
           data-terminal-side-tab-header
-          className="flex h-8 shrink-0 items-center justify-between gap-1 border-b-[0.5px] border-border/50 px-2"
+          className="flex h-8 shrink-0 items-center justify-between gap-1 border-b-[0.5px] border-border/50 pl-2 pr-1"
         >
           <div className="flex min-w-0 items-center gap-1">
             <span className="truncate text-xs font-medium text-muted-foreground">
@@ -1367,7 +1367,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
         </div>
 
         {paneZoom?.zoomed && onArrangePanes && (
-          <div className="shrink-0 border-b-[0.5px] border-border/50 px-1.5 py-1">
+          <div className="shrink-0 border-b-[0.5px] border-border/50 px-1 py-1">
             <TooltipProvider>
               <Tooltip>
                 <TooltipTrigger
@@ -1432,7 +1432,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
               className="min-h-0 flex-1"
             >
               <div
-                className="flex min-h-full flex-col gap-1.5 p-1.5"
+                className="flex min-h-full flex-col gap-1 p-1"
                 onDoubleClick={(e) => {
                   if ((e.target as HTMLElement).closest('[data-session-tab], [data-terminal-side-group-header], button')) return;
                   onNewTabClick();
@@ -1491,7 +1491,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
             : createPortal(
                 <DragOverlay dropAnimation={null} modifiers={[snapOverlayTopLeftToCursor]}>
                   {draggingSession && (
-                    <div className="group/session-tab-slot relative" inert>
+                    <div className="group/session-tab-slot relative w-full" inert>
                       <SideSessionTab
                         session={draggingSession}
                         active={activeSessionId === draggingSession.sessionId}

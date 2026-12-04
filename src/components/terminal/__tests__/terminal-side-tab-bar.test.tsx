@@ -1,12 +1,16 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   TerminalSideTabBar,
   getCollapsedTabMonogram,
   type TerminalSideTabGroup,
 } from '../terminal-side-tab-bar';
-import { useAppStore, DEFAULT_TERMINAL_SIDE_TAB_WIDTH } from '@/stores/appStore';
+import {
+  useAppStore,
+  DEFAULT_TERMINAL_SIDE_TAB_WIDTH,
+  MIN_TERMINAL_SIDE_TAB_WIDTH,
+} from '@/stores/appStore';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 
 const mockCloseTerminal = vi.fn().mockResolvedValue(true);
@@ -68,13 +72,16 @@ describe('TerminalSideTabBar', () => {
 
     const aside = container.querySelector('[data-terminal-side-tab-bar="left"]');
     expect(aside).toBeInTheDocument();
-    expect(container.querySelector('[data-terminal-side-tab-header]')).toHaveClass('h-8');
-    expect(screen.getByRole('tablist')).toHaveAttribute('aria-orientation', 'vertical');
+    expect(container.querySelector('[data-terminal-side-tab-header]')).toHaveClass('h-8', 'pl-2', 'pr-1');
+    const tablist = screen.getByRole('tablist');
+    expect(tablist).toHaveAttribute('aria-orientation', 'vertical');
+    expect(tablist.parentElement).toHaveClass('p-1', 'gap-1');
 
     const tab1 = screen.getByRole('tab', { name: 'prod-web' });
     const tab2 = screen.getByRole('tab', { name: 'staging-db' });
     expect(tab1).toHaveAttribute('aria-selected', 'true');
     expect(tab2).toHaveAttribute('aria-selected', 'false');
+    expect(tab2).toHaveClass('group-hover/session-tab-slot:bg-accent/65', 'group-hover/session-tab-slot:text-foreground');
 
     fireEvent.pointerDown(tab2, { button: 0 });
     expect(onTabActivate).toHaveBeenCalledWith(null, 's2');
@@ -209,5 +216,65 @@ describe('TerminalSideTabBar', () => {
 
     await user.click(menu.getByRole('menuitem', { name: 'terminal.tab.unsplit' }));
     expect(onUnsplit).toHaveBeenCalledTimes(1);
+  });
+
+  it('sizes the drag preview to the source tab width instead of forcing a wider fixed width', async () => {
+    useAppStore.setState({ terminalSideTabWidth: MIN_TERMINAL_SIDE_TAB_WIDTH });
+    const sessions = [makeSession('s1', '8.216.9.10'), makeSession('s2', '175.178.66.45')];
+
+    render(
+      <TerminalSideTabBar
+        position="left"
+        sessions={sessions}
+        activeSessionId="s1"
+        groups={null}
+        onNewTabClick={vi.fn()}
+        onTabActivate={vi.fn()}
+        onTabReorder={vi.fn()}
+      />,
+    );
+
+    const sourceTab = screen.getByRole('tab', { name: '8.216.9.10' });
+    const sourceSlot = sourceTab.parentElement!;
+    const mockRect = () => ({
+      left: 6,
+      right: 122,
+      top: 38,
+      bottom: 66,
+      x: 6,
+      y: 38,
+      width: 116,
+      height: 28,
+      toJSON: () => ({}),
+    });
+    vi.spyOn(sourceSlot, 'getBoundingClientRect').mockImplementation(mockRect);
+    vi.spyOn(sourceTab, 'getBoundingClientRect').mockImplementation(mockRect);
+
+    await act(async () => {
+      fireEvent.pointerDown(sourceTab, {
+        button: 0,
+        isPrimary: true,
+        pointerType: 'mouse',
+        clientX: 40,
+        clientY: 52,
+      });
+      fireEvent.pointerMove(document, { pointerType: 'mouse', buttons: 1, clientX: 40, clientY: 66 });
+      fireEvent.pointerMove(document, { pointerType: 'mouse', buttons: 1, clientX: 80, clientY: 96 });
+    });
+
+    const overlayTab = Array.from(document.querySelectorAll<HTMLElement>('[data-session-tab="s1"]'))
+      .find((tab) => tab !== sourceTab);
+    expect(overlayTab).toBeDefined();
+    expect(overlayTab).toHaveClass('session-tab-drag-preview', 'w-full', 'max-w-44');
+    expect(overlayTab).not.toHaveClass('w-44');
+    expect(overlayTab?.firstElementChild).not.toHaveClass('pr-5');
+
+    const overlayWrapper = overlayTab?.closest('[inert]')?.parentElement;
+    expect(overlayWrapper?.style.width).toBe('116px');
+
+    await act(async () => {
+      fireEvent.pointerUp(document, { pointerType: 'mouse', clientX: 80, clientY: 96 });
+    });
+    expect(document.querySelectorAll('[data-session-tab="s1"]')).toHaveLength(1);
   });
 });

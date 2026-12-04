@@ -35,13 +35,13 @@ export function TerminalSearch({ addon, onClose, active = true, initialQuery = '
   const theme = colorScheme === 'app' ? colorOverrides : resolveTerminalTheme(colorScheme, colorOverrides);
   const background = theme?.background ?? 'var(--app-surface)';
   const foreground = theme?.foreground ?? 'var(--app-text)';
-  // Scope the shared control tokens to this floating terminal surface.
+  // Scope the shared control tokens to this floating terminal surface while
+  // keeping the app's focus ring tokens (--ring / --ring-halo) unified.
   const surfaceStyle = {
     '--background': background,
     '--foreground': foreground,
     '--muted-foreground': foreground,
     '--input': `color-mix(in srgb, ${foreground} 25%, ${background})`,
-    '--ring': theme?.cursor ?? 'var(--app-primary)',
     '--accent': `color-mix(in srgb, ${foreground} 12%, ${background})`,
     '--accent-foreground': foreground,
     '--secondary': `color-mix(in srgb, ${foreground} 20%, ${background})`,

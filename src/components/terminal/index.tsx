@@ -159,9 +159,15 @@ const Terminal: React.FC = () => {
   }, []);
 
   const pendingFocusFrameRef = useRef<number | null>(null);
+  const cancelPendingFocus = useCallback((): void => {
+    if (pendingFocusFrameRef.current !== null) {
+      cancelAnimationFrame(pendingFocusFrameRef.current);
+      pendingFocusFrameRef.current = null;
+    }
+  }, []);
+
   const focusSession = useCallback((sessionId: string, automatic = false): void => {
-    if (pendingFocusFrameRef.current !== null) cancelAnimationFrame(pendingFocusFrameRef.current);
-    pendingFocusFrameRef.current = null;
+    cancelPendingFocus();
     if (automatic && agentTerminalLeaseState.blocksUserInput(sessionId)) return;
     const controller = terminalRegistry.get(sessionId);
     const requestedWorkspace = useTerminalStore.getState().workspace;
@@ -175,11 +181,9 @@ const Terminal: React.FC = () => {
         || terminalRegistry.get(sessionId) !== controller) return;
       controller.focus();
     });
-  }, []);
+  }, [cancelPendingFocus]);
 
-  useEffect(() => () => {
-    if (pendingFocusFrameRef.current !== null) cancelAnimationFrame(pendingFocusFrameRef.current);
-  }, []);
+  useEffect(() => cancelPendingFocus, [cancelPendingFocus]);
 
   // The selected session takes precedence over the previously focused group
   // when an Agent switches the section and its target in the same UI commit.
@@ -968,10 +972,11 @@ const Terminal: React.FC = () => {
           // otherwise reach xterm as mousedown, so the continued touchpad
           // motion is treated as a drag and starts a selection. Swallow
           // pointerdowns landing on the terminal screen of an inactive group
-          // and just focus the group; tab bar presses are left untouched.
+          // and just focus the group; tab bar and search presses are left untouched.
           if (focused) return;
-          if ((e.target as HTMLElement).closest('.agent-terminal-takeover')) return;
-          if (!(e.target as HTMLElement).closest('[data-terminal-content]')) return;
+          const target = e.target instanceof Element ? e.target : null;
+          if (target?.closest('.agent-terminal-takeover, [data-terminal-search]')) return;
+          if (!target?.closest('[data-terminal-content]')) return;
           e.preventDefault();
           e.stopPropagation();
           focusGroup(slot);
@@ -985,11 +990,17 @@ const Terminal: React.FC = () => {
           // group via activateTab. Handling them here as well would
           // re-activate the render-time groupActiveSession, clobbering a
           // same-press tab switch with the stale session.
-          if ((e.target as HTMLElement).closest('[data-session-tab], .agent-terminal-takeover')) return;
+          const target = e.target instanceof Element ? e.target : null;
+          if (target?.closest('[data-session-tab], .agent-terminal-takeover')) return;
+          const inSearch = Boolean(target?.closest('[data-terminal-search]'));
           focusGroup(slot);
           if (groupActiveSession) {
             useTerminalStore.getState().setActiveSession(groupActiveSession.sessionId);
-            focusSession(groupActiveSession.sessionId);
+            if (inSearch) {
+              cancelPendingFocus();
+            } else {
+              focusSession(groupActiveSession.sessionId);
+            }
           }
         }}
       >

@@ -33,9 +33,17 @@ vi.mock('../terminal-controller-layer', () => ({
   TerminalControllerLayer: () => null,
 }));
 
+let renderPaneSearch = false;
+
 vi.mock('../terminal-pane', () => ({
   TerminalPane: ({ activeSession }: { activeSession: { sessionId: string } | null }) => (
-    <div data-testid="terminal-pane" data-session-id={activeSession?.sessionId} />
+    <div data-testid="terminal-pane" data-session-id={activeSession?.sessionId}>
+      {renderPaneSearch && activeSession && (
+        <div data-terminal-search>
+          <input aria-label={`search-${activeSession.sessionId}`} />
+        </div>
+      )}
+    </div>
   ),
 }));
 
@@ -96,6 +104,7 @@ function attachFocusController(sessionId: string) {
 
 describe('Terminal', () => {
   beforeEach(() => {
+    renderPaneSearch = false;
     useTerminalStore.setState(initialState, true);
     useAppStore.setState({
       terminalTabPosition: 'top',
@@ -929,5 +938,44 @@ describe('Terminal', () => {
     // Restore via the side tab bar zoom banner button
     fireEvent.click(container.querySelector('[data-slot="terminal-pane-zoom"]')!);
     expect(screen.getAllByTestId('terminal-pane')).toHaveLength(2);
+  });
+
+  it('keeps focus on a split pane search input after clicking it in focused and inactive panes', async () => {
+    renderPaneSearch = true;
+    useAppStore.getState().setActiveSection('terminal');
+    ['s1', 's2'].forEach((sessionId) => {
+      useTerminalStore.getState().addSession({
+        sessionId, title: sessionId, host: 'h', port: 22, username: 'u',
+      });
+    });
+    const first = attachFocusController('s1');
+    const second = attachFocusController('s2');
+
+    render(<Terminal />);
+    fireEvent.contextMenu(screen.getAllByRole('tab')[0], { clientX: 10, clientY: 20 });
+    fireEvent.click(screen.getByRole('button', { name: 'split-right' }));
+    // s1 is in the focused right pane; s2 is in the inactive left pane.
+    expect(useTerminalStore.getState().activeSessionId).toBe('s1');
+
+    // Simulate clicking back into the blurred search input of the focused pane.
+    first.focus();
+    const focusedSearch = screen.getByRole('textbox', { name: 'search-s1' });
+    const focusedPointerDown = fireEvent.pointerDown(focusedSearch, { button: 0, clientX: 200, clientY: 200 });
+    expect(focusedPointerDown).toBe(true);
+    focusedSearch.focus();
+    await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(document.activeElement).toBe(focusedSearch);
+    expect(document.activeElement).not.toBe(first.terminal.textarea);
+
+    // Clicking the search input in the inactive pane activates that pane without
+    // swallowing pointerdown or stealing focus back to the terminal.
+    const inactiveSearch = screen.getByRole('textbox', { name: 'search-s2' });
+    const inactivePointerDown = fireEvent.pointerDown(inactiveSearch, { button: 0, clientX: 200, clientY: 200 });
+    expect(inactivePointerDown).toBe(true);
+    inactiveSearch.focus();
+    await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(useTerminalStore.getState().activeSessionId).toBe('s2');
+    expect(document.activeElement).toBe(inactiveSearch);
+    expect(document.activeElement).not.toBe(second.terminal.textarea);
   });
 });
