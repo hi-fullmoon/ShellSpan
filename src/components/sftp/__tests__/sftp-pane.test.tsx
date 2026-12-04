@@ -294,8 +294,18 @@ describe('SftpPane', () => {
     fireEvent.click(searchButton);
     expect(screen.getByRole('textbox', { name: 'sftp.filter' })).toHaveFocus();
     const filterFrame = searchButton.closest('[data-slot="sftp-filter"]');
-    expect(filterFrame).toHaveClass('w-46', 'after:pointer-events-none', 'not-dark:after:inset-ring-input', 'not-dark:focus-within:after:inset-ring-ring');
-    expect(filterFrame).not.toHaveClass('bg-app-surface-muted');
+    expect(filterFrame).toHaveClass(
+      'h-7',
+      'w-44',
+      'rounded-lg',
+      'bg-app-surface-muted/85',
+      'focus-within:bg-app-surface',
+      'after:pointer-events-none',
+      'after:inset-ring-1',
+      'after:inset-ring-app-border/75',
+      'focus-within:after:inset-ring-ring',
+      'dark:focus-within:after:inset-ring-ring',
+    );
     expect(screen.getByRole('button', { name: 'sftp.hideFilter' })
       .compareDocumentPosition(terminalButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -591,6 +601,31 @@ describe('SftpPane', () => {
 
     expect(input).toHaveValue('');
     expect(input.tabIndex).toBe(-1);
+  });
+
+  it('shows a clear button only while a query is present and keeps focus when cleared', () => {
+    const connection = createConnection();
+    render(
+      <SftpPane
+        connection={connection}
+        side="local"
+        actions={createMockActions()}
+        selectedPaths={new Set()}
+        onSelectedPathsChange={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'sftp.showFilter' }));
+    const input = screen.getByPlaceholderText('sftp.filter');
+    expect(screen.queryByRole('button', { name: 'sftp.clearFilter' })).not.toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: 'report' } });
+    const clearButton = screen.getByRole('button', { name: 'sftp.clearFilter' });
+    fireEvent.click(clearButton);
+
+    expect(input).toHaveValue('');
+    expect(input).toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'sftp.clearFilter' })).not.toBeInTheDocument();
   });
 
   it('passes the selectedPaths Set through to the file list without conversion', () => {

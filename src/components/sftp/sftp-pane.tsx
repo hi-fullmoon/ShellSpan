@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDndContext, useDroppable } from '@dnd-kit/core';
-import { BookmarkIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsUpDownIcon, MoveDownIcon, SearchIcon, SquareTerminalIcon, UserRoundIcon } from 'lucide-react';
+import { BookmarkIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsUpDownIcon, MoveDownIcon, SearchIcon, SquareTerminalIcon, UserRoundIcon, XIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/hooks/useI18n';
 import { Button } from '@/components/ui/button';
@@ -578,7 +578,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
         className="flex h-full flex-col overflow-hidden bg-app-surface"
       >
         {/* Title bar */}
-        <div className="flex h-10 shrink-0 items-center justify-between border-b border-app-border/50 bg-app-surface px-1">
+        <div className="flex h-10 shrink-0 items-center justify-between border-b border-app-border/50 bg-app-surface pl-1 pr-2">
           {onTitleClick ? (
             <Button
               variant="ghost"
@@ -606,9 +606,9 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
             <div
               data-slot="sftp-filter"
               className={cn(
-                'relative h-[30px] min-w-7 overflow-clip rounded-md transition-[width,background-color] duration-200 ease-out',
+                'relative h-7 min-w-7 overflow-clip rounded-lg transition-[width,background-color,box-shadow] duration-200 ease-out',
                 showSearch
-                  ? 'w-46 dark:bg-app-surface-muted after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] not-dark:after:inset-ring-1 not-dark:after:inset-ring-input not-dark:focus-within:after:inset-ring-ring'
+                  ? 'w-44 bg-app-surface-muted/85 hover:bg-app-surface-muted focus-within:bg-app-surface dark:bg-app-surface-muted/80 dark:hover:bg-app-surface-muted dark:focus-within:bg-app-surface-muted after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:inset-ring-1 after:inset-ring-app-border/75 dark:after:inset-ring-app-border focus-within:after:inset-ring-ring dark:focus-within:after:inset-ring-ring'
                   : 'w-7 bg-transparent',
               )}
             >
@@ -626,8 +626,10 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                     }
                   }}
                   className={cn(
-                    'size-7 shrink-0 rounded',
-                    showSearch ? 'text-app-text' : 'text-app-text-soft hover:text-app-text',
+                    'shrink-0',
+                    showSearch
+                      ? 'h-7 w-[26px] rounded-none pl-2 pr-1 text-app-text-soft hover:bg-transparent hover:text-app-text [&_svg]:size-3.5'
+                      : 'size-7 rounded text-app-text-soft hover:text-app-text',
                   )}
                   aria-label={showSearch ? t('sftp.hideFilter') : t('sftp.showFilter')}
                   title={showSearch ? t('sftp.hideFilter') : findShortcut ? `${t('sftp.showFilter')} (${getShortcutKeys(findShortcut, platform).join('+')})` : t('sftp.showFilter')}
@@ -649,8 +651,27 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                     placeholder={t('sftp.filter')}
                     aria-label={t('sftp.filter')}
                     tabIndex={showSearch ? 0 : -1}
-                    className="h-full min-w-0 flex-1 bg-transparent pr-2 text-sm text-app-text placeholder:text-app-text-soft/50 outline-none"
+                    className={cn(
+                      'h-full min-w-0 flex-1 bg-transparent text-xs leading-none text-app-text placeholder:text-app-text-soft/65 outline-none',
+                      searchQuery ? 'pr-0.5' : 'pr-2',
+                    )}
                   />
+                  {showSearch && searchQuery && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => {
+                        setSearchQuery('');
+                        searchInputRef.current?.focus();
+                      }}
+                      className="mr-1 size-4 shrink-0 rounded-full text-app-text-soft/80 hover:bg-app-border/40 hover:text-app-text [&_svg]:size-3"
+                      aria-label={t('sftp.clearFilter')}
+                      title={t('sftp.clearFilter')}
+                    >
+                      <XIcon />
+                    </Button>
+                  )}
                 </div>
               </div>
             </div>
@@ -670,7 +691,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                 variant="ghost"
                 size="icon"
                 onClick={handleBookmarkButtonClick}
-                className="h-[30px] w-7 shrink-0 rounded text-app-text-soft hover:text-app-primary [&_svg]:size-3.5"
+                className="size-7 shrink-0 rounded text-app-text-soft hover:text-app-primary [&_svg]:size-3.5"
                 aria-label={t('sftp.contextMenu.bookmark.add')}
               >
                 <BookmarkIcon />
