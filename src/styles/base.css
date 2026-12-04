@@ -114,6 +114,7 @@
   --accent: var(--image-preview-control-hover);
   --accent-foreground: var(--image-preview-foreground);
   --ring: var(--image-preview-controls);
+  --ring-halo: rgba(244, 244, 244, 0.22);
   overflow: hidden;
   color: var(--image-preview-controls);
   -webkit-app-region: no-drag;
@@ -219,23 +220,23 @@
 }
 
 :root {
-  /* Neutral grays keep shared surfaces and their interaction states free of color tints. */
+  /* Cool macOS-inspired light surfaces with hairline borders and native blue focus accents. */
   --image-preview-backdrop: rgb(0 0 0 / 88%);
   --image-preview-controls: #f4f4f4;
   --image-preview-control-hover: #dedede;
   --image-preview-foreground: #202124;
-  --app-bg: #f8f8f8;
+  --app-bg: #f5f6f8;
   --app-surface: #ffffff;
-  --app-surface-muted: #ebebeb;
-  --app-text: #181818;
-  --app-text-soft: #545454;
-  --app-border: rgba(115, 115, 115, 0.28);
-  --app-primary: #282828;
+  --app-surface-muted: #f1f3f5;
+  --app-text: #14171c;
+  --app-text-soft: #5c6470;
+  --app-border: rgba(15, 23, 42, 0.13);
+  --app-primary: #18181b;
   /* Resize rails keep the shell palette inside AI's locally themed surface. */
   --app-resize-divider: color-mix(in srgb, var(--app-border) 50%, transparent);
   --app-resize-divider-active: var(--app-primary);
   --app-primary-text: #ffffff;
-  --app-button: #282828;
+  --app-button: #18181b;
   --app-button-text: #ffffff;
   --app-terminal-selection: rgba(24, 24, 24, 0.22);
   --app-terminal-selection-inactive: rgba(24, 24, 24, 0.12);
@@ -253,9 +254,9 @@
   --app-scrollbar-thumb: color-mix(in srgb, var(--app-text-soft) 32%, transparent);
   --app-scrollbar-thumb-hover: color-mix(in srgb, var(--app-text-soft) 52%, transparent);
   --radius: 0.375rem;
-  --shadow-card: 0 1px 2px 0 rgba(0, 0, 0, 0.04), 0 1px 3px 0 rgba(0, 0, 0, 0.03);
-  --shadow-dialog: 0 24px 48px -12px rgba(0, 0, 0, 0.18);
-  --shadow-toast: 0 6px 16px 0 rgba(0, 0, 0, 0.08), 0 3px 6px -4px rgba(0, 0, 0, 0.12), 0 9px 28px 8px rgba(0, 0, 0, 0.05);
+  --shadow-card: 0 1px 2px 0 rgba(15, 23, 42, 0.04), 0 1px 3px 0 rgba(15, 23, 42, 0.03);
+  --shadow-dialog: 0 24px 48px -12px rgba(15, 23, 42, 0.16);
+  --shadow-toast: 0 6px 16px 0 rgba(15, 23, 42, 0.08), 0 3px 6px -4px rgba(15, 23, 42, 0.1), 0 9px 28px 8px rgba(15, 23, 42, 0.05);
   --background: var(--app-bg);
   --foreground: var(--app-text);
   --card: var(--app-surface);
@@ -271,9 +272,10 @@
   --accent-foreground: var(--app-text);
   --destructive: var(--app-error);
   --border: var(--app-border);
-  --input: var(--app-border);
+  --input: rgba(15, 23, 42, 0.16);
   --input-surface: transparent;
-  --ring: var(--app-primary);
+  --ring: #2563eb;
+  --ring-halo: rgba(37, 99, 235, 0.18);
   --chart-1: var(--app-primary);
   --chart-2: var(--app-text-soft);
   --chart-3: var(--app-surface-muted);
@@ -286,7 +288,7 @@
   --sidebar-accent: var(--app-surface-muted);
   --sidebar-accent-foreground: var(--app-text);
   --sidebar-border: var(--app-border);
-  --sidebar-ring: var(--app-primary);
+  --sidebar-ring: var(--ring);
 }
 
 [data-theme='dark'] {
@@ -336,7 +338,8 @@
   --border: var(--app-border);
   --input: var(--app-border);
   --input-surface: var(--background);
-  --ring: var(--app-primary);
+  --ring: #60a5fa;
+  --ring-halo: rgba(96, 165, 250, 0.24);
   --chart-1: var(--app-primary);
   --chart-2: var(--app-text-soft);
   --chart-3: var(--app-surface-muted);
@@ -349,7 +352,7 @@
   --sidebar-accent: var(--app-surface-muted);
   --sidebar-accent-foreground: var(--app-text);
   --sidebar-border: var(--app-border);
-  --sidebar-ring: var(--app-primary);
+  --sidebar-ring: var(--ring);
 }
 
 .sftp-source-code,
@@ -712,8 +715,8 @@ textarea,
   .ai-detail-section:has([data-slot='scroll-area-viewport']:focus-visible),
   .xterm:has(.xterm-helper-textarea:focus-visible)
 ) {
-  outline: 1px solid var(--ring);
-  outline-offset: -1px;
+  outline: 1.5px solid var(--ring);
+  outline-offset: -1.5px;
 }
 
 :where(
@@ -737,6 +740,19 @@ textarea,
 }
 
 @media (forced-colors: none) {
+  /* Bordered form controls use a macOS-style accent border plus soft outer halo. */
+  :where(
+    [data-slot='input']:not([aria-invalid='true'], .border-0):focus-visible,
+    [data-slot='textarea']:not([aria-invalid='true'], .border-0):focus-visible,
+    [data-slot='select-trigger']:not([aria-invalid='true'], [data-variant='ghost']):focus-visible,
+    [data-slot='input-group']:not(:has([aria-invalid='true'])):has([data-slot='input-group-control']:focus-visible),
+    [data-slot='sftp-filter']:has(input:focus-visible)
+  ) {
+    outline: none;
+    border-color: var(--ring);
+    box-shadow: 0 0 0 3px var(--ring-halo);
+  }
+
   /* Shared menu rows already show keyboard focus through their background. */
   :where([data-slot='dropdown-menu-item']):focus-visible {
     outline: none;
@@ -785,8 +801,9 @@ textarea,
   }
 }
 
-/* Filled controls can share the outline color with their background. */
+/* Filled controls use an offset focus ring so it stays distinct from their fill. */
 :where([data-slot='button'][data-variant='default'], [data-slot='checkbox'], [data-slot='switch']):focus-visible {
+  outline: 2px solid var(--ring);
   outline-offset: 1px;
 }
 

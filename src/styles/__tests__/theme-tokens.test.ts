@@ -1,0 +1,65 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+
+describe('base theme palette and focus ring tokens', () => {
+  const baseCss = readFileSync('src/styles/base.css', 'utf8');
+  const stylesheet = new CSSStyleSheet();
+  stylesheet.replaceSync(baseCss);
+
+  const normalizeColor = (value: string) => {
+    const probe = document.createElement('span');
+    probe.style.color = value;
+    return probe.style.color;
+  };
+
+  const findRule = (selector: string) =>
+    [...stylesheet.cssRules].find(
+      (rule): rule is CSSStyleRule => rule instanceof CSSStyleRule && rule.selectorText === selector,
+    );
+
+  it('defines the cool macOS-inspired light surface palette and blue focus ring tokens', () => {
+    const lightRule = findRule(':root');
+    expect(lightRule).toBeDefined();
+
+    expect(lightRule?.style.getPropertyValue('--app-bg').trim()).toBe('#f5f6f8');
+    expect(lightRule?.style.getPropertyValue('--app-surface').trim()).toBe('#ffffff');
+    expect(lightRule?.style.getPropertyValue('--app-surface-muted').trim()).toBe('#f1f3f5');
+    expect(lightRule?.style.getPropertyValue('--app-text').trim()).toBe('#14171c');
+    expect(lightRule?.style.getPropertyValue('--app-text-soft').trim()).toBe('#5c6470');
+    expect(normalizeColor(lightRule?.style.getPropertyValue('--app-border').trim() ?? '')).toBe(
+      normalizeColor('rgba(15, 23, 42, 0.13)'),
+    );
+    expect(normalizeColor(lightRule?.style.getPropertyValue('--input').trim() ?? '')).toBe(
+      normalizeColor('rgba(15, 23, 42, 0.16)'),
+    );
+    expect(lightRule?.style.getPropertyValue('--ring').trim()).toBe('#2563eb');
+    expect(normalizeColor(lightRule?.style.getPropertyValue('--ring-halo').trim() ?? '')).toBe(
+      normalizeColor('rgba(37, 99, 235, 0.18)'),
+    );
+    expect(lightRule?.style.getPropertyValue('--sidebar-ring').trim()).toBe('var(--ring)');
+  });
+
+  it('pairs the dark theme with matching macOS blue focus ring tokens', () => {
+    const darkRule = findRule("[data-theme='dark']") ?? findRule('[data-theme="dark"]');
+    expect(darkRule).toBeDefined();
+
+    expect(darkRule?.style.getPropertyValue('--ring').trim()).toBe('#60a5fa');
+    expect(normalizeColor(darkRule?.style.getPropertyValue('--ring-halo').trim() ?? '')).toBe(
+      normalizeColor('rgba(96, 165, 250, 0.24)'),
+    );
+    expect(darkRule?.style.getPropertyValue('--sidebar-ring').trim()).toBe('var(--ring)');
+  });
+
+  it('applies the blue border and soft halo to bordered form controls while preserving invalid and borderless opt-outs', () => {
+    expect(baseCss).toContain("[data-slot='input']:not([aria-invalid='true'], .border-0):focus-visible");
+    expect(baseCss).toContain("[data-slot='textarea']:not([aria-invalid='true'], .border-0):focus-visible");
+    expect(baseCss).toContain("[data-slot='select-trigger']:not([aria-invalid='true'], [data-variant='ghost']):focus-visible");
+    expect(baseCss).toContain("[data-slot='input-group']:not(:has([aria-invalid='true'])):has([data-slot='input-group-control']:focus-visible)");
+    expect(baseCss).toContain('border-color: var(--ring);');
+    expect(baseCss).toContain('box-shadow: 0 0 0 3px var(--ring-halo);');
+  });
+
+  it('insets the shared focus-visible outline by its full width so all four edges render evenly', () => {
+    expect(baseCss).toMatch(/outline:\s*1\.5px solid var\(--ring\);\s*outline-offset:\s*-1\.5px;/);
+  });
+});

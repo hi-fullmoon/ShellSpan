@@ -204,8 +204,8 @@ function resolveBaseTerminalTheme(colorScheme: TerminalColorScheme): TerminalThe
     overviewRulerBorder: '#00000000',
     ...ansiPalette,
     background: readAppColor('--app-surface', '#ffffff', '#202122'),
-    foreground: readAppColor('--app-text', '#181818', '#d4d4d8'),
-    cursor: readAppColor('--app-primary', '#282828', '#b3b3b8'),
+    foreground: readAppColor('--app-text', '#14171c', '#d4d4d8'),
+    cursor: readAppColor('--app-primary', '#18181b', '#b3b3b8'),
     selectionBackground: readAppColor(
       '--app-terminal-selection',
       LIGHT_SELECTION_BACKGROUND,
