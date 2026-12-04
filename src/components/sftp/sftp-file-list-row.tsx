@@ -265,7 +265,7 @@ export const SftpFileListRow = React.memo(function SftpFileListRow({
         // suppresses that autoscroll without affecting click, drag, or focus.
         if (e.button === 0) {
           e.preventDefault();
-          e.currentTarget.closest<HTMLElement>('[role="listbox"]')?.focus({ preventScroll: true });
+          e.currentTarget.closest<HTMLElement>('[role="listbox"]')?.focus({ preventScroll: true, focusVisible: false });
         }
       }}
       onClick={handleClick}

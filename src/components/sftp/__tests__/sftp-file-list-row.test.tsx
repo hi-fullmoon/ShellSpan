@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SftpFileListRow } from '../sftp-file-list-row';
 import type { FileEntry } from '../utils';
@@ -103,5 +103,29 @@ describe('SftpFileListRow file name tooltip', () => {
     await userEvent.hover(screen.getByText(nameStem));
 
     expect(document.querySelector('[data-slot="tooltip-content"]')).not.toBeInTheDocument();
+  });
+
+  it('focuses the enclosing listbox without triggering focus-visible on pointer mousedown', () => {
+    render(
+      <div role="listbox" tabIndex={0}>
+        <SftpFileListRow
+          entry={entry}
+          side="local"
+          selected={false}
+          batchMode={false}
+          selectedEntries={[]}
+          onSelect={vi.fn()}
+          onDoubleClick={vi.fn()}
+          onContextMenu={vi.fn()}
+        />
+      </div>,
+    );
+
+    const listbox = screen.getByRole('listbox');
+    const focusSpy = vi.spyOn(listbox, 'focus');
+
+    fireEvent.mouseDown(screen.getByText(nameStem), { button: 0 });
+
+    expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true, focusVisible: false });
   });
 });
