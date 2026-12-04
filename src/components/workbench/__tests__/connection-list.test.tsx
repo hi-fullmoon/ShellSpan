@@ -817,9 +817,13 @@ describe('ConnectionList', () => {
     );
 
     const viewGroup = screen.getByRole('group', { name: 'workbench.connections.viewMode' });
-    expect(viewGroup).toHaveClass('ml-auto', 'h-6');
+    expect(viewGroup).toHaveClass('ml-auto', 'h-6', 'rounded-md');
     const cardToggle = within(viewGroup).getByRole('button', { name: 'workbench.connections.view.card' });
     const tableToggle = within(viewGroup).getByRole('button', { name: 'workbench.connections.view.table' });
+    expect(cardToggle).toHaveClass('size-5', 'rounded-[calc(var(--radius-md)-2px)]');
+    expect(cardToggle).not.toHaveClass('rounded-md', 'rounded-lg');
+    expect(tableToggle).toHaveClass('size-5', 'rounded-[calc(var(--radius-md)-2px)]');
+    expect(tableToggle).not.toHaveClass('rounded-md', 'rounded-lg');
     expect(cardToggle).toHaveAttribute('aria-pressed', 'true');
     expect(tableToggle).toHaveAttribute('aria-pressed', 'false');
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
@@ -853,7 +857,7 @@ describe('ConnectionList', () => {
     const columnHeaders = within(tableRows[0]).getAllByRole('columnheader');
     expect(columnHeaders[0]).toHaveClass(
       'border-b',
-      'border-app-border',
+      'border-app-border/60',
       'font-semibold',
       'text-muted-foreground',
       'in-data-[has-overflow-y]:last:pr-4',

@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   DndContext,
+  type CollisionDetection,
   type DragCancelEvent,
   type DragEndEvent,
   type DragStartEvent,
+  type DroppableContainer,
   type Modifier,
-  closestCenter,
+  type UniqueIdentifier,
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
@@ -15,7 +17,7 @@ import {
   horizontalListSortingStrategy,
   useSortable,
 } from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
+import { CSS, type Transform } from '@dnd-kit/utilities';
 import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon } from 'lucide-react';
 import { TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useI18n } from '@/hooks/useI18n';
@@ -50,10 +52,91 @@ export interface WorkbenchTableColumnLayout<TId extends string = string> {
   weights: Record<TId, number>;
 }
 
-const restrictToHorizontalAxis: Modifier = ({ transform }) => ({
-  ...transform,
-  y: 0,
-});
+export interface HorizontalDragBounds {
+  left: number;
+  right: number;
+}
+
+export function clampHorizontalDragTransform(
+  transform: Transform,
+  draggingNodeRect: { left: number; right: number; width: number } | null,
+  bounds: HorizontalDragBounds | null,
+): Transform {
+  if (!draggingNodeRect || !bounds || bounds.right <= bounds.left) {
+    return {
+      ...transform,
+      y: 0,
+    };
+  }
+
+  const minX = bounds.left - draggingNodeRect.left;
+  const maxX = bounds.right - draggingNodeRect.right;
+  const clampedX =
+    minX > maxX
+      ? 0
+      : Math.min(maxX, Math.max(minX, transform.x));
+
+  return {
+    ...transform,
+    x: clampedX,
+    y: 0,
+  };
+}
+
+export const horizontalHeaderCollisionDetection: CollisionDetection = ({
+  droppableContainers,
+  droppableRects,
+  pointerCoordinates,
+  collisionRect,
+}) => {
+  const targetX =
+    pointerCoordinates?.x ??
+    (collisionRect ? collisionRect.left + collisionRect.width / 2 : null);
+  if (targetX === null) {
+    return [];
+  }
+
+  const candidates: Array<{
+    id: UniqueIdentifier;
+    droppableContainer: DroppableContainer;
+    edgeDistance: number;
+    centerDistance: number;
+  }> = [];
+
+  for (const droppableContainer of droppableContainers) {
+    const rect = droppableRects.get(droppableContainer.id);
+    if (!rect) {
+      continue;
+    }
+    const edgeDistance =
+      targetX < rect.left
+        ? rect.left - targetX
+        : targetX > rect.right
+          ? targetX - rect.right
+          : 0;
+    const centerDistance = Math.abs(targetX - (rect.left + rect.width / 2));
+    candidates.push({
+      id: droppableContainer.id,
+      droppableContainer,
+      edgeDistance,
+      centerDistance,
+    });
+  }
+
+  candidates.sort((a, b) =>
+    a.edgeDistance !== b.edgeDistance
+      ? a.edgeDistance - b.edgeDistance
+      : a.centerDistance - b.centerDistance,
+  );
+
+  return candidates.map(({ id, droppableContainer, edgeDistance, centerDistance }) => ({
+    id,
+    data: {
+      droppableContainer,
+      value: edgeDistance > 0 ? edgeDistance : centerDistance,
+    },
+  }));
+};
 
 function clampWeight(value: number): number {
   return Number(Math.min(WORKBENCH_TABLE_WEIGHT_MAX, Math.max(WORKBENCH_TABLE_WEIGHT_MIN, value)).toFixed(4));
@@ -385,7 +468,9 @@ interface WorkbenchInteractiveTableHeaderProps<
 interface InteractiveColumnHeadProps<TId extends string, TSortColumn extends string> {
   column: WorkbenchInteractiveColumnHeaderItem<TId, TSortColumn>;
   widthStyle: string;
+  isVisible: boolean;
   canDrag: boolean;
+  isAnyDragging: boolean;
   isAnyResizing: boolean;
   isThisResizing: boolean;
   nextVisibleColumnId: TId | null;
@@ -401,7 +486,9 @@ interface InteractiveColumnHeadProps<TId extends string, TSortColumn extends str
 function InteractiveColumnHead<TId extends string, TSortColumn extends string>({
   column,
   widthStyle,
+  isVisible,
   canDrag,
+  isAnyDragging,
   isAnyResizing,
   isThisResizing,
   nextVisibleColumnId,
@@ -423,7 +510,9 @@ function InteractiveColumnHead<TId extends string, TSortColumn extends string>({
     isDragging,
   } = useSortable({
     id: column.id,
-    disabled: !canDrag || isAnyResizing,
+    disabled: !isVisible
+      ? { draggable: true, droppable: true }
+      : !canDrag || isAnyResizing,
   });
 
   const isSortable = Boolean(column.sortColumn && onSort);
@@ -473,11 +562,21 @@ function InteractiveColumnHead<TId extends string, TSortColumn extends string>({
       className={cn(
         WORKBENCH_TABLE_HEAD_CLASS,
         'group/head relative select-none',
-        canDrag && (isDragging ? 'z-30 cursor-grabbing bg-accent/90 text-foreground shadow-sm ring-1 ring-app-border' : 'cursor-grab hover:bg-accent/35'),
+        canDrag &&
+          (isDragging
+            ? 'z-30 cursor-grabbing bg-[color-mix(in_srgb,var(--foreground)_5%,color-mix(in_srgb,var(--muted)_75%,var(--background)))] dark:bg-[color-mix(in_srgb,var(--foreground)_5%,color-mix(in_srgb,var(--muted)_80%,var(--background)))]'
+            : isAnyDragging
+              ? 'cursor-grabbing border-b-transparent'
+              : 'cursor-grab hover:bg-accent'),
         column.responsiveClassName,
       )}
     >
-      <div className="flex min-w-0 items-center overflow-hidden">
+      <div
+        className={cn(
+          'flex min-w-0 items-center overflow-hidden',
+          isAnyDragging && 'pointer-events-none',
+        )}
+      >
         {isSortable && column.sortColumn && onSort ? (
           <button
             type="button"
@@ -535,6 +634,7 @@ function InteractiveColumnHead<TId extends string, TSortColumn extends string>({
           className={cn(
             'group/resizer absolute top-0 -right-1.5 z-20 flex h-full w-3 cursor-col-resize touch-none items-center justify-center select-none outline-none',
             'focus-visible:[&>span]:h-5 focus-visible:[&>span]:w-0.5 focus-visible:[&>span]:bg-primary focus-visible:[&>span]:opacity-100',
+            isAnyDragging && 'pointer-events-none opacity-0',
           )}
         >
           <span
@@ -568,13 +668,16 @@ export function WorkbenchInteractiveTableHeader<
   actionHeaderClassName,
 }: WorkbenchInteractiveTableHeaderProps<TId, TSortColumn>) {
   const headerRowRef = useRef<HTMLTableRowElement>(null);
+  const actionHeadRef = useRef<HTMLTableCellElement>(null);
   const [visibleColumnIds, setVisibleColumnIds] = useState<TId[]>(() => columns.map((col) => col.id));
   const [containerWidthPx, setContainerWidthPx] = useState<number>(0);
   const [rootFontSizePx, setRootFontSizePx] = useState<number>(16);
+  const [draggingColumnId, setDraggingColumnId] = useState<TId | null>(null);
   const [resizingColumnId, setResizingColumnId] = useState<TId | null>(null);
   const suppressSortClickRef = useRef(false);
   const suppressTimerRef = useRef<number | undefined>(undefined);
   const activeResizeCleanupRef = useRef<(() => void) | null>(null);
+  const dragCursorCleanupRef = useRef<(() => void) | null>(null);
 
   const columnIds = useMemo(() => columns.map((col) => col.id), [columns]);
   const columnMap = useMemo(() => {
@@ -623,6 +726,7 @@ export function WorkbenchInteractiveTableHeader<
   useEffect(
     () => () => {
       activeResizeCleanupRef.current?.();
+      dragCursorCleanupRef.current?.();
       if (suppressTimerRef.current !== undefined) {
         window.clearTimeout(suppressTimerRef.current);
       }
@@ -657,27 +761,65 @@ export function WorkbenchInteractiveTableHeader<
     }, 0);
   }, []);
 
-  const handleDragStart = useCallback((_event: DragStartEvent) => {
+  const clearDragVisualState = useCallback(() => {
+    dragCursorCleanupRef.current?.();
+    dragCursorCleanupRef.current = null;
+    setDraggingColumnId(null);
+  }, []);
+
+  const handleDragStart = useCallback((event: DragStartEvent) => {
     suppressSortClickRef.current = true;
+    setDraggingColumnId(event.active.id as TId);
+    dragCursorCleanupRef.current?.();
+    if (typeof document !== 'undefined') {
+      const activeElement = document.activeElement;
+      if (activeElement instanceof HTMLElement && headerRowRef.current?.contains(activeElement)) {
+        activeElement.blur();
+      }
+      const previousCursor = document.body.style.cursor;
+      document.body.style.cursor = 'grabbing';
+      dragCursorCleanupRef.current = () => {
+        document.body.style.cursor = previousCursor;
+      };
+    }
   }, []);
 
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
       const { active, over } = event;
+      clearDragVisualState();
       if (over && active.id !== over.id) {
         onReorder(active.id as TId, over.id as TId);
       }
       clearSuppressSortSoon();
     },
-    [clearSuppressSortSoon, onReorder],
+    [clearDragVisualState, clearSuppressSortSoon, onReorder],
   );
 
   const handleDragCancel = useCallback(
     (_event: DragCancelEvent) => {
+      clearDragVisualState();
       clearSuppressSortSoon();
     },
-    [clearSuppressSortSoon],
+    [clearDragVisualState, clearSuppressSortSoon],
   );
+
+  const restrictToSortableColumns = useCallback<Modifier>(({ transform, draggingNodeRect }) => {
+    const row = headerRowRef.current;
+    if (!row || !draggingNodeRect) {
+      return { ...transform, y: 0 };
+    }
+    const rowRect = row.getBoundingClientRect();
+    const actionRect = actionHeadRef.current?.getBoundingClientRect();
+    const right =
+      actionRect && actionRect.width > 0 && actionRect.left > rowRect.left
+        ? actionRect.left
+        : rowRect.right;
+    const bounds = right > rowRect.left ? { left: rowRect.left, right } : null;
+    return clampHorizontalDragTransform(transform, draggingNodeRect, bounds);
+  }, []);
+
+  const dragModifiers = useMemo(() => [restrictToSortableColumns], [restrictToSortableColumns]);
 
   const shouldSuppressSortClick = useCallback(() => suppressSortClickRef.current, []);
 
@@ -811,20 +953,29 @@ export function WorkbenchInteractiveTableHeader<
     <TableHeader className={WORKBENCH_TABLE_HEADER_CLASS}>
       <DndContext
         sensors={sensors}
-        collisionDetection={closestCenter}
-        modifiers={[restrictToHorizontalAxis]}
+        collisionDetection={horizontalHeaderCollisionDetection}
+        modifiers={dragModifiers}
+        autoScroll={false}
         accessibility={{ container: typeof document !== 'undefined' ? document.body : undefined }}
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
         onDragCancel={handleDragCancel}
       >
         <SortableContext items={effectiveVisibleIds} strategy={horizontalListSortingStrategy}>
-          <TableRow ref={headerRowRef} className={WORKBENCH_TABLE_HEADER_ROW_CLASS}>
+          <TableRow
+            ref={headerRowRef}
+            className={cn(
+              WORKBENCH_TABLE_HEADER_ROW_CLASS,
+              draggingColumnId !== null &&
+                'bg-[linear-gradient(to_top,color-mix(in_srgb,var(--app-border)_60%,transparent)_1px,transparent_1px)]',
+            )}
+          >
             {columns.map((column) => {
               const weight = weights[column.id] ?? 1;
               const ratio = weight / visibleWeightSum;
               const widthStyle = `${(ratio * dataSharePercent).toFixed(4)}%`;
               const visibleIndex = effectiveVisibleIds.indexOf(column.id);
+              const isVisible = visibleIndex >= 0;
               const nextVisibleColumnId =
                 visibleIndex >= 0 && visibleIndex < effectiveVisibleIds.length - 1
                   ? effectiveVisibleIds[visibleIndex + 1]
@@ -835,7 +986,9 @@ export function WorkbenchInteractiveTableHeader<
                   key={column.id}
                   column={column}
                   widthStyle={widthStyle}
+                  isVisible={isVisible}
                   canDrag={canDrag}
+                  isAnyDragging={draggingColumnId !== null}
                   isAnyResizing={resizingColumnId !== null}
                   isThisResizing={resizingColumnId === column.id}
                   nextVisibleColumnId={nextVisibleColumnId}
@@ -850,7 +1003,14 @@ export function WorkbenchInteractiveTableHeader<
               );
             })}
             <TableHead
-              className={cn(WORKBENCH_TABLE_HEAD_CLASS, actionWidthClass, 'text-right', actionHeaderClassName)}
+              ref={actionHeadRef}
+              className={cn(
+                WORKBENCH_TABLE_HEAD_CLASS,
+                actionWidthClass,
+                'text-right',
+                draggingColumnId !== null && 'border-b-transparent',
+                actionHeaderClassName,
+              )}
             >
               {actionLabel}
             </TableHead>

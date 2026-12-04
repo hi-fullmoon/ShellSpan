@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { Table, TableBody, TableCell, TableRow } from '@/components/ui/table';
 import { saveLocalState } from '@/lib/preferences/local-state';
 import {
   WorkbenchInteractiveTableHeader,
+  clampHorizontalDragTransform,
   defaultWorkbenchTableColumnLayout,
+  horizontalHeaderCollisionDetection,
   normalizeWorkbenchTableColumnLayout,
   readWorkbenchTableColumnLayout,
   reorderWorkbenchTableColumns,
@@ -300,5 +302,134 @@ describe('workbench table columns', () => {
     expect(Number.parseFloat((headers[0] as HTMLTableCellElement).style.width)).toBeCloseTo(30, 2);
     expect(Number.parseFloat((headers[1] as HTMLTableCellElement).style.width)).toBeCloseTo(50, 2);
     expect(Number.parseFloat((headers[2] as HTMLTableCellElement).style.width)).toBeCloseTo(20, 2);
+  });
+
+  it('clamps horizontal drag transforms within sortable column bounds and zeroes vertical movement', () => {
+    const bounds = { left: 100, right: 900 };
+    const middleCol = { left: 400, right: 600, width: 200 };
+
+    // Attempting to drag past the fixed Actions column (right bound = 900) clamps to maxX = 300
+    expect(
+      clampHorizontalDragTransform({ x: 650, y: 45, scaleX: 1, scaleY: 1 }, middleCol, bounds),
+    ).toEqual({ x: 300, y: 0, scaleX: 1, scaleY: 1 });
+
+    // Attempting to drag past the left edge of the table (left bound = 100) clamps to minX = -300
+    expect(
+      clampHorizontalDragTransform({ x: -500, y: -25, scaleX: 1, scaleY: 1 }, middleCol, bounds),
+    ).toEqual({ x: -300, y: 0, scaleX: 1, scaleY: 1 });
+
+    // Movement within bounds passes through x untouched while locking y to 0
+    expect(
+      clampHorizontalDragTransform({ x: 120, y: 12, scaleX: 1, scaleY: 1 }, middleCol, bounds),
+    ).toEqual({ x: 120, y: 0, scaleX: 1, scaleY: 1 });
+
+    // Zero-width or missing bounds still lock y to 0 without clobbering x
+    expect(
+      clampHorizontalDragTransform({ x: 120, y: 12, scaleX: 1, scaleY: 1 }, middleCol, null),
+    ).toEqual({ x: 120, y: 0, scaleX: 1, scaleY: 1 });
+  });
+
+  it('targets narrow edge columns accurately by horizontal pointer position even when dragging a wide column', () => {
+    const makeContainer = (id: string) => ({ id }) as never;
+    const containers = [makeContainer('name'), makeContainer('address'), makeContainer('notes')];
+    const rects = new Map([
+      ['name', { left: 0, right: 600, top: 0, bottom: 32, width: 600, height: 32 }],
+      ['address', { left: 600, right: 912, top: 0, bottom: 32, width: 312, height: 32 }],
+      ['notes', { left: 912, right: 1000, top: 0, bottom: 32, width: 88, height: 32 }],
+    ]);
+
+    // Dragging wide 'name' column with clamped collisionRect [400, 1000] (center 700)
+    // while pointer moves over narrow 'notes' or even past the fixed Actions column (x = 1250)
+    const overNotes = horizontalHeaderCollisionDetection({
+      active: makeContainer('name'),
+      collisionRect: { left: 400, right: 1000, top: 0, bottom: 32, width: 600, height: 32 },
+      droppableRects: rects,
+      droppableContainers: containers,
+      pointerCoordinates: { x: 950, y: 180 },
+    });
+    expect(overNotes[0]?.id).toBe('notes');
+
+    const pastActions = horizontalHeaderCollisionDetection({
+      active: makeContainer('name'),
+      collisionRect: { left: 400, right: 1000, top: 0, bottom: 32, width: 600, height: 32 },
+      droppableRects: rects,
+      droppableContainers: containers,
+      pointerCoordinates: { x: 1250, y: 16 },
+    });
+    expect(pastActions[0]?.id).toBe('notes');
+
+    // Pointer moved past the left edge targets the leftmost sortable column
+    const pastLeft = horizontalHeaderCollisionDetection({
+      active: makeContainer('notes'),
+      collisionRect: { left: 0, right: 88, top: 0, bottom: 32, width: 88, height: 32 },
+      droppableRects: rects,
+      droppableContainers: containers,
+      pointerCoordinates: { x: -120, y: 16 },
+    });
+    expect(pastLeft[0]?.id).toBe('name');
+  });
+
+  it('keeps dragged header clamped before the Actions column with hover-matched flat styling and reorders cleanly on pointer drop', async () => {
+    render(<TestTable />);
+    const table = screen.getByRole('table', { name: 'Test table' });
+    const headerRow = table.querySelector('thead tr') as HTMLTableRowElement;
+    const nameHead = table.querySelector('th[data-workbench-column-id="name"]') as HTMLTableCellElement;
+    const addressHead = table.querySelector('th[data-workbench-column-id="address"]') as HTMLTableCellElement;
+    const notesHead = table.querySelector('th[data-workbench-column-id="notes"]') as HTMLTableCellElement;
+    const actionsHead = headerRow.lastElementChild as HTMLTableCellElement;
+
+    const makeRect = (left: number, width: number): DOMRect =>
+      ({
+        left,
+        right: left + width,
+        top: 0,
+        bottom: 32,
+        width,
+        height: 32,
+        x: left,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    vi.spyOn(headerRow, 'getBoundingClientRect').mockReturnValue(makeRect(0, 1116));
+    vi.spyOn(nameHead, 'getBoundingClientRect').mockReturnValue(makeRect(0, 400));
+    vi.spyOn(addressHead, 'getBoundingClientRect').mockReturnValue(makeRect(400, 350));
+    vi.spyOn(notesHead, 'getBoundingClientRect').mockReturnValue(makeRect(750, 250));
+    vi.spyOn(actionsHead, 'getBoundingClientRect').mockReturnValue(makeRect(1000, 116));
+
+    // Drag 'address' (400..750) far to the right, well past the Actions column (1000..1116)
+    await act(async () => {
+      fireEvent.pointerDown(addressHead, { button: 0, buttons: 1, clientX: 500, clientY: 16, pointerId: 1, pointerType: 'mouse', isPrimary: true });
+      fireEvent.pointerMove(document, { buttons: 1, clientX: 520, clientY: 16, pointerId: 1, pointerType: 'mouse', isPrimary: true });
+      fireEvent.pointerMove(document, { buttons: 1, clientX: 1400, clientY: 16, pointerId: 1, pointerType: 'mouse', isPrimary: true });
+    });
+
+    expect(addressHead).toHaveAttribute('data-dragging', 'true');
+    // Clamped maxX = actions.left (1000) - address.right (750) = 250px (never enters Actions column)
+    expect(addressHead.style.transform).toBe('translate3d(250px, 0px, 0)');
+    // Dragged header matches flat hover appearance without inset ring, box shadow, or separate floating preview
+    expect(addressHead.className).not.toMatch(/\bring-\d|\bshadow-/);
+    expect(document.body.querySelector('[data-slot="workbench-column-drag-preview"]')).toBeNull();
+    expect(document.body.style.cursor).toBe('grabbing');
+
+    // Resizers are hidden while dragging a column header
+    for (const resizer of within(table).getAllByRole('separator')) {
+      expect(resizer.className).toContain('pointer-events-none');
+    }
+
+    await act(async () => {
+      fireEvent.pointerUp(document, { button: 0, buttons: 0, clientX: 1400, clientY: 16, pointerId: 1, pointerType: 'mouse', isPrimary: true });
+    });
+
+    expect(document.body.style.cursor).toBe('');
+
+    const headerIds = Array.from(table.querySelectorAll('th[data-workbench-column-id]')).map((el) =>
+      el.getAttribute('data-workbench-column-id'),
+    );
+    const bodyCellIds = Array.from(table.querySelectorAll('tbody td')).map((el) =>
+      el.getAttribute('data-cell-id'),
+    );
+    expect(headerIds).toEqual(['name', 'notes', 'address']);
+    expect(bodyCellIds).toEqual(['name', 'notes', 'address', 'actions']);
   });
 });

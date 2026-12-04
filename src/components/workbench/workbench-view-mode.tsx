@@ -131,7 +131,7 @@ export const WorkbenchViewModeToggle: React.FC<WorkbenchViewModeToggleProps> = (
               <ToggleGroupItem
                 value={itemValue}
                 aria-label={label}
-                className="size-5 min-w-5 rounded-[4px] px-0 [&_svg:not([class*='size-'])]:size-3.5"
+                className="size-5 min-w-5 rounded-[calc(var(--radius-md)-2px)] px-0 [&_svg:not([class*='size-'])]:size-3.5"
               />
             }
           >
@@ -159,7 +159,7 @@ export const WORKBENCH_TABLE_HEADER_ROW_CLASS =
   'border-0 bg-muted/75 hover:bg-muted/75 dark:bg-muted/80 dark:hover:bg-muted/80';
 
 export const WORKBENCH_TABLE_HEAD_CLASS =
-  'h-8 border-b border-app-border px-3 text-[11px] font-semibold tracking-[0.02em] text-muted-foreground first:pl-3.5 last:pr-3.5 in-data-[has-overflow-y]:last:pr-4';
+  'h-8 border-b border-app-border/60 px-3 text-[11px] font-semibold tracking-[0.02em] text-muted-foreground first:pl-3.5 last:pr-3.5 in-data-[has-overflow-y]:last:pr-4';
 
 export const WORKBENCH_TABLE_ROW_CLASS =
   'group border-0 bg-card transition-colors hover:bg-accent/65 dark:bg-background dark:hover:bg-accent/55';
