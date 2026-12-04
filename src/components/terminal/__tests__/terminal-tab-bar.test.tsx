@@ -269,8 +269,9 @@ describe('TerminalTabBar', () => {
       expect(item).toHaveAttribute('data-variant', 'default');
     }
     expect(menu.getAllByRole('group').map((group) => within(group).getAllByRole('menuitem').length))
-      .toEqual([2, 3, 1]);
-    expect(menu.getAllByRole('separator')).toHaveLength(2);
+      .toEqual([2, 3, 1, 1]);
+    expect(menu.getAllByRole('separator')).toHaveLength(3);
+    expect(menu.getByRole('menuitem', { name: 'terminal.tab.position' })).toBeInTheDocument();
     for (const divider of menu.getAllByRole('separator')) {
       expect(divider).toHaveAttribute('data-inset', 'true');
     }

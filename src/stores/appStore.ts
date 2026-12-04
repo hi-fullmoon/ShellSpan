@@ -10,7 +10,7 @@ import { DEFAULT_TAB_TITLE_TEMPLATE, normalizeTabTitleOverrides, validTabTitleTe
 import { subscribeWithSelector } from 'zustand/middleware';
 import { shallow } from 'zustand/shallow';
 import { changeLocale } from '@/locales';
-import type { AppSection, Locale, NotificationTriggerPolicy, PetdexDiagnostic, SettingsSection, SettingsTarget, SftpConflictPolicy, ShortcutAction, ShortcutBindings, TerminalBellStyle, TerminalColorScheme, TerminalCursorStyle, TerminalFontFamily, TerminalOsc52Policy, ThemeMode, WorkbenchTab } from '@/types';
+import type { AppSection, Locale, NotificationTriggerPolicy, PetdexDiagnostic, SettingsSection, SettingsTarget, SftpConflictPolicy, ShortcutAction, ShortcutBindings, TerminalBellStyle, TerminalColorScheme, TerminalCursorStyle, TerminalFontFamily, TerminalOsc52Policy, TerminalTabPosition, ThemeMode, WorkbenchTab } from '@/types';
 import {
   invokeLoadPreferences,
   invokeSavePreferences,
@@ -137,6 +137,9 @@ interface AppPreferences extends PetdexMessagePreferences {
   aiNotifyCompleted: boolean;
   aiNotifyFailed: boolean;
   terminalHideSingleTabBar: boolean;
+  terminalTabPosition: TerminalTabPosition;
+  terminalSideTabWidth: number;
+  terminalSideTabCollapsed: boolean;
   sftpHideSingleTabBar: boolean;
   shortcuts: ShortcutBindings;
 }
@@ -218,6 +221,9 @@ interface AppState extends AppPreferences {
   setAiNotifyCompleted: (enabled: boolean) => void;
   setAiNotifyFailed: (enabled: boolean) => void;
   setTerminalHideSingleTabBar: (enabled: boolean) => void;
+  setTerminalTabPosition: (position: TerminalTabPosition) => void;
+  setTerminalSideTabWidth: (width: number) => void;
+  setTerminalSideTabCollapsed: (collapsed: boolean) => void;
   setSftpHideSingleTabBar: (enabled: boolean) => void;
   setShortcut: (action: ShortcutAction, shortcut: string) => void;
   resetShortcut: (action: ShortcutAction) => void;
@@ -246,8 +252,21 @@ const PREFERENCE_KEYS: readonly (keyof PersistedAppPreferences)[] = [
   'sftpDownloadDirectory', 'sftpCompletionNotification',
   'notificationsEnabled', 'notificationTriggerPolicy',
   'aiNotifyApproval', 'aiNotifyQuestion', 'aiNotifySudo', 'aiNotifyCompleted', 'aiNotifyFailed',
-  'terminalHideSingleTabBar', 'sftpHideSingleTabBar', 'shortcuts',
+  'terminalHideSingleTabBar', 'terminalTabPosition', 'terminalSideTabWidth', 'terminalSideTabCollapsed', 'sftpHideSingleTabBar', 'shortcuts',
 ];
+
+export const DEFAULT_TERMINAL_SIDE_TAB_WIDTH = 176;
+export const MIN_TERMINAL_SIDE_TAB_WIDTH = 128;
+export const MAX_TERMINAL_SIDE_TAB_WIDTH = 360;
+
+export function normalizeTerminalTabPosition(value: unknown): TerminalTabPosition {
+  return value === 'left' || value === 'right' || value === 'top' ? value : 'top';
+}
+
+export function normalizeTerminalSideTabWidth(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_TERMINAL_SIDE_TAB_WIDTH;
+  return Math.round(Math.min(MAX_TERMINAL_SIDE_TAB_WIDTH, Math.max(MIN_TERMINAL_SIDE_TAB_WIDTH, value)));
+}
 
 function getDefaultPreferences(): AppPreferences {
   return {
@@ -303,6 +322,9 @@ function getDefaultPreferences(): AppPreferences {
     aiNotifyCompleted: true,
     aiNotifyFailed: true,
     terminalHideSingleTabBar: false,
+    terminalTabPosition: 'top',
+    terminalSideTabWidth: DEFAULT_TERMINAL_SIDE_TAB_WIDTH,
+    terminalSideTabCollapsed: false,
     sftpHideSingleTabBar: false,
     shortcuts: DEFAULT_SHORTCUTS,
   };
@@ -443,6 +465,9 @@ function entriesToPreferences(entries: [string, string][]): Partial<AppPreferenc
       ? prefs.aiNotifyFailed
       : defaults.aiNotifyFailed,
     terminalHideSingleTabBar: (prefs.terminalHideSingleTabBar as boolean) ?? defaults.terminalHideSingleTabBar,
+    terminalTabPosition: normalizeTerminalTabPosition(prefs.terminalTabPosition),
+    terminalSideTabWidth: normalizeTerminalSideTabWidth(prefs.terminalSideTabWidth),
+    terminalSideTabCollapsed: prefs.terminalSideTabCollapsed === true,
     sftpHideSingleTabBar: (prefs.sftpHideSingleTabBar as boolean) ?? defaults.sftpHideSingleTabBar,
     shortcuts: mergeShortcutBindings(prefs.shortcuts),
   };
@@ -696,6 +721,9 @@ export const useAppStore = create<AppState>()(
     setAiNotifyCompleted: (aiNotifyCompleted) => set({ aiNotifyCompleted }),
     setAiNotifyFailed: (aiNotifyFailed) => set({ aiNotifyFailed }),
     setTerminalHideSingleTabBar: (terminalHideSingleTabBar) => set({ terminalHideSingleTabBar }),
+    setTerminalTabPosition: (terminalTabPosition) => set({ terminalTabPosition: normalizeTerminalTabPosition(terminalTabPosition) }),
+    setTerminalSideTabWidth: (terminalSideTabWidth) => set({ terminalSideTabWidth: normalizeTerminalSideTabWidth(terminalSideTabWidth) }),
+    setTerminalSideTabCollapsed: (terminalSideTabCollapsed) => set({ terminalSideTabCollapsed }),
     setSftpHideSingleTabBar: (sftpHideSingleTabBar) => set({ sftpHideSingleTabBar }),
     setShortcut: (action, shortcut) =>
       set((state) => ({
@@ -763,6 +791,9 @@ useAppStore.subscribe(
     aiNotifyCompleted: state.aiNotifyCompleted,
     aiNotifyFailed: state.aiNotifyFailed,
     terminalHideSingleTabBar: state.terminalHideSingleTabBar,
+    terminalTabPosition: state.terminalTabPosition,
+    terminalSideTabWidth: state.terminalSideTabWidth,
+    terminalSideTabCollapsed: state.terminalSideTabCollapsed,
     sftpHideSingleTabBar: state.sftpHideSingleTabBar,
     shortcuts: state.shortcuts,
   }),

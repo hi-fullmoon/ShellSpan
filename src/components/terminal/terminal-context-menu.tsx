@@ -74,6 +74,7 @@ export interface TerminalContextMenuProps {
   isSplit?: boolean;
   onSplit?: (sessionId: string, direction: TerminalSplitDirection) => void;
   onUnsplit?: () => void;
+  vertical?: boolean;
 }
 
 export const TerminalContextMenu: React.FC<TerminalContextMenuProps> = ({
@@ -88,6 +89,7 @@ export const TerminalContextMenu: React.FC<TerminalContextMenuProps> = ({
   isSplit = false,
   onSplit,
   onUnsplit,
+  vertical = false,
 }) => {
   const { t } = useI18n();
   const { error: showError } = useToast();
@@ -397,7 +399,7 @@ export const TerminalContextMenu: React.FC<TerminalContextMenuProps> = ({
           {t('terminal.tab.closeOthers')}
         </MenuItem>
         <MenuItem onClick={handleCloseToRight} disabled={closeToRightIds.length === 0}>
-          {t('terminal.tab.closeToRight')}
+          {t(vertical ? 'terminal.tab.closeBelow' : 'terminal.tab.closeToRight')}
         </MenuItem>
         <Separator className="my-0.5" />
         <div className="px-2.5 py-1.5">
@@ -477,8 +479,8 @@ export const TerminalContextMenu: React.FC<TerminalContextMenuProps> = ({
       <ConfirmationDialog
         open={closeToRightConfirm}
         onOpenChange={(nextOpen) => { if (!nextOpen) dismissCloseToRightConfirm(); }}
-        title={t('terminal.tab.closeToRightConfirmTitle')}
-        description={t('terminal.tab.closeToRightConfirmMessage', { count: closeToRightIds.length })}
+        title={t(vertical ? 'terminal.tab.closeBelowConfirmTitle' : 'terminal.tab.closeToRightConfirmTitle')}
+        description={t(vertical ? 'terminal.tab.closeBelowConfirmMessage' : 'terminal.tab.closeToRightConfirmMessage', { count: closeToRightIds.length })}
         confirmLabel={t('common.close')}
         confirmVariant="destructive"
         onConfirm={confirmCloseToRight}

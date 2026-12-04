@@ -23,8 +23,13 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Kbd } from '@/components/ui/kbd';
@@ -42,7 +47,7 @@ import { TerminalCloseDetails } from './terminal-close-details';
 import { agentTerminalLeaseState } from './agent-terminal-lease-state';
 import { terminalInputReadiness } from './terminal-input-readiness';
 import type { TerminalSplitDirection } from './terminal-split';
-import type { SessionStatus } from '@/types';
+import type { SessionStatus, TerminalTabPosition } from '@/types';
 import '@/components/ui/session-tab-bar.css';
 import { resolveTerminalTheme } from './registry/terminal-registry';
 import { useFocusStore } from '@/stores/focusStore';
@@ -79,7 +84,7 @@ export interface TerminalTabBarProps {
   externalInsertIndex?: number | null;
 }
 
-const sessionStatusDotClass = (status: SessionStatus): string => {
+export const sessionStatusDotClass = (status: SessionStatus): string => {
   switch (status) {
     case 'connected':
       return 'bg-app-success';
@@ -98,7 +103,7 @@ interface TerminalAgentActiveIndicatorProps {
   className?: string;
 }
 
-const TerminalAgentActiveIndicator: React.FC<TerminalAgentActiveIndicatorProps> = ({
+export const TerminalAgentActiveIndicator: React.FC<TerminalAgentActiveIndicatorProps> = ({
   label,
   className,
 }) => {
@@ -422,6 +427,8 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
 }) => {
   const { t } = useI18n();
   const terminalHideSingleTabBar = useAppStore((state) => state.terminalHideSingleTabBar);
+  const terminalTabPosition = useAppStore((state) => state.terminalTabPosition);
+  const setTerminalTabPosition = useAppStore((state) => state.setTerminalTabPosition);
   const storeSessions = useTerminalStore((state) => state.sessions);
   const storeActiveSessionId = useTerminalStore((state) => state.activeSessionId);
   const sessions = controlledSessions ?? storeSessions;
@@ -1023,6 +1030,26 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
                     </DropdownMenuGroup>
                   </>
                 )}
+                <DropdownMenuSeparator inset />
+                <DropdownMenuGroup>
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger className="px-2.5 py-1.5 text-xs leading-4">
+                      {t('terminal.tab.position')}
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent>
+                      <DropdownMenuRadioGroup
+                        value={terminalTabPosition}
+                        onValueChange={(value) => setTerminalTabPosition(value as TerminalTabPosition)}
+                      >
+                        {(['top', 'left', 'right'] as const).map((position) => (
+                          <DropdownMenuRadioItem key={position} value={position} className="px-2.5 py-1.5 pr-8 text-xs leading-4">
+                            {t(`terminal.tab.position.${position}`)}
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                </DropdownMenuGroup>
                 <DropdownMenuSeparator inset />
                 <DropdownMenuGroup>
                   <DropdownMenuItem

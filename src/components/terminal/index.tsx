@@ -10,7 +10,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { CompactDialogBody, CompactDialogContent, CompactDialogFooter, CompactDialogHeader } from '@/components/ui/compact-dialog';
-import { SquareTerminalIcon } from 'lucide-react';
+import { Maximize2Icon, Minimize2Icon, SquareTerminalIcon } from 'lucide-react';
 import { SplitPane } from '@/components/ui/split-pane';
 import { useConnectSession } from '@/hooks/useConnectSession';
 import { serializeTerminalWorkspace } from '@/lib/terminal/terminal-workspace';
@@ -30,7 +30,9 @@ import { sshRouteKey } from '@/lib/connections/ssh-route';
 import { terminalRegistry } from './registry/terminal-registry';
 import { TerminalControllerLayer } from './terminal-controller-layer';
 import { agentTerminalLeaseState } from './agent-terminal-lease-state';
-import { TerminalTabBar } from './terminal-tab-bar';
+import { TerminalTabBar, sessionStatusDotClass, type TerminalPaneZoomState } from './terminal-tab-bar';
+import { TerminalSideTabBar, type TerminalSideTabGroup } from './terminal-side-tab-bar';
+import { Spinner } from '@/components/ui/spinner';
 import { TerminalTabSwitcher } from './terminal-tab-switcher';
 import { TerminalPane } from './terminal-pane';
 import { NewSessionDialog } from './new-session-dialog';
@@ -90,6 +92,8 @@ const Terminal: React.FC = () => {
   const activeSession = sessions.find((session) => session.sessionId === activeSessionId) ?? null;
   const restoreWorkspace = useAppStore((state) => state.restoreWorkspace);
   const activeSection = useAppStore((state) => state.activeSection);
+  const terminalTabPosition = useAppStore((state) => state.terminalTabPosition);
+  const isSideTabBar = terminalTabPosition === 'left' || terminalTabPosition === 'right';
   const { connect, openLocal } = useConnectSession();
 
   const [newSessionDialogOpen, setNewSessionDialogOpen] = useState(false);
@@ -873,6 +877,56 @@ const Terminal: React.FC = () => {
     />
   );
 
+  const sideGroups = useMemo<TerminalSideTabGroup[] | null>(() => {
+    if (!split) return null;
+    return getTerminalGroups(split).map((group, index) => {
+      const groupSessions = group.sessionIds
+        .map((id) => sessions.find((session) => session.sessionId === id))
+        .filter((session): session is TerminalSession => Boolean(session));
+      const groupActiveSession = groupSessions.find(
+        (session) => session.sessionId === group.activeSessionId,
+      ) ?? groupSessions[0] ?? null;
+      return {
+        id: group.id,
+        index: index + 1,
+        sessions: groupSessions,
+        activeSessionId: groupActiveSession?.sessionId ?? null,
+        focused: focusedSlot === group.id,
+        zoomed: zoomedSlot === group.id,
+      };
+    });
+  }, [split, sessions, focusedSlot, zoomedSlot]);
+
+  const sidePaneZoom = useMemo<TerminalPaneZoomState | undefined>(() => {
+    if (!split || !sideGroups) return undefined;
+    const zoomShortcut = zoomLeader && zoomKey
+      ? `${getShortcutKeys(zoomLeader, platform).join('+')} ${getShortcutKeys(zoomKey, platform).join('+')}`
+      : undefined;
+    const targetSlot = zoomedSlot ?? focusedSlot;
+    const paneIndex = Math.max(1, sideGroups.findIndex((item) => item.id === targetSlot) + 1);
+    let hiddenActivity: 'error' | 'unread' | null = null;
+    if (zoomedSlot) {
+      const hiddenIds = new Set(
+        sideGroups.filter((item) => item.id !== zoomedSlot).flatMap((item) => item.sessions.map((s) => s.sessionId)),
+      );
+      for (const session of sessions) {
+        if (!hiddenIds.has(session.sessionId)) continue;
+        if (session.unreadCommand === 'failed' || session.status === 'error') {
+          hiddenActivity = 'error';
+          break;
+        }
+        if (session.unreadCommand === 'completed') hiddenActivity = 'unread';
+      }
+    }
+    return {
+      zoomed: Boolean(zoomedSlot),
+      paneIndex,
+      paneCount: sideGroups.length,
+      hiddenActivity,
+      shortcut: zoomShortcut,
+    };
+  }, [split, sideGroups, zoomLeader, zoomKey, platform, zoomedSlot, focusedSlot, sessions]);
+
   const renderGroup = (slot: TerminalGroupSlot): React.ReactNode => {
     if (!split) return null;
     const group = findTerminalGroup(split, slot);
@@ -907,7 +961,7 @@ const Terminal: React.FC = () => {
         data-terminal-group={slot}
         className={cn(
           '@container/tabbar isolate relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-app-bg',
-          focused && !isZoomed && 'ring-1 ring-inset ring-app-primary/70',
+          focused && !isZoomed && !isSideTabBar && 'ring-1 ring-inset ring-app-primary/70',
         )}
         onPointerDownCapture={(e) => {
           // macOS tap-to-click: the tap that focuses an inactive group would
@@ -939,41 +993,105 @@ const Terminal: React.FC = () => {
           }
         }}
       >
-        <TerminalTabBar
-          sessions={groupSessions}
-          activeSessionId={groupActiveSession?.sessionId ?? null}
-          forceVisible
-          activeGroup={focused}
-          paneZoom={{
-            zoomed: isZoomed,
-            paneIndex,
-            paneCount: groups.length,
-            hiddenActivity,
-            shortcut: zoomShortcut,
-          }}
-          onNewTabClick={() => {
-            focusGroup(slot);
-            setNewSessionDialogOpen(true);
-          }}
-          onSwitchTab={() => setTabSwitcherOpen(true)}
-          onConfigureBroadcast={configureBroadcast}
-          canSplitTab={(direction) => Boolean(groupActiveSession && canSplitTab(groupActiveSession.sessionId, direction))}
-          onSplitTab={splitTab}
-          onArrangePanes={(action) => {
-            if (!focused && groupActiveSession) activateTab(slot, groupActiveSession.sessionId);
-            arrangePanes(action);
-          }}
-          onUnsplit={() => setSplit(null)}
-          onTabContextMenu={(session, x, y) => setContextMenu({ session, x, y, slot })}
-          onTabActivate={(sessionId) => activateTab(slot, sessionId)}
-          onTabReorder={(sessionId, index) => reorderGroupTabs(slot, sessionId, index)}
-          onTabDragMove={(sessionId, x, y) => handleTabDragMove(sessionId, slot, x, y)}
-          onTabDragEnd={(sessionId, x, y) => handleTabDragEnd(sessionId, slot, x, y)}
-          onTabDragCancel={() => setDropPreview(null)}
-          externalInsertIndex={dropPreview?.kind === 'tab-bar' && dropPreview.slot === slot
-            ? dropPreview.insertIndex
-            : null}
-        />
+        {isSideTabBar ? (
+          <div
+            data-terminal-pane-header={slot}
+            onContextMenu={(e) => {
+              if (!groupActiveSession || groupActiveSession.pendingConnection) return;
+              e.preventDefault();
+              setContextMenu({ session: groupActiveSession, x: e.clientX, y: e.clientY, slot });
+            }}
+            className="flex h-8 shrink-0 items-center justify-between gap-1 border-b-[0.5px] border-border/50 bg-muted/35 px-2 select-none"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-1">
+              {groupActiveSession?.pendingConnection ? (
+                <Spinner className="size-3 shrink-0 text-app-warning" />
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'size-1.5 shrink-0 rounded-full',
+                    groupActiveSession ? sessionStatusDotClass(groupActiveSession.status) : 'bg-app-text-soft',
+                  )}
+                />
+              )}
+              <span className={cn('shrink-0 text-[11px] font-medium', focused ? 'text-foreground' : 'text-muted-foreground')}>
+                {t('terminal.tab.paneGroup', { index: paneIndex })}
+              </span>
+              {groupActiveSession && (
+                <>
+                  <span aria-hidden="true" className="text-[11px] text-muted-foreground/60">·</span>
+                  <span className={cn('min-w-0 truncate text-xs', focused ? 'font-medium text-foreground' : 'text-muted-foreground')}>
+                    {groupActiveSession.title}
+                  </span>
+                </>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <Button
+                type="button"
+                variant={isZoomed ? 'plain' : 'ghost'}
+                size={isZoomed ? 'xs' : 'icon-xs'}
+                aria-label={t(isZoomed ? 'terminal.tab.restoreZoom' : 'terminal.tab.maximizePane')}
+                aria-pressed={isZoomed || undefined}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={() => {
+                  if (!focused && groupActiveSession) activateTab(slot, groupActiveSession.sessionId);
+                  arrangePanes('terminalZoomPane');
+                }}
+                className={cn(
+                  'shrink-0',
+                  isZoomed && 'bg-app-primary/12 text-app-primary hover:bg-app-primary/20',
+                )}
+              >
+                {isZoomed ? (
+                  <>
+                    <Minimize2Icon aria-hidden="true" />
+                    <span>{t('terminal.tab.paneMaximized')}</span>
+                  </>
+                ) : (
+                  <Maximize2Icon aria-hidden="true" className="size-3 text-app-text-soft" />
+                )}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <TerminalTabBar
+            sessions={groupSessions}
+            activeSessionId={groupActiveSession?.sessionId ?? null}
+            forceVisible
+            activeGroup={focused}
+            paneZoom={{
+              zoomed: isZoomed,
+              paneIndex,
+              paneCount: groups.length,
+              hiddenActivity,
+              shortcut: zoomShortcut,
+            }}
+            onNewTabClick={() => {
+              focusGroup(slot);
+              setNewSessionDialogOpen(true);
+            }}
+            onSwitchTab={() => setTabSwitcherOpen(true)}
+            onConfigureBroadcast={configureBroadcast}
+            canSplitTab={(direction) => Boolean(groupActiveSession && canSplitTab(groupActiveSession.sessionId, direction))}
+            onSplitTab={splitTab}
+            onArrangePanes={(action) => {
+              if (!focused && groupActiveSession) activateTab(slot, groupActiveSession.sessionId);
+              arrangePanes(action);
+            }}
+            onUnsplit={() => setSplit(null)}
+            onTabContextMenu={(session, x, y) => setContextMenu({ session, x, y, slot })}
+            onTabActivate={(sessionId) => activateTab(slot, sessionId)}
+            onTabReorder={(sessionId, index) => reorderGroupTabs(slot, sessionId, index)}
+            onTabDragMove={(sessionId, x, y) => handleTabDragMove(sessionId, slot, x, y)}
+            onTabDragEnd={(sessionId, x, y) => handleTabDragEnd(sessionId, slot, x, y)}
+            onTabDragCancel={() => setDropPreview(null)}
+            externalInsertIndex={dropPreview?.kind === 'tab-bar' && dropPreview.slot === slot
+              ? dropPreview.insertIndex
+              : null}
+          />
+        )}
         <div data-terminal-content className="relative min-h-0 flex-1">
           {renderTerminalPane(
             groupActiveSession,
@@ -1018,6 +1136,7 @@ const Terminal: React.FC = () => {
         direction={node.orientation}
         minWidth={TERMINAL_MIN_PANE_SIZE}
         split={node.split ?? 0.5}
+        className={isSideTabBar ? '[&>[data-slot=split-pane-divider]]:w-[0.5px] [&[data-direction=vertical]>[data-slot=split-pane-divider]]:h-[0.5px] [&[data-direction=vertical]>[data-slot=split-pane-divider]]:w-full' : undefined}
         onSplitChange={(nextSplit) => {
           setSplit((current) => current
             ? updateTerminalSplitAtPath(current, path, nextSplit) as TerminalSplitState
@@ -1035,21 +1154,71 @@ const Terminal: React.FC = () => {
       <TerminalControllerLayer />
       <TerminalCommandActivity />
       <TerminalBroadcastControls visible={terminalVisible} onSelectSession={activateSwitcherTab} />
-      {sessions.length > 0 && !split && (
-        <TerminalTabBar
-          onNewTabClick={() => setNewSessionDialogOpen(true)}
-          onSwitchTab={() => setTabSwitcherOpen(true)}
-          onConfigureBroadcast={configureBroadcast}
-          canSplitTab={(direction) => Boolean(activeSession && canSplitTab(activeSession.sessionId, direction))}
-          onSplitTab={splitTab}
-          onTabContextMenu={(session, x, y) => setContextMenu({ session, x, y, slot: null })}
-          onTabActivate={(sessionId) => activateTab(null, sessionId)}
-          onTabDragMove={(sessionId, x, y) => handleTabDragMove(sessionId, null, x, y)}
-          onTabDragEnd={(sessionId, x, y) => handleTabDragEnd(sessionId, null, x, y)}
-          onTabDragCancel={() => setDropPreview(null)}
-        />
-      )}
-      <div key={workspace} ref={terminalAreaRef} data-terminal-workspace-area className="relative min-h-0 flex-1">
+      <div
+        data-terminal-workspace-body
+        data-tab-position={terminalTabPosition}
+        className={cn(
+          'flex min-h-0 flex-1',
+          terminalTabPosition === 'left' && 'flex-row',
+          terminalTabPosition === 'right' && 'flex-row-reverse',
+          terminalTabPosition === 'top' && 'flex-col',
+        )}
+      >
+        {sessions.length > 0 && !split && !isSideTabBar && (
+          <TerminalTabBar
+            onNewTabClick={() => setNewSessionDialogOpen(true)}
+            onSwitchTab={() => setTabSwitcherOpen(true)}
+            onConfigureBroadcast={configureBroadcast}
+            canSplitTab={(direction) => Boolean(activeSession && canSplitTab(activeSession.sessionId, direction))}
+            onSplitTab={splitTab}
+            onTabContextMenu={(session, x, y) => setContextMenu({ session, x, y, slot: null })}
+            onTabActivate={(sessionId) => activateTab(null, sessionId)}
+            onTabDragMove={(sessionId, x, y) => handleTabDragMove(sessionId, null, x, y)}
+            onTabDragEnd={(sessionId, x, y) => handleTabDragEnd(sessionId, null, x, y)}
+            onTabDragCancel={() => setDropPreview(null)}
+          />
+        )}
+        {sessions.length > 0 && isSideTabBar && (
+          <TerminalSideTabBar
+            position={terminalTabPosition}
+            sessions={sessions}
+            activeSessionId={activeSessionId}
+            groups={sideGroups}
+            paneZoom={sidePaneZoom}
+            onNewTabClick={(slot) => {
+              if (slot) focusGroup(slot);
+              setNewSessionDialogOpen(true);
+            }}
+            onSwitchTab={() => setTabSwitcherOpen(true)}
+            onConfigureBroadcast={configureBroadcast}
+            canSplitTab={(direction) => {
+              const targetSessionId = (split ? findTerminalGroup(split, focusedSlot)?.activeSessionId : null) || activeSessionId;
+              return Boolean(targetSessionId && canSplitTab(targetSessionId, direction));
+            }}
+            onSplitTab={splitTab}
+            onArrangePanes={arrangePanes}
+            onUnsplit={() => setSplit(null)}
+            onFocusGroup={(slot) => {
+              const group = split ? findTerminalGroup(split, slot) : null;
+              if (group?.activeSessionId) {
+                activateTab(slot, group.activeSessionId);
+              } else {
+                focusGroup(slot);
+              }
+            }}
+            onTabContextMenu={(session, x, y, slot) => setContextMenu({ session, x, y, slot })}
+            onTabActivate={activateTab}
+            onTabReorder={(slot, sessionId, index) => {
+              if (slot) reorderGroupTabs(slot, sessionId, index);
+              else useTerminalStore.getState().reorderSessions(sessionId, index);
+            }}
+            onTabMoveToGroup={moveTabToGroup}
+            onTabDragMove={handleTabDragMove}
+            onTabDragEnd={handleTabDragEnd}
+            onTabDragCancel={() => setDropPreview(null)}
+          />
+        )}
+        <div key={workspace} ref={terminalAreaRef} data-terminal-workspace-area className="relative min-h-0 min-w-0 flex-1">
         {sessions.length === 0 ? (
           <div className="flex h-full items-center justify-center">
             <EmptyState
@@ -1099,6 +1268,7 @@ const Terminal: React.FC = () => {
           onOpenChange={setTabSwitcherOpen}
           onSelect={activateSwitcherTab}
         />
+        </div>
       </div>
       <TerminalContextMenu
         open={Boolean(contextMenu)}
@@ -1114,6 +1284,7 @@ const Terminal: React.FC = () => {
         isSplit={Boolean(split)}
         onSplit={splitTab}
         onUnsplit={() => setSplit(null)}
+        vertical={isSideTabBar}
       />
       <Dialog open={remoteFileDrop !== null} onOpenChange={(open) => { if (!open) setRemoteFileDrop(null); }}>
         {remoteFileDrop && <CompactDialogContent className="max-w-md">

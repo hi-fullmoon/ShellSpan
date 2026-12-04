@@ -97,6 +97,12 @@ function attachFocusController(sessionId: string) {
 describe('Terminal', () => {
   beforeEach(() => {
     useTerminalStore.setState(initialState, true);
+    useAppStore.setState({
+      terminalTabPosition: 'top',
+      terminalSideTabWidth: 196,
+      terminalSideTabCollapsed: false,
+      terminalHideSingleTabBar: false,
+    });
     mockConnect.mockReset();
   });
 
@@ -854,5 +860,74 @@ describe('Terminal', () => {
     expect(divider).toBeInTheDocument();
     expect(divider).toHaveClass('bg-app-resize-divider');
     expect(divider).not.toHaveClass('bg-app-border/15');
+  });
+
+  it('renders a unified left/right side tab bar and groups split panes without per-pane tab strips', () => {
+    ['s1', 's2', 's3'].forEach((sessionId) => {
+      useTerminalStore.getState().addSession({
+        sessionId, title: `Server ${sessionId}`, host: 'h', port: 22, username: 'u',
+      });
+    });
+    useAppStore.getState().setTerminalTabPosition('left');
+
+    const { container } = render(<Terminal />);
+
+    const body = container.querySelector('[data-terminal-workspace-body]');
+    expect(body).toHaveAttribute('data-tab-position', 'left');
+    expect(body).toHaveClass('flex-row');
+    expect(container.querySelector('[data-terminal-side-tab-bar="left"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-terminal-tab-bar]')).toBeNull();
+
+    // Split s1 to the right via context menu from the side tab bar
+    fireEvent.contextMenu(screen.getByRole('tab', { name: 'Server s1' }), { clientX: 10, clientY: 20 });
+    fireEvent.click(screen.getByRole('button', { name: 'split-right' }));
+
+    // Split panes render with slim h-8 pane headers aligned with the side tab header
+    expect(screen.getAllByTestId('terminal-pane')).toHaveLength(2);
+    expect(container.querySelector('[data-terminal-tab-bar]')).toBeNull();
+    const paneHeaders = container.querySelectorAll('[data-terminal-pane-header]');
+    expect(paneHeaders).toHaveLength(2);
+    paneHeaders.forEach((header) => expect(header).toHaveClass('h-8'));
+    expect(container.querySelector('[data-terminal-side-tab-header]')).toHaveClass('h-8');
+    expect(container.querySelectorAll('[data-terminal-side-group]')).toHaveLength(2);
+
+    // Switching tab position to right keeps split panes intact and flips layout direction
+    act(() => {
+      useAppStore.getState().setTerminalTabPosition('right');
+    });
+    expect(container.querySelector('[data-terminal-workspace-body]')).toHaveClass('flex-row-reverse');
+    expect(container.querySelector('[data-terminal-side-tab-bar="right"]')).toBeInTheDocument();
+    expect(screen.getAllByTestId('terminal-pane')).toHaveLength(2);
+
+    // Clicking a tab in the other split group focuses that group and activates the session
+    const s2Tab = screen.getByRole('tab', { name: 'Server s2' });
+    fireEvent.pointerDown(s2Tab, { button: 0 });
+    expect(useTerminalStore.getState().activeSessionId).toBe('s2');
+  });
+
+  it('supports pane zoom and restore in side tab bar mode', () => {
+    ['s1', 's2'].forEach((sessionId) => {
+      useTerminalStore.getState().addSession({
+        sessionId, title: `Server ${sessionId}`, host: 'h', port: 22, username: 'u',
+      });
+    });
+    useAppStore.getState().setTerminalTabPosition('left');
+
+    const { container } = render(<Terminal />);
+    fireEvent.contextMenu(screen.getByRole('tab', { name: 'Server s1' }), { clientX: 10, clientY: 20 });
+    fireEvent.click(screen.getByRole('button', { name: 'split-right' }));
+
+    expect(screen.getAllByTestId('terminal-pane')).toHaveLength(2);
+
+    // Maximize via the slim pane header button
+    const maxButtons = screen.getAllByRole('button', { name: 'terminal.tab.maximizePane' });
+    fireEvent.click(maxButtons[0]);
+
+    expect(screen.getAllByTestId('terminal-pane')).toHaveLength(1);
+    expect(container.querySelector('[data-slot="terminal-pane-zoom"]')).toBeInTheDocument();
+
+    // Restore via the side tab bar zoom banner button
+    fireEvent.click(container.querySelector('[data-slot="terminal-pane-zoom"]')!);
+    expect(screen.getAllByTestId('terminal-pane')).toHaveLength(2);
   });
 });

@@ -805,4 +805,26 @@ describe('SettingsPanel', () => {
     expect(useAppStore.getState().terminalMinimumContrastRatio).toBe(7);
     expect(trigger).toHaveTextContent('settings.terminal.minimumContrastRatio.high');
   });
+
+  it('displays readable labels for terminal tab position and updates the store', async () => {
+    const user = userEvent.setup();
+    useAppStore.setState({ activeSettingsSection: 'terminal', terminalTabPosition: 'top' });
+    render(<SettingsPanel />);
+    await waitFor(() => {});
+
+    const trigger = screen.getByRole('combobox', { name: 'settings.terminal.tabPosition' });
+    expect(trigger).toHaveTextContent('terminal.tab.position.top');
+
+    await user.click(trigger);
+    await user.click(await screen.findByRole('option', { name: 'terminal.tab.position.left' }));
+
+    expect(useAppStore.getState().terminalTabPosition).toBe('left');
+    expect(trigger).toHaveTextContent('terminal.tab.position.left');
+
+    await user.click(trigger);
+    await user.click(await screen.findByRole('option', { name: 'terminal.tab.position.right' }));
+
+    expect(useAppStore.getState().terminalTabPosition).toBe('right');
+    expect(trigger).toHaveTextContent('terminal.tab.position.right');
+  });
 });

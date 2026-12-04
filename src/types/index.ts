@@ -17,6 +17,7 @@ export const TERMINAL_COLOR_SCHEME_IDS = [
 export type TerminalColorScheme = (typeof TERMINAL_COLOR_SCHEME_IDS)[number];
 export type TerminalBellStyle = 'none' | 'sound';
 export type TerminalOsc52Policy = 'writeOnly' | 'disabled';
+export type TerminalTabPosition = 'top' | 'left' | 'right';
 export type SftpConflictPolicy = 'ask' | 'overwrite' | 'skip';
 export type WorkbenchTab = 'connections' | 'portForwards' | 'knownHosts' | 'keychain' | 'monitor' | 'logs';
 export type SettingsSection = 'appearance' | 'general' | 'notifications' | 'terminal' | 'sftp' | 'ai' | 'shortcuts' | 'experimental' | 'feedback';

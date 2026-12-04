@@ -1044,4 +1044,27 @@ describe('TerminalContextMenu', () => {
 
     expect(screen.queryByText('terminal.menu.reconnectConfirmTitle')).not.toBeInTheDocument();
   });
+
+  it('uses vertical close-below copy when opened from a side tab bar', () => {
+    addSession('s1', 'Top');
+    addSession('s2', 'Bottom');
+    const session = useTerminalStore.getState().sessions[0]!;
+
+    render(
+      <TerminalContextMenu
+        open
+        x={10}
+        y={10}
+        session={session}
+        onClose={vi.fn()}
+        vertical
+      />,
+    );
+
+    const closeBelow = screen.getByRole('menuitem', { name: 'terminal.tab.closeBelow' });
+    expect(closeBelow).not.toBeDisabled();
+    fireEvent.click(closeBelow);
+
+    expect(screen.getByText('terminal.tab.closeBelowConfirmTitle')).toBeInTheDocument();
+  });
 });

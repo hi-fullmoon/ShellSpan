@@ -36,6 +36,7 @@ import type {
   TerminalBellStyle,
   TerminalCursorStyle,
   TerminalFontFamily,
+  TerminalTabPosition,
   ThemeMode,
 } from '@/types';
 import { invokePickLocalFolder } from '@/lib/ipc/tauri';
@@ -302,6 +303,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     })),
     [t],
   );
+  const terminalTabPositionItems = useMemo(
+    () => (['top', 'left', 'right'] as const).map((position) => ({
+      value: position,
+      label: t(`terminal.tab.position.${position}`),
+    })),
+    [t],
+  );
   const sftpConflictPolicyItems = useMemo(
     () => (['ask', 'overwrite', 'skip'] as const).map((policy) => ({
       value: policy,
@@ -372,6 +380,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const setSftpDownloadDirectory = useAppStore((state) => state.setSftpDownloadDirectory);
   const terminalHideSingleTabBar = useAppStore((state) => state.terminalHideSingleTabBar);
   const setTerminalHideSingleTabBar = useAppStore((state) => state.setTerminalHideSingleTabBar);
+  const terminalTabPosition = useAppStore((state) => state.terminalTabPosition);
+  const setTerminalTabPosition = useAppStore((state) => state.setTerminalTabPosition);
   const sftpHideSingleTabBar = useAppStore((state) => state.sftpHideSingleTabBar);
   const setSftpHideSingleTabBar = useAppStore((state) => state.setSftpHideSingleTabBar);
   const shortcuts = useAppStore((state) => state.shortcuts);
@@ -1201,6 +1211,28 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       onCheckedChange={setTerminalAutoReconnect}
                     />
                   </div>
+                </SettingRow>
+                <SettingRow label={t('settings.terminal.tabPosition')} description={t('settings.terminal.tabPositionDescription')}>
+                  <Select
+                    items={terminalTabPositionItems}
+                    value={terminalTabPosition}
+                    onValueChange={(value) => {
+                      if (value) setTerminalTabPosition(value as TerminalTabPosition);
+                    }}
+                  >
+                    <SelectTrigger variant="ghost" size="sm" aria-label={t('settings.terminal.tabPosition')}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent align="end" alignItemWithTrigger={false}>
+                      <SelectGroup>
+                        {terminalTabPositionItems.map((item) => (
+                          <SelectItem key={item.value} value={item.value}>
+                            {item.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
                 </SettingRow>
                 <SettingRow label={t('settings.terminal.hideSingleTabBar')} description={t('settings.terminal.hideSingleTabBarDescription')}>
                   <div className="flex justify-end">

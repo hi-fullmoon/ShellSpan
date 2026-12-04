@@ -418,4 +418,41 @@ describe('appStore', () => {
     expect(sanitizeProfileAvatar(`data:image/png;base64,${'A'.repeat(3_000_000)}`)).toBe('');
     expect(sanitizeProfileAvatar(null)).toBe('');
   });
+
+  it('normalizes and persists terminal side tab bar preferences', async () => {
+    mocks.loadPreferences.mockResolvedValue([
+      ['terminalTabPosition', JSON.stringify('invalid')],
+      ['terminalSideTabWidth', JSON.stringify(999)],
+      ['terminalSideTabCollapsed', JSON.stringify(true)],
+    ]);
+
+    await useAppStore.getState().hydrateFromDb();
+
+    expect(useAppStore.getState()).toMatchObject({
+      terminalTabPosition: 'top',
+      terminalSideTabWidth: 360,
+      terminalSideTabCollapsed: true,
+    });
+
+    vi.useFakeTimers();
+    useAppStore.getState().setTerminalTabPosition('left');
+    useAppStore.getState().setTerminalSideTabWidth(80);
+    useAppStore.getState().setTerminalSideTabCollapsed(false);
+
+    expect(useAppStore.getState()).toMatchObject({
+      terminalTabPosition: 'left',
+      terminalSideTabWidth: 128,
+      terminalSideTabCollapsed: false,
+    });
+
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(mocks.savePreferences).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        ['terminalTabPosition', '"left"'],
+        ['terminalSideTabWidth', '128'],
+        ['terminalSideTabCollapsed', 'false'],
+      ]),
+    );
+  });
 });
