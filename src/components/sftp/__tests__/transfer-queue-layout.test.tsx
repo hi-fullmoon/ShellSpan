@@ -61,13 +61,20 @@ describe('compact transfer queue with the real scheduler', () => {
       const queue = document.querySelector('[data-slot="transfer-queue-popover"]');
       expect(queue).not.toBeNull();
       expect(queue).toBeVisible();
+      expect(queue).toHaveClass('w-[min(420px,calc(100vw-16px))]');
+      expect(queue!.querySelector('[data-slot="transfer-queue-header"]')).toHaveClass('px-2', 'py-1.5');
       expect(queue!.querySelector('[data-slot="scroll-area"]')).toHaveClass('min-h-0', 'flex-1');
       const row = screen.getByText('first-waiting').closest('[data-slot="transfer-task-row"]')!;
-      expect(row).toHaveClass('border-b', 'border-app-border/50', 'last:border-b-0');
+      expect(row).toHaveClass('flex', 'items-center', 'border-b', 'border-app-border/50', 'px-2', 'py-1.5', 'last:border-b-0');
+      const rowIdentity = row.querySelector<HTMLElement>('[data-slot="transfer-identity"]')!;
+      const rowMetrics = row.querySelector<HTMLElement>('[data-slot="transfer-metrics"]')!;
+      const removeButton = within(row as HTMLElement).getByRole('button', { name: remove });
+      expect(rowIdentity.parentElement).toContainElement(rowMetrics);
+      expect(rowIdentity.parentElement).not.toContainElement(removeButton);
       for (const taskRow of queue!.querySelectorAll('[data-slot="transfer-task-row"]')) {
-        expect(taskRow).toHaveClass('border-b', 'border-app-border/50', 'last:border-b-0');
+        expect(taskRow).toHaveClass('flex', 'items-center', 'border-b', 'border-app-border/50', 'px-2', 'py-1.5', 'last:border-b-0');
       }
-      await user.click(within(row as HTMLElement).getByRole('button', { name: remove }));
+      await user.click(removeButton);
       expect(screen.queryByText('first-waiting')).not.toBeInTheDocument();
       expect(useTransferStore.getState().operations.filter((op) => op.status === 'pending')).toHaveLength(1);
       await user.click(screen.getByRole('button', { name: collapse }));

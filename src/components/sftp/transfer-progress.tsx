@@ -374,88 +374,90 @@ export const TransferProgress: React.FC = () => {
       failureLabel,
     } = getOperationView(op);
 
+    const actions = op.status === 'failed' ? (
+      <div key={`failed-actions-${op.operationId}`} className="-mr-1 flex shrink-0 items-center gap-1">
+        {op.retry && (
+          <Button variant="link" size="xs" onClick={() => void retryOperation(op.operationId)}>
+            {t('common.retry')}
+          </Button>
+        )}
+        <Button variant="ghost" size="xs" onClick={() => removeOperation(op.operationId)}>
+          {t('sftp.transfer.discard')}
+        </Button>
+      </div>
+    ) : (showCancel || showClose) ? (
+      <div key={`transfer-actions-${op.operationId}`} className="-mr-1 flex shrink-0 items-center gap-1">
+        {showCancel && (
+          <Button variant="ghost" size="xs" onClick={() => op.cancel ? void cancelOperation(op.operationId) : removeOperation(op.operationId)}>
+            {t(op.status === 'pending' ? 'sftp.transfer.removeQueued' : 'common.cancel')}
+          </Button>
+        )}
+        {showClose && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={t('common.close')}
+            onClick={() => removeOperation(op.operationId)}
+          >
+            <XIcon />
+          </Button>
+        )}
+      </div>
+    ) : null;
+
     return (
       <div
         key={op.operationId}
         data-error-category={op.errorCategory}
         data-slot="transfer-task-row"
-        className="border-b border-app-border/50 px-3 py-2 text-xs last:border-b-0"
+        className="flex items-center gap-2 border-b border-app-border/50 px-2 py-1.5 text-xs last:border-b-0"
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="min-w-0 flex-1">
           {renderIdentity(op, OperationIcon, iconColorClass, isDeleteFinished)}
+
           {op.status === 'failed' ? (
-            <div key={`failed-actions-${op.operationId}`} className="flex shrink-0 items-center gap-1">
-              {op.retry && (
-                <Button variant="link" size="xs" onClick={() => void retryOperation(op.operationId)}>
-                  {t('common.retry')}
-                </Button>
-              )}
-              <Button variant="ghost" size="xs" onClick={() => removeOperation(op.operationId)}>
-                {t('sftp.transfer.discard')}
-              </Button>
+            <div className="mt-0.5 flex min-w-0 items-center pl-5 text-[11px] leading-tight">
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <span className="flex min-w-0 max-w-full cursor-help items-center gap-1">
+                      <span className="flex shrink-0 items-center gap-1 text-destructive">
+                        <CircleAlertIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                        {failureLabel}
+                      </span>
+                      {op.error && (
+                        <>
+                          <span aria-hidden="true" className="shrink-0 select-none text-muted-foreground/40">·</span>
+                          <span className="min-w-0 truncate text-muted-foreground">{op.error}</span>
+                        </>
+                      )}
+                    </span>
+                  }
+                />
+                <TooltipContent className="break-all">{op.error}</TooltipContent>
+              </Tooltip>
             </div>
-          ) : (showCancel || showClose) ? (
-            <div key={`transfer-actions-${op.operationId}`} className="flex shrink-0 items-center gap-1">
-              {showCancel && (
-                <Button variant="ghost" size="xs" onClick={() => op.cancel ? void cancelOperation(op.operationId) : removeOperation(op.operationId)}>
-                  {t(op.status === 'pending' ? 'sftp.transfer.removeQueued' : 'common.cancel')}
-                </Button>
-              )}
-              {showClose && (
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={t('common.close')}
-                  onClick={() => removeOperation(op.operationId)}
-                >
-                  <XIcon />
-                </Button>
-              )}
+          ) : showProgress ? (
+            <div className="mt-1 pl-5">
+              <div data-slot="transfer-progress-bar" className="w-full">
+                <Progress
+                  value={progress}
+                  aria-label={displayTransferPath(op)}
+                  className="w-full [&_[data-slot=progress-track]]:h-1.5 [&_[data-slot=progress-track]]:bg-app-border"
+                />
+              </div>
+              <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] leading-tight tabular-nums">
+                {metrics.length > 0 ? renderMetricsList(metrics) : <span />}
+                <span className="shrink-0 font-medium text-app-text">{Math.round(progress)}%</span>
+              </div>
+            </div>
+          ) : metrics.length > 0 ? (
+            <div className="mt-0.5 pl-5 text-[11px] leading-tight">
+              {renderMetricsList(metrics)}
             </div>
           ) : null}
         </div>
-
-        {op.status === 'failed' ? (
-          <div className="mt-1 flex min-w-0 items-center pl-5 text-[11px]">
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <span className="flex min-w-0 max-w-full cursor-help items-center gap-1">
-                    <span className="flex shrink-0 items-center gap-1 text-destructive">
-                      <CircleAlertIcon className="size-3.5 shrink-0" aria-hidden="true" />
-                      {failureLabel}
-                    </span>
-                    {op.error && (
-                      <>
-                        <span aria-hidden="true" className="shrink-0 select-none text-muted-foreground/40">·</span>
-                        <span className="min-w-0 truncate text-muted-foreground">{op.error}</span>
-                      </>
-                    )}
-                  </span>
-                }
-              />
-              <TooltipContent className="break-all">{op.error}</TooltipContent>
-            </Tooltip>
-          </div>
-        ) : showProgress ? (
-          <div className="mt-1.5 pl-5">
-            <div data-slot="transfer-progress-bar" className="w-full">
-              <Progress
-                value={progress}
-                aria-label={displayTransferPath(op)}
-                className="w-full [&_[data-slot=progress-track]]:h-1.5 [&_[data-slot=progress-track]]:bg-app-border"
-              />
-            </div>
-            <div className="mt-1 flex items-center justify-between gap-2 text-[11px] tabular-nums">
-              {metrics.length > 0 ? renderMetricsList(metrics) : <span />}
-              <span className="shrink-0 font-medium text-app-text">{Math.round(progress)}%</span>
-            </div>
-          </div>
-        ) : metrics.length > 0 ? (
-          <div className="mt-0.5 pl-5 text-[11px]">
-            {renderMetricsList(metrics)}
-          </div>
-        ) : null}
+        {actions}
       </div>
     );
   };
@@ -614,9 +616,12 @@ export const TransferProgress: React.FC = () => {
                     collisionPadding={8}
                     initialFocus={false}
                     data-slot="transfer-queue-popover"
-                    className="max-h-[min(24rem,var(--available-height))] w-[min(440px,calc(100vw-16px))] gap-0 overflow-hidden p-0 text-xs"
+                    className="max-h-[min(24rem,var(--available-height))] w-[min(420px,calc(100vw-16px))] gap-0 overflow-hidden p-0 text-xs"
                   >
-                    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-app-border/60 px-3 py-2">
+                    <div
+                      data-slot="transfer-queue-header"
+                      className="flex shrink-0 items-center justify-between gap-2 border-b border-app-border/60 px-2 py-1.5"
+                    >
                       <div className="flex items-center gap-1.5">
                         <span className="font-medium text-app-text">{t('sftp.transfers.title')}</span>
                         <span className="rounded-full bg-app-surface-muted px-1.5 py-0.5 text-[11px] leading-none text-muted-foreground tabular-nums">
