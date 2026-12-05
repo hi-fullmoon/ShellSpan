@@ -917,7 +917,7 @@ const KeyAuthInput: React.FC<KeyAuthInputProps> = ({
           <InputGroup className="h-9">
             <InputGroupInput id={pathControlId} aria-invalid={Boolean(errors.privateKeyPath)} aria-describedby={errors.privateKeyPath ? `${pathControlId}-error` : undefined} value={privateKeyPath} onChange={(e) => onPrivateKeyPathChange(e.target.value)} placeholder="/path/to/key" className="min-w-0" autoComplete="off" autoCapitalize="none" />
             <InputGroupAddon align="inline-end">
-              <InputGroupButton size="icon-sm" aria-label={t('connection.form.browse')} title={t('connection.form.browse')} onClick={onBrowse}>
+              <InputGroupButton size="icon-sm" aria-label={t('connection.form.browse')} onClick={onBrowse}>
                 <FolderOpenIcon aria-hidden="true" data-icon="inline-start" />
               </InputGroupButton>
             </InputGroupAddon>

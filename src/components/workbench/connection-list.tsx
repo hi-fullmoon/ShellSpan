@@ -317,7 +317,7 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
                         onCheckedChange={checked => setSelectedTags(current => checked
                           ? [...current.filter(value => tags.includes(value) && value !== tag), tag]
                           : current.filter(value => tags.includes(value) && value !== tag))}>
-                        <span className="min-w-0 truncate" title={tag}>{tag}</span>
+                        <span className="min-w-0 truncate">{tag}</span>
                       </DropdownMenuCheckboxItem>
                     ))}
                   </DropdownMenuGroup>

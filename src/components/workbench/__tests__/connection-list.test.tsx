@@ -180,7 +180,8 @@ describe('ConnectionList', () => {
     await userEvent.click(trigger);
     const productionTag = await screen.findByRole('menuitemcheckbox', { name: 'production' });
     expect(screen.getByRole('menu')).toHaveClass('w-max', 'max-w-[min(16rem,var(--available-width))]');
-    expect(within(productionTag).getByTitle('production')).toHaveClass('min-w-0', 'truncate');
+    expect(within(productionTag).getByText('production')).toHaveClass('min-w-0', 'truncate');
+    expect(within(productionTag).getByText('production')).not.toHaveAttribute('title');
     await userEvent.click(productionTag);
     expect(trigger).toHaveTextContent('production');
     expect(trigger).toHaveClass('bg-secondary');
