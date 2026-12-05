@@ -543,7 +543,7 @@ const CollapsedSortableTab: React.FC<CollapsedSortableTabProps> = ({
 
   const buttonStyle = session.color
     ? {
-        backgroundColor: `color-mix(in srgb, ${session.color} ${active ? 18 : paneActive ? 13 : 9}%, transparent)`,
+        backgroundColor: `color-mix(in srgb, ${session.color} ${active ? 18 : paneActive ? 8 : 5}%, transparent)`,
       }
     : undefined;
 
