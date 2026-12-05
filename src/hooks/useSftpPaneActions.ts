@@ -52,6 +52,9 @@ export interface PendingUploadConflict {
   targetName: string;
   existingKind: RemoteFileKind;
   remainingConflicts: number;
+  existingSize?: number;
+  existingModifiedAt?: number;
+  destinationPath?: string;
 }
 
 export type SftpPreviewTarget = Pick<FileEntry, 'path' | 'name' | 'size'>;
