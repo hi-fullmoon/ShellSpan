@@ -20,7 +20,6 @@ import type {
   NotificationTriggerPolicy,
 } from '@/types';
 import { getPlatform } from '@/lib/platform';
-import { cn } from '@/lib/utils';
 import { SettingRow, SettingsGroup } from './settings-layout';
 
 function resolveFallbackPlatform(): DesktopNotificationStatus['platform'] {
@@ -347,10 +346,7 @@ export const NotificationSettingsSection: React.FC = () => {
       <div
         data-slot="notification-rule-groups"
         data-inactive={!notificationsEnabled ? 'true' : undefined}
-        className={cn(
-          'flex min-w-0 flex-col gap-3 transition-opacity duration-200',
-          !notificationsEnabled && 'opacity-65 hover:opacity-100 focus-within:opacity-100',
-        )}
+        className="flex min-w-0 flex-col gap-3"
       >
         <SettingsGroup title={t('settings.notifications.groupAiAgent')}>
           <SettingRow

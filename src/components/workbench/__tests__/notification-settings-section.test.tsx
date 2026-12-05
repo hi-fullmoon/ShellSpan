@@ -96,6 +96,11 @@ describe('NotificationSettingsSection', () => {
     expect(useAppStore.getState().notificationsEnabled).toBe(false);
     expect(screen.getByRole('button', { name: 'settings.notifications.sendTest' })).toBeDisabled();
     expect(screen.getByText('settings.notifications.permission.disabled')).toBeInTheDocument();
+    const ruleGroups = document.querySelector('[data-slot="notification-rule-groups"]');
+    expect(ruleGroups).toHaveAttribute('data-inactive', 'true');
+    expect(ruleGroups).not.toHaveClass('opacity-65');
+    expect(ruleGroups).not.toHaveClass('hover:opacity-100');
+    expect(ruleGroups).not.toHaveClass('focus-within:opacity-100');
   });
 
   it('sends a test desktop notification and opens system notification settings', async () => {
