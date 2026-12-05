@@ -75,7 +75,6 @@ export const UserProfileDialog: React.FC<UserProfileDialogProps> = ({
             type="button"
             disabled={picking}
             aria-label={t('settings.profile.changeAvatar')}
-            title={t('settings.profile.changeAvatar')}
             onClick={() => void handlePickAvatar()}
             className="relative block cursor-default rounded-full outline-none"
           >
