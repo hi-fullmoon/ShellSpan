@@ -124,7 +124,7 @@ describe('SettingsPanel', () => {
     ];
     for (const titleKey of sectionTitleKeys) {
       const tab = screen.getByRole('tab', { name: titleKey });
-      expect(tab).toHaveAttribute('title', titleKey);
+      expect(tab).not.toHaveAttribute('title');
       expect(tab).toHaveClass('min-w-0', 'h-8');
       expect(within(tab).getByText(titleKey)).toHaveClass('min-w-0', 'truncate');
     }
@@ -192,6 +192,10 @@ describe('SettingsPanel', () => {
       name: 'settings.feedback.title',
     })).toHaveAttribute('aria-describedby', 'feedback-description');
     expect(screen.getByText('settings.feedback.reportTitle')).toBeInTheDocument();
+    const feedbackGuidance = screen.getByText('settings.feedback.includeDescription');
+    expect(feedbackGuidance).toHaveAttribute('data-slot', 'feedback-guidance');
+    expect(feedbackGuidance).toHaveClass('bg-muted/25');
+    expect(screen.getByRole('tabpanel').querySelectorAll('[data-slot="field"]')).toHaveLength(1);
     expect(screen.queryByText('settings.experimental.petdex.title')).not.toBeInTheDocument();
     expect(petdexFeedbackMocks.open).not.toHaveBeenCalled();
 

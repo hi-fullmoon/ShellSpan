@@ -58,7 +58,6 @@ import {
   normalizeTerminalMinimumContrastRatio,
   TERMINAL_MINIMUM_CONTRAST_RATIOS,
 } from '@/lib/terminal/terminal-colors';
-import { cn } from '@/lib/utils';
 
 interface ShortcutGroup {
   id: 'app' | 'terminal' | 'sftp';
@@ -697,7 +696,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                         {SETTINGS_SECTION_DIVIDERS.has(section.id) && (
                           <Separator className="mx-2 my-1.5 data-horizontal:w-auto" />
                         )}
-                        <TabsTrigger value={section.id} title={t(section.titleKey)} className="h-8 min-w-0 flex-none justify-start px-2.5">
+                        <TabsTrigger value={section.id} className="h-8 min-w-0 flex-none justify-start px-2.5">
                           <span className="min-w-0 truncate">{t(section.titleKey)}</span>
                         </TabsTrigger>
                       </React.Fragment>
@@ -863,10 +862,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 <div
                   data-slot="petdex-preferences"
                   data-inactive={!displayedPetdexEnabled ? 'true' : undefined}
-                  className={cn(
-                    'flex min-w-0 flex-col gap-3 transition-opacity duration-200',
-                    !displayedPetdexEnabled && 'opacity-65 hover:opacity-100 focus-within:opacity-100',
-                  )}
+                  className="flex min-w-0 flex-col gap-3"
                 >
                   <IntegrationGroup
                     title={t('settings.experimental.group.tasks')}
@@ -919,7 +915,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       {t('settings.feedback.title')}
                     </Button>
                 </SettingRow>
-                <SettingRow label={t('settings.feedback.includeTitle')} description={t('settings.feedback.includeDescription')} />
+                <p
+                  id="feedback-guidance"
+                  data-slot="feedback-guidance"
+                  className="bg-muted/25 px-4 py-2.5 text-xs leading-relaxed text-muted-foreground"
+                >
+                  {t('settings.feedback.includeDescription')}
+                </p>
               </SettingsGroup>
             </TabsContent>
 

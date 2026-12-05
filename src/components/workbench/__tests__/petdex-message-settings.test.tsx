@@ -31,7 +31,11 @@ it.each([
   const strings = locale === 'zh-CN' ? zhCN : enUS;
   expect(screen.getByText(strings['settings.experimental.description'])).toBeVisible();
   expect(screen.getByRole('switch', { name: strings['settings.experimental.petdex.messages.enabled'] })).toBeVisible();
-  expect(document.querySelector('[data-slot="petdex-preferences"]')).toHaveAttribute('data-inactive', 'true');
+  const preferences = document.querySelector('[data-slot="petdex-preferences"]');
+  expect(preferences).toHaveAttribute('data-inactive', 'true');
+  expect(preferences).not.toHaveClass('opacity-65');
+  expect(preferences).not.toHaveClass('hover:opacity-100');
+  expect(preferences).not.toHaveClass('focus-within:opacity-100');
 });
 
 it.each(['zh-CN', 'en-US'] as const)('renders default gates, readable labels, keyboard focus and header action in %s', async (locale) => {

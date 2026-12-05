@@ -25,6 +25,8 @@ const server = await createServer({
         export { createRoot } from 'react-dom/client';
         export { SettingsPanel } from '/src/components/workbench/settings-panel.tsx';
         export { useAppStore } from '/src/stores/appStore.ts';
+        export { useProfileStore } from '/src/stores/profileStore.ts';
+        export { useTerminalStore } from '/src/stores/terminalStore.ts';
         export { useUpdateStore } from '/src/stores/updateStore.ts';
         export { updateFlowReducer } from '/src/lib/update.ts';
         export { t } from '/src/locales/index.ts';
@@ -250,7 +252,54 @@ try {
     await titleInput.fill('${unknown}');
     assert.equal(await titleInput.getAttribute('aria-invalid'), 'true');
     assert.equal(await page.evaluate(async () => (await import('/settings-runtime.js')).useAppStore.getState().terminalTabTitleTemplate), '${user}@${host} #${index}');
+    await page.evaluate(async () => {
+      const { useProfileStore, useTerminalStore } = await import('/settings-runtime.js');
+      useProfileStore.setState({
+        profiles: [{
+          id: 'preview-host',
+          name: '8.216.9.10',
+          host: '8.216.9.10',
+          port: 22,
+          username: 'root',
+          authMethod: 'password',
+          createdAt: 0,
+          updatedAt: 0,
+        }],
+      });
+      useTerminalStore.getState().addSession(
+        { sessionId: 'preview-session', title: '8.216.9.10', host: '8.216.9.10', port: 22, username: 'root' },
+        'preview-host',
+      );
+    });
+    await titleInput.fill('${host}'.repeat(16) + '${index}'.repeat(5) + '${cwd}${name}');
+    const longPreviewLayout = await page.locator('[data-terminal-title-settings]').evaluate((element) => {
+      const actions = element.querySelector('[data-title-actions]');
+      const label = actions.querySelector('[data-slot="field-label"]').getBoundingClientRect();
+      const preview = actions.querySelector('[data-title-preview]');
+      const previewRect = preview.getBoundingClientRect();
+      const inputRect = element.querySelector('[data-slot="input"]').getBoundingClientRect();
+      return {
+        singleRow: Math.abs((label.top + label.height / 2) - (previewRect.top + previewRect.height / 2)) <= 2,
+        previewHeight: previewRect.height,
+        previewRightDelta: Math.abs(previewRect.right - inputRect.right),
+        previewClearsLabel: previewRect.left >= label.right + 8,
+        truncated: preview.scrollWidth > preview.clientWidth,
+        fits: element.scrollWidth <= element.clientWidth,
+      };
+    });
+    assert.ok(longPreviewLayout.singleRow, `long title preview must stay on the same row as the label at ${viewport.width}`);
+    assert.ok(longPreviewLayout.previewHeight <= 24, `long title preview must stay single-line (${longPreviewLayout.previewHeight}px) at ${viewport.width}`);
+    assert.ok(longPreviewLayout.previewRightDelta <= 1, `long title preview must align with input right edge (${longPreviewLayout.previewRightDelta}px) at ${viewport.width}`);
+    assert.ok(longPreviewLayout.previewClearsLabel, `long title preview must keep gap from label at ${viewport.width}`);
+    assert.ok(longPreviewLayout.truncated, `long title preview must truncate overflow at ${viewport.width}`);
+    assert.ok(longPreviewLayout.fits, `long title preview must not overflow container at ${viewport.width}`);
+    await page.screenshot({ path: `${root}artifacts/tests/settings-redesign/title-settings-long-preview-${viewport.width}.png`, animations: 'disabled' });
     await titleInput.fill('${name}');
+    await page.evaluate(async () => {
+      const { useProfileStore, useTerminalStore } = await import('/settings-runtime.js');
+      useTerminalStore.setState({ sessions: [], activeSessionId: null });
+      useProfileStore.setState({ profiles: [] });
+    });
     assert.equal(await page.evaluate(async () => (await import('/settings-runtime.js')).useAppStore.getState().terminalTabTitleTemplate), '${name}');
     assert.ok(await page.getByLabel('页签标题模板', { exact: true }).getByText('自定义模板', { exact: true }).isVisible());
     const titleLayout = await page.locator('[data-terminal-title-settings]').evaluate((element) => {
@@ -291,7 +340,9 @@ try {
     })), 'every pet switch must retain its clickable text label');
     assert.equal(await panel.locator('[data-slot="setting-control"] [role="switch"]').count(), 6);
     assert.equal(await panel.locator('#feedback-description').count(), 0);
-    assert.equal(await panel.locator('[data-slot="petdex-preferences"]').getAttribute('data-inactive'), 'true');
+    const petdexPreferences = panel.locator('[data-slot="petdex-preferences"]');
+    assert.equal(await petdexPreferences.getAttribute('data-inactive'), 'true');
+    assert.equal(await petdexPreferences.evaluate((element) => getComputedStyle(element).opacity), '1');
     const taskGroup = panel.locator('[data-slot="integration-group"]').first();
     assert.equal(await taskGroup.locator('[data-slot="separator"]').count(), 2);
     const taskRows = await taskGroup.locator('[data-slot="field"]').evaluateAll(rows => rows.map(row => {
@@ -349,7 +400,11 @@ try {
     assert.equal(await feedbackButton.count(), 1);
     assert.equal(await feedbackButton.getAttribute('aria-describedby'), 'feedback-description');
     assert.equal(await panel.getByText('问题与建议', { exact: true }).count(), 1);
-    assert.equal(await panel.getByText('建议提供的信息', { exact: true }).count(), 1);
+    assert.equal(await panel.locator('[data-slot="field"]').count(), 1);
+    assert.equal(
+      await panel.locator('[data-slot="feedback-guidance"]').textContent(),
+      '建议提供复现步骤、预期结果和实际表现，并附上 ShellSpan 版本、操作系统及必要的截图。',
+    );
     const [feedbackPage, feedbackRequest] = await Promise.all([
       page.waitForEvent('popup'),
       page.context().waitForEvent('request', { predicate: (request) => request.url().startsWith('https://github.com/hi-fullmoon/ShellSpan/issues/new') }),
