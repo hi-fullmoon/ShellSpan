@@ -116,7 +116,7 @@ function RemoteMetricCard({
       </CardHeader>
       <CardContent className="flex flex-col gap-1">
         <CardTitle className="font-mono text-lg tabular-nums">{value}</CardTitle>
-        <p className="truncate text-xs text-muted-foreground" title={detail}>{detail}</p>
+        <p className="truncate text-xs text-muted-foreground">{detail}</p>
       </CardContent>
     </Card>
   );
