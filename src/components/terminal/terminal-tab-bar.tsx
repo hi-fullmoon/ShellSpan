@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore, type WheelEvent as ReactWheelEvent } from 'react';
+import React, { useEffect, useRef, useState, type WheelEvent as ReactWheelEvent } from 'react';
 import {
   DndContext,
   type DragEndEvent,
@@ -18,55 +18,33 @@ import { cn } from '@/lib/utils';
 import { useI18n } from '@/hooks/useI18n';
 import { useAppStore } from '@/stores/appStore';
 import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuShortcut,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Kbd } from '@/components/ui/kbd';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { CircleDotIcon, EllipsisIcon, Link2Icon, LockIcon, Minimize2Icon, PinIcon, RadioTowerIcon, ShieldCheckIcon, XIcon } from 'lucide-react';
-import { useCloseTerminal } from '@/hooks/useCloseTerminal';
-import { cancelSshConnection } from '@/lib/terminal/ssh-connection-attempt';
+import { CircleDotIcon, Link2Icon, LockIcon, Minimize2Icon, PinIcon, RadioTowerIcon, ShieldCheckIcon, XIcon } from 'lucide-react';
 import { TrackpadSafePointerSensor } from '@/lib/trackpad-safe-pointer-sensor';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
-import { canReceiveTerminalBroadcast, useTerminalBroadcastStore } from '@/stores/terminalBroadcastStore';
-import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
-import { TerminalCloseDetails } from './terminal-close-details';
-import { agentTerminalLeaseState } from './agent-terminal-lease-state';
-import { terminalInputReadiness } from './terminal-input-readiness';
 import type { TerminalSplitDirection } from './terminal-split';
-import type { SessionStatus, TerminalTabPosition } from '@/types';
+import type { SessionStatus } from '@/types';
 import '@/components/ui/session-tab-bar.css';
 import { resolveTerminalTheme } from './registry/terminal-registry';
 import { useFocusStore } from '@/stores/focusStore';
+import {
+  DRAG_OVERLAY_CURSOR_GAP,
+  escapeSessionTabAttr,
+  resolveTabSessionById,
+  TerminalTabActionsMenu,
+  TerminalTabCloseDialog,
+  useTerminalTabCloseController,
+  useTerminalTabDragEffects,
+  useTerminalTabIndicators,
+  useTerminalTabPointerFallback,
+  type TerminalPaneZoomState,
+} from './tab-bar-shared';
 
-const DRAG_OVERLAY_CURSOR_GAP = 2;
-
-export interface TerminalPaneZoomState {
-  zoomed: boolean;
-  paneIndex: number;
-  paneCount: number;
-  hiddenActivity?: 'error' | 'unread' | null;
-  shortcut?: string;
-}
-
-export const escapeAttrValue = (value: string): string => (
-  typeof globalThis.CSS?.escape === 'function'
-    ? globalThis.CSS.escape(value)
-    : value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
-);
+export type { TerminalPaneZoomState };
+export const escapeAttrValue = escapeSessionTabAttr;
 
 interface TerminalTabBarProps {
   sessions?: TerminalSession[];
@@ -192,24 +170,16 @@ const SessionTab: React.FC<SessionTabProps> = ({
   onTogglePin,
 }) => {
   const { t } = useI18n();
-  const canCancel = Boolean(session.profileId && (session.pendingConnection || session.reconnecting));
-  const hasAction = !session.pendingConnection || canCancel;
-  const canUnpin = session.pinned && !canCancel;
   const colorScheme = useAppStore((state) => state.terminalColorScheme);
   const colorOverrides = useAppStore((state) => state.terminalColorOverrides);
-  const agentTarget = useFocusStore(state => state.enabled && state.targetSessionId === session.sessionId);
-  const inBroadcast = useTerminalBroadcastStore((state) => state.sessionIds.has(session.sessionId));
-  const broadcastPreparing = useSyncExternalStore(
-    terminalInputReadiness.subscribe,
-    () => inBroadcast && terminalInputReadiness.isPreparing(session.sessionId),
-  );
-  const activeLease = useSyncExternalStore(
-    agentTerminalLeaseState.subscribe,
-    () => agentTerminalLeaseState.get(session.sessionId),
-  );
-  const broadcastLeased = inBroadcast && Boolean(activeLease);
-  const agentActiveInBackground = !active && Boolean(activeLease && !activeLease.waitingForUserAction);
-  const broadcastTarget = inBroadcast && !broadcastPreparing && !broadcastLeased && canReceiveTerminalBroadcast(session);
+  const {
+    canCancel,
+    hasAction,
+    canUnpin,
+    agentTarget,
+    agentActiveInBackground,
+    broadcastTarget,
+  } = useTerminalTabIndicators(session, active);
   const terminalTheme = colorScheme === 'app' ? colorOverrides : resolveTerminalTheme(colorScheme, colorOverrides);
   const tab = (
     <div
@@ -433,26 +403,15 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
 }) => {
   const { t } = useI18n();
   const terminalHideSingleTabBar = useAppStore((state) => state.terminalHideSingleTabBar);
-  const terminalTabPosition = useAppStore((state) => state.terminalTabPosition);
-  const setTerminalTabPosition = useAppStore((state) => state.setTerminalTabPosition);
   const storeSessions = useTerminalStore((state) => state.sessions);
   const storeActiveSessionId = useTerminalStore((state) => state.activeSessionId);
   const sessions = controlledSessions ?? storeSessions;
   const activeSessionId = controlledActiveSessionId === undefined ? storeActiveSessionId : controlledActiveSessionId;
   const setActiveSession = useTerminalStore((state) => state.setActiveSession);
-  const closeTerminal = useCloseTerminal();
   const reorderSessions = useTerminalStore((state) => state.reorderSessions);
   const togglePin = useTerminalStore((state) => state.togglePin);
 
-  // macOS tap-to-click in WKWebView can drop the pointerdown of a tap that
-  // immediately follows another one (the single-tap gesture recognizer stays
-  // blocked until the double-tap recognizer fails). Activation already runs on
-  // pointerdown; when the pointerdown is lost the release still lands on the
-  // tab, so track the last pointerdown target and use a pointerup on a
-  // different tab as the fallback activation signal. See handleTabPointerUp.
   const lastPointerDownTabRef = useRef<string | null>(null);
-  const activateTabRef = useRef<(id: string) => void>(() => {});
-  activateTabRef.current = onTabActivate ?? setActiveSession;
   const tabBarSessionsRef = useRef(sessions);
   tabBarSessionsRef.current = sessions;
 
@@ -467,8 +426,13 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
 
   const [draggingSessionId, setDraggingSessionId] = useState<string | null>(null);
   const [insertIndex, setInsertIndex] = useState<number | null>(null);
-  const [closingSessionId, setClosingSessionId] = useState<string | null>(null);
-  const [actionsOpen, setActionsOpen] = useState(false);
+
+  const {
+    closingSession,
+    setClosingSessionId,
+    handleCloseSession,
+    confirmCloseSession,
+  } = useTerminalTabCloseController({ sessions, activeSessionId, activeGroup });
 
   const sensors = useSensors(
     useSensor(TrackpadSafePointerSensor, {
@@ -505,110 +469,20 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
     }
   }, [activeSessionId, sessions.length]);
 
-  useEffect(() => {
-    const handleCloseTabRequest = (e: Event): void => {
-      const detail = (e as CustomEvent<{ sessionId: string }>).detail;
-      const requestedId = detail?.sessionId;
-      if (requestedId && !sessions.some((session) => session.sessionId === requestedId)) return;
-      if (!requestedId && !activeGroup) return;
-      const closeId = requestedId ?? activeSessionId;
-      const pending = sessions.find((session) => session.sessionId === closeId && session.pendingConnection);
-      if (pending) {
-        if (pending.profileId) void closeTerminal(pending.sessionId);
-        return;
-      }
-      if (closeId) setClosingSessionId(closeId);
-    };
-    document.addEventListener('shellspan:close-terminal-tab', handleCloseTabRequest);
-    return () => document.removeEventListener('shellspan:close-terminal-tab', handleCloseTabRequest);
-  }, [activeGroup, activeSessionId, closeTerminal, sessions]);
+  useTerminalTabDragEffects({
+    draggingSessionId,
+    scrollRef,
+    autoScrollSpeedRef,
+    axis: 'horizontal',
+  });
 
-  // Auto-scroll the overflowed tab bar while dragging near its edges. Runs on
-  // an interval so holding the pointer still at the edge keeps scrolling.
-  useEffect(() => {
-    if (!draggingSessionId) return;
-    const timer = window.setInterval(() => {
-      const container = scrollRef.current;
-      const speed = autoScrollSpeedRef.current;
-      if (container && speed !== 0) {
-        container.scrollLeft += speed;
-      }
-    }, 16);
-    return () => window.clearInterval(timer);
-  }, [draggingSessionId]);
-
-  // Force the default cursor for the whole drag via a body class (see
-  // base.css); removed automatically when the drag ends or is cancelled.
-  useEffect(() => {
-    if (!draggingSessionId) return;
-    document.body.classList.add('tab-dragging');
-    return () => document.body.classList.remove('tab-dragging');
-  }, [draggingSessionId]);
-
-  // Fallback tab activation for a pointerdown that WKWebView dropped (see
-  // lastPointerDownTabRef). Listeners run in the capture phase so they see the
-  // events before the close/pin buttons can stop their propagation.
-  useEffect(() => {
-    const getElement = (target: EventTarget | null): Element | null => (target instanceof Element ? target : null);
-    const isInteractiveControl = (target: EventTarget | null): boolean =>
-      Boolean(getElement(target)?.closest('button, a[href], input, select, textarea'));
-    const getTabId = (target: EventTarget | null): string | null =>
-      getElement(target)?.closest('[data-session-tab]')?.getAttribute('data-session-tab') ?? null;
-
-    let outsidePointerOrigin: { x: number; y: number } | null = null;
-    let externalDragActive = false;
-    const handlePointerDown = (event: PointerEvent): void => {
-      const tabId = getTabId(event.target);
-      lastPointerDownTabRef.current = tabId;
-      outsidePointerOrigin = tabId === null ? { x: event.clientX, y: event.clientY } : null;
-      externalDragActive = false;
-    };
-    const handlePointerMove = (event: PointerEvent): void => {
-      if (!outsidePointerOrigin || externalDragActive) return;
-      if ((event.buttons & 1) === 0) {
-        outsidePointerOrigin = null;
-        return;
-      }
-      if (Math.hypot(event.clientX - outsidePointerOrigin.x, event.clientY - outsidePointerOrigin.y) >= 4) {
-        externalDragActive = true;
-      }
-    };
-    const handlePointerCancel = (): void => {
-      outsidePointerOrigin = null;
-      externalDragActive = false;
-    };
-    const handlePointerUp = (event: PointerEvent): void => {
-      const wasExternalDrag = externalDragActive;
-      outsidePointerOrigin = null;
-      externalDragActive = false;
-      if (event.button !== 0) return;
-      // A release that ends a reorder drag or an outside drag (e.g. terminal
-      // text selection) is not a tab activation.
-      if (wasExternalDrag || document.body.classList.contains('tab-dragging')) return;
-      // Close/pin buttons stop their own pointerdown, but this fallback exists
-      // for taps whose pointerdown was never delivered. Do not turn their
-      // release into a tab activation before the button action runs.
-      if (isInteractiveControl(event.target)) return;
-      const tabId = getTabId(event.target);
-      if (!tabId) return;
-      if (!tabBarSessionsRef.current.some((session) => session.sessionId === tabId)) return;
-      // The pointerdown for this tap was delivered on the tab itself: it
-      // already activated, nothing to do.
-      if (lastPointerDownTabRef.current === tabId) return;
-      activateTabRef.current(tabId);
-    };
-
-    document.addEventListener('pointerdown', handlePointerDown, true);
-    document.addEventListener('pointermove', handlePointerMove, true);
-    document.addEventListener('pointerup', handlePointerUp, true);
-    document.addEventListener('pointercancel', handlePointerCancel, true);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown, true);
-      document.removeEventListener('pointermove', handlePointerMove, true);
-      document.removeEventListener('pointerup', handlePointerUp, true);
-      document.removeEventListener('pointercancel', handlePointerCancel, true);
-    };
-  }, []);
+  useTerminalTabPointerFallback({
+    sessionsRef: tabBarSessionsRef,
+    lastPointerDownTabRef,
+    onFallbackActivate: (tabId) => {
+      (onTabActivate ?? setActiveSession)(tabId);
+    },
+  });
 
   const handleWheel = (event: ReactWheelEvent<HTMLDivElement>): void => {
     const container = scrollRef.current;
@@ -621,26 +495,6 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
     }
     container.scrollBy({ left: event.deltaY, behavior: 'auto' });
     event.preventDefault();
-  };
-
-  const handleCloseSession = (sessionId: string): void => {
-    const session = sessions.find((item) => item.sessionId === sessionId);
-    if (session?.pendingConnection) {
-      if (session.profileId) void closeTerminal(sessionId);
-      return;
-    }
-    if (session?.profileId && session.reconnecting) {
-      cancelSshConnection(sessionId);
-      return;
-    }
-    setClosingSessionId(sessionId);
-  };
-
-  const confirmCloseSession = (): void => {
-    if (closingSessionId) {
-      void closeTerminal(closingSessionId);
-    }
-    setClosingSessionId(null);
   };
 
   const finishDrag = (): void => {
@@ -685,14 +539,8 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
     }
   };
 
-  const resolveDraggedSessionId = (id: string): string | null => {
-    const currentSessions = tabBarSessionsRef.current;
-    if (currentSessions.some((session) => session.sessionId === id)) return id;
-    const replacement = currentSessions.find(
-      (session) => session.replacesSessionId === id || session.replacedSessionIds?.includes(id),
-    );
-    return replacement?.sessionId ?? null;
-  };
+  const resolveDraggedSessionId = (id: string): string | null =>
+    resolveTabSessionById(tabBarSessionsRef.current, id)?.sessionId ?? null;
 
   const handleDragMove = (event: DragMoveEvent): void => {
     if (!draggingSessionId) {
@@ -808,20 +656,8 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
     finishDrag();
   };
 
-  const draggingSession = draggingSessionId
-    ? (sessions.find((s) => s.sessionId === draggingSessionId)
-      ?? sessions.find((s) => s.replacesSessionId === draggingSessionId || s.replacedSessionIds?.includes(draggingSessionId))
-      ?? null)
-    : null;
+  const draggingSession = draggingSessionId ? resolveTabSessionById(sessions, draggingSessionId) : null;
   const effectiveDraggingSessionId = draggingSession?.sessionId ?? draggingSessionId;
-
-  const closingSession = closingSessionId ? (sessions.find((s) => s.sessionId === closingSessionId) ?? null) : null;
-
-  useEffect(() => {
-    if (closingSessionId && !closingSession) {
-      setClosingSessionId(null);
-    }
-  }, [closingSession, closingSessionId]);
 
   const visibleTabCount = sessions.length - (draggingSession ? 1 : 0);
   const displayedInsertIndex = externalInsertIndex !== null ? externalInsertIndex : draggingSessionId ? insertIndex : null;
@@ -834,9 +670,8 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
   const focusEnabled = useFocusStore(state => state.enabled);
   const shouldHide = !forceVisible && !focusEnabled && sessions.length === 1 && terminalHideSingleTabBar && !sessions[0]?.pendingConnection;
   const activeTab = sessions.find((session) => session.sessionId === activeSessionId);
-  const canCloseCurrent = activeTab && !activeTab.pendingConnection && !activeTab.reconnecting;
+  const canCloseCurrent = Boolean(activeTab && !activeTab.pendingConnection && !activeTab.reconnecting);
   const splitTarget = activeTab && !activeTab.pendingConnection ? activeTab.sessionId : null;
-  const actionsLabel = t('terminal.tab.moreActions');
 
   return (
     <div
@@ -973,117 +808,31 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
             </TooltipProvider>
           )}
           {onNewTabClick && (
-            <DropdownMenu onOpenChange={setActionsOpen}>
-              <DropdownMenuTrigger
-                render={(
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    className="shrink-0 aria-expanded:bg-accent"
-                  />
-                )}
-                aria-label={actionsLabel}
-                onPointerDown={(event) => event.stopPropagation()}
-                onDoubleClick={(event) => event.stopPropagation()}
-              >
-                <EllipsisIcon aria-hidden="true" className="text-app-text-soft" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="end"
-                className="w-max max-w-[calc(100vw-16px)]"
-                onPointerDown={(event) => event.stopPropagation()}
-                onDoubleClick={(event) => event.stopPropagation()}
-              >
-                <DropdownMenuGroup>
-                  <DropdownMenuItem size="sm" onClick={onNewTabClick}>{t('terminal.newSession.title')}</DropdownMenuItem>
-                  {onSwitchTab && <DropdownMenuItem size="sm" onClick={onSwitchTab}>{t('terminal.tabSwitcher.title')}</DropdownMenuItem>}
-                  {onConfigureBroadcast && <DropdownMenuItem size="sm" onClick={onConfigureBroadcast}>
-                    {t('terminal.broadcast.configure')}
-                  </DropdownMenuItem>}
-                </DropdownMenuGroup>
-                {onSplitTab && (
-                  <>
-                    <DropdownMenuSeparator inset />
-                    <DropdownMenuGroup>
-                      <DropdownMenuItem
-                        size="sm"
-                        disabled={!splitTarget || (actionsOpen && !canSplitTab?.('right'))}
-                        onClick={() => { if (splitTarget) onSplitTab(splitTarget, 'right'); }}
-                      >
-                        {t('terminal.tab.splitRight')}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        size="sm"
-                        disabled={!splitTarget || (actionsOpen && !canSplitTab?.('bottom'))}
-                        onClick={() => { if (splitTarget) onSplitTab(splitTarget, 'bottom'); }}
-                      >
-                        {t('terminal.tab.splitDown')}
-                      </DropdownMenuItem>
-                      {onArrangePanes && <>
-                        <DropdownMenuItem size="sm" onClick={() => onArrangePanes('terminalZoomPane')}>
-                          {t(paneZoom?.zoomed ? 'terminal.tab.restoreZoom' : 'terminal.tab.maximizePane')}
-                          {paneZoom?.shortcut && <DropdownMenuShortcut>{paneZoom.shortcut}</DropdownMenuShortcut>}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem size="sm" disabled={paneZoom?.zoomed} onClick={() => onArrangePanes('terminalEqualizePanes')}>
-                          {t('settings.shortcuts.terminalEqualizePanes')}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem size="sm" disabled={paneZoom?.zoomed} onClick={() => onArrangePanes('terminalSwapPane')}>
-                          {t('settings.shortcuts.terminalSwapPane')}
-                        </DropdownMenuItem>
-                      </>}
-                      {onUnsplit && <DropdownMenuItem size="sm" onClick={onUnsplit}>{t('terminal.tab.unsplit')}</DropdownMenuItem>}
-                    </DropdownMenuGroup>
-                  </>
-                )}
-                <DropdownMenuSeparator inset />
-                <DropdownMenuGroup>
-                  <DropdownMenuSub>
-                    <DropdownMenuSubTrigger className="px-2.5 py-1.5 text-xs leading-4">
-                      {t('terminal.tab.position')}
-                    </DropdownMenuSubTrigger>
-                    <DropdownMenuSubContent>
-                      <DropdownMenuRadioGroup
-                        value={terminalTabPosition}
-                        onValueChange={(value) => setTerminalTabPosition(value as TerminalTabPosition)}
-                      >
-                        {(['top', 'left', 'right'] as const).map((position) => (
-                          <DropdownMenuRadioItem key={position} value={position} className="px-2.5 py-1.5 pr-8 text-xs leading-4">
-                            {t(`terminal.tab.position.${position}`)}
-                          </DropdownMenuRadioItem>
-                        ))}
-                      </DropdownMenuRadioGroup>
-                    </DropdownMenuSubContent>
-                  </DropdownMenuSub>
-                </DropdownMenuGroup>
-                <DropdownMenuSeparator inset />
-                <DropdownMenuGroup>
-                  <DropdownMenuItem
-                    size="sm"
-                    disabled={!canCloseCurrent}
-                    onClick={() => { if (canCloseCurrent) handleCloseSession(activeTab.sessionId); }}
-                  >
-                    {t('terminal.tab.closeCurrent')}
-                  </DropdownMenuItem>
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <TerminalTabActionsMenu
+              align="end"
+              splitTarget={splitTarget}
+              canCloseCurrent={canCloseCurrent}
+              activeTabSessionId={activeTab?.sessionId ?? null}
+              paneZoom={paneZoom}
+              showPaneArrangeItems={Boolean(onArrangePanes)}
+              showUnsplitItem={Boolean(onUnsplit)}
+              onNewTabClick={onNewTabClick}
+              onSwitchTab={onSwitchTab}
+              onConfigureBroadcast={onConfigureBroadcast}
+              canSplitTab={canSplitTab}
+              onSplitTab={onSplitTab}
+              onArrangePanes={onArrangePanes}
+              onUnsplit={onUnsplit}
+              onCloseCurrent={handleCloseSession}
+            />
           )}
         </div>
       )}
-      <ConfirmationDialog
-        open={Boolean(closingSession)}
-        onOpenChange={(open) => {
-          if (!open) setClosingSessionId(null);
-        }}
-        title={t('terminal.tab.closeConfirmTitle')}
-        description={closingSession ? t('terminal.tab.closeConfirmMessage', { title: closingSession.title }) : ''}
-        confirmLabel={t('common.close')}
-        confirmVariant="destructive"
+      <TerminalTabCloseDialog
+        closingSession={closingSession}
+        onCancel={() => setClosingSessionId(null)}
         onConfirm={confirmCloseSession}
-      >
-        {closingSession && <TerminalCloseDetails sessions={[closingSession]} />}
-      </ConfirmationDialog>
+      />
     </div>
   );
 };
