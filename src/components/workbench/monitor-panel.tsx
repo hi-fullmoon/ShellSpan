@@ -171,7 +171,7 @@ const ProcessTrend: React.FC<{
         {value}
       </span>
     </div>
-    <span className="truncate text-xs text-muted-foreground" title={detail}>{detail}</span>
+    <span className="truncate text-xs text-muted-foreground">{detail}</span>
     <TrendArea
       data={data}
       height={38}
@@ -184,7 +184,7 @@ const ProcessTrend: React.FC<{
 const RuntimeStat: React.FC<{ label: string; value: string }> = ({ label, value }) => (
   <div className="flex min-w-0 flex-col gap-1">
     <dt className="text-[11px] text-muted-foreground">{label}</dt>
-    <dd className="truncate font-mono text-sm font-semibold text-foreground tabular-nums" title={value}>
+    <dd className="truncate font-mono text-sm font-semibold text-foreground tabular-nums">
       {value}
     </dd>
   </div>
@@ -214,7 +214,7 @@ const ResourceRow: React.FC<{
         {value}
       </span>
       {hint && (
-        <span className="min-w-0 truncate text-right text-muted-foreground" title={hint}>
+        <span className="min-w-0 truncate text-right text-muted-foreground">
           {hint}
         </span>
       )}
