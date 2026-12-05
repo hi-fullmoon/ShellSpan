@@ -106,4 +106,17 @@ describe('KnownHostsPanel', () => {
     render(<KnownHostsPanel />);
     expect(screen.getByRole('table', { name: 'workbench.knownHosts.title' })).toBeInTheDocument();
   });
+
+  it('keeps table fingerprint copy buttons next to the fingerprint text instead of stretching to the column edge', () => {
+    saveWorkbenchViewMode(WORKBENCH_VIEW_STORAGE_KEYS.knownHosts, 'table');
+    render(<KnownHostsPanel />);
+
+    const table = screen.getByRole('table', { name: 'workbench.knownHosts.title' });
+    const fingerprints = within(table).getAllByText('SHA256:fingerprint');
+    expect(fingerprints).toHaveLength(2);
+    for (const fingerprint of fingerprints) {
+      expect(fingerprint).toHaveClass('min-w-0', 'truncate');
+      expect(fingerprint).not.toHaveClass('flex-1');
+    }
+  });
 });

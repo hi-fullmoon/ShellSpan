@@ -295,7 +295,7 @@ export const KnownHostsPanel: React.FC<KnownHostsPanelProps> = ({
                                           </Badge>
                                           <ManagementCardText
                                             text={fingerprint}
-                                            className="flex-1 font-mono text-[11px] text-muted-foreground"
+                                            className="font-mono text-[11px] text-muted-foreground"
                                           />
                                           <CopyButton
                                             text={fingerprint}
@@ -329,7 +329,7 @@ export const KnownHostsPanel: React.FC<KnownHostsPanelProps> = ({
                                       </Badge>
                                       <ManagementCardText
                                         text={fingerprint}
-                                        className="flex-1 font-mono text-[11px] text-muted-foreground"
+                                        className="font-mono text-[11px] text-muted-foreground"
                                       />
                                       <CopyButton
                                         text={fingerprint}

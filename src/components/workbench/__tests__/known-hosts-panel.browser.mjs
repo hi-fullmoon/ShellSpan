@@ -159,6 +159,39 @@ try {
     await page.getByText('没有匹配的已知主机记录', { exact: true }).waitFor();
     await search.fill('');
   }
+  if (!process.argv.includes('--search-only')) {
+    await page.getByRole('button', { name: '表格视图', exact: true }).click();
+    await page.getByRole('table', { name: '已知主机' }).waitFor();
+    for (const width of [1440, 420]) {
+      await page.setViewportSize({ width, height: 720 });
+      const tableCheck = await page.evaluate(() => {
+        const row = document.querySelector('[data-slot="known-hosts-table-row"]');
+        const visibleButtons = [...row.querySelectorAll('button[aria-label^="复制 "]')]
+          .filter((button) => button.getBoundingClientRect().width > 0);
+        return visibleButtons.map((button) => {
+          const text = button.previousElementSibling;
+          const container = button.parentElement;
+          const textRect = text.getBoundingClientRect();
+          const buttonRect = button.getBoundingClientRect();
+          const containerRect = container.getBoundingClientRect();
+          return {
+            gap: Math.round(buttonRect.left - textRect.right),
+            trailingSpace: Math.round(containerRect.right - buttonRect.right),
+            overflowsContainer: buttonRect.right > containerRect.right + 1,
+          };
+        });
+      });
+      assert.equal(tableCheck.length, 2, `Expected 2 visible fingerprint copy buttons at ${width}px`);
+      for (const entry of tableCheck) {
+        assert.ok(entry.gap >= 0 && entry.gap <= 8, `Copy button must stay adjacent to fingerprint text at ${width}px, got gap=${entry.gap}`);
+        assert.equal(entry.overflowsContainer, false, `Copy button must not overflow container at ${width}px`);
+      }
+      if (width === 1440) {
+        assert.ok(tableCheck.every((entry) => entry.trailingSpace > 20), 'Wide table cell should leave trailing space after the copy button instead of pushing it to the edge');
+      }
+      await page.screenshot({ path: `artifacts/tests/workbench/known-hosts-table-${width}.png` });
+    }
+  }
   console.log(process.argv.includes('--search-only')
     ? 'Known hosts search: fixed width and narrow container shrinking passed.'
     : 'Known hosts: grouping, search, clipboard, confirmation and wide/narrow rendering passed.');
