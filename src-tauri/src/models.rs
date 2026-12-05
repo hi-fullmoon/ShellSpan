@@ -454,6 +454,8 @@ pub(crate) struct TransferItemResult {
     pub(crate) destination_path: Option<String>,
     pub(crate) status: TransferItemStatus,
     pub(crate) error: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

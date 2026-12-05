@@ -3,11 +3,13 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
+#[cfg(test)]
+use crate::agent_runtime::native::wrap_posix_remote_receipt_command;
 use crate::agent_runtime::native::{
-    current_unix_ms, literal_sudo_command, remote_exit_file_for_pid_file,
-    spawn_local_process_native, spawn_remote_process_with_pid_file_native,
-    spawn_reviewed_local_process_native, ProcessLifecycleNative, ProcessSnapshotNative,
-    RemoteProcessStartNative, ReviewedReadCommand,
+    current_unix_ms, literal_sudo_command, spawn_local_process_native,
+    spawn_remote_process_with_receipt_native, spawn_reviewed_local_process_native,
+    ProcessLifecycleNative, ProcessSnapshotNative, RemoteProcessStartNative, RemoteReceiptOptions,
+    ReviewedReadCommand,
 };
 
 const DEFAULT_BACKGROUND_PROCESS_TIMEOUT_MS: u64 = 3_600_000;
@@ -27,18 +29,6 @@ fn effective_direct_timeout_ms(
 #[cfg(test)]
 fn wrap_posix_remote_pid_command(command: &str, pid_file: &str) -> String {
     format!("printf '%s\\n' \"$$\" > '{pid_file}' 2>/dev/null || true\n{command}")
-}
-
-fn wrap_posix_remote_receipt_command(
-    command: &str,
-    pid_file: &str,
-    exit_file: &str,
-    detach_hup: bool,
-) -> String {
-    let hup = if detach_hup { "trap '' HUP\n" } else { "" };
-    format!(
-        "printf '%s\\n' \"$$\" > '{pid_file}' 2>/dev/null || true\n{hup}(\n{command}\n)\nrc=$?\nprintf '%s\\n' \"$rc\" > '{exit_file}' 2>/dev/null || true\nexit \"$rc\""
-    )
 }
 use crate::agent_runtime::{
     AgentObservedEffectNative, AgentRequestNative, AgentToolCallNative, AgentToolResultNative,
@@ -478,24 +468,17 @@ impl NativeToolEngine {
                     } else {
                         arguments.command
                     };
-                let (command, pid_file) = if root_path
+                let receipt = if root_path
                     .as_deref()
                     .is_some_and(|path| path.starts_with('/'))
                 {
-                    let pid_file =
-                        format!("/tmp/.shellspan-proc-{}.pid", uuid::Uuid::new_v4().simple());
-                    let exit_file = remote_exit_file_for_pid_file(&pid_file);
-                    let detach_hup = arguments.background.unwrap_or(false);
-                    (
-                        wrap_posix_remote_receipt_command(
-                            &command, &pid_file, &exit_file, detach_hup,
-                        ),
-                        Some(pid_file),
-                    )
+                    Some(RemoteReceiptOptions {
+                        detach_hup: arguments.background.unwrap_or(false),
+                    })
                 } else {
-                    (command, None)
+                    None
                 };
-                spawn_remote_process_with_pid_file_native(
+                spawn_remote_process_with_receipt_native(
                     RemoteProcessStartNative {
                         task_id: context.request.task_id.clone(),
                         request_id: context.request.request_id.clone(),
@@ -505,7 +488,7 @@ impl NativeToolEngine {
                         known_hosts_path: known_hosts_path.to_path_buf(),
                         timeout,
                     },
-                    pid_file,
+                    receipt,
                     database.clone(),
                     binding.clone(),
                 )?

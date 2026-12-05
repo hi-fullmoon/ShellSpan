@@ -31,9 +31,11 @@ mod port_forward;
 mod redaction;
 mod remote_fs;
 mod remote_health;
+mod remote_runtime_dir;
 mod remote_sandbox;
 mod runbook;
 mod session;
+mod sftp_orphans;
 mod sftp_pool;
 mod sudo_policy;
 pub mod terminal_broker;
@@ -77,11 +79,10 @@ pub(crate) use local_fs::{
 };
 pub(crate) use path_utils::{portable_local_path, posix_join, shellspan_data_dir};
 pub(crate) use remote_fs::{
-    copy_remote_path_blocking, copy_remote_to_remote_blocking, create_remote_entry_blocking,
-    delete_remote_path_blocking, download_remote_paths_blocking, list_remote_directory_blocking,
-    open_remote_file_blocking, read_remote_file_blocking, rename_remote_path_blocking,
-    resolve_remote_entry_owners_blocking, update_remote_permissions_blocking,
-    upload_local_paths_blocking, warm_remote_connection_blocking,
+    create_remote_entry_blocking, delete_remote_path_blocking, download_remote_paths_blocking,
+    list_remote_directory_blocking, open_remote_file_blocking, read_remote_file_blocking,
+    rename_remote_path_blocking, resolve_remote_entry_owners_blocking,
+    update_remote_permissions_blocking, warm_remote_connection_blocking,
 };
 pub(crate) use session::{
     classify_closed_reason, is_transport_disconnect_message, run_ssh_session, session_wake_pair,
@@ -544,6 +545,7 @@ pub fn run() {
         .manage(DirectoryRequestRegistry::default())
         .manage(port_forward::PortForwardManager::default())
         .manage(SftpPool::default())
+        .manage(sftp_orphans::SftpOrphanRegistry::default())
         .manage(SftpTransferLimiter::default())
         .manage(RemoteIdentityCache::default())
         .manage(health::HealthState::default())

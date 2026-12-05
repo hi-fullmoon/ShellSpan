@@ -39,6 +39,7 @@ import { promptForMissingKeychainKey } from '@/lib/connections/keychain-key-prom
 import { sshRouteKey } from '@/lib/connections/ssh-route';
 import { normalizePortablePath } from '@/lib/path-utils';
 import { isTransferTargetCurrent } from '@/lib/sftp/transfer-target';
+import { notifyTransferCleanupWarnings } from '@/lib/sftp/transfer-resume';
 import { useAppStore } from '@/stores/appStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useToastStore } from '@/stores/toastStore';
@@ -487,8 +488,8 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
             (item) => item.operationId === operationId,
           );
           if (operation?.status === 'cancelling') {
-            // The backend observed the cancel flag, removed the staged
-            // `.part` file and reported the copy as cancelled.
+            // The backend observed the cancel flag, cleaned up the staged
+            // hidden temp file/tree, and reported the copy as cancelled.
             markOperationCancelled(operationId);
             return;
           }
@@ -650,6 +651,7 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
                 conflictPolicies: currentConflictPolicies,
                 operationId,
               });
+              notifyTransferCleanupWarnings(batchResult.items);
               const failureMessage = summarizeFailedItems('upload', batchResult);
               if (failureMessage) {
                 const failedSources = new Set(

@@ -1,6 +1,7 @@
 use crate::connection::{
     connect_sftp, connect_sftp_with_abort, connect_ssh_session_with_abort, TransferTimeoutGuard,
 };
+use crate::db::SftpRemoteOrphanKind;
 use crate::directory_request_registry::{
     ensure_directory_request_current, with_connection_lock_if_current,
 };
@@ -19,6 +20,7 @@ use crate::models::{
 };
 use crate::portable_local_path;
 use crate::posix_join;
+use crate::sftp_orphans::{SftpOrphanContext, SftpOrphanLease};
 use crate::sftp_pool::{connection_key, SftpPool};
 use base64::Engine;
 use libssh2_sys::{LIBSSH2_ERROR_EAGAIN, LIBSSH2_ERROR_FILE, LIBSSH2_FX_NO_SUCH_FILE};
@@ -27,6 +29,7 @@ use ssh2::{ErrorCode, FileStat, OpenFlags, OpenType, RenameFlags, Session, Sftp}
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
+    ffi::OsString,
     fs,
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -49,6 +52,8 @@ const OPEN_TEMP_RETENTION: Duration = Duration::from_secs(60 * 60 * 24);
 const MAX_REMOTE_RECURSION_DEPTH: u32 = 512;
 const MAX_LOCAL_UPLOAD_RECURSION_DEPTH: u32 = 512;
 const MAX_REMOTE_DIRECTORY_ENTRIES: usize = 100_000;
+const REMOTE_CLEANUP_BATCH_SIZE: usize = 512;
+const MAX_CLEANUP_FAILURES_PER_DIR: usize = 32;
 const OPEN_FILE_SIZE_LIMIT: u64 = 200 * 1024 * 1024;
 const REMOTE_FILE_READ_BUFFER_SIZE: usize = 64 * 1024;
 
@@ -999,14 +1004,15 @@ fn delete_remote_path_inner(
     Ok(())
 }
 
-pub(crate) fn copy_remote_path_blocking(
+pub(crate) fn copy_remote_path_blocking_with_orphans(
     request: CopyRemotePathRequest,
     cancel_flag: Arc<AtomicBool>,
     pool: Option<&SftpPool>,
     known_hosts: Option<&Path>,
+    orphans: &SftpOrphanContext,
 ) -> Result<(), RemoteFsError> {
     let connection = request.connection.clone();
-    let result = copy_remote_path_inner(request, cancel_flag, known_hosts);
+    let result = copy_remote_path_inner(request, cancel_flag, known_hosts, orphans);
     if let Err(ref error) = result {
         if let Some(pool) = pool {
             if is_connection_error(error) {
@@ -1021,6 +1027,7 @@ fn copy_remote_path_inner(
     request: CopyRemotePathRequest,
     cancel_flag: Arc<AtomicBool>,
     known_hosts: Option<&Path>,
+    orphans: &SftpOrphanContext,
 ) -> Result<(), RemoteFsError> {
     let mut metrics = TransferBatchMetrics::new("remote_copy", request.operation_id.clone());
     // Same-host copies hold the connection for the whole (potentially long)
@@ -1077,16 +1084,53 @@ fn copy_remote_path_inner(
     let mut scan_stats = RemoteCopyScanStats::default();
     metrics.start_phase(TransferPhase::Transfer);
     let mut transfer_buffer = new_transfer_buffer();
-    let result = copy_remote_entry_to_path(
-        &connected.sftp,
-        source_path,
-        &destination_path,
-        source_stat,
-        0,
-        &cancel_flag,
-        &mut scan_stats,
-        &mut transfer_buffer,
-    );
+    let result = if kind_from_permissions(source_stat.perm) == RemoteFileKind::Directory {
+        stage_remote_tree(&connected.sftp, &destination_path, orphans, |payload| {
+            let mut deferred_dir_perms = Vec::new();
+            let tree_orphans = SftpOrphanContext::none();
+            copy_remote_entry_to_path(
+                &connected.sftp,
+                source_path,
+                payload,
+                source_stat,
+                0,
+                &cancel_flag,
+                &mut scan_stats,
+                &mut transfer_buffer,
+                &mut deferred_dir_perms,
+                &tree_orphans,
+            )?;
+            if cancel_flag.load(AtomicOrdering::SeqCst) {
+                return Err(RemoteFsError::Other {
+                    message: "remote copy cancelled".to_string(),
+                });
+            }
+            apply_deferred_directory_metadata(&connected.sftp, &deferred_dir_perms);
+            finalize_remote_copy_staging(
+                &connected.sftp,
+                payload,
+                &destination_path,
+                false,
+                false,
+                orphans,
+            )
+            .map(|_| ())
+        })
+    } else {
+        let mut deferred_dir_perms = Vec::new();
+        copy_remote_entry_to_path(
+            &connected.sftp,
+            source_path,
+            &destination_path,
+            source_stat,
+            0,
+            &cancel_flag,
+            &mut scan_stats,
+            &mut transfer_buffer,
+            &mut deferred_dir_perms,
+            orphans,
+        )
+    };
     metrics.set_inventory(scan_stats.total_bytes, scan_stats.total_files);
     result?;
     metrics.start_phase(TransferPhase::Finalize);
@@ -1094,16 +1138,23 @@ fn copy_remote_path_inner(
     Ok(())
 }
 
-pub(crate) fn upload_local_paths_blocking(
+pub(crate) fn upload_local_paths_blocking_with_orphans(
     app: AppHandle,
     request: UploadLocalPathsRequest,
     cancel_flag: Arc<AtomicBool>,
     pool: Option<&SftpPool>,
+    orphans: &SftpOrphanContext,
 ) -> Result<TransferBatchResult, RemoteFsError> {
     let connection = request.connection.clone();
     let known_hosts = crate::known_hosts::known_hosts_path(&app)
         .map_err(|message| RemoteFsError::Other { message })?;
-    let result = upload_local_paths_inner(app, request, cancel_flag, Some(&known_hosts));
+    let result = upload_local_paths_inner_with_orphans(
+        app,
+        request,
+        cancel_flag,
+        Some(&known_hosts),
+        orphans,
+    );
     if let Some(pool) = pool {
         match &result {
             Err(error) if is_connection_error(error) => pool.invalidate(&connection),
@@ -1114,11 +1165,28 @@ pub(crate) fn upload_local_paths_blocking(
     result
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn upload_local_paths_inner<E: TransferEventEmitter>(
     emitter: E,
     request: UploadLocalPathsRequest,
     cancel_flag: Arc<AtomicBool>,
     known_hosts: Option<&Path>,
+) -> Result<TransferBatchResult, RemoteFsError> {
+    upload_local_paths_inner_with_orphans(
+        emitter,
+        request,
+        cancel_flag,
+        known_hosts,
+        &SftpOrphanContext::none(),
+    )
+}
+
+fn upload_local_paths_inner_with_orphans<E: TransferEventEmitter>(
+    emitter: E,
+    request: UploadLocalPathsRequest,
+    cancel_flag: Arc<AtomicBool>,
+    known_hosts: Option<&Path>,
+    orphans: &SftpOrphanContext,
 ) -> Result<TransferBatchResult, RemoteFsError> {
     if request.local_paths.is_empty() {
         return Err(RemoteFsError::Other {
@@ -1193,6 +1261,7 @@ fn upload_local_paths_inner<E: TransferEventEmitter>(
             .copied()
             .unwrap_or(UploadConflictPolicy::Fail);
         let source_path = path_to_string(local_path);
+        let mut item_warnings = Vec::new();
         match upload_single_local_path(
             &connected.sftp,
             local_path,
@@ -1202,18 +1271,22 @@ fn upload_local_paths_inner<E: TransferEventEmitter>(
             &mut known_remote_directories,
             &mut progress,
             &mut transfer_buffer,
+            orphans,
+            &mut item_warnings,
         ) {
             Ok(Some(destination_path)) => items.push(TransferItemResult {
                 source_path,
                 destination_path: Some(path_to_string(&destination_path)),
                 status: TransferItemStatus::Completed,
                 error: None,
+                warnings: item_warnings,
             }),
             Ok(None) => items.push(TransferItemResult {
                 source_path,
                 destination_path: None,
                 status: TransferItemStatus::Skipped,
                 error: None,
+                warnings: Vec::new(),
             }),
             Err(error) => {
                 if let Err(message) = progress.ensure_not_cancelled() {
@@ -1225,6 +1298,7 @@ fn upload_local_paths_inner<E: TransferEventEmitter>(
                     destination_path: None,
                     status: TransferItemStatus::Failed,
                     error: Some(remote_fs_error_message(&error)),
+                    warnings: item_warnings,
                 });
             }
         }
@@ -1249,6 +1323,7 @@ fn upload_local_paths_inner<E: TransferEventEmitter>(
     Ok(batch)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn upload_single_local_path<E: TransferEventEmitter>(
     sftp: &Sftp,
     local_path: &Path,
@@ -1258,6 +1333,8 @@ fn upload_single_local_path<E: TransferEventEmitter>(
     known_remote_directories: &mut RemoteDirectoryCache,
     progress: &mut UploadProgressTracker<E>,
     transfer_buffer: &mut [u8],
+    orphans: &SftpOrphanContext,
+    warnings: &mut Vec<String>,
 ) -> Result<Option<PathBuf>, RemoteFsError> {
     let file_name = local_path
         .file_name()
@@ -1276,12 +1353,13 @@ fn upload_single_local_path<E: TransferEventEmitter>(
     if conflict_policy == UploadConflictPolicy::Replace
         && fs::symlink_metadata(local_path).is_ok_and(|metadata| metadata.is_dir())
     {
-        stage_remote_tree(sftp, &destination_path, |payload| {
+        let replace_warning = stage_remote_tree(sftp, &destination_path, orphans, |payload| {
             let mut staging_directories = RemoteDirectoryCache::new(
                 payload
                     .parent()
                     .expect("remote staging payload has a parent"),
             );
+            let tree_orphans = SftpOrphanContext::none();
             upload_local_entry_to_path(
                 sftp,
                 local_path,
@@ -1290,6 +1368,8 @@ fn upload_single_local_path<E: TransferEventEmitter>(
                 &mut staging_directories,
                 progress,
                 transfer_buffer,
+                &tree_orphans,
+                warnings,
             )?;
             progress
                 .ensure_not_cancelled()
@@ -1297,8 +1377,11 @@ fn upload_single_local_path<E: TransferEventEmitter>(
             progress
                 .set_phase(TransferProgressPhase::Finalizing)
                 .map_err(|message| RemoteFsError::Other { message })?;
-            finalize_remote_copy_staging(sftp, payload, &destination_path, true, true)
+            finalize_remote_copy_staging(sftp, payload, &destination_path, true, true, orphans)
         })?;
+        if let Some(warning) = replace_warning {
+            warnings.push(warning);
+        }
         known_remote_directories.forget_tree(&destination_path);
     } else {
         upload_local_entry_to_path(
@@ -1309,6 +1392,8 @@ fn upload_single_local_path<E: TransferEventEmitter>(
             known_remote_directories,
             progress,
             transfer_buffer,
+            orphans,
+            warnings,
         )?;
     }
     existing_names.insert(destination_name);
@@ -1493,12 +1578,14 @@ fn download_remote_paths_inner<E: TransferEventEmitter>(
                 destination_path: Some(destination_path),
                 status: TransferItemStatus::Completed,
                 error: None,
+                warnings: Vec::new(),
             }),
             Ok(None) => items.push(TransferItemResult {
                 source_path,
                 destination_path: None,
                 status: TransferItemStatus::Skipped,
                 error: None,
+                warnings: Vec::new(),
             }),
             Err(error) => {
                 if let Err(message) = progress.ensure_not_cancelled() {
@@ -1510,6 +1597,7 @@ fn download_remote_paths_inner<E: TransferEventEmitter>(
                     destination_path: None,
                     status: TransferItemStatus::Failed,
                     error: Some(remote_fs_error_message(&error)),
+                    warnings: Vec::new(),
                 });
             }
         }
@@ -2136,7 +2224,27 @@ fn copy_remote_download_data<E: TransferEventEmitter>(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn copy_remote_to_remote_blocking<E: TransferEventEmitter>(
+    emitter: E,
+    request: CopyRemoteToRemoteRequest,
+    cancel_flag: Arc<AtomicBool>,
+    // Copies run on dedicated connections (pool: None), so the pool is never
+    // used here; the parameter is kept for a uniform *_blocking signature.
+    pool: Option<&SftpPool>,
+    known_hosts: Option<&Path>,
+) -> Result<TransferBatchResult, RemoteFsError> {
+    copy_remote_to_remote_blocking_with_orphans(
+        emitter,
+        request,
+        cancel_flag,
+        pool,
+        known_hosts,
+        &SftpOrphanContext::none(),
+    )
+}
+
+pub(crate) fn copy_remote_to_remote_blocking_with_orphans<E: TransferEventEmitter>(
     emitter: E,
     request: CopyRemoteToRemoteRequest,
     cancel_flag: Arc<AtomicBool>,
@@ -2144,6 +2252,7 @@ pub(crate) fn copy_remote_to_remote_blocking<E: TransferEventEmitter>(
     // used here; the parameter is kept for a uniform *_blocking signature.
     _pool: Option<&SftpPool>,
     known_hosts: Option<&Path>,
+    orphans: &SftpOrphanContext,
 ) -> Result<TransferBatchResult, RemoteFsError> {
     if request.source_paths.is_empty() {
         return Err(RemoteFsError::Other {
@@ -2192,6 +2301,7 @@ pub(crate) fn copy_remote_to_remote_blocking<E: TransferEventEmitter>(
                 &connected.sftp,
                 true,
                 &mut metrics,
+                orphans,
             )
         } else {
             // Cross-host copies hold both connections for the whole transfer, so each
@@ -2233,6 +2343,7 @@ pub(crate) fn copy_remote_to_remote_blocking<E: TransferEventEmitter>(
                 &destination.sftp,
                 same_server,
                 &mut metrics,
+                orphans,
             )
         };
     metrics.finish(result.as_ref().map_or("failed", transfer_batch_status));
@@ -2272,6 +2383,7 @@ fn remote_copy_destination_action(policy: UploadConflictPolicy) -> RemoteCopyDes
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn copy_remote_to_remote_with_sftp<E: TransferEventEmitter>(
     emitter: E,
     request: CopyRemoteToRemoteRequest,
@@ -2280,6 +2392,7 @@ fn copy_remote_to_remote_with_sftp<E: TransferEventEmitter>(
     destination: &Sftp,
     same_server: bool,
     metrics: &mut TransferBatchMetrics,
+    orphans: &SftpOrphanContext,
 ) -> Result<TransferBatchResult, RemoteFsError> {
     let destination_directory = Path::new(&request.destination_directory);
     if cancel_flag.load(AtomicOrdering::SeqCst) {
@@ -2318,12 +2431,12 @@ fn copy_remote_to_remote_with_sftp<E: TransferEventEmitter>(
                 scan_stats.combine(task.manifest.remote_copy_stats());
                 tasks.push(task);
             }
-            Ok(None) => items.push((index, remote_copy_item(source_path, Ok(None)))),
+            Ok(None) => items.push((index, remote_copy_item(source_path, Ok(None), Vec::new()))),
             Err(error) => {
                 if cancel_flag.load(AtomicOrdering::SeqCst) {
                     return Err(RemoteManifestPurpose::RemoteCopy.cancellation_error());
                 }
-                items.push((index, remote_copy_item(source_path, Err(error))));
+                items.push((index, remote_copy_item(source_path, Err(error), Vec::new())));
             }
         }
     }
@@ -2345,12 +2458,15 @@ fn copy_remote_to_remote_with_sftp<E: TransferEventEmitter>(
         progress
             .set_phase(TransferProgressPhase::Transferring)
             .map_err(|message| RemoteFsError::Other { message })?;
+        let mut item_warnings = Vec::new();
         let result = execute_remote_copy(
             source,
             destination,
             &task,
             &mut progress,
             &mut transfer_buffer,
+            orphans,
+            &mut item_warnings,
         )
         .map(|()| Some(path_to_string(&task.destination_path)));
         if result.is_err() {
@@ -2360,7 +2476,7 @@ fn copy_remote_to_remote_with_sftp<E: TransferEventEmitter>(
         }
         items.push((
             task.index,
-            remote_copy_item(&request.source_paths[task.index], result),
+            remote_copy_item(&request.source_paths[task.index], result, item_warnings),
         ));
     }
 
@@ -2380,6 +2496,7 @@ fn copy_remote_to_remote_with_sftp<E: TransferEventEmitter>(
 fn remote_copy_item(
     source_path: &str,
     result: Result<Option<String>, RemoteFsError>,
+    warnings: Vec<String>,
 ) -> TransferItemResult {
     let (status, destination_path, error) = match result {
         Ok(Some(path)) => (TransferItemStatus::Completed, Some(path), None),
@@ -2392,6 +2509,7 @@ fn remote_copy_item(
         destination_path,
         status,
         error,
+        warnings,
     }
 }
 
@@ -2467,12 +2585,17 @@ fn execute_remote_copy<E: TransferEventEmitter>(
     task: &RemoteCopyTask,
     progress: &mut RemoteCopyProgressTracker<E>,
     transfer_buffer: &mut [u8],
+    orphans: &SftpOrphanContext,
+    warnings: &mut Vec<String>,
 ) -> Result<(), RemoteFsError> {
     let copy = |path: &Path,
                 allow_overwrite,
                 replace_any,
                 progress: &mut RemoteCopyProgressTracker<E>,
-                transfer_buffer: &mut [u8]| {
+                transfer_buffer: &mut [u8],
+                deferred_dir_perms: &mut Vec<(PathBuf, FileStat)>,
+                entry_orphans: &SftpOrphanContext,
+                warnings: &mut Vec<String>| {
         copy_remote_entry_between(
             source,
             destination,
@@ -2482,35 +2605,62 @@ fn execute_remote_copy<E: TransferEventEmitter>(
             replace_any,
             progress,
             transfer_buffer,
+            deferred_dir_perms,
+            entry_orphans,
+            warnings,
         )
     };
     if kind_from_permissions(task.manifest.stat.perm) == RemoteFileKind::Directory
         && (!task.allow_overwrite || task.replace_any)
     {
-        return stage_remote_tree(destination, &task.destination_path, |payload| {
-            copy(payload, false, false, progress, transfer_buffer)?;
-            progress
-                .ensure_not_cancelled()
-                .map_err(|message| RemoteFsError::Other { message })?;
-            progress
-                .set_phase(TransferProgressPhase::Finalizing)
-                .map_err(|message| RemoteFsError::Other { message })?;
-            finalize_remote_copy_staging(
-                destination,
-                payload,
-                &task.destination_path,
-                task.allow_overwrite,
-                task.replace_any,
-            )
-        });
+        let replace_warning =
+            stage_remote_tree(destination, &task.destination_path, orphans, |payload| {
+                let mut deferred_dir_perms = Vec::new();
+                let tree_orphans = SftpOrphanContext::none();
+                copy(
+                    payload,
+                    false,
+                    false,
+                    progress,
+                    transfer_buffer,
+                    &mut deferred_dir_perms,
+                    &tree_orphans,
+                    warnings,
+                )?;
+                progress
+                    .ensure_not_cancelled()
+                    .map_err(|message| RemoteFsError::Other { message })?;
+                apply_deferred_directory_metadata(destination, &deferred_dir_perms);
+                progress
+                    .set_phase(TransferProgressPhase::Finalizing)
+                    .map_err(|message| RemoteFsError::Other { message })?;
+                finalize_remote_copy_staging(
+                    destination,
+                    payload,
+                    &task.destination_path,
+                    task.allow_overwrite,
+                    task.replace_any,
+                    orphans,
+                )
+            })?;
+        if let Some(warning) = replace_warning {
+            warnings.push(warning);
+        }
+        return Ok(());
     }
+    let mut deferred_dir_perms = Vec::new();
     copy(
         &task.destination_path,
         task.allow_overwrite,
         task.replace_any,
         progress,
         transfer_buffer,
-    )
+        &mut deferred_dir_perms,
+        orphans,
+        warnings,
+    )?;
+    apply_deferred_directory_metadata(destination, &deferred_dir_perms);
+    Ok(())
 }
 
 fn canonical_remote_entry(sftp: &Sftp, path: &Path) -> Result<PathBuf, RemoteFsError> {
@@ -2553,6 +2703,7 @@ fn validate_same_connection_copy_destination(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn copy_remote_entry_between<E: TransferEventEmitter>(
     source: &Sftp,
     destination: &Sftp,
@@ -2562,6 +2713,9 @@ fn copy_remote_entry_between<E: TransferEventEmitter>(
     replace_any: bool,
     progress: &mut RemoteCopyProgressTracker<E>,
     transfer_buffer: &mut [u8],
+    deferred_dir_perms: &mut Vec<(PathBuf, FileStat)>,
+    orphans: &SftpOrphanContext,
+    warnings: &mut Vec<String>,
 ) -> Result<(), RemoteFsError> {
     let source_path = manifest.source_path.as_path();
     progress
@@ -2574,7 +2728,10 @@ fn copy_remote_entry_between<E: TransferEventEmitter>(
     match kind_from_permissions(stat.perm) {
         RemoteFileKind::Directory => {
             // Overwrite merges into an existing destination directory; only
-            // create it when it is missing.
+            // create it when it is missing. Keep newly created directories
+            // owner-writable during transfer and restore strict source modes
+            // bottom-up once all children succeed so read-only subtrees never
+            // block writes or failure cleanup.
             let destination_is_directory = destination
                 .lstat(destination_path)
                 .map(|destination_stat| {
@@ -2582,8 +2739,9 @@ fn copy_remote_entry_between<E: TransferEventEmitter>(
                 })
                 .unwrap_or(false);
             if !(allow_overwrite && destination_is_directory) {
+                let working_mode = (stat.perm.unwrap_or(0o755) & 0o777) | 0o700;
                 destination
-                    .mkdir(destination_path, stat.perm.unwrap_or(0o755) as i32)
+                    .mkdir(destination_path, working_mode as i32)
                     .map_err(|error| RemoteFsError::Other {
                         message: format!("failed to create remote copy directory: {error}"),
                     })?;
@@ -2605,19 +2763,12 @@ fn copy_remote_entry_between<E: TransferEventEmitter>(
                     replace_any,
                     progress,
                     transfer_buffer,
+                    deferred_dir_perms,
+                    orphans,
+                    warnings,
                 )?;
             }
-            let _ = destination.setstat(
-                destination_path,
-                FileStat {
-                    size: None,
-                    uid: None,
-                    gid: None,
-                    perm: stat.perm,
-                    atime: stat.atime,
-                    mtime: stat.mtime,
-                },
-            );
+            deferred_dir_perms.push((destination_path.to_path_buf(), stat.clone()));
         }
         RemoteFileKind::Symlink => {
             let target = source
@@ -2629,6 +2780,7 @@ fn copy_remote_entry_between<E: TransferEventEmitter>(
                 .ensure_not_cancelled()
                 .map_err(|message| RemoteFsError::Other { message })?;
             let temp_path = remote_copy_staging_path(destination_path);
+            let temp_lease = orphans.track(&temp_path, SftpRemoteOrphanKind::File);
             let mut staged = false;
             let result = (|| {
                 destination
@@ -2646,15 +2798,28 @@ fn copy_remote_entry_between<E: TransferEventEmitter>(
                     destination_path,
                     allow_overwrite,
                     replace_any,
+                    orphans,
                 )
             })();
-            if staged && result.is_err() {
-                let _ = destination.unlink(&temp_path);
+            match result {
+                Ok(warning) => {
+                    temp_lease.mark_resolved();
+                    if let Some(warning) = warning {
+                        warnings.push(warning);
+                    }
+                }
+                Err(error) => {
+                    if staged {
+                        unlink_remote_temp_file(destination, &temp_path, temp_lease);
+                    } else if !is_connection_error(&error) {
+                        temp_lease.mark_resolved();
+                    }
+                    return Err(error);
+                }
             }
-            result?;
         }
         _ => {
-            copy_remote_file_between(
+            if let Some(warning) = copy_remote_file_between(
                 source,
                 destination,
                 source_path,
@@ -2664,7 +2829,10 @@ fn copy_remote_entry_between<E: TransferEventEmitter>(
                 replace_any,
                 progress,
                 transfer_buffer,
-            )?;
+                orphans,
+            )? {
+                warnings.push(warning);
+            }
         }
     }
     progress
@@ -2680,6 +2848,7 @@ fn copy_remote_entry_between<E: TransferEventEmitter>(
 /// never leaves a partial file under the real name. Its unique staging path is
 /// never mistaken for another operation's source; retries within this operation
 /// reuse the same path and can still resume from their last offset.
+#[allow(clippy::too_many_arguments)]
 fn copy_remote_file_between<E: TransferEventEmitter>(
     source: &Sftp,
     destination: &Sftp,
@@ -2690,8 +2859,10 @@ fn copy_remote_file_between<E: TransferEventEmitter>(
     replace_any: bool,
     progress: &mut RemoteCopyProgressTracker<E>,
     transfer_buffer: &mut [u8],
-) -> Result<(), RemoteFsError> {
+    orphans: &SftpOrphanContext,
+) -> Result<Option<String>, RemoteFsError> {
     let temp_path = remote_copy_staging_path(destination_path);
+    let temp_lease = orphans.track(&temp_path, SftpRemoteOrphanKind::File);
     let source_size = source_stat.size.unwrap_or(0);
     // Bytes already credited in the progress total for this file, so a resume
     // offset is credited exactly once no matter how many attempts run.
@@ -2727,9 +2898,10 @@ fn copy_remote_file_between<E: TransferEventEmitter>(
         }
     };
     if let Err(error) = result {
-        // Graceful failures and cancellations remove the temp file; only a
-        // crash or kill leaves a uniquely named, recognizable hidden orphan.
-        let _ = destination.unlink(&temp_path);
+        // Graceful failures and cancellations remove the temp file; if the
+        // connection is already dead, the orphan journal retains the entry
+        // for cleanup on next reconnect.
+        unlink_remote_temp_file(destination, &temp_path, temp_lease);
         return Err(error);
     }
     if let Err(error) = destination.setstat(
@@ -2749,20 +2921,26 @@ fn copy_remote_file_between<E: TransferEventEmitter>(
         );
     }
     if let Err(message) = progress.ensure_not_cancelled() {
-        let _ = destination.unlink(&temp_path);
+        unlink_remote_temp_file(destination, &temp_path, temp_lease);
         return Err(RemoteFsError::Other { message });
     }
-    let result = finalize_remote_copy_staging(
+    match finalize_remote_copy_staging(
         destination,
         &temp_path,
         destination_path,
         allow_overwrite,
         replace_any,
-    );
-    if result.is_err() {
-        let _ = destination.unlink(&temp_path);
+        orphans,
+    ) {
+        Ok(warning) => {
+            temp_lease.mark_resolved();
+            Ok(warning)
+        }
+        Err(error) => {
+            unlink_remote_temp_file(destination, &temp_path, temp_lease);
+            Err(error)
+        }
     }
-    result
 }
 
 fn remote_copy_rename_flags(allow_overwrite: bool) -> RenameFlags {
@@ -2780,7 +2958,8 @@ fn finalize_remote_copy_staging(
     destination_path: &Path,
     allow_overwrite: bool,
     replace_any: bool,
-) -> Result<(), RemoteFsError> {
+    orphans: &SftpOrphanContext,
+) -> Result<Option<String>, RemoteFsError> {
     // Be explicit about overwrite: ssh2 treats `None` as
     // ATOMIC|OVERWRITE|NATIVE, which would violate Fail semantics if another
     // client created the destination during the scan/transfer window.
@@ -2789,13 +2968,14 @@ fn finalize_remote_copy_staging(
         destination_path,
         Some(remote_copy_rename_flags(allow_overwrite)),
     ) {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(None),
         Err(first_error) if allow_overwrite => finalize_remote_copy_with_backup(
             destination,
             temp_path,
             destination_path,
             replace_any,
             &first_error,
+            orphans,
         ),
         Err(error) => Err(RemoteFsError::Other {
             message: format!(
@@ -2812,7 +2992,8 @@ fn finalize_remote_copy_with_backup(
     destination_path: &Path,
     replace_any: bool,
     first_error: &ssh2::Error,
-) -> Result<(), RemoteFsError> {
+    orphans: &SftpOrphanContext,
+) -> Result<Option<String>, RemoteFsError> {
     let destination_stat =
         destination
             .lstat(destination_path)
@@ -2832,40 +3013,52 @@ fn finalize_remote_copy_with_backup(
     }
 
     let backup_path = remote_copy_backup_path(destination_path);
-    destination
-        .rename(
-            destination_path,
-            &backup_path,
-            Some(remote_copy_rename_flags(false)),
-        )
-        .map_err(|error| RemoteFsError::Other {
+    let backup_lease = orphans.track(&backup_path, SftpRemoteOrphanKind::Backup);
+    if let Err(error) = destination.rename(
+        destination_path,
+        &backup_path,
+        Some(remote_copy_rename_flags(false)),
+    ) {
+        let mapped = RemoteFsError::Other {
             message: format!(
                 "failed to preserve remote copy target {} after rename error {first_error}: {error}",
                 destination_path.display()
             ),
-        })?;
+        };
+        if !is_connection_error(&mapped) {
+            backup_lease.mark_resolved();
+        }
+        return Err(mapped);
+    }
 
     match destination.rename(
         temp_path,
         destination_path,
         Some(remote_copy_rename_flags(false)),
     ) {
-        Ok(()) => {
-            if let Err(error) = remove_remote_entry_simple(destination, &backup_path) {
+        Ok(()) => match remove_remote_orphan_entry(destination, &backup_path) {
+            Ok(_) => {
+                backup_lease.mark_resolved();
+                Ok(None)
+            }
+            Err(error) => {
                 warn!(
                     "Remote copy completed but failed to remove backup {}: {error:?}",
                     backup_path.display()
                 );
+                Ok(Some(backup_cleanup_warning_message(&backup_path)))
             }
-            Ok(())
-        }
+        },
         Err(error) => {
             let rollback = match destination.rename(
                 &backup_path,
                 destination_path,
                 Some(remote_copy_rename_flags(false)),
             ) {
-                Ok(()) => "previous target restored".to_string(),
+                Ok(()) => {
+                    backup_lease.mark_resolved();
+                    "previous target restored".to_string()
+                }
                 Err(rollback_error) => format!(
                     "failed to restore previous target from {}: {rollback_error}",
                     backup_path.display()
@@ -3056,28 +3249,281 @@ fn upload_backup_path(destination_path: &Path) -> PathBuf {
     unique_remote_hidden_path(destination_path, "upload-backup")
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OrphanRemovalOutcome {
+    Removed,
+    AlreadyMissing,
+}
+
+fn backup_cleanup_warning_message(backup_path: &Path) -> String {
+    path_to_string(backup_path)
+}
+
+fn unlink_remote_temp_file(sftp: &Sftp, temp_path: &Path, lease: SftpOrphanLease) {
+    match sftp.unlink(temp_path) {
+        Ok(()) => lease.mark_resolved(),
+        Err(error) if is_remote_path_missing(&error) => lease.mark_resolved(),
+        Err(error) => {
+            warn!(
+                "Failed to remove remote temp file {}: {error}",
+                temp_path.display()
+            );
+        }
+    }
+}
+
+fn apply_deferred_directory_metadata(sftp: &Sftp, directories: &[(PathBuf, FileStat)]) {
+    for (path, stat) in directories {
+        if let Err(error) = sftp.setstat(
+            path,
+            FileStat {
+                size: None,
+                uid: None,
+                gid: None,
+                perm: stat.perm,
+                atime: stat.atime,
+                mtime: stat.mtime,
+            },
+        ) {
+            warn!(
+                "failed to restore remote directory metadata path={}: {error}",
+                path.display()
+            );
+        }
+    }
+}
+
 fn stage_remote_tree<T>(
     sftp: &Sftp,
     destination: &Path,
+    orphans: &SftpOrphanContext,
     write: impl FnOnce(&Path) -> Result<T, RemoteFsError>,
 ) -> Result<T, RemoteFsError> {
     let staging = unique_remote_hidden_path(destination, "tree");
-    sftp.mkdir(&staging, 0o700)
-        .map_err(|error| RemoteFsError::Other {
+    let staging_lease = orphans.track(&staging, SftpRemoteOrphanKind::Tree);
+    if let Err(error) = sftp.mkdir(&staging, 0o700) {
+        let mapped = RemoteFsError::Other {
             message: format!("failed to create remote staging directory: {error}"),
-        })?;
+        };
+        if !is_connection_error(&mapped) {
+            staging_lease.mark_resolved();
+        }
+        return Err(mapped);
+    }
     let result = write(&remote_join(&staging, "payload"));
-    if let Err(error) = remove_remote_entry_simple(sftp, &staging) {
-        warn!(
-            "Failed to remove remote staging directory {}: {error:?}",
-            staging.display()
-        );
+    match remove_remote_orphan_entry(sftp, &staging) {
+        Ok(_) => staging_lease.mark_resolved(),
+        Err(error) => {
+            warn!(
+                "Failed to remove remote staging directory {}: {error:?}",
+                staging.display()
+            );
+        }
     }
     result
 }
 
+#[cfg(test)]
 fn remove_remote_entry_simple(sftp: &Sftp, path: &Path) -> Result<(), RemoteFsError> {
-    remove_remote_entry_simple_with_perm(sftp, path, None)
+    remove_remote_tree_entry(sftp, path, None, 0)
+}
+
+pub(crate) fn remove_remote_orphan_entry(
+    sftp: &Sftp,
+    path: &Path,
+) -> Result<OrphanRemovalOutcome, RemoteFsError> {
+    let stat = match sftp.lstat(path) {
+        Ok(stat) => stat,
+        Err(error) if is_remote_path_missing(&error) => {
+            return Ok(OrphanRemovalOutcome::AlreadyMissing);
+        }
+        Err(error) => {
+            return Err(RemoteFsError::Other {
+                message: format!("failed to inspect remote orphan path: {error}"),
+            });
+        }
+    };
+    remove_remote_tree_entry(sftp, path, stat.perm, 0)?;
+    Ok(OrphanRemovalOutcome::Removed)
+}
+
+fn validate_remote_cleanup_child_name(filename: &Path) -> Result<Option<OsString>, RemoteFsError> {
+    let name = filename.as_os_str();
+    if name == "." || name == ".." {
+        return Ok(None);
+    }
+    #[cfg(unix)]
+    let raw_bytes: &[u8] = {
+        use std::os::unix::ffi::OsStrExt;
+        name.as_bytes()
+    };
+    #[cfg(not(unix))]
+    let owned = name.to_string_lossy();
+    #[cfg(not(unix))]
+    let raw_bytes: &[u8] = owned.as_bytes();
+
+    if raw_bytes.is_empty()
+        || raw_bytes
+            .iter()
+            .any(|byte| matches!(byte, b'/' | b'\\' | b'\0'))
+    {
+        return Err(RemoteFsError::Other {
+            message: format!(
+                "remote server returned an unsafe directory entry name during cleanup: {:?}",
+                filename
+            ),
+        });
+    }
+    Ok(Some(name.to_os_string()))
+}
+
+fn remote_join_os(parent: &Path, child: &OsString) -> PathBuf {
+    if parent == Path::new("/") {
+        let mut joined = OsString::from("/");
+        joined.push(child);
+        PathBuf::from(joined)
+    } else {
+        let mut joined = parent.as_os_str().to_os_string();
+        #[cfg(unix)]
+        let needs_sep = {
+            use std::os::unix::ffi::OsStrExt;
+            !joined.is_empty() && !joined.as_bytes().ends_with(b"/")
+        };
+        #[cfg(not(unix))]
+        let needs_sep = {
+            let text = joined.to_string_lossy();
+            !text.is_empty() && !text.ends_with('/') && !text.ends_with('\\')
+        };
+        if needs_sep {
+            joined.push("/");
+        }
+        joined.push(child);
+        PathBuf::from(joined)
+    }
+}
+
+fn read_cleanup_directory_batch(
+    sftp: &Sftp,
+    directory: &Path,
+    failed_children: &HashSet<OsString>,
+) -> Result<Vec<(OsString, FileStat)>, RemoteFsError> {
+    let mut dir = sftp
+        .opendir(directory)
+        .map_err(|error| RemoteFsError::Other {
+            message: format!("failed to open remote directory for cleanup: {error}"),
+        })?;
+    let mut batch = Vec::new();
+    while batch.len() < REMOTE_CLEANUP_BATCH_SIZE {
+        match dir.readdir() {
+            Ok((filename, stat)) => {
+                let Some(name) = validate_remote_cleanup_child_name(&filename)? else {
+                    continue;
+                };
+                if failed_children.contains(&name) {
+                    continue;
+                }
+                batch.push((name, stat));
+            }
+            Err(error) if error.code() == ErrorCode::Session(LIBSSH2_ERROR_FILE) => break,
+            Err(error) if error.code() == ErrorCode::Session(LIBSSH2_ERROR_EAGAIN) => {
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => {
+                return Err(RemoteFsError::Other {
+                    message: format!("failed to read remote directory for cleanup: {error}"),
+                });
+            }
+        }
+    }
+    Ok(batch)
+}
+
+fn ensure_cleanup_directory_writable(sftp: &Sftp, path: &Path, perm: Option<u32>) {
+    if perm.is_some_and(|mode| (mode & 0o700) == 0o700) {
+        return;
+    }
+    let writable_mode = perm.map_or(0o700, |mode| (mode & 0o777) | 0o700);
+    let _ = sftp.setstat(
+        path,
+        FileStat {
+            size: None,
+            uid: None,
+            gid: None,
+            perm: Some(writable_mode),
+            atime: None,
+            mtime: None,
+        },
+    );
+}
+
+fn remove_remote_tree_entry(
+    sftp: &Sftp,
+    path: &Path,
+    perm: Option<u32>,
+    depth: u32,
+) -> Result<(), RemoteFsError> {
+    ensure_remote_recursion_depth(depth)?;
+    let perm = match perm {
+        Some(perm) => Some(perm),
+        None => match sftp.lstat(path) {
+            Ok(stat) => stat.perm,
+            Err(error) if is_remote_path_missing(&error) => return Ok(()),
+            Err(error) => {
+                return Err(RemoteFsError::Other {
+                    message: format!("failed to inspect remote destination: {error}"),
+                });
+            }
+        },
+    };
+    if kind_from_permissions(perm) == RemoteFileKind::Directory {
+        ensure_cleanup_directory_writable(sftp, path, perm);
+        let mut failed_children = HashSet::new();
+        let mut first_error: Option<RemoteFsError> = None;
+        loop {
+            let batch = read_cleanup_directory_batch(sftp, path, &failed_children)?;
+            if batch.is_empty() {
+                break;
+            }
+            for (child_name, child_stat) in batch {
+                let child_path = remote_join_os(path, &child_name);
+                if let Err(error) =
+                    remove_remote_tree_entry(sftp, &child_path, child_stat.perm, depth + 1)
+                {
+                    if is_connection_error(&error) {
+                        return Err(error);
+                    }
+                    failed_children.insert(child_name);
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                    if failed_children.len() >= MAX_CLEANUP_FAILURES_PER_DIR {
+                        break;
+                    }
+                }
+            }
+            if failed_children.len() >= MAX_CLEANUP_FAILURES_PER_DIR {
+                break;
+            }
+        }
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+        match sftp.rmdir(path) {
+            Ok(()) => Ok(()),
+            Err(error) if is_remote_path_missing(&error) => Ok(()),
+            Err(error) => Err(RemoteFsError::Other {
+                message: format!("failed to replace remote directory: {error}"),
+            }),
+        }
+    } else {
+        match sftp.unlink(path) {
+            Ok(()) => Ok(()),
+            Err(error) if is_remote_path_missing(&error) => Ok(()),
+            Err(error) => Err(RemoteFsError::Other {
+                message: format!("failed to replace remote file: {error}"),
+            }),
+        }
+    }
 }
 
 fn validate_remote_child_name(filename: &Path) -> Result<Option<String>, RemoteFsError> {
@@ -3132,37 +3578,6 @@ fn safe_readdir_entries(
         }
     }
     Ok(entries)
-}
-
-fn remove_remote_entry_simple_with_perm(
-    sftp: &Sftp,
-    path: &Path,
-    perm: Option<u32>,
-) -> Result<(), RemoteFsError> {
-    let perm = match perm {
-        Some(perm) => Some(perm),
-        None => {
-            sftp.lstat(path)
-                .map_err(|error| RemoteFsError::Other {
-                    message: format!("failed to inspect remote destination: {error}"),
-                })?
-                .perm
-        }
-    };
-    if kind_from_permissions(perm) == RemoteFileKind::Directory {
-        for (child_path, child_stat) in safe_readdir_entries(sftp, path)? {
-            if !should_skip_remote_child(&child_path) {
-                remove_remote_entry_simple_with_perm(sftp, &child_path, child_stat.perm)?;
-            }
-        }
-        sftp.rmdir(path).map_err(|error| RemoteFsError::Other {
-            message: format!("failed to replace remote directory: {error}"),
-        })
-    } else {
-        sftp.unlink(path).map_err(|error| RemoteFsError::Other {
-            message: format!("failed to replace remote file: {error}"),
-        })
-    }
 }
 
 pub(crate) fn open_remote_file_blocking(
@@ -4471,6 +4886,7 @@ fn should_skip_remote_child(path: &Path) -> bool {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn copy_remote_entry_to_path(
     sftp: &Sftp,
     source_path: &Path,
@@ -4480,6 +4896,8 @@ fn copy_remote_entry_to_path(
     cancel_flag: &Arc<AtomicBool>,
     scan_stats: &mut RemoteCopyScanStats,
     transfer_buffer: &mut [u8],
+    deferred_dir_perms: &mut Vec<(PathBuf, FileStat)>,
+    orphans: &SftpOrphanContext,
 ) -> Result<(), RemoteFsError> {
     ensure_remote_recursion_depth(depth)?;
     let kind = kind_from_permissions(source_stat.perm);
@@ -4494,11 +4912,15 @@ fn copy_remote_entry_to_path(
         RemoteFileKind::Directory => {
             if destination_path.starts_with(source_path) {
                 return Err(RemoteFsError::Other {
-                    message: "cannot copy a directory into itself".to_string(),
+                    message: "cannot paste a directory into itself".to_string(),
                 });
             }
 
-            ensure_remote_directory(sftp, destination_path)?;
+            let working_mode = (source_stat.perm.unwrap_or(0o755) & 0o777) | 0o700;
+            sftp.mkdir(destination_path, working_mode as i32)
+                .map_err(|error| RemoteFsError::Other {
+                    message: format!("failed to create remote copy directory: {error}"),
+                })?;
             let entries = safe_readdir_entries(sftp, source_path)?;
             for (child_path, child_stat) in entries {
                 if cancel_flag.load(AtomicOrdering::SeqCst) {
@@ -4521,8 +4943,11 @@ fn copy_remote_entry_to_path(
                     cancel_flag,
                     scan_stats,
                     transfer_buffer,
+                    deferred_dir_perms,
+                    orphans,
                 )?;
             }
+            deferred_dir_perms.push((destination_path.to_path_buf(), source_stat));
             Ok(())
         }
         RemoteFileKind::Symlink => {
@@ -4540,9 +4965,10 @@ fn copy_remote_entry_to_path(
             sftp,
             source_path,
             destination_path,
-            source_stat.size,
+            &source_stat,
             cancel_flag,
             transfer_buffer,
+            orphans,
         ),
     }
 }
@@ -4551,80 +4977,133 @@ fn copy_remote_file(
     sftp: &Sftp,
     source_path: &Path,
     destination_path: &Path,
-    expected_size: Option<u64>,
+    source_stat: &FileStat,
     cancel_flag: &Arc<AtomicBool>,
     transfer_buffer: &mut [u8],
+    orphans: &SftpOrphanContext,
 ) -> Result<(), RemoteFsError> {
     if let Some(parent) = destination_path.parent() {
         ensure_remote_directory(sftp, parent)?;
     }
 
-    // The destination name was reserved by unique_remote_destination, so the
-    // exclusive create never overwrites an existing entry. An interrupted copy
-    // leaves a partial file behind, which is expected.
-    let mut source = sftp
-        .open(source_path)
-        .map_err(|error| RemoteFsError::Other {
-            message: format!("failed to open remote source file: {error}"),
+    // Stage through a private hidden temp file next to the destination so
+    // cancellation, I/O failure, or size verification mismatch never leaves
+    // a corrupt partial file under the final name.
+    let temp_path = remote_copy_staging_path(destination_path);
+    let temp_lease = orphans.track(&temp_path, SftpRemoteOrphanKind::File);
+    let mut created_temp = false;
+    let copy_result = (|| -> Result<(), RemoteFsError> {
+        let mut source = sftp
+            .open(source_path)
+            .map_err(|error| RemoteFsError::Other {
+                message: format!("failed to open remote source file: {error}"),
+            })?;
+        let mut destination = sftp
+            .open_mode(
+                &temp_path,
+                OpenFlags::CREATE | OpenFlags::WRITE | OpenFlags::TRUNCATE | OpenFlags::EXCLUSIVE,
+                0o600,
+                OpenType::File,
+            )
+            .map_err(|error| RemoteFsError::Other {
+                message: format!("failed to create remote copy temp file: {error}"),
+            })?;
+        created_temp = true;
+        loop {
+            if cancel_flag.load(AtomicOrdering::SeqCst) {
+                return Err(RemoteFsError::Other {
+                    message: "remote copy cancelled".to_string(),
+                });
+            }
+            let read = match transfer_chunk(&mut source, &mut destination, transfer_buffer) {
+                Ok(read) => read,
+                Err(TransferChunkError::Read(error)) => {
+                    return Err(RemoteFsError::Other {
+                        message: format!("failed to read remote source file: {error}"),
+                    });
+                }
+                Err(TransferChunkError::Write(error)) => {
+                    return Err(RemoteFsError::Other {
+                        message: format!("failed to copy remote file data: {error}"),
+                    });
+                }
+            };
+            if read == 0 {
+                break;
+            }
+        }
+        destination.flush().map_err(|error| RemoteFsError::Other {
+            message: format!("failed to flush remote copy: {error}"),
         })?;
-    let mut destination = sftp
-        .open_mode(
-            destination_path,
-            OpenFlags::CREATE | OpenFlags::WRITE | OpenFlags::TRUNCATE | OpenFlags::EXCLUSIVE,
-            0o644,
-            OpenType::File,
-        )
-        .map_err(|error| RemoteFsError::Other {
-            message: format!("failed to create remote copy: {error}"),
-        })?;
-    loop {
+        drop(destination);
+
+        if let Some(expected_size) = source_stat.size {
+            let copied_size = sftp
+                .stat(&temp_path)
+                .map_err(|error| RemoteFsError::Other {
+                    message: format!("failed to verify remote copy: {error}"),
+                })?
+                .size
+                .ok_or_else(|| RemoteFsError::Other {
+                    message: "remote server did not report copied file size".to_string(),
+                })?;
+            if copied_size != expected_size {
+                return Err(RemoteFsError::Other {
+                    message: format!(
+                        "remote copy size mismatch: expected {expected_size} bytes, got {copied_size}"
+                    ),
+                });
+            }
+        }
+
+        let target_perm = source_stat.perm.map(|mode| mode & 0o777).unwrap_or(0o644);
+        if let Err(error) = sftp.setstat(
+            &temp_path,
+            FileStat {
+                size: None,
+                uid: None,
+                gid: None,
+                perm: Some(target_perm),
+                atime: source_stat.atime,
+                mtime: source_stat.mtime,
+            },
+        ) {
+            warn!(
+                "failed to preserve remote copy metadata path={}: {error}",
+                temp_path.display()
+            );
+        }
+
         if cancel_flag.load(AtomicOrdering::SeqCst) {
             return Err(RemoteFsError::Other {
                 message: "remote copy cancelled".to_string(),
             });
         }
-        let read = match transfer_chunk(&mut source, &mut destination, transfer_buffer) {
-            Ok(read) => read,
-            Err(TransferChunkError::Read(error)) => {
-                return Err(RemoteFsError::Other {
-                    message: format!("failed to read remote source file: {error}"),
-                });
+
+        sftp.rename(
+            &temp_path,
+            destination_path,
+            Some(RenameFlags::ATOMIC | RenameFlags::NATIVE),
+        )
+        .map_err(|error| RemoteFsError::Other {
+            message: format!("failed to finalize remote copy: {error}"),
+        })
+    })();
+
+    match copy_result {
+        Ok(()) => {
+            temp_lease.mark_resolved();
+            Ok(())
+        }
+        Err(error) => {
+            if created_temp {
+                unlink_remote_temp_file(sftp, &temp_path, temp_lease);
+            } else if !is_connection_error(&error) {
+                temp_lease.mark_resolved();
             }
-            Err(TransferChunkError::Write(error)) => {
-                return Err(RemoteFsError::Other {
-                    message: format!("failed to copy remote file data: {error}"),
-                });
-            }
-        };
-        if read == 0 {
-            break;
+            Err(error)
         }
     }
-    destination.flush().map_err(|error| RemoteFsError::Other {
-        message: format!("failed to flush remote copy: {error}"),
-    })?;
-    drop(destination);
-
-    if let Some(expected_size) = expected_size {
-        let copied_size = sftp
-            .stat(destination_path)
-            .map_err(|error| RemoteFsError::Other {
-                message: format!("failed to verify remote copy: {error}"),
-            })?
-            .size
-            .ok_or_else(|| RemoteFsError::Other {
-                message: "remote server did not report copied file size".to_string(),
-            })?;
-        if copied_size != expected_size {
-            return Err(RemoteFsError::Other {
-                message: format!(
-                    "remote copy size mismatch: expected {expected_size} bytes, got {copied_size}"
-                ),
-            });
-        }
-    }
-
-    Ok(())
 }
 
 fn remote_entry_names(
@@ -4812,6 +5291,7 @@ fn is_private_key_file(path: &std::path::Path) -> bool {
         || name == "id_dsa"
 }
 
+#[allow(clippy::too_many_arguments)]
 fn upload_local_entry_to_path<E: TransferEventEmitter>(
     sftp: &Sftp,
     local_path: &Path,
@@ -4820,6 +5300,8 @@ fn upload_local_entry_to_path<E: TransferEventEmitter>(
     known_remote_directories: &mut RemoteDirectoryCache,
     progress: &mut UploadProgressTracker<E>,
     transfer_buffer: &mut [u8],
+    orphans: &SftpOrphanContext,
+    warnings: &mut Vec<String>,
 ) -> Result<(), RemoteFsError> {
     upload_local_entry_to_path_inner(
         sftp,
@@ -4831,6 +5313,8 @@ fn upload_local_entry_to_path<E: TransferEventEmitter>(
         transfer_buffer,
         true,
         0,
+        orphans,
+        warnings,
     )
 }
 
@@ -4845,6 +5329,8 @@ fn upload_local_entry_to_path_inner<E: TransferEventEmitter>(
     transfer_buffer: &mut [u8],
     is_root: bool,
     depth: u32,
+    orphans: &SftpOrphanContext,
+    warnings: &mut Vec<String>,
 ) -> Result<(), RemoteFsError> {
     progress
         .ensure_not_cancelled()
@@ -4892,6 +5378,8 @@ fn upload_local_entry_to_path_inner<E: TransferEventEmitter>(
                 transfer_buffer,
                 false,
                 depth + 1,
+                orphans,
+                warnings,
             )?;
         }
         return Ok(());
@@ -4909,7 +5397,7 @@ fn upload_local_entry_to_path_inner<E: TransferEventEmitter>(
         } else {
             0o644
         };
-        upload_regular_file(
+        if let Some(warning) = upload_regular_file(
             sftp,
             local_path,
             remote_path,
@@ -4917,7 +5405,10 @@ fn upload_local_entry_to_path_inner<E: TransferEventEmitter>(
             conflict_policy,
             progress,
             transfer_buffer,
-        )?;
+            orphans,
+        )? {
+            warnings.push(warning);
+        }
         progress
             .finish_step()
             .map_err(|message| RemoteFsError::Other { message })?;
@@ -4932,6 +5423,7 @@ fn upload_local_entry_to_path_inner<E: TransferEventEmitter>(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn upload_regular_file<E: TransferEventEmitter>(
     sftp: &Sftp,
     local_path: &Path,
@@ -4940,12 +5432,14 @@ fn upload_regular_file<E: TransferEventEmitter>(
     conflict_policy: UploadConflictPolicy,
     progress: &mut UploadProgressTracker<E>,
     transfer_buffer: &mut [u8],
-) -> Result<(), RemoteFsError> {
+    orphans: &SftpOrphanContext,
+) -> Result<Option<String>, RemoteFsError> {
     // Stage uploads through a private 0o600 hidden temp file next to the
     // destination instead of creating/removing a per-file staging directory,
     // saving two synchronous SFTP round-trips per file while preserving both
     // privacy during transfer and atomic rename semantics.
     let temp_path = upload_temp_path(remote_path);
+    let temp_lease = orphans.track(&temp_path, SftpRemoteOrphanKind::File);
     let result = upload_regular_file_to_temp(
         sftp,
         local_path,
@@ -4958,66 +5452,40 @@ fn upload_regular_file<E: TransferEventEmitter>(
         progress
             .ensure_not_cancelled()
             .map_err(|message| RemoteFsError::Other { message })?;
-        finalize_uploaded_temp_file(sftp, &temp_path, remote_path, upload_mode, conflict_policy)
+        finalize_uploaded_temp_file(
+            sftp,
+            &temp_path,
+            remote_path,
+            upload_mode,
+            conflict_policy,
+            orphans,
+        )
     });
-    if result.is_err() {
-        let _ = sftp.unlink(&temp_path);
-    }
-    result
-}
-
-fn finalize_uploaded_temp_file(
-    sftp: &Sftp,
-    temp_path: &Path,
-    remote_path: &Path,
-    upload_mode: i32,
-    conflict_policy: UploadConflictPolicy,
-) -> Result<(), RemoteFsError> {
-    let backup_path = prepare_upload_destination_backup(
-        sftp,
-        temp_path,
-        remote_path,
-        upload_mode,
-        conflict_policy,
-    )?;
-    match sftp.rename(
-        temp_path,
-        remote_path,
-        Some(RenameFlags::ATOMIC | RenameFlags::NATIVE),
-    ) {
-        Ok(()) => {
-            if let Some(backup_path) = backup_path {
-                if let Err(error) = remove_remote_entry_simple(sftp, &backup_path) {
-                    warn!(
-                        "Uploaded {} but failed to remove backup {}: {error:?}",
-                        remote_path.display(),
-                        backup_path.display()
-                    );
-                }
-            }
-            Ok(())
+    match result {
+        Ok(warning) => {
+            temp_lease.mark_resolved();
+            Ok(warning)
         }
         Err(error) => {
-            let _ = sftp.unlink(temp_path);
-            let rollback_message =
-                rollback_upload_backup(sftp, backup_path.as_deref(), remote_path);
-            Err(RemoteFsError::Other {
-                message: format!(
-                    "failed to finalize remote upload {}: {error}{rollback_message}",
-                    remote_path.display()
-                ),
-            })
+            unlink_remote_temp_file(sftp, &temp_path, temp_lease);
+            Err(error)
         }
     }
 }
 
-fn prepare_upload_destination_backup(
+enum UploadDestinationPlan {
+    CreateNew,
+    OverwriteNonDirectory,
+    ReplaceDirectory,
+}
+
+fn inspect_and_prepare_upload_temp_permissions(
     sftp: &Sftp,
     temp_path: &Path,
     remote_path: &Path,
     upload_mode: i32,
     conflict_policy: UploadConflictPolicy,
-) -> Result<Option<PathBuf>, RemoteFsError> {
+) -> Result<UploadDestinationPlan, RemoteFsError> {
     let allow_overwrite = matches!(
         conflict_policy,
         UploadConflictPolicy::Overwrite | UploadConflictPolicy::Replace
@@ -5045,7 +5513,7 @@ fn prepare_upload_destination_backup(
                     ),
                 })?;
             }
-            return Ok(None);
+            return Ok(UploadDestinationPlan::CreateNew);
         }
         Err(error) => {
             return Err(RemoteFsError::Other {
@@ -5053,7 +5521,7 @@ fn prepare_upload_destination_backup(
                     "failed to inspect remote upload destination {}: {error}",
                     remote_path.display()
                 ),
-            })
+            });
         }
     };
     if !allow_overwrite {
@@ -5062,7 +5530,8 @@ fn prepare_upload_destination_backup(
         });
     }
 
-    if kind_from_permissions(stat.perm) == RemoteFileKind::Directory && !replace_any {
+    let destination_is_directory = kind_from_permissions(stat.perm) == RemoteFileKind::Directory;
+    if destination_is_directory && !replace_any {
         return Err(RemoteFsError::Other {
             message: format!("remote path is a directory: {}", remote_path.display()),
         });
@@ -5117,38 +5586,202 @@ fn prepare_upload_destination_backup(
         })?;
     }
 
+    if destination_is_directory {
+        Ok(UploadDestinationPlan::ReplaceDirectory)
+    } else {
+        Ok(UploadDestinationPlan::OverwriteNonDirectory)
+    }
+}
+
+fn finalize_uploaded_temp_file(
+    sftp: &Sftp,
+    temp_path: &Path,
+    remote_path: &Path,
+    upload_mode: i32,
+    conflict_policy: UploadConflictPolicy,
+    orphans: &SftpOrphanContext,
+) -> Result<Option<String>, RemoteFsError> {
+    let plan = inspect_and_prepare_upload_temp_permissions(
+        sftp,
+        temp_path,
+        remote_path,
+        upload_mode,
+        conflict_policy,
+    )?;
+
+    match plan {
+        UploadDestinationPlan::CreateNew => {
+            sftp.rename(
+                temp_path,
+                remote_path,
+                Some(RenameFlags::ATOMIC | RenameFlags::NATIVE),
+            )
+            .map_err(|error| RemoteFsError::Other {
+                message: format!(
+                    "failed to finalize remote upload {}: {error}",
+                    remote_path.display()
+                ),
+            })?;
+            Ok(None)
+        }
+        UploadDestinationPlan::OverwriteNonDirectory => {
+            // Prefer single-step atomic overwrite (posix-rename@openssh.com)
+            // to avoid creating and deleting a `.shellspan-upload-backup-*`
+            // entry on servers that support atomic overwrite.
+            match sftp.rename(
+                temp_path,
+                remote_path,
+                Some(RenameFlags::ATOMIC | RenameFlags::NATIVE | RenameFlags::OVERWRITE),
+            ) {
+                Ok(()) => Ok(None),
+                Err(first_error) => finalize_uploaded_temp_file_with_backup(
+                    sftp,
+                    temp_path,
+                    remote_path,
+                    conflict_policy == UploadConflictPolicy::Replace,
+                    Some(&first_error),
+                    orphans,
+                ),
+            }
+        }
+        UploadDestinationPlan::ReplaceDirectory => finalize_uploaded_temp_file_with_backup(
+            sftp,
+            temp_path,
+            remote_path,
+            true,
+            None,
+            orphans,
+        ),
+    }
+}
+
+fn finalize_uploaded_temp_file_with_backup(
+    sftp: &Sftp,
+    temp_path: &Path,
+    remote_path: &Path,
+    replace_any: bool,
+    first_error: Option<&ssh2::Error>,
+    orphans: &SftpOrphanContext,
+) -> Result<Option<String>, RemoteFsError> {
+    if let Some(first_error) = first_error {
+        let mapped_first = RemoteFsError::Other {
+            message: format!(
+                "failed to finalize remote upload {}: {first_error}",
+                remote_path.display()
+            ),
+        };
+        if is_connection_error(&mapped_first) {
+            return Err(mapped_first);
+        }
+        let destination_stat = sftp.lstat(remote_path).map_err(|error| RemoteFsError::Other {
+            message: format!(
+                "failed to inspect remote upload destination {} after rename error {first_error}: {error}",
+                remote_path.display()
+            ),
+        })?;
+        if kind_from_permissions(destination_stat.perm) == RemoteFileKind::Directory && !replace_any
+        {
+            return Err(RemoteFsError::Other {
+                message: format!(
+                    "refusing to replace remote directory {} with a file after rename error: {first_error}",
+                    remote_path.display()
+                ),
+            });
+        }
+    }
+
     let backup_path = upload_backup_path(remote_path);
-    sftp.rename(
+    let backup_lease = orphans.track(&backup_path, SftpRemoteOrphanKind::Backup);
+    if let Err(error) = sftp.rename(
         remote_path,
         &backup_path,
         Some(RenameFlags::ATOMIC | RenameFlags::NATIVE),
-    )
-    .map_err(|error| RemoteFsError::Other {
-        message: format!(
-            "failed to prepare overwrite backup for {}: {error}",
-            remote_path.display()
-        ),
-    })?;
-    Ok(Some(backup_path))
+    ) {
+        let mapped = match first_error {
+            Some(first_error) => RemoteFsError::Other {
+                message: format!(
+                    "failed to prepare overwrite backup for {} after rename error {first_error}: {error}",
+                    remote_path.display()
+                ),
+            },
+            None => RemoteFsError::Other {
+                message: format!(
+                    "failed to prepare overwrite backup for {}: {error}",
+                    remote_path.display()
+                ),
+            },
+        };
+        if !is_connection_error(&mapped) {
+            backup_lease.mark_resolved();
+        }
+        return Err(mapped);
+    }
+
+    match sftp.rename(
+        temp_path,
+        remote_path,
+        Some(RenameFlags::ATOMIC | RenameFlags::NATIVE),
+    ) {
+        Ok(()) => match remove_remote_orphan_entry(sftp, &backup_path) {
+            Ok(_) => {
+                backup_lease.mark_resolved();
+                Ok(None)
+            }
+            Err(error) => {
+                warn!(
+                    "Uploaded {} but failed to remove backup {}: {error:?}",
+                    remote_path.display(),
+                    backup_path.display()
+                );
+                Ok(Some(backup_cleanup_warning_message(&backup_path)))
+            }
+        },
+        Err(error) => {
+            let (rollback_message, restored) =
+                rollback_upload_backup(sftp, Some(&backup_path), remote_path);
+            if restored {
+                backup_lease.mark_resolved();
+            }
+            Err(RemoteFsError::Other {
+                message: match first_error {
+                    Some(first_error) => format!(
+                        "failed to finalize remote upload {}: {error} (after rename error: {first_error}){rollback_message}",
+                        remote_path.display()
+                    ),
+                    None => format!(
+                        "failed to finalize remote upload {}: {error}{rollback_message}",
+                        remote_path.display()
+                    ),
+                },
+            })
+        }
+    }
 }
 
 fn is_remote_path_missing(error: &ssh2::Error) -> bool {
     error.code() == ErrorCode::SFTP(LIBSSH2_FX_NO_SUCH_FILE)
 }
 
-fn rollback_upload_backup(sftp: &Sftp, backup_path: Option<&Path>, remote_path: &Path) -> String {
+fn rollback_upload_backup(
+    sftp: &Sftp,
+    backup_path: Option<&Path>,
+    remote_path: &Path,
+) -> (String, bool) {
     let Some(backup_path) = backup_path else {
-        return String::new();
+        return (String::new(), true);
     };
     match sftp.rename(
         backup_path,
         remote_path,
         Some(RenameFlags::ATOMIC | RenameFlags::NATIVE),
     ) {
-        Ok(()) => " (previous remote entry restored)".to_string(),
-        Err(error) => format!(
-            " (failed to restore previous remote entry from {}: {error})",
-            backup_path.display()
+        Ok(()) => (" (previous remote entry restored)".to_string(), true),
+        Err(error) => (
+            format!(
+                " (failed to restore previous remote entry from {}: {error})",
+                backup_path.display()
+            ),
+            false,
         ),
     }
 }

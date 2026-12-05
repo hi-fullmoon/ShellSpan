@@ -70,12 +70,29 @@ pub(crate) struct RemoteProcessReceiptNative {
     pub(crate) exit_file: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RemoteReceiptOptions {
+    pub(crate) detach_hup: bool,
+}
+
 pub(crate) fn remote_exit_file_for_pid_file(pid_file: &str) -> String {
     if let Some(prefix) = pid_file.strip_suffix(".pid") {
         format!("{prefix}.exit")
     } else {
         format!("{pid_file}.exit")
     }
+}
+
+pub(crate) fn wrap_posix_remote_receipt_command(
+    command: &str,
+    pid_file: &str,
+    exit_file: &str,
+    detach_hup: bool,
+) -> String {
+    let hup = if detach_hup { "trap '' HUP\n" } else { "" };
+    format!(
+        "printf '%s\\n' \"$$\" > '{pid_file}' 2>/dev/null || true\n{hup}(\n{command}\n)\nrc=$?\nprintf '%s\\n' \"$rc\" > '{exit_file}' 2>/dev/null || true\nexit \"$rc\""
+    )
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -1579,13 +1596,13 @@ pub(crate) fn spawn_remote_process_native(
     spawn_remote_process_with_io(start, None, None, Some((database, binding)))
 }
 
-pub(crate) fn spawn_remote_process_with_pid_file_native(
+pub(crate) fn spawn_remote_process_with_receipt_native(
     start: RemoteProcessStartNative,
-    pid_file: Option<String>,
+    receipt: Option<RemoteReceiptOptions>,
     database: crate::db::Database,
     binding: crate::remote_sandbox::Binding,
 ) -> Result<Arc<ManagedProcessNative>, String> {
-    spawn_remote_process_with_io(start, pid_file, None, Some((database, binding)))
+    spawn_remote_process_with_io(start, receipt, None, Some((database, binding)))
 }
 
 struct DiagnosticProcessIo {
@@ -1613,7 +1630,7 @@ pub(super) fn spawn_remote_diagnostic_process_native(
 
 fn spawn_remote_process_with_io(
     start: RemoteProcessStartNative,
-    pid_file: Option<String>,
+    receipt: Option<RemoteReceiptOptions>,
     io: Option<DiagnosticProcessIo>,
     dispatch: Option<(crate::db::Database, crate::remote_sandbox::Binding)>,
 ) -> Result<Arc<ManagedProcessNative>, String> {
@@ -1639,10 +1656,10 @@ fn spawn_remote_process_with_io(
             crate::connection::with_scoped_connection_io(
                 io.cancellation.clone(),
                 io.deadline,
-                || run_remote_worker(worker, start, pid_file, control_rx, Some(&io), dispatch),
+                || run_remote_worker(worker, start, receipt, control_rx, Some(&io), dispatch),
             );
         } else {
-            run_remote_worker(worker, start, pid_file, control_rx, None, dispatch);
+            run_remote_worker(worker, start, receipt, control_rx, None, dispatch);
         }
     });
     Ok(process)
@@ -2188,7 +2205,7 @@ impl Drop for RemoteBlockingModeGuard<'_> {
 fn run_remote_worker(
     process: Arc<ManagedProcessNative>,
     start: RemoteProcessStartNative,
-    pid_file: Option<String>,
+    receipt: Option<RemoteReceiptOptions>,
     controls: mpsc::Receiver<ProcessControlNative>,
     io: Option<&DiagnosticProcessIo>,
     dispatch: Option<(crate::db::Database, crate::remote_sandbox::Binding)>,
@@ -2213,6 +2230,37 @@ fn run_remote_worker(
             );
             return;
         }
+    };
+    if remote_diagnostic_interrupted(&process, io)
+        || remote_start_interrupted(&process, &controls, deadline, false)
+    {
+        return;
+    }
+    let (command, pid_file) = match receipt {
+        Some(options) => {
+            let proc_dir = crate::remote_runtime_dir::resolve_cached_proc_runtime_dir(
+                &session.target,
+                &start.connection,
+            );
+            let pid_file = proc_dir.pid_file_path(&uuid::Uuid::new_v4().simple().to_string());
+            let exit_file = remote_exit_file_for_pid_file(&pid_file);
+            let wrapped = wrap_posix_remote_receipt_command(
+                &start.command,
+                &pid_file,
+                &exit_file,
+                options.detach_hup,
+            );
+            let wrapped = if proc_dir.is_managed {
+                format!(
+                    "[ -d '{dir}' ] || (umask 077 && command mkdir -p '{dir}') 2>/dev/null || true\n{wrapped}",
+                    dir = proc_dir.path
+                )
+            } else {
+                wrapped
+            };
+            (wrapped, Some(pid_file))
+        }
+        None => (start.command, None),
     };
     if remote_diagnostic_interrupted(&process, io)
         || remote_start_interrupted(&process, &controls, deadline, false)
@@ -2249,7 +2297,7 @@ fn run_remote_worker(
                 return;
             }
             let start_exec = binding.write(&database, &start.known_hosts_path, || {
-                crate::execution::start_ssh_exec_channel(&mut channel, &start.command)
+                crate::execution::start_ssh_exec_channel(&mut channel, &command)
             });
             match start_exec {
                 Ok(Ok(())) => break Ok(()),
@@ -2265,7 +2313,7 @@ fn run_remote_worker(
             }
         }
     } else {
-        crate::execution::start_ssh_exec_channel(&mut channel, &start.command)
+        crate::execution::start_ssh_exec_channel(&mut channel, &command)
             .map_err(|error| format!("Failed to start remote process: {error}"))
     };
     if let Err(error) = outcome {

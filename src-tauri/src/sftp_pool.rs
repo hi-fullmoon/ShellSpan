@@ -25,9 +25,10 @@ const MAX_CONCURRENT_SFTP_INTERACTIVE_OPS: usize = 4;
 const MAX_CONCURRENT_SFTP_INTERACTIVE_OPS_PER_HOST: usize = 2;
 const SFTP_TRANSFER_LIMITER_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
+#[derive(Clone)]
 struct TransferConcurrencyLane {
     global: Arc<tokio::sync::Semaphore>,
-    per_host: Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
+    per_host: Arc<Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>>,
     per_host_limit: usize,
 }
 
@@ -35,7 +36,7 @@ impl TransferConcurrencyLane {
     fn new(global_limit: usize, per_host_limit: usize) -> Self {
         Self {
             global: Arc::new(tokio::sync::Semaphore::new(global_limit)),
-            per_host: Mutex::new(HashMap::new()),
+            per_host: Arc::new(Mutex::new(HashMap::new())),
             per_host_limit,
         }
     }
@@ -81,6 +82,7 @@ impl TransferConcurrencyLane {
 /// `sshd MaxStartups` or local blocking worker pools. Bulk transfers and
 /// interactive preview/open reads use separate lanes so background uploads
 /// or downloads never stall interactive previews on the same host.
+#[derive(Clone)]
 pub(crate) struct SftpTransferLimiter {
     bulk: TransferConcurrencyLane,
     interactive: TransferConcurrencyLane,

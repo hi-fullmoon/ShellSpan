@@ -998,12 +998,14 @@
                     destination_path: Some("/local/a.txt".to_string()),
                     status: TransferItemStatus::Completed,
                     error: None,
+                    warnings: Vec::new(),
                 },
                 TransferItemResult {
                     source_path: "/remote/b.txt".to_string(),
                     destination_path: None,
                     status: TransferItemStatus::Failed,
                     error: Some("[Session(-7)] socket send failure".to_string()),
+                    warnings: Vec::new(),
                 },
             ],
         };
@@ -2374,4 +2376,54 @@
 
         let root_err = scan_local_upload_path(&nested_link, &cancel_flag).unwrap_err();
         assert!(remote_fs_error_message(&root_err).contains("symlink upload is not supported"));
+    }
+
+    #[test]
+    fn cleanup_child_name_validator_skips_dots_and_rejects_separators() {
+        assert_eq!(
+            validate_remote_cleanup_child_name(Path::new(".")).unwrap(),
+            None
+        );
+        assert_eq!(
+            validate_remote_cleanup_child_name(Path::new("..")).unwrap(),
+            None
+        );
+        assert_eq!(
+            validate_remote_cleanup_child_name(Path::new("file.txt")).unwrap(),
+            Some(OsString::from("file.txt"))
+        );
+        assert!(validate_remote_cleanup_child_name(Path::new("a/b")).is_err());
+        assert!(validate_remote_cleanup_child_name(Path::new("a\\b")).is_err());
+        assert!(validate_remote_cleanup_child_name(Path::new("")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cleanup_child_name_validator_and_join_accept_non_utf8_names() {
+        use std::os::unix::ffi::OsStringExt;
+        let raw = OsString::from_vec(vec![b'b', b'a', b'd', 0xff, b'.', b'd', b'a', b't']);
+        let validated = validate_remote_cleanup_child_name(Path::new(&raw))
+            .unwrap()
+            .expect("non-UTF-8 child name should be accepted for cleanup");
+        assert_eq!(validated, raw);
+
+        let joined = remote_join_os(Path::new("/srv/.shellspan-tree-1"), &validated);
+        assert_eq!(
+            joined.as_os_str().to_os_string(),
+            OsString::from_vec(
+                [
+                    b"/srv/.shellspan-tree-1/".as_slice(),
+                    &[b'b', b'a', b'd', 0xff, b'.', b'd', b'a', b't']
+                ]
+                .concat()
+            )
+        );
+    }
+
+    #[test]
+    fn backup_cleanup_warning_preserves_full_remote_path() {
+        assert_eq!(
+            backup_cleanup_warning_message(Path::new("/srv/v1, v2/.shellspan-upload-backup-1")),
+            "/srv/v1, v2/.shellspan-upload-backup-1"
+        );
     }

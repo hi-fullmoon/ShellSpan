@@ -1241,6 +1241,8 @@ export default {
   'sftp.transfer.destination': 'Destination',
   'sftp.transfer.downloadFailed': 'Download failed',
   'sftp.transfer.remoteCopyFailed': 'Remote transfer failed',
+  'sftp.transfer.backupCleanupPendingSingle': 'Transfer completed, but old backup {path} could not be removed yet and will be retried on reconnect.',
+  'sftp.transfer.backupCleanupPendingMultiple': 'Transfer completed, but {count} old backups (including {path}) could not be removed yet and will be retried on reconnect.',
   'sftp.transfer.interrupted': 'Interrupted by an app restart. Review the paths, then retry to resume.',
   'sftp.transfer.resumeProfileMissing': 'A saved connection was deleted. Discard this recovery item.',
   'sftp.transfer.resumeRouteChanged': 'The original connection route changed or is unavailable. Start a new transfer.',

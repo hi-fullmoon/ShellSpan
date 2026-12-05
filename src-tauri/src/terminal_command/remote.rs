@@ -10,10 +10,10 @@ use sha2::{Digest, Sha256};
 pub(super) const GLIBC_TOO_OLD_REASON: &str = "remoteGlibcTooOld:";
 const X86_GLIBC_MINIMUM_MINOR: u32 = 28;
 const UNSUPPORTED_PROFILE: &str = "TERMINAL_NATIVE_PROFILE_UNSUPPORTED";
-// Keep `{parent}/.ss-nip-<32>/control.control` comfortably under Linux's
+// Keep `{parent}/{entry}/control.control` comfortably under Linux's
 // 108-byte sockaddr_un.sun_path limit.
-const MAX_STAGING_PARENT_BYTES: usize = 48;
-const STALE_STAGING_MAX_AGE_SECS: u64 = 24 * 60 * 60;
+#[cfg(test)]
+const MAX_STAGING_PARENT_BYTES: usize = crate::remote_runtime_dir::MAX_EXEC_FALLBACK_PARENT_BYTES;
 const MAX_STALE_STAGING_CLEANUPS: usize = 8;
 // libssh2 pipelines SFTP packets within one read or write. Keep enough bytes
 // outstanding for remote SSH links while retaining the connection deadline.
@@ -270,12 +270,12 @@ impl RemoteNativeBash {
         } else {
             None
         };
-        let (parent, remote_now) = resolve_staging_parent(session);
-        let root = format!("{parent}/.ss-nip-{}", Uuid::new_v4().simple());
+        let runtime_dir = resolve_staging_parent(session);
+        let root = runtime_dir.entry_path(".ss-nip-", &Uuid::new_v4().simple().to_string(), "");
         sftp.mkdir(Path::new(&root), 0o700)
             .map_err(|_| "TERMINAL_NATIVE_STARTUP_UNAVAILABLE")?;
         let owner_uid = sftp.lstat(Path::new(&root)).ok().and_then(|stat| stat.uid);
-        cleanup_stale_staging_dirs(&sftp, &parent, remote_now, owner_uid, &root);
+        cleanup_stale_staging_dirs(&sftp, &runtime_dir, owner_uid, &root);
         let result = (|| {
             let module_path = format!("{root}/adapter.so");
             let relay_path = format!("{root}/relay");
@@ -489,12 +489,12 @@ impl RemoteNativeBash {
             &artifact.module_sha256,
         )?
         .bind_scoped_zle_core(&core)?;
-        let (parent, remote_now) = resolve_staging_parent(session);
-        let root = format!("{parent}/.ss-nip-{}", Uuid::new_v4().simple());
+        let runtime_dir = resolve_staging_parent(session);
+        let root = runtime_dir.entry_path(".ss-nip-", &Uuid::new_v4().simple().to_string(), "");
         sftp.mkdir(Path::new(&root), 0o700)
             .map_err(|_| "TERMINAL_NATIVE_STARTUP_UNAVAILABLE")?;
         let owner_uid = sftp.lstat(Path::new(&root)).ok().and_then(|stat| stat.uid);
-        cleanup_stale_staging_dirs(&sftp, &parent, remote_now, owner_uid, &root);
+        cleanup_stale_staging_dirs(&sftp, &runtime_dir, owner_uid, &root);
         let result = (|| {
             sftp.mkdir(Path::new(&format!("{root}/scoped")), 0o700)
                 .map_err(|_| "TERMINAL_NATIVE_SCOPED_CORE_UNAVAILABLE")?;
@@ -825,149 +825,62 @@ fn cleanup(sftp: &ssh2::Sftp, root: &str) {
         }
     }
     let _ = sftp.rmdir(Path::new(root));
-    if let Some((run_dir, server_dir)) = managed_run_ancestors(root) {
-        if sftp.rmdir(run_dir).is_ok() {
-            let _ = sftp.rmdir(server_dir);
-        }
+    crate::remote_runtime_dir::cleanup_empty_managed_ancestors(sftp, root);
+}
+
+#[cfg(test)]
+fn managed_run_ancestors(root: &str) -> Option<(&Path, &Path, &Path)> {
+    let ancestors = crate::remote_runtime_dir::managed_runtime_ancestors(Path::new(root));
+    if ancestors.len() == 3 {
+        Some((ancestors[0], ancestors[1], ancestors[2]))
+    } else {
+        None
     }
 }
 
-fn managed_run_ancestors(root: &str) -> Option<(&Path, &Path)> {
-    let run_dir = Path::new(root).parent()?;
-    if run_dir.file_name().and_then(|name| name.to_str()) != Some("run") {
-        return None;
-    }
-    let server_dir = run_dir.parent()?;
-    if server_dir.file_name().and_then(|name| name.to_str()) != Some(".shellspan-server") {
-        return None;
-    }
-    Some((run_dir, server_dir))
-}
-
-fn is_valid_staging_parent(path: &str) -> bool {
-    let trimmed = path.trim_end_matches('/');
-    !trimmed.is_empty()
-        && trimmed.starts_with('/')
-        && trimmed.len() <= MAX_STAGING_PARENT_BYTES
-        && !trimmed
-            .bytes()
-            .any(|b| b < 0x20 || b == 0x7f || b == b'\'' || b == b'"' || b == b'\\')
-        && !trimmed.split('/').any(|segment| segment == "..")
-}
-
+#[cfg(test)]
 fn parse_staging_parent(tag: &str, output: &[u8]) -> Option<(String, Option<u64>)> {
-    let prefix = format!("{tag}\t");
-    let mut records = output
-        .split(|byte| *byte == b'\n')
-        .filter_map(|line| line.strip_prefix(prefix.as_bytes()));
-    let record = std::str::from_utf8(records.next()?).ok()?.trim();
-    if records.next().is_some() {
-        return None;
+    crate::remote_runtime_dir::parse_runtime_dir_output(
+        tag,
+        output,
+        crate::remote_runtime_dir::RuntimeDirCapability::Exec,
+    )
+}
+
+fn resolve_staging_parent(session: &Session) -> crate::remote_runtime_dir::ResolvedRuntimeDir {
+    crate::remote_runtime_dir::resolve_remote_runtime_dir(
+        session,
+        "nip",
+        crate::remote_runtime_dir::RuntimeDirCapability::Exec,
+    )
+}
+
+#[cfg(test)]
+fn is_staging_dir_name(name: &str, is_managed: bool) -> bool {
+    if is_managed {
+        crate::remote_runtime_dir::is_hex_prefixed_name(name, "", "")
+    } else {
+        crate::remote_runtime_dir::is_hex_prefixed_name(name, ".ss-nip-", "")
     }
-    let (candidate, epoch) = match record.split_once('\t') {
-        Some((path, secs)) => (path.trim(), secs.trim().parse::<u64>().ok()),
-        None => (record, None),
-    };
-    let normalized = candidate.trim_end_matches('/');
-    is_valid_staging_parent(normalized).then(|| (normalized.to_string(), epoch))
-}
-
-fn resolve_staging_parent(session: &Session) -> (String, Option<u64>) {
-    let tag = format!("shellspan-stage-{}", Uuid::new_v4().simple());
-    let probe_id = Uuid::new_v4().simple().to_string();
-    let probe = format!(
-        r#"ss_try_dir() {{
-  dir=$1
-  create=$2
-  [ -n "$dir" ] || return 1
-  [ "${{#dir}}" -le {max_len} ] || return 1
-  if [ "$create" = "1" ]; then
-    [ ! -L "${{dir%/*}}" ] && [ ! -L "$dir" ] || return 1
-    (umask 077 && command mkdir -p "$dir") 2>/dev/null || return 1
-    [ ! -L "${{dir%/*}}" ] && [ ! -L "$dir" ] || return 1
-    command chmod 700 "${{dir%/*}}" "$dir" 2>/dev/null || return 1
-  fi
-  [ -d "$dir" ] && [ -w "$dir" ] || return 1
-  p="$dir/.ss-probe-{probe_id}"
-  (umask 077 && set -C && printf '#!/bin/sh\nexit 0\n' > "$p" && command chmod 700 "$p" && "$p") 2>/dev/null
-  rc=$?
-  command rm -f "$p" 2>/dev/null || true
-  [ "$rc" -eq 0 ] || return 1
-  now=$(command date +%s 2>/dev/null || true)
-  printf '\n%s\t%s\t%s\n' '{tag}' "$dir" "$now"
-  return 0
-}}
-ss_try_dir "${{XDG_RUNTIME_DIR:-}}" 0 && exit 0
-if [ -n "${{HOME:-}}" ] && [ "${{HOME}}" != "/" ]; then
-  ss_try_dir "${{HOME%/}}/.shellspan-server/run" 1 && exit 0
-fi
-ss_try_dir "/tmp" 0 && exit 0
-exit 1"#,
-        max_len = MAX_STAGING_PARENT_BYTES,
-        probe_id = probe_id,
-        tag = tag,
-    );
-    read_ssh_setup_command(session, &probe)
-        .ok()
-        .and_then(|output| parse_staging_parent(&tag, &output))
-        .unwrap_or_else(|| ("/tmp".to_string(), None))
-}
-
-fn is_staging_dir_name(name: &str) -> bool {
-    name.strip_prefix(".ss-nip-")
-        .is_some_and(|hex| hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 fn cleanup_stale_staging_dirs(
     sftp: &ssh2::Sftp,
-    parent: &str,
-    remote_now_secs: Option<u64>,
+    runtime_dir: &crate::remote_runtime_dir::ResolvedRuntimeDir,
     owner_uid: Option<u32>,
     current_root: &str,
 ) {
-    // Only compare remote mtimes against the remote host's own clock so clock
-    // skew between local and remote machines can never evict live sessions.
-    let Some(now) = remote_now_secs else {
-        return;
-    };
-    let cutoff = now.saturating_sub(STALE_STAGING_MAX_AGE_SECS);
-    let Ok(entries) = sftp.readdir(Path::new(parent)) else {
-        return;
-    };
-    let mut cleaned = 0usize;
-    for (path, _) in entries {
-        if cleaned >= MAX_STALE_STAGING_CLEANUPS {
-            break;
-        }
-        let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
-            continue;
-        };
-        if !is_staging_dir_name(name) {
-            continue;
-        }
-        if path.to_str() == Some(current_root) {
-            continue;
-        }
-        // Use lstat and require S_IFDIR so a planted symlink in /tmp is never followed.
-        let Ok(lstat) = sftp.lstat(&path) else {
-            continue;
-        };
-        if let Some(uid) = owner_uid {
-            if lstat.uid != Some(uid) {
-                continue;
-            }
-        }
-        let is_real_dir = lstat.perm.is_some_and(|mode| (mode & 0o170000) == 0o040000);
-        if !is_real_dir {
-            continue;
-        }
-        if lstat.mtime.is_some_and(|mtime| mtime <= cutoff) {
-            if let Some(dir) = path.to_str() {
-                cleanup(sftp, dir);
-                cleaned += 1;
-            }
-        }
-    }
+    crate::remote_runtime_dir::cleanup_stale_runtime_entries(
+        sftp,
+        &runtime_dir.path,
+        runtime_dir.remote_now_secs,
+        owner_uid,
+        Some(current_root),
+        crate::remote_runtime_dir::StaleEntryKind::Directory,
+        MAX_STALE_STAGING_CLEANUPS,
+        |name| runtime_dir.matches_stale_entry_name(name, ".ss-nip-", ""),
+        cleanup,
+    );
 }
 
 #[cfg(test)]
@@ -981,8 +894,8 @@ mod staging_tests {
             Some(("/run/user/1000".into(), Some(1_700_000_000)))
         );
         assert_eq!(
-            parse_staging_parent("tag", b"tag\t/home/u/.shellspan-server/run\t\n"),
-            Some(("/home/u/.shellspan-server/run".into(), None))
+            parse_staging_parent("tag", b"tag\t/home/u/.shellspan-server/run/nip\t\n"),
+            Some(("/home/u/.shellspan-server/run/nip".into(), None))
         );
         assert_eq!(parse_staging_parent("tag", b"tag\t/\t1700000000\n"), None);
         assert_eq!(
@@ -1007,20 +920,31 @@ mod staging_tests {
     #[test]
     fn staging_dir_name_matches_only_shellspan_nip_hex_dirs() {
         assert!(is_staging_dir_name(
-            ".ss-nip-0123456789abcdef0123456789abcdef"
+            "0123456789abcdef0123456789abcdef",
+            true
         ));
-        assert!(!is_staging_dir_name(".ss-nip-short"));
         assert!(!is_staging_dir_name(
-            ".ss-nip-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+            ".ss-nip-0123456789abcdef0123456789abcdef",
+            true
         ));
-        assert!(!is_staging_dir_name("other-dir"));
+        assert!(is_staging_dir_name(
+            ".ss-nip-0123456789abcdef0123456789abcdef",
+            false
+        ));
+        assert!(!is_staging_dir_name(".ss-nip-short", false));
+        assert!(!is_staging_dir_name(
+            ".ss-nip-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+            false
+        ));
+        assert!(!is_staging_dir_name("other-dir", false));
     }
 
     #[test]
     fn managed_run_ancestors_only_matches_shellspan_server_run() {
         assert_eq!(
-            managed_run_ancestors("/root/.shellspan-server/run/.ss-nip-0123"),
+            managed_run_ancestors("/root/.shellspan-server/run/nip/0123"),
             Some((
+                Path::new("/root/.shellspan-server/run/nip"),
                 Path::new("/root/.shellspan-server/run"),
                 Path::new("/root/.shellspan-server"),
             ))

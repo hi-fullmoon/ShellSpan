@@ -416,7 +416,13 @@ pub(crate) struct RemoteVimBridge {
 
 impl RemoteVimBridge {
     pub(crate) fn prepare(session: &Session) -> Result<Self, String> {
-        let root = format!("/tmp/.shellspan-vim-{}", Uuid::new_v4().simple());
+        let runtime_dir = crate::remote_runtime_dir::resolve_remote_runtime_dir(
+            session,
+            "vim",
+            crate::remote_runtime_dir::RuntimeDirCapability::Fifo,
+        );
+        let root =
+            runtime_dir.entry_path(".shellspan-vim-", &Uuid::new_v4().simple().to_string(), "");
         let sftp = session.sftp().map_err(|error| error.to_string())?;
         sftp.mkdir(Path::new(&root), 0o700)
             .map_err(|error| error.to_string())?;
@@ -480,13 +486,22 @@ impl RemoteVimBridge {
         let (channel, input) = match start() {
             Ok(started) => started,
             Err(error) => {
-                for name in ["bridge.vim", "relay.sh", "request", "response", "uid"] {
-                    let _ = sftp.unlink(Path::new(&format!("{root}/{name}")));
-                }
-                let _ = sftp.rmdir(Path::new(&root));
+                cleanup_remote_vim_dir(&sftp, &root);
                 return Err(error);
             }
         };
+        let owner_uid = sftp.lstat(Path::new(&root)).ok().and_then(|stat| stat.uid);
+        crate::remote_runtime_dir::cleanup_stale_runtime_entries(
+            &sftp,
+            &runtime_dir.path,
+            runtime_dir.remote_now_secs,
+            owner_uid,
+            Some(&root),
+            crate::remote_runtime_dir::StaleEntryKind::Directory,
+            8,
+            |name| runtime_dir.matches_stale_entry_name(name, ".shellspan-vim-", ""),
+            cleanup_remote_vim_dir,
+        );
         let (sender, requests) = bounded(1);
         Ok(Self {
             channel,
@@ -658,6 +673,14 @@ impl Drop for RemoteVimBridge {
         let _ = self.channel.send_eof();
         let _ = self.channel.close();
     }
+}
+
+fn cleanup_remote_vim_dir(sftp: &ssh2::Sftp, root: &str) {
+    for name in ["bridge.vim", "relay.sh", "request", "response", "uid"] {
+        let _ = sftp.unlink(Path::new(&format!("{root}/{name}")));
+    }
+    let _ = sftp.rmdir(Path::new(root));
+    crate::remote_runtime_dir::cleanup_empty_managed_ancestors(sftp, root);
 }
 
 #[cfg(all(test, unix))]

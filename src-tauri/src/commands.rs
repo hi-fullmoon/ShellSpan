@@ -19,6 +19,7 @@ use crate::models::{
     SessionTerminalKind, SftpBookmarkRow, TransferBatchResult, TrustHostRequest,
     UpdateRemotePermissionsRequest, UploadLocalPathsRequest, REMOTE_FILE_READ_CANCELLED_MESSAGE,
 };
+use crate::sftp_orphans::{schedule_orphan_cleanup, SftpOrphanContext, SftpOrphanRegistry};
 use crate::sftp_pool::{SftpPool, SftpTransferLimiter};
 use base64::Engine;
 use crossbeam_channel::{after, bounded, never, unbounded, Receiver};
@@ -2591,6 +2592,9 @@ pub(crate) async fn request_app_exit(
 pub(crate) async fn list_remote_directory(
     app: AppHandle,
     credentials: State<'_, crate::keychain::CredentialManager>,
+    db: State<'_, Database>,
+    orphans: State<'_, SftpOrphanRegistry>,
+    transfer_limiter: State<'_, SftpTransferLimiter>,
     mut request: RemoteDirectoryRequest,
     pool: State<'_, SftpPool>,
     cache: State<'_, RemoteIdentityCache>,
@@ -2606,19 +2610,31 @@ pub(crate) async fn list_remote_directory(
         summarize_remote_connection_request(&request.connection)
     );
     let credentials = credentials.inner().clone();
+    let db = db.inner().clone();
+    let orphans = orphans.inner().clone();
+    let transfer_limiter = transfer_limiter.inner().clone();
     let pool = pool.inner().clone();
     let cache = cache.inner().clone();
     let known_hosts = remote_known_hosts_path(&app)?;
     let result = tauri::async_runtime::spawn_blocking(move || {
         resolve_keychain_key_for_remote(&credentials, &mut request.connection)
             .map_err(|message| RemoteFsError::Other { message })?;
-        list_remote_directory_blocking(
+        let cleanup_connection = request.connection.clone();
+        let listing = list_remote_directory_blocking(
             request,
             Some(&pool),
             Some(&cache),
             Some(&known_hosts),
             &superseded,
-        )
+        )?;
+        schedule_orphan_cleanup(
+            db,
+            orphans,
+            transfer_limiter,
+            cleanup_connection,
+            Some(known_hosts),
+        );
+        Ok(listing)
     })
     .await
     .map_err(|error| RemoteFsError::Other {
@@ -2695,21 +2711,36 @@ pub(crate) async fn resolve_remote_entry_owners(
 pub(crate) async fn warm_remote_connection(
     app: AppHandle,
     credentials: State<'_, crate::keychain::CredentialManager>,
+    db: State<'_, Database>,
+    orphans: State<'_, SftpOrphanRegistry>,
+    transfer_limiter: State<'_, SftpTransferLimiter>,
     mut request: RemoteConnectionRequest,
     pool: State<'_, SftpPool>,
 ) -> Result<(), RemoteFsError> {
     let credentials = credentials.inner().clone();
+    let db = db.inner().clone();
+    let orphans = orphans.inner().clone();
+    let transfer_limiter = transfer_limiter.inner().clone();
     let pool = pool.inner().clone();
     let known_hosts = remote_known_hosts_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         resolve_keychain_key_for_remote(&credentials, &mut request)
             .map_err(|message| RemoteFsError::Other { message })?;
+        let cleanup_connection = request.clone();
         crate::connection::interactive_auth::with_prompt_scope(
             app,
             format!("sftp-connect-{}", uuid::Uuid::new_v4()),
             || false,
             || warm_remote_connection_blocking(request, Some(&pool), Some(&known_hosts)),
-        )
+        )?;
+        schedule_orphan_cleanup(
+            db,
+            orphans,
+            transfer_limiter,
+            cleanup_connection,
+            Some(known_hosts),
+        );
+        Ok(())
     })
     .await
     .map_err(|error| RemoteFsError::Other {
@@ -2891,6 +2922,8 @@ fn petdex_sftp_batch_result(
 pub(crate) async fn copy_remote_path(
     app: AppHandle,
     credentials: State<'_, crate::keychain::CredentialManager>,
+    db: State<'_, Database>,
+    orphans: State<'_, SftpOrphanRegistry>,
     copies: State<'_, RemoteCopyCancellationRegistry>,
     mut request: CopyRemotePathRequest,
     pool: State<'_, SftpPool>,
@@ -2905,6 +2938,8 @@ pub(crate) async fn copy_remote_path(
     );
     let operation_id = request.operation_id.clone();
     let credentials = credentials.inner().clone();
+    let db = db.inner().clone();
+    let orphans = orphans.inner().clone();
     let pool = pool.inner().clone();
     let known_hosts = remote_known_hosts_path(&app)?;
     let cancel_flag = copies
@@ -2926,6 +2961,7 @@ pub(crate) async fn copy_remote_path(
         let _permit = permit;
         resolve_keychain_key_for_remote(&credentials, &mut request.connection)
             .map_err(|message| RemoteFsError::Other { message })?;
+        let orphan_context = SftpOrphanContext::new(db, orphans, &request.connection);
         let mut activity = crate::petdex::ActivityGuard::start_owned(
             &app,
             crate::petdex::ActivitySource::Sftp,
@@ -2934,8 +2970,13 @@ pub(crate) async fn copy_remote_path(
             crate::petdex::types::ActivityKind::Copy,
         );
         activity.details(|details| details.file(&request.source_path));
-        let result =
-            copy_remote_path_blocking(request, task_cancel_flag, Some(&pool), Some(&known_hosts));
+        let result = crate::remote_fs::copy_remote_path_blocking_with_orphans(
+            request,
+            task_cancel_flag,
+            Some(&pool),
+            Some(&known_hosts),
+            &orphan_context,
+        );
         activity.transition(petdex_sftp_result(&result));
         result
     })
@@ -2958,6 +2999,8 @@ pub(crate) async fn copy_remote_path(
 pub(crate) async fn copy_remote_to_remote(
     app: AppHandle,
     credentials: State<'_, crate::keychain::CredentialManager>,
+    db: State<'_, Database>,
+    orphans: State<'_, SftpOrphanRegistry>,
     copies: State<'_, RemoteCopyCancellationRegistry>,
     mut request: CopyRemoteToRemoteRequest,
     pool: State<'_, SftpPool>,
@@ -2965,6 +3008,8 @@ pub(crate) async fn copy_remote_to_remote(
 ) -> Result<TransferBatchResult, RemoteFsError> {
     let operation_id = request.operation_id.clone();
     let credentials = credentials.inner().clone();
+    let db = db.inner().clone();
+    let orphans = orphans.inner().clone();
     let pool = pool.inner().clone();
     let known_hosts = remote_known_hosts_path(&app)?;
     let cancel_flag = copies
@@ -2989,6 +3034,7 @@ pub(crate) async fn copy_remote_to_remote(
             .map_err(|message| RemoteFsError::Other { message })?;
         resolve_keychain_key_for_remote(&credentials, &mut request.destination_connection)
             .map_err(|message| RemoteFsError::Other { message })?;
+        let orphan_context = SftpOrphanContext::new(db, orphans, &request.destination_connection);
         let mut activity = crate::petdex::ActivityGuard::start_owned(
             &app,
             crate::petdex::ActivitySource::Sftp,
@@ -3001,12 +3047,13 @@ pub(crate) async fn copy_remote_to_remote(
                 details.file(&request.source_paths[0]);
             }
         });
-        let result = copy_remote_to_remote_blocking(
+        let result = crate::remote_fs::copy_remote_to_remote_blocking_with_orphans(
             worker_app,
             request,
             task_cancel_flag,
             Some(&pool),
             Some(&known_hosts),
+            &orphan_context,
         );
         activity.transition(petdex_sftp_batch_result(&result));
         result
@@ -3044,6 +3091,8 @@ pub(crate) fn cancel_remote_copy(
 pub(crate) async fn upload_local_paths(
     app: AppHandle,
     credentials: State<'_, crate::keychain::CredentialManager>,
+    db: State<'_, Database>,
+    orphans: State<'_, SftpOrphanRegistry>,
     uploads: State<'_, UploadCancellationRegistry>,
     mut request: UploadLocalPathsRequest,
     pool: State<'_, SftpPool>,
@@ -3072,6 +3121,8 @@ pub(crate) async fn upload_local_paths(
         }
     };
     let credentials = credentials.inner().clone();
+    let db = db.inner().clone();
+    let orphans = orphans.inner().clone();
     let pool = pool.inner().clone();
     let task_cancel_flag = cancel_flag.clone();
     let worker_app = app.clone();
@@ -3079,6 +3130,7 @@ pub(crate) async fn upload_local_paths(
         let _permit = permit;
         resolve_keychain_key_for_remote(&credentials, &mut request.connection)
             .map_err(|message| RemoteFsError::Other { message })?;
+        let orphan_context = SftpOrphanContext::new(db, orphans, &request.connection);
         let mut activity = crate::petdex::ActivityGuard::start_owned(
             &app,
             crate::petdex::ActivitySource::Sftp,
@@ -3091,8 +3143,13 @@ pub(crate) async fn upload_local_paths(
                 details.file(&request.local_paths[0]);
             }
         });
-        let result =
-            upload_local_paths_blocking(worker_app, request, task_cancel_flag, Some(&pool));
+        let result = crate::remote_fs::upload_local_paths_blocking_with_orphans(
+            worker_app,
+            request,
+            task_cancel_flag,
+            Some(&pool),
+            &orphan_context,
+        );
         activity.transition(petdex_sftp_batch_result(&result));
         result
     })

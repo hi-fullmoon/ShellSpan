@@ -2768,7 +2768,10 @@
         let integration = RemoteSshShellIntegration::prepare(&session, &connection.username)
             .expect("prepare scoped remote integration resources");
         let remote_root = integration.remote_root.clone();
-        assert!(remote_root.contains("/.shellspan-terminal-integration-"));
+        assert!(
+            remote_root.contains("/.shellspan-server/run/integration/")
+                || remote_root.contains("/.shellspan-terminal-integration-")
+        );
         assert!(!remote_root.contains("agent-terminal"));
         let mut integration = Some(integration);
 

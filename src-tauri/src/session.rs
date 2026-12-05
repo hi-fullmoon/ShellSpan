@@ -86,7 +86,12 @@ impl RemoteSshShellIntegration {
             return Err("TERMINAL_INTEGRATION_UNSUPPORTED_REMOTE_SHELL".into());
         }
         let suffix = Uuid::new_v4().simple().to_string();
-        let remote_root = format!("/tmp/.shellspan-terminal-integration-{suffix}");
+        let runtime_dir = crate::remote_runtime_dir::resolve_remote_runtime_dir(
+            session,
+            "integration",
+            crate::remote_runtime_dir::RuntimeDirCapability::Fifo,
+        );
+        let remote_root = runtime_dir.entry_path(".shellspan-terminal-integration-", &suffix, "");
         let bootstrap_path = match shell {
             TerminalShellKind::Bash => format!("{remote_root}/.bash_profile"),
             TerminalShellKind::Zsh => format!("{remote_root}/.zshrc"),
@@ -202,6 +207,23 @@ impl RemoteSshShellIntegration {
                 return Err(error);
             }
         };
+        let owner_uid = sftp
+            .lstat(Path::new(&remote_root))
+            .ok()
+            .and_then(|stat| stat.uid);
+        crate::remote_runtime_dir::cleanup_stale_runtime_entries(
+            &sftp,
+            &runtime_dir.path,
+            runtime_dir.remote_now_secs,
+            owner_uid,
+            Some(&remote_root),
+            crate::remote_runtime_dir::StaleEntryKind::Directory,
+            8,
+            |name| {
+                runtime_dir.matches_stale_entry_name(name, ".shellspan-terminal-integration-", "")
+            },
+            cleanup_stale_remote_integration_dir,
+        );
         Ok(Self {
             integration_id: format!("integration-{}", Uuid::new_v4()),
             shell,
@@ -321,10 +343,17 @@ fn cleanup_remote_integration_files(
     }
     let _ = sftp.unlink(Path::new(bootstrap_path));
     let _ = sftp.unlink(Path::new(fifo_path));
-    for name in [".zshenv", ".zprofile", ".zlogin"] {
+    for name in [".bash_profile", ".zshrc", ".zshenv", ".zprofile", ".zlogin"] {
         let _ = sftp.unlink(Path::new(&format!("{remote_root}/{name}")));
     }
     let _ = sftp.rmdir(Path::new(remote_root));
+    crate::remote_runtime_dir::cleanup_empty_managed_ancestors(sftp, remote_root);
+}
+
+fn cleanup_stale_remote_integration_dir(sftp: &ssh2::Sftp, remote_root: &str) {
+    let bootstrap_path = format!("{remote_root}/.bash_profile");
+    let fifo_path = format!("{remote_root}/control");
+    cleanup_remote_integration_files(sftp, remote_root, &bootstrap_path, &fifo_path);
 }
 
 fn detect_remote_login_shell(

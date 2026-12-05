@@ -1241,6 +1241,8 @@ export default {
   'sftp.transfer.destination': '目标',
   'sftp.transfer.downloadFailed': '下载失败',
   'sftp.transfer.remoteCopyFailed': '远程传输失败',
+  'sftp.transfer.backupCleanupPendingSingle': '传输已完成，但旧备份 {path} 暂未能清理，将在下次重连时自动重试。',
+  'sftp.transfer.backupCleanupPendingMultiple': '传输已完成，但有 {count} 个旧备份暂未能清理（如 {path}），将在下次重连时自动重试。',
   'sftp.transfer.interrupted': '应用重启导致任务中断。请确认路径后点击重试以续传。',
   'sftp.transfer.resumeProfileMissing': '保存的连接已被删除，请丢弃此恢复项。',
   'sftp.transfer.resumeRouteChanged': '连接路由已变更或缺少原始路由，请重新发起传输。',

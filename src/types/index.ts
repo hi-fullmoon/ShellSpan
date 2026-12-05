@@ -956,6 +956,7 @@ export interface TransferItemResult {
   destinationPath?: string;
   status: TransferItemStatus;
   error?: string;
+  warnings?: string[];
 }
 
 export interface TransferBatchResult {

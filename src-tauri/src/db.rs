@@ -2,7 +2,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-const CURRENT_SCHEMA_VERSION: i32 = 6;
+const CURRENT_SCHEMA_VERSION: i32 = 7;
+const MAX_SFTP_ORPHANS_PER_HOST: i64 = 200;
+const MAX_SFTP_ORPHANS_GLOBAL: i64 = 1000;
 pub(crate) const DATABASE_FILE_NAME: &str = "shellspan-main.db";
 const TERMINAL_WORKSPACE_VERSION: u64 = 1;
 const MAX_TERMINAL_WORKSPACE_BYTES: usize = 1024 * 1024;
@@ -214,6 +216,64 @@ END;
 INSERT INTO schema_version (version) VALUES (6);
 ";
 
+const SCHEMA_SFTP_REMOTE_ORPHANS: &str = "
+CREATE TABLE sftp_remote_orphans (
+    id INTEGER PRIMARY KEY,
+    host_key TEXT NOT NULL,
+    remote_path TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('file', 'tree', 'backup')),
+    created_at INTEGER NOT NULL,
+    last_attempt_at INTEGER,
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(host_key, remote_path)
+);
+
+CREATE INDEX idx_sftp_remote_orphans_host
+    ON sftp_remote_orphans (host_key, created_at);
+
+INSERT INTO schema_version (version) VALUES (7);
+";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SftpRemoteOrphanKind {
+    File,
+    Tree,
+    Backup,
+}
+
+impl SftpRemoteOrphanKind {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Tree => "tree",
+            Self::Backup => "backup",
+        }
+    }
+
+    fn from_str(value: &str) -> Result<Self, rusqlite::Error> {
+        match value {
+            "file" => Ok(Self::File),
+            "tree" => Ok(Self::Tree),
+            "backup" => Ok(Self::Backup),
+            other => Err(rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                format!("unknown sftp remote orphan kind: {other}").into(),
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SftpRemoteOrphanRow {
+    pub(crate) host_key: String,
+    pub(crate) remote_path: String,
+    pub(crate) kind: SftpRemoteOrphanKind,
+    pub(crate) created_at: i64,
+    pub(crate) last_attempt_at: Option<i64>,
+    pub(crate) attempt_count: i64,
+}
+
 fn upgrade_terminal_capabilities(conn: &mut Connection) -> Result<(), String> {
     // SQLite requires disabling foreign-key actions before dropping a referenced
     // table. The write lock and integrity check keep the replacement atomic.
@@ -237,6 +297,23 @@ fn upgrade_terminal_capabilities(conn: &mut Connection) -> Result<(), String> {
     migration
         .and(restored)
         .map_err(|error| format!("failed to migrate terminal capabilities: {error}"))
+}
+
+fn upgrade_sftp_remote_orphans(conn: &mut Connection) -> Result<(), String> {
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|error| format!("failed to start sftp orphans migration: {error}"))?;
+    let version: i32 = tx
+        .query_row("SELECT MAX(version) FROM schema_version", [], |row| {
+            row.get(0)
+        })
+        .map_err(|error| format!("failed to read schema version before v7 migration: {error}"))?;
+    if version == 6 {
+        tx.execute_batch(SCHEMA_SFTP_REMOTE_ORPHANS)
+            .map_err(|error| format!("failed to migrate sftp remote orphans table: {error}"))?;
+    }
+    tx.commit()
+        .map_err(|error| format!("failed to commit sftp orphans migration: {error}"))
 }
 
 #[derive(Clone)]
@@ -337,7 +414,8 @@ impl Database {
                 .map_err(|e| format!("failed to initialize database schema: {e}"))?;
             tx.commit()
                 .map_err(|e| format!("failed to commit database initialization: {e}"))?;
-            return upgrade_terminal_capabilities(&mut conn);
+            upgrade_terminal_capabilities(&mut conn)?;
+            return upgrade_sftp_remote_orphans(&mut conn);
         }
 
         let versions = conn
@@ -372,12 +450,17 @@ impl Database {
             tx.execute_batch(SCHEMA_SANDBOX_HISTORY)
                 .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
-            return upgrade_terminal_capabilities(&mut conn);
+            upgrade_terminal_capabilities(&mut conn)?;
+            return upgrade_sftp_remote_orphans(&mut conn);
         }
         if versions == [1, 2, 3, 4, 5] {
-            return upgrade_terminal_capabilities(&mut conn);
+            upgrade_terminal_capabilities(&mut conn)?;
+            return upgrade_sftp_remote_orphans(&mut conn);
         }
-        if versions != [1, 2, 3, 4, 5, CURRENT_SCHEMA_VERSION] {
+        if versions == [1, 2, 3, 4, 5, 6] {
+            return upgrade_sftp_remote_orphans(&mut conn);
+        }
+        if versions != [1, 2, 3, 4, 5, 6, CURRENT_SCHEMA_VERSION] {
             return Err(format!(
                 "invalid database schema version: expected version {CURRENT_SCHEMA_VERSION}"
             ));
@@ -1399,6 +1482,197 @@ impl Database {
         conn.execute("DELETE FROM sftp_workspace WHERE id=1", [])
             .map(|_| ())
             .map_err(|e| format!("failed to clear SFTP workspace: {e}"))
+    }
+
+    // --- SFTP Remote Orphan Journal ---
+
+    pub(crate) fn record_sftp_remote_orphan(
+        &self,
+        host_key: &str,
+        remote_path: &str,
+        kind: SftpRemoteOrphanKind,
+    ) -> Result<(), String> {
+        self.record_sftp_remote_orphan_at(host_key, remote_path, kind, current_timestamp_ms())
+    }
+
+    pub(crate) fn record_sftp_remote_orphan_at(
+        &self,
+        host_key: &str,
+        remote_path: &str,
+        kind: SftpRemoteOrphanKind,
+        now_ms: i64,
+    ) -> Result<(), String> {
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("failed to start orphan journal transaction: {e}"))?;
+        tx.execute(
+            "INSERT INTO sftp_remote_orphans (host_key, remote_path, kind, created_at) \
+             VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT(host_key, remote_path) DO UPDATE SET \
+             kind=excluded.kind, created_at=excluded.created_at, \
+             last_attempt_at=NULL, attempt_count=0",
+            params![host_key, remote_path, kind.as_str(), now_ms],
+        )
+        .map_err(|e| format!("failed to record SFTP remote orphan: {e}"))?;
+        let host_count: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM sftp_remote_orphans WHERE host_key = ?1",
+                params![host_key],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("failed to count per-host SFTP remote orphans: {e}"))?;
+        if host_count > MAX_SFTP_ORPHANS_PER_HOST {
+            tx.execute(
+                "DELETE FROM sftp_remote_orphans \
+                 WHERE host_key = ?1 AND id NOT IN ( \
+                     SELECT id FROM sftp_remote_orphans \
+                     WHERE host_key = ?1 \
+                     ORDER BY created_at DESC, id DESC \
+                     LIMIT ?2 \
+                 )",
+                params![host_key, MAX_SFTP_ORPHANS_PER_HOST],
+            )
+            .map_err(|e| format!("failed to trim per-host SFTP remote orphans: {e}"))?;
+        }
+        let total_count: i64 = tx
+            .query_row("SELECT COUNT(*) FROM sftp_remote_orphans", [], |row| {
+                row.get(0)
+            })
+            .map_err(|e| format!("failed to count global SFTP remote orphans: {e}"))?;
+        if total_count > MAX_SFTP_ORPHANS_GLOBAL {
+            tx.execute(
+                "DELETE FROM sftp_remote_orphans \
+                 WHERE id NOT IN ( \
+                     SELECT id FROM sftp_remote_orphans \
+                     ORDER BY created_at DESC, id DESC \
+                     LIMIT ?1 \
+                 )",
+                params![MAX_SFTP_ORPHANS_GLOBAL],
+            )
+            .map_err(|e| format!("failed to trim global SFTP remote orphans: {e}"))?;
+        }
+        tx.commit()
+            .map_err(|e| format!("failed to commit SFTP remote orphan record: {e}"))
+    }
+
+    pub(crate) fn remove_sftp_remote_orphan(
+        &self,
+        host_key: &str,
+        remote_path: &str,
+    ) -> Result<(), String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        conn.execute(
+            "DELETE FROM sftp_remote_orphans WHERE host_key = ?1 AND remote_path = ?2",
+            params![host_key, remote_path],
+        )
+        .map(|_| ())
+        .map_err(|e| format!("failed to remove SFTP remote orphan: {e}"))
+    }
+
+    pub(crate) fn has_sftp_remote_orphans(&self, host_key: &str) -> Result<bool, String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sftp_remote_orphans WHERE host_key = ?1)",
+            params![host_key],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("failed to inspect SFTP remote orphans: {e}"))
+    }
+
+    pub(crate) fn list_sftp_remote_orphans(
+        &self,
+        host_key: &str,
+        limit: usize,
+    ) -> Result<Vec<SftpRemoteOrphanRow>, String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT host_key, remote_path, kind, created_at, last_attempt_at, attempt_count \
+                 FROM sftp_remote_orphans \
+                 WHERE host_key = ?1 \
+                 ORDER BY created_at ASC, id ASC \
+                 LIMIT ?2",
+            )
+            .map_err(|e| format!("failed to prepare SFTP remote orphans query: {e}"))?;
+        let rows = stmt
+            .query_map(params![host_key, limit as i64], |row| {
+                let kind_raw: String = row.get(2)?;
+                Ok(SftpRemoteOrphanRow {
+                    host_key: row.get(0)?,
+                    remote_path: row.get(1)?,
+                    kind: SftpRemoteOrphanKind::from_str(&kind_raw)?,
+                    created_at: row.get(3)?,
+                    last_attempt_at: row.get(4)?,
+                    attempt_count: row.get(5)?,
+                })
+            })
+            .map_err(|e| format!("failed to query SFTP remote orphans: {e}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("failed to decode SFTP remote orphans: {e}"))?;
+        Ok(rows)
+    }
+
+    pub(crate) fn mark_sftp_remote_orphan_attempt(
+        &self,
+        host_key: &str,
+        remote_path: &str,
+        max_attempts: i64,
+        max_age_ms: i64,
+    ) -> Result<(), String> {
+        self.mark_sftp_remote_orphan_attempt_at(
+            host_key,
+            remote_path,
+            max_attempts,
+            max_age_ms,
+            current_timestamp_ms(),
+        )
+    }
+
+    pub(crate) fn mark_sftp_remote_orphan_attempt_at(
+        &self,
+        host_key: &str,
+        remote_path: &str,
+        max_attempts: i64,
+        max_age_ms: i64,
+        now_ms: i64,
+    ) -> Result<(), String> {
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("failed to start orphan attempt transaction: {e}"))?;
+        tx.execute(
+            "UPDATE sftp_remote_orphans \
+             SET attempt_count = attempt_count + 1, last_attempt_at = ?3 \
+             WHERE host_key = ?1 AND remote_path = ?2",
+            params![host_key, remote_path, now_ms],
+        )
+        .map_err(|e| format!("failed to update SFTP remote orphan attempt: {e}"))?;
+        tx.execute(
+            "DELETE FROM sftp_remote_orphans \
+             WHERE host_key = ?1 AND remote_path = ?2 \
+               AND attempt_count >= ?3 \
+               AND (?4 - created_at) >= ?5",
+            params![host_key, remote_path, max_attempts, now_ms, max_age_ms],
+        )
+        .map_err(|e| format!("failed to retire aged SFTP remote orphan: {e}"))?;
+        tx.commit()
+            .map_err(|e| format!("failed to commit SFTP remote orphan attempt: {e}"))
     }
 }
 

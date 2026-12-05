@@ -1,4 +1,4 @@
-import type { CopyRemoteToRemoteRequest, UploadConflictPolicy } from '@/types';
+import type { CopyRemoteToRemoteRequest, TransferItemResult, UploadConflictPolicy } from '@/types';
 import {
   buildRemoteConnectionRequest,
   invokeCancelRemoteCopy,
@@ -12,6 +12,7 @@ import { createLogger } from '@/lib/logger';
 import { invalidateDirectoryListingCacheByRouteKey } from '@/lib/sftp/directory-listing-cache';
 import { useProfileStore } from '@/stores/profileStore';
 import { getSftpPaneConnectionKey, getSftpPaneSource, useSftpStore, type SftpSide } from '@/stores/sftpStore';
+import { useToastStore } from '@/stores/toastStore';
 import { useTransferStore } from '@/stores/transferStore';
 
 const PREFERENCE_KEY = 'transferResumeCandidates';
@@ -143,11 +144,37 @@ export function removeTransferResumeCandidate(operationId: string): Promise<void
   ));
 }
 
+export function notifyTransferCleanupWarnings(items: TransferItemResult[]): void {
+  const uniquePaths = Array.from(
+    new Set(
+      items
+        .flatMap((item) => item.warnings ?? [])
+        .map((path) => path.trim())
+        .filter(Boolean),
+    ),
+  );
+  if (uniquePaths.length === 0) return;
+
+  const firstPath = uniquePaths[0]!;
+  const message = uniquePaths.length === 1
+    ? t('sftp.transfer.backupCleanupPendingSingle', { path: firstPath })
+    : t('sftp.transfer.backupCleanupPendingMultiple', {
+        count: uniquePaths.length,
+        path: firstPath,
+      });
+  const toastStore = useToastStore.getState();
+  if (toastStore.toasts.some((toast) => toast.message === message)) {
+    return;
+  }
+  toastStore.addToast(message, 'info', 5000);
+}
+
 export async function copyRemoteTransferBatch(
   request: CopyRemoteToRemoteRequest,
   onPartial?: () => Promise<void>,
 ): Promise<void> {
   const { items } = await invokeCopyRemoteToRemote(request);
+  notifyTransferCleanupWarnings(items);
   const failed = items.flatMap((item, index) => item.status === 'failed' ? [{ item, index }] : []);
   if (failed.length === 0) return;
 

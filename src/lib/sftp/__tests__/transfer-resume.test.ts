@@ -18,7 +18,9 @@ vi.mock('@/lib/ipc/tauri', async (importOriginal) => ({
 }));
 
 import {
+  copyRemoteTransferBatch,
   hydrateTransferResumeCandidates,
+  notifyTransferCleanupWarnings,
   parseTransferResumeCandidates,
 } from '@/lib/sftp/transfer-resume';
 import {
@@ -28,6 +30,7 @@ import {
 } from '@/lib/sftp/directory-listing-cache';
 import { useProfileStore } from '@/stores/profileStore';
 import { useSftpStore } from '@/stores/sftpStore';
+import { useToastStore } from '@/stores/toastStore';
 import { useTransferStore } from '@/stores/transferStore';
 
 const profile = (id: string, host: string) => ({
@@ -168,5 +171,56 @@ describe('transfer resume metadata', () => {
       path: '/backup/',
       preserveSelection: true,
     });
+  });
+
+  it('surfaces deduplicated info toast when backup cleanup warnings are returned', async () => {
+    useToastStore.setState({ toasts: [] });
+
+    notifyTransferCleanupWarnings([
+      {
+        sourcePath: '/src/a.txt',
+        destinationPath: '/dst/v1, v2/a.txt',
+        status: 'completed',
+        warnings: ['/dst/v1, v2/.shellspan-upload-backup-1'],
+      },
+    ]);
+    // Repeating the same warning must not stack duplicate toasts, and commas in
+    // directory names must not split a single path into multiple warnings.
+    notifyTransferCleanupWarnings([
+      {
+        sourcePath: '/src/a.txt',
+        destinationPath: '/dst/v1, v2/a.txt',
+        status: 'completed',
+        warnings: ['/dst/v1, v2/.shellspan-upload-backup-1'],
+      },
+    ]);
+
+    expect(useToastStore.getState().toasts).toHaveLength(1);
+    expect(useToastStore.getState().toasts[0]?.variant).toBe('info');
+    expect(useToastStore.getState().toasts[0]?.message).toContain('/dst/v1, v2/.shellspan-upload-backup-1');
+
+    useToastStore.setState({ toasts: [] });
+    tauriMocks.copyRemoteToRemote.mockResolvedValueOnce({
+      items: [
+        {
+          sourcePath: '/src/a.txt',
+          destinationPath: '/dst/a.txt',
+          status: 'completed',
+          warnings: ['/dst/.shellspan-copy-backup-1', '/dst/.shellspan-copy-backup-2'],
+        },
+      ],
+    });
+    await copyRemoteTransferBatch({
+      sourceConnection: { host: 'a', port: 22, username: 'u', authMethod: 'password' },
+      destinationConnection: { host: 'b', port: 22, username: 'u', authMethod: 'password' },
+      sourcePaths: ['/src/a.txt'],
+      destinationDirectory: '/dst',
+      conflictPolicies: ['overwrite'],
+      operationId: 'op-warn',
+    });
+
+    expect(useToastStore.getState().toasts).toHaveLength(1);
+    expect(useToastStore.getState().toasts[0]?.message).toContain('2');
+    expect(useToastStore.getState().toasts[0]?.message).toContain('/dst/.shellspan-copy-backup-1');
   });
 });

@@ -133,15 +133,7 @@ impl NativeToolEngine {
             bridge::valid_path(path)
                 && !super::super::path_is_sensitive_native(path)
                 && !super::super::protected_delete_path_native(path)
-                && !path.split('/').any(|part| {
-                    [
-                        ".shellspan-vim-",
-                        ".ss-nip-",
-                        ".shellspan-terminal-integration-",
-                    ]
-                    .iter()
-                    .any(|prefix| part.starts_with(prefix))
-                })
+                && !is_internal_shellspan_runtime_path(path)
                 && (root.is_empty()
                     || root == "/"
                     || path
@@ -335,10 +327,42 @@ impl NativeToolEngine {
     }
 }
 
+fn is_internal_shellspan_runtime_path(path: &str) -> bool {
+    path.split('/').any(|part| {
+        part == ".shellspan-server"
+            || [
+                ".shellspan-vim-",
+                ".ss-nip-",
+                ".shellspan-terminal-integration-",
+            ]
+            .iter()
+            .any(|prefix| part.starts_with(prefix))
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::editor_rejection_summary;
+    use super::{editor_rejection_summary, is_internal_shellspan_runtime_path};
     use crate::terminal_vim_bridge::EditorError;
+
+    #[test]
+    fn internal_runtime_path_guard_blocks_managed_and_fallback_dirs() {
+        assert!(is_internal_shellspan_runtime_path(
+            "/home/alice/.shellspan-server/run/vim/0123456789abcdef0123456789abcdef/bridge.vim"
+        ));
+        assert!(is_internal_shellspan_runtime_path(
+            "/home/alice/.shellspan-server/run/proc/0123456789abcdef0123456789abcdef.pid"
+        ));
+        assert!(is_internal_shellspan_runtime_path(
+            "/tmp/.shellspan-terminal-integration-abc/.zshrc"
+        ));
+        assert!(is_internal_shellspan_runtime_path(
+            "/tmp/.shellspan-vim-abc/relay.sh"
+        ));
+        assert!(!is_internal_shellspan_runtime_path(
+            "/home/alice/project/main.rs"
+        ));
+    }
 
     #[test]
     fn editor_rejection_summary_explains_non_normal_mode_and_unsupported_files() {

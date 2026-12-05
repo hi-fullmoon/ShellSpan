@@ -55,6 +55,7 @@ fn initializes_empty_database_to_current_version() {
             "recent_profiles",
             "schema_version",
             "sftp_bookmarks",
+            "sftp_remote_orphans",
             "sftp_workspace",
             "terminal_workspace",
         ]
@@ -908,4 +909,117 @@ fn key_reference_cleanup_includes_jump_hosts() {
     let jump: serde_json::Value =
         serde_json::from_str(loaded.jump_host_config.as_deref().unwrap()).unwrap();
     assert!(jump.get("keychainKeyId").is_none());
+}
+
+#[test]
+fn migrates_v6_database_to_v7_with_sftp_remote_orphans_table() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+    conn.execute_batch(SCHEMA_VERSION_TABLE).unwrap();
+    conn.execute_batch(SCHEMA_INITIAL).unwrap();
+    conn.execute_batch("INSERT INTO schema_version (version) VALUES (1);")
+        .unwrap();
+    conn.execute_batch(SCHEMA_PROFILE_SUDO_POLICY).unwrap();
+    conn.execute_batch(SCHEMA_RESTRICTED_SUDO_RUNNER).unwrap();
+    conn.execute_batch(SCHEMA_REMOTE_SANDBOX).unwrap();
+    conn.execute_batch(SCHEMA_SANDBOX_HISTORY).unwrap();
+    let mut conn = conn;
+    upgrade_terminal_capabilities(&mut conn).unwrap();
+
+    let db = Database {
+        conn: Arc::new(Mutex::new(conn)),
+    };
+    db.initialize_or_validate_schema().unwrap();
+
+    let version: i32 = db
+        .conn
+        .lock()
+        .unwrap()
+        .query_row("SELECT MAX(version) FROM schema_version", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(version, CURRENT_SCHEMA_VERSION);
+    assert!(!db.has_sftp_remote_orphans("example.com:22:alice").unwrap());
+}
+
+#[test]
+fn sftp_remote_orphan_journal_records_evicts_and_retires_entries() {
+    let db = test_db();
+    let host = "example.com:22:alice";
+
+    db.record_sftp_remote_orphan_at(
+        host,
+        "/srv/.shellspan-upload-1",
+        SftpRemoteOrphanKind::File,
+        1_000,
+    )
+    .unwrap();
+    db.record_sftp_remote_orphan_at(
+        host,
+        "/srv/.shellspan-tree-2",
+        SftpRemoteOrphanKind::Tree,
+        2_000,
+    )
+    .unwrap();
+    assert!(db.has_sftp_remote_orphans(host).unwrap());
+
+    let listed = db.list_sftp_remote_orphans(host, 10).unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].remote_path, "/srv/.shellspan-upload-1");
+    assert_eq!(listed[0].kind, SftpRemoteOrphanKind::File);
+    assert_eq!(listed[1].remote_path, "/srv/.shellspan-tree-2");
+    assert_eq!(listed[1].kind, SftpRemoteOrphanKind::Tree);
+
+    // Aging retirement only removes an entry after both attempt limit and age elapse.
+    for attempt in 1..=4 {
+        db.mark_sftp_remote_orphan_attempt_at(
+            host,
+            "/srv/.shellspan-upload-1",
+            5,
+            10_000,
+            1_000 + attempt * 500,
+        )
+        .unwrap();
+    }
+    let still_present = db.list_sftp_remote_orphans(host, 10).unwrap();
+    assert_eq!(still_present.len(), 2);
+    assert_eq!(still_present[0].attempt_count, 4);
+
+    // 5th attempt before max_age_ms still keeps the entry.
+    db.mark_sftp_remote_orphan_attempt_at(host, "/srv/.shellspan-upload-1", 5, 10_000, 5_000)
+        .unwrap();
+    assert_eq!(db.list_sftp_remote_orphans(host, 10).unwrap().len(), 2);
+
+    // Once max_age_ms has passed and attempt_count >= max_attempts, the entry retires.
+    db.mark_sftp_remote_orphan_attempt_at(host, "/srv/.shellspan-upload-1", 5, 10_000, 12_000)
+        .unwrap();
+    let remaining = db.list_sftp_remote_orphans(host, 10).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].remote_path, "/srv/.shellspan-tree-2");
+
+    // Per-host cap evicts oldest records cleanly.
+    for i in 0..(MAX_SFTP_ORPHANS_PER_HOST + 10) {
+        db.record_sftp_remote_orphan_at(
+            host,
+            &format!("/srv/.shellspan-copy-{i}"),
+            SftpRemoteOrphanKind::Backup,
+            20_000 + i,
+        )
+        .unwrap();
+    }
+    let capped = db
+        .list_sftp_remote_orphans(host, (MAX_SFTP_ORPHANS_PER_HOST + 50) as usize)
+        .unwrap();
+    assert_eq!(capped.len(), MAX_SFTP_ORPHANS_PER_HOST as usize);
+    assert_eq!(capped[0].remote_path, "/srv/.shellspan-copy-10");
+
+    db.remove_sftp_remote_orphan(host, "/srv/.shellspan-copy-10")
+        .unwrap();
+    assert_eq!(
+        db.list_sftp_remote_orphans(host, (MAX_SFTP_ORPHANS_PER_HOST + 50) as usize)
+            .unwrap()
+            .len(),
+        (MAX_SFTP_ORPHANS_PER_HOST - 1) as usize
+    );
 }
