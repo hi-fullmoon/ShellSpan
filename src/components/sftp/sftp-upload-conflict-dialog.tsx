@@ -1,18 +1,25 @@
 import React, { useState } from 'react';
-import { Dialog, DialogDescription } from '@/components/ui/dialog';
+import {
+  Dialog,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { useI18n } from '@/hooks/useI18n';
 import { useLastValue } from '@/hooks/useLastValue';
 import type { PendingUploadConflict } from '@/hooks/useSftpPaneActions';
-import { kindLabel } from '@/lib/sftp/sftp-utils';
-import { FileWarningIcon } from 'lucide-react';
+import { formatModified, formatSize, kindLabel } from '@/lib/sftp/sftp-utils';
+import {
+  AlertTriangleIcon,
+} from 'lucide-react';
 import {
   SftpDialogBody,
   SftpDialogContent,
   SftpDialogFooter,
-  SftpDialogHeader,
 } from './sftp-dialog-layout';
 
 export type UploadConflictAction = 'overwrite' | 'replace' | 'skip' | 'cancel';
@@ -30,13 +37,22 @@ export const SftpUploadConflictDialog: React.FC<SftpUploadConflictDialogProps> =
   onClose,
   onResolve,
 }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [applyToRemaining, setApplyToRemaining] = useState(false);
   const displayConflict = useLastValue(conflict);
 
   // Only guard the initial mount: once a payload has been seen, the snapshot
   // keeps it alive during the exit animation so the fade-out isn't cut off.
   if (!displayConflict) return null;
+
+  const isDirectory = displayConflict.existingKind === 'directory';
+  const sizeText =
+    !isDirectory && displayConflict.existingSize !== undefined
+      ? formatSize(displayConflict.existingSize)
+      : undefined;
+  const modifiedText = displayConflict.existingModifiedAt
+    ? formatModified(displayConflict.existingModifiedAt, locale)
+    : undefined;
 
   const handleAction = (action: UploadConflictAction): void => {
     // Do not call onClose here: onResolve may synchronously queue the next
@@ -47,64 +63,143 @@ export const SftpUploadConflictDialog: React.FC<SftpUploadConflictDialogProps> =
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
-      <SftpDialogContent className="max-w-sm" showCloseButton={false}>
-        <SftpDialogHeader title={t('sftp.conflict.title')} />
-        <SftpDialogBody>
-          <DialogDescription className="min-w-0 break-words text-app-text">
-            {t('sftp.conflict.message', { name: displayConflict.targetName })}
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) {
+          setApplyToRemaining(false);
+          onClose();
+        }
+      }}
+    >
+      <SftpDialogContent className="max-w-md" showCloseButton={false}>
+        <DialogHeader className="shrink-0 gap-1.5 px-5 pt-5 pb-1 text-left">
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <DialogTitle className="flex min-w-0 items-center gap-1 text-sm font-semibold leading-5 text-app-text">
+              <AlertTriangleIcon className="size-4 shrink-0 text-app-warning" aria-hidden="true" />
+              <span className="truncate">
+                {t(isDirectory ? 'sftp.conflict.folderTitle' : 'sftp.conflict.title')}
+              </span>
+            </DialogTitle>
+            {displayConflict.remainingConflicts > 0 && (
+              <Badge variant="secondary" size="sm" className="shrink-0 tabular-nums">
+                {t('sftp.conflict.remainingBadge', {
+                  count: displayConflict.remainingConflicts,
+                })}
+              </Badge>
+            )}
+          </div>
+          <DialogDescription className="min-w-0 break-words text-xs leading-5 text-app-text-soft">
+            {t(isDirectory ? 'sftp.conflict.folderDescription' : 'sftp.conflict.description')}
           </DialogDescription>
-          <div className="flex min-w-0 items-center gap-1 overflow-hidden rounded-lg border border-app-border bg-app-surface-muted/45 p-3">
-            <FileWarningIcon className="size-5 shrink-0 text-app-text-soft" aria-hidden="true" />
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="block w-full truncate text-sm font-medium text-app-text">
+        </DialogHeader>
+
+        <SftpDialogBody className="gap-3.5 px-5 py-3">
+          <dl
+            data-slot="conflict-details"
+            className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 overflow-hidden"
+          >
+            <dt className="whitespace-nowrap text-xs leading-5 text-app-text-soft">
+              {t('sftp.conflict.fieldName')}
+            </dt>
+            <dd className="min-w-0">
+              <span
+                className="line-clamp-2 min-w-0 break-words text-[13px] font-medium leading-5 text-app-text [overflow-wrap:anywhere]"
+              >
                 {displayConflict.targetName}
               </span>
-              <span className="text-xs text-app-text-soft">
-                {kindLabel(displayConflict.existingKind, t)}
-              </span>
-            </div>
-          </div>
+            </dd>
+
+            {displayConflict.destinationPath && (
+              <>
+                <dt className="whitespace-nowrap text-xs leading-5 text-app-text-soft">
+                  {t('sftp.conflict.fieldLocation')}
+                </dt>
+                <dd
+                  data-slot="conflict-destination-path"
+                  className="line-clamp-2 min-w-0 break-all font-mono text-xs leading-5 text-app-text-soft"
+                >
+                  {displayConflict.destinationPath}
+                </dd>
+              </>
+            )}
+
+            <dt className="whitespace-nowrap text-xs leading-5 text-app-text-soft">
+              {t('sftp.conflict.fieldDetails')}
+            </dt>
+            <dd className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-5 text-app-text-soft tabular-nums">
+              <span>{kindLabel(displayConflict.existingKind, t)}</span>
+              {sizeText && (
+                <>
+                  <span aria-hidden="true" className="text-app-text-soft/45">·</span>
+                  <span>{sizeText}</span>
+                </>
+              )}
+              {modifiedText && (
+                <>
+                  <span aria-hidden="true" className="text-app-text-soft/45">·</span>
+                  <span>{modifiedText}</span>
+                </>
+              )}
+            </dd>
+          </dl>
+
           {displayConflict.remainingConflicts > 0 && (
-            <div className="flex items-center gap-2 rounded-md px-1 py-1">
+            <div className="flex min-w-0 items-center gap-2 pt-0.5">
               <Checkbox
                 id="apply-to-remaining"
                 checked={applyToRemaining}
                 onCheckedChange={(checked) => setApplyToRemaining(checked === true)}
               />
-              <Label htmlFor="apply-to-remaining" className="text-xs text-app-text">
-                {t('sftp.conflict.applyToRemaining')}
+              <Label
+                htmlFor="apply-to-remaining"
+                className="min-w-0 flex-1 cursor-pointer text-xs font-normal leading-4 text-app-text-soft"
+              >
+                {t('sftp.conflict.applyToRemainingCount', {
+                  count: displayConflict.remainingConflicts,
+                })}
               </Label>
             </div>
           )}
         </SftpDialogBody>
-        <SftpDialogFooter>
-          <Button variant="outline" size="sm" onClick={() => handleAction('cancel')}>
+
+        <SftpDialogFooter className="px-5 pb-5 pt-2 sm:items-center sm:justify-between">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => handleAction('cancel')}
+          >
             {t('sftp.conflict.cancel')}
           </Button>
-          <Button variant="secondary" size="sm" onClick={() => handleAction('skip')}>
-            {t('sftp.conflict.skip')}
-          </Button>
-          <Button
-            variant={
-              displayConflict.existingKind === 'directory'
-                ? 'secondary'
-                : 'destructive'
-            }
-            size="sm"
-            onClick={() => handleAction('overwrite')}
-          >
-            {t('sftp.conflict.overwrite')}
-          </Button>
-          {displayConflict.existingKind === 'directory' && (
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
             <Button
-              variant="destructive"
+              type="button"
+              variant="secondary"
               size="sm"
-              onClick={() => handleAction('replace')}
+              onClick={() => handleAction('skip')}
             >
-              {t('sftp.conflict.replace')}
+              {t('sftp.conflict.skip')}
             </Button>
-          )}
+            <Button
+              type="button"
+              variant={isDirectory ? 'secondary' : 'destructive'}
+              size="sm"
+              onClick={() => handleAction('overwrite')}
+            >
+              {t('sftp.conflict.overwrite')}
+            </Button>
+            {isDirectory && (
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                onClick={() => handleAction('replace')}
+              >
+                {t('sftp.conflict.replace')}
+              </Button>
+            )}
+          </div>
         </SftpDialogFooter>
       </SftpDialogContent>
     </Dialog>

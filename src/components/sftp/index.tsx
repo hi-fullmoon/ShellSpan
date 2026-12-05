@@ -493,6 +493,9 @@ export const SftpContent: React.FC<SftpContentProps> = ({
         targetName: name,
         existingKind: existing.kind,
         remainingConflicts,
+        existingSize: existing.size,
+        existingModifiedAt: existing.modifiedAt,
+        destinationPath: queue.destination,
       });
       return;
     }
