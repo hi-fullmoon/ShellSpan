@@ -27,8 +27,6 @@ use log::{debug, error, info, warn};
 use portable_pty::{native_pty_system, Child, CommandBuilder, PtySize};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
-#[cfg(not(target_os = "macos"))]
-use std::io::Write;
 use std::sync::{
     atomic::{AtomicBool, Ordering as AtomicOrdering},
     mpsc, Arc,
