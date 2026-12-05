@@ -16,6 +16,7 @@ import type { ReadRemoteFileResponse } from '@/types';
 import { BinaryIcon, FileIcon, RotateCcwIcon, XIcon, ZoomInIcon, ZoomOutIcon } from 'lucide-react';
 import { SftpDialogBody, SftpDialogContent } from './sftp-dialog-layout';
 import { SftpPreviewOpenControls } from './sftp-preview-file-actions';
+import { SftpPdfPreview } from './sftp-pdf-preview';
 import { sftpPreviewContentClassName, SftpPreviewNotice, SftpPreviewPage, SftpPreviewScrollArea, SftpPreviewTable, SftpPreviewToolbar } from './sftp-preview-layout';
 import {
   ArchivePreview,
@@ -273,8 +274,7 @@ function usePreviewMediaUrl(
     && typeof URL !== 'undefined'
     && typeof URL.createObjectURL === 'function'
     && (
-      descriptor.kind === 'pdf'
-      || descriptor.kind === 'audio'
+      descriptor.kind === 'audio'
       || descriptor.kind === 'video'
       || (descriptor.kind === 'image' && content.content.length > LARGE_IMAGE_BASE64_THRESHOLD)
     );
@@ -294,7 +294,9 @@ function usePreviewMediaUrl(
     let url = '';
     try {
       const bytes = decodePreviewBase64(content.content);
-      const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+      const buffer = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+        ? (bytes.buffer as ArrayBuffer)
+        : (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
       url = URL.createObjectURL(new Blob([buffer], { type: descriptor.mimeType }));
       setBlobState({ content: content.content, mimeType: descriptor.mimeType, url, failed: false });
     } catch {
@@ -347,15 +349,7 @@ const PreviewRenderer: React.FC<PreviewRendererProps> = ({ content, descriptor }
     return mediaFailed ? <MediaUnavailable /> : <MediaPreview dataUrl={dataUrl} kind={descriptor.kind} name={content.name} />;
   }
   if (descriptor.kind === 'pdf') {
-    if (mediaFailed) return <MediaUnavailable />;
-    return (
-      <iframe
-        className={cn(sftpPreviewContentClassName, 'w-full')}
-        src={dataUrl || undefined}
-        referrerPolicy="no-referrer"
-        title={content.name}
-      />
-    );
+    return <SftpPdfPreview content={content.content} name={content.name} />;
   }
   if (descriptor.kind === 'font') return <FontPreview dataUrl={dataUrl} />;
   if (descriptor.kind === 'document' || descriptor.kind === 'spreadsheet' || descriptor.kind === 'presentation') {

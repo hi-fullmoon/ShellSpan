@@ -24,8 +24,12 @@ import { formatSize } from '@/lib/sftp/sftp-utils';
 import { getSftpCodeLanguage, highlightSftpCode } from '@/lib/sftp/sftp-code-highlight';
 import {
   parseArchiveEntries,
+  parseArchiveEntriesAsync,
   parseDelimitedTable,
   parseOfficePreview,
+  parseOfficePreviewAsync,
+  type ArchivePreviewEntry,
+  type OfficePreview,
   type SpreadsheetPreviewSheet,
   type TabularPreview,
 } from '@/lib/sftp/sftp-rich-preview';
@@ -235,13 +239,41 @@ export const StructuredDataPreview: React.FC<{ content: string; extension: strin
 
 export const ArchivePreview: React.FC<{ content: string; extension: string; fallback: React.ReactNode }> = ({ content, extension, fallback }) => {
   const { t } = useI18n();
-  const entries = useMemo(() => {
+  const canUseWorker = typeof Worker !== 'undefined';
+  const syncEntries = useMemo(() => {
+    if (canUseWorker) return undefined;
     try {
       return parseArchiveEntries(content, extension);
     } catch {
       return undefined;
     }
-  }, [content, extension]);
+  }, [canUseWorker, content, extension]);
+  const [asyncState, setAsyncState] = useState<{
+    content: string;
+    extension: string;
+    entries: ArchivePreviewEntry[] | undefined;
+  }>();
+
+  useEffect(() => {
+    if (!canUseWorker) return undefined;
+    const controller = new AbortController();
+    void parseArchiveEntriesAsync(content, extension, controller.signal).then((parsed) => {
+      if (!controller.signal.aborted) {
+        setAsyncState({ content, extension, entries: parsed });
+      }
+    });
+    return () => controller.abort();
+  }, [canUseWorker, content, extension]);
+
+  const asyncReady = asyncState?.content === content && asyncState.extension === extension;
+  if (canUseWorker && !asyncReady) {
+    return (
+      <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-xs text-muted-foreground" role="status">
+        {t('common.loading')}
+      </div>
+    );
+  }
+  const entries = canUseWorker ? asyncState?.entries : syncEntries;
   if (!entries) return <>{fallback}</>;
   return (
     <>
@@ -283,13 +315,41 @@ const SpreadsheetSheet: React.FC<{ sheet: SpreadsheetPreviewSheet }> = ({ sheet 
 
 export const OfficeDocumentPreview: React.FC<{ content: string; extension: string }> = ({ content, extension }) => {
   const { t } = useI18n();
-  const preview = useMemo(() => {
+  const canUseWorker = typeof Worker !== 'undefined' && extension !== 'doc';
+  const syncPreview = useMemo(() => {
+    if (canUseWorker) return undefined;
     try {
       return parseOfficePreview(content, extension);
     } catch {
       return undefined;
     }
-  }, [content, extension]);
+  }, [canUseWorker, content, extension]);
+  const [asyncState, setAsyncState] = useState<{
+    content: string;
+    extension: string;
+    preview: OfficePreview | undefined;
+  }>();
+
+  useEffect(() => {
+    if (!canUseWorker) return undefined;
+    const controller = new AbortController();
+    void parseOfficePreviewAsync(content, extension, controller.signal).then((parsed) => {
+      if (!controller.signal.aborted) {
+        setAsyncState({ content, extension, preview: parsed });
+      }
+    });
+    return () => controller.abort();
+  }, [canUseWorker, content, extension]);
+
+  const asyncReady = asyncState?.content === content && asyncState.extension === extension;
+  if (canUseWorker && !asyncReady) {
+    return (
+      <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-xs text-muted-foreground" role="status">
+        {t('common.loading')}
+      </div>
+    );
+  }
+  const preview = canUseWorker ? asyncState?.preview : syncPreview;
   if (!preview) {
     return (
       <SftpPreviewNotice

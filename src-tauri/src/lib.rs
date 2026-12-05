@@ -56,7 +56,7 @@ use log::LevelFilter;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_log::{Target, TargetKind, WEBVIEW_TARGET};
 
-use crate::sftp_pool::SftpPool;
+use crate::sftp_pool::{SftpPool, SftpTransferLimiter};
 use directory_request_registry::DirectoryRequestRegistry;
 use models::{
     ClosedEvent, ClosedReasonKind, DeleteCancellationRegistry, PreflightCancellationRegistry,
@@ -544,6 +544,7 @@ pub fn run() {
         .manage(DirectoryRequestRegistry::default())
         .manage(port_forward::PortForwardManager::default())
         .manage(SftpPool::default())
+        .manage(SftpTransferLimiter::default())
         .manage(RemoteIdentityCache::default())
         .manage(health::HealthState::default())
         .manage(llm::connection_test::ConnectionTests::default())

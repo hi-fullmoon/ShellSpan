@@ -625,3 +625,52 @@
             assert!(updated_names.contains(&"BROKEN.lnk".to_string()));
         }
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_backslash_in_filename_does_not_traverse_directories() {
+        let temp = TempDir::new().unwrap();
+        let nested = temp.path().join("nested");
+        fs::create_dir(&nested).unwrap();
+        let outside = temp.path().join("victim.txt");
+        fs::write(&outside, "keep-me").unwrap();
+        let weird = nested.join(r"..\victim.txt");
+        fs::write(&weird, "weird-file").unwrap();
+
+        rename_local_path_blocking(
+            weird.to_string_lossy().to_string(),
+            "renamed.txt".to_string(),
+        )
+        .unwrap();
+
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "keep-me");
+        assert_eq!(
+            fs::read_to_string(nested.join("renamed.txt")).unwrap(),
+            "weird-file"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_overwrite_refuses_to_follow_destination_symlink() {
+        let temp = TempDir::new().unwrap();
+        let src_dir = temp.path().join("src");
+        let dst_dir = temp.path().join("dst");
+        fs::create_dir(&src_dir).unwrap();
+        fs::create_dir(&dst_dir).unwrap();
+
+        let outside = temp.path().join("outside.txt");
+        fs::write(&outside, "original-outside").unwrap();
+        let source = src_dir.join("target.txt");
+        fs::write(&source, "attacker-content").unwrap();
+        std::os::unix::fs::symlink(&outside, dst_dir.join("target.txt")).unwrap();
+
+        let result = copy_local_paths_blocking(make_request(
+            vec![source.to_str().unwrap()],
+            dst_dir.to_str().unwrap(),
+            vec![UploadConflictPolicy::Overwrite],
+        ));
+
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "original-outside");
+    }

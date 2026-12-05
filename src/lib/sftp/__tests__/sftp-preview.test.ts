@@ -4,6 +4,8 @@ import {
   formatHexPreviewRows,
   getFileExtension,
   getSftpPreviewDescriptor,
+  hasPdfMagicHeader,
+  isDangerousRemoteOpenFileName,
 } from '@/lib/sftp/sftp-preview';
 
 describe('SFTP preview helpers', () => {
@@ -70,5 +72,14 @@ describe('SFTP preview helpers', () => {
     } finally {
       vi.stubGlobal('atob', originalAtob);
     }
+  });
+
+  it('validates PDF magic headers and identifies dangerous remote open extensions', () => {
+    expect(hasPdfMagicHeader(new TextEncoder().encode('%PDF-1.7\n'))).toBe(true);
+    expect(hasPdfMagicHeader(new TextEncoder().encode('<html><script>alert(1)</script></html>'))).toBe(false);
+    expect(isDangerousRemoteOpenFileName('deploy.command')).toBe(true);
+    expect(isDangerousRemoteOpenFileName('payload.PS1')).toBe(true);
+    expect(isDangerousRemoteOpenFileName('notes.txt')).toBe(false);
+    expect(isDangerousRemoteOpenFileName('README')).toBe(false);
   });
 });

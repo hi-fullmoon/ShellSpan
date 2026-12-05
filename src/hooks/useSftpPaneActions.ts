@@ -41,6 +41,7 @@ import type { FileOpenApplication, ReadRemoteFileResponse, RemoteFileEntry, Remo
 import { useAppStore } from '@/stores/appStore';
 import { isTransferTargetCurrent } from '@/lib/sftp/transfer-target';
 import { copyRemoteTransferBatch } from '@/lib/sftp/transfer-resume';
+import { isDangerousRemoteOpenFileName } from '@/lib/sftp/sftp-preview';
 
 const logger = createLogger('sftp');
 
@@ -64,6 +65,12 @@ export interface SftpPreviewFileActions {
   saveAs: (target: SftpPreviewTarget) => Promise<void>;
 }
 
+export interface PendingDangerousOpen {
+  path: string;
+  name: string;
+  applicationId?: string;
+}
+
 export interface UseSftpPaneActionsResult {
   createMode: 'file' | 'folder' | null;
   renameTarget?: FileEntry;
@@ -72,6 +79,9 @@ export interface UseSftpPaneActionsResult {
   previewTarget?: SftpPreviewTarget;
   previewContent?: ReadRemoteFileResponse;
   previewFileActions?: SftpPreviewFileActions;
+  pendingDangerousOpen?: PendingDangerousOpen;
+  confirmDangerousOpen?: () => Promise<void>;
+  cancelDangerousOpen?: () => void;
   hasLocalClipboard: boolean;
   onOpen: (entry: FileEntry) => void;
   onOpenWithDefaultEditor: (entry?: Pick<FileEntry, 'path' | 'kind'>) => Promise<void>;
@@ -181,6 +191,7 @@ export function useSftpPaneActions(
   const [propertiesTarget, setPropertiesTarget] = useState<FileEntry | undefined>(undefined);
   const [previewTarget, setPreviewTarget] = useState<SftpPreviewTarget | undefined>(undefined);
   const [previewContent, setPreviewContent] = useState<ReadRemoteFileResponse | undefined>(undefined);
+  const [pendingDangerousOpen, setPendingDangerousOpen] = useState<PendingDangerousOpen | undefined>(undefined);
   const previewRequestIdRef = useRef(0);
 
   // Pending remote reads belong to the pane source and exact authentication
@@ -193,6 +204,7 @@ export function useSftpPaneActions(
     cancelRemoteFilePreview();
     setPreviewTarget(undefined);
     setPreviewContent(undefined);
+    setPendingDangerousOpen(undefined);
   }, [
     cancelRemoteFileOpen,
     cancelRemoteFilePreview,
@@ -219,10 +231,11 @@ export function useSftpPaneActions(
   ]);
 
   const selectedPaths = pane.selectedPaths;
-  const selectedEntries = useMemo(
-    () => entries.filter((entry) => selectedPaths.includes(entry.path)),
-    [entries, selectedPaths],
-  );
+  const selectedEntries = useMemo(() => {
+    if (selectedPaths.length === 0) return [];
+    const selectedSet = new Set(selectedPaths);
+    return entries.filter((entry) => selectedSet.has(entry.path));
+  }, [entries, selectedPaths]);
 
   const runAfterPathsIdle = useCallback(
     <T,>(
@@ -274,25 +287,48 @@ export function useSftpPaneActions(
     [isLocal, loadLocalDirectory, loadRemoteDirectory, clearSelection],
   );
 
-  const onOpenWithDefaultEditor = useCallback(
-    async (entry?: Pick<FileEntry, 'path' | 'kind'>, applicationId?: string) => {
-      const target = entry ?? selectedEntries[0];
-      if (!target || target.kind === 'directory') return;
+  const executeOpenWithDefaultEditor = useCallback(
+    async (targetPath: string, applicationId?: string) => {
       try {
         if (isLocal && applicationId) {
-          await invokeOpenLocalFileWithApplication(target.path, applicationId);
+          await invokeOpenLocalFileWithApplication(targetPath, applicationId);
         } else if (isLocal) {
-          await openLocalPath(target.path);
+          await openLocalPath(targetPath);
         } else {
-          await openRemoteFile(target.path, applicationId);
+          await openRemoteFile(targetPath, applicationId);
         }
       } catch (err) {
-        logger.warn(`Failed to open ${isLocal ? 'local' : 'remote'} file: ${target.path}`, err);
+        logger.warn(`Failed to open ${isLocal ? 'local' : 'remote'} file: ${targetPath}`, err);
         error(getToastErrorMessage(err));
       }
     },
-    [isLocal, openLocalPath, openRemoteFile, selectedEntries, error],
+    [isLocal, openLocalPath, openRemoteFile, error],
   );
+
+  const onOpenWithDefaultEditor = useCallback(
+    async (entry?: Pick<FileEntry, 'path' | 'kind'> & { name?: string }, applicationId?: string) => {
+      const target = entry ?? selectedEntries[0];
+      if (!target || target.kind === 'directory') return;
+      const targetName = target.name ?? target.path.split(/[\\/]/).filter(Boolean).pop() ?? target.path;
+      if (!isLocal && isDangerousRemoteOpenFileName(targetName)) {
+        setPendingDangerousOpen({ path: target.path, name: targetName, applicationId });
+        return;
+      }
+      await executeOpenWithDefaultEditor(target.path, applicationId);
+    },
+    [executeOpenWithDefaultEditor, isLocal, selectedEntries],
+  );
+
+  const confirmDangerousOpen = useCallback(async () => {
+    const pending = pendingDangerousOpen;
+    if (!pending) return;
+    setPendingDangerousOpen(undefined);
+    await executeOpenWithDefaultEditor(pending.path, pending.applicationId);
+  }, [executeOpenWithDefaultEditor, pendingDangerousOpen]);
+
+  const cancelDangerousOpen = useCallback(() => {
+    setPendingDangerousOpen(undefined);
+  }, []);
 
   const onPreview = useCallback(
     async (entry?: FileEntry) => {
@@ -325,6 +361,7 @@ export function useSftpPaneActions(
     cancelRemoteFilePreview();
     setPreviewTarget(undefined);
     setPreviewContent(undefined);
+    setPendingDangerousOpen(undefined);
   }, [cancelRemoteFilePreview]);
 
   const getDefaultApplicationIcon = useCallback<SftpPreviewFileActions['getDefaultApplicationIcon']>(
@@ -881,6 +918,9 @@ export function useSftpPaneActions(
     previewTarget,
     previewContent,
     previewFileActions,
+    pendingDangerousOpen,
+    confirmDangerousOpen,
+    cancelDangerousOpen,
     hasLocalClipboard: localClipboard.length > 0,
     onOpen,
     onOpenWithDefaultEditor,

@@ -1,4 +1,6 @@
-use crate::connection::{connect_sftp, connect_sftp_with_abort, TransferTimeoutGuard};
+use crate::connection::{
+    connect_sftp, connect_sftp_with_abort, connect_ssh_session_with_abort, TransferTimeoutGuard,
+};
 use crate::directory_request_registry::{
     ensure_directory_request_current, with_connection_lock_if_current,
 };
@@ -45,6 +47,8 @@ static TEST_TRANSFER_METRIC_RECORDS: std::sync::Mutex<Vec<String>> =
 
 const OPEN_TEMP_RETENTION: Duration = Duration::from_secs(60 * 60 * 24);
 const MAX_REMOTE_RECURSION_DEPTH: u32 = 512;
+const MAX_LOCAL_UPLOAD_RECURSION_DEPTH: u32 = 512;
+const MAX_REMOTE_DIRECTORY_ENTRIES: usize = 100_000;
 const OPEN_FILE_SIZE_LIMIT: u64 = 200 * 1024 * 1024;
 const REMOTE_FILE_READ_BUFFER_SIZE: usize = 64 * 1024;
 
@@ -313,7 +317,7 @@ const REMOTE_COPY_RETRY_BACKOFF_BASE_MS: u64 = 500;
 const MIN_TRANSFER_BUFFER_SIZE: usize = 64 * 1024;
 #[cfg(test)]
 const MAX_TRANSFER_BUFFER_SIZE: usize = 2 * 1024 * 1024;
-const DEFAULT_TRANSFER_BUFFER_SIZE: usize = 64 * 1024;
+const DEFAULT_TRANSFER_BUFFER_SIZE: usize = 256 * 1024;
 #[cfg(test)]
 const TEST_TRANSFER_BUFFER_SIZE_ENV: &str = "SHELLSPAN_SFTP_BENCH_TRANSFER_BUFFER_BYTES";
 
@@ -665,28 +669,24 @@ pub(crate) fn resolve_remote_entry_owners_blocking(
 
     if !missing_owner_ids.is_empty() || !missing_group_ids.is_empty() {
         ensure_directory_request_current(superseded)?;
-        // Identity lookup may outlive the listing that requested it. Keep its
-        // exec channel on a dedicated session so cancellation never leaves a
-        // half-closed nonblocking channel in the reusable browsing session and
-        // never holds the shared SFTP mutex. Resolved and unresolved ids are
-        // cached, so this connection is needed only on a cache miss.
+        // Identity lookup only runs an SSH exec channel; skip opening an SFTP
+        // subsystem on the dedicated session and cap per-request id counts to
+        // keep the remote command bounded.
         let result =
-            connect_sftp_with_abort(&request.connection, None, known_hosts, Some(superseded));
+            connect_ssh_session_with_abort(&request.connection, known_hosts, Some(superseded));
         ensure_directory_request_current(superseded)?;
         match result {
-            Ok(connected) => {
-                with_connection_lock_if_current(&connected, superseded, |connected| {
-                    resolve_missing_identity_names(
-                        &scope,
-                        &connected.session,
-                        cache,
-                        &missing_owner_ids,
-                        &missing_group_ids,
-                        &mut owner_names,
-                        &mut group_names,
-                        superseded,
-                    )
-                })?;
+            Ok((session, _jump_session)) => {
+                resolve_missing_identity_names(
+                    &scope,
+                    &session,
+                    cache,
+                    &missing_owner_ids,
+                    &missing_group_ids,
+                    &mut owner_names,
+                    &mut group_names,
+                    superseded,
+                )?;
                 ensure_directory_request_current(superseded)?;
             }
             Err(error) => {
@@ -882,6 +882,14 @@ fn update_remote_permissions_inner(
     pool: Option<&SftpPool>,
     known_hosts: Option<&Path>,
 ) -> Result<(), RemoteFsError> {
+    if request.permissions > 0o7777 {
+        return Err(RemoteFsError::Other {
+            message: format!(
+                "invalid remote permissions mode: {:o} (must be within 0000..=7777)",
+                request.permissions
+            ),
+        });
+    }
     let connected = connect_sftp(&request.connection, pool, known_hosts)?;
     let connected = connected
         .lock()
@@ -928,6 +936,21 @@ pub(crate) fn delete_remote_path_blocking(
     result
 }
 
+fn connect_dedicated_sftp_cancellable(
+    connection: &RemoteConnectionRequest,
+    known_hosts: Option<&Path>,
+    cancel_flag: &AtomicBool,
+    cancelled_message: &str,
+) -> Result<Arc<std::sync::Mutex<crate::models::ConnectedSftp>>, RemoteFsError> {
+    let result = connect_sftp_with_abort(connection, None, known_hosts, Some(cancel_flag));
+    if cancel_flag.load(AtomicOrdering::SeqCst) {
+        return Err(RemoteFsError::Other {
+            message: cancelled_message.to_string(),
+        });
+    }
+    result
+}
+
 fn delete_remote_path_inner(
     app: AppHandle,
     request: DeleteRemotePathRequest,
@@ -939,7 +962,12 @@ fn delete_remote_path_inner(
     // opens a dedicated connection that is closed on drop, keeping the pooled
     // connection free for other operations on this host while the delete runs.
     // All paths in the batch are deleted over this one connection.
-    let connected = connect_sftp(&request.connection, None, known_hosts)?;
+    let connected = connect_dedicated_sftp_cancellable(
+        &request.connection,
+        known_hosts,
+        &cancel_flag,
+        "delete cancelled",
+    )?;
     let connected = connected
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -963,7 +991,7 @@ fn delete_remote_path_inner(
         progress
             .ensure_not_cancelled()
             .map_err(|message| RemoteFsError::Other { message })?;
-        delete_remote_path_recursive(&connected.sftp, Path::new(path), &mut progress, 0)?;
+        delete_remote_path_recursive(&connected.sftp, Path::new(path), None, &mut progress, 0)?;
     }
     progress
         .set_current_path(None)
@@ -1000,7 +1028,12 @@ fn copy_remote_path_inner(
     // `pool: None` opens a dedicated connection that is closed on drop, keeping
     // the pooled connection free for other operations on this host while the
     // copy runs.
-    let connected = connect_sftp(&request.connection, None, known_hosts)?;
+    let connected = connect_dedicated_sftp_cancellable(
+        &request.connection,
+        known_hosts,
+        &cancel_flag,
+        "remote copy cancelled",
+    )?;
     let connected = connected
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1099,7 +1132,12 @@ fn upload_local_paths_inner<E: TransferEventEmitter>(
     // share the pooled connection: passing `pool: None` opens a dedicated
     // connection that is closed on drop, keeping the pooled connection free
     // for other operations on this host while the transfer runs.
-    let connected = connect_sftp(&request.connection, None, known_hosts)?;
+    let connected = connect_dedicated_sftp_cancellable(
+        &request.connection,
+        known_hosts,
+        &cancel_flag,
+        "upload cancelled",
+    )?;
     let connected = connected
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1331,7 +1369,12 @@ fn download_remote_paths_inner<E: TransferEventEmitter>(
     // share the pooled connection: passing `pool: None` opens a dedicated
     // connection that is closed on drop, keeping the pooled connection free
     // for other operations on this host while the transfer runs.
-    let connected = connect_sftp(&request.connection, None, known_hosts)?;
+    let connected = connect_dedicated_sftp_cancellable(
+        &request.connection,
+        known_hosts,
+        &cancel_flag,
+        "download cancelled",
+    )?;
     let connected = connected
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1501,11 +1544,27 @@ fn local_entry_names(directory: &Path) -> HashSet<String> {
     names
 }
 
+fn existing_local_download_name_matches(reserved_names: &HashSet<String>, candidate: &str) -> bool {
+    if reserved_names.contains(candidate) {
+        return true;
+    }
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        reserved_names
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(candidate))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        false
+    }
+}
+
 fn unique_local_download_name(
     reserved_names: &HashSet<String>,
     base_name: &str,
 ) -> Result<String, RemoteFsError> {
-    if !reserved_names.contains(base_name) {
+    if !existing_local_download_name_matches(reserved_names, base_name) {
         return Ok(base_name.to_string());
     }
 
@@ -1520,7 +1579,7 @@ fn unique_local_download_name(
             Some(extension) => format!("{stem}{suffix}.{extension}"),
             None => format!("{stem}{suffix}"),
         };
-        if !reserved_names.contains(&candidate) {
+        if !existing_local_download_name_matches(reserved_names, &candidate) {
             return Ok(candidate);
         }
     }
@@ -1544,14 +1603,14 @@ fn resolve_local_download_name(
             Ok(Some(base_name.to_string()))
         }
         Some(UploadConflictPolicy::Skip) => {
-            if reserved_names.contains(base_name) {
+            if existing_local_download_name_matches(reserved_names, base_name) {
                 Ok(None)
             } else {
                 Ok(Some(base_name.to_string()))
             }
         }
         Some(UploadConflictPolicy::Fail) => {
-            if reserved_names.contains(base_name) {
+            if existing_local_download_name_matches(reserved_names, base_name) {
                 Err(RemoteFsError::Other {
                     message: format!("local path already exists: {base_name}"),
                 })
@@ -1607,7 +1666,7 @@ impl RemoteTransferManifest {
 
 trait RemoteTreeReader {
     fn lstat(&self, path: &Path) -> Result<FileStat, String>;
-    fn readdir(&self, path: &Path) -> Result<Vec<PathBuf>, String>;
+    fn readdir(&self, path: &Path) -> Result<Vec<(PathBuf, FileStat)>, String>;
 }
 
 impl RemoteTreeReader for Sftp {
@@ -1615,10 +1674,8 @@ impl RemoteTreeReader for Sftp {
         Sftp::lstat(self, path).map_err(|error| error.to_string())
     }
 
-    fn readdir(&self, path: &Path) -> Result<Vec<PathBuf>, String> {
-        Sftp::readdir(self, path)
-            .map(|entries| entries.into_iter().map(|(path, _)| path).collect())
-            .map_err(|error| error.to_string())
+    fn readdir(&self, path: &Path) -> Result<Vec<(PathBuf, FileStat)>, String> {
+        safe_readdir_entries(self, path).map_err(|error| remote_fs_error_message(&error))
     }
 }
 
@@ -1689,14 +1746,18 @@ fn build_remote_transfer_manifest<R: RemoteTreeReader>(
             .readdir(source_path)
             .map_err(|error| purpose.list_error(error))?;
         children.reserve(entries.len());
-        for child_path in entries {
+        for (child_path, child_stat) in entries {
             if should_skip_remote_child(&child_path) {
                 continue;
             }
+            // Reuse the FileStat returned by readdir to avoid N+1 lstat
+            // round-trips; only fall back to lstat when the server omitted
+            // file-type permission bits.
+            let known_child_stat = child_stat.perm.is_some().then_some(child_stat);
             children.push(build_remote_transfer_manifest(
                 source,
                 &child_path,
-                None,
+                known_child_stat,
                 cancel_flag,
                 depth + 1,
                 purpose,
@@ -2032,8 +2093,8 @@ fn save_remote_file_to_path<E: TransferEventEmitter>(
     progress
         .ensure_not_cancelled()
         .map_err(|message| RemoteFsError::Other { message })?;
-    destination
-        .persist(staging)
+    staging
+        .persist()
         .map_err(|message| RemoteFsError::Other { message })?;
     progress
         .finish_step()
@@ -2112,7 +2173,12 @@ pub(crate) fn copy_remote_to_remote_blocking<E: TransferEventEmitter>(
             // dedicated connection that is closed on drop, keeping the pooled
             // connection free for other operations while the copy runs. The single
             // connection serves as both source and destination.
-            let connected = connect_sftp(&request.source_connection, None, known_hosts)?;
+            let connected = connect_dedicated_sftp_cancellable(
+                &request.source_connection,
+                known_hosts,
+                &cancel_flag,
+                "remote copy cancelled",
+            )?;
             let connected = connected
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -2130,8 +2196,18 @@ pub(crate) fn copy_remote_to_remote_blocking<E: TransferEventEmitter>(
         } else {
             // Cross-host copies hold both connections for the whole transfer, so each
             // side gets a dedicated connection (see above) instead of a pooled one.
-            let source = connect_sftp(&request.source_connection, None, known_hosts)?;
-            let destination = connect_sftp(&request.destination_connection, None, known_hosts)?;
+            let source = connect_dedicated_sftp_cancellable(
+                &request.source_connection,
+                known_hosts,
+                &cancel_flag,
+                "remote copy cancelled",
+            )?;
+            let destination = connect_dedicated_sftp_cancellable(
+                &request.destination_connection,
+                known_hosts,
+                &cancel_flag,
+                "remote copy cancelled",
+            )?;
             // These dedicated connections are created above and never shared, so no
             // other code can hold their locks: no stable ordering is needed to avoid
             // the ABBA deadlock that pooled connections required. Lock source, then
@@ -3004,6 +3080,60 @@ fn remove_remote_entry_simple(sftp: &Sftp, path: &Path) -> Result<(), RemoteFsEr
     remove_remote_entry_simple_with_perm(sftp, path, None)
 }
 
+fn validate_remote_child_name(filename: &Path) -> Result<Option<String>, RemoteFsError> {
+    let name = filename.to_str().ok_or_else(|| RemoteFsError::Other {
+        message: "remote directory entry name is not valid UTF-8".to_string(),
+    })?;
+    if name == "." || name == ".." {
+        return Ok(None);
+    }
+    if name.is_empty() || name.contains(['/', '\\', '\0']) {
+        return Err(RemoteFsError::Other {
+            message: format!("remote server returned an unsafe directory entry name: {name:?}"),
+        });
+    }
+    Ok(Some(name.to_owned()))
+}
+
+fn safe_readdir_entries(
+    sftp: &Sftp,
+    directory: &Path,
+) -> Result<Vec<(PathBuf, FileStat)>, RemoteFsError> {
+    let mut dir = sftp
+        .opendir(directory)
+        .map_err(|error| RemoteFsError::Other {
+            message: format!("failed to open remote directory: {error}"),
+        })?;
+    let mut entries = Vec::new();
+    loop {
+        match dir.readdir() {
+            Ok((filename, stat)) => {
+                let Some(name) = validate_remote_child_name(&filename)? else {
+                    continue;
+                };
+                if entries.len() >= MAX_REMOTE_DIRECTORY_ENTRIES {
+                    return Err(RemoteFsError::Other {
+                        message: format!(
+                            "remote directory exceeds the maximum supported entry count of {MAX_REMOTE_DIRECTORY_ENTRIES}"
+                        ),
+                    });
+                }
+                entries.push((remote_join(directory, &name), stat));
+            }
+            Err(error) if error.code() == ErrorCode::Session(LIBSSH2_ERROR_FILE) => break,
+            Err(error) if error.code() == ErrorCode::Session(LIBSSH2_ERROR_EAGAIN) => {
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => {
+                return Err(RemoteFsError::Other {
+                    message: format!("failed to read remote directory: {error}"),
+                });
+            }
+        }
+    }
+    Ok(entries)
+}
+
 fn remove_remote_entry_simple_with_perm(
     sftp: &Sftp,
     path: &Path,
@@ -3020,11 +3150,7 @@ fn remove_remote_entry_simple_with_perm(
         }
     };
     if kind_from_permissions(perm) == RemoteFileKind::Directory {
-        for (child_path, child_stat) in
-            sftp.readdir(path).map_err(|error| RemoteFsError::Other {
-                message: format!("failed to list remote destination: {error}"),
-            })?
-        {
+        for (child_path, child_stat) in safe_readdir_entries(sftp, path)? {
             if !should_skip_remote_child(&child_path) {
                 remove_remote_entry_simple_with_perm(sftp, &child_path, child_stat.perm)?;
             }
@@ -3156,8 +3282,64 @@ fn download_remote_open_copy(
     local_file.flush().map_err(|error| RemoteFsError::Other {
         message: format!("failed to finalize temp file: {error}"),
     })?;
+    drop(local_file);
+    mark_remote_open_quarantine(&local_path);
 
     Ok((local_path, temp_directory))
+}
+
+fn mark_remote_open_quarantine(path: &Path) {
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        use std::time::UNIX_EPOCH;
+
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0);
+        let value = format!("0081;{timestamp:08x};ShellSpan;");
+        let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) else {
+            return;
+        };
+        let Ok(attr_name) = CString::new("com.apple.quarantine") else {
+            return;
+        };
+        // SAFETY: c_path and attr_name are NUL-terminated C strings and value bytes
+        // stay live for the duration of the setxattr call.
+        let rc = unsafe {
+            libc::setxattr(
+                c_path.as_ptr(),
+                attr_name.as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+                0,
+            )
+        };
+        if rc != 0 {
+            warn!(
+                "failed to set macOS quarantine attribute on remote open copy {}: {}",
+                path.display(),
+                io::Error::last_os_error()
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        let ads_path = format!("{}:Zone.Identifier", path.to_string_lossy());
+        if let Err(error) = fs::write(&ads_path, "[ZoneTransfer]\r\nZoneId=3\r\n") {
+            warn!(
+                "failed to write Windows Zone.Identifier on remote open copy {}: {error}",
+                path.display()
+            );
+        }
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let _ = path;
 }
 
 pub(crate) const PREVIEW_COMPLETE_FILE_SIZE_LIMIT: u64 = 16 * 1024 * 1024;
@@ -3578,10 +3760,17 @@ where
         ensure_directory_request_current(superseded)?;
         match next {
             RemoteDirectoryRead::Entry(filename, stat) => {
-                if filename == Path::new(".") || filename == Path::new("..") {
+                let Some(name) = validate_remote_child_name(&filename)? else {
                     continue;
+                };
+                if entries.len() >= MAX_REMOTE_DIRECTORY_ENTRIES {
+                    return Err(RemoteFsError::Other {
+                        message: format!(
+                            "remote directory exceeds the maximum supported entry count of {MAX_REMOTE_DIRECTORY_ENTRIES}"
+                        ),
+                    });
                 }
-                entries.push((directory.join(filename), stat));
+                entries.push((remote_join(directory, &name), stat));
             }
             RemoteDirectoryRead::End => break,
             RemoteDirectoryRead::Retry => {}
@@ -3687,8 +3876,10 @@ fn resolve_missing_identity_names(
 
     let mut sorted_owner_ids = missing_owner_ids.to_vec();
     sorted_owner_ids.sort_unstable();
+    sorted_owner_ids.truncate(MAX_REMOTE_IDENTITY_LOOKUP_IDS);
     let mut sorted_group_ids = missing_group_ids.to_vec();
     sorted_group_ids.sort_unstable();
+    sorted_group_ids.truncate(MAX_REMOTE_IDENTITY_LOOKUP_IDS);
 
     let command = build_remote_identity_lookup_command(&sorted_owner_ids, &sorted_group_ids);
     match run_remote_exec(session, &command, superseded) {
@@ -3772,10 +3963,13 @@ fn parse_identity_lookup_output(output: &str) -> (HashMap<u32, String>, HashMap<
     (owners, groups)
 }
 
+const MAX_REMOTE_IDENTITY_LOOKUP_IDS: usize = 256;
+
 fn build_remote_identity_lookup_command(owner_ids: &[u32], group_ids: &[u32]) -> String {
-    // One `sh -lc` for both databases: `lookup_ids <db> <python module>
-    // <python lookup> <python field> <output tag> <id...>` prints
-    // `tag\tid\tname` per resolved id.
+    // One non-login `sh -c` for both databases (avoiding login profiles that
+    // may print banners or trigger interactive prompts): when `getent` is
+    // absent, invoke python3/python once per database instead of forking one
+    // interpreter per id.
     let mut script = String::from(
         "lookup_ids() {\n\
          db=\"$1\"; py_module=\"$2\"; py_lookup=\"$3\"; py_field=\"$4\"; tag=\"$5\"; shift 5;\n\
@@ -3784,16 +3978,10 @@ fn build_remote_identity_lookup_command(owner_ids: &[u32], group_ids: &[u32]) ->
          entry=$(getent \"$db\" \"$id\" 2>/dev/null | cut -d: -f1);\n\
          if [ -n \"$entry\" ]; then printf \"%s\\t%s\\t%s\\n\" \"$tag\" \"$id\" \"$entry\"; fi;\n\
          done;\n\
-         else\n\
-         for id in \"$@\"; do\n\
-         entry=\"\";\n\
-         if command -v python3 >/dev/null 2>&1; then\n\
-         entry=$(python3 -c \"import $py_module,sys; print(getattr($py_module.$py_lookup(int(sys.argv[1])), \\\"$py_field\\\"))\" \"$id\" 2>/dev/null);\n\
+         elif command -v python3 >/dev/null 2>&1; then\n\
+         python3 -c \"import $py_module,sys\ntag=sys.argv[1]\nfor raw in sys.argv[2:]:\n try:\n  sys.stdout.write(tag+chr(9)+raw+chr(9)+str(getattr($py_module.$py_lookup(int(raw)),\\\"$py_field\\\"))+chr(10))\n except Exception:\n  pass\" \"$tag\" \"$@\" 2>/dev/null;\n\
          elif command -v python >/dev/null 2>&1; then\n\
-         entry=$(python -c \"import $py_module,sys; print(getattr($py_module.$py_lookup(int(sys.argv[1])), \\\"$py_field\\\"))\" \"$id\" 2>/dev/null);\n\
-         fi;\n\
-         if [ -n \"$entry\" ]; then printf \"%s\\t%s\\t%s\\n\" \"$tag\" \"$id\" \"$entry\"; fi;\n\
-         done;\n\
+         python -c \"import $py_module,sys\ntag=sys.argv[1]\nfor raw in sys.argv[2:]:\n try:\n  sys.stdout.write(tag+chr(9)+raw+chr(9)+str(getattr($py_module.$py_lookup(int(raw)),\\\"$py_field\\\"))+chr(10))\n except Exception:\n  pass\" \"$tag\" \"$@\" 2>/dev/null;\n\
          fi;\n\
          }",
     );
@@ -3821,11 +4009,12 @@ fn build_remote_identity_lookup_command(owner_ids: &[u32], group_ids: &[u32]) ->
         ));
     }
 
-    format!("sh -lc '{script}'")
+    format!("sh -c '{script}'")
 }
 
 const REMOTE_EXEC_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 const REMOTE_EXEC_READ_BUFFER_SIZE: usize = 8 * 1024;
+const MAX_REMOTE_EXEC_OUTPUT_BYTES: usize = 64 * 1024;
 
 struct SessionBlockingModeGuard<'a> {
     session: &'a Session,
@@ -3949,6 +4138,13 @@ where
             ensure_directory_request_current(superseded)?;
             match step {
                 RemoteExecReadStep::Data(bytes) => {
+                    if stdout.len().saturating_add(bytes.len()) > MAX_REMOTE_EXEC_OUTPUT_BYTES {
+                        return Err(RemoteFsError::Other {
+                            message: format!(
+                                "remote lookup stdout exceeded limit of {MAX_REMOTE_EXEC_OUTPUT_BYTES} bytes"
+                            ),
+                        });
+                    }
                     stdout.extend_from_slice(&bytes);
                     progressed = true;
                 }
@@ -3962,6 +4158,13 @@ where
             ensure_directory_request_current(superseded)?;
             match step {
                 RemoteExecReadStep::Data(bytes) => {
+                    if stderr.len().saturating_add(bytes.len()) > MAX_REMOTE_EXEC_OUTPUT_BYTES {
+                        return Err(RemoteFsError::Other {
+                            message: format!(
+                                "remote lookup stderr exceeded limit of {MAX_REMOTE_EXEC_OUTPUT_BYTES} bytes"
+                            ),
+                        });
+                    }
                     stderr.extend_from_slice(&bytes);
                     progressed = true;
                 }
@@ -4088,7 +4291,7 @@ fn validate_remote_name(name: &str) -> Result<(), RemoteFsError> {
             message: "'.' and '..' are not valid file names".to_string(),
         });
     }
-    if trimmed.contains('/') || trimmed.contains('\\') {
+    if trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains('\0') {
         return Err(RemoteFsError::Other {
             message: "file name must not include path separators".to_string(),
         });
@@ -4191,6 +4394,7 @@ fn ensure_remote_recursion_depth(depth: u32) -> Result<(), RemoteFsError> {
 fn delete_remote_path_recursive(
     sftp: &Sftp,
     path: &Path,
+    known_stat: Option<FileStat>,
     progress: &mut DeleteProgressTracker,
     depth: u32,
 ) -> Result<(), RemoteFsError> {
@@ -4198,15 +4402,16 @@ fn delete_remote_path_recursive(
         .ensure_not_cancelled()
         .map_err(|message| RemoteFsError::Other { message })?;
     ensure_remote_recursion_depth(depth)?;
-    let stat = sftp.lstat(path).map_err(|error| RemoteFsError::Other {
-        message: format!("failed to inspect remote path: {error}"),
-    })?;
+    let stat = match known_stat {
+        Some(stat) if stat.perm.is_some() => stat,
+        _ => sftp.lstat(path).map_err(|error| RemoteFsError::Other {
+            message: format!("failed to inspect remote path: {error}"),
+        })?,
+    };
 
     match kind_from_permissions(stat.perm) {
         RemoteFileKind::Directory => {
-            let entries = sftp.readdir(path).map_err(|error| RemoteFsError::Other {
-                message: format!("failed to list remote directory for delete: {error}"),
-            })?;
+            let entries = safe_readdir_entries(sftp, path)?;
             // Count the listing's children as discovered in one shot.
             progress.add_steps(
                 entries
@@ -4214,14 +4419,20 @@ fn delete_remote_path_recursive(
                     .filter(|(child_path, _)| !should_skip_remote_child(child_path))
                     .count() as u64,
             );
-            for (child_path, _) in entries {
+            for (child_path, child_stat) in entries {
                 progress
                     .ensure_not_cancelled()
                     .map_err(|message| RemoteFsError::Other { message })?;
                 if should_skip_remote_child(&child_path) {
                     continue;
                 }
-                delete_remote_path_recursive(sftp, &child_path, progress, depth + 1)?;
+                delete_remote_path_recursive(
+                    sftp,
+                    &child_path,
+                    Some(child_stat),
+                    progress,
+                    depth + 1,
+                )?;
             }
             progress
                 .ensure_not_cancelled()
@@ -4288,16 +4499,15 @@ fn copy_remote_entry_to_path(
             }
 
             ensure_remote_directory(sftp, destination_path)?;
-            let entries = sftp
-                .readdir(source_path)
-                .map_err(|error| RemoteFsError::Other {
-                    message: format!("failed to read remote directory for copy: {error}"),
-                })?;
+            let entries = safe_readdir_entries(sftp, source_path)?;
             for (child_path, child_stat) in entries {
                 if cancel_flag.load(AtomicOrdering::SeqCst) {
                     return Err(RemoteFsError::Other {
                         message: "remote copy cancelled".to_string(),
                     });
+                }
+                if should_skip_remote_child(&child_path) {
+                    continue;
                 }
                 let child_name = child_path.file_name().ok_or_else(|| RemoteFsError::Other {
                     message: "invalid child path while copying directory".to_string(),
@@ -4421,11 +4631,7 @@ fn remote_entry_names(
     sftp: &Sftp,
     destination_directory: &Path,
 ) -> Result<HashSet<String>, RemoteFsError> {
-    let entries = sftp
-        .readdir(destination_directory)
-        .map_err(|error| RemoteFsError::Other {
-            message: format!("failed to inspect remote upload destination: {error}"),
-        })?;
+    let entries = safe_readdir_entries(sftp, destination_directory)?;
     let mut existing_names = HashSet::new();
 
     for (entry_path, _) in entries {
@@ -4502,23 +4708,36 @@ fn split_name(name: &str) -> (String, Option<String>) {
     }
 }
 
+fn ensure_local_upload_recursion_depth(depth: u32) -> Result<(), RemoteFsError> {
+    if depth > MAX_LOCAL_UPLOAD_RECURSION_DEPTH {
+        return Err(RemoteFsError::Other {
+            message: format!(
+                "local directory nesting exceeds the supported depth of {MAX_LOCAL_UPLOAD_RECURSION_DEPTH} levels"
+            ),
+        });
+    }
+    Ok(())
+}
+
 fn scan_local_upload_path(
     local_path: &Path,
     cancel_flag: &Arc<AtomicBool>,
 ) -> Result<UploadScanStats, RemoteFsError> {
-    scan_local_upload_path_inner(local_path, cancel_flag, true)
+    scan_local_upload_path_inner(local_path, cancel_flag, true, 0)
 }
 
 fn scan_local_upload_path_inner(
     local_path: &Path,
     cancel_flag: &Arc<AtomicBool>,
     is_root: bool,
+    depth: u32,
 ) -> Result<UploadScanStats, RemoteFsError> {
     if cancel_flag.load(AtomicOrdering::SeqCst) {
         return Err(RemoteFsError::Other {
             message: "upload cancelled".to_string(),
         });
     }
+    ensure_local_upload_recursion_depth(depth)?;
 
     let metadata = fs::symlink_metadata(local_path).map_err(|error| RemoteFsError::Other {
         message: format!("failed to read local path metadata: {error}"),
@@ -4559,6 +4778,7 @@ fn scan_local_upload_path_inner(
                 &entry.path(),
                 cancel_flag,
                 false,
+                depth + 1,
             )?);
         }
         return Ok(stats);
@@ -4610,6 +4830,7 @@ fn upload_local_entry_to_path<E: TransferEventEmitter>(
         progress,
         transfer_buffer,
         true,
+        0,
     )
 }
 
@@ -4623,10 +4844,12 @@ fn upload_local_entry_to_path_inner<E: TransferEventEmitter>(
     progress: &mut UploadProgressTracker<E>,
     transfer_buffer: &mut [u8],
     is_root: bool,
+    depth: u32,
 ) -> Result<(), RemoteFsError> {
     progress
         .ensure_not_cancelled()
         .map_err(|message| RemoteFsError::Other { message })?;
+    ensure_local_upload_recursion_depth(depth)?;
     let metadata = fs::symlink_metadata(local_path).map_err(|error| RemoteFsError::Other {
         message: format!("failed to read local path metadata: {error}"),
     })?;
@@ -4668,6 +4891,7 @@ fn upload_local_entry_to_path_inner<E: TransferEventEmitter>(
                 progress,
                 transfer_buffer,
                 false,
+                depth + 1,
             )?;
         }
         return Ok(());
@@ -4717,20 +4941,16 @@ fn upload_regular_file<E: TransferEventEmitter>(
     progress: &mut UploadProgressTracker<E>,
     transfer_buffer: &mut [u8],
 ) -> Result<(), RemoteFsError> {
-    // Stage uploads through a hidden temp file and rename only after every byte
-    // is written and verified. A cancelled or failed upload never leaves a
-    // partial file under the real destination name.
-    let staging = upload_temp_path(remote_path);
-    sftp.mkdir(&staging, 0o700)
-        .map_err(|error| RemoteFsError::Other {
-            message: format!("failed to create private upload staging directory: {error}"),
-        })?;
-    let temp_path = remote_join(&staging, "payload");
+    // Stage uploads through a private 0o600 hidden temp file next to the
+    // destination instead of creating/removing a per-file staging directory,
+    // saving two synchronous SFTP round-trips per file while preserving both
+    // privacy during transfer and atomic rename semantics.
+    let temp_path = upload_temp_path(remote_path);
     let result = upload_regular_file_to_temp(
         sftp,
         local_path,
         &temp_path,
-        upload_mode,
+        0o600,
         progress,
         transfer_buffer,
     );
@@ -4738,16 +4958,10 @@ fn upload_regular_file<E: TransferEventEmitter>(
         progress
             .ensure_not_cancelled()
             .map_err(|message| RemoteFsError::Other { message })?;
-        finalize_uploaded_temp_file(sftp, &temp_path, remote_path, conflict_policy)
+        finalize_uploaded_temp_file(sftp, &temp_path, remote_path, upload_mode, conflict_policy)
     });
     if result.is_err() {
         let _ = sftp.unlink(&temp_path);
-    }
-    if let Err(error) = sftp.rmdir(&staging) {
-        warn!(
-            "Failed to remove upload staging directory {}: {error}",
-            staging.display()
-        );
     }
     result
 }
@@ -4756,10 +4970,16 @@ fn finalize_uploaded_temp_file(
     sftp: &Sftp,
     temp_path: &Path,
     remote_path: &Path,
+    upload_mode: i32,
     conflict_policy: UploadConflictPolicy,
 ) -> Result<(), RemoteFsError> {
-    let backup_path =
-        prepare_upload_destination_backup(sftp, temp_path, remote_path, conflict_policy)?;
+    let backup_path = prepare_upload_destination_backup(
+        sftp,
+        temp_path,
+        remote_path,
+        upload_mode,
+        conflict_policy,
+    )?;
     match sftp.rename(
         temp_path,
         remote_path,
@@ -4795,6 +5015,7 @@ fn prepare_upload_destination_backup(
     sftp: &Sftp,
     temp_path: &Path,
     remote_path: &Path,
+    upload_mode: i32,
     conflict_policy: UploadConflictPolicy,
 ) -> Result<Option<PathBuf>, RemoteFsError> {
     let allow_overwrite = matches!(
@@ -4804,7 +5025,28 @@ fn prepare_upload_destination_backup(
     let replace_any = conflict_policy == UploadConflictPolicy::Replace;
     let stat = match sftp.lstat(remote_path) {
         Ok(stat) => stat,
-        Err(error) if is_remote_path_missing(&error) => return Ok(None),
+        Err(error) if is_remote_path_missing(&error) => {
+            if upload_mode != 0o600 && !is_private_key_file(remote_path) {
+                sftp.setstat(
+                    temp_path,
+                    FileStat {
+                        size: None,
+                        uid: None,
+                        gid: None,
+                        perm: Some(upload_mode as u32 & 0o777),
+                        atime: None,
+                        mtime: None,
+                    },
+                )
+                .map_err(|error| RemoteFsError::Other {
+                    message: format!(
+                        "failed to set permissions for {}: {error}",
+                        remote_path.display()
+                    ),
+                })?;
+            }
+            return Ok(None);
+        }
         Err(error) => {
             return Err(RemoteFsError::Other {
                 message: format!(
@@ -4831,13 +5073,20 @@ fn prepare_upload_destination_backup(
         .filter(|_| kind_from_permissions(stat.perm) == RemoteFileKind::File)
     {
         // Preserve ordinary permissions on the replacement without copying set-id bits.
+        // Private key files must always keep strict 0o600 permissions rather than
+        // inheriting looser bits from an older remote file.
+        let preserved_mode = if is_private_key_file(remote_path) {
+            0o600
+        } else {
+            mode & 0o777
+        };
         sftp.setstat(
             temp_path,
             FileStat {
                 size: None,
                 uid: None,
                 gid: None,
-                perm: Some(mode & 0o777),
+                perm: Some(preserved_mode),
                 atime: None,
                 mtime: None,
             },
@@ -4845,6 +5094,24 @@ fn prepare_upload_destination_backup(
         .map_err(|error| RemoteFsError::Other {
             message: format!(
                 "failed to preserve permissions for {}: {error}",
+                remote_path.display()
+            ),
+        })?;
+    } else if upload_mode != 0o600 && !is_private_key_file(remote_path) {
+        sftp.setstat(
+            temp_path,
+            FileStat {
+                size: None,
+                uid: None,
+                gid: None,
+                perm: Some(upload_mode as u32 & 0o777),
+                atime: None,
+                mtime: None,
+            },
+        )
+        .map_err(|error| RemoteFsError::Other {
+            message: format!(
+                "failed to set permissions for {}: {error}",
                 remote_path.display()
             ),
         })?;
@@ -4886,6 +5153,25 @@ fn rollback_upload_backup(sftp: &Sftp, backup_path: Option<&Path>, remote_path: 
     }
 }
 
+fn open_local_regular_file_nofollow(local_path: &Path) -> io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(local_path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "local upload target is not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
 fn upload_regular_file_to_temp<E: TransferEventEmitter>(
     sftp: &Sftp,
     local_path: &Path,
@@ -4894,9 +5180,10 @@ fn upload_regular_file_to_temp<E: TransferEventEmitter>(
     progress: &mut UploadProgressTracker<E>,
     transfer_buffer: &mut [u8],
 ) -> Result<(), RemoteFsError> {
-    let mut local_file = fs::File::open(local_path).map_err(|error| RemoteFsError::Other {
-        message: format!("failed to open local file: {error}"),
-    })?;
+    let mut local_file =
+        open_local_regular_file_nofollow(local_path).map_err(|error| RemoteFsError::Other {
+            message: format!("failed to open local file: {error}"),
+        })?;
     let mut remote_file = sftp
         .open_mode(
             temp_path,
@@ -5039,28 +5326,43 @@ fn open_path_with_default_app(path: &Path) -> Result<(), RemoteFsError> {
     // containing characters like `(`, `)`, `%`, `&` are safe to open.
     #[cfg(target_os = "macos")]
     let mut command = {
-        let mut cmd = Command::new("open");
-        cmd.arg(path);
+        let mut cmd = Command::new("/usr/bin/open");
+        cmd.arg("--").arg(path);
         cmd
     };
 
     #[cfg(target_os = "windows")]
     let mut command = {
-        let mut cmd = Command::new("explorer");
+        let explorer = std::env::var_os("SystemRoot")
+            .map(|root| PathBuf::from(root).join("explorer.exe"))
+            .filter(|candidate| candidate.is_file())
+            .unwrap_or_else(|| PathBuf::from("explorer.exe"));
+        let mut cmd = Command::new(explorer);
         cmd.arg(path);
         cmd
     };
 
     #[cfg(all(unix, not(target_os = "macos")))]
     let mut command = {
-        let mut cmd = Command::new("xdg-open");
+        let opener = ["/usr/bin/xdg-open", "/bin/xdg-open"]
+            .into_iter()
+            .find(|candidate| Path::new(candidate).is_file())
+            .unwrap_or("xdg-open");
+        let mut cmd = Command::new(opener);
         cmd.arg(path);
         cmd
     };
 
-    command.spawn().map_err(|error| RemoteFsError::Other {
+    let mut child = command.spawn().map_err(|error| RemoteFsError::Other {
         message: format!("failed to open file with default app: {error}"),
     })?;
+    // Reap the launcher process on a background thread so Unix does not
+    // accumulate zombie children when files are opened repeatedly.
+    let _ = thread::Builder::new()
+        .name("sftp-open-reap".to_string())
+        .spawn(move || {
+            let _ = child.wait();
+        });
     Ok(())
 }
 

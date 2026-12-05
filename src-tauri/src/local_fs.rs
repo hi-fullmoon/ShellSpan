@@ -8,7 +8,34 @@ use base64::Engine;
 use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+const MAX_LOCAL_RECURSION_DEPTH: u32 = 512;
+
+/// Normalizes an incoming IPC local filesystem path for host OS operations.
+/// On Unix, backslashes are valid filename characters and must NOT be converted
+/// into path separators (which would turn a literal filename like `..\victim`
+/// into a directory traversal). On Windows, portable slash paths are accepted
+/// natively after stripping verbatim prefixes.
+fn normalize_local_os_path(path: &str) -> PathBuf {
+    #[cfg(windows)]
+    {
+        PathBuf::from(portable_local_path(Path::new(path)))
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from(path)
+    }
+}
+
+fn ensure_local_recursion_depth(depth: u32) -> Result<(), String> {
+    if depth > MAX_LOCAL_RECURSION_DEPTH {
+        return Err(format!(
+            "local directory nesting exceeds the supported depth of {MAX_LOCAL_RECURSION_DEPTH} levels"
+        ));
+    }
+    Ok(())
+}
 
 pub(crate) fn read_local_file_blocking(path: String) -> Result<ReadRemoteFileResponse, String> {
     let target = Path::new(&path);
@@ -97,14 +124,14 @@ pub(crate) fn copy_local_paths_blocking(request: CopyLocalPathsRequest) -> Resul
         return Err("no source paths were provided for copy".to_string());
     }
 
-    let destination_directory = portable_local_path(Path::new(&request.destination_directory));
-    let source_paths: Vec<String> = request
+    let destination_directory = normalize_local_os_path(&request.destination_directory);
+    let source_paths: Vec<PathBuf> = request
         .source_paths
         .iter()
-        .map(|p| portable_local_path(Path::new(p)))
+        .map(|p| normalize_local_os_path(p))
         .collect();
 
-    let destination_directory = Path::new(&destination_directory);
+    let destination_directory = destination_directory.as_path();
     fs::create_dir_all(destination_directory)
         .map_err(|error| format!("failed to create destination directory: {error}"))?;
 
@@ -117,7 +144,7 @@ pub(crate) fn copy_local_paths_blocking(request: CopyLocalPathsRequest) -> Resul
     }
 
     for (index, source_path) in source_paths.iter().enumerate() {
-        let source_path = Path::new(source_path);
+        let source_path = source_path.as_path();
         let file_name = source_path
             .file_name()
             .ok_or_else(|| format!("invalid source path: {}", source_path.display()))?
@@ -164,7 +191,7 @@ pub(crate) fn rename_local_path_blocking(path: String, new_name: String) -> Resu
     if trimmed.contains('/') || trimmed.contains('\\') {
         return Err("new name must not contain path separators".to_string());
     }
-    let source = Path::new(&portable_local_path(Path::new(&path))).to_path_buf();
+    let source = normalize_local_os_path(&path);
     if fs::symlink_metadata(&source).is_err() {
         return Err(format!("path does not exist: {}", source.display()));
     }
@@ -197,8 +224,8 @@ pub(crate) fn paste_local_paths_blocking(
         return Err("no source paths were provided for paste".to_string());
     }
 
-    let destination_directory = portable_local_path(Path::new(&destination_directory));
-    let destination_directory = Path::new(&destination_directory);
+    let destination_directory = normalize_local_os_path(&destination_directory);
+    let destination_directory = destination_directory.as_path();
     if !destination_directory.is_dir() {
         return Err(format!(
             "destination is not a directory: {}",
@@ -210,7 +237,7 @@ pub(crate) fn paste_local_paths_blocking(
     let mut written = Vec::new();
 
     for source in &source_paths {
-        let source_path = Path::new(&portable_local_path(Path::new(source))).to_path_buf();
+        let source_path = normalize_local_os_path(source);
         let file_name = source_path
             .file_name()
             .ok_or_else(|| format!("invalid source path: {}", source_path.display()))?
@@ -238,9 +265,9 @@ pub(crate) fn trash_local_paths_blocking(paths: Vec<String>) -> Result<(), Strin
         return Err("no paths were provided for trash".to_string());
     }
     for path in &paths {
-        let portable = portable_local_path(Path::new(path));
-        trash::delete(&portable)
-            .map_err(|error| format!("failed to move {portable} to trash: {error}"))?;
+        let target = normalize_local_os_path(path);
+        trash::delete(&target)
+            .map_err(|error| format!("failed to move {} to trash: {error}", target.display()))?;
     }
     Ok(())
 }
@@ -473,8 +500,26 @@ fn replace_local_entry(source: &Path, destination: &Path) -> Result<(), String> 
 }
 
 fn copy_local_entry_to_path(source: &Path, destination: &Path) -> Result<(), String> {
+    copy_local_entry_to_path_inner(source, destination, 0)
+}
+
+fn copy_local_entry_to_path_inner(
+    source: &Path,
+    destination: &Path,
+    depth: u32,
+) -> Result<(), String> {
+    ensure_local_recursion_depth(depth)?;
     let metadata = fs::symlink_metadata(source)
         .map_err(|error| format!("failed to stat source {}: {error}", source.display()))?;
+
+    if let Ok(existing_dest) = fs::symlink_metadata(destination) {
+        if existing_dest.file_type().is_symlink() {
+            return Err(format!(
+                "refusing to overwrite local symlink destination: {}",
+                destination.display()
+            ));
+        }
+    }
 
     if metadata.is_dir() {
         fs::create_dir_all(destination).map_err(|error| {
@@ -489,7 +534,7 @@ fn copy_local_entry_to_path(source: &Path, destination: &Path) -> Result<(), Str
             let entry =
                 entry.map_err(|error| format!("failed to read directory entry: {error}"))?;
             let entry_destination = destination.join(entry.file_name());
-            copy_local_entry_to_path(&entry.path(), &entry_destination)?;
+            copy_local_entry_to_path_inner(&entry.path(), &entry_destination, depth + 1)?;
         }
         Ok(())
     } else if metadata.is_symlink() {
@@ -506,7 +551,15 @@ fn copy_local_entry_to_path(source: &Path, destination: &Path) -> Result<(), Str
         }
         #[cfg(windows)]
         {
-            if target.is_dir() {
+            let resolved_target = if target.is_relative() {
+                source
+                    .parent()
+                    .map(|parent| parent.join(&target))
+                    .unwrap_or_else(|| target.clone())
+            } else {
+                target.clone()
+            };
+            if resolved_target.is_dir() {
                 std::os::windows::fs::symlink_dir(&target, destination).map_err(|error| {
                     format!(
                         "failed to create symlink {}: {error}",

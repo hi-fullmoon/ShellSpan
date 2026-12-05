@@ -799,3 +799,114 @@
 
         assert_ne!(connection_key(&first), connection_key(&second));
     }
+
+    #[test]
+    fn transfer_limiter_enforces_per_host_cap_and_observes_cancellation() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let limiter = SftpTransferLimiter::default();
+            let mut held = Vec::new();
+            for _ in 0..MAX_CONCURRENT_SFTP_TRANSFERS_PER_HOST {
+                held.push(
+                    limiter
+                        .acquire("host-a:22:alice", None, "cancelled")
+                        .await
+                        .expect("permit within per-host cap should succeed"),
+                );
+            }
+            let cancel = AtomicBool::new(true);
+            let cancelled = limiter
+                .acquire("host-a:22:alice", Some(&cancel), "upload cancelled")
+                .await;
+            assert!(matches!(cancelled, Err(ref msg) if msg == "upload cancelled"));
+
+            let other_host = limiter.acquire("host-b:22:alice", None, "cancelled").await;
+            assert!(other_host.is_ok());
+            drop(held);
+        });
+    }
+
+    #[test]
+    fn transfer_limiter_queued_host_waiters_do_not_starve_other_hosts() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let limiter = Arc::new(SftpTransferLimiter::default());
+            let mut held_host_a = Vec::new();
+            for _ in 0..MAX_CONCURRENT_SFTP_TRANSFERS_PER_HOST {
+                held_host_a.push(
+                    limiter
+                        .acquire("host-a:22:alice", None, "cancelled")
+                        .await
+                        .expect("host-a permit"),
+                );
+            }
+
+            // Queue more host-a waiters than the entire global cap; because
+            // per-host permits are acquired before global permits, these
+            // waiters must not consume global slots or block host-b.
+            let cancel_waiters = Arc::new(AtomicBool::new(false));
+            let mut waiter_handles = Vec::new();
+            for _ in 0..MAX_CONCURRENT_SFTP_TRANSFERS {
+                let limiter_clone = Arc::clone(&limiter);
+                let cancel_clone = Arc::clone(&cancel_waiters);
+                waiter_handles.push(tokio::spawn(async move {
+                    limiter_clone
+                        .acquire("host-a:22:alice", Some(&cancel_clone), "cancelled")
+                        .await
+                }));
+            }
+            tokio::task::yield_now().await;
+
+            let host_b = tokio::time::timeout(
+                Duration::from_millis(200),
+                limiter.acquire("host-b:22:alice", None, "cancelled"),
+            )
+            .await
+            .expect("host-b must not be starved by queued host-a waiters")
+            .expect("host-b permit should succeed");
+
+            cancel_waiters.store(true, Ordering::SeqCst);
+            for handle in waiter_handles {
+                let _ = handle.await;
+            }
+            drop(host_b);
+            drop(held_host_a);
+        });
+    }
+
+    #[test]
+    fn transfer_limiter_bulk_saturation_does_not_block_interactive_reads() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let limiter = SftpTransferLimiter::default();
+            let mut bulk_permits = Vec::new();
+            for _ in 0..MAX_CONCURRENT_SFTP_TRANSFERS_PER_HOST {
+                bulk_permits.push(
+                    limiter
+                        .acquire("host-a:22:alice", None, "cancelled")
+                        .await
+                        .expect("bulk permit"),
+                );
+            }
+
+            let preview_permit = tokio::time::timeout(
+                Duration::from_millis(200),
+                limiter.acquire_interactive("host-a:22:alice", None, "cancelled"),
+            )
+            .await
+            .expect("interactive preview must not be blocked by bulk transfers")
+            .expect("interactive permit should succeed");
+
+            drop(preview_permit);
+            drop(bulk_permits);
+        });
+    }

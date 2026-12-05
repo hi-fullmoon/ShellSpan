@@ -24,6 +24,7 @@ export interface SftpFileListRowProps {
   presentationSide?: SftpSide;
   selected: boolean;
   batchMode: boolean;
+  listWidth?: number;
   selectedEntries: FileEntry[];
   onSelect: (entry: FileEntry, e: React.MouseEvent) => void;
   onDoubleClick: (entry: FileEntry) => void;
@@ -82,6 +83,7 @@ export const SftpFileListRow = React.memo(function SftpFileListRow({
   presentationSide = side,
   selected,
   batchMode,
+  listWidth,
   selectedEntries,
   onSelect,
   onDoubleClick,
@@ -179,13 +181,14 @@ export const SftpFileListRow = React.memo(function SftpFileListRow({
 
   useLayoutEffect(() => {
     updateFileNameDisplay();
+    if (listWidth !== undefined) return;
     const element = containerRef.current;
     if (!element || typeof ResizeObserver === 'undefined') return;
 
     const observer = new ResizeObserver(updateFileNameDisplay);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [updateFileNameDisplay]);
+  }, [batchMode, listWidth, updateFileNameDisplay]);
 
   // Web fonts may load after the first measurement; re-measure once they are
   // ready so elision is computed against the real font metrics.

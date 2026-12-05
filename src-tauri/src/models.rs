@@ -1132,13 +1132,13 @@ impl CancellationRegistry {
             .remove(&operation_id)
             .is_some_and(|entry| entry.kind == CancellationTombstoneKind::PendingCancel);
         let flag = Arc::new(AtomicBool::new(cancelled_before_registration));
-        if state.operations.contains_key(&operation_id) {
+        if let Some(previous) = state.operations.insert(operation_id.clone(), flag.clone()) {
             warn!(
-                "{} cancellation registry: duplicate operation_id {operation_id}, replacing previous registration",
+                "{} cancellation registry: duplicate operation_id {operation_id}, cancelling previous registration",
                 self.kind
             );
+            previous.store(true, AtomicOrdering::SeqCst);
         }
-        state.operations.insert(operation_id, flag.clone());
         Ok(flag)
     }
 
@@ -1176,6 +1176,31 @@ impl CancellationRegistry {
         }
         Ok(())
     }
+
+    pub(crate) fn remove_if_current(
+        &self,
+        operation_id: &str,
+        registered_flag: &Arc<AtomicBool>,
+    ) -> Result<(), String> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| format!("{} cancellation registry poisoned", self.kind))?;
+        let is_current = state
+            .operations
+            .get(operation_id)
+            .is_some_and(|active_flag| Arc::ptr_eq(active_flag, registered_flag));
+        if !is_current {
+            return Ok(());
+        }
+        state.operations.remove(operation_id);
+        Self::remember_tombstone(
+            &mut state,
+            operation_id.to_string(),
+            CancellationTombstoneKind::Completed,
+        );
+        Ok(())
+    }
 }
 
 macro_rules! cancellation_registry {
@@ -1191,8 +1216,18 @@ macro_rules! cancellation_registry {
                 self.0.cancel(operation_id)
             }
 
+            #[allow(dead_code)]
             pub(crate) fn remove(&self, operation_id: &str) -> Result<(), String> {
                 self.0.remove(operation_id)
+            }
+
+            #[allow(dead_code)]
+            pub(crate) fn remove_if_current(
+                &self,
+                operation_id: &str,
+                registered_flag: &Arc<AtomicBool>,
+            ) -> Result<(), String> {
+                self.0.remove_if_current(operation_id, registered_flag)
             }
         }
 
@@ -2757,10 +2792,16 @@ mod tests {
         let first = registry.register("op-1".to_string()).unwrap();
         let second = registry.register("op-1".to_string()).unwrap();
 
-        // The duplicate registration wins; the stale flag stays untouched.
+        // A duplicate registration cancels the superseded flag so it cannot
+        // run as an uncancellable orphan, while keeping the new flag active.
+        assert!(first.load(AtomicOrdering::SeqCst));
+        assert!(!second.load(AtomicOrdering::SeqCst));
+
+        // Cleanup for the stale flag must not remove the newer registration.
+        registry.remove_if_current("op-1", &first).unwrap();
         registry.cancel("op-1").unwrap();
         assert!(second.load(AtomicOrdering::SeqCst));
-        assert!(!first.load(AtomicOrdering::SeqCst));
+        registry.remove_if_current("op-1", &second).unwrap();
     }
 
     #[test]

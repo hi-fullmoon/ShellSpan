@@ -14,15 +14,30 @@ export function formatSize(size?: number): string {
   return `${value >= 10 || unitIndex === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[unitIndex]}`;
 }
 
+const modifiedFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function getModifiedFormatter(locale: string): Intl.DateTimeFormat {
+  let formatter = modifiedFormatterCache.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    if (modifiedFormatterCache.size >= 16) {
+      const oldest = modifiedFormatterCache.keys().next();
+      if (!oldest.done) modifiedFormatterCache.delete(oldest.value);
+    }
+    modifiedFormatterCache.set(locale, formatter);
+  }
+  return formatter;
+}
+
 export function formatModified(modifiedAt?: number, locale = 'en-US'): string {
   if (!modifiedAt) return '--';
-  return new Intl.DateTimeFormat(locale, {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(modifiedAt * 1000));
+  return getModifiedFormatter(locale).format(new Date(modifiedAt * 1000));
 }
 
 export function kindLabel(

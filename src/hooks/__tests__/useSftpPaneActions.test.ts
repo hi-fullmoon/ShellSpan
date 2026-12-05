@@ -449,6 +449,28 @@ describe('useSftpPaneActions', () => {
     expect(connectionMocks.openRemoteFile).not.toHaveBeenCalled();
   });
 
+  it('requires confirmation before opening a potentially executable remote file', async () => {
+    const connection = addConnection();
+    const { result } = renderHook(() => useSftpPaneActions(connection, 'remote'));
+
+    await act(() => result.current.onOpenWithDefaultEditor({
+      path: '/home/run.command',
+      kind: 'file',
+    }));
+
+    expect(connectionMocks.openRemoteFile).not.toHaveBeenCalled();
+    expect(result.current.pendingDangerousOpen).toEqual({
+      path: '/home/run.command',
+      name: 'run.command',
+      applicationId: undefined,
+    });
+
+    await act(() => result.current.confirmDangerousOpen?.());
+
+    expect(result.current.pendingDangerousOpen).toBeUndefined();
+    expect(connectionMocks.openRemoteFile).toHaveBeenCalledWith('/home/run.command', undefined);
+  });
+
   it('preserves the current selection when entering batch mode', () => {
     const connection = addConnection();
     useSftpStore.getState().setPaneState(connection.id, 'remote', { selectedPaths: ['/home/a'] });

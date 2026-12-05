@@ -151,4 +151,16 @@ describe('SFTP rich preview parsers', () => {
       expect(row).toHaveLength(64);
     }
   });
+
+  it('caps extracted DOCX document paragraphs at 2000 blocks', () => {
+    const paragraphs = Array.from({ length: 2_100 }, (_, i) => `<w:p><w:r><w:t>Line ${i}</w:t></w:r></w:p>`).join('');
+    const documentXml = `<?xml version="1.0"?><w:document xmlns:w="urn:w"><w:body>${paragraphs}</w:body></w:document>`;
+    const archive = zipSync({ 'word/document.xml': strToU8(documentXml) });
+
+    const parsed = parseOfficePreview(toBase64(archive), 'docx');
+    expect(parsed?.kind).toBe('document');
+    if (parsed?.kind === 'document') {
+      expect(parsed.blocks).toHaveLength(2_000);
+    }
+  });
 });

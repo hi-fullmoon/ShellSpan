@@ -140,4 +140,26 @@ describe('useSystemFileDrop', () => {
     resolveRegistration(lateUnlisten);
     await waitFor(() => expect(lateUnlisten).toHaveBeenCalledTimes(1));
   });
+
+  it('reuses cached pane rects across rapid over events instead of forcing layout every pixel', async () => {
+    const leftElement = createElement({ left: 0, right: 400, top: 0, bottom: 600 });
+    const rightElement = createElement({ left: 400, right: 800, top: 0, bottom: 600 });
+    const leftRef = { current: leftElement };
+    const rightRef = { current: rightElement };
+    const { result } = renderHook(() =>
+      useSystemFileDrop({
+        leftPaneRef: leftRef as RefObject<HTMLElement>,
+        rightPaneRef: rightRef as RefObject<HTMLElement>,
+        onDrop: mockOnDrop,
+      }),
+    );
+
+    handlers[0]!({ payload: { type: 'enter', position: { x: 100, y: 100 }, paths: [] } });
+    for (let i = 0; i < 10; i += 1) {
+      handlers[0]!({ payload: { type: 'over', position: { x: 110 + i, y: 100 }, paths: [] } });
+    }
+    await waitFor(() => expect(result.current.hoveredSide).toBe('local'));
+    expect(leftElement.getBoundingClientRect).toHaveBeenCalledTimes(1);
+    expect(rightElement.getBoundingClientRect).toHaveBeenCalledTimes(1);
+  });
 });

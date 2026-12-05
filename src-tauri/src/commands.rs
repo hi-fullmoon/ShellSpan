@@ -19,7 +19,7 @@ use crate::models::{
     SessionTerminalKind, SftpBookmarkRow, TransferBatchResult, TrustHostRequest,
     UpdateRemotePermissionsRequest, UploadLocalPathsRequest, REMOTE_FILE_READ_CANCELLED_MESSAGE,
 };
-use crate::sftp_pool::SftpPool;
+use crate::sftp_pool::{SftpPool, SftpTransferLimiter};
 use base64::Engine;
 use crossbeam_channel::{after, bounded, never, unbounded, Receiver};
 use log::{debug, error, info, warn};
@@ -2599,18 +2599,19 @@ pub(crate) async fn list_remote_directory(
     let superseded = directory_requests
         .register(&request.request_key, request.request_id)
         .map_err(|message| RemoteFsError::Other { message })?;
-    resolve_keychain_key_for_remote(&credentials, &mut request.connection)
-        .map_err(|message| RemoteFsError::Other { message })?;
     let requested_path = request.path.clone().unwrap_or_else(|| ".".to_string());
     debug!(
         "Listing remote directory path={} {}",
         requested_path,
         summarize_remote_connection_request(&request.connection)
     );
+    let credentials = credentials.inner().clone();
     let pool = pool.inner().clone();
     let cache = cache.inner().clone();
     let known_hosts = remote_known_hosts_path(&app)?;
     let result = tauri::async_runtime::spawn_blocking(move || {
+        resolve_keychain_key_for_remote(&credentials, &mut request.connection)
+            .map_err(|message| RemoteFsError::Other { message })?;
         list_remote_directory_blocking(
             request,
             Some(&pool),
@@ -2669,12 +2670,13 @@ pub(crate) async fn resolve_remote_entry_owners(
     let superseded = directory_requests
         .register(&request.request_key, request.request_id)
         .map_err(|message| RemoteFsError::Other { message })?;
-    resolve_keychain_key_for_remote(&credentials, &mut request.connection)
-        .map_err(|message| RemoteFsError::Other { message })?;
+    let credentials = credentials.inner().clone();
     let pool = pool.inner().clone();
     let cache = cache.inner().clone();
     let known_hosts = remote_known_hosts_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
+        resolve_keychain_key_for_remote(&credentials, &mut request.connection)
+            .map_err(|message| RemoteFsError::Other { message })?;
         resolve_remote_entry_owners_blocking(
             request,
             Some(&pool),
@@ -2696,11 +2698,12 @@ pub(crate) async fn warm_remote_connection(
     mut request: RemoteConnectionRequest,
     pool: State<'_, SftpPool>,
 ) -> Result<(), RemoteFsError> {
-    resolve_keychain_key_for_remote(&credentials, &mut request)
-        .map_err(|message| RemoteFsError::Other { message })?;
+    let credentials = credentials.inner().clone();
     let pool = pool.inner().clone();
     let known_hosts = remote_known_hosts_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
+        resolve_keychain_key_for_remote(&credentials, &mut request)
+            .map_err(|message| RemoteFsError::Other { message })?;
         crate::connection::interactive_auth::with_prompt_scope(
             app,
             format!("sftp-connect-{}", uuid::Uuid::new_v4()),
@@ -2721,8 +2724,6 @@ pub(crate) async fn create_remote_entry(
     mut request: CreateRemoteEntryRequest,
     pool: State<'_, SftpPool>,
 ) -> Result<(), RemoteFsError> {
-    resolve_keychain_key_for_remote(&credentials, &mut request.connection)
-        .map_err(|message| RemoteFsError::Other { message })?;
     info!(
         "Creating remote entry parent_path={} name={} kind={:?} {}",
         request.parent_path,
@@ -2730,9 +2731,12 @@ pub(crate) async fn create_remote_entry(
         request.kind,
         summarize_remote_connection_request(&request.connection)
     );
+    let credentials = credentials.inner().clone();
     let pool = pool.inner().clone();
     let known_hosts = remote_known_hosts_path(&app)?;
     let result = tauri::async_runtime::spawn_blocking(move || {
+        resolve_keychain_key_for_remote(&credentials, &mut request.connection)
+            .map_err(|message| RemoteFsError::Other { message })?;
         create_remote_entry_blocking(request, Some(&pool), Some(&known_hosts))
     })
     .await
@@ -2754,17 +2758,18 @@ pub(crate) async fn rename_remote_path(
     mut request: RenameRemotePathRequest,
     pool: State<'_, SftpPool>,
 ) -> Result<(), RemoteFsError> {
-    resolve_keychain_key_for_remote(&credentials, &mut request.connection)
-        .map_err(|message| RemoteFsError::Other { message })?;
     info!(
         "Renaming remote path path={} new_name={} {}",
         request.path,
         request.new_name,
         summarize_remote_connection_request(&request.connection)
     );
+    let credentials = credentials.inner().clone();
     let pool = pool.inner().clone();
     let known_hosts = remote_known_hosts_path(&app)?;
     let result = tauri::async_runtime::spawn_blocking(move || {
+        resolve_keychain_key_for_remote(&credentials, &mut request.connection)
+            .map_err(|message| RemoteFsError::Other { message })?;
         rename_remote_path_blocking(request, Some(&pool), Some(&known_hosts))
     })
     .await
@@ -2786,9 +2791,8 @@ pub(crate) async fn delete_remote_path(
     deletes: State<'_, DeleteCancellationRegistry>,
     mut request: DeleteRemotePathRequest,
     pool: State<'_, SftpPool>,
+    transfer_limiter: State<'_, SftpTransferLimiter>,
 ) -> Result<(), RemoteFsError> {
-    resolve_keychain_key_for_remote(&credentials, &mut request.connection)
-        .map_err(|message| RemoteFsError::Other { message })?;
     info!(
         "Deleting remote paths operation_id={} paths={:?} {}",
         request.operation_id,
@@ -2799,14 +2803,30 @@ pub(crate) async fn delete_remote_path(
         .register(request.operation_id.clone())
         .map_err(|message| RemoteFsError::Other { message })?;
     let operation_id = request.operation_id.clone();
+    let host_key = SftpTransferLimiter::host_bucket_key(&request.connection);
+    let permit = match transfer_limiter
+        .acquire(&host_key, Some(&cancel_flag), "delete cancelled")
+        .await
+    {
+        Ok(permit) => permit,
+        Err(message) => {
+            let _ = deletes.remove_if_current(&operation_id, &cancel_flag);
+            return Err(RemoteFsError::Other { message });
+        }
+    };
+    let credentials = credentials.inner().clone();
     let pool = pool.inner().clone();
+    let task_cancel_flag = cancel_flag.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        delete_remote_path_blocking(app, request, cancel_flag, Some(&pool))
+        let _permit = permit;
+        resolve_keychain_key_for_remote(&credentials, &mut request.connection)
+            .map_err(|message| RemoteFsError::Other { message })?;
+        delete_remote_path_blocking(app, request, task_cancel_flag, Some(&pool))
     })
     .await;
     // Remove the registry entry before propagating a JoinError so the
     // operation id does not leak on task failure.
-    let _ = deletes.remove(&operation_id);
+    let _ = deletes.remove_if_current(&operation_id, &cancel_flag);
     let result = result.map_err(|error| RemoteFsError::Other {
         message: format!("failed to join delete task: {error}"),
     })?;
@@ -2874,9 +2894,8 @@ pub(crate) async fn copy_remote_path(
     copies: State<'_, RemoteCopyCancellationRegistry>,
     mut request: CopyRemotePathRequest,
     pool: State<'_, SftpPool>,
+    transfer_limiter: State<'_, SftpTransferLimiter>,
 ) -> Result<(), RemoteFsError> {
-    resolve_keychain_key_for_remote(&credentials, &mut request.connection)
-        .map_err(|message| RemoteFsError::Other { message })?;
     info!(
         "Copying remote path operation_id={} source_path={} destination_directory={} {}",
         request.operation_id,
@@ -2885,29 +2904,45 @@ pub(crate) async fn copy_remote_path(
         summarize_remote_connection_request(&request.connection)
     );
     let operation_id = request.operation_id.clone();
+    let credentials = credentials.inner().clone();
     let pool = pool.inner().clone();
     let known_hosts = remote_known_hosts_path(&app)?;
     let cancel_flag = copies
         .register(request.operation_id.clone())
         .map_err(|message| RemoteFsError::Other { message })?;
-    let mut activity = crate::petdex::ActivityGuard::start_owned(
-        &app,
-        crate::petdex::ActivitySource::Sftp,
-        crate::petdex::ActivityPhase::Running,
-        pool.activity_owner(&request.connection),
-        crate::petdex::types::ActivityKind::Copy,
-    );
-    activity.details(|details| details.file(&request.source_path));
+    let host_key = SftpTransferLimiter::host_bucket_key(&request.connection);
+    let permit = match transfer_limiter
+        .acquire(&host_key, Some(&cancel_flag), "remote copy cancelled")
+        .await
+    {
+        Ok(permit) => permit,
+        Err(message) => {
+            let _ = copies.remove_if_current(&operation_id, &cancel_flag);
+            return Err(RemoteFsError::Other { message });
+        }
+    };
+    let task_cancel_flag = cancel_flag.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        let _permit = permit;
+        resolve_keychain_key_for_remote(&credentials, &mut request.connection)
+            .map_err(|message| RemoteFsError::Other { message })?;
+        let mut activity = crate::petdex::ActivityGuard::start_owned(
+            &app,
+            crate::petdex::ActivitySource::Sftp,
+            crate::petdex::ActivityPhase::Running,
+            pool.activity_owner(&request.connection),
+            crate::petdex::types::ActivityKind::Copy,
+        );
+        activity.details(|details| details.file(&request.source_path));
         let result =
-            copy_remote_path_blocking(request, cancel_flag, Some(&pool), Some(&known_hosts));
+            copy_remote_path_blocking(request, task_cancel_flag, Some(&pool), Some(&known_hosts));
         activity.transition(petdex_sftp_result(&result));
         result
     })
     .await;
     // Remove the registry entry before propagating a JoinError so the
     // operation id does not leak on task failure.
-    let _ = copies.remove(&operation_id);
+    let _ = copies.remove_if_current(&operation_id, &cancel_flag);
     let result = result.map_err(|error| RemoteFsError::Other {
         message: format!("failed to join copy task: {error}"),
     })?;
@@ -2926,35 +2961,50 @@ pub(crate) async fn copy_remote_to_remote(
     copies: State<'_, RemoteCopyCancellationRegistry>,
     mut request: CopyRemoteToRemoteRequest,
     pool: State<'_, SftpPool>,
+    transfer_limiter: State<'_, SftpTransferLimiter>,
 ) -> Result<TransferBatchResult, RemoteFsError> {
-    resolve_keychain_key_for_remote(&credentials, &mut request.source_connection)
-        .map_err(|message| RemoteFsError::Other { message })?;
-    resolve_keychain_key_for_remote(&credentials, &mut request.destination_connection)
-        .map_err(|message| RemoteFsError::Other { message })?;
     let operation_id = request.operation_id.clone();
+    let credentials = credentials.inner().clone();
     let pool = pool.inner().clone();
     let known_hosts = remote_known_hosts_path(&app)?;
     let cancel_flag = copies
         .register(request.operation_id.clone())
         .map_err(|message| RemoteFsError::Other { message })?;
-    let mut activity = crate::petdex::ActivityGuard::start_owned(
-        &app,
-        crate::petdex::ActivitySource::Sftp,
-        crate::petdex::ActivityPhase::Running,
-        petdex_cross_copy_owner(&pool, &request),
-        crate::petdex::types::ActivityKind::CrossCopy,
-    );
-    activity.details(|details| {
-        if request.source_paths.len() == 1 {
-            details.file(&request.source_paths[0]);
+    let host_key = SftpTransferLimiter::host_bucket_key(&request.destination_connection);
+    let permit = match transfer_limiter
+        .acquire(&host_key, Some(&cancel_flag), "remote copy cancelled")
+        .await
+    {
+        Ok(permit) => permit,
+        Err(message) => {
+            let _ = copies.remove_if_current(&operation_id, &cancel_flag);
+            return Err(RemoteFsError::Other { message });
         }
-    });
+    };
+    let task_cancel_flag = cancel_flag.clone();
     let worker_app = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        let _permit = permit;
+        resolve_keychain_key_for_remote(&credentials, &mut request.source_connection)
+            .map_err(|message| RemoteFsError::Other { message })?;
+        resolve_keychain_key_for_remote(&credentials, &mut request.destination_connection)
+            .map_err(|message| RemoteFsError::Other { message })?;
+        let mut activity = crate::petdex::ActivityGuard::start_owned(
+            &app,
+            crate::petdex::ActivitySource::Sftp,
+            crate::petdex::ActivityPhase::Running,
+            petdex_cross_copy_owner(&pool, &request),
+            crate::petdex::types::ActivityKind::CrossCopy,
+        );
+        activity.details(|details| {
+            if request.source_paths.len() == 1 {
+                details.file(&request.source_paths[0]);
+            }
+        });
         let result = copy_remote_to_remote_blocking(
             worker_app,
             request,
-            cancel_flag,
+            task_cancel_flag,
             Some(&pool),
             Some(&known_hosts),
         );
@@ -2964,7 +3014,7 @@ pub(crate) async fn copy_remote_to_remote(
     .await;
     // Remove the registry entry before propagating a JoinError so the
     // operation id does not leak on task failure.
-    let _ = copies.remove(&operation_id);
+    let _ = copies.remove_if_current(&operation_id, &cancel_flag);
     let result = result.map_err(|error| RemoteFsError::Other {
         message: format!("failed to join remote transfer task: {error}"),
     })?;
@@ -2997,9 +3047,8 @@ pub(crate) async fn upload_local_paths(
     uploads: State<'_, UploadCancellationRegistry>,
     mut request: UploadLocalPathsRequest,
     pool: State<'_, SftpPool>,
+    transfer_limiter: State<'_, SftpTransferLimiter>,
 ) -> Result<TransferBatchResult, RemoteFsError> {
-    resolve_keychain_key_for_remote(&credentials, &mut request.connection)
-        .map_err(|message| RemoteFsError::Other { message })?;
     info!(
         "Uploading local paths operation_id={} count={} destination_directory={} {}",
         request.operation_id,
@@ -3011,29 +3060,46 @@ pub(crate) async fn upload_local_paths(
         .register(request.operation_id.clone())
         .map_err(|message| RemoteFsError::Other { message })?;
     let operation_id = request.operation_id.clone();
-    let pool = pool.inner().clone();
-    let mut activity = crate::petdex::ActivityGuard::start_owned(
-        &app,
-        crate::petdex::ActivitySource::Sftp,
-        crate::petdex::ActivityPhase::Running,
-        pool.activity_owner(&request.connection),
-        crate::petdex::types::ActivityKind::Upload,
-    );
-    activity.details(|details| {
-        if request.local_paths.len() == 1 {
-            details.file(&request.local_paths[0]);
+    let host_key = SftpTransferLimiter::host_bucket_key(&request.connection);
+    let permit = match transfer_limiter
+        .acquire(&host_key, Some(&cancel_flag), "upload cancelled")
+        .await
+    {
+        Ok(permit) => permit,
+        Err(message) => {
+            let _ = uploads.remove_if_current(&operation_id, &cancel_flag);
+            return Err(RemoteFsError::Other { message });
         }
-    });
+    };
+    let credentials = credentials.inner().clone();
+    let pool = pool.inner().clone();
+    let task_cancel_flag = cancel_flag.clone();
     let worker_app = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let result = upload_local_paths_blocking(worker_app, request, cancel_flag, Some(&pool));
+        let _permit = permit;
+        resolve_keychain_key_for_remote(&credentials, &mut request.connection)
+            .map_err(|message| RemoteFsError::Other { message })?;
+        let mut activity = crate::petdex::ActivityGuard::start_owned(
+            &app,
+            crate::petdex::ActivitySource::Sftp,
+            crate::petdex::ActivityPhase::Running,
+            pool.activity_owner(&request.connection),
+            crate::petdex::types::ActivityKind::Upload,
+        );
+        activity.details(|details| {
+            if request.local_paths.len() == 1 {
+                details.file(&request.local_paths[0]);
+            }
+        });
+        let result =
+            upload_local_paths_blocking(worker_app, request, task_cancel_flag, Some(&pool));
         activity.transition(petdex_sftp_batch_result(&result));
         result
     })
     .await;
     // Remove the registry entry before propagating a JoinError so the
     // operation id does not leak on task failure.
-    let _ = uploads.remove(&operation_id);
+    let _ = uploads.remove_if_current(&operation_id, &cancel_flag);
     let result = result.map_err(|error| RemoteFsError::Other {
         message: format!("failed to join upload task: {error}"),
     })?;
@@ -3141,9 +3207,8 @@ pub(crate) async fn download_remote_paths(
     downloads: State<'_, DownloadCancellationRegistry>,
     mut request: DownloadRemotePathsRequest,
     pool: State<'_, SftpPool>,
+    transfer_limiter: State<'_, SftpTransferLimiter>,
 ) -> Result<TransferBatchResult, RemoteFsError> {
-    resolve_keychain_key_for_remote(&credentials, &mut request.connection)
-        .map_err(|message| RemoteFsError::Other { message })?;
     info!(
         "Downloading remote paths operation_id={} count={} destination_directory={} {}",
         request.operation_id,
@@ -3155,29 +3220,46 @@ pub(crate) async fn download_remote_paths(
         .register(request.operation_id.clone())
         .map_err(|message| RemoteFsError::Other { message })?;
     let operation_id = request.operation_id.clone();
-    let pool = pool.inner().clone();
-    let mut activity = crate::petdex::ActivityGuard::start_owned(
-        &app,
-        crate::petdex::ActivitySource::Sftp,
-        crate::petdex::ActivityPhase::Running,
-        pool.activity_owner(&request.connection),
-        crate::petdex::types::ActivityKind::Download,
-    );
-    activity.details(|details| {
-        if request.remote_paths.len() == 1 {
-            details.file(&request.remote_paths[0]);
+    let host_key = SftpTransferLimiter::host_bucket_key(&request.connection);
+    let permit = match transfer_limiter
+        .acquire(&host_key, Some(&cancel_flag), "download cancelled")
+        .await
+    {
+        Ok(permit) => permit,
+        Err(message) => {
+            let _ = downloads.remove_if_current(&operation_id, &cancel_flag);
+            return Err(RemoteFsError::Other { message });
         }
-    });
+    };
+    let credentials = credentials.inner().clone();
+    let pool = pool.inner().clone();
+    let task_cancel_flag = cancel_flag.clone();
     let worker_app = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let result = download_remote_paths_blocking(worker_app, request, cancel_flag, Some(&pool));
+        let _permit = permit;
+        resolve_keychain_key_for_remote(&credentials, &mut request.connection)
+            .map_err(|message| RemoteFsError::Other { message })?;
+        let mut activity = crate::petdex::ActivityGuard::start_owned(
+            &app,
+            crate::petdex::ActivitySource::Sftp,
+            crate::petdex::ActivityPhase::Running,
+            pool.activity_owner(&request.connection),
+            crate::petdex::types::ActivityKind::Download,
+        );
+        activity.details(|details| {
+            if request.remote_paths.len() == 1 {
+                details.file(&request.remote_paths[0]);
+            }
+        });
+        let result =
+            download_remote_paths_blocking(worker_app, request, task_cancel_flag, Some(&pool));
         activity.transition(petdex_sftp_batch_result(&result));
         result
     })
     .await;
     // Remove the registry entry before propagating a JoinError so the
     // operation id does not leak on task failure.
-    let _ = downloads.remove(&operation_id);
+    let _ = downloads.remove_if_current(&operation_id, &cancel_flag);
     let result = result.map_err(|error| RemoteFsError::Other {
         message: format!("failed to join download task: {error}"),
     })?;
@@ -3206,23 +3288,24 @@ pub(crate) async fn disconnect_sftp(
     mut request: RemoteConnectionRequest,
     pool: State<'_, SftpPool>,
 ) -> Result<(), RemoteFsError> {
-    // The pool key hashes the resolved credentials, so keychain references
-    // must be resolved here exactly as the connecting commands do.
-    resolve_keychain_key_for_remote(&credentials, &mut request)
-        .map_err(|message| RemoteFsError::Other { message })?;
     info!(
         "Disconnecting pooled SFTP connection {}",
         summarize_remote_connection_request(&request)
     );
+    let credentials = credentials.inner().clone();
     let pool = pool.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        // The pool key hashes the resolved credentials, so keychain references
+        // must be resolved here exactly as the connecting commands do.
+        resolve_keychain_key_for_remote(&credentials, &mut request)
+            .map_err(|message| RemoteFsError::Other { message })?;
         pool.invalidate(&request);
+        Ok::<(), RemoteFsError>(())
     })
     .await
     .map_err(|error| RemoteFsError::Other {
         message: format!("failed to join disconnect task: {error}"),
-    })?;
-    Ok(())
+    })?
 }
 
 #[tauri::command]
@@ -3438,9 +3521,8 @@ pub(crate) async fn open_remote_file(
     mut request: OpenRemoteFileRequest,
     pool: State<'_, SftpPool>,
     remote_file_reads: State<'_, RemoteFileReadCancellationRegistry>,
+    transfer_limiter: State<'_, SftpTransferLimiter>,
 ) -> Result<(), RemoteFsError> {
-    resolve_keychain_key_for_remote(&credentials, &mut request.connection)
-        .map_err(|message| RemoteFsError::Other { message })?;
     let operation_id = request.operation_id.clone();
     info!(
         "Opening remote file operation_id={} path={} {}",
@@ -3448,6 +3530,7 @@ pub(crate) async fn open_remote_file(
         request.path,
         summarize_remote_connection_request(&request.connection)
     );
+    let credentials = credentials.inner().clone();
     let pool = pool.inner().clone();
     let known_hosts = remote_known_hosts_path(&app)?;
     let home = app
@@ -3460,8 +3543,26 @@ pub(crate) async fn open_remote_file(
     let cancel_flag = remote_file_reads
         .register(operation_id.clone())
         .map_err(|message| RemoteFsError::Other { message })?;
+    let host_key = SftpTransferLimiter::host_bucket_key(&request.connection);
+    let permit = match transfer_limiter
+        .acquire_interactive(
+            &host_key,
+            Some(&cancel_flag),
+            REMOTE_FILE_READ_CANCELLED_MESSAGE,
+        )
+        .await
+    {
+        Ok(permit) => permit,
+        Err(message) => {
+            let _ = remote_file_reads.remove(&operation_id, &cancel_flag);
+            return Err(RemoteFsError::Other { message });
+        }
+    };
     let task_cancel_flag = cancel_flag.clone();
     let task_result = tauri::async_runtime::spawn_blocking(move || {
+        let _permit = permit;
+        resolve_keychain_key_for_remote(&credentials, &mut request.connection)
+            .map_err(|message| RemoteFsError::Other { message })?;
         open_remote_file_blocking(
             request,
             Some(&pool),
@@ -3520,9 +3621,8 @@ pub(crate) async fn preview_remote_file(
     mut request: ReadRemoteFileRequest,
     pool: State<'_, SftpPool>,
     remote_file_reads: State<'_, RemoteFileReadCancellationRegistry>,
+    transfer_limiter: State<'_, SftpTransferLimiter>,
 ) -> Result<ReadRemoteFileResponse, RemoteFsError> {
-    resolve_keychain_key_for_remote(&credentials, &mut request.connection)
-        .map_err(|message| RemoteFsError::Other { message })?;
     let operation_id = request.operation_id.clone();
     info!(
         "Previewing remote file operation_id={} path={} {}",
@@ -3530,13 +3630,32 @@ pub(crate) async fn preview_remote_file(
         request.path,
         summarize_remote_connection_request(&request.connection)
     );
+    let credentials = credentials.inner().clone();
     let pool = pool.inner().clone();
     let known_hosts = remote_known_hosts_path(&app)?;
     let cancel_flag = remote_file_reads
         .register(operation_id.clone())
         .map_err(|message| RemoteFsError::Other { message })?;
+    let host_key = SftpTransferLimiter::host_bucket_key(&request.connection);
+    let permit = match transfer_limiter
+        .acquire_interactive(
+            &host_key,
+            Some(&cancel_flag),
+            REMOTE_FILE_READ_CANCELLED_MESSAGE,
+        )
+        .await
+    {
+        Ok(permit) => permit,
+        Err(message) => {
+            let _ = remote_file_reads.remove(&operation_id, &cancel_flag);
+            return Err(RemoteFsError::Other { message });
+        }
+    };
     let task_cancel_flag = cancel_flag.clone();
     let task_result = tauri::async_runtime::spawn_blocking(move || {
+        let _permit = permit;
+        resolve_keychain_key_for_remote(&credentials, &mut request.connection)
+            .map_err(|message| RemoteFsError::Other { message })?;
         read_remote_file_blocking(request, Some(&pool), Some(&known_hosts), task_cancel_flag)
     })
     .await;
@@ -3581,17 +3700,18 @@ pub(crate) async fn update_remote_permissions(
     mut request: UpdateRemotePermissionsRequest,
     pool: State<'_, SftpPool>,
 ) -> Result<(), RemoteFsError> {
-    resolve_keychain_key_for_remote(&credentials, &mut request.connection)
-        .map_err(|message| RemoteFsError::Other { message })?;
     info!(
         "Updating remote permissions path={} permissions={:04o} {}",
         request.path,
         request.permissions,
         summarize_remote_connection_request(&request.connection)
     );
+    let credentials = credentials.inner().clone();
     let pool = pool.inner().clone();
     let known_hosts = remote_known_hosts_path(&app)?;
     let result = tauri::async_runtime::spawn_blocking(move || {
+        resolve_keychain_key_for_remote(&credentials, &mut request.connection)
+            .map_err(|message| RemoteFsError::Other { message })?;
         update_remote_permissions_blocking(request, Some(&pool), Some(&known_hosts))
     })
     .await

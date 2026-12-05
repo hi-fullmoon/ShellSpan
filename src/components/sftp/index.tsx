@@ -12,6 +12,7 @@ import {
 } from '@/stores/sftpStore';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Button } from '@/components/ui/button';
+import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import { SplitPane } from '@/components/ui/split-pane';
 import { SftpPane } from './sftp-pane';
 import { SftpTabBar } from './sftp-tab-bar';
@@ -1128,6 +1129,38 @@ export const SftpContent: React.FC<SftpContentProps> = ({
           open={remoteActions.previewTarget !== undefined}
           onClose={remoteActions.closePreview}
           fileActions={remoteActions.previewFileActions}
+        />
+
+        <ConfirmationDialog
+          open={localActions.pendingDangerousOpen !== undefined}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) localActions.cancelDangerousOpen?.();
+          }}
+          title={t('sftp.openWarning.title')}
+          description={t('sftp.openWarning.description', {
+            name: localActions.pendingDangerousOpen?.name ?? '',
+          })}
+          confirmLabel={t('sftp.openWarning.confirm')}
+          confirmVariant="destructive"
+          onConfirm={() => {
+            void localActions.confirmDangerousOpen?.();
+          }}
+        />
+
+        <ConfirmationDialog
+          open={remoteActions.pendingDangerousOpen !== undefined}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) remoteActions.cancelDangerousOpen?.();
+          }}
+          title={t('sftp.openWarning.title')}
+          description={t('sftp.openWarning.description', {
+            name: remoteActions.pendingDangerousOpen?.name ?? '',
+          })}
+          confirmLabel={t('sftp.openWarning.confirm')}
+          confirmVariant="destructive"
+          onConfirm={() => {
+            void remoteActions.confirmDangerousOpen?.();
+          }}
         />
 
         <SftpUploadConflictDialog

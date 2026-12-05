@@ -441,6 +441,7 @@ const queuedPathOperations: QueuedPathOperation[] = [];
 let drainingPathOperations = false;
 const pathOwnerCancellationHandlers = new Map<string, Set<() => void>>();
 const closedPathOwners = new Set<string>();
+const MAX_CLOSED_PATH_OWNERS = 256;
 
 function scopeHasActiveOperation(
   scope: PathOperationScope,
@@ -581,7 +582,13 @@ export function cancelQueuedPathOperation(queueKey: string): void {
 }
 
 export function cancelQueuedPathOperationsForOwner(ownerId: string): void {
+  closedPathOwners.delete(ownerId);
   closedPathOwners.add(ownerId);
+  while (closedPathOwners.size > MAX_CLOSED_PATH_OWNERS) {
+    const oldest = closedPathOwners.values().next();
+    if (oldest.done) break;
+    closedPathOwners.delete(oldest.value);
+  }
   cancelQueuedPathOperations((request) => request.ownerId === ownerId);
   const handlers = pathOwnerCancellationHandlers.get(ownerId);
   if (!handlers) return;

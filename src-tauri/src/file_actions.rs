@@ -1,7 +1,111 @@
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+const APPROVED_SAVE_DESTINATION_TTL: Duration = Duration::from_secs(10 * 60);
+const MAX_APPROVED_SAVE_DESTINATIONS: usize = 256;
+
+#[derive(Clone)]
+struct ApprovedSaveEntry {
+    path: String,
+    replace_existing: bool,
+    issued_at: Instant,
+}
+
+#[derive(Default)]
+struct ApprovedSaveRegistry {
+    entries: HashMap<String, ApprovedSaveEntry>,
+    order: VecDeque<String>,
+}
+
+fn approved_save_registry() -> &'static Mutex<ApprovedSaveRegistry> {
+    static REGISTRY: OnceLock<Mutex<ApprovedSaveRegistry>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(ApprovedSaveRegistry::default()))
+}
+
+impl ApprovedSaveRegistry {
+    fn purge_expired(&mut self, now: Instant) {
+        self.entries.retain(|_, entry| {
+            now.saturating_duration_since(entry.issued_at) < APPROVED_SAVE_DESTINATION_TTL
+        });
+        self.order.retain(|token| self.entries.contains_key(token));
+    }
+
+    fn issue(&mut self, path: String, replace_existing: bool) -> String {
+        let now = Instant::now();
+        self.purge_expired(now);
+        while self.entries.len() >= MAX_APPROVED_SAVE_DESTINATIONS {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+        let token = uuid::Uuid::new_v4().to_string();
+        self.entries.insert(
+            token.clone(),
+            ApprovedSaveEntry {
+                path,
+                replace_existing,
+                issued_at: now,
+            },
+        );
+        self.order.push_back(token.clone());
+        token
+    }
+
+    fn verify(&mut self, destination: &SaveFileDestination) -> Result<(), String> {
+        let now = Instant::now();
+        self.purge_expired(now);
+        let Some(token) = destination.token.as_deref() else {
+            return Err("save destination was not authorized by the file dialog".into());
+        };
+        let Some(entry) = self.entries.get(token) else {
+            return Err("save destination authorization is missing or expired".into());
+        };
+        if entry.path != destination.path || entry.replace_existing != destination.replace_existing
+        {
+            return Err("save destination does not match the authorized file path".into());
+        }
+        Ok(())
+    }
+
+    fn take(&mut self, destination: &SaveFileDestination) -> Result<(), String> {
+        self.verify(destination)?;
+        if let Some(token) = destination.token.as_deref() {
+            self.entries.remove(token);
+            self.order.retain(|item| item != token);
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct ApprovedSaveStaging {
+    staging: tempfile::NamedTempFile,
+    path: PathBuf,
+    replace_existing: bool,
+}
+
+impl ApprovedSaveStaging {
+    pub(crate) fn as_file_mut(&mut self) -> &mut fs::File {
+        self.staging.as_file_mut()
+    }
+
+    pub(crate) fn persist(self) -> Result<(), String> {
+        let replace = self.replace_existing && existing_regular_file(&self.path)?;
+        let result = if replace {
+            self.staging.persist(&self.path)
+        } else {
+            self.staging.persist_noclobber(&self.path)
+        };
+        result
+            .map(|_| ())
+            .map_err(|error| format!("failed to save file: {}", error.error))
+    }
+}
 
 #[derive(Serialize)]
 pub(crate) struct FileOpenApplication {
@@ -29,42 +133,54 @@ fn png_icon_data_url(png: &[u8]) -> String {
 pub(crate) struct SaveFileDestination {
     pub(crate) path: String,
     replace_existing: bool,
+    #[serde(default)]
+    token: Option<String>,
 }
 
 impl SaveFileDestination {
     pub(crate) fn selected(path: &Path) -> Result<Self, String> {
+        let replace_existing = existing_regular_file(path)?;
+        let path_string = path
+            .to_str()
+            .ok_or("save destination is not valid Unicode")?
+            .to_owned();
+        let token = approved_save_registry()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .issue(path_string.clone(), replace_existing);
         Ok(Self {
-            replace_existing: existing_regular_file(path)?,
-            path: path
-                .to_str()
-                .ok_or("save destination is not valid Unicode")?
-                .to_owned(),
+            replace_existing,
+            path: path_string,
+            token: Some(token),
         })
     }
 
-    pub(crate) fn create_staging_file(&self) -> Result<tempfile::NamedTempFile, String> {
-        let path = Path::new(&self.path);
+    pub(crate) fn take_approved(&self) -> Result<(), String> {
+        approved_save_registry()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take(self)
+    }
+
+    pub(crate) fn create_staging_file(&self) -> Result<ApprovedSaveStaging, String> {
+        let path = PathBuf::from(&self.path);
         if !path.is_absolute() || path.file_name().is_none() {
             return Err("save destination must be an absolute file path".into());
         }
         let directory = path.parent().ok_or("save destination has no parent")?;
-        tempfile::Builder::new()
+        // Atomically verify and consume the one-time authorization token before
+        // touching the filesystem so concurrent replays cannot reuse the token
+        // and long-running remote downloads cannot expire mid-transfer.
+        self.take_approved()?;
+        let staging = tempfile::Builder::new()
             .prefix(".shellspan-save-")
             .tempfile_in(directory)
-            .map_err(|error| format!("failed to prepare save destination: {error}"))
-    }
-
-    pub(crate) fn persist(&self, staging: tempfile::NamedTempFile) -> Result<(), String> {
-        let path = Path::new(&self.path);
-        let replace = self.replace_existing && existing_regular_file(path)?;
-        let result = if replace {
-            staging.persist(path)
-        } else {
-            staging.persist_noclobber(path)
-        };
-        result
-            .map(|_| ())
-            .map_err(|error| format!("failed to save file: {}", error.error))
+            .map_err(|error| format!("failed to prepare save destination: {error}"))?;
+        Ok(ApprovedSaveStaging {
+            staging,
+            path,
+            replace_existing: self.replace_existing,
+        })
     }
 }
 
@@ -121,17 +237,25 @@ fn resolve_local_file(path: &Path) -> Result<PathBuf, String> {
 
 fn save_local_file_blocking(path: &Path, destination: &SaveFileDestination) -> Result<(), String> {
     let path = resolve_local_file(path)?;
+    // Verify authorization before probing destination.path on disk so forged
+    // destinations cannot be used as a path-existence oracle.
+    approved_save_registry()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .verify(destination)?;
     if Path::new(&destination.path)
         .canonicalize()
         .is_ok_and(|target| target == path)
     {
+        destination.take_approved()?;
         return Ok(());
     }
     let mut source =
         fs::File::open(path).map_err(|error| format!("failed to open source file: {error}"))?;
     let mut staging = destination.create_staging_file()?;
-    io::copy(&mut source, &mut staging).map_err(|error| format!("failed to copy file: {error}"))?;
-    destination.persist(staging)
+    io::copy(&mut source, staging.as_file_mut())
+        .map_err(|error| format!("failed to copy file: {error}"))?;
+    staging.persist()
 }
 
 #[tauri::command]
@@ -352,6 +476,7 @@ pub(crate) fn open_with_application(path: &Path, application_id: &str) -> Result
     let status = std::process::Command::new("/usr/bin/open")
         .arg("-a")
         .arg(application_path)
+        .arg("--")
         .arg(path)
         .status()
         .map_err(|error| format!("failed to open file with selected application: {error}"))?;
@@ -633,6 +758,42 @@ mod tests {
         assert!(save_local_file_blocking(&source, &destination).is_err());
         assert_eq!(fs::read(&path).unwrap(), existing);
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn save_local_preview_rejects_unapproved_or_tampered_destination() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../LICENSE");
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("unapproved.txt");
+        let forged: SaveFileDestination = serde_json::from_value(serde_json::json!({
+            "path": target.to_str().unwrap(),
+            "replaceExisting": true
+        }))
+        .unwrap();
+        assert!(save_local_file_blocking(&source, &forged).is_err());
+        assert!(!target.exists());
+
+        let approved_target = directory.path().join("approved.txt");
+        let mut tampered = SaveFileDestination::selected(&approved_target).unwrap();
+        tampered.path = target.to_str().unwrap().to_owned();
+        assert!(save_local_file_blocking(&source, &tampered).is_err());
+        assert!(!target.exists());
+
+        // Same-path no-op must still reject unapproved destinations.
+        let forged_same_path: SaveFileDestination = serde_json::from_value(serde_json::json!({
+            "path": source.to_str().unwrap(),
+            "replaceExisting": true
+        }))
+        .unwrap();
+        assert!(save_local_file_blocking(&source, &forged_same_path).is_err());
+
+        // Staging consumes the one-time token immediately to prevent concurrent replay.
+        let replay_target = directory.path().join("replay.txt");
+        let once = SaveFileDestination::selected(&replay_target).unwrap();
+        let staging = once.create_staging_file().unwrap();
+        assert!(once.create_staging_file().is_err());
+        staging.persist().unwrap();
+        assert!(replay_target.exists());
     }
 
     #[cfg(target_os = "macos")]

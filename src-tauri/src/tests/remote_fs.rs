@@ -527,16 +527,36 @@
     fn build_identity_lookup_command_uses_single_shell_for_both_kinds() {
         let command = build_remote_identity_lookup_command(&[0, 1000], &[100]);
 
-        assert!(command.starts_with("sh -lc '"));
+        assert!(command.starts_with("sh -c '"));
         assert!(command.ends_with('\''));
         assert!(command.contains("lookup_ids passwd pwd getpwuid pw_name u 0 1000;"));
         assert!(command.contains("lookup_ids group grp getgrgid gr_name g 100;"));
-        // Single quotes inside the script would break the outer sh -lc quoting.
-        let script = &command["sh -lc '".len()..command.len() - 1];
+        // Single quotes inside the script would break the outer sh -c quoting.
+        let script = &command["sh -c '".len()..command.len() - 1];
         assert!(
             !script.contains('\''),
             "script must not contain single quotes: {script}"
         );
+        // Python fallback must stay compatible with both Python 2 and Python 3.
+        assert!(script.contains("sys.stdout.write("));
+        assert!(!script.contains("sep=chr(9)"));
+    }
+
+    #[test]
+    fn collect_remote_exec_output_rejects_unbounded_stdout() {
+        let superseded = AtomicBool::new(false);
+        let chunk = vec![b'x'; 16 * 1024];
+        let result = collect_remote_exec_output(
+            &superseded,
+            Some(Duration::from_secs(1)),
+            || Ok(RemoteExecReadStep::Data(chunk.clone())),
+            || Ok(RemoteExecReadStep::End),
+            || Ok(()),
+        );
+        assert!(matches!(
+            result,
+            Err(RemoteFsError::Other { ref message }) if message.contains("exceeded limit")
+        ));
     }
 
     #[test]
@@ -1127,16 +1147,35 @@
                 .ok_or_else(|| format!("missing fake stat for {}", path.display()))
         }
 
-        fn readdir(&self, path: &Path) -> Result<Vec<PathBuf>, String> {
+        fn readdir(&self, path: &Path) -> Result<Vec<(PathBuf, FileStat)>, String> {
             *self
                 .readdir_calls
                 .borrow_mut()
                 .entry(path.to_path_buf())
                 .or_default() += 1;
-            self.children
+            let children = self
+                .children
                 .get(path)
                 .cloned()
-                .ok_or_else(|| format!("missing fake directory for {}", path.display()))
+                .ok_or_else(|| format!("missing fake directory for {}", path.display()))?;
+            Ok(children
+                .into_iter()
+                .map(|child_path| {
+                    let stat =
+                        self.stats
+                            .get(&child_path)
+                            .map(copy_file_stat)
+                            .unwrap_or(FileStat {
+                                size: None,
+                                uid: None,
+                                gid: None,
+                                perm: None,
+                                atime: None,
+                                mtime: None,
+                            });
+                    (child_path, stat)
+                })
+                .collect())
         }
     }
 
@@ -1206,10 +1245,11 @@
         assert_eq!(remote_copy_stats.total_steps, 5);
         assert_eq!(remote_copy_stats.total_bytes, 42);
         assert_eq!(reader.stat_calls("/source"), 1);
-        assert_eq!(reader.stat_calls("/source/nested"), 1);
-        assert_eq!(reader.stat_calls("/source/empty"), 1);
-        assert_eq!(reader.stat_calls("/source/nested/report.txt"), 1);
-        assert_eq!(reader.stat_calls("/source/current"), 1);
+        // Children inherit FileStat returned by readdir, eliminating N+1 lstat round-trips.
+        assert_eq!(reader.stat_calls("/source/nested"), 0);
+        assert_eq!(reader.stat_calls("/source/empty"), 0);
+        assert_eq!(reader.stat_calls("/source/nested/report.txt"), 0);
+        assert_eq!(reader.stat_calls("/source/current"), 0);
         assert_eq!(reader.directory_calls("/source"), 1);
         assert_eq!(reader.directory_calls("/source/nested"), 1);
         assert_eq!(reader.directory_calls("/source/empty"), 1);
@@ -1260,8 +1300,103 @@
 
         assert_eq!(manifest.remote_copy_stats().total_bytes, 7);
         assert_eq!(reader.stat_calls("/source"), 0);
-        assert_eq!(reader.stat_calls("/source/report.txt"), 1);
+        assert_eq!(reader.stat_calls("/source/report.txt"), 0);
         assert_eq!(reader.directory_calls("/source"), 1);
+    }
+
+    #[test]
+    fn remote_transfer_manifest_falls_back_to_lstat_when_readdir_omits_permissions() {
+        struct PermMissingReader {
+            lstat_calls: std::cell::Cell<usize>,
+        }
+        impl RemoteTreeReader for PermMissingReader {
+            fn lstat(&self, path: &Path) -> Result<FileStat, String> {
+                self.lstat_calls.set(self.lstat_calls.get() + 1);
+                if path == Path::new("/source") {
+                    Ok(fake_file_stat(0o040755, 0))
+                } else {
+                    Ok(fake_file_stat(0o100644, 15))
+                }
+            }
+
+            fn readdir(&self, _path: &Path) -> Result<Vec<(PathBuf, FileStat)>, String> {
+                Ok(vec![(
+                    PathBuf::from("/source/data.bin"),
+                    FileStat {
+                        size: Some(15),
+                        uid: None,
+                        gid: None,
+                        perm: None,
+                        atime: None,
+                        mtime: None,
+                    },
+                )])
+            }
+        }
+        let reader = PermMissingReader {
+            lstat_calls: std::cell::Cell::new(0),
+        };
+        let manifest = build_remote_transfer_manifest(
+            &reader,
+            Path::new("/source"),
+            None,
+            &Arc::new(AtomicBool::new(false)),
+            0,
+            RemoteManifestPurpose::Download,
+        )
+        .expect("fallback lstat scan should succeed");
+        assert_eq!(manifest.download_stats().total_bytes, 15);
+        assert_eq!(reader.lstat_calls.get(), 2);
+    }
+
+    #[test]
+    fn validate_remote_child_name_rejects_traversal_and_separators() {
+        assert_eq!(validate_remote_child_name(Path::new(".")).unwrap(), None);
+        assert_eq!(validate_remote_child_name(Path::new("..")).unwrap(), None);
+        assert_eq!(
+            validate_remote_child_name(Path::new("report.txt")).unwrap(),
+            Some("report.txt".to_string())
+        );
+        for unsafe_name in [
+            "",
+            "/etc/passwd",
+            "../outside",
+            "sub/file",
+            r"sub\file",
+            "a\0b",
+        ] {
+            assert!(
+                validate_remote_child_name(Path::new(unsafe_name)).is_err(),
+                "expected unsafe child name {unsafe_name:?} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_remote_name_rejects_nul_bytes() {
+        assert!(validate_remote_name("good.txt").is_ok());
+        assert!(validate_remote_name("bad\0.txt").is_err());
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn resolve_local_download_name_detects_case_insensitive_collisions() {
+        let reserved = HashSet::from(["README.md".to_string()]);
+        assert_eq!(
+            resolve_local_download_name(&reserved, "readme.md", Some(UploadConflictPolicy::Skip))
+                .unwrap(),
+            None
+        );
+        assert!(resolve_local_download_name(
+            &reserved,
+            "readme.md",
+            Some(UploadConflictPolicy::Fail)
+        )
+        .is_err());
+        assert_eq!(
+            resolve_local_download_name(&reserved, "readme.md", None).unwrap(),
+            Some("readme copy.md".to_string())
+        );
     }
 
     #[test]

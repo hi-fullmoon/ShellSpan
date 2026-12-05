@@ -71,6 +71,35 @@ const CODE_EXTENSIONS = new Set([
 ]);
 const DATA_EXTENSIONS = new Set(['csv', 'json', 'jsonl', 'ndjson', 'toml', 'tsv']);
 const MARKDOWN_EXTENSIONS = new Set(['md', 'markdown', 'mdown', 'mkd']);
+const DANGEROUS_REMOTE_OPEN_EXTENSIONS = new Set([
+  'app', 'appimage', 'bash', 'bat', 'cmd', 'com', 'command', 'cpl', 'csh',
+  'desktop', 'dmg', 'exe', 'hta', 'inetloc', 'jar', 'jse', 'ksh', 'lnk',
+  'msi', 'msp', 'pif', 'pkg', 'ps1', 'psd1', 'psm1', 'reg', 'run', 'scr',
+  'sh', 'terminal', 'vbe', 'vbs', 'webloc', 'wsf', 'wsh', 'zsh',
+]);
+
+const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d] as const; // "%PDF-"
+
+export function hasPdfMagicHeader(bytes: Uint8Array): boolean {
+  const limit = Math.min(bytes.length, 1024);
+  if (limit < PDF_MAGIC.length) return false;
+  for (let offset = 0; offset <= limit - PDF_MAGIC.length; offset += 1) {
+    let matched = true;
+    for (let index = 0; index < PDF_MAGIC.length; index += 1) {
+      if (bytes[offset + index] !== PDF_MAGIC[index]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
+}
+
+export function isDangerousRemoteOpenFileName(name: string): boolean {
+  const extension = getFileExtension(name);
+  return extension.length > 0 && DANGEROUS_REMOTE_OPEN_EXTENSIONS.has(extension);
+}
 
 export function getFileExtension(name: string): string {
   const normalized = name.trim().toLowerCase();

@@ -15,6 +15,11 @@ import { SftpFileListRow } from './sftp-file-list-row';
 import { isPortableRootPath, isPosixRootPath } from '@/lib/path-utils';
 
 const EMPTY_SELECTED_ENTRIES: FileEntry[] = [];
+const entryNameCollator = typeof Intl !== 'undefined' ? new Intl.Collator(undefined) : null;
+
+function compareText(a: string, b: string): number {
+  return entryNameCollator ? entryNameCollator.compare(a, b) : a.localeCompare(b);
+}
 
 export interface SftpFileListProps {
   entries: FileEntry[];
@@ -52,7 +57,7 @@ function compareEntries(
   let comparison = 0;
   switch (column) {
     case 'name':
-      comparison = a.name.localeCompare(b.name);
+      comparison = compareText(a.name, b.name);
       break;
     case 'modifiedAt': {
       const ma = a.modifiedAt ?? 0;
@@ -67,7 +72,7 @@ function compareEntries(
       break;
     }
     case 'kind':
-      comparison = a.kind.localeCompare(b.kind);
+      comparison = compareText(a.kind, b.kind);
       break;
   }
 
@@ -97,6 +102,7 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
   const listId = useId();
   const [sortColumn, setSortColumn] = useState<SftpFileListSortColumn>('name');
   const [sortDirection, setSortDirection] = useState<SftpFileListSortDirection>('default');
+  const [listWidth, setListWidth] = useState<number | undefined>(undefined);
   const lastSelectedIndexRef = useRef<number | undefined>(undefined);
   const [focusedPath, setFocusedPath] = useState<string | null | undefined>(undefined);
   const selectedPathsRef = useRef(selectedPaths);
@@ -185,6 +191,22 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
       contentViewport.removeEventListener('scroll', syncHeaderScroll);
       headerViewport.removeEventListener('scroll', syncContentScroll);
     };
+  }, []);
+
+  // Share a single ResizeObserver at the list viewport level instead of
+  // mounting one observer per virtualized row during fast scrolling.
+  useEffect(() => {
+    const viewport = parentRef.current;
+    if (!viewport) return;
+    const updateWidth = (): void => {
+      const next = viewport.clientWidth;
+      setListWidth((current) => (current === next ? current : next));
+    };
+    updateWidth();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(viewport);
+    return () => observer.disconnect();
   }, []);
 
   const entryLookup = useMemo(() => {
@@ -465,6 +487,7 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
                       presentationSide={presentationSide}
                       selected={selectedPaths.has(entry!.path)}
                       batchMode={batchMode}
+                      listWidth={listWidth}
                       selectedEntries={
                         selectedPaths.has(entry!.path)
                           ? selectedEntries

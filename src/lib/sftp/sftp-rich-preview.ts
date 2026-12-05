@@ -37,8 +37,11 @@ export type OfficePreview =
 
 const MAX_TABLE_ROWS = 300;
 const MAX_TABLE_COLUMNS = 64;
+const MAX_DOCUMENT_BLOCKS = 2_000;
+const MAX_SHARED_STRINGS = 100_000;
 const MAX_OFFICE_PART_SIZE = 2 * 1024 * 1024;
 const MAX_OFFICE_EXTRACTED_SIZE = 12 * 1024 * 1024;
+const RICH_PREVIEW_WORKER_TIMEOUT_MS = 10_000;
 
 export function decodePreviewBase64(content: string): Uint8Array {
   const decoded = atob(content);
@@ -251,16 +254,15 @@ function extractDocument(files: Record<string, Uint8Array>): OfficePreview | und
   const source = files['word/document.xml'];
   if (!source) return undefined;
   const document = parseXml(source);
-  const blocks = elementsByLocalName(document, 'p')
-    .map((paragraph): DocumentPreviewBlock | undefined => {
-      const text = elementsByLocalName(paragraph, 't').map((node) => node.textContent ?? '').join('');
-      if (!text.trim()) return undefined;
-      const style = elementsByLocalName(paragraph, 'pStyle')[0]?.getAttribute('w:val')
-        ?? elementsByLocalName(paragraph, 'pStyle')[0]?.getAttribute('val')
-        ?? '';
-      return { kind: /^heading|^title/i.test(style) ? 'heading' : 'paragraph', text };
-    })
-    .filter((block): block is DocumentPreviewBlock => Boolean(block));
+  const blocks: DocumentPreviewBlock[] = [];
+  for (const paragraph of elementsByLocalName(document, 'p')) {
+    if (blocks.length >= MAX_DOCUMENT_BLOCKS) break;
+    const text = elementsByLocalName(paragraph, 't').map((node) => node.textContent ?? '').join('');
+    if (!text.trim()) continue;
+    const styleNode = elementsByLocalName(paragraph, 'pStyle')[0];
+    const style = styleNode?.getAttribute('w:val') ?? styleNode?.getAttribute('val') ?? '';
+    blocks.push({ kind: /^heading|^title/i.test(style) ? 'heading' : 'paragraph', text });
+  }
   return blocks.length > 0 ? { kind: 'document', blocks } : undefined;
 }
 
@@ -274,9 +276,11 @@ function columnIndex(reference: string): number | undefined {
 
 function extractSpreadsheet(files: Record<string, Uint8Array>): OfficePreview | undefined {
   const sharedStrings = files['xl/sharedStrings.xml']
-    ? elementsByLocalName(parseXml(files['xl/sharedStrings.xml']), 'si').map((node) =>
-        elementsByLocalName(node, 't').map((text) => text.textContent ?? '').join(''),
-      )
+    ? elementsByLocalName(parseXml(files['xl/sharedStrings.xml']), 'si')
+        .slice(0, MAX_SHARED_STRINGS)
+        .map((node) =>
+          elementsByLocalName(node, 't').map((text) => text.textContent ?? '').join(''),
+        )
     : [];
   const workbook = files['xl/workbook.xml'] ? parseXml(files['xl/workbook.xml']) : undefined;
   const sheetNames = workbook
@@ -348,7 +352,7 @@ function concatChunks(chunks: Uint8Array[], totalLength: number): Uint8Array {
   return result;
 }
 
-function unzipBoundedOfficeParts(
+export function unzipBoundedOfficeParts(
   archiveBytes: Uint8Array,
   extension: string,
 ): Record<string, Uint8Array> {
@@ -417,13 +421,24 @@ function unzipBoundedOfficeParts(
   return files;
 }
 
+export function extractOfficePreviewFromParts(
+  files: Record<string, Uint8Array>,
+  extension: string,
+): OfficePreview | undefined {
+  if (extension === 'docx') return extractDocument(files);
+  if (extension === 'xlsx') return extractSpreadsheet(files);
+  if (extension === 'pptx') return extractPresentation(files);
+  return undefined;
+}
+
 export function parseOfficePreview(content: string, extension: string): OfficePreview | undefined {
   if (!content) return undefined;
   if (extension === 'doc') {
     const paragraphs = content
       .split(/\r?\n/)
       .map((text) => text.trimEnd())
-      .filter((text) => text.trim());
+      .filter((text) => text.trim())
+      .slice(0, MAX_DOCUMENT_BLOCKS);
     if (paragraphs.length === 0) return undefined;
     return {
       kind: 'document',
@@ -434,8 +449,85 @@ export function parseOfficePreview(content: string, extension: string): OfficePr
     };
   }
   const files = unzipBoundedOfficeParts(decodePreviewBase64(content), extension);
-  if (extension === 'docx') return extractDocument(files);
-  if (extension === 'xlsx') return extractSpreadsheet(files);
-  if (extension === 'pptx') return extractPresentation(files);
-  return undefined;
+  return extractOfficePreviewFromParts(files, extension);
+}
+
+function runRichPreviewWorker<T>(
+  payload: { kind: 'archive' | 'office'; content: string; extension: string },
+  signal?: AbortSignal,
+): Promise<T | undefined> {
+  if (signal?.aborted || typeof Worker === 'undefined') {
+    return Promise.resolve(undefined);
+  }
+  return new Promise((resolve) => {
+    let worker: Worker | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    const finish = (result: T | undefined): void => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      worker?.terminate();
+      resolve(result);
+    };
+    const abort = (): void => finish(undefined);
+    try {
+      worker = new Worker(new URL('./sftp-rich-preview.worker.ts', import.meta.url), { type: 'module' });
+      signal?.addEventListener('abort', abort, { once: true });
+      timer = setTimeout(() => finish(undefined), RICH_PREVIEW_WORKER_TIMEOUT_MS);
+      worker.onmessage = (event: MessageEvent<{ ok: boolean; value?: T }>) => {
+        finish(event.data?.ok ? event.data.value : undefined);
+      };
+      worker.onerror = (event) => {
+        event.preventDefault();
+        finish(undefined);
+      };
+      worker.onmessageerror = () => finish(undefined);
+      worker.postMessage(payload);
+    } catch {
+      finish(undefined);
+    }
+  });
+}
+
+export async function parseArchiveEntriesAsync(
+  content: string,
+  extension: string,
+  signal?: AbortSignal,
+): Promise<ArchivePreviewEntry[] | undefined> {
+  if (!content) return undefined;
+  if (typeof Worker === 'undefined') {
+    try {
+      return parseArchiveEntries(content, extension);
+    } catch {
+      return undefined;
+    }
+  }
+  return runRichPreviewWorker<ArchivePreviewEntry[]>({ kind: 'archive', content, extension }, signal);
+}
+
+export async function parseOfficePreviewAsync(
+  content: string,
+  extension: string,
+  signal?: AbortSignal,
+): Promise<OfficePreview | undefined> {
+  if (!content) return undefined;
+  if (extension === 'doc' || typeof Worker === 'undefined') {
+    try {
+      return parseOfficePreview(content, extension);
+    } catch {
+      return undefined;
+    }
+  }
+  const files = await runRichPreviewWorker<Record<string, Uint8Array>>(
+    { kind: 'office', content, extension },
+    signal,
+  );
+  if (!files || signal?.aborted) return undefined;
+  try {
+    return extractOfficePreviewFromParts(files, extension);
+  } catch {
+    return undefined;
+  }
 }

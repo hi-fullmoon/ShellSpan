@@ -132,7 +132,7 @@ fn connect_sftp_inner(
     }
 
     ensure_sftp_connect_not_aborted(abort_flag)?;
-    create_sftp_connection(request, known_hosts_path)
+    create_sftp_connection_with_abort(request, known_hosts_path, abort_flag)
 }
 
 fn reuse_raced_pool_entry_or_connect<T, E>(
@@ -154,11 +154,28 @@ fn ensure_sftp_connect_not_aborted(abort_flag: Option<&AtomicBool>) -> Result<()
     Ok(())
 }
 
-fn create_sftp_connection(
+pub(crate) fn connect_ssh_session_with_abort(
     request: &RemoteConnectionRequest,
     known_hosts_path: Option<&Path>,
-) -> Result<Arc<Mutex<ConnectedSftp>>, ConnectionError> {
-    let (session, jump_session) = if let Some(ref jump) = request.jump_host {
+    abort_flag: Option<&AtomicBool>,
+) -> Result<(Session, Option<Session>), RemoteFsError> {
+    validate_connection_fields(&request.host, &request.username)
+        .map_err(|message| RemoteFsError::Other { message })?;
+    if let Some(ref jump) = request.jump_host {
+        validate_connection_fields(&jump.host, &jump.username)
+            .map_err(|message| RemoteFsError::Other { message })?;
+    }
+    create_ssh_session_with_abort(request, known_hosts_path, abort_flag)
+        .map_err(RemoteFsError::from_connection_error)
+}
+
+fn create_ssh_session_with_abort(
+    request: &RemoteConnectionRequest,
+    known_hosts_path: Option<&Path>,
+    abort_flag: Option<&AtomicBool>,
+) -> Result<(Session, Option<Session>), ConnectionError> {
+    ensure_sftp_connect_not_aborted(abort_flag)?;
+    if let Some(ref jump) = request.jump_host {
         let (jump_session, target_session) = connect_through_jump_host(
             jump,
             &request.host,
@@ -170,10 +187,12 @@ fn create_sftp_connection(
             request.passphrase.as_deref(),
             known_hosts_path,
         )?;
-        (target_session, Some(jump_session))
+        ensure_sftp_connect_not_aborted(abort_flag)?;
+        Ok((target_session, Some(jump_session)))
     } else {
         let tcp = connect_tcp_stream(&request.host, request.port)
             .map_err(|message| ConnectionError::Other { message })?;
+        ensure_sftp_connect_not_aborted(abort_flag)?;
         let session = open_authenticated_session(
             tcp,
             &request.username,
@@ -185,8 +204,26 @@ fn create_sftp_connection(
             request.port,
             known_hosts_path,
         )?;
-        (session, None)
-    };
+        ensure_sftp_connect_not_aborted(abort_flag)?;
+        Ok((session, None))
+    }
+}
+
+fn create_sftp_connection(
+    request: &RemoteConnectionRequest,
+    known_hosts_path: Option<&Path>,
+) -> Result<Arc<Mutex<ConnectedSftp>>, ConnectionError> {
+    create_sftp_connection_with_abort(request, known_hosts_path, None)
+}
+
+fn create_sftp_connection_with_abort(
+    request: &RemoteConnectionRequest,
+    known_hosts_path: Option<&Path>,
+    abort_flag: Option<&AtomicBool>,
+) -> Result<Arc<Mutex<ConnectedSftp>>, ConnectionError> {
+    let (session, jump_session) =
+        create_ssh_session_with_abort(request, known_hosts_path, abort_flag)?;
+    ensure_sftp_connect_not_aborted(abort_flag)?;
 
     let sftp = session.sftp().map_err(|error| ConnectionError::Other {
         message: format!("failed to open sftp subsystem: {error}"),

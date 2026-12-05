@@ -226,7 +226,7 @@ describe('SftpPreviewDialog', () => {
     expect(screen.queryByText('sftp.preview.kind.image')).not.toBeInTheDocument();
   });
 
-  it('stretches PDF previews through the remaining dialog height', () => {
+  it('renders PDF previews in a sandboxed canvas viewer without an iframe', () => {
     render(
       <SftpPreviewDialog
         open
@@ -242,14 +242,67 @@ describe('SftpPreviewDialog', () => {
       />,
     );
 
-    const frame = screen.getByTitle('manual.pdf');
-    expect(frame).toHaveClass('min-h-0', 'w-full', 'flex-1');
-    expect(frame).not.toHaveClass('mt-2');
-    expect(frame.parentElement).toHaveClass('min-h-0', 'flex-1', 'overflow-hidden');
+    expect(document.querySelector('iframe')).toBeNull();
+    const viewer = document.querySelector('[data-slot="sftp-pdf-preview"]');
+    expect(viewer).not.toBeNull();
+    expect(viewer).toHaveAttribute('aria-label', 'manual.pdf');
+    expect(viewer).toHaveClass('min-h-0', 'w-full', 'flex-1');
+    expect(viewer?.parentElement).toHaveClass('min-h-0', 'flex-1', 'overflow-hidden');
     const metadata = document.querySelector('[data-slot="sftp-preview-metadata"]');
     expect(metadata).toContainElement(screen.getByText('8 B'));
     expect(metadata?.querySelector('[data-variant="secondary"]')).toHaveTextContent(/^PDF$/);
     expect(screen.queryByText('sftp.preview.kind.pdf')).not.toBeInTheDocument();
+  });
+
+  it('rejects disguised files with a .pdf extension lacking the PDF header', () => {
+    render(
+      <SftpPreviewDialog
+        open
+        content={response({
+          path: '/srv/fake.pdf',
+          name: 'fake.pdf',
+          content: btoa('<html><script>alert(1)</script></html>'),
+          size: 38,
+          isText: false,
+          contentEncoding: 'base64',
+        })}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(document.querySelector('iframe')).toBeNull();
+    expect(screen.getByText('sftp.preview.mediaUnavailableTitle')).toBeInTheDocument();
+  });
+
+  it('falls back to the unavailable notice when PDF worker initialization throws', () => {
+    const originalWorker = globalThis.Worker;
+    class FailingWorker {
+      constructor() {
+        throw new Error('worker blocked');
+      }
+    }
+    vi.stubGlobal('Worker', FailingWorker);
+    try {
+      render(
+        <SftpPreviewDialog
+          open
+          content={response({
+            path: '/srv/manual.pdf',
+            name: 'manual.pdf',
+            content: 'JVBERi0xLjQ=',
+            size: 8,
+            isText: false,
+            contentEncoding: 'base64',
+          })}
+          onClose={vi.fn()}
+        />,
+      );
+
+      expect(document.querySelector('iframe')).toBeNull();
+      expect(screen.getByText('sftp.preview.mediaUnavailableTitle')).toBeInTheDocument();
+    } finally {
+      vi.stubGlobal('Worker', originalWorker);
+    }
   });
 
   it('renders UTF-8 SVG content as an encoded image source', () => {
@@ -391,17 +444,17 @@ describe('SftpPreviewDialog', () => {
     expect(image).toHaveStyle({ width: '510px', height: '408px' });
   });
 
-  it('uses a revocable Blob object URL for PDF previews and revokes it on unmount', () => {
-    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:pdf-preview');
+  it('uses a revocable Blob object URL for audio previews and revokes it on unmount', () => {
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:audio-preview');
     const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     try {
       const { unmount } = render(
         <SftpPreviewDialog
           open
           content={response({
-            path: '/srv/manual.pdf',
-            name: 'manual.pdf',
-            content: 'JVBERi0xLjQ=',
+            path: '/srv/clip.mp3',
+            name: 'clip.mp3',
+            content: 'SUQzAwAAAA==',
             size: 8,
             isText: false,
             contentEncoding: 'base64',
@@ -410,13 +463,12 @@ describe('SftpPreviewDialog', () => {
         />,
       );
 
-      const frame = screen.getByTitle('manual.pdf');
-      expect(frame).toHaveAttribute('src', 'blob:pdf-preview');
-      expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer');
+      const audio = document.querySelector('audio');
+      expect(audio).toHaveAttribute('src', 'blob:audio-preview');
       expect(createObjectURL).toHaveBeenCalledTimes(1);
 
       unmount();
-      expect(revokeObjectURL).toHaveBeenCalledWith('blob:pdf-preview');
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:audio-preview');
     } finally {
       createObjectURL.mockRestore();
       revokeObjectURL.mockRestore();

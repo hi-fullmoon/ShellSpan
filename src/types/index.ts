@@ -910,6 +910,7 @@ export interface FileOpenApplication {
 export interface SaveFileDestination {
   path: string;
   replaceExisting: boolean;
+  token?: string;
 }
 
 export interface ReadRemoteFileRequest extends RemoteConnectionRequest {
