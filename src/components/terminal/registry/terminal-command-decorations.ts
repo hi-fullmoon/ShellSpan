@@ -38,6 +38,11 @@ export function installTerminalCommandDecorations(
   let cachedScreen: HTMLElement | null = null;
   let cachedRowHeight = 0;
   let layoutDirty = true;
+  let rangesVersion = 0;
+  let lastRenderSignature = '';
+  const markRangesDirty = () => {
+    rangesVersion += 1;
+  };
   const displayScope = () => {
     if (terminal.buffer.active.type !== 'normal') return undefined;
     const pending = pendingCommands[0];
@@ -50,7 +55,7 @@ export function installTerminalCommandDecorations(
   };
 
   const remove = (range: CommandRange) => {
-    ranges.delete(range);
+    if (ranges.delete(range)) markRangesDirty();
     range.element?.remove();
     range.element = undefined;
     range.lastStyle = undefined;
@@ -71,6 +76,7 @@ export function installTerminalCommandDecorations(
       }
       pending.range = { operationId: pending.operationId, start };
       ranges.add(pending.range);
+      markRangesDirty();
     }
   };
   const markEnd = (range: CommandRange) => {
@@ -79,6 +85,7 @@ export function installTerminalCommandDecorations(
     // On shell handoff the cursor is usually at the start of the output row.
     // Keep that row's marker so reflow moves the exclusive boundary with it.
     range.end = marker ? { marker, exclusive: terminal.buffer.active.cursorX === 0 } : undefined;
+    markRangesDirty();
   };
   const finishPendingCommand = (range: CommandRange) => {
     const end = range.end;
@@ -103,6 +110,9 @@ export function installTerminalCommandDecorations(
     const rowHeight = cachedRowHeight;
     const scope = displayScope();
     const commandColor = terminal.options.theme?.foreground ?? 'var(--app-primary)';
+    const renderSignature = `${buffer.type}|${buffer.viewportY}|${buffer.baseY}|${buffer.cursorY}|${terminal.rows}|${rowHeight}|${scope?.operationId ?? ''}|${commandColor}|${rangesVersion}`;
+    if (renderSignature === lastRenderSignature) return;
+    lastRenderSignature = renderSignature;
     for (const range of ranges) {
       if (range.start.isDisposed || range.end?.marker.isDisposed) {
         remove(range);
@@ -144,17 +154,30 @@ export function installTerminalCommandDecorations(
     layoutDirty = true;
     schedule();
   };
+  let lastScopeOperationId: string | undefined;
   const syncLease = () => {
     const lease = agentTerminalLeaseState.get(sessionId);
     const next = lease?.terminalOwned && typeof lease.commandExecution === 'boolean'
       && (!nativeDisplay || lease.commandExecution) ? lease.operationId : undefined;
     const visible = lease?.commandExecution === true;
+    let submittedChanged = false;
     if (next && lease?.commandPhase === 'running') {
-      submittedOperations.add(next);
+      if (!submittedOperations.has(next)) {
+        submittedOperations.add(next);
+        submittedChanged = true;
+      }
       const pending = pendingCommands.find(command => command.operationId === next);
-      if (pending) pending.submitted = true;
+      if (pending && !pending.submitted) {
+        pending.submitted = true;
+        submittedChanged = true;
+      }
     }
-    schedule();
+    const currentScopeOperationId = displayScope()?.operationId;
+    const scopeChanged = currentScopeOperationId !== lastScopeOperationId;
+    lastScopeOperationId = currentScopeOperationId;
+    if (submittedChanged || scopeChanged) {
+      schedule();
+    }
     if (next === operationId) return;
     const released = operationId;
     operationId = next;

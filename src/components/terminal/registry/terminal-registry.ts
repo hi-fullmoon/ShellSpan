@@ -8,6 +8,7 @@ import { decodeTerminalClipboardWrite } from '@/lib/terminal/terminal-osc52';
 import { findFileLinksInLine, findHttpLinksInLine, findLinksInTerminalBuffer, openTerminalFileLink, shouldActivateTerminalLink, terminalHttpUrl } from '@/lib/terminal/terminal-links';
 import { writeClipboardText } from '@/lib/clipboard';
 import { useAppStore } from '@/stores/appStore';
+import { useFocusStore } from '@/stores/focusStore';
 import { getTerminalBroadcastTargets } from '@/stores/terminalBroadcastStore';
 import { createTerminalResizeHandler, installTerminalScrollbarVisibility, measureTerminalGeometry, TERMINAL_CONTAINER_CLASS } from './terminal-geometry';
 import { installTerminalEdgeBackground } from './terminal-edge-background';
@@ -219,9 +220,11 @@ class TerminalControllerImpl implements TerminalController {
   inputMode: TerminalController['inputMode'] = 'raw';
   private nativeDisplay?: NativeInputDisplayController;
   private rawDisplay?: IDisposable;
+  private inputRenderingCloseChain: Promise<void> = Promise.resolve();
   private originEligible = false;
   private originUnlisten?: () => void;
   private readonly originPending = new Set<string>();
+  private readonly originWaitCancelers = new Set<() => void>();
   private originTail: Promise<void> = Promise.resolve();
   private readonly removeFromRegistry: (sessionId: string) => void;
   sessionId: string;
@@ -261,6 +264,7 @@ class TerminalControllerImpl implements TerminalController {
   // duplicated/garbled prompt lines — so identical resizes are dropped here.
   private lastSentDimensions: { cols: number; rows: number } | null = null;
   private sendingDimensions: { cols: number; rows: number } | null = null;
+  private resizeInFlight: Promise<void> | null = null;
   private queuedResizeDimensions: { cols: number; rows: number } | null = null;
   private resizeRetryTimer: number | null = null;
   private resizeRetryAttempts = 0;
@@ -397,9 +401,9 @@ class TerminalControllerImpl implements TerminalController {
     this.terminal.onTitleChange((title) => useTerminalStore.getState().setOscTitle(this.sessionId, title));
     this.terminal.parser.registerOscHandler(52, (payload) => {
       if (this.restoringDisplay || this.getStatus(this.sessionId) !== 'connected') return true;
-      if (!this.canWriteOsc52Clipboard()) return true;
       const text = decodeTerminalClipboardWrite(payload, useAppStore.getState().terminalOsc52Policy);
-      if (text !== null) void writeClipboardText(text).catch(() => {
+      if (text === null || !this.canWriteOsc52Clipboard()) return true;
+      void writeClipboardText(text).catch(() => {
         useToastStore.getState().addToast(t('terminal.feedback.copyFailed'), 'error');
       });
       return true;
@@ -454,14 +458,19 @@ class TerminalControllerImpl implements TerminalController {
       : installTerminalCommandDecorations(this.terminal, this.sessionId, ptyInfo?.nativeDisplayBinding);
   }
 
-  private async closeInputRendering(): Promise<void> {
+  private closeInputRendering(): Promise<void> {
     const display = this.nativeDisplay;
     const rawDisplay = this.rawDisplay;
     this.nativeDisplay = undefined;
-    await new Promise<void>(resolve => this.terminalWriter.write('', resolve));
-    if (display) await display.closeAfterPendingOutput();
-    rawDisplay?.dispose();
     if (this.rawDisplay === rawDisplay) this.rawDisplay = undefined;
+    const previous = this.inputRenderingCloseChain;
+    const next = previous.then(async () => {
+      await new Promise<void>(resolve => this.terminalWriter.write('', resolve));
+      if (display) await display.closeAfterPendingOutput();
+      rawDisplay?.dispose();
+    });
+    this.inputRenderingCloseChain = next.catch(() => undefined);
+    return next;
   }
 
   private handleInput(data: string, broadcast = false): void {
@@ -615,6 +624,8 @@ class TerminalControllerImpl implements TerminalController {
   private canWriteOsc52Clipboard(): boolean {
     if (this.disposed || this.host === null) return false;
     if (useAppStore.getState().activeSection !== 'terminal') return false;
+    const focusState = useFocusStore.getState();
+    if (focusState.enabled && !focusState.terminalOpen) return false;
     if (useTerminalStore.getState().activeSessionId !== this.sessionId) return false;
     if (typeof document.hasFocus === 'function' && !document.hasFocus()) return false;
     const now = Date.now();
@@ -687,6 +698,8 @@ class TerminalControllerImpl implements TerminalController {
   private clearListeners(): number {
     this.listenerGeneration += 1;
     this.originUnlisten?.();this.originUnlisten = undefined;this.originPending.clear();this.originTail = Promise.resolve();
+    for (const cancel of [...this.originWaitCancelers]) cancel();
+    this.originWaitCancelers.clear();
     this.unlisten.data?.();
     this.unlisten.status?.();
     this.unlisten.closed?.();
@@ -702,7 +715,9 @@ class TerminalControllerImpl implements TerminalController {
       if (!isCurrent()) return;
       if (text) {
         this.unverifiedUserSubmission = false;
-        this.recentOutputTail = `${this.recentOutputTail}${text}`.slice(-4096);
+        this.recentOutputTail = text.length >= 4096
+          ? text.slice(-4096)
+          : `${this.recentOutputTail}${text}`.slice(-4096);
       }
       const displayPayload = this.filterSessionOutput(text);
       for (const listener of this.outputListeners) {
@@ -721,6 +736,7 @@ class TerminalControllerImpl implements TerminalController {
     const markRestoreFailure = (error: unknown): void => {
       if (!isCurrent() || recoveryFailed) return;
       recoveryFailed = true;
+      this.restoringDisplay = false;
       logger.warn(`Terminal display recovery failed for ${sessionId}`, error);
       this.setStatus(sessionId, { sessionId, status: 'disconnected' });
     };
@@ -764,7 +780,12 @@ class TerminalControllerImpl implements TerminalController {
           this.restoringDisplay = false;
           if (this.host) this.fit(true);
         }
-      })().finally(() => { recovery = undefined; });
+      })().finally(() => {
+        recovery = undefined;
+        if (isCurrent() && recoveryFailed) {
+          this.restoringDisplay = false;
+        }
+      });
       return recovery;
     };
     const dataUnlisten = await (replay
@@ -895,7 +916,16 @@ class TerminalControllerImpl implements TerminalController {
       while (dimensions) {
         if (this.sendingDimensions) {
           this.queuedResizeDimensions = dimensions;
-          break;
+          const inFlight = this.resizeInFlight;
+          if (!inFlight) break;
+          await inFlight;
+          if (this.disposed || generation !== this.listenerGeneration || sessionId !== this.sessionId) return;
+          if (this.sameDimensions(this.lastSentDimensions, dimensions)) {
+            dimensions = this.queuedResizeDimensions;
+            this.queuedResizeDimensions = null;
+            continue;
+          }
+          continue;
         }
         this.sendingDimensions = dimensions;
         let failed = false;
@@ -972,6 +1002,7 @@ class TerminalControllerImpl implements TerminalController {
   }
 
   private filterSessionOutput(chunk: string): string {
+    if (this.outputFilters.size === 0) return chunk;
     let display = chunk;
     for (const filter of [...this.outputFilters]) {
       try {
@@ -1156,7 +1187,7 @@ class TerminalControllerImpl implements TerminalController {
     this.queuedResizeDimensions = null;
     this.sendingDimensions = dimensions;
     const sessionId = this.sessionId;
-    void invokeResizeSession(sessionId, dimensions.cols, dimensions.rows).then(() => {
+    const request = invokeResizeSession(sessionId, dimensions.cols, dimensions.rows).then(() => {
       if (this.disposed || this.sessionId !== sessionId) return;
       this.lastSentDimensions = dimensions;
       this.resizeRetryAttempts = 0;
@@ -1181,12 +1212,14 @@ class TerminalControllerImpl implements TerminalController {
       }
       logger.warn(`Failed to resize session ${sessionId}`, error);
     }).finally(() => {
+      if (this.resizeInFlight === request) this.resizeInFlight = null;
       if (this.disposed || this.sessionId !== sessionId) return;
       if (this.sendingDimensions === dimensions) this.sendingDimensions = null;
       if (this.queuedResizeDimensions && this.resizeRetryTimer === null) {
         this.flushResizeQueue();
       }
     });
+    this.resizeInFlight = request;
   }
 
   fit(forceRefresh = false): void {
@@ -1351,8 +1384,16 @@ class TerminalControllerImpl implements TerminalController {
       while (current() && Date.now() < end) {
         const drained = await new Promise<boolean>(resolve => {
           let settled = false;
-          const finish = (value: boolean) => {if (settled) return;settled = true;clearTimeout(timer);resolve(value);};
-          const timer = setTimeout(() => finish(false), Math.max(1, end - Date.now()));
+          const finish = (value: boolean) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            this.originWaitCancelers.delete(cancel);
+            resolve(value);
+          };
+          const cancel = () => finish(false);
+          const timer = setTimeout(cancel, Math.max(1, end - Date.now()));
+          this.originWaitCancelers.add(cancel);
           this.terminalWriter.write('', () => finish(true));
         });
         if (!drained) return;
@@ -1369,10 +1410,13 @@ class TerminalControllerImpl implements TerminalController {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
+            this.originWaitCancelers.delete(cancel);
             for (const disposable of disposables) disposable.dispose();
             resolve(value);
           };
-          const timer = setTimeout(() => finish(false), Math.max(1, end - Date.now()));
+          const cancel = () => finish(false);
+          const timer = setTimeout(cancel, Math.max(1, end - Date.now()));
+          this.originWaitCancelers.add(cancel);
           disposables.push(
             this.terminal.onWriteParsed(() => finish(true)),
             this.terminal.onCursorMove(() => finish(true)),
@@ -1650,6 +1694,8 @@ class TerminalControllerImpl implements TerminalController {
       }
       this.commandDecorations = this.installInputRendering(ptyInfo);
       return this.startListenerSetup(true);
+    }).catch((error) => {
+      logger.error(`Failed to rebind listeners for session ${sessionId}`, error);
     });
   }
 

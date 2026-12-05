@@ -38,6 +38,13 @@ vi.mock('@/lib/ipc/tauri', () => ({
     status: 'connected',
     message: 'ready',
   }),
+  invokeGetTerminalDisplaySnapshot: vi.fn().mockResolvedValue({
+    throughSequence: 0,
+    rows: 24,
+    columns: 80,
+    contents: '',
+  }),
+  listenToTerminalDisplay: vi.fn().mockResolvedValue(() => {}),
   invokeMarkSessionReady: vi.fn().mockResolvedValue(undefined),
   invokeSetSessionOutputPaused: vi.fn().mockResolvedValue(undefined),
   invokeWriteSession: vi.fn().mockResolvedValue(undefined),
@@ -1748,5 +1755,72 @@ describe('findHttpLinksInLine', () => {
       registerSpy.mockRestore();
       platformSpy.mockRestore();
     }
+  });
+
+  it('serializes overlapping closeInputRendering calls across closed event and rebindSession', async () => {
+    const ipc = await import('@/lib/ipc/tauri');
+    let closedCallback: ((event: { payload: { sessionId: string } }) => void) | undefined;
+    vi.mocked(ipc.listenToSshClosed).mockImplementationOnce(async (_id, callback) => {
+      closedCallback = callback as unknown as (event: { payload: { sessionId: string } }) => void;
+      return () => {};
+    });
+    const ptyInfo = {
+      transportKind: 'sshPty',
+      inputMode: 'native-inline',
+      nativeDisplayBinding: {
+        protocol: 'shellspan.native-input',
+        inputMode: 'native-inline',
+        oscIdentifier: 1337,
+        enterPayload: 'SetUserVar=ShellSpanNativeInput=MQ==',
+        exitPayload: 'SetUserVar=ShellSpanNativeInput=MA==',
+        unicodeVersion: '15-graphemes',
+        unicodeScope: 'session',
+        ownedReflowCursorLine: false,
+      },
+    } as const;
+
+    const controller = createController('rebind-race-1', ptyInfo);
+    await controller.whenOutputReady();
+    vi.mocked(ipc.invokeMarkSessionReady).mockClear();
+
+    // Trigger closed event (which starts closeInputRendering asynchronously)
+    // immediately followed by rebindSession with a fresh nativeDisplayBinding.
+    closedCallback?.({ payload: { sessionId: 'rebind-race-1' } });
+    terminalRegistry.rebindSession('rebind-race-1', 'rebind-race-2', ptyInfo);
+
+    await controller.whenOutputReady();
+    expect(ipc.invokeMarkSessionReady).toHaveBeenCalledWith('rebind-race-2');
+  });
+
+  it('resets restoringDisplay after snapshot recovery failure so connected status and input are not permanently wedged', async () => {
+    const ipc = await import('@/lib/ipc/tauri');
+    let statusCallback: ((event: { payload: { sessionId: string; status: 'connected' | 'disconnected' } }) => void) | undefined;
+    vi.mocked(ipc.listenToSshStatus).mockImplementation(async (_id, callback) => {
+      statusCallback = callback as unknown as typeof statusCallback;
+      return () => {};
+    });
+    vi.mocked(ipc.invokeGetTerminalDisplaySnapshot).mockRejectedValueOnce(new Error('snapshot failed'));
+
+    const statuses: string[] = [];
+    const controller = terminalRegistry.create(
+      'restore-fail-1',
+      (_id, event) => statuses.push(event.status),
+      vi.fn(),
+      () => 'connected',
+      vi.fn(),
+    );
+    await controller.whenOutputReady();
+
+    controller.restoreDisplay({
+      terminalSessionId: 'term-restore-fail',
+      terminalGeneration: 1,
+    });
+    await vi.waitFor(() => expect(statuses).toContain('disconnected'));
+
+    // Subsequent connected status must no longer be swallowed by a stuck restoringDisplay flag,
+    // and user input must be writable again.
+    statusCallback?.({ payload: { sessionId: 'restore-fail-1', status: 'connected' } });
+    expect(statuses[statuses.length - 1]).toBe('connected');
+    await expect(controller.writeUserInput('ls\r')).resolves.toBe(true);
   });
 });

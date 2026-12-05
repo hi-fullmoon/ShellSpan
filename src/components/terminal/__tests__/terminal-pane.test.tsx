@@ -162,7 +162,9 @@ function makeMockTerminal(selection = '') {
     detach: vi.fn(() => element.remove()),
     fit: vi.fn(() => fitAddon.fit()),
     focus: vi.fn(() => backingTerminal.focus()),
-    pasteUserText: vi.fn(),
+    pasteUserText: vi.fn((text: string, broadcast = false) => {
+      if (!broadcast) terminal.paste(text);
+    }),
   } satisfies Pick<TerminalController, 'terminal' | 'searchAddon' | 'attach' | 'detach' | 'fit' | 'focus' | 'pasteUserText'>;
 
   Object.assign(terminal, { __controller: controller });
@@ -1167,5 +1169,27 @@ describe('TerminalPane', () => {
 
     rerender(<TerminalPane activeSession={makeSession({ status: 'connected', nativeRecoveryRequired: false })} />);
     expect(container.querySelector('[data-terminal-recovery-bar]')).not.toBeInTheDocument();
+  });
+
+  it('allows Escape through to the terminal when foregroundHandoffActive is true', () => {
+    const terminal = makeMockTerminal();
+    const requestTakeover = setAgentLease({
+      terminalOwned: true,
+      waitingForUserAction: false,
+    });
+    const session = makeSession({
+      status: 'connected',
+      foregroundHandoffActive: true,
+    });
+    useTerminalStore.setState({ sessions: [session] });
+    render(<TerminalPane activeSession={session} />);
+
+    const keyHandlerCalls = vi.mocked(terminal.attachCustomKeyEventHandler).mock.calls;
+    const keyHandler = keyHandlerCalls[keyHandlerCalls.length - 1]?.[0];
+    expect(keyHandler).toBeDefined();
+
+    const escapeEvent = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+    expect(keyHandler?.(escapeEvent)).toBe(true);
+    expect(requestTakeover).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import type { TerminalController } from '@/components/terminal/registry/terminal-registry';
 import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { useFocusStore } from '@/stores/focusStore';
 import { agentTerminalLeaseState } from '../agent-terminal-lease-state';
@@ -7,11 +8,14 @@ interface SearchOptions {
   caseSensitive?: boolean;
 }
 
+const NOOP_SUBSCRIBE = () => () => {};
+
 export function useActiveController(
   paneRef: React.RefObject<HTMLDivElement | null>,
   activeSessionId: string | null,
   shouldFocus = true,
   shouldAttach = true,
+  providedController?: TerminalController | null,
 ): {
   focus: () => void;
   searchNext: (query: string, options?: SearchOptions) => void;
@@ -24,9 +28,12 @@ export function useActiveController(
   const autoFocus = shouldFocus && shouldAttach && (!focusEnabled || terminalOpen);
   const focusTarget = useRef({ activeSessionId, autoFocus });
   focusTarget.current = { activeSessionId, autoFocus };
-  const controller = useSyncExternalStore(terminalRegistry.subscribe, () =>
-    activeSessionId === null ? undefined : terminalRegistry.get(activeSessionId),
+  const hasProvidedController = providedController !== undefined;
+  const subscribedController = useSyncExternalStore(
+    hasProvidedController ? NOOP_SUBSCRIBE : terminalRegistry.subscribe,
+    () => (hasProvidedController || activeSessionId === null ? undefined : terminalRegistry.get(activeSessionId)),
   );
+  const controller = hasProvidedController ? (providedController ?? undefined) : subscribedController;
 
   // Attach only when the pane can be measured, in a layout effect so xterm
   // opens and fits its grid before the browser paints.
@@ -40,11 +47,7 @@ export function useActiveController(
     }
 
     const host = paneRef.current;
-    if (!shouldAttach || activeSessionId === null || host === null) {
-      return;
-    }
-
-    if (!controller) {
+    if (!shouldAttach || !controller || host === null) {
       return;
     }
 
@@ -59,7 +62,7 @@ export function useActiveController(
         attachedRef.current = null;
       }
     };
-  }, [activeSessionId, controller, paneRef, shouldAttach]);
+  }, [controller, paneRef, shouldAttach]);
 
   // Mode switches change both pane width and header height in one commit.
   // Fit before paint instead of displaying the previous grid for the resize debounce.

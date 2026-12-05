@@ -43,56 +43,68 @@ export {
   type AgentTerminalLeaseCoordinator,
 };
 
+const syncTerminalRegistryOptions = (state: ReturnType<typeof useAppStore.getState>): void => {
+  terminalRegistry.updateOptions({
+    fontSize: state.terminalFontSize,
+    fontFamily: state.terminalFontFamily,
+    customFontFamily: state.terminalCustomFontFamily,
+    macOptionIsMeta: state.terminalMacOptionIsMeta,
+    altClickMovesCursor: state.terminalAltClickMovesCursor,
+    webglRenderer: state.terminalWebglRenderer,
+    cursorBlink: state.terminalCursorBlink,
+    cursorStyle: state.terminalCursorStyle,
+    scrollback: state.terminalScrollback,
+    colorScheme: state.terminalColorScheme,
+    colorOverrides: state.terminalColorOverrides,
+    minimumContrastRatio: state.terminalMinimumContrastRatio,
+    autoReconnect: state.terminalAutoReconnect,
+    lineHeight: state.terminalLineHeight,
+    letterSpacing: state.terminalLetterSpacing,
+    urlDetection: state.terminalUrlDetection,
+    bellStyle: state.terminalBellStyle,
+  });
+};
+
+const terminalRegistryOptionsChanged = (
+  next: ReturnType<typeof useAppStore.getState>,
+  prev: ReturnType<typeof useAppStore.getState>,
+): boolean => (
+  next.terminalFontSize !== prev.terminalFontSize
+  || next.terminalFontFamily !== prev.terminalFontFamily
+  || next.terminalCustomFontFamily !== prev.terminalCustomFontFamily
+  || next.terminalMacOptionIsMeta !== prev.terminalMacOptionIsMeta
+  || next.terminalAltClickMovesCursor !== prev.terminalAltClickMovesCursor
+  || next.terminalWebglRenderer !== prev.terminalWebglRenderer
+  || next.terminalCursorBlink !== prev.terminalCursorBlink
+  || next.terminalCursorStyle !== prev.terminalCursorStyle
+  || next.terminalScrollback !== prev.terminalScrollback
+  || next.terminalColorScheme !== prev.terminalColorScheme
+  || next.terminalColorOverrides !== prev.terminalColorOverrides
+  || next.terminalMinimumContrastRatio !== prev.terminalMinimumContrastRatio
+  || next.terminalAutoReconnect !== prev.terminalAutoReconnect
+  || next.terminalLineHeight !== prev.terminalLineHeight
+  || next.terminalLetterSpacing !== prev.terminalLetterSpacing
+  || next.terminalUrlDetection !== prev.terminalUrlDetection
+  || next.terminalBellStyle !== prev.terminalBellStyle
+);
+
 export const TerminalControllerLayer: React.FC = () => {
-  const sessions = useTerminalStore((s) => s.sessions);
-  const activeSessionId = useTerminalStore((s) => s.activeSessionId);
-  const setStatus = useTerminalStore((s) => s.setStatus);
-  const setClosed = useTerminalStore((s) => s.setClosed);
-  const setIntegrationState = useTerminalStore((s) => s.setIntegrationState);
   const reconnectSession = useReconnectSession();
-  const terminalFontSize = useAppStore((s) => s.terminalFontSize);
-  const terminalFontFamily = useAppStore((s) => s.terminalFontFamily);
-  const terminalCustomFontFamily = useAppStore((s) => s.terminalCustomFontFamily);
-  const terminalMacOptionIsMeta = useAppStore((s) => s.terminalMacOptionIsMeta);
-  const terminalAltClickMovesCursor = useAppStore((s) => s.terminalAltClickMovesCursor);
-  const terminalWebglRenderer = useAppStore((s) => s.terminalWebglRenderer);
-  const terminalCursorBlink = useAppStore((s) => s.terminalCursorBlink);
-  const terminalCursorStyle = useAppStore((s) => s.terminalCursorStyle);
-  const terminalScrollback = useAppStore((s) => s.terminalScrollback);
-  const terminalColorScheme = useAppStore((s) => s.terminalColorScheme);
-  const terminalColorOverrides = useAppStore((s) => s.terminalColorOverrides);
-  const terminalMinimumContrastRatio = useAppStore((s) => s.terminalMinimumContrastRatio);
-  const terminalAutoReconnect = useAppStore((s) => s.terminalAutoReconnect);
-  const terminalLineHeight = useAppStore((s) => s.terminalLineHeight);
-  const terminalLetterSpacing = useAppStore((s) => s.terminalLetterSpacing);
-  const terminalUrlDetection = useAppStore((s) => s.terminalUrlDetection);
-  const terminalBellStyle = useAppStore((s) => s.terminalBellStyle);
+  const reconnectSessionRef = useRef(reconnectSession);
+  reconnectSessionRef.current = reconnectSession;
   const knownRef = useRef<Set<string>>(new Set());
   const restoringControllers = useRef(new WeakMap<TerminalController, string>());
-  const prevActiveSessionIdRef = useRef<string | null>(activeSessionId);
+  const prevActiveSessionIdRef = useRef<string | null>(useTerminalStore.getState().activeSessionId);
   const lastResumeReconnectAtRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
-    terminalRegistry.updateOptions({
-      fontSize: terminalFontSize,
-      fontFamily: terminalFontFamily,
-      customFontFamily: terminalCustomFontFamily,
-      macOptionIsMeta: terminalMacOptionIsMeta,
-      altClickMovesCursor: terminalAltClickMovesCursor,
-      webglRenderer: terminalWebglRenderer,
-      cursorBlink: terminalCursorBlink,
-      cursorStyle: terminalCursorStyle,
-      scrollback: terminalScrollback,
-      colorScheme: terminalColorScheme,
-      colorOverrides: terminalColorOverrides,
-      minimumContrastRatio: terminalMinimumContrastRatio,
-      autoReconnect: terminalAutoReconnect,
-      lineHeight: terminalLineHeight,
-      letterSpacing: terminalLetterSpacing,
-      urlDetection: terminalUrlDetection,
-      bellStyle: terminalBellStyle,
+    syncTerminalRegistryOptions(useAppStore.getState());
+    return useAppStore.subscribe((next, prev) => {
+      if (terminalRegistryOptionsChanged(next, prev)) {
+        syncTerminalRegistryOptions(next);
+      }
     });
-  }, [terminalAltClickMovesCursor, terminalAutoReconnect, terminalBellStyle, terminalColorScheme, terminalColorOverrides, terminalCursorBlink, terminalCursorStyle, terminalCustomFontFamily, terminalFontFamily, terminalFontSize, terminalLetterSpacing, terminalLineHeight, terminalMacOptionIsMeta, terminalMinimumContrastRatio, terminalScrollback, terminalUrlDetection, terminalWebglRenderer]);
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -108,66 +120,95 @@ export const TerminalControllerLayer: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    const currentIds = new Set(
-      sessions
-        .filter((session) => !session.pendingConnection)
-        .map((session) => session.sessionId),
-    );
-    for (const session of sessions) {
-      if (session.pendingConnection) continue;
-      if (session.promptReady || session.status === 'error' || session.status === 'disconnected') {
-        terminalInputReadiness.finish(session.sessionId);
-      }
-      if (!knownRef.current.has(session.sessionId) && !terminalRegistry.get(session.sessionId)) {
-        const controller = terminalRegistry.create(
-          session.sessionId,
-          setStatus,
-          setClosed,
-          (currentSessionId) =>
-            useTerminalStore.getState().sessions.find((s) => s.sessionId === currentSessionId,
-            )?.status ?? 'connecting',
-          (currentSessionId, automatic) => reconnectSession(currentSessionId, automatic),
-          session.ptyInfo,
-        );
-        // Restored workspace sessions start disconnected and have no backend
-        // process, so the closed-event hint never fires for them; show it up
-        // front so the pane isn't blank.
-        if (session.status === 'disconnected') {
-          controller.writeDisconnectedHint();
+    const syncSessions = (sessions: ReturnType<typeof useTerminalStore.getState>['sessions']): void => {
+      const { setStatus, setClosed } = useTerminalStore.getState();
+      const currentIds = new Set(
+        sessions
+          .filter((session) => !session.pendingConnection)
+          .map((session) => session.sessionId),
+      );
+      for (const session of sessions) {
+        if (session.pendingConnection) continue;
+        if (session.promptReady || session.status === 'error' || session.status === 'disconnected') {
+          terminalInputReadiness.finish(session.sessionId);
+        }
+        if (!knownRef.current.has(session.sessionId) && !terminalRegistry.get(session.sessionId)) {
+          const controller = terminalRegistry.create(
+            session.sessionId,
+            setStatus,
+            setClosed,
+            (currentSessionId) =>
+              useTerminalStore.getState().sessions.find((s) => s.sessionId === currentSessionId,
+              )?.status ?? 'connecting',
+            (currentSessionId, automatic) => reconnectSessionRef.current(currentSessionId, automatic),
+            session.ptyInfo,
+          );
+          // Restored workspace sessions start disconnected and have no backend
+          // process, so the closed-event hint never fires for them; show it up
+          // front so the pane isn't blank.
+          if (session.status === 'disconnected') {
+            controller.writeDisconnectedHint();
+          }
+        }
+        const controller = terminalRegistry.get(session.sessionId);
+        const restoreKey = session.terminalSessionId && session.terminalGeneration !== undefined
+          ? `${session.terminalSessionId}:${session.terminalGeneration}`
+          : null;
+        if (controller && session.restoreDisplay && restoreKey
+          && restoringControllers.current.get(controller) !== restoreKey) {
+          restoringControllers.current.set(controller, restoreKey);
+          controller.restoreDisplay({
+            terminalSessionId: session.terminalSessionId!,
+            terminalGeneration: session.terminalGeneration!,
+          });
+          void refreshTerminalIntegrationState(session.sessionId);
+        } else if (!knownRef.current.has(session.sessionId) && session.terminalSessionId) {
+          // Native startup can finish before addSession.
+          void refreshTerminalIntegrationState(session.sessionId);
         }
       }
-      const controller = terminalRegistry.get(session.sessionId);
-      const restoreKey = session.terminalSessionId && session.terminalGeneration !== undefined
-        ? `${session.terminalSessionId}:${session.terminalGeneration}`
-        : null;
-      if (controller && session.restoreDisplay && restoreKey
-        && restoringControllers.current.get(controller) !== restoreKey) {
-        restoringControllers.current.set(controller, restoreKey);
-        controller.restoreDisplay({
-          terminalSessionId: session.terminalSessionId!,
-          terminalGeneration: session.terminalGeneration!,
-        });
-        void refreshTerminalIntegrationState(session.sessionId);
-      } else if (!knownRef.current.has(session.sessionId) && session.terminalSessionId) {
-        // Native startup can finish before addSession.
-        void refreshTerminalIntegrationState(session.sessionId);
+      for (const session of sessions) {
+        if (session.status === 'error' && session.statusMessage) {
+          terminalRegistry.get(session.sessionId)?.writeConnectionFailure(session.statusMessage);
+        } else if (session.status === 'connecting') {
+          terminalRegistry.get(session.sessionId)?.clearConnectionFailure();
+        }
       }
-    }
-    for (const session of sessions) {
-      if (session.status === 'error' && session.statusMessage) {
-        terminalRegistry.get(session.sessionId)?.writeConnectionFailure(session.statusMessage);
-      } else if (session.status === 'connecting') {
-        terminalRegistry.get(session.sessionId)?.clearConnectionFailure();
+      for (const sessionId of knownRef.current) {
+        if (!currentIds.has(sessionId)) {
+          terminalRegistry.dispose(sessionId);
+          lastResumeReconnectAtRef.current.delete(sessionId);
+        }
       }
-    }
-    for (const sessionId of knownRef.current) {
-      if (!currentIds.has(sessionId)) {
-        terminalRegistry.dispose(sessionId);
-        lastResumeReconnectAtRef.current.delete(sessionId);
+      knownRef.current = currentIds;
+    };
+
+    const handleActiveSessionChange = (activeSessionId: string | null): void => {
+      const previous = prevActiveSessionIdRef.current;
+      prevActiveSessionIdRef.current = activeSessionId;
+      if (!activeSessionId || activeSessionId === previous || !useAppStore.getState().terminalAutoReconnect) return;
+      const target = useTerminalStore.getState().sessions.find(
+        (session) => session.sessionId === activeSessionId,
+      );
+      if (!isEligibleForResumeReconnect(target)) return;
+      const now = Date.now();
+      const lastAttempt = lastResumeReconnectAtRef.current.get(activeSessionId) ?? 0;
+      if (now - lastAttempt < RESUME_AUTO_RECONNECT_COOLDOWN_MS) return;
+      lastResumeReconnectAtRef.current.set(activeSessionId, now);
+      void reconnectSessionRef.current(activeSessionId, true);
+    };
+
+    const initial = useTerminalStore.getState();
+    syncSessions(initial.sessions);
+    return useTerminalStore.subscribe((next, prev) => {
+      if (next.sessions !== prev.sessions) {
+        syncSessions(next.sessions);
       }
-    }
-    knownRef.current = currentIds;
-  }, [sessions, setStatus, setClosed, setIntegrationState, reconnectSession]);
+      if (next.activeSessionId !== prev.activeSessionId) {
+        handleActiveSessionChange(next.activeSessionId);
+      }
+    });
+  }, []);
 
   useEffect(() => {
     const attemptResumeReconnect = (targetSessionId: string | null): void => {
@@ -180,7 +221,7 @@ export const TerminalControllerLayer: React.FC = () => {
       const lastAttempt = lastResumeReconnectAtRef.current.get(targetSessionId) ?? 0;
       if (now - lastAttempt < RESUME_AUTO_RECONNECT_COOLDOWN_MS) return;
       lastResumeReconnectAtRef.current.set(targetSessionId, now);
-      void reconnectSession(targetSessionId, true);
+      void reconnectSessionRef.current(targetSessionId, true);
     };
 
     const handleOnline = (): void => {
@@ -198,24 +239,10 @@ export const TerminalControllerLayer: React.FC = () => {
       window.removeEventListener('online', handleOnline);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [reconnectSession]);
+  }, []);
 
   useEffect(() => {
-    const previous = prevActiveSessionIdRef.current;
-    prevActiveSessionIdRef.current = activeSessionId;
-    if (!activeSessionId || activeSessionId === previous || !terminalAutoReconnect) return;
-    const target = useTerminalStore.getState().sessions.find(
-      (session) => session.sessionId === activeSessionId,
-    );
-    if (!isEligibleForResumeReconnect(target)) return;
-    const now = Date.now();
-    const lastAttempt = lastResumeReconnectAtRef.current.get(activeSessionId) ?? 0;
-    if (now - lastAttempt < RESUME_AUTO_RECONNECT_COOLDOWN_MS) return;
-    lastResumeReconnectAtRef.current.set(activeSessionId, now);
-    void reconnectSession(activeSessionId, true);
-  }, [activeSessionId, terminalAutoReconnect, reconnectSession]);
-
-  useEffect(() => {
+    const { setIntegrationState } = useTerminalStore.getState();
     let disposed = false;
     let unlistenLease: (() => void) | undefined;
     let unlistenSession: (() => void) | undefined;
@@ -302,7 +329,7 @@ export const TerminalControllerLayer: React.FC = () => {
       unlistenClosures?.();
       coordinator.dispose();
     };
-  }, [setIntegrationState]);
+  }, []);
 
   return null;
 };

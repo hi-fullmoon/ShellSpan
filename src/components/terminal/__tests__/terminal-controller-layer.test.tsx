@@ -642,6 +642,39 @@ describe('TerminalControllerLayer', () => {
     coordinator.dispose();
   });
 
+  it('does not leak inherited userInputSuppression when retainedInputs coexists with an active lease handoff', async () => {
+    const controller = seedController();
+    act(() => {
+      addSession('s1');
+      useTerminalStore.getState().setStatus('s1', {
+        sessionId: 's1',
+        status: 'connected',
+      });
+    });
+    const coordinator = createAgentTerminalLeaseCoordinator();
+
+    // Active lease 1 suppresses user input on s1.
+    await coordinator.handle(leaseEvent('operation-1').payload);
+    await expect(controller.writeUserInput('blocked-1')).resolves.toBe(false);
+
+    // A turn/start retains input without an active suppression handle (release: undefined)
+    // while operation-1 is still active, then operation-2 supersedes operation-1 on s1.
+    coordinator.handleSession(turnEvent('turn/start'));
+    await coordinator.handle(leaseEvent('operation-2').payload);
+    await expect(controller.writeUserInput('blocked-2')).resolves.toBe(false);
+
+    // Releasing operation-2 and ending the turn must fully unlock user input.
+    await coordinator.handle({
+      ...leaseEvent('operation-2').payload,
+      state: 'released',
+      reason: 'completed',
+    });
+    coordinator.handleSession(turnEvent('turn/end'));
+
+    await expect(controller.writeUserInput('unlocked-after-handoff')).resolves.toBe(true);
+    coordinator.dispose();
+  });
+
   it('allows turn cancellation to be retried after a rejected request', async () => {
     vi.mocked(invokeTakeoverAgentTerminal).mockResolvedValue(false);
     vi.mocked(invokeInterruptAgentRuntime)

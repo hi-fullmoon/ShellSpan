@@ -155,7 +155,7 @@ export function installTerminalEdgeBackground(terminal: Terminal): IDisposable {
     }
   };
   const schedule = () => {
-    if (terminal.buffer.active.type !== 'alternate' && !lastVisible) return;
+    if ((!element.isConnected || terminal.buffer.active.type !== 'alternate') && !lastVisible) return;
     if (frame === undefined) frame = requestAnimationFrame(update);
   };
   const subscriptions = [

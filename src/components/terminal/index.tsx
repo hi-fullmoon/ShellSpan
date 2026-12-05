@@ -73,6 +73,14 @@ type DropPreview =
   | { kind: 'move'; slot: TerminalGroupSlot }
   | { kind: 'tab-bar'; slot: TerminalGroupSlot; insertIndex: number };
 
+function sameDropPreview(a: DropPreview | null, b: DropPreview | null): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.kind !== b.kind || a.slot !== b.slot) return false;
+  if (a.kind === 'split' && b.kind === 'split') return a.direction === b.direction;
+  if (a.kind === 'tab-bar' && b.kind === 'tab-bar') return a.insertIndex === b.insertIndex;
+  return true;
+}
+
 function resolveCurrentSessionId(
   sessions: readonly TerminalSession[],
   sessionId: string,
@@ -113,7 +121,10 @@ const Terminal: React.FC = () => {
   const zoomLeader = useAppStore(state => state.shortcuts.terminalLeader ?? DEFAULT_SHORTCUTS.terminalLeader);
   const zoomKey = useAppStore(state => state.shortcuts.terminalZoomPane ?? DEFAULT_SHORTCUTS.terminalZoomPane);
   const companionRequests = useRef(new Set<string>());
-  const [dropPreview, setDropPreview] = useState<DropPreview | null>(null);
+  const [dropPreview, setDropPreviewState] = useState<DropPreview | null>(null);
+  const setDropPreview = useCallback((next: DropPreview | null) => {
+    setDropPreviewState((prev) => (sameDropPreview(prev, next) ? prev : next));
+  }, []);
   const [remoteFileDrop, setRemoteFileDrop] = useState<{ sessionId: string; paths: string[] } | null>(null);
   const terminalAreaRef = useRef<HTMLDivElement>(null);
   const focusedSlot = useTerminalStore(state => state.workspaceFocusedSlot);
@@ -636,7 +647,9 @@ const Terminal: React.FC = () => {
     if (slot !== null) {
       focusGroup(slot);
       setSplit((current) => current
-        ? updateTerminalGroup(current, slot, (group) => ({ ...group, activeSessionId: sessionId })) as TerminalSplitState
+        ? updateTerminalGroup(current, slot, (group) => (
+          group.activeSessionId === sessionId ? group : { ...group, activeSessionId: sessionId }
+        )) as TerminalSplitState
         : current);
     }
     useTerminalStore.getState().setActiveSession(sessionId);
@@ -660,14 +673,22 @@ const Terminal: React.FC = () => {
     const target = useTerminalStore.getState().sessions.find((session) => session.sessionId === sessionId);
     const controller = terminalRegistry.get(sessionId);
     const text = target && droppedPathText(target, paths);
-    if (!controller || !text || !target || target.readOnly || agentTerminalLeaseState.blocksUserInput(sessionId)) {
+    if (
+      !controller
+      || !text
+      || !target
+      || target.status !== 'connected'
+      || target.readOnly
+      || target.credentialPromptActive
+      || target.vimAttached
+      || controller.terminal.buffer.active.type !== 'normal'
+      || agentTerminalLeaseState.blocksUserInput(sessionId, target.foregroundHandoffActive)
+    ) {
       showError(t('terminal.drop.unavailable'));
       return;
     }
-    void controller.writeUserInput(text).then((written) => {
-      if (written) activateSwitcherTab(sessionId);
-      else showError(t('terminal.drop.unavailable'));
-    }).catch(() => showError(t('terminal.notice.writeFailedLabel')));
+    controller.pasteUserText(text, false);
+    activateSwitcherTab(sessionId);
   };
 
   useTerminalFileDrop(terminalAreaRef, terminalVisible, (sessionId, paths) => {
@@ -874,9 +895,18 @@ const Terminal: React.FC = () => {
     return () => document.removeEventListener('shellspan:split-terminal-pane', handlePaneSplit);
   }, [activeSessionId, splitTab, split]);
 
-  const renderTerminalPane = (session: TerminalSession | null, isActive: boolean): React.ReactNode => (
+  const sessionById = useMemo(
+    () => new Map(sessions.map((session) => [session.sessionId, session])),
+    [sessions],
+  );
+
+  const renderTerminalPane = (
+    session: TerminalSession | null,
+    isActive: boolean,
+    paneKey: string,
+  ): React.ReactNode => (
     <TerminalPane
-      key={session?.sessionId}
+      key={paneKey}
       activeSession={session}
       isActive={isActive}
       isVisible={terminalVisible}
@@ -887,7 +917,7 @@ const Terminal: React.FC = () => {
     if (!split) return null;
     return getTerminalGroups(split).map((group, index) => {
       const groupSessions = group.sessionIds
-        .map((id) => sessions.find((session) => session.sessionId === id))
+        .map((id) => sessionById.get(id))
         .filter((session): session is TerminalSession => Boolean(session));
       const groupActiveSession = groupSessions.find(
         (session) => session.sessionId === group.activeSessionId,
@@ -901,7 +931,7 @@ const Terminal: React.FC = () => {
         zoomed: zoomedSlot === group.id,
       };
     });
-  }, [split, sessions, focusedSlot, zoomedSlot]);
+  }, [split, sessionById, focusedSlot, zoomedSlot]);
 
   const sidePaneZoom = useMemo<TerminalPaneZoomState | undefined>(() => {
     if (!split || !sideGroups) return undefined;
@@ -938,7 +968,7 @@ const Terminal: React.FC = () => {
     const group = findTerminalGroup(split, slot);
     if (!group) return null;
     const groupSessions = group.sessionIds
-      .map((id) => sessions.find((session) => session.sessionId === id))
+      .map((id) => sessionById.get(id))
       .filter((session): session is TerminalSession => Boolean(session));
     const groupActiveSession = groupSessions.find(
       (session) => session.sessionId === group.activeSessionId,
@@ -977,7 +1007,7 @@ const Terminal: React.FC = () => {
           // and just focus the group; tab bar and search presses are left untouched.
           if (focused) return;
           const target = e.target instanceof Element ? e.target : null;
-          if (target?.closest('.agent-terminal-takeover, [data-terminal-search]')) return;
+          if (target?.closest('.agent-terminal-takeover, [data-testid="agent-terminal-lease-bar"], [data-terminal-command-overlay], [data-terminal-recovery-bar], [data-terminal-search]')) return;
           if (!target?.closest('[data-terminal-content]')) return;
           e.preventDefault();
           e.stopPropagation();
@@ -1146,6 +1176,7 @@ const Terminal: React.FC = () => {
           {renderTerminalPane(
             groupActiveSession,
             focused && groupActiveSession?.sessionId === activeSessionId,
+            slot,
           )}
           {(dropPreview?.kind === 'split' || dropPreview?.kind === 'move')
             && dropPreview.slot === slot && (
@@ -1286,7 +1317,7 @@ const Terminal: React.FC = () => {
           zoomedSlot ? renderGroup(zoomedSlot) : renderLayout(split)
         ) : (
           <div data-terminal-content className="relative h-full w-full">
-            {renderTerminalPane(activeSession, true)}
+            {renderTerminalPane(activeSession, true, 'single')}
           </div>
         )}
         {dropPreview?.kind === 'split' && dropPreview.slot === null && (

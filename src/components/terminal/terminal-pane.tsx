@@ -7,7 +7,6 @@ import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import { useActiveController } from '@/components/terminal/hooks/use-active-controller';
 import {
   resolveTerminalTheme,
-  sanitizeBracketedPasteText,
   terminalRegistry,
 } from '@/components/terminal/registry/terminal-registry';
 import { handleTerminalLeaderKeydown } from '@/components/terminal/terminal-leader';
@@ -129,14 +128,12 @@ const AgentTerminalStatusBar: React.FC<{
   lease: AgentTerminalLeaseView;
   inputLocked: boolean;
   recoveryRequired?: boolean;
-  offset?: FloatingBarOffset;
-  onOffsetChange?: (next: FloatingBarOffset) => void;
+  offsetStorageRef?: React.MutableRefObject<FloatingBarOffset>;
 }> = ({
   lease,
   inputLocked,
   recoveryRequired = false,
-  offset = ZERO_FLOATING_BAR_OFFSET,
-  onOffsetChange,
+  offsetStorageRef,
 }) => {
   const { t } = useI18n();
   const { error: showError } = useToast();
@@ -148,10 +145,15 @@ const AgentTerminalStatusBar: React.FC<{
   const shownFailureOperationRef = useRef<string | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const pillRef = useRef<HTMLDivElement>(null);
+  const [offset, setOffset] = useState<FloatingBarOffset>(() => offsetStorageRef?.current ?? ZERO_FLOATING_BAR_OFFSET);
   const offsetRef = useRef(offset);
   offsetRef.current = offset;
-  const onOffsetChangeRef = useRef(onOffsetChange);
-  onOffsetChangeRef.current = onOffsetChange;
+  const updateOffset = useCallback((next: FloatingBarOffset) => {
+    if (offsetStorageRef) offsetStorageRef.current = next;
+    setOffset((prev) => (prev.x === next.x && prev.y === next.y ? prev : next));
+  }, [offsetStorageRef]);
+  const updateOffsetRef = useRef(updateOffset);
+  updateOffsetRef.current = updateOffset;
   const dragSessionRef = useRef<{
     pointerId: number;
     startClientX: number;
@@ -194,7 +196,7 @@ const AgentTerminalStatusBar: React.FC<{
       if (!bounds) return;
       const next = clampFloatingBarOffset(current, bounds);
       if (next.x !== current.x || next.y !== current.y) {
-        onOffsetChangeRef.current?.(next);
+        updateOffsetRef.current(next);
       }
     };
     reclamp();
@@ -232,7 +234,7 @@ const AgentTerminalStatusBar: React.FC<{
         },
         measureFloatingBarBounds(barRef.current, pillRef.current),
       );
-      onOffsetChangeRef.current?.(next);
+      updateOffsetRef.current(next);
     };
     const handlePointerEnd = (endEvent: PointerEvent) => {
       finishDrag(endEvent.pointerId);
@@ -251,7 +253,7 @@ const AgentTerminalStatusBar: React.FC<{
   const handlePillDoubleClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     if (isInteractiveDragTarget(event.target)) return;
     if (offsetRef.current.x === 0 && offsetRef.current.y === 0) return;
-    onOffsetChangeRef.current?.(ZERO_FLOATING_BAR_OFFSET);
+    updateOffsetRef.current(ZERO_FLOATING_BAR_OFFSET);
   }, []);
 
   useEffect(() => {
@@ -527,10 +529,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   };
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchInitialQuery, setSearchInitialQuery] = useState('');
-  const [floatingLeaseBarOffset, setFloatingLeaseBarOffset] = useState<FloatingBarOffset>(ZERO_FLOATING_BAR_OFFSET);
-  const handleFloatingLeaseBarOffsetChange = useCallback((next: FloatingBarOffset) => {
-    setFloatingLeaseBarOffset((prev) => (prev.x === next.x && prev.y === next.y ? prev : next));
-  }, []);
+  const floatingLeaseBarOffsetRef = useRef<FloatingBarOffset>(ZERO_FLOATING_BAR_OFFSET);
   const [pendingPaste, setPendingPaste] = useState<{
     sessionId: string;
     text: string;
@@ -544,6 +543,14 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const controller = useSyncExternalStore(terminalRegistry.subscribe, () =>
     activeSessionId === null ? undefined : terminalRegistry.get(activeSessionId),
   );
+  const previousControllerRef = useRef(controller);
+  useEffect(() => {
+    if (previousControllerRef.current === controller) return;
+    previousControllerRef.current = controller;
+    setSearchOpen(false);
+    setSearchInitialQuery('');
+    floatingLeaseBarOffsetRef.current = ZERO_FLOATING_BAR_OFFSET;
+  }, [controller]);
   const terminal = controller?.terminal ?? null;
   const searchAddon = controller?.searchAddon;
   const preparingInput = useSyncExternalStore(
@@ -559,7 +566,13 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   );
   const agentTyping = inputLocked && activeLease.terminalOwned && activeLease.commandExecution !== false
     && agentTerminalCommandFeedback(activeLease).label === 'terminal.agentLease.commandTyping';
-  const { focus, clearSearch } = useActiveController(paneRef, activeSessionId, isActive && !searchOpen, isVisible);
+  const { focus, clearSearch } = useActiveController(
+    paneRef,
+    activeSessionId,
+    isActive && !searchOpen,
+    isVisible,
+    controller ?? null,
+  );
 
   useLayoutEffect(() => {
     if (!terminal || !agentTyping) return;
@@ -662,8 +675,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       });
       return;
     }
-    if (targets.length) controller.pasteUserText(text, true);
-    else terminal.paste(sanitizeBracketedPasteText(text));
+    controller.pasteUserText(text, targets.length > 0);
   }, [activeSessionId, terminal, multiLinePasteWarning, largePasteWarning, showError, t]);
 
   useEffect(() => {
@@ -707,6 +719,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
 
   const keyPasteHandlersRef = useRef({
     activeLease,
+    inputLocked,
     searchOpen,
     handleCloseSearch,
     showError,
@@ -716,6 +729,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   });
   keyPasteHandlersRef.current = {
     activeLease,
+    inputLocked,
     searchOpen,
     handleCloseSearch,
     showError,
@@ -802,7 +816,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       }
 
       if (event.key === 'Escape') {
-        if (latest.activeLease && !latest.activeLease.waitingForUserAction) {
+        if (latest.inputLocked && latest.activeLease) {
           event.preventDefault();
           event.stopPropagation();
           latest.activeLease.requestTakeover();
@@ -948,8 +962,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
                 && activeSession.nativeRecoveryRequired
                 && !activeSession.reconnecting,
               )}
-              offset={floatingLeaseBarOffset}
-              onOffsetChange={handleFloatingLeaseBarOffsetChange}
+              offsetStorageRef={floatingLeaseBarOffsetRef}
             />
           </>
         )}
@@ -1014,7 +1027,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
             if (current.length !== pending.targets.length || current.some((id) => !pending.targets.includes(id))) {
               showError(t('terminal.broadcast.targetsChanged'));
             } else target.pasteUserText(pending.text, true);
-          } else target.terminal.paste(sanitizeBracketedPasteText(pending.text));
+          } else target.pasteUserText(pending.text, false);
         }}
       >
         {Boolean(pendingPaste?.targets.length) && (

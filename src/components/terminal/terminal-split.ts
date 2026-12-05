@@ -122,11 +122,10 @@ export function updateTerminalGroup(
   update: (group: TerminalGroupState) => TerminalGroupState,
 ): TerminalLayoutNode {
   if (node.kind === 'group') return node.id === groupId ? update(node) : node;
-  return {
-    ...node,
-    first: updateTerminalGroup(node.first, groupId, update),
-    second: updateTerminalGroup(node.second, groupId, update),
-  };
+  const first = updateTerminalGroup(node.first, groupId, update);
+  const second = updateTerminalGroup(node.second, groupId, update);
+  if (first === node.first && second === node.second) return node;
+  return { ...node, first, second };
 }
 
 export function replaceTerminalGroup(
@@ -135,11 +134,10 @@ export function replaceTerminalGroup(
   replacement: TerminalLayoutNode,
 ): TerminalLayoutNode {
   if (node.kind === 'group') return node.id === groupId ? replacement : node;
-  return {
-    ...node,
-    first: replaceTerminalGroup(node.first, groupId, replacement),
-    second: replaceTerminalGroup(node.second, groupId, replacement),
-  };
+  const first = replaceTerminalGroup(node.first, groupId, replacement);
+  const second = replaceTerminalGroup(node.second, groupId, replacement);
+  if (first === node.first && second === node.second) return node;
+  return { ...node, first, second };
 }
 
 /**

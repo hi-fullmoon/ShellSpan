@@ -104,6 +104,26 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
   const pendingTurnStops = new Map<string, PendingTurnStop>();
   const releasedOperations = new Set<string>();
   const MAX_RELEASED_OPERATION_TOMBSTONES = 256;
+  const MAX_CLOSED_TRANSPORTS = 512;
+  const MAX_TRACKED_TURN_SEQS = 512;
+
+  const rememberClosedTransport = (sessionId: string): void => {
+    closedTransports.delete(sessionId);
+    closedTransports.add(sessionId);
+    if (closedTransports.size > MAX_CLOSED_TRANSPORTS) {
+      const oldest = closedTransports.values().next().value;
+      if (oldest !== undefined) closedTransports.delete(oldest);
+    }
+  };
+  const recordTurnEventSeq = (sessionId: string, seq: number): void => {
+    const nextSeq = Math.max(seq, lastTurnEventSeq.get(sessionId) ?? -1);
+    lastTurnEventSeq.delete(sessionId);
+    lastTurnEventSeq.set(sessionId, nextSeq);
+    if (lastTurnEventSeq.size > MAX_TRACKED_TURN_SEQS) {
+      const oldest = lastTurnEventSeq.keys().next().value;
+      if (oldest !== undefined) lastTurnEventSeq.delete(oldest);
+    }
+  };
 
   const operationKey = (sessionId: string, operationId: string): string => `${sessionId}\0${operationId}`;
   const markOperationReleased = (sessionId: string, operationId: string): void => {
@@ -469,7 +489,7 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
     handleTerminalClosed(event) {
       if (disposed) return;
       // Transport session IDs are single-use, including on reconnect.
-      closedTransports.add(event.sessionId);
+      rememberClosedTransport(event.sessionId);
       useTerminalStore.getState().setClosed(event.sessionId, event);
       for (const [owner, surface] of turnSurfaces) {
         if (surface.sessionId === event.sessionId) clearTurn(owner);
@@ -573,7 +593,11 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
         retainedInputs.delete(lease.agentSessionId);
         retained.removeLifecycle();
         if (retained.sessionId === lease.sessionId && retained.controller === controller) {
-          inheritedInput = retained.release;
+          if (inheritedInput) {
+            retained.release?.();
+          } else {
+            inheritedInput = retained.release;
+          }
         } else {
           retained.release?.();
         }
@@ -611,7 +635,10 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
           previousSurface.operationId,
         );
       }
-      if (disposed || releasedOperations.has(operationKey(lease.sessionId, lease.operationId))) return;
+      if (disposed || releasedOperations.has(operationKey(lease.sessionId, lease.operationId))) {
+        inheritedInput?.();
+        return;
+      }
       const active: ActiveLeaseResources = {
         lease: acquiredLease,
         controller,
@@ -726,7 +753,7 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
         && (event.data.reason === 'waitingForUserAction' || event.data.reason === 'userActionSubmitted');
       if (manualResponse || manualStatus || event.type === 'turn/start' || event.type === 'turn/end'
         || event.type === 'session/ended' || event.type === 'session/resumed') {
-        lastTurnEventSeq.set(event.sessionId, Math.max(event.seq, lastTurnEventSeq.get(event.sessionId) ?? -1));
+        recordTurnEventSeq(event.sessionId, event.seq);
       }
       const restoredManualResponse = manualResponse
         && !turnSurfaces.has(event.sessionId) && !pendingTurnBindings.has(event.sessionId);
@@ -815,6 +842,9 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
         clearTurn(event.sessionId);
         currentTurns.delete(event.sessionId);
         fencedTurns.delete(event.sessionId);
+        if (event.type === 'session/ended') {
+          lastTurnEventSeq.delete(event.sessionId);
+        }
       }
     },
 
@@ -833,6 +863,8 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
       turnSurfaces.clear();
       suspendedTurnViews.clear();
       currentTurns.clear();
+      closedTransports.clear();
+      releasedOperations.clear();
       lastTurnEventSeq.clear();
       waitingForUserAction.clear();
       pendingTurnBindings.clear();

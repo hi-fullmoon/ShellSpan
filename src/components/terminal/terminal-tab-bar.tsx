@@ -62,7 +62,13 @@ export interface TerminalPaneZoomState {
   shortcut?: string;
 }
 
-export interface TerminalTabBarProps {
+export const escapeAttrValue = (value: string): string => (
+  typeof globalThis.CSS?.escape === 'function'
+    ? globalThis.CSS.escape(value)
+    : value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+);
+
+interface TerminalTabBarProps {
   sessions?: TerminalSession[];
   activeSessionId?: string | null;
   forceVisible?: boolean;
@@ -489,7 +495,7 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
     if (!container || !activeSessionId) {
       return;
     }
-    const target = container.querySelector<HTMLElement>(`[data-session-tab="${activeSessionId}"]`);
+    const target = container.querySelector<HTMLElement>(`[data-session-tab="${escapeAttrValue(activeSessionId)}"]`);
     if (target && typeof target.scrollIntoView === 'function') {
       target.scrollIntoView({
         behavior: 'smooth',
@@ -658,7 +664,7 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
     const container = scrollRef.current;
     if (container) {
       dragStartScrollLeftRef.current = container.scrollLeft;
-      const tab = container.querySelector<HTMLElement>(`[data-session-tab="${nextId}"]`);
+      const tab = container.querySelector<HTMLElement>(`[data-session-tab="${escapeAttrValue(nextId)}"]`);
       if (tab) {
         const rect = tab.getBoundingClientRect();
         dragStartPosRef.current = {
