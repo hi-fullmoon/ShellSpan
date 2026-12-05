@@ -6,6 +6,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
   DropdownMenuTrigger, DropdownMenuRadioGroup, DropdownMenuRadioItem,
   DropdownMenuCheckboxItem, DropdownMenuShortcut,
+  DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent,
 } from '../dropdown-menu';
 
 describe('menu text alignment', () => {
@@ -52,5 +53,29 @@ describe('menu text alignment', () => {
     expect(screen.getByText('⌘C')).toHaveClass('top-px');
     expect(screen.getByText('Existing').parentElement).toHaveAttribute('role', 'menuitem');
     expect(screen.getByText('Title').parentElement).not.toHaveClass('top-px');
+  });
+
+  it('mutes submenu trigger chevrons and offsets submenu popups clear of parent padding', async () => {
+    render(<DropdownMenu defaultOpen>
+      <DropdownMenuTrigger>Menu</DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <DropdownMenuSub defaultOpen>
+          <DropdownMenuSubTrigger>Tab Bar Position</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            <DropdownMenuItem>Left</DropdownMenuItem>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      </DropdownMenuContent>
+    </DropdownMenu>);
+
+    const trigger = screen.getByRole('menuitem', { name: 'Tab Bar Position' });
+    const chevron = trigger.querySelector('svg');
+    expect(chevron).toHaveClass('ml-auto', 'text-muted-foreground');
+    expect(trigger.className).not.toContain('focus:**:text-accent-foreground');
+
+    const submenu = await screen.findByRole('menu', { name: 'Tab Bar Position' });
+    const positioner = submenu.parentElement;
+    expect(positioner).toHaveAttribute('data-side', 'right');
+    expect(positioner?.style.transform).toContain('8px');
   });
 });
