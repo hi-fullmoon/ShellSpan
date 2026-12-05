@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DndContext,
   DragOverlay,
@@ -18,20 +18,18 @@ import {
   ChevronsLeftIcon,
   ChevronsRightIcon,
   CircleDotIcon,
-  EllipsisIcon,
   Link2Icon,
   LockIcon,
   PinIcon,
   PlusIcon,
   RadioTowerIcon,
+  ServerIcon,
   ShieldCheckIcon,
   TerminalIcon,
   XIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/hooks/useI18n';
-import { useCloseTerminal } from '@/hooks/useCloseTerminal';
-import { cancelSshConnection } from '@/lib/terminal/ssh-connection-attempt';
 import { TrackpadSafePointerSensor } from '@/lib/trackpad-safe-pointer-sensor';
 import {
   DEFAULT_TERMINAL_SIDE_TAB_WIDTH,
@@ -40,68 +38,77 @@ import {
   useAppStore,
 } from '@/stores/appStore';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
-import { canReceiveTerminalBroadcast, useTerminalBroadcastStore } from '@/stores/terminalBroadcastStore';
 import { useFocusStore } from '@/stores/focusStore';
 import { Button } from '@/components/ui/button';
-import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuShortcut,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { RESIZABLE_HANDLE_CLASS_NAME } from '@/components/ui/resizable';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { splitPaneDividerClassName } from '@/components/ui/split-pane';
 import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import type { TerminalTabPosition } from '@/types';
-import { agentTerminalLeaseState } from './agent-terminal-lease-state';
-import { TerminalCloseDetails } from './terminal-close-details';
-import { terminalInputReadiness } from './terminal-input-readiness';
 import type { TerminalGroupSlot, TerminalSplitDirection } from './terminal-split';
 import {
   TerminalAgentActiveIndicator,
   sessionStatusDotClass,
-  type TerminalPaneZoomState,
 } from './terminal-tab-bar';
+import {
+  DRAG_OVERLAY_CURSOR_GAP,
+  escapeSessionTabAttr,
+  resolveTabSessionById,
+  TerminalTabActionsMenu,
+  TerminalTabCloseDialog,
+  useTerminalTabCloseController,
+  useTerminalTabDragEffects,
+  useTerminalTabIndicators,
+  useTerminalTabPointerFallback,
+  type TerminalPaneZoomState,
+} from './tab-bar-shared';
 
-const DRAG_OVERLAY_CURSOR_GAP = 2;
-
-export function getCollapsedTabMonogram(session: Pick<TerminalSession, 'title' | 'host'>): string {
-  const raw = session.title.trim();
-  const atIndex = raw.indexOf('@');
-  const candidate = (atIndex >= 0 && atIndex < raw.length - 1 ? raw.slice(atIndex + 1) : raw).trim()
-    || session.host.trim();
-  if (!candidate) return '?';
-
-  const ipv4Match = /^(\d{1,3}\.){3}(\d{1,3})(?::\d+)?$/.exec(candidate);
-  if (ipv4Match) {
-    return ipv4Match[2].slice(-2);
-  }
-
-  const firstChar = Array.from(candidate)[0] ?? '';
-  if (/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(firstChar)) {
-    return firstChar;
-  }
-
-  const parts = candidate.split(/[^A-Za-z0-9]+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  }
-  if (parts.length === 1) {
-    return parts[0].slice(0, 2).toUpperCase();
-  }
-  return Array.from(candidate).slice(0, 2).join('').toUpperCase();
+function isLocalSession(session: Pick<TerminalSession, 'host' | 'port'>): boolean {
+  return session.host === 'local' && session.port === 0;
 }
+
+interface CollapsedSessionIconProps {
+  session: TerminalSession;
+  className?: string;
+}
+
+const CollapsedSessionIcon: React.FC<CollapsedSessionIconProps> = ({ session, className }) => {
+  const disconnected = session.status === 'disconnected' && !session.pendingConnection;
+  if (session.pendingConnection) {
+    return <Spinner className={cn('size-3.5 shrink-0 text-app-warning', className)} />;
+  }
+  if (session.ptyInfo?.sandboxBinding) {
+    return (
+      <ShieldCheckIcon
+        aria-hidden="true"
+        data-terminal-sandbox-tab-icon
+        data-collapsed-tab-icon="sandbox"
+        className={cn('size-3.5 shrink-0 text-app-success', disconnected && 'opacity-55', className)}
+      />
+    );
+  }
+  const colorStyle = session.color
+    ? { color: `color-mix(in srgb, ${session.color} 78%, currentColor)` }
+    : undefined;
+  if (isLocalSession(session)) {
+    return (
+      <TerminalIcon
+        aria-hidden="true"
+        data-collapsed-tab-icon="local"
+        className={cn('size-3.5 shrink-0', disconnected && 'opacity-55', className)}
+        style={colorStyle}
+      />
+    );
+  }
+  return (
+    <ServerIcon
+      aria-hidden="true"
+      data-collapsed-tab-icon="remote"
+      className={cn('size-3.5 shrink-0', disconnected && 'opacity-55', className)}
+      style={colorStyle}
+    />
+  );
+};
 
 export interface TerminalSideTabGroup {
   id: TerminalGroupSlot;
@@ -168,22 +175,14 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
   onTogglePin,
 }) => {
   const { t } = useI18n();
-  const canCancel = Boolean(session.profileId && (session.pendingConnection || session.reconnecting));
-  const hasAction = !session.pendingConnection || canCancel;
-  const canUnpin = session.pinned && !canCancel;
-  const agentTarget = useFocusStore((state) => state.enabled && state.targetSessionId === session.sessionId);
-  const inBroadcast = useTerminalBroadcastStore((state) => state.sessionIds.has(session.sessionId));
-  const broadcastPreparing = useSyncExternalStore(
-    terminalInputReadiness.subscribe,
-    () => inBroadcast && terminalInputReadiness.isPreparing(session.sessionId),
-  );
-  const activeLease = useSyncExternalStore(
-    agentTerminalLeaseState.subscribe,
-    () => agentTerminalLeaseState.get(session.sessionId),
-  );
-  const broadcastLeased = inBroadcast && Boolean(activeLease);
-  const agentActiveInBackground = !active && Boolean(activeLease && !activeLease.waitingForUserAction);
-  const broadcastTarget = inBroadcast && !broadcastPreparing && !broadcastLeased && canReceiveTerminalBroadcast(session);
+  const {
+    canCancel,
+    hasAction,
+    canUnpin,
+    agentTarget,
+    agentActiveInBackground,
+    broadcastTarget,
+  } = useTerminalTabIndicators(session, active);
   const showTrailingIndicatorInActionSlot = !canUnpin && !canCancel
     && (agentActiveInBackground || agentTarget || Boolean(session.unreadCommand));
 
@@ -440,6 +439,237 @@ const SideSortableTab: React.FC<SideSortableTabProps> = ({
   );
 };
 
+interface CollapsedSortableTabProps {
+  session: TerminalSession;
+  position: 'left' | 'right';
+  paneIndex: number | null;
+  active: boolean;
+  paneActive?: boolean;
+  anyDragging: boolean;
+  showDropIndicatorTop?: boolean;
+  showDropIndicatorBottom?: boolean;
+  onActivate: (sessionId: string) => void;
+  onContextMenu: (session: TerminalSession, x: number, y: number) => void;
+}
+
+const CollapsedSortableTab: React.FC<CollapsedSortableTabProps> = ({
+  session,
+  position,
+  paneIndex,
+  active,
+  paneActive = false,
+  anyDragging,
+  showDropIndicatorTop = false,
+  showDropIndicatorBottom = false,
+  onActivate,
+  onContextMenu,
+}) => {
+  const { t } = useI18n();
+  const {
+    agentTarget,
+    agentActiveInBackground,
+    broadcastTarget,
+  } = useTerminalTabIndicators(session, active);
+
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
+    id: session.sessionId,
+    disabled: session.pendingConnection,
+    attributes: { role: 'group' },
+  });
+  const setSortableRef = React.useCallback((element: HTMLDivElement | null) => {
+    setNodeRef(element);
+    setActivatorNodeRef(element);
+  }, [setNodeRef, setActivatorNodeRef]);
+
+  const statusBadge = session.recording?.active
+    ? { kind: 'recording', className: 'bg-app-error motion-safe:animate-pulse' }
+    : agentActiveInBackground
+      ? { kind: 'agent', className: 'bg-(--terminal-agent-glow) motion-safe:animate-pulse' }
+      : session.status === 'error' || session.unreadCommand === 'failed'
+        ? { kind: 'error', className: 'bg-destructive' }
+        : session.status === 'connecting' && !session.pendingConnection
+          ? { kind: 'connecting', className: 'bg-app-warning' }
+          : session.unreadCommand === 'completed'
+            ? { kind: 'unread', className: 'bg-app-success' }
+            : session.status === 'disconnected'
+              ? { kind: 'disconnected', className: 'bg-muted-foreground/65' }
+              : null;
+
+  const metaKind = broadcastTarget
+    ? 'broadcast'
+    : session.readOnly
+      ? 'readonly'
+      : agentTarget
+        ? 'focus'
+        : session.pinned
+          ? 'pinned'
+          : null;
+
+  const isLocal = isLocalSession(session);
+  const endpoint = !isLocal && session.host
+    ? (session.username ? `${session.username}@${session.host}` : session.host)
+    : null;
+  const tooltipMetaParts: string[] = [];
+  if (paneIndex !== null) {
+    tooltipMetaParts.push(t('terminal.tab.paneGroup', { index: paneIndex }));
+  }
+  if (endpoint && endpoint !== session.title) {
+    tooltipMetaParts.push(endpoint);
+  }
+  if (session.status !== 'connected') {
+    tooltipMetaParts.push(t(`terminal.status.${session.status}`));
+  }
+  if (session.recording?.active) {
+    tooltipMetaParts.push(t('terminal.recording.active'));
+  }
+  if (agentActiveInBackground) {
+    tooltipMetaParts.push(t('terminal.agentLease.turnRunning'));
+  }
+  if (broadcastTarget) {
+    tooltipMetaParts.push(t('terminal.broadcast.target'));
+  }
+  if (session.readOnly) {
+    tooltipMetaParts.push(t('terminal.inputLock.label'));
+  }
+  if (agentTarget) {
+    tooltipMetaParts.push(t('focus.agentTarget'));
+  }
+  if (session.unreadCommand) {
+    tooltipMetaParts.push(
+      t(session.unreadCommand === 'failed' ? 'terminal.commandBlock.failed' : 'terminal.commandBlock.completed'),
+    );
+  }
+  const tooltipMeta = tooltipMetaParts.join(' · ');
+
+  const buttonStyle = session.color
+    ? {
+        backgroundColor: `color-mix(in srgb, ${session.color} ${active ? 18 : paneActive ? 13 : 9}%, transparent)`,
+      }
+    : undefined;
+
+  return (
+    <div
+      ref={setSortableRef}
+      className="group/session-tab-slot relative flex w-full shrink-0 justify-center"
+      {...attributes}
+      {...listeners}
+      aria-label={session.title}
+      aria-disabled={undefined}
+      tabIndex={session.pendingConnection ? undefined : attributes.tabIndex}
+      style={{
+        transform: CSS.Transform.toString(transform),
+        transition,
+        zIndex: isDragging ? 20 : undefined,
+      }}
+    >
+      {showDropIndicatorTop && (
+        <div
+          data-drop-indicator="top"
+          className="pointer-events-none absolute inset-x-0.5 -top-[3px] z-10 h-0.5 rounded-full bg-app-primary"
+        />
+      )}
+      {showDropIndicatorBottom && (
+        <div
+          data-drop-indicator="bottom"
+          className="pointer-events-none absolute inset-x-0.5 -bottom-[3px] z-10 h-0.5 rounded-full bg-app-primary"
+        />
+      )}
+      <Tooltip disabled={anyDragging}>
+        <TooltipTrigger
+          render={(
+            <button
+              type="button"
+              role="tab"
+              aria-selected={active}
+              aria-busy={session.pendingConnection || undefined}
+              aria-label={session.readOnly ? `${session.title} · ${t('terminal.inputLock.label')}` : session.title}
+              data-session-tab={session.sessionId}
+              data-pane-active={paneActive ? 'true' : undefined}
+              onPointerDown={(e) => {
+                if (e.button === 0) onActivate(session.sessionId);
+              }}
+              onClick={(e) => {
+                if (e.detail === 0) onActivate(session.sessionId);
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                if (!session.pendingConnection) {
+                  onContextMenu(session, e.clientX, e.clientY);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+                  e.preventDefault();
+                  if (!session.pendingConnection) {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    onContextMenu(session, rect.left, rect.bottom);
+                  }
+                }
+              }}
+              className={cn(
+                'relative flex size-6.5 shrink-0 cursor-default items-center justify-center rounded-md outline-none transition-colors select-none',
+                active
+                  ? 'bg-app-tab-active text-foreground'
+                  : paneActive
+                    ? 'bg-accent/55 text-foreground/85'
+                    : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground',
+                isDragging && 'opacity-50',
+              )}
+              style={buttonStyle}
+            />
+          )}
+        >
+          <CollapsedSessionIcon session={session} />
+          {statusBadge && (
+            <span
+              aria-hidden="true"
+              data-slot="collapsed-tab-badge"
+              data-badge-kind={statusBadge.kind}
+              className={cn(
+                'pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full ring-[1.5px] ring-background',
+                statusBadge.className,
+              )}
+            />
+          )}
+          {metaKind && (
+            <span
+              aria-hidden="true"
+              data-slot="collapsed-tab-meta"
+              data-meta-kind={metaKind}
+              className="pointer-events-none absolute right-0 bottom-0 flex size-3 items-center justify-center rounded-sm bg-background/85"
+            >
+              {metaKind === 'broadcast' && <RadioTowerIcon className="size-2 text-app-warning" />}
+              {metaKind === 'readonly' && <LockIcon className="size-2 text-muted-foreground" />}
+              {metaKind === 'focus' && <Link2Icon className="size-2 text-app-success" />}
+              {metaKind === 'pinned' && <PinIcon className="size-2 text-muted-foreground/85" />}
+            </span>
+          )}
+        </TooltipTrigger>
+        <TooltipContent
+          side={position === 'left' ? 'right' : 'left'}
+          className="flex-col items-start gap-0.5 py-1.5"
+        >
+          <div className="flex max-w-56 items-center gap-1">
+            <span
+              aria-hidden="true"
+              className={cn('size-1.5 shrink-0 rounded-full', sessionStatusDotClass(session.status))}
+            />
+            <span className="truncate font-medium">{session.title}</span>
+            {session.pinned && (
+              <PinIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+            )}
+          </div>
+          {tooltipMeta && (
+            <div className="max-w-56 truncate text-[11px] text-muted-foreground">
+              {tooltipMeta}
+            </div>
+          )}
+        </TooltipContent>
+      </Tooltip>
+    </div>
+  );
+};
+
 interface SideDropTarget {
   slot: TerminalGroupSlot | null;
   insertIndex: number;
@@ -468,12 +698,9 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
   onTabDragCancel,
 }) => {
   const { t } = useI18n();
-  const closeTerminal = useCloseTerminal();
   const togglePin = useTerminalStore((state) => state.togglePin);
   const focusEnabled = useFocusStore((state) => state.enabled);
   const terminalHideSingleTabBar = useAppStore((state) => state.terminalHideSingleTabBar);
-  const terminalTabPosition = useAppStore((state) => state.terminalTabPosition);
-  const setTerminalTabPosition = useAppStore((state) => state.setTerminalTabPosition);
   const sideWidth = useAppStore((state) => state.terminalSideTabWidth);
   const setSideWidth = useAppStore((state) => state.setTerminalSideTabWidth);
   const collapsed = useAppStore((state) => state.terminalSideTabCollapsed);
@@ -488,13 +715,26 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
   const keyboardDragRef = useRef(false);
   const autoScrollSpeedRef = useRef(0);
   const dragSourceSlotRef = useRef<TerminalGroupSlot | null>(null);
-  const resizeDragRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
+  const resizeDragRef = useRef<{ pointerId: number; startX: number; startWidth: number; currentWidth: number } | null>(null);
 
   const [draggingSessionId, setDraggingSessionId] = useState<string | null>(null);
-  const [dropTarget, setDropTarget] = useState<SideDropTarget | null>(null);
-  const [closingSessionId, setClosingSessionId] = useState<string | null>(null);
-  const [actionsOpen, setActionsOpen] = useState(false);
+  const [dropTarget, setDropTargetState] = useState<SideDropTarget | null>(null);
+  const setDropTarget = React.useCallback((next: SideDropTarget | null) => {
+    setDropTargetState((prev) => (
+      prev === next || (prev && next && prev.slot === next.slot && prev.insertIndex === next.insertIndex)
+        ? prev
+        : next
+    ));
+  }, []);
+  const [previewSideWidth, setPreviewSideWidth] = useState<number | null>(null);
   const [separatorState, setSeparatorState] = useState<'hover' | 'active'>();
+
+  const {
+    closingSession,
+    setClosingSessionId,
+    handleCloseSession,
+    confirmCloseSession,
+  } = useTerminalTabCloseController({ sessions, activeSessionId });
 
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
@@ -537,125 +777,30 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
   useEffect(() => {
     const container = scrollRef.current;
     if (!container || !activeSessionId) return;
-    const target = container.querySelector<HTMLElement>(`[data-session-tab="${activeSessionId}"]`);
+    const target = container.querySelector<HTMLElement>(`[data-session-tab="${escapeSessionTabAttr(activeSessionId)}"]`);
     if (target && typeof target.scrollIntoView === 'function') {
       target.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
     }
   }, [activeSessionId, sessions.length, collapsed]);
 
-  useEffect(() => {
-    const handleCloseTabRequest = (e: Event): void => {
-      const detail = (e as CustomEvent<{ sessionId: string }>).detail;
-      const requestedId = detail?.sessionId;
-      const currentSessions = sessionsRef.current;
-      if (requestedId && !currentSessions.some((session) => session.sessionId === requestedId)) return;
-      const closeId = requestedId ?? activeSessionId;
-      const pending = currentSessions.find((session) => session.sessionId === closeId && session.pendingConnection);
-      if (pending) {
-        if (pending.profileId) void closeTerminal(pending.sessionId);
-        return;
-      }
-      if (closeId) setClosingSessionId(closeId);
-    };
-    document.addEventListener('shellspan:close-terminal-tab', handleCloseTabRequest);
-    return () => document.removeEventListener('shellspan:close-terminal-tab', handleCloseTabRequest);
-  }, [activeSessionId, closeTerminal]);
-
-  useEffect(() => {
-    if (!draggingSessionId) return;
-    const timer = window.setInterval(() => {
-      const container = scrollRef.current;
-      const speed = autoScrollSpeedRef.current;
-      if (container && speed !== 0) {
-        container.scrollTop += speed;
-      }
-    }, 16);
-    return () => window.clearInterval(timer);
-  }, [draggingSessionId]);
-
-  useEffect(() => {
-    if (!draggingSessionId) return;
-    document.body.classList.add('tab-dragging');
-    return () => document.body.classList.remove('tab-dragging');
-  }, [draggingSessionId]);
+  useTerminalTabDragEffects({
+    draggingSessionId,
+    scrollRef,
+    autoScrollSpeedRef,
+    axis: 'vertical',
+  });
 
   useEffect(() => () => {
     resizeDragRef.current = null;
   }, []);
 
-  // Fallback tab activation for a WKWebView dropped pointerdown.
-  useEffect(() => {
-    const getElement = (target: EventTarget | null): Element | null => (target instanceof Element ? target : null);
-    const isInteractiveControl = (target: EventTarget | null): boolean =>
-      Boolean(getElement(target)?.closest('button, a[href], input, select, textarea'));
-    const getTabId = (target: EventTarget | null): string | null =>
-      getElement(target)?.closest('[data-session-tab]')?.getAttribute('data-session-tab') ?? null;
-
-    let outsidePointerOrigin: { x: number; y: number } | null = null;
-    let externalDragActive = false;
-    const handlePointerDown = (event: PointerEvent): void => {
-      const tabId = getTabId(event.target);
-      lastPointerDownTabRef.current = tabId;
-      outsidePointerOrigin = tabId === null ? { x: event.clientX, y: event.clientY } : null;
-      externalDragActive = false;
-    };
-    const handlePointerMove = (event: PointerEvent): void => {
-      if (!outsidePointerOrigin || externalDragActive) return;
-      if ((event.buttons & 1) === 0) {
-        outsidePointerOrigin = null;
-        return;
-      }
-      if (Math.hypot(event.clientX - outsidePointerOrigin.x, event.clientY - outsidePointerOrigin.y) >= 4) {
-        externalDragActive = true;
-      }
-    };
-    const handlePointerCancel = (): void => {
-      outsidePointerOrigin = null;
-      externalDragActive = false;
-    };
-    const handlePointerUp = (event: PointerEvent): void => {
-      const wasExternalDrag = externalDragActive;
-      outsidePointerOrigin = null;
-      externalDragActive = false;
-      if (event.button !== 0) return;
-      if (wasExternalDrag || document.body.classList.contains('tab-dragging')) return;
-      if (isInteractiveControl(event.target)) return;
-      const tabId = getTabId(event.target);
-      if (!tabId) return;
-      if (!sessionsRef.current.some((session) => session.sessionId === tabId)) return;
-      if (lastPointerDownTabRef.current === tabId) return;
+  useTerminalTabPointerFallback({
+    sessionsRef,
+    lastPointerDownTabRef,
+    onFallbackActivate: (tabId) => {
       onTabActivateRef.current(findSlotForSession(tabId), tabId);
-    };
-
-    document.addEventListener('pointerdown', handlePointerDown, true);
-    document.addEventListener('pointermove', handlePointerMove, true);
-    document.addEventListener('pointerup', handlePointerUp, true);
-    document.addEventListener('pointercancel', handlePointerCancel, true);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown, true);
-      document.removeEventListener('pointermove', handlePointerMove, true);
-      document.removeEventListener('pointerup', handlePointerUp, true);
-      document.removeEventListener('pointercancel', handlePointerCancel, true);
-    };
-  }, []);
-
-  const handleCloseSession = (sessionId: string): void => {
-    const session = sessions.find((item) => item.sessionId === sessionId);
-    if (session?.pendingConnection) {
-      if (session.profileId) void closeTerminal(sessionId);
-      return;
-    }
-    if (session?.profileId && session.reconnecting) {
-      cancelSshConnection(sessionId);
-      return;
-    }
-    setClosingSessionId(sessionId);
-  };
-
-  const confirmCloseSession = (): void => {
-    if (closingSessionId) void closeTerminal(closingSessionId);
-    setClosingSessionId(null);
-  };
+    },
+  });
 
   const finishDrag = (): void => {
     setDraggingSessionId(null);
@@ -665,14 +810,8 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
     autoScrollSpeedRef.current = 0;
   };
 
-  const resolveDraggedSessionId = (id: string): string | null => {
-    const currentSessions = sessionsRef.current;
-    if (currentSessions.some((session) => session.sessionId === id)) return id;
-    const replacement = currentSessions.find(
-      (session) => session.replacesSessionId === id || session.replacedSessionIds?.includes(id),
-    );
-    return replacement?.sessionId ?? null;
-  };
+  const resolveDraggedSessionId = (id: string): string | null =>
+    resolveTabSessionById(sessionsRef.current, id)?.sessionId ?? null;
 
   const handleDragStart = (event: DragStartEvent): void => {
     const nextId = String(event.active.id);
@@ -689,7 +828,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
     const container = scrollRef.current;
     if (container) {
       dragStartScrollTopRef.current = container.scrollTop;
-      const tab = container.querySelector<HTMLElement>(`[data-session-tab="${nextId}"]`);
+      const tab = container.querySelector<HTMLElement>(`[data-session-tab="${escapeSessionTabAttr(nextId)}"]`);
       if (tab) {
         const rect = tab.getBoundingClientRect();
         dragStartPosRef.current = {
@@ -865,22 +1004,8 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
     finishDrag();
   };
 
-  const draggingSession = draggingSessionId
-    ? (sessions.find((s) => s.sessionId === draggingSessionId)
-      ?? sessions.find((s) => s.replacesSessionId === draggingSessionId || s.replacedSessionIds?.includes(draggingSessionId))
-      ?? null)
-    : null;
+  const draggingSession = draggingSessionId ? resolveTabSessionById(sessions, draggingSessionId) : null;
   const effectiveDraggingSessionId = draggingSession?.sessionId ?? draggingSessionId;
-
-  const closingSession = closingSessionId
-    ? (sessions.find((s) => s.sessionId === closingSessionId) ?? null)
-    : null;
-
-  useEffect(() => {
-    if (closingSessionId && !closingSession) {
-      setClosingSessionId(null);
-    }
-  }, [closingSession, closingSessionId]);
 
   const shouldHide = !groups && !focusEnabled && sessions.length === 1 && terminalHideSingleTabBar && !sessions[0]?.pendingConnection;
   if (shouldHide) return null;
@@ -888,110 +1013,26 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
   const activeTab = sessions.find((session) => session.sessionId === activeSessionId);
   const canCloseCurrent = Boolean(activeTab && !activeTab.pendingConnection && !activeTab.reconnecting);
   const splitTarget = activeTab && !activeTab.pendingConnection ? activeTab.sessionId : null;
-  const actionsLabel = t('terminal.tab.moreActions');
 
   const renderActionsMenu = (): React.ReactNode => (
-    <DropdownMenu onOpenChange={setActionsOpen}>
-      <DropdownMenuTrigger
-        render={(
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            className="shrink-0 aria-expanded:bg-accent"
-          />
-        )}
-        aria-label={actionsLabel}
-        onPointerDown={(event) => event.stopPropagation()}
-        onDoubleClick={(event) => event.stopPropagation()}
-      >
-        <EllipsisIcon aria-hidden="true" className="text-app-text-soft" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align={position === 'left' ? 'start' : 'end'}
-        className="w-max max-w-[calc(100vw-16px)]"
-        onPointerDown={(event) => event.stopPropagation()}
-        onDoubleClick={(event) => event.stopPropagation()}
-      >
-        <DropdownMenuGroup>
-          <DropdownMenuItem size="sm" onClick={() => onNewTabClick()}>{t('terminal.newSession.title')}</DropdownMenuItem>
-          {onSwitchTab && <DropdownMenuItem size="sm" onClick={onSwitchTab}>{t('terminal.tabSwitcher.title')}</DropdownMenuItem>}
-          {onConfigureBroadcast && (
-            <DropdownMenuItem size="sm" onClick={onConfigureBroadcast}>
-              {t('terminal.broadcast.configure')}
-            </DropdownMenuItem>
-          )}
-        </DropdownMenuGroup>
-        {onSplitTab && (
-          <>
-            <DropdownMenuSeparator inset />
-            <DropdownMenuGroup>
-              <DropdownMenuItem
-                size="sm"
-                disabled={!splitTarget || (actionsOpen && !canSplitTab?.('right'))}
-                onClick={() => { if (splitTarget) onSplitTab(splitTarget, 'right'); }}
-              >
-                {t('terminal.tab.splitRight')}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                size="sm"
-                disabled={!splitTarget || (actionsOpen && !canSplitTab?.('bottom'))}
-                onClick={() => { if (splitTarget) onSplitTab(splitTarget, 'bottom'); }}
-              >
-                {t('terminal.tab.splitDown')}
-              </DropdownMenuItem>
-              {groups && onArrangePanes && (
-                <>
-                  <DropdownMenuItem size="sm" onClick={() => onArrangePanes('terminalZoomPane')}>
-                    {t(paneZoom?.zoomed ? 'terminal.tab.restoreZoom' : 'terminal.tab.maximizePane')}
-                    {paneZoom?.shortcut && <DropdownMenuShortcut>{paneZoom.shortcut}</DropdownMenuShortcut>}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem size="sm" disabled={paneZoom?.zoomed} onClick={() => onArrangePanes('terminalEqualizePanes')}>
-                    {t('settings.shortcuts.terminalEqualizePanes')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem size="sm" disabled={paneZoom?.zoomed} onClick={() => onArrangePanes('terminalSwapPane')}>
-                    {t('settings.shortcuts.terminalSwapPane')}
-                  </DropdownMenuItem>
-                </>
-              )}
-              {groups && onUnsplit && (
-                <DropdownMenuItem size="sm" onClick={onUnsplit}>{t('terminal.tab.unsplit')}</DropdownMenuItem>
-              )}
-            </DropdownMenuGroup>
-          </>
-        )}
-        <DropdownMenuSeparator inset />
-        <DropdownMenuGroup>
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger className="px-2.5 py-1.5 text-xs leading-4">
-              {t('terminal.tab.position')}
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent side={position === 'right' ? 'left' : 'right'}>
-              <DropdownMenuRadioGroup
-                value={terminalTabPosition}
-                onValueChange={(value) => setTerminalTabPosition(value as TerminalTabPosition)}
-              >
-                {(['top', 'left', 'right'] as const).map((nextPosition) => (
-                  <DropdownMenuRadioItem key={nextPosition} value={nextPosition} className="px-2.5 py-1.5 pr-8 text-xs leading-4">
-                    {t(`terminal.tab.position.${nextPosition}`)}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator inset />
-        <DropdownMenuGroup>
-          <DropdownMenuItem
-            size="sm"
-            disabled={!canCloseCurrent}
-            onClick={() => { if (canCloseCurrent && activeTab) handleCloseSession(activeTab.sessionId); }}
-          >
-            {t('terminal.tab.closeCurrent')}
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <TerminalTabActionsMenu
+      align={position === 'left' ? 'start' : 'end'}
+      subContentSide={position === 'right' ? 'left' : 'right'}
+      splitTarget={splitTarget}
+      canCloseCurrent={canCloseCurrent}
+      activeTabSessionId={activeTab?.sessionId ?? null}
+      paneZoom={paneZoom}
+      showPaneArrangeItems={Boolean(groups && onArrangePanes)}
+      showUnsplitItem={Boolean(groups && onUnsplit)}
+      onNewTabClick={() => onNewTabClick()}
+      onSwitchTab={onSwitchTab}
+      onConfigureBroadcast={onConfigureBroadcast}
+      canSplitTab={canSplitTab}
+      onSplitTab={onSplitTab}
+      onArrangePanes={onArrangePanes}
+      onUnsplit={onUnsplit}
+      onCloseCurrent={handleCloseSession}
+    />
   );
 
   const renderSessionList = (
@@ -1052,20 +1093,77 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
   const CollapseIcon = position === 'right' ? ChevronsRightIcon : ChevronsLeftIcon;
 
   const confirmDialog = (
-    <ConfirmationDialog
-      open={Boolean(closingSession)}
-      onOpenChange={(open) => {
-        if (!open) setClosingSessionId(null);
-      }}
-      title={t('terminal.tab.closeConfirmTitle')}
-      description={closingSession ? t('terminal.tab.closeConfirmMessage', { title: closingSession.title }) : ''}
-      confirmLabel={t('common.close')}
-      confirmVariant="destructive"
+    <TerminalTabCloseDialog
+      closingSession={closingSession}
+      onCancel={() => setClosingSessionId(null)}
       onConfirm={confirmCloseSession}
-    >
-      {closingSession && <TerminalCloseDetails sessions={[closingSession]} />}
-    </ConfirmationDialog>
+    />
   );
+
+  const renderCollapsedSessionList = (
+    listSessions: TerminalSession[],
+    slot: TerminalGroupSlot | null,
+    paneIndex: number | null,
+    groupActiveSessionId: string | null,
+    groupFocused: boolean,
+  ): React.ReactNode => {
+    const sourceSlot = dragSourceSlotRef.current;
+    const isTargetList = dropTarget !== null && dropTarget.slot === slot;
+    const isSourceList = effectiveDraggingSessionId !== null && sourceSlot === slot;
+    const draggedOriginalIndex = isSourceList && effectiveDraggingSessionId
+      ? listSessions.findIndex((s) => s.sessionId === effectiveDraggingSessionId)
+      : -1;
+    const visibleTabCount = listSessions.length - (draggedOriginalIndex >= 0 ? 1 : 0);
+    const effectiveInsertIndex = isTargetList
+      && !(isSourceList && dropTarget.insertIndex === draggedOriginalIndex)
+      ? dropTarget.insertIndex
+      : null;
+
+    return (
+      <div
+        role="tablist"
+        aria-orientation="vertical"
+        className="flex w-full flex-col items-center gap-1"
+      >
+        {listSessions.map((session, index) => {
+          const isDragging = effectiveDraggingSessionId === session.sessionId;
+          const visibleIndex = isDragging
+            ? -1
+            : index - (draggedOriginalIndex >= 0 && draggedOriginalIndex < index ? 1 : 0);
+          const isLastVisible = visibleIndex === visibleTabCount - 1;
+          const isFocusedActive = slot === null
+            ? activeSessionId === session.sessionId
+            : groupFocused && groupActiveSessionId === session.sessionId;
+          const isPaneActive = slot !== null && !groupFocused && groupActiveSessionId === session.sessionId;
+          const showPinnedDivider = index > 0 && !session.pinned && Boolean(listSessions[index - 1]?.pinned);
+
+          return (
+            <React.Fragment key={session.sessionId}>
+              {showPinnedDivider && (
+                <div
+                  aria-hidden="true"
+                  data-slot="collapsed-pinned-divider"
+                  className="my-0.5 h-[0.5px] w-3.5 bg-border/70"
+                />
+              )}
+              <CollapsedSortableTab
+                session={session}
+                position={position}
+                paneIndex={paneIndex}
+                active={isFocusedActive}
+                paneActive={isPaneActive}
+                anyDragging={Boolean(effectiveDraggingSessionId)}
+                showDropIndicatorTop={effectiveInsertIndex !== null && visibleIndex >= 0 && effectiveInsertIndex === visibleIndex}
+                showDropIndicatorBottom={effectiveInsertIndex !== null && isLastVisible && effectiveInsertIndex === visibleTabCount}
+                onActivate={(sessionId) => onTabActivate(slot, sessionId)}
+                onContextMenu={(s, x, y) => onTabContextMenu?.(s, x, y, slot)}
+              />
+            </React.Fragment>
+          );
+        })}
+      </div>
+    );
+  };
 
   if (collapsed) {
     return (
@@ -1074,11 +1172,11 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
         data-terminal-side-tab-bar={position}
         data-collapsed="true"
         className={cn(
-          'flex h-full w-9 shrink-0 flex-col items-center bg-muted/35',
+          'flex h-full w-9 shrink-0 flex-col items-center bg-muted/35 select-none',
           position === 'left' ? 'border-r-[0.5px] border-border/50' : 'border-l-[0.5px] border-border/50',
         )}
       >
-        <TooltipProvider>
+        <TooltipProvider delay={180}>
           <div
             data-terminal-side-tab-header
             className="flex h-8 w-full shrink-0 items-center justify-center border-b-[0.5px] border-border/50"
@@ -1122,89 +1220,73 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
               </TooltipContent>
             </Tooltip>
           </div>
-          <ScrollArea viewportRef={scrollRef} vertical horizontal={false} size="thin" className="min-h-0 w-full flex-1">
-            <div role="tablist" aria-orientation="vertical" className="flex flex-col items-center gap-1 px-1 py-1">
-              {(groups ?? [{ id: null, index: 0, sessions, activeSessionId, focused: true, zoomed: false }]).map((entry, entryIdx) => (
-                <React.Fragment key={entry.id ?? 'single'}>
-                  {entryIdx > 0 && <div className="my-0.5 h-[0.5px] w-4 bg-border/50" />}
-                  {entry.sessions.map((session) => {
-                    const isSelected = entry.id === null
-                      ? activeSessionId === session.sessionId
-                      : entry.focused && entry.activeSessionId === session.sessionId;
-                    const isPaneVisible = entry.id !== null && !entry.focused && entry.activeSessionId === session.sessionId;
-                    const isLocal = session.host === 'local' && session.port === 0;
-                    const badgeClass = session.status === 'error' || session.unreadCommand === 'failed'
-                      ? 'bg-destructive'
-                      : session.status === 'disconnected'
-                        ? 'bg-muted-foreground/60'
-                        : session.status === 'connecting' && !session.pendingConnection
-                          ? 'bg-app-warning'
-                          : session.unreadCommand === 'completed'
-                            ? 'bg-app-success'
-                            : null;
-                    return (
-                      <Tooltip key={session.sessionId}>
-                        <TooltipTrigger
-                          render={(
-                            <button
-                              type="button"
-                              role="tab"
-                              aria-selected={isSelected}
-                              aria-label={session.title}
-                              data-session-tab={session.sessionId}
-                              onClick={() => onTabActivate(entry.id, session.sessionId)}
-                              onContextMenu={(e) => {
-                                e.preventDefault();
-                                if (!session.pendingConnection) {
-                                  onTabContextMenu?.(session, e.clientX, e.clientY, entry.id);
-                                }
-                              }}
-                              className={cn(
-                                'relative flex size-6.5 items-center justify-center rounded-md text-[10px] font-medium leading-none tracking-tight transition-colors',
-                                isSelected
-                                  ? 'bg-app-tab-active font-semibold text-foreground'
-                                  : isPaneVisible
-                                    ? 'bg-accent/60 text-foreground'
-                                    : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground',
-                              )}
-                              style={session.color ? {
-                                backgroundColor: `color-mix(in srgb, ${session.color} ${isSelected ? 18 : isPaneVisible ? 13 : 9}%, transparent)`,
-                              } : undefined}
-                            />
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            autoScroll={false}
+            onDragStart={handleDragStart}
+            onDragMove={handleDragMove}
+            onDragEnd={handleDragEnd}
+            onDragCancel={handleDragCancel}
+          >
+            <SortableContext items={allSortableIds} strategy={() => null}>
+              <ScrollArea viewportRef={scrollRef} vertical horizontal={false} size="thin" className="min-h-0 w-full flex-1">
+                <div
+                  className="flex min-h-full w-full flex-col items-center gap-1 py-1"
+                  onDoubleClick={(e) => {
+                    if ((e.target as HTMLElement).closest('[data-session-tab], [data-terminal-side-group-header], button')) return;
+                    onNewTabClick();
+                  }}
+                >
+                  {groups ? (
+                    groups.map((group, groupIdx) => (
+                      <React.Fragment key={group.id}>
+                        {groupIdx > 0 && <div className="my-0.5 h-[0.5px] w-4 bg-border/60" />}
+                        <div
+                          data-terminal-side-group={group.id}
+                          data-focused={group.focused ? 'true' : undefined}
+                          className={cn(
+                            'flex w-full flex-col items-center gap-1 px-1 py-0.5 transition-colors',
+                            dropTarget?.slot === group.id && dragSourceSlotRef.current !== group.id && 'bg-app-primary/8',
                           )}
                         >
-                          {session.pendingConnection ? (
-                            <Spinner className="size-3 text-app-warning" />
-                          ) : session.ptyInfo?.sandboxBinding ? (
-                            <ShieldCheckIcon aria-hidden="true" className="size-3.5 text-app-success" />
-                          ) : isLocal ? (
-                            <TerminalIcon aria-hidden="true" className="size-3.5" />
-                          ) : (
-                            <span aria-hidden="true" className="tabular-nums">
-                              {getCollapsedTabMonogram(session)}
-                            </span>
-                          )}
-                          {badgeClass && (
-                            <span
-                              aria-hidden="true"
-                              data-slot="collapsed-tab-badge"
-                              className={cn(
-                                'absolute top-0.5 right-0.5 size-1.5 rounded-full',
-                                badgeClass,
-                              )}
-                            />
-                          )}
-                        </TooltipTrigger>
-                        <TooltipContent side={position === 'left' ? 'right' : 'left'}>
-                          {entry.id !== null ? `${t('terminal.tab.paneGroup', { index: entry.index })} · ${session.title}` : session.title}
-                        </TooltipContent>
-                      </Tooltip>
-                    );
-                  })}
-                </React.Fragment>
-              ))}
-            </div>
-          </ScrollArea>
+                          {renderCollapsedSessionList(group.sessions, group.id, group.index, group.activeSessionId, group.focused)}
+                        </div>
+                      </React.Fragment>
+                    ))
+                  ) : (
+                    <div className="w-full px-1">
+                      {renderCollapsedSessionList(sessions, null, null, activeSessionId, true)}
+                    </div>
+                  )}
+                </div>
+              </ScrollArea>
+            </SortableContext>
+            {typeof document === 'undefined'
+              ? null
+              : createPortal(
+                  <DragOverlay
+                    dropAnimation={null}
+                    style={{ width: 'max-content', height: 'auto' }}
+                    modifiers={[snapOverlayTopLeftToCursor]}
+                  >
+                    {draggingSession && (
+                      <div
+                        data-slot="collapsed-drag-preview"
+                        className="session-tab-drag-preview inline-flex h-7 w-max max-w-44 items-center gap-1 rounded-md px-2 text-xs font-medium"
+                        style={draggingSession.color ? {
+                          backgroundColor: `color-mix(in srgb, ${draggingSession.color} 16%, var(--app-surface-muted))`,
+                        } : undefined}
+                        inert
+                      >
+                        <CollapsedSessionIcon session={draggingSession} />
+                        <span className="min-w-0 truncate leading-none">{draggingSession.title}</span>
+                      </div>
+                    )}
+                  </DragOverlay>,
+                  document.body,
+                )}
+          </DndContext>
           <div className="flex shrink-0 flex-col items-center gap-1 pb-1.5 pt-1">
             {renderActionsMenu()}
           </div>
@@ -1214,6 +1296,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
     );
   }
 
+  const effectiveSideWidth = previewSideWidth ?? sideWidth;
   const resizeHandle = (
     <div
       data-slot="terminal-side-tab-divider"
@@ -1223,7 +1306,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
       aria-orientation="vertical"
       aria-valuemin={MIN_TERMINAL_SIDE_TAB_WIDTH}
       aria-valuemax={MAX_TERMINAL_SIDE_TAB_WIDTH}
-      aria-valuenow={sideWidth}
+      aria-valuenow={effectiveSideWidth}
       data-separator={separatorState}
       className={cn(
         RESIZABLE_HANDLE_CLASS_NAME,
@@ -1232,36 +1315,48 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
       )}
       onPointerEnter={() => { if (!resizeDragRef.current) setSeparatorState('hover'); }}
       onPointerLeave={() => { if (!resizeDragRef.current) setSeparatorState(undefined); }}
-      onDoubleClick={() => setSideWidth(DEFAULT_TERMINAL_SIDE_TAB_WIDTH)}
+      onDoubleClick={() => {
+        setPreviewSideWidth(null);
+        setSideWidth(DEFAULT_TERMINAL_SIDE_TAB_WIDTH);
+      }}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
-        resizeDragRef.current = { pointerId: e.pointerId, startX: e.clientX, startWidth: sideWidth };
+        resizeDragRef.current = { pointerId: e.pointerId, startX: e.clientX, startWidth: sideWidth, currentWidth: sideWidth };
         setSeparatorState('active');
       }}
       onPointerMove={(e) => {
         if (resizeDragRef.current?.pointerId !== e.pointerId) return;
         const delta = e.clientX - resizeDragRef.current.startX;
-        const nextWidth = position === 'left'
+        const rawWidth = position === 'left'
           ? resizeDragRef.current.startWidth + delta
           : resizeDragRef.current.startWidth - delta;
-        setSideWidth(nextWidth);
+        const clamped = Math.round(Math.min(MAX_TERMINAL_SIDE_TAB_WIDTH, Math.max(MIN_TERMINAL_SIDE_TAB_WIDTH, rawWidth)));
+        resizeDragRef.current.currentWidth = clamped;
+        setPreviewSideWidth(clamped);
       }}
       onPointerUp={(e) => {
         if (resizeDragRef.current?.pointerId !== e.pointerId) return;
+        const finalWidth = resizeDragRef.current.currentWidth;
         resizeDragRef.current = null;
+        setPreviewSideWidth(null);
+        setSideWidth(finalWidth);
         setSeparatorState(e.currentTarget.matches(':hover') ? 'hover' : undefined);
         if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
       }}
       onLostPointerCapture={() => {
         if (resizeDragRef.current) {
+          const finalWidth = resizeDragRef.current.currentWidth;
           resizeDragRef.current = null;
+          setPreviewSideWidth(null);
+          setSideWidth(finalWidth);
           setSeparatorState(undefined);
         }
       }}
       onPointerCancel={() => {
         resizeDragRef.current = null;
+        setPreviewSideWidth(null);
         setSeparatorState(undefined);
       }}
       onKeyDown={(e) => {
@@ -1286,7 +1381,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
         ref={sidebarRef}
         data-terminal-side-tab-bar={position}
         data-collapsed="false"
-        style={{ width: sideWidth }}
+        style={{ width: effectiveSideWidth }}
         className="flex h-full shrink-0 flex-col bg-muted/35 select-none"
       >
         <div

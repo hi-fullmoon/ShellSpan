@@ -3,7 +3,6 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   TerminalSideTabBar,
-  getCollapsedTabMonogram,
   type TerminalSideTabGroup,
 } from '../terminal-side-tab-bar';
 import {
@@ -99,16 +98,19 @@ describe('TerminalSideTabBar', () => {
     expect(container.querySelector('[data-terminal-side-tab-bar="left"]')).toHaveAttribute('data-collapsed', 'true');
     expect(container.querySelector('[data-terminal-side-tab-header]')).toHaveClass('h-8');
 
-    // Tabs remain accessible in the collapsed rail with readable monograms and no redundant connected dots
+    // Tabs remain accessible in the collapsed rail using unified icons and no redundant connected dots
+    onTabActivate.mockClear();
+    const collapsedTab1 = screen.getByRole('tab', { name: 'prod-web' });
     const collapsedTab2 = screen.getByRole('tab', { name: 'staging-db' });
-    expect(collapsedTab2).toHaveTextContent('SD');
+    expect(collapsedTab1).toHaveAttribute('aria-selected', 'true');
+    expect(collapsedTab1).toHaveClass('size-6.5', 'shrink-0');
+    expect(collapsedTab2).toHaveTextContent('');
+    expect(collapsedTab2.querySelector('[data-collapsed-tab-icon="remote"]')).toBeInTheDocument();
     expect(collapsedTab2.querySelector('[data-slot="collapsed-tab-badge"]')).toBeNull();
+    expect(collapsedTab1.parentElement?.querySelector('[data-slot="collapsed-tab-indicator"]')).toBeNull();
     fireEvent.click(collapsedTab2);
+    expect(onTabActivate).toHaveBeenCalledTimes(1);
     expect(onTabActivate).toHaveBeenCalledWith(null, 's2');
-
-    expect(getCollapsedTabMonogram({ title: 'root@175.178.66.45', host: '175.178.66.45' })).toBe('45');
-    expect(getCollapsedTabMonogram({ title: 'deploy@prod-api-01', host: '10.0.1.12' })).toBe('PA');
-    expect(getCollapsedTabMonogram({ title: '生产主库', host: '10.0.1.2' })).toBe('生');
 
     fireEvent.click(screen.getByRole('button', { name: 'terminal.tab.expandSidebar' }));
     expect(useAppStore.getState().terminalSideTabCollapsed).toBe(false);
@@ -318,7 +320,199 @@ describe('TerminalSideTabBar', () => {
 
     await act(async () => {
       fireEvent.pointerUp(document, { pointerType: 'mouse', clientX: 80, clientY: 96 });
+      await new Promise((resolve) => setTimeout(resolve, 60));
     });
     expect(document.querySelectorAll('[data-session-tab="s1"]')).toHaveLength(1);
+  });
+
+  it('renders unified session type icons, status/meta badges, and pinned divider without pane index headers when collapsed', () => {
+    useAppStore.setState({ terminalSideTabCollapsed: true });
+    const pinnedRemote = makeSession('s1', '175.178.66.45', { pinned: true, color: '#10b981' });
+    const localSession = makeSession('s2', 'zsh', { host: 'local', port: 0, username: '', readOnly: true });
+    const disconnectedRemote = makeSession('s3', '10.0.0.10', { status: 'disconnected' });
+    const sandboxSession = makeSession('s4', 'sandbox', {
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-1',
+          kind: 'macNono',
+          workspaceRoot: '/tmp/workspace',
+          policyDigest: 'digest-1',
+          networkMode: 'blocked',
+        },
+      },
+      unreadCommand: 'completed',
+    });
+    const groups: TerminalSideTabGroup[] = [
+      { id: 'first', index: 1, sessions: [pinnedRemote, localSession], activeSessionId: 's2', focused: true, zoomed: false },
+      { id: 'second', index: 2, sessions: [disconnectedRemote, sandboxSession], activeSessionId: 's3', focused: false, zoomed: false },
+    ];
+
+    const { container } = render(
+      <TerminalSideTabBar
+        position="left"
+        sessions={[pinnedRemote, localSession, disconnectedRemote, sandboxSession]}
+        activeSessionId="s2"
+        groups={groups}
+        onNewTabClick={vi.fn()}
+        onTabActivate={vi.fn()}
+        onTabReorder={vi.fn()}
+      />,
+    );
+
+    const groupOne = container.querySelector<HTMLElement>('[data-terminal-side-group="first"]')!;
+    const groupTwo = container.querySelector<HTMLElement>('[data-terminal-side-group="second"]')!;
+    expect(groupOne).toHaveAttribute('data-focused', 'true');
+    expect(groupTwo).not.toHaveAttribute('data-focused');
+    expect(groupOne.querySelector('[data-slot="collapsed-pinned-divider"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-terminal-side-group-header]')).toBeNull();
+
+    // Unified icon kinds
+    const tab1 = within(groupOne).getByRole('tab', { name: '175.178.66.45' });
+    const tab2 = within(groupOne).getByRole('tab', { name: 'zsh · terminal.inputLock.label' });
+    const tab3 = within(groupTwo).getByRole('tab', { name: '10.0.0.10' });
+    const tab4 = within(groupTwo).getByRole('tab', { name: 'sandbox' });
+
+    expect(tab1.querySelector('[data-collapsed-tab-icon="remote"]')).toBeInTheDocument();
+    expect(tab1.querySelector('[data-slot="collapsed-tab-meta"]')).toHaveAttribute('data-meta-kind', 'pinned');
+    expect(tab2.querySelector('[data-collapsed-tab-icon="local"]')).toBeInTheDocument();
+    expect(tab2.querySelector('[data-slot="collapsed-tab-meta"]')).toHaveAttribute('data-meta-kind', 'readonly');
+    expect(tab2).toHaveAttribute('aria-selected', 'true');
+
+    expect(tab3.querySelector('[data-collapsed-tab-icon="remote"]')).toHaveClass('opacity-55');
+    expect(tab3.querySelector('[data-slot="collapsed-tab-badge"]')).toHaveAttribute('data-badge-kind', 'disconnected');
+    expect(tab3).toHaveAttribute('data-pane-active', 'true');
+
+    expect(tab4.querySelector('[data-collapsed-tab-icon="sandbox"]')).toBeInTheDocument();
+    expect(tab4.querySelector('[data-slot="collapsed-tab-badge"]')).toHaveAttribute('data-badge-kind', 'unread');
+  });
+
+  it('supports drag-and-drop reordering and cross-group movement when collapsed', async () => {
+    useAppStore.setState({ terminalSideTabCollapsed: true });
+    const s1 = makeSession('s1', '8.216.9.10');
+    const s2 = makeSession('s2', 'zsh', { host: 'local', port: 0, username: '' });
+    const s3 = makeSession('s3', '175.178.66.45');
+    const onTabReorder = vi.fn();
+
+    const { container, rerender } = render(
+      <TerminalSideTabBar
+        position="left"
+        sessions={[s1, s2, s3]}
+        activeSessionId="s1"
+        groups={null}
+        onNewTabClick={vi.fn()}
+        onTabActivate={vi.fn()}
+        onTabReorder={onTabReorder}
+      />,
+    );
+
+    const aside = container.querySelector<HTMLElement>('[data-terminal-side-tab-bar="left"]')!;
+    const mockRect = (top: number, height: number, width = 28): DOMRect => ({
+      left: 4,
+      right: 4 + width,
+      top,
+      bottom: top + height,
+      x: 4,
+      y: top,
+      width,
+      height,
+      toJSON: () => ({}),
+    });
+
+    vi.spyOn(aside, 'getBoundingClientRect').mockImplementation(() => ({
+      left: 0,
+      right: 36,
+      top: 0,
+      bottom: 300,
+      x: 0,
+      y: 0,
+      width: 36,
+      height: 300,
+      toJSON: () => ({}),
+    }));
+
+    const tab1 = screen.getByRole('tab', { name: '8.216.9.10' });
+    const tab2 = screen.getByRole('tab', { name: 'zsh' });
+    const tab3 = screen.getByRole('tab', { name: '175.178.66.45' });
+    vi.spyOn(tab1, 'getBoundingClientRect').mockImplementation(() => mockRect(60, 28));
+    vi.spyOn(tab1.parentElement!, 'getBoundingClientRect').mockImplementation(() => mockRect(60, 28));
+    vi.spyOn(tab2, 'getBoundingClientRect').mockImplementation(() => mockRect(92, 28));
+    vi.spyOn(tab3, 'getBoundingClientRect').mockImplementation(() => mockRect(124, 28));
+
+    await act(async () => {
+      fireEvent.pointerDown(tab1, {
+        button: 0,
+        isPrimary: true,
+        pointerType: 'mouse',
+        clientX: 18,
+        clientY: 74,
+      });
+      fireEvent.pointerMove(document, { pointerType: 'mouse', buttons: 1, clientX: 18, clientY: 90 });
+      fireEvent.pointerMove(document, { pointerType: 'mouse', buttons: 1, clientX: 18, clientY: 146 });
+    });
+
+    const preview = document.querySelector<HTMLElement>('[data-slot="collapsed-drag-preview"]');
+    expect(preview).toBeInTheDocument();
+    expect(preview).toHaveTextContent('8.216.9.10');
+    expect(tab3.parentElement?.querySelector('[data-drop-indicator="bottom"]')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.pointerUp(document, { pointerType: 'mouse', clientX: 18, clientY: 146 });
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+
+    expect(onTabReorder).toHaveBeenCalledWith(null, 's1', 2);
+
+    // Cross-group drag when split and collapsed
+    const onTabMoveToGroup = vi.fn().mockReturnValue(true);
+    const groups: TerminalSideTabGroup[] = [
+      { id: 'first', index: 1, sessions: [s1, s2], activeSessionId: 's1', focused: true, zoomed: false },
+      { id: 'second', index: 2, sessions: [s3], activeSessionId: 's3', focused: false, zoomed: false },
+    ];
+
+    rerender(
+      <TerminalSideTabBar
+        position="left"
+        sessions={[s1, s2, s3]}
+        activeSessionId="s1"
+        groups={groups}
+        onNewTabClick={vi.fn()}
+        onTabActivate={vi.fn()}
+        onTabReorder={onTabReorder}
+        onTabMoveToGroup={onTabMoveToGroup}
+      />,
+    );
+
+    const groupOne = container.querySelector<HTMLElement>('[data-terminal-side-group="first"]')!;
+    const groupTwo = container.querySelector<HTMLElement>('[data-terminal-side-group="second"]')!;
+    vi.spyOn(groupOne, 'getBoundingClientRect').mockImplementation(() => mockRect(56, 84, 36));
+    vi.spyOn(groupTwo, 'getBoundingClientRect').mockImplementation(() => mockRect(150, 64, 36));
+
+    const splitTab1 = within(groupOne).getByRole('tab', { name: '8.216.9.10' });
+    const splitTab2 = within(groupOne).getByRole('tab', { name: 'zsh' });
+    const splitTab3 = within(groupTwo).getByRole('tab', { name: '175.178.66.45' });
+    vi.spyOn(splitTab1, 'getBoundingClientRect').mockImplementation(() => mockRect(76, 28));
+    vi.spyOn(splitTab1.parentElement!, 'getBoundingClientRect').mockImplementation(() => mockRect(76, 28));
+    vi.spyOn(splitTab2, 'getBoundingClientRect').mockImplementation(() => mockRect(108, 28));
+    vi.spyOn(splitTab3, 'getBoundingClientRect').mockImplementation(() => mockRect(172, 28));
+
+    await act(async () => {
+      fireEvent.pointerDown(splitTab1, {
+        button: 0,
+        isPrimary: true,
+        pointerType: 'mouse',
+        clientX: 18,
+        clientY: 90,
+      });
+      fireEvent.pointerMove(document, { pointerType: 'mouse', buttons: 1, clientX: 18, clientY: 108 });
+      fireEvent.pointerMove(document, { pointerType: 'mouse', buttons: 1, clientX: 18, clientY: 196 });
+    });
+
+    await act(async () => {
+      fireEvent.pointerUp(document, { pointerType: 'mouse', clientX: 18, clientY: 196 });
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+
+    expect(onTabMoveToGroup).toHaveBeenCalledWith('s1', 'first', 'second', 1);
   });
 });

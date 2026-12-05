@@ -1269,8 +1269,10 @@ __shellspan_prompt_cycle() {{
     __shellspan_command_active=0
   fi
   local __shellspan_prompt_entry
+  __shellspan_set_status() {{ return "$1"; }}
   for __shellspan_prompt_entry in "${{__shellspan_previous_prompt_command[@]}}"; do
     if [[ -n "$__shellspan_prompt_entry" ]]; then
+      __shellspan_set_status "$__shellspan_status"
       builtin eval -- "$__shellspan_prompt_entry"
     fi
   done
@@ -1596,7 +1598,7 @@ fn zsh_bootstrap(
         }
         None => {
             let rc = if source_user_rc {
-                "[[ -r \"$HOME/.zshrc\" ]] && source \"$HOME/.zshrc\"\n".to_string()
+                "unset ZDOTDIR\n[[ -r \"$HOME/.zshrc\" ]] && source \"$HOME/.zshrc\"\n".to_string()
             } else {
                 String::new()
             };
@@ -1986,7 +1988,9 @@ add-zsh-hook chpwd __shellspan_chpwd
 if [[ ${{HISTFILE-}} == "${{__shellspan_control_path:h}}/.zsh_history" ]]; then
   HISTFILE={history_fallback}
 fi
-{restore_zdotdir}
+if [[ ${{ZDOTDIR-}} == "${{__shellspan_control_path:h}}" ]]; then
+  {restore_zdotdir}
+fi
 __shellspan_emit R zsh
 "#
     )

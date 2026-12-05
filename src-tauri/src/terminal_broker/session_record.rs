@@ -426,11 +426,11 @@ impl SessionRecord {
         self.output_paused = false;
         self.subscribers.close();
         for frame in &mut self.replay {
-            frame.bytes.fill(0);
+            zeroize::Zeroize::zeroize(&mut frame.bytes);
         }
         self.replay = VecDeque::new();
         self.replay_bytes = 0;
-        self.capture.fill(0);
+        zeroize::Zeroize::zeroize(&mut self.capture);
         self.capture = Vec::new();
         self.screen_model = None;
         self.display_screen = None;
