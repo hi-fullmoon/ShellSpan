@@ -126,6 +126,8 @@ const ConnectionTab: React.FC<ConnectionTabProps> = ({
         <button
           type="button"
           data-slot="session-tab-action"
+          data-shortcut-action={active && !connection.pinned ? 'closeSftpTab' : undefined}
+          data-shortcut-hint-placement={active && !connection.pinned ? 'center' : undefined}
           aria-label={t(connection.pinned ? 'sessionTab.unpin' : 'sessionTab.close', { title: connection.title })}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {

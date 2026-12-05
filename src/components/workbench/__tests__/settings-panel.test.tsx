@@ -634,6 +634,24 @@ describe('SettingsPanel', () => {
     expect(resetAll).toBeEnabled();
   });
 
+  it('renders a group heading for every group in shortcuts settings including hint overlay', async () => {
+    render(<SettingsPanel />);
+    await waitFor(() => {});
+    openSection('settings.shortcuts.title');
+
+    const shortcutPanel = screen.getByRole('tabpanel', { name: 'settings.shortcuts.title' });
+    const groups = shortcutPanel.querySelectorAll('[data-slot="settings-group"]');
+    const headings = within(shortcutPanel).getAllByRole('heading', { level: 3 });
+
+    expect(groups).toHaveLength(4);
+    expect(headings.map((heading) => heading.textContent)).toEqual([
+      'settings.shortcuts.groupHints',
+      'settings.shortcuts.groupApp',
+      'settings.shortcuts.groupTerminal',
+      'settings.shortcuts.groupSftp',
+    ]);
+  });
+
   it('dims the settings panel behind the add-provider dialog', async () => {
     render(<SettingsPanel />);
     await waitFor(() => {});

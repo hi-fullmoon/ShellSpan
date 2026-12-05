@@ -141,6 +141,7 @@ interface AppPreferences extends PetdexMessagePreferences {
   terminalSideTabWidth: number;
   terminalSideTabCollapsed: boolean;
   sftpHideSingleTabBar: boolean;
+  shortcutHoldHints: boolean;
   shortcuts: ShortcutBindings;
 }
 
@@ -225,6 +226,7 @@ interface AppState extends AppPreferences {
   setTerminalSideTabWidth: (width: number) => void;
   setTerminalSideTabCollapsed: (collapsed: boolean) => void;
   setSftpHideSingleTabBar: (enabled: boolean) => void;
+  setShortcutHoldHints: (enabled: boolean) => void;
   setShortcut: (action: ShortcutAction, shortcut: string) => void;
   resetShortcut: (action: ShortcutAction) => void;
   resetShortcuts: () => void;
@@ -252,7 +254,7 @@ const PREFERENCE_KEYS: readonly (keyof PersistedAppPreferences)[] = [
   'sftpDownloadDirectory', 'sftpCompletionNotification',
   'notificationsEnabled', 'notificationTriggerPolicy',
   'aiNotifyApproval', 'aiNotifyQuestion', 'aiNotifySudo', 'aiNotifyCompleted', 'aiNotifyFailed',
-  'terminalHideSingleTabBar', 'terminalTabPosition', 'terminalSideTabWidth', 'terminalSideTabCollapsed', 'sftpHideSingleTabBar', 'shortcuts',
+  'terminalHideSingleTabBar', 'terminalTabPosition', 'terminalSideTabWidth', 'terminalSideTabCollapsed', 'sftpHideSingleTabBar', 'shortcutHoldHints', 'shortcuts',
 ];
 
 export const DEFAULT_TERMINAL_SIDE_TAB_WIDTH = 176;
@@ -326,6 +328,7 @@ function getDefaultPreferences(): AppPreferences {
     terminalSideTabWidth: DEFAULT_TERMINAL_SIDE_TAB_WIDTH,
     terminalSideTabCollapsed: false,
     sftpHideSingleTabBar: false,
+    shortcutHoldHints: true,
     shortcuts: DEFAULT_SHORTCUTS,
   };
 }
@@ -469,6 +472,7 @@ function entriesToPreferences(entries: [string, string][]): Partial<AppPreferenc
     terminalSideTabWidth: normalizeTerminalSideTabWidth(prefs.terminalSideTabWidth),
     terminalSideTabCollapsed: prefs.terminalSideTabCollapsed === true,
     sftpHideSingleTabBar: (prefs.sftpHideSingleTabBar as boolean) ?? defaults.sftpHideSingleTabBar,
+    shortcutHoldHints: typeof prefs.shortcutHoldHints === 'boolean' ? prefs.shortcutHoldHints : defaults.shortcutHoldHints,
     shortcuts: mergeShortcutBindings(prefs.shortcuts),
   };
 }
@@ -725,6 +729,7 @@ export const useAppStore = create<AppState>()(
     setTerminalSideTabWidth: (terminalSideTabWidth) => set({ terminalSideTabWidth: normalizeTerminalSideTabWidth(terminalSideTabWidth) }),
     setTerminalSideTabCollapsed: (terminalSideTabCollapsed) => set({ terminalSideTabCollapsed }),
     setSftpHideSingleTabBar: (sftpHideSingleTabBar) => set({ sftpHideSingleTabBar }),
+    setShortcutHoldHints: (shortcutHoldHints) => set({ shortcutHoldHints }),
     setShortcut: (action, shortcut) =>
       set((state) => ({
         shortcuts: { ...DEFAULT_SHORTCUTS, ...state.shortcuts, [action]: shortcut },
@@ -795,6 +800,7 @@ useAppStore.subscribe(
     terminalSideTabWidth: state.terminalSideTabWidth,
     terminalSideTabCollapsed: state.terminalSideTabCollapsed,
     sftpHideSingleTabBar: state.sftpHideSingleTabBar,
+    shortcutHoldHints: state.shortcutHoldHints,
     shortcuts: state.shortcuts,
   }),
   (currentPrefs) => {

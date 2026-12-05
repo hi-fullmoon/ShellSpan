@@ -1,0 +1,307 @@
+import React from 'react';
+import { act, render } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { changeLocale } from '@/locales';
+import type { Platform } from '@/lib/platform';
+
+const mockPlatform = vi.hoisted(() => ({ current: 'macos' as Platform }));
+
+vi.mock('@/hooks/usePlatform', () => ({
+  usePlatform: () => mockPlatform.current,
+}));
+
+import { ShortcutHintOverlay } from '../shortcut-hint-overlay';
+import {
+  handleTerminalLeaderKeydown,
+  resetTerminalLeader,
+  TERMINAL_LEADER_HINT_DELAY_MS,
+  TERMINAL_LEADER_TIMEOUT_MS,
+} from '@/components/terminal/terminal-leader';
+import { DEFAULT_HOLD_DELAY_MACOS_MS } from '@/hooks/useModifierHoldHint';
+import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
+import { useFocusStore } from '@/stores/focusStore';
+
+function mockRect(el: HTMLElement, rect: Partial<DOMRect>): void {
+  const full: DOMRect = {
+    x: rect.left ?? 0,
+    y: rect.top ?? 0,
+    left: rect.left ?? 0,
+    top: rect.top ?? 0,
+    width: rect.width ?? 80,
+    height: rect.height ?? 28,
+    right: rect.right ?? (rect.left ?? 0) + (rect.width ?? 80),
+    bottom: rect.bottom ?? (rect.top ?? 0) + (rect.height ?? 28),
+    toJSON: () => ({}),
+  };
+  vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(full);
+}
+
+describe('ShortcutHintOverlay', () => {
+  beforeAll(async () => {
+    await changeLocale('en-US');
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    mockPlatform.current = 'macos';
+    resetTerminalLeader();
+    useFocusStore.setState({ enabled: false, terminalOpen: false });
+    useAppStore.setState({
+      locale: 'en-US',
+      activeSection: 'workbench',
+      showFocusMode: true,
+      shortcutHoldHints: true,
+      shortcuts: { ...DEFAULT_SHORTCUTS },
+    });
+  });
+
+  afterEach(() => {
+    resetTerminalLeader();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('renders nothing while idle', () => {
+    render(<ShortcutHintOverlay />);
+    expect(document.querySelector('[data-slot="shortcut-hint-overlay"]')).toBeNull();
+  });
+
+  it('shows spatial badges for visible in-scope anchors and narrows on Shift', () => {
+    const { container } = render(
+      <>
+        <button type="button" data-shortcut-action="openTerminal">Terminal</button>
+        <button type="button" data-shortcut-action="toggleAiPanel" data-shortcut-hint-placement="center">AI</button>
+        <button type="button" data-shortcut-action="findSftp">SFTP Find</button>
+        <button type="button" data-shortcut-action="openSftp">Hidden SFTP</button>
+        <ShortcutHintOverlay />
+      </>,
+    );
+
+    const terminalBtn = container.querySelector<HTMLElement>('[data-shortcut-action="openTerminal"]')!;
+    const aiBtn = container.querySelector<HTMLElement>('[data-shortcut-action="toggleAiPanel"]')!;
+    const sftpFindBtn = container.querySelector<HTMLElement>('[data-shortcut-action="findSftp"]')!;
+    const hiddenSftpBtn = container.querySelector<HTMLElement>('[data-shortcut-action="openSftp"]')!;
+
+    mockRect(terminalBtn, { left: 100, top: 8, width: 80, height: 28 });
+    mockRect(aiBtn, { left: 500, top: 8, width: 28, height: 28 });
+    mockRect(sftpFindBtn, { left: 200, top: 80, width: 28, height: 28 });
+    mockRect(hiddenSftpBtn, { left: 0, top: 0, width: 0, height: 0 });
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Meta', metaKey: true, bubbles: true }));
+      vi.advanceTimersByTime(DEFAULT_HOLD_DELAY_MACOS_MS);
+    });
+
+    const terminalBadge = document.querySelector('[data-slot="shortcut-hint-badge"][data-shortcut-hint-action="openTerminal"]');
+    const aiBadge = document.querySelector('[data-slot="shortcut-hint-badge"][data-shortcut-hint-action="toggleAiPanel"]');
+    const sftpFindBadge = document.querySelector('[data-slot="shortcut-hint-badge"][data-shortcut-hint-action="findSftp"]');
+    const hiddenBadge = document.querySelector('[data-slot="shortcut-hint-badge"][data-shortcut-hint-action="openSftp"]');
+
+    expect(terminalBadge?.textContent).toBe('2');
+    expect(terminalBadge?.getAttribute('data-shortcut-hint-matched')).toBe('true');
+    expect(aiBadge?.textContent).toBe('⇧A');
+    expect(aiBadge?.getAttribute('data-shortcut-hint-matched')).toBe('true');
+    expect(sftpFindBadge).toBeNull();
+    expect(hiddenBadge).toBeNull();
+
+    // Non-anchored contextual items appear in the bottom HUD without duplicating anchored badges.
+    expect(document.querySelector('[data-slot="shortcut-hint-hud-item"][data-shortcut-hint-action="openCommandPalette"]')?.textContent).toContain('⇧P');
+    expect(document.querySelector('[data-slot="shortcut-hint-hud-item"][data-shortcut-hint-action="openTerminal"]')).toBeNull();
+
+    // Pressing Shift narrows hints to mod+shift+ bindings and strips the held ⇧ prefix.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', metaKey: true, shiftKey: true, bubbles: true }));
+    });
+
+    expect(
+      document.querySelector('[data-slot="shortcut-hint-badge"][data-shortcut-hint-action="openTerminal"]')?.getAttribute('data-shortcut-hint-matched'),
+    ).toBe('false');
+    const narrowedAiBadge = document.querySelector('[data-slot="shortcut-hint-badge"][data-shortcut-hint-action="toggleAiPanel"]');
+    expect(narrowedAiBadge?.getAttribute('data-shortcut-hint-matched')).toBe('true');
+    expect(narrowedAiBadge?.textContent).toBe('A');
+  });
+
+  it('reflects customized shortcuts and respects the shortcutHoldHints preference', () => {
+    useAppStore.getState().setShortcut('openTerminal', 'mod+9');
+
+    const { container } = render(
+      <>
+        <button type="button" data-shortcut-action="openTerminal">Terminal</button>
+        <ShortcutHintOverlay />
+      </>,
+    );
+    mockRect(container.querySelector<HTMLElement>('[data-shortcut-action="openTerminal"]')!, { left: 100, top: 8 });
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Meta', metaKey: true, bubbles: true }));
+      vi.advanceTimersByTime(DEFAULT_HOLD_DELAY_MACOS_MS);
+    });
+    expect(
+      document.querySelector('[data-slot="shortcut-hint-badge"][data-shortcut-hint-action="openTerminal"]')?.textContent,
+    ).toBe('9');
+
+    act(() => {
+      useAppStore.getState().setShortcutHoldHints(false);
+    });
+    expect(document.querySelector('[data-slot="shortcut-hint-overlay"]')).toBeNull();
+  });
+
+  it('prefers the focused SFTP pane when both panes expose the same shortcut action', () => {
+    useAppStore.setState({ activeSection: 'sftp' });
+
+    const { container } = render(
+      <>
+        <div data-sftp-pane="local">
+          <button type="button" data-shortcut-action="findSftp" data-shortcut-hint-placement="center">Local Find</button>
+        </div>
+        <div data-sftp-pane="remote">
+          <button type="button" data-shortcut-action="findSftp" data-shortcut-hint-placement="center">Remote Find</button>
+        </div>
+        <ShortcutHintOverlay />
+      </>,
+    );
+
+    const buttons = container.querySelectorAll<HTMLElement>('[data-shortcut-action="findSftp"]');
+    mockRect(buttons[0], { left: 100, top: 60, width: 28, height: 28 });
+    mockRect(buttons[1], { left: 600, top: 60, width: 28, height: 28 });
+    buttons[1].focus();
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Meta', metaKey: true, bubbles: true }));
+      vi.advanceTimersByTime(DEFAULT_HOLD_DELAY_MACOS_MS);
+    });
+
+    const badges = document.querySelectorAll<HTMLElement>('[data-slot="shortcut-hint-badge"][data-shortcut-hint-action="findSftp"]');
+    expect(badges).toHaveLength(1);
+    expect(badges[0].style.left).toBe('614px');
+  });
+
+  it('defaults sftpOpenTerminalHere to the remote pane when neither remote pane is focused and supports center-end placement', () => {
+    useAppStore.setState({ activeSection: 'sftp' });
+
+    const { container } = render(
+      <>
+        <div data-sftp-pane="local">
+          <button type="button" data-shortcut-action="sftpOpenTerminalHere" data-shortcut-hint-placement="center">Left</button>
+          <div data-shortcut-action="sftpFocusPath" data-shortcut-hint-placement="center-end">Path</div>
+        </div>
+        <div data-sftp-pane="remote">
+          <button type="button" data-shortcut-action="sftpOpenTerminalHere" data-shortcut-hint-placement="center">Right</button>
+        </div>
+        <ShortcutHintOverlay />
+      </>,
+    );
+
+    const terminalBtns = container.querySelectorAll<HTMLElement>('[data-shortcut-action="sftpOpenTerminalHere"]');
+    const pathBar = container.querySelector<HTMLElement>('[data-shortcut-action="sftpFocusPath"]')!;
+    mockRect(terminalBtns[0], { left: 100, top: 60, width: 28, height: 28 });
+    mockRect(terminalBtns[1], { left: 600, top: 60, width: 28, height: 28 });
+    mockRect(pathBar, { left: 20, top: 100, width: 300, height: 36 });
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Meta', metaKey: true, bubbles: true }));
+      vi.advanceTimersByTime(DEFAULT_HOLD_DELAY_MACOS_MS);
+    });
+
+    const termBadge = document.querySelector<HTMLElement>('[data-slot="shortcut-hint-badge"][data-shortcut-hint-action="sftpOpenTerminalHere"]');
+    const pathBadge = document.querySelector<HTMLElement>('[data-slot="shortcut-hint-badge"][data-shortcut-hint-action="sftpFocusPath"]');
+    expect(termBadge?.style.left).toBe('614px');
+    expect(pathBadge?.style.left).toBe('304px');
+    expect(pathBadge?.style.top).toBe('118px');
+  });
+
+  it('suppresses hold hints while a modal dialog is open', () => {
+    const { container } = render(
+      <>
+        <button type="button" data-shortcut-action="openTerminal">Terminal</button>
+        <div role="dialog">Settings</div>
+        <ShortcutHintOverlay />
+      </>,
+    );
+    mockRect(container.querySelector<HTMLElement>('[data-shortcut-action="openTerminal"]')!, { left: 100, top: 8 });
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Meta', metaKey: true, bubbles: true }));
+      vi.advanceTimersByTime(DEFAULT_HOLD_DELAY_MACOS_MS);
+    });
+
+    expect(document.querySelector('[data-slot="shortcut-hint-overlay"]')).toBeNull();
+  });
+
+  it('delays the terminal leader which-key HUD, pauses on hover, supports click execution, and hides on timeout or Escape', () => {
+    useAppStore.setState({ activeSection: 'terminal' });
+    const split = vi.fn();
+    document.addEventListener('shellspan:split-terminal-pane', split);
+    render(<ShortcutHintOverlay />);
+
+    act(() => {
+      handleTerminalLeaderKeydown(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true }));
+    });
+    act(() => {
+      vi.advanceTimersByTime(TERMINAL_LEADER_HINT_DELAY_MS - 10);
+    });
+    expect(document.querySelector('[data-slot="terminal-leader-hud"]')).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(10);
+    });
+
+    const hud = document.querySelector<HTMLElement>('[data-slot="terminal-leader-hud"]');
+    expect(hud).not.toBeNull();
+    const splitButton = hud?.querySelector<HTMLButtonElement>(
+      '[data-slot="terminal-leader-hud-item"][data-shortcut-hint-action="terminalSplitRight"]',
+    );
+    expect(splitButton?.textContent).toContain('V');
+
+    // Clicking an item executes the command and dismisses the HUD.
+    act(() => {
+      splitButton?.click();
+    });
+    expect(split).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-slot="terminal-leader-hud"]')).toBeNull();
+
+    // Re-arm and verify Escape cancels immediately.
+    act(() => {
+      handleTerminalLeaderKeydown(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true }));
+    });
+    act(() => {
+      vi.advanceTimersByTime(TERMINAL_LEADER_HINT_DELAY_MS);
+    });
+    expect(document.querySelector('[data-slot="terminal-leader-hud"]')).not.toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(document.querySelector('[data-slot="terminal-leader-hud"]')).toBeNull();
+
+    // Re-arm and verify automatic timeout dismissal after the extended window.
+    act(() => {
+      handleTerminalLeaderKeydown(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true }));
+    });
+    act(() => {
+      vi.advanceTimersByTime(TERMINAL_LEADER_HINT_DELAY_MS);
+    });
+    expect(document.querySelector('[data-slot="terminal-leader-hud"]')).not.toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(TERMINAL_LEADER_TIMEOUT_MS);
+    });
+    expect(document.querySelector('[data-slot="terminal-leader-hud"]')).toBeNull();
+
+    // Disabling shortcutHoldHints suppresses the leader HUD while leaving leader shortcuts functional.
+    act(() => {
+      useAppStore.getState().setShortcutHoldHints(false);
+    });
+    act(() => {
+      handleTerminalLeaderKeydown(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true }));
+    });
+    act(() => {
+      vi.advanceTimersByTime(TERMINAL_LEADER_HINT_DELAY_MS);
+    });
+    expect(document.querySelector('[data-slot="terminal-leader-hud"]')).toBeNull();
+    act(() => {
+      handleTerminalLeaderKeydown(new KeyboardEvent('keydown', { key: 'v', bubbles: true }));
+    });
+    expect(split).toHaveBeenCalledTimes(2);
+
+    document.removeEventListener('shellspan:split-terminal-pane', split);
+  });
+});

@@ -9,7 +9,9 @@ import type { TerminalSplitDirection } from './terminal-split';
 // The machine disarms after a timeout so a stray leader press does not
 // eat future input.
 
-const LEADER_TIMEOUT_MS = 1000;
+export const TERMINAL_LEADER_TIMEOUT_MS = 3500;
+export const TERMINAL_LEADER_HINT_DELAY_MS = 200;
+const RESUME_GRACE_MS = 800;
 
 const FOCUS_DIRECTIONS: Partial<Record<ShortcutAction, TerminalSplitDirection>> = {
   terminalFocusLeft: 'left',
@@ -25,22 +27,80 @@ const SPLIT_DIRECTIONS: Partial<Record<ShortcutAction, TerminalSplitDirection>> 
 
 let armed = false;
 let disarmTimer: number | null = null;
+let timeoutPaused = false;
+let remainingMs = TERMINAL_LEADER_TIMEOUT_MS;
+let timerStartedAt = 0;
+const armedListeners = new Set<(armed: boolean) => void>();
 
-function disarm(): void {
-  armed = false;
+function setArmed(next: boolean): void {
+  if (armed === next) return;
+  armed = next;
+  for (const listener of armedListeners) {
+    listener(next);
+  }
+}
+
+export function isTerminalLeaderArmed(): boolean {
+  return armed;
+}
+
+export function subscribeTerminalLeaderArmed(listener: (armed: boolean) => void): () => void {
+  armedListeners.add(listener);
+  return () => {
+    armedListeners.delete(listener);
+  };
+}
+
+function clearDisarmTimer(): void {
   if (disarmTimer !== null) {
     window.clearTimeout(disarmTimer);
     disarmTimer = null;
   }
 }
 
-function arm(): void {
-  disarm();
-  armed = true;
+function scheduleDisarm(delayMs: number): void {
+  clearDisarmTimer();
+  remainingMs = delayMs;
+  timerStartedAt = Date.now();
   disarmTimer = window.setTimeout(() => {
     disarmTimer = null;
-    armed = false;
-  }, LEADER_TIMEOUT_MS);
+    timeoutPaused = false;
+    remainingMs = TERMINAL_LEADER_TIMEOUT_MS;
+    setArmed(false);
+  }, delayMs);
+}
+
+function disarm(): void {
+  clearDisarmTimer();
+  timeoutPaused = false;
+  remainingMs = TERMINAL_LEADER_TIMEOUT_MS;
+  setArmed(false);
+}
+
+function arm(): void {
+  timeoutPaused = false;
+  scheduleDisarm(TERMINAL_LEADER_TIMEOUT_MS);
+  setArmed(true);
+}
+
+export function pauseTerminalLeaderTimeout(): void {
+  if (!armed || timeoutPaused) return;
+  timeoutPaused = true;
+  const elapsed = Math.max(0, Date.now() - timerStartedAt);
+  remainingMs = Math.max(RESUME_GRACE_MS, remainingMs - elapsed);
+  clearDisarmTimer();
+}
+
+export function resumeTerminalLeaderTimeout(): void {
+  if (!armed || !timeoutPaused) return;
+  timeoutPaused = false;
+  scheduleDisarm(remainingMs);
+}
+
+export function executeTerminalLeaderAction(action: ShortcutAction): void {
+  if (!isLeaderShortcutAction(action)) return;
+  disarm();
+  dispatchLeaderCommand(action);
 }
 
 export function resetTerminalLeader(): void {

@@ -633,6 +633,8 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                   )}
                   aria-label={showSearch ? t('sftp.hideFilter') : t('sftp.showFilter')}
                   title={showSearch ? t('sftp.hideFilter') : findShortcut ? `${t('sftp.showFilter')} (${getShortcutKeys(findShortcut, platform).join('+')})` : t('sftp.showFilter')}
+                  data-shortcut-action="findSftp"
+                  data-shortcut-hint-placement="center"
                 >
                   <SearchIcon />
                 </Button>
@@ -682,6 +684,8 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                 onClick={onOpenTerminal}
                 className="size-7 shrink-0 rounded text-app-text-soft hover:text-app-primary"
                 aria-label={t('sftp.openTerminalHere')}
+                data-shortcut-action="sftpOpenTerminalHere"
+                data-shortcut-hint-placement="center"
               >
                 <SquareTerminalIcon />
               </Button>
@@ -701,7 +705,12 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
         </div>
 
         {/* Navigation row */}
-        <div data-slot="sftp-path-bar" className="flex h-9 shrink-0 items-center gap-2 border-b border-app-border/50 bg-app-bg px-1">
+        <div
+          data-slot="sftp-path-bar"
+          data-shortcut-action="sftpFocusPath"
+          data-shortcut-hint-placement="center-end"
+          className="flex h-9 shrink-0 items-center gap-2 border-b border-app-border/50 bg-app-bg px-1"
+        >
           <div className="flex items-center">
             <Button variant="ghost" size="icon" onClick={goBack} disabled={!canGoBack} className="h-6 w-6">
               <ChevronLeftIcon className={cn('h-4 w-4', !canGoBack && 'opacity-30')} />

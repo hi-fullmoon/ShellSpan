@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { handleTerminalLeaderKeydown, resetTerminalLeader } from '../terminal-leader';
+import {
+  executeTerminalLeaderAction,
+  handleTerminalLeaderKeydown,
+  pauseTerminalLeaderTimeout,
+  resetTerminalLeader,
+  resumeTerminalLeaderTimeout,
+  TERMINAL_LEADER_TIMEOUT_MS,
+} from '../terminal-leader';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 
 const keydown = (init: KeyboardEventInit): KeyboardEvent =>
@@ -126,8 +133,35 @@ describe('terminal-leader', () => {
   it('disarms after the timeout', () => {
     vi.useFakeTimers();
     handleTerminalLeaderKeydown(keydown({ key: 'b', ctrlKey: true }));
-    vi.advanceTimersByTime(1100);
+    vi.advanceTimersByTime(TERMINAL_LEADER_TIMEOUT_MS - 100);
+    expect(handleTerminalLeaderKeydown(keydown({ key: 'Shift', shiftKey: true }))).toBe(false);
+    vi.advanceTimersByTime(200);
     expect(handleTerminalLeaderKeydown(keydown({ key: 'h' }))).toBe(false);
+  });
+
+  it('pauses and resumes the timeout when requested and executes clicked actions', () => {
+    vi.useFakeTimers();
+    const split = vi.fn();
+    document.addEventListener('shellspan:split-terminal-pane', split);
+
+    handleTerminalLeaderKeydown(keydown({ key: 'b', ctrlKey: true }));
+    vi.advanceTimersByTime(1000);
+    pauseTerminalLeaderTimeout();
+    vi.advanceTimersByTime(10_000);
+
+    // Still armed while paused; clicking an action dispatches and disarms.
+    executeTerminalLeaderAction('terminalSplitRight');
+    expect(split).toHaveBeenCalledTimes(1);
+    expect(handleTerminalLeaderKeydown(keydown({ key: 'h' }))).toBe(false);
+
+    // Resuming after pause eventually disarms.
+    handleTerminalLeaderKeydown(keydown({ key: 'b', ctrlKey: true }));
+    pauseTerminalLeaderTimeout();
+    resumeTerminalLeaderTimeout();
+    vi.advanceTimersByTime(TERMINAL_LEADER_TIMEOUT_MS + 100);
+    expect(handleTerminalLeaderKeydown(keydown({ key: 'h' }))).toBe(false);
+
+    document.removeEventListener('shellspan:split-terminal-pane', split);
   });
 
   it('keeps the leader armed through key repeats of the leader itself', () => {

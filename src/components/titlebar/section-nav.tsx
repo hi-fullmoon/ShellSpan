@@ -6,7 +6,14 @@ import { useAppStore } from '@/stores/appStore';
 import { useI18n } from '@/hooks/useI18n';
 import { usePlatform } from '@/hooks/usePlatform';
 import { useTrackpadSafeActivation } from '@/hooks/useTrackpadSafeActivation';
-import type { AppSection } from '@/types';
+import type { AppSection, ShortcutAction } from '@/types';
+
+const SECTION_SHORTCUT_ACTION: Record<AppSection | 'focus', ShortcutAction> = {
+  workbench: 'openWorkbench',
+  terminal: 'openTerminal',
+  sftp: 'openSftp',
+  focus: 'toggleFocusMode',
+};
 
 interface NavItemProps {
   section: AppSection | 'focus';
@@ -33,6 +40,8 @@ const NavItem: React.FC<NavItemProps> = ({ section, label, icon: Icon }) => {
       {...activation}
       type="button"
       aria-current={active ? 'page' : undefined}
+      data-shortcut-action={SECTION_SHORTCUT_ACTION[section]}
+      data-shortcut-hint-placement="bottom-end"
       className={cn(
         'flex min-h-7 min-w-20 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-normal transition-colors',
         active

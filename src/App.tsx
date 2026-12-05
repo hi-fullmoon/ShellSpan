@@ -56,6 +56,7 @@ import {
 import { usePortForwardEvents } from '@/hooks/usePortForwardEvents';
 import { useAppActionBridge } from '@/hooks/useAppActionBridge';
 import { useDesktopNotifications } from '@/hooks/useDesktopNotifications';
+import { ShortcutHintOverlay } from '@/components/shortcut-hint-overlay';
 const logger = createLogger('app');
 
 interface AppSectionsProps {
@@ -371,6 +372,7 @@ export const App: React.FC = () => {
       <HostKeyDialogHost />
       <SshInteractiveAuthDialogHost />
       <LazyCommandPalette />
+      <ShortcutHintOverlay />
 
       <Toaster />
     </AppShell>

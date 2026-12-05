@@ -285,6 +285,8 @@ const SessionTab: React.FC<SessionTabProps> = ({
         <button
           type="button"
           data-slot="session-tab-action"
+          data-shortcut-action={active && !canUnpin ? 'closeTerminalTab' : undefined}
+          data-shortcut-hint-placement={active && !canUnpin ? 'center' : undefined}
           aria-label={canCancel ? t('terminal.tab.cancelConnection') : t(canUnpin ? 'sessionTab.unpin' : 'sessionTab.close', { title: session.title })}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {

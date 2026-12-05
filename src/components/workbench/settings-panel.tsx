@@ -230,6 +230,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const startupUpdateCheck = useAppStore((state) => state.startupUpdateCheck);
   const showFocusMode = useAppStore((state) => state.showFocusMode);
   const setShowFocusMode = useAppStore((state) => state.setShowFocusMode);
+  const shortcutHoldHints = useAppStore((state) => state.shortcutHoldHints);
+  const setShortcutHoldHints = useAppStore((state) => state.setShortcutHoldHints);
   const setStartupUpdateCheck = useAppStore((state) => state.setStartupUpdateCheck);
   const petdexEnabled = useAppStore((state) => state.petdexEnabled);
   const petdexRequestedEnabled = useAppStore((state) => state.petdexRequestedEnabled);
@@ -1337,6 +1339,20 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
             <TabsContent value="shortcuts" className="w-full px-3">
               <div className="flex flex-col gap-3">
+                <SettingsGroup title={t('settings.shortcuts.groupHints')}>
+                  <SettingRow
+                    label={t('settings.shortcuts.holdHints')}
+                    description={t('settings.shortcuts.holdHintsDescription')}
+                  >
+                    <div className="flex items-center justify-end">
+                      <Switch
+                        aria-label={t('settings.shortcuts.holdHints')}
+                        checked={shortcutHoldHints}
+                        onCheckedChange={setShortcutHoldHints}
+                      />
+                    </div>
+                  </SettingRow>
+                </SettingsGroup>
                 {SHORTCUT_GROUPS.map((group) => (
                   <SettingsGroup key={group.id} title={t(SHORTCUT_GROUP_LABEL_KEYS[group.id])}>
                     {group.actions.map((action) => {

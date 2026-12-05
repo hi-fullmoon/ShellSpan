@@ -50,6 +50,8 @@ export const TitleBar: React.FC = () => {
             aria-pressed={aiOpen}
             aria-label={aiLabel}
             data-ai-mode={panelSection === 'terminal' ? 'agent' : 'ask'}
+            data-shortcut-action="toggleAiPanel"
+            data-shortcut-hint-placement="center"
           >
             <AiToggleIcon />
           </Button>
