@@ -15,10 +15,19 @@ pub(crate) const DATABASE_NAME: &str = "frontend-state.db";
 const PREFERENCE_KEYS: &[&str] = &[
     "shellspan.focus.split",
     "shellspan.connections.sort",
+    "shellspan.connections.viewMode",
+    "shellspan.workbench.viewMode.portForwards",
+    "shellspan.workbench.viewMode.keychain",
+    "shellspan.workbench.viewMode.knownHosts",
+    "shellspan.workbench.tableColumns.connections",
+    "shellspan.workbench.tableColumns.portForwards",
+    "shellspan.workbench.tableColumns.keychain",
+    "shellspan.workbench.tableColumns.knownHosts",
     "shellspan.update.lastStartupCheckAt",
     "shellspan.aiPanelWidth.terminal",
     "shellspan.aiPanelWidth.workbench",
 ];
+const MAX_PREFERENCE_VALUE_BYTES: usize = 1024;
 
 #[derive(Clone)]
 pub(crate) struct FrontendStorage(Arc<Mutex<Connection>>);
@@ -160,9 +169,9 @@ impl FrontendStorage {
 
     pub(crate) fn save_preferences(&self, entries: Vec<(String, String)>) -> Result<(), String> {
         if entries.len() > PREFERENCE_KEYS.len()
-            || entries
-                .iter()
-                .any(|(key, value)| !PREFERENCE_KEYS.contains(&key.as_str()) || value.len() > 128)
+            || entries.iter().any(|(key, value)| {
+                !PREFERENCE_KEYS.contains(&key.as_str()) || value.len() > MAX_PREFERENCE_VALUE_BYTES
+            })
         {
             return Err("Invalid frontend preference".into());
         }
@@ -512,6 +521,12 @@ mod tests {
             .save_preferences(vec![("apiKey".into(), "not-a-credential".into())])
             .is_err());
         assert!(store
+            .save_preferences(vec![(
+                "shellspan.workbench.tableColumns.connections".into(),
+                "x".repeat(MAX_PREFERENCE_VALUE_BYTES + 1),
+            )])
+            .is_err());
+        assert!(store
             .commit(DraftCommit {
                 checks: vec![],
                 writes: vec![draft("agent:unchecked")],
@@ -527,5 +542,54 @@ mod tests {
                 recovery_owner: None
             })
             .is_err());
+    }
+
+    #[test]
+    fn workbench_view_mode_and_table_column_preferences_survive_reopening() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = FrontendStorage::open(directory.path()).unwrap();
+        let table_layout = r#"{"order":["name","address","auth","group","notes"],"weights":{"name":28.1234,"address":24.1234,"auth":13.1234,"group":18.1234,"notes":17.1234}}"#;
+        assert!(table_layout.len() > 128);
+        let entries = vec![
+            ("shellspan.connections.viewMode".into(), "table".into()),
+            (
+                "shellspan.workbench.viewMode.portForwards".into(),
+                "table".into(),
+            ),
+            (
+                "shellspan.workbench.viewMode.keychain".into(),
+                "card".into(),
+            ),
+            (
+                "shellspan.workbench.viewMode.knownHosts".into(),
+                "table".into(),
+            ),
+            (
+                "shellspan.workbench.tableColumns.connections".into(),
+                table_layout.into(),
+            ),
+        ];
+        store.save_preferences(entries).unwrap();
+        drop(store);
+
+        let reopened = FrontendStorage::open(directory.path()).unwrap();
+        let loaded = reopened.preferences().unwrap();
+        assert!(loaded.contains(&("shellspan.connections.viewMode".into(), "table".into())));
+        assert!(loaded.contains(&(
+            "shellspan.workbench.viewMode.portForwards".into(),
+            "table".into()
+        )));
+        assert!(loaded.contains(&(
+            "shellspan.workbench.viewMode.keychain".into(),
+            "card".into()
+        )));
+        assert!(loaded.contains(&(
+            "shellspan.workbench.viewMode.knownHosts".into(),
+            "table".into()
+        )));
+        assert!(loaded.contains(&(
+            "shellspan.workbench.tableColumns.connections".into(),
+            table_layout.into()
+        )));
     }
 }
