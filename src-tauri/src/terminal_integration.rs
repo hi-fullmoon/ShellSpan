@@ -522,7 +522,7 @@ fn event_from_fields(fields: &[String]) -> Result<Option<TerminalIntegrationCont
 
 enum ControlEndpoint {
     #[cfg(unix)]
-    Unix { fifo_path: PathBuf, reader: File },
+    Unix { reader: File },
     #[cfg(any(windows, test))]
     #[allow(dead_code)]
     Windows { pipe_path: String },
@@ -531,7 +531,7 @@ enum ControlEndpoint {
 pub(crate) struct TerminalIntegrationControlHandle {
     stopped: Arc<AtomicBool>,
     #[cfg(unix)]
-    wake_path: Option<PathBuf>,
+    wake_writer: Option<File>,
     reader_thread: Option<thread::JoinHandle<()>>,
 }
 
@@ -539,18 +539,10 @@ impl TerminalIntegrationControlHandle {
     pub(crate) fn stop(&mut self) {
         let _already_stopped = self.stopped.swap(true, Ordering::AcqRel);
         #[cfg(unix)]
-        if !_already_stopped {
-            if let Some(path) = self.wake_path.take() {
-                use std::os::unix::fs::OpenOptionsExt;
-
-                if let Ok(mut writer) = File::options()
-                    .write(true)
-                    .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
-                    .open(path)
-                {
-                    let _ = writer.write_all(b"T\0");
-                }
-            }
+        if let Some(mut writer) = self.wake_writer.take() {
+            let _ = writer.write_all(b"x");
+            // Dropping `writer` closes the write end so the reader also wakes
+            // via POLLHUP even if the pipe buffer was full.
         }
     }
 }
@@ -620,13 +612,15 @@ impl PreparedLocalShellIntegration {
             // The private FIFO has a reader before shell startup, so hooks do
             // not block waiting for the broker. Hooks open a short-lived
             // writer per event; foreground commands inherit no control fd.
+            use std::os::unix::fs::OpenOptionsExt;
             let reader = File::options()
                 .read(true)
                 .write(true)
+                .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
                 .open(&fifo_path)
                 .map_err(|error| format!("failed to open shell integration FIFO: {error}"))?;
             let bootstrap_path = write_posix_bootstrap(bootstrap_root.path(), shell, &fifo_path)?;
-            (ControlEndpoint::Unix { fifo_path, reader }, bootstrap_path)
+            (ControlEndpoint::Unix { reader }, bootstrap_path)
         };
 
         #[cfg(windows)]
@@ -780,10 +774,16 @@ impl PreparedLocalShellIntegration {
         let stopped = Arc::new(AtomicBool::new(false));
         let reader_stopped = Arc::clone(&stopped);
         #[cfg(unix)]
-        let wake_path = match &self.endpoint {
-            ControlEndpoint::Unix { fifo_path, .. } => Some(fifo_path.clone()),
+        let (wake_reader, wake_writer) = match &self.endpoint {
+            ControlEndpoint::Unix { .. } => match create_unix_wake_pipe() {
+                Ok((reader, writer)) => (Some(reader), Some(writer)),
+                Err(error) => {
+                    log::warn!("Failed to create shell integration wake pipe: {error}");
+                    (None, None)
+                }
+            },
             #[cfg(test)]
-            ControlEndpoint::Windows { .. } => None,
+            ControlEndpoint::Windows { .. } => (None, None),
         };
         let reader_thread = thread::spawn(move || {
             // Retain the private bootstrap directory for the full shell
@@ -791,8 +791,13 @@ impl PreparedLocalShellIntegration {
             let _bootstrap_root = self.bootstrap_root;
             match self.endpoint {
                 #[cfg(unix)]
-                ControlEndpoint::Unix { mut reader, .. } => {
-                    let result = read_control_events(&mut reader, &mut on_event);
+                ControlEndpoint::Unix { mut reader } => {
+                    let result = read_unix_control_events(
+                        &mut reader,
+                        wake_reader.as_ref(),
+                        &reader_stopped,
+                        &mut on_event,
+                    );
                     let failed = result.is_err();
                     on_closed(if reader_stopped.load(Ordering::Acquire) {
                         None
@@ -800,7 +805,11 @@ impl PreparedLocalShellIntegration {
                         result.err()
                     });
                     if failed {
-                        drain_failed_control_channel(&mut reader, &reader_stopped);
+                        drain_failed_control_channel(
+                            &mut reader,
+                            wake_reader.as_ref(),
+                            &reader_stopped,
+                        );
                     }
                 }
                 #[cfg(any(windows, test))]
@@ -825,7 +834,7 @@ impl PreparedLocalShellIntegration {
                                 #[cfg(windows)]
                                 drain_failed_windows_control_channel(&mut reader, &reader_stopped);
                                 #[cfg(not(windows))]
-                                drain_failed_control_channel(&mut reader, &reader_stopped);
+                                drain_failed_control_channel(&mut reader, None, &reader_stopped);
                             }
                         }
                         Err(error) => on_closed(if reader_stopped.load(Ordering::Acquire) {
@@ -840,23 +849,139 @@ impl PreparedLocalShellIntegration {
         TerminalIntegrationControlHandle {
             stopped,
             #[cfg(unix)]
-            wake_path,
+            wake_writer,
             reader_thread: Some(reader_thread),
         }
     }
 }
 
 #[cfg(unix)]
-fn drain_failed_control_channel(reader: &mut impl Read, stopped: &AtomicBool) {
-    let mut buffer = [0_u8; 1024];
+fn create_unix_wake_pipe() -> io::Result<(File, File)> {
+    use std::os::fd::FromRawFd;
+
+    let mut fds = [0_i32; 2];
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let reader = unsafe { File::from_raw_fd(fds[0]) };
+    let writer = unsafe { File::from_raw_fd(fds[1]) };
+    for fd in fds {
+        let fd_flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        if fd_flags < 0
+            || unsafe { libc::fcntl(fd, libc::F_SETFD, fd_flags | libc::FD_CLOEXEC) } < 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let fl_flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        if fl_flags < 0
+            || unsafe { libc::fcntl(fd, libc::F_SETFL, fl_flags | libc::O_NONBLOCK) } < 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok((reader, writer))
+}
+
+#[cfg(unix)]
+fn wait_unix_control_ready(
+    reader: &File,
+    wake_reader: Option<&File>,
+    stopped: &AtomicBool,
+) -> Result<bool, String> {
+    use std::os::fd::AsRawFd;
+
+    let mut fds = [
+        libc::pollfd {
+            fd: reader.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+        libc::pollfd {
+            fd: wake_reader.map_or(-1, AsRawFd::as_raw_fd),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+    ];
+    let nfds: libc::nfds_t = if wake_reader.is_some() { 2 } else { 1 };
+    let timeout_ms = if wake_reader.is_some() { -1 } else { 25 };
     loop {
         if stopped.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        fds[0].revents = 0;
+        fds[1].revents = 0;
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), nfds, timeout_ms) };
+        if ready < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(format!("terminal integration control poll failed: {error}"));
+        }
+        if stopped.load(Ordering::Acquire) || (nfds == 2 && fds[1].revents != 0) {
+            return Ok(false);
+        }
+        if ready == 0 {
+            continue;
+        }
+        if (fds[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR | libc::POLLNVAL)) != 0 {
+            return Ok(true);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn read_unix_control_events(
+    reader: &mut File,
+    wake_reader: Option<&File>,
+    stopped: &AtomicBool,
+    on_event: &mut impl FnMut(TerminalIntegrationControlEvent) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut decoder = TerminalIntegrationStreamDecoder::default();
+    let mut buffer = [0_u8; 4096];
+    while !stopped.load(Ordering::Acquire) {
+        if !wait_unix_control_ready(reader, wake_reader, stopped)? {
+            return Ok(());
+        }
+        match reader.read(&mut buffer) {
+            Ok(0) => return decoder.finish(),
+            Ok(count) => {
+                for event in decoder.push(&buffer[..count])? {
+                    if stopped.load(Ordering::Acquire) {
+                        return Ok(());
+                    }
+                    on_event(event)?;
+                }
+            }
+            Err(error)
+                if error.kind() == io::ErrorKind::WouldBlock
+                    || error.kind() == io::ErrorKind::Interrupted =>
+            {
+                continue;
+            }
+            Err(error) => return Err(format!("terminal integration control read failed: {error}")),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn drain_failed_control_channel(
+    reader: &mut File,
+    wake_reader: Option<&File>,
+    stopped: &AtomicBool,
+) {
+    let mut buffer = [0_u8; 1024];
+    loop {
+        if !wait_unix_control_ready(reader, wake_reader, stopped).unwrap_or(false) {
             return;
         }
         match reader.read(&mut buffer) {
             Ok(0) => return,
             Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error)
+                if error.kind() == io::ErrorKind::WouldBlock
+                    || error.kind() == io::ErrorKind::Interrupted => {}
             Err(_) => return,
         }
     }
@@ -1270,8 +1395,8 @@ __shellspan_native_receive_frame() {{
   [[ -z "$READLINE_LINE" || "$READLINE_LINE" == "${{__shellspan_native_edit_line-}}" ]] || return
   local __shellspan_descriptor __shellspan_encoded __shellspan_decoded __shellspan_count __shellspan_source_count __shellspan_original=
   local __shellspan_rows __shellspan_columns __shellspan_without_newlines __shellspan_line_count __shellspan_row
-  local __shellspan_deadline=$((SECONDS + 2)) __shellspan_remaining
-  if ! __shellspan_read_private 65 2 __shellspan_descriptor; then
+  local __shellspan_deadline=$((SECONDS + 3)) __shellspan_remaining
+  if ! __shellspan_read_private 65 3 __shellspan_descriptor; then
     __shellspan_quarantine_native ''; return
   fi
   if [[ ${{#__shellspan_descriptor}} != 65 || ${{__shellspan_descriptor:0:1}} != [bc] || ${{__shellspan_descriptor:1}} == *[!0-9a-f]* ]]; then
@@ -1282,6 +1407,7 @@ __shellspan_native_receive_frame() {{
   __shellspan_rows=$((16#${{__shellspan_descriptor:10:4}}))
   __shellspan_columns=$((16#${{__shellspan_descriptor:14:4}}))
   __shellspan_remaining=$((__shellspan_deadline - SECONDS))
+  (( __shellspan_remaining < 1 )) && __shellspan_remaining=1
   if (( __shellspan_count < 4 || __shellspan_count > 131072 || __shellspan_count % 4 || __shellspan_source_count > 32768 || __shellspan_source_count >= __shellspan_count || __shellspan_source_count % 4 || __shellspan_remaining <= 0 || __shellspan_rows < 1 || __shellspan_rows > 1000 || __shellspan_columns < 1 || __shellspan_columns > 1000 )) || ! __shellspan_read_private "$__shellspan_count" "$__shellspan_remaining" __shellspan_encoded; then
     __shellspan_quarantine_native "$__shellspan_descriptor"; return
   fi
@@ -1936,10 +2062,26 @@ pub(crate) fn prepare_isolated_powershell_history_directory(
     Ok(history)
 }
 
+/// Escape ASCII and Unicode single-quote delimiters recognized by PowerShell.
+#[cfg(any(windows, test))]
+pub(crate) fn escape_powershell_single_quoted(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}' => {
+                escaped.push(ch);
+                escaped.push(ch);
+            }
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
+}
+
 #[cfg(any(windows, test))]
 pub(crate) fn powershell_history_redirect(directory: &Path, path: &Path) -> String {
-    let root = crate::portable_local_path(directory).replace('\'', "''");
-    let fallback = crate::portable_local_path(path).replace('\'', "''");
+    let root = escape_powershell_single_quoted(&crate::portable_local_path(directory));
+    let fallback = escape_powershell_single_quoted(&crate::portable_local_path(path));
     format!(
         r#"Import-Module PSReadLine -ErrorAction Stop
 & {{
@@ -2357,7 +2499,7 @@ fn open_windows_pipe(pipe_path: &str, stopped: &AtomicBool) -> Result<File, Stri
     }
 }
 
-#[cfg(any(unix, test))]
+#[cfg(test)]
 fn read_control_events(
     reader: &mut impl Read,
     on_event: &mut impl FnMut(TerminalIntegrationControlEvent) -> Result<(), String>,
@@ -2463,13 +2605,13 @@ fn read_control_events(
     }
 }
 
-#[cfg(any(unix, test))]
+#[cfg(test)]
 fn required_field(reader: &mut impl io::BufRead, label: &str) -> Result<String, String> {
     read_field(reader)?
         .ok_or_else(|| format!("TERMINAL_INTEGRATION_TRUNCATED_EVENT: missing {label}"))
 }
 
-#[cfg(any(unix, test))]
+#[cfg(test)]
 fn read_field(reader: &mut impl io::BufRead) -> Result<Option<String>, String> {
     let mut bytes = Vec::new();
     let max_read = (MAX_CONTROL_FIELD_BYTES + 1) as u64;

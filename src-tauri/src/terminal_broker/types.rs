@@ -186,6 +186,12 @@ pub(crate) struct TerminalDisplayFrame {
     pub(crate) text: String,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) enum TerminalDisplayDelivery {
+    Plain(String),
+    Sequenced(TerminalDisplayFrame),
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TerminalDisplaySnapshot {

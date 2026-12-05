@@ -3132,3 +3132,45 @@ fn interactive_agent_input_rejects_chunk_split_destructive_and_remote_privilege_
         .unwrap_err();
     assert_eq!(err, crate::agent_runtime::REMOTE_PRIVILEGE_DENIED);
 }
+
+#[test]
+fn observe_display_delivery_switches_from_plain_to_sequenced_after_snapshot() {
+    let broker = TerminalSessionBroker::enabled_for_test(8, 4096, 4096);
+    let attachment = broker
+        .attach_transport(
+            "display-route-transport",
+            None,
+            TerminalTransportKind::SshPty,
+            TerminalGeometry::new(80, 24),
+        )
+        .unwrap()
+        .unwrap();
+
+    let first = broker
+        .observe_display_delivery("display-route-transport", "before-restore\r\n")
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        first,
+        TerminalDisplayDelivery::Plain(ref text) if text == "before-restore\r\n"
+    ));
+
+    let snapshot = broker
+        .terminal_display_snapshot(
+            "display-route-transport",
+            &attachment.terminal_session_id,
+            attachment.terminal_generation,
+        )
+        .unwrap();
+    assert_eq!(snapshot.through_sequence, 1);
+
+    let second = broker
+        .observe_display_delivery("display-route-transport", "after-restore\r\n")
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        second,
+        TerminalDisplayDelivery::Sequenced(ref frame)
+            if frame.sequence == 2 && frame.text == "after-restore\r\n"
+    ));
+}

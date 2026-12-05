@@ -71,6 +71,33 @@ pub(super) fn accept_raw_frame(
         return Err(counter_exhausted());
     }
 
+    // Validate subscriber state and run fallible downstream observers before
+    // mutating subscriber counters, capture buffer, or frame sequence cursors,
+    // so a failed frame leaves session state consistent.
+    for subscriber in [
+        &record.subscribers.display,
+        &record.subscribers.capture,
+        &record.subscribers.integration,
+        &record.subscribers.screen,
+    ] {
+        if subscriber.status == TerminalSubscriberStatus::Closed {
+            return Err("TERMINAL_BROKER_SUBSCRIBER_CLOSED".into());
+        }
+        if frame.sequence > subscriber.next_sequence {
+            return Err(format!(
+                "TERMINAL_BROKER_OUTPUT_GAP: expected sequence {}, received {}",
+                subscriber.next_sequence, frame.sequence
+            ));
+        }
+    }
+
+    if let Some(screen) = &mut record.screen_model {
+        screen.observe(&frame)?;
+    }
+    if let Some(command) = &record.active_command {
+        command.capture(&frame)?;
+    }
+
     // The display branch is recorded first and receives only the immutable
     // frame bytes. Derived subscribers own separate state and cannot replace
     // the bytes already assigned to display.
@@ -91,13 +118,7 @@ pub(super) fn accept_raw_frame(
     }
     record.subscribers.integration.observe(&frame)?;
     record.subscribers.screen.observe(&frame)?;
-    if let Some(screen) = &mut record.screen_model {
-        screen.observe(&frame)?;
-    }
     record.last_output_at = Instant::now();
-    if let Some(command) = &record.active_command {
-        command.capture(&frame)?;
-    }
 
     record.next_output_sequence = next_output_sequence;
     record.next_byte_offset = next_byte_offset;

@@ -73,13 +73,84 @@ impl CaptureFence {
         } else {
             Vec::new()
         };
+        self.push_into(bytes, Some(&mut output), usize::MAX);
+        output
+    }
+
+    /// Stream bytes through the fence into an optional bounded `sink`, avoiding
+    /// intermediate allocation once capture is truncated or handed off.
+    /// Returns `true` if captured bytes exceeded `limit`.
+    pub fn push_into(
+        &mut self,
+        bytes: &[u8],
+        mut sink: Option<&mut Vec<u8>>,
+        limit: usize,
+    ) -> bool {
+        let mut truncated = false;
+        let tail_limit = self.start.len().max(self.end.len());
         let mut observed = ObservedOsc::default();
-        for byte in bytes {
-            if self.finished() {
-                break;
+        let mut index = 0;
+
+        let push_out = |sink: &mut Option<&mut Vec<u8>>, truncated: &mut bool, slice: &[u8]| {
+            let Some(buf) = sink.as_deref_mut() else {
+                return;
+            };
+            let remaining = limit.saturating_sub(buf.len());
+            let accepted = remaining.min(slice.len());
+            if accepted > 0 {
+                buf.extend_from_slice(&slice[..accepted]);
             }
-            self.tail.push_back(*byte);
-            self.parser.advance(&mut observed, &[*byte]);
+            if accepted < slice.len() {
+                *truncated = true;
+            }
+        };
+
+        while index < bytes.len() && !self.finished() {
+            // `ObservedOsc` only triggers on BEL (`0x07`). Advance non-BEL
+            // spans in bulk through the VTE parser and sliding tail window.
+            let rest = &bytes[index..];
+            let next_bel = rest.iter().position(|&b| b == b'\x07');
+            let bulk_len = match next_bel {
+                Some(0) => 0,
+                Some(pos) => pos,
+                None => rest.len(),
+            };
+            if bulk_len > 0 {
+                let chunk = &bytes[index..index + bulk_len];
+                self.parser.advance(&mut observed, chunk);
+                let total = self.tail.len() + chunk.len();
+                let overflow = total.saturating_sub(tail_limit);
+                if overflow > 0 {
+                    let from_tail = overflow.min(self.tail.len());
+                    if self.started {
+                        if sink.is_some() {
+                            for _ in 0..from_tail {
+                                if let Some(b) = self.tail.pop_front() {
+                                    push_out(&mut sink, &mut truncated, &[b]);
+                                }
+                            }
+                        } else {
+                            self.tail.drain(..from_tail);
+                        }
+                    } else {
+                        self.tail.drain(..from_tail);
+                    }
+                    let from_chunk = overflow - from_tail;
+                    if from_chunk > 0 && self.started {
+                        push_out(&mut sink, &mut truncated, &chunk[..from_chunk]);
+                    }
+                    self.tail.extend(&chunk[from_chunk..]);
+                } else {
+                    self.tail.extend(chunk);
+                }
+                index += bulk_len;
+                continue;
+            }
+
+            let byte = bytes[index];
+            index += 1;
+            self.tail.push_back(byte);
+            self.parser.advance(&mut observed, &[byte]);
             if std::mem::take(&mut observed.osc_1337_seen) {
                 let expected = if self.started { &self.end } else { &self.start };
                 if self.tail.len() >= expected.len()
@@ -92,7 +163,12 @@ impl CaptureFence {
                 {
                     if self.started {
                         self.tail.truncate(self.tail.len() - expected.len());
-                        output.extend(self.tail.drain(..));
+                        if sink.is_some() {
+                            let (front, back) = self.tail.as_slices();
+                            push_out(&mut sink, &mut truncated, front);
+                            push_out(&mut sink, &mut truncated, back);
+                        }
+                        self.tail.clear();
                         self.complete = true;
                     } else {
                         self.tail.clear();
@@ -101,13 +177,47 @@ impl CaptureFence {
                     continue;
                 }
             }
-            if self.tail.len() > self.end.len() {
+            if self.tail.len() > tail_limit {
                 let value = self.tail.pop_front().expect("bounded nonempty tail");
                 if self.started {
-                    output.push(value);
+                    push_out(&mut sink, &mut truncated, &[value]);
                 }
             }
         }
-        output
+        truncated
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn push_into_handles_bulk_non_bel_chunks_bounded_truncation_and_none_sink() {
+        let req = "req-capture-fast-path";
+        let start = marker(req, false);
+        let end = marker(req, true);
+
+        let mut fence = CaptureFence::new(req);
+        let mut sink = Vec::new();
+        let mut stream = Vec::new();
+        stream.extend_from_slice(b"preamble-before-start");
+        stream.extend_from_slice(&start);
+        stream.extend_from_slice(b"hello-world-1234567890");
+        stream.extend_from_slice(&end);
+        stream.extend_from_slice(b"trailing-after-end");
+
+        let truncated = fence.push_into(&stream, Some(&mut sink), 11);
+        assert!(truncated);
+        assert!(fence.complete());
+        assert_eq!(sink, b"hello-world");
+
+        // With `sink = None`, fence must still detect both start and end markers
+        // without allocating any output buffer.
+        let mut discard_fence = CaptureFence::new(req);
+        for chunk in stream.chunks(7) {
+            assert!(!discard_fence.push_into(chunk, None, 0));
+        }
+        assert!(discard_fence.complete());
     }
 }

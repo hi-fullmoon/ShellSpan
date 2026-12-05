@@ -255,6 +255,9 @@ impl SubmissionJournal {
                 .pragma_update(None, "user_version", SCHEMA_VERSION)
                 .map_err(db_error)?;
         }
+        if !new_namespace {
+            let _ = connection.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
+        }
         #[cfg(unix)]
         for parent in [&directory, app_root] {
             fs::File::open(parent)

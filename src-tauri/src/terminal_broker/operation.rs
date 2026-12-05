@@ -529,21 +529,48 @@ impl TerminalCommandOperation {
         if !data.capture_open || frame.sequence < data.capture_start_sequence {
             return Ok(());
         }
-        let native_bytes = data
-            .native_capture
-            .as_mut()
-            .map(|fence| fence.push(&frame.bytes));
-        if let (Some(screen), Some(bytes)) = (&mut data.handoff_screen, &native_bytes) {
-            if !bytes.is_empty() {
-                screen.observe_bytes(frame.sequence, bytes)?;
+        let capture_limit = data.capture_limit;
+        let record_capture = !data.handed_off && !data.capture_truncated;
+        if data.handoff_screen.is_some() {
+            let native_bytes = data
+                .native_capture
+                .as_mut()
+                .map(|fence| fence.push(&frame.bytes));
+            if let (Some(screen), Some(bytes)) = (&mut data.handoff_screen, &native_bytes) {
+                if !bytes.is_empty() {
+                    screen.observe_bytes(frame.sequence, bytes)?;
+                }
             }
-        }
-        let bytes = native_bytes.as_deref().unwrap_or(&frame.bytes);
-        if !data.handed_off && !data.capture_truncated {
-            let remaining = data.capture_limit.saturating_sub(data.capture.len());
-            let accepted = remaining.min(bytes.len());
-            data.capture.extend_from_slice(&bytes[..accepted]);
-            if accepted < bytes.len() {
+            if record_capture {
+                let bytes = native_bytes.as_deref().unwrap_or(&frame.bytes);
+                let remaining = capture_limit.saturating_sub(data.capture.len());
+                let accepted = remaining.min(bytes.len());
+                data.capture.extend_from_slice(&bytes[..accepted]);
+                if accepted < bytes.len() {
+                    data.capture_truncated = true;
+                    TerminalRolloutCounters::increment(&self.counters.truncation);
+                }
+            }
+        } else if data.native_capture.is_some() {
+            let data_ref = &mut *data;
+            let fence = data_ref
+                .native_capture
+                .as_mut()
+                .expect("native_capture checked above");
+            let truncated = if record_capture {
+                fence.push_into(&frame.bytes, Some(&mut data_ref.capture), capture_limit)
+            } else {
+                fence.push_into(&frame.bytes, None, 0)
+            };
+            if truncated {
+                data_ref.capture_truncated = true;
+                TerminalRolloutCounters::increment(&self.counters.truncation);
+            }
+        } else if record_capture {
+            let remaining = capture_limit.saturating_sub(data.capture.len());
+            let accepted = remaining.min(frame.bytes.len());
+            data.capture.extend_from_slice(&frame.bytes[..accepted]);
+            if accepted < frame.bytes.len() {
                 data.capture_truncated = true;
                 TerminalRolloutCounters::increment(&self.counters.truncation);
             }
@@ -557,6 +584,7 @@ impl TerminalCommandOperation {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn native_observation_pending(&self) -> Result<bool, String> {
         let data = self.lock()?;
         Ok(Self::native_observation_pending_locked(&data))
@@ -576,9 +604,23 @@ impl TerminalCommandOperation {
                     && data.source_may_be_enqueued))
     }
 
+    #[cfg(test)]
     pub(crate) fn mark_retained_for_late_receipts(&self) -> Result<(), String> {
         self.lock()?.retained_for_late_receipts = true;
         Ok(())
+    }
+
+    /// Atomically checks whether native late receipts are still pending and marks
+    /// the operation retained under the same lock, preventing a TOCTOU race with
+    /// `retire_foreground_handoff`.
+    pub(crate) fn retain_if_native_observation_pending(&self) -> Result<bool, String> {
+        let mut data = self.lock()?;
+        if Self::native_observation_pending_locked(&data) {
+            data.retained_for_late_receipts = true;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
     }
 
     pub(crate) fn retained_and_settled(&self) -> Result<bool, String> {

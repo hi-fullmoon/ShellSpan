@@ -271,10 +271,11 @@ impl RemoteNativeBash {
             None
         };
         let (parent, remote_now) = resolve_staging_parent(session);
-        cleanup_stale_staging_dirs(&sftp, &parent, remote_now);
         let root = format!("{parent}/.ss-nip-{}", Uuid::new_v4().simple());
         sftp.mkdir(Path::new(&root), 0o700)
             .map_err(|_| "TERMINAL_NATIVE_STARTUP_UNAVAILABLE")?;
+        let owner_uid = sftp.lstat(Path::new(&root)).ok().and_then(|stat| stat.uid);
+        cleanup_stale_staging_dirs(&sftp, &parent, remote_now, owner_uid, &root);
         let result = (|| {
             let module_path = format!("{root}/adapter.so");
             let relay_path = format!("{root}/relay");
@@ -489,10 +490,11 @@ impl RemoteNativeBash {
         )?
         .bind_scoped_zle_core(&core)?;
         let (parent, remote_now) = resolve_staging_parent(session);
-        cleanup_stale_staging_dirs(&sftp, &parent, remote_now);
         let root = format!("{parent}/.ss-nip-{}", Uuid::new_v4().simple());
         sftp.mkdir(Path::new(&root), 0o700)
             .map_err(|_| "TERMINAL_NATIVE_STARTUP_UNAVAILABLE")?;
+        let owner_uid = sftp.lstat(Path::new(&root)).ok().and_then(|stat| stat.uid);
+        cleanup_stale_staging_dirs(&sftp, &parent, remote_now, owner_uid, &root);
         let result = (|| {
             sftp.mkdir(Path::new(&format!("{root}/scoped")), 0o700)
                 .map_err(|_| "TERMINAL_NATIVE_SCOPED_CORE_UNAVAILABLE")?;
@@ -707,6 +709,7 @@ impl RemoteNativeBash {
             let _ = control.close();
         }
         let previous_timeout = session.timeout();
+        let was_blocking = session.is_blocking();
         session.set_timeout(if previous_timeout == 0 {
             1500
         } else {
@@ -716,6 +719,7 @@ impl RemoteNativeBash {
         if let Ok(sftp) = session.sftp() {
             cleanup(&sftp, &self.root);
         }
+        session.set_blocking(was_blocking);
         session.set_timeout(previous_timeout);
     }
 }
@@ -914,7 +918,13 @@ fn is_staging_dir_name(name: &str) -> bool {
         .is_some_and(|hex| hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-fn cleanup_stale_staging_dirs(sftp: &ssh2::Sftp, parent: &str, remote_now_secs: Option<u64>) {
+fn cleanup_stale_staging_dirs(
+    sftp: &ssh2::Sftp,
+    parent: &str,
+    remote_now_secs: Option<u64>,
+    owner_uid: Option<u32>,
+    current_root: &str,
+) {
     // Only compare remote mtimes against the remote host's own clock so clock
     // skew between local and remote machines can never evict live sessions.
     let Some(now) = remote_now_secs else {
@@ -935,10 +945,18 @@ fn cleanup_stale_staging_dirs(sftp: &ssh2::Sftp, parent: &str, remote_now_secs: 
         if !is_staging_dir_name(name) {
             continue;
         }
+        if path.to_str() == Some(current_root) {
+            continue;
+        }
         // Use lstat and require S_IFDIR so a planted symlink in /tmp is never followed.
         let Ok(lstat) = sftp.lstat(&path) else {
             continue;
         };
+        if let Some(uid) = owner_uid {
+            if lstat.uid != Some(uid) {
+                continue;
+            }
+        }
         let is_real_dir = lstat.perm.is_some_and(|mode| (mode & 0o170000) == 0o040000);
         if !is_real_dir {
             continue;

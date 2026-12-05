@@ -579,16 +579,20 @@ impl RemoteVimBridge {
             Err(error)
                 if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) =>
             {
-                return Ok(false)
+                0
             }
             Err(_) => return Err(()),
         };
-        self.input.extend_from_slice(&buffer[..count]);
+        if count > 0 {
+            self.input.extend_from_slice(&buffer[..count]);
+        }
+        let mut decoded_any = false;
         while let Some(line) = self.decoder.decode(&mut self.input).map_err(|_| ())? {
             let message: WireMessage = serde_json::from_str(&line).map_err(|_| ())?;
             self.receive(message)?;
+            decoded_any = true;
         }
-        Ok(count > 0)
+        Ok(count > 0 || decoded_any)
     }
 
     fn receive(&mut self, wire: WireMessage) -> Result<(), ()> {

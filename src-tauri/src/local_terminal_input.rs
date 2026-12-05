@@ -2,9 +2,7 @@ use crate::terminal_integration::TerminalShellKind;
 use portable_pty::MasterPty;
 use std::io::Write;
 
-#[cfg(target_os = "macos")]
 mod pump;
-#[cfg(target_os = "macos")]
 pub(crate) use pump::LocalInputPump;
 
 #[cfg(unix)]

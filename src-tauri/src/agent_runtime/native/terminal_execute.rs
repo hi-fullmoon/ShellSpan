@@ -985,8 +985,8 @@ impl TerminalExecuteRegistry {
         self.broker
             .activate_waiting_command(session_id, &operation)?;
         if let Err(error) = revalidate(TerminalExecuteValidationStage::InputWrite) {
-            let command_id = operation.command_id()?;
-            let _ = self.broker.mark_command_uncertain(session_id, &command_id);
+            // No input bytes have been written yet; let finish_registration retire
+            // the waiting command cleanly instead of falsely marking it Uncertain.
             let _ = self.finish_registration(
                 session_id,
                 agent_session_id,
@@ -1300,10 +1300,9 @@ impl TerminalExecuteRegistry {
             std::thread::sleep(CAPTURE_DRAIN_GRACE);
         }
         let mut snapshot = operation.snapshot_for_result()?;
-        if operation.native_observation_pending()? {
+        if operation.retain_if_native_observation_pending()? {
             // Unknown is a completed wait, not a completed operation. Keep its
             // capture fence, coordinator and revoking lease for late receipts.
-            let _ = operation.mark_retained_for_late_receipts();
             guard.armed = false;
             return Ok(snapshot);
         }
@@ -1660,8 +1659,10 @@ impl TerminalExecuteRegistry {
                 })
                 .cloned();
             if let Some(registration) = registration {
-                if registration.operation.native_observation_pending()? {
-                    let _ = registration.operation.mark_retained_for_late_receipts();
+                if registration
+                    .operation
+                    .retain_if_native_observation_pending()?
+                {
                     return Ok(());
                 }
             }
@@ -1685,9 +1686,18 @@ impl TerminalExecuteRegistry {
         {
             let _ = self.broker.retire_command(session_id, &command_id);
         }
-        let _ = self
-            .leases
-            .release(session_id, agent_session_id, task_id, operation_id, reason);
+        if reason == TerminalLeaseReleaseReason::TakenOver {
+            let _ = self.leases.release_after_takeover(
+                session_id,
+                agent_session_id,
+                task_id,
+                operation_id,
+            );
+        } else {
+            let _ =
+                self.leases
+                    .release(session_id, agent_session_id, task_id, operation_id, reason);
+        }
         Ok(())
     }
 }

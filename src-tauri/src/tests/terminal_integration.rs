@@ -651,6 +651,64 @@ fn posix_same_uid_reopen_is_documented_out_of_scope_tampering() {
     drop(integration);
 }
 
+#[cfg(unix)]
+#[test]
+fn posix_stop_exits_without_deadlock_or_forged_event_after_truncated_record() {
+    use std::sync::{Arc, Mutex};
+
+    let (_fixture, integration) = prepare_test_integration(TerminalShellKind::Zsh);
+    let fifo = integration.bootstrap_root.path().join("control");
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&events);
+    let (closed_tx, closed_rx) = std::sync::mpsc::channel();
+    let handle = integration.start_reader(
+        move |event| {
+            captured.lock().unwrap().push(event);
+            Ok(())
+        },
+        move |error| {
+            let _ = closed_tx.send(error);
+        },
+    );
+
+    let mut writer = File::options().write(true).open(&fifo).unwrap();
+    // Write only kind + command line, omitting the trailing cwd field as if the
+    // shell died mid-event.
+    writer.write_all(b"S\0echo partial\0").unwrap();
+    writer.flush().unwrap();
+    thread::sleep(Duration::from_millis(20));
+
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let dropper = thread::spawn(move || {
+        drop(handle);
+        let _ = done_tx.send(());
+    });
+    assert!(
+        done_rx.recv_timeout(Duration::from_secs(2)).is_ok(),
+        "stopping unix FIFO reader deadlocked after truncated multi-field record"
+    );
+    dropper.join().unwrap();
+    drop(writer);
+    assert_eq!(
+        closed_rx.recv_timeout(Duration::from_secs(1)).unwrap(),
+        None
+    );
+    assert!(
+        events.lock().unwrap().is_empty(),
+        "stop must not forge a CommandStart event from shutdown wake bytes"
+    );
+}
+
+#[test]
+fn powershell_single_quote_escaping_doubles_ascii_and_unicode_quotes() {
+    let input = "C:\\Users\\O'Brien\\O\u{2018}A\u{2019}B\u{201a}C\u{201b}D";
+    let escaped = escape_powershell_single_quoted(input);
+    assert_eq!(
+        escaped,
+        "C:\\Users\\O''Brien\\O\u{2018}\u{2018}A\u{2019}\u{2019}B\u{201a}\u{201a}C\u{201b}\u{201b}D"
+    );
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn wait_until(timeout: Duration, mut predicate: impl FnMut() -> bool) {
     use std::time::Instant;

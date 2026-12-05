@@ -1596,39 +1596,50 @@ impl AgentRuntime {
                 return Err("terminal reconnect requires a settled turn".into());
             }
         }
+        let validate_identity = |target: &super::AgentSessionTarget,
+                                 state: &crate::models::SessionTargetState|
+         -> Result<(), String> {
+            let local = target.kind == "local";
+            if state.status != crate::models::SessionStatus::Connected
+                || (local
+                    && (state.terminal_kind != crate::models::SessionTerminalKind::Local
+                        || state.identity.host != "local"))
+                || (!local
+                    && (target.kind != "remote"
+                        || state.terminal_kind != crate::models::SessionTerminalKind::Remote
+                        || target.host.as_deref() != Some(state.identity.host.as_str())
+                        || target.port != Some(state.identity.port)
+                        || target.username.as_deref() != Some(state.identity.username.as_str())))
+            {
+                return Err(
+                    "TERMINAL_RECONNECT_UNVERIFIED: requires the same connected identity".into(),
+                );
+            }
+            Ok(())
+        };
+        // Pre-validate session identity without holding SessionManager::registry
+        // across BrokerState or TerminalLeaseManager locks (lock order is always
+        // TerminalLeaseManager -> BrokerState -> SessionManager::registry).
+        terminals.with_reconnect_targets(
+            previous_session_id,
+            terminal_session_id,
+            |_previous, state| validate_identity(&target, &state),
+        )?;
+        if self.native_engine.has_terminal_lease(previous_session_id)?
+            || self.native_engine.has_terminal_lease(terminal_session_id)?
+        {
+            return Err("terminal reconnect requires no execution lease".into());
+        }
+        let replacement = self.native_engine.verify_reconnect_transport(
+            previous_session_id,
+            terminal_session_id,
+            snapshot.header.execution_surface == super::AgentExecutionSurface::BoundTerminal,
+        )?;
         terminals.with_reconnect_targets(
             previous_session_id,
             terminal_session_id,
             |previous, state| {
-                let local = target.kind == "local";
-                if state.status != crate::models::SessionStatus::Connected
-                    || (local
-                        && (state.terminal_kind != crate::models::SessionTerminalKind::Local
-                            || state.identity.host != "local"))
-                    || (!local
-                        && (target.kind != "remote"
-                            || state.terminal_kind != crate::models::SessionTerminalKind::Remote
-                            || target.host.as_deref() != Some(state.identity.host.as_str())
-                            || target.port != Some(state.identity.port)
-                            || target.username.as_deref()
-                                != Some(state.identity.username.as_str())))
-                {
-                    return Err(
-                        "TERMINAL_RECONNECT_UNVERIFIED: requires the same connected identity"
-                            .into(),
-                    );
-                }
-                if self.native_engine.has_terminal_lease(previous_session_id)?
-                    || self.native_engine.has_terminal_lease(terminal_session_id)?
-                {
-                    return Err("terminal reconnect requires no execution lease".into());
-                }
-                let replacement = self.native_engine.verify_reconnect_transport(
-                    previous_session_id,
-                    terminal_session_id,
-                    snapshot.header.execution_surface
-                        == super::AgentExecutionSurface::BoundTerminal,
-                )?;
+                validate_identity(&target, &state)?;
                 if !replacement
                     && previous.is_some_and(|state| {
                         matches!(

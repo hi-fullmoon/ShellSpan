@@ -5,10 +5,167 @@ use super::{
     registration::{file_sha, VerifiedNativeProfile},
 };
 use serde::Deserialize;
-use std::{collections::HashMap, fs, path::Path};
+use std::{collections::HashMap, fs, path::Path, sync::OnceLock};
 
 pub(crate) const ZLE_ACCEPT_KEY: &[u8] = b"\x18\x1d";
 pub(crate) const BASH_ACCEPT_KEY: &[u8] = b"\x18a";
+
+fn embedded_common_source_hashes() -> &'static [(&'static str, String)] {
+    static HASHES: OnceLock<Vec<(&'static str, String)>> = OnceLock::new();
+    HASHES.get_or_init(|| {
+        [
+            (
+                "src-tauri/native-input-editors/Cargo.toml",
+                include_str!("../../native-input-editors/Cargo.toml"),
+            ),
+            (
+                "src-tauri/native-input-editors/Cargo.lock",
+                include_str!("../../native-input-editors/Cargo.lock"),
+            ),
+            (
+                "src-tauri/native-input-editors/src/lib.rs",
+                include_str!("../../native-input-editors/src/lib.rs"),
+            ),
+            (
+                "src-tauri/native-input-editors/src/ffi.rs",
+                include_str!("../../native-input-editors/src/ffi.rs"),
+            ),
+            (
+                "src-tauri/native-input-editors/zle.c",
+                include_str!("../../native-input-editors/zle.c"),
+            ),
+            (
+                "src-tauri/native-input-editors/zle.zsh",
+                include_str!("../../native-input-editors/zle.zsh"),
+            ),
+            (
+                "src-tauri/native-input-editors/psreadline.cs",
+                include_str!("../../native-input-editors/psreadline.cs"),
+            ),
+            (
+                "src-tauri/native-input-editors/psreadline.ps1",
+                include_str!("../../native-input-editors/psreadline.ps1"),
+            ),
+            (
+                "src-tauri/src/terminal_command/protocol.rs",
+                include_str!("protocol.rs"),
+            ),
+            (
+                "src-tauri/src/terminal_jobs.rs",
+                include_str!("../terminal_jobs.rs"),
+            ),
+            (
+                "src-tauri/src/terminal_jobs.ps1",
+                include_str!("../terminal_jobs.ps1"),
+            ),
+            (
+                "src-tauri/src/terminal_job_host.cs",
+                include_str!("../terminal_job_host.cs"),
+            ),
+            (
+                "src-tauri/src/terminal_console_signals.cs",
+                include_str!("../terminal_console_signals.cs"),
+            ),
+        ]
+        .into_iter()
+        .map(|(path, contents)| (path, nip::sha(contents)))
+        .collect()
+    })
+}
+
+fn embedded_target_source_hashes(target: &str) -> &'static [(&'static str, String)] {
+    match target {
+        "windows-x64" => {
+            static HASHES: OnceLock<Vec<(&'static str, String)>> = OnceLock::new();
+            HASHES.get_or_init(|| {
+                [
+                    (
+                        "src-tauri/resources/powershell/PSReadLine/2.4.5/ShellSpan.Build.json",
+                        include_str!(
+                            "../../resources/powershell/PSReadLine/2.4.5/ShellSpan.Build.json"
+                        ),
+                    ),
+                    (
+                        "src-tauri/resources/conpty/1.25.260930003/pin.json",
+                        include_str!("../../resources/conpty/1.25.260930003/pin.json"),
+                    ),
+                ]
+                .into_iter()
+                .map(|(path, contents)| (path, nip::sha(contents)))
+                .collect()
+            })
+        }
+        "macos-arm64" => {
+            static HASHES: OnceLock<Vec<(&'static str, String)>> = OnceLock::new();
+            HASHES.get_or_init(|| {
+                [
+                    (
+                        "scripts/native-input/acceptance/build.mjs",
+                        include_str!("../../../scripts/native-input/acceptance/build.mjs"),
+                    ),
+                    (
+                        "scripts/native-input/acceptance/zsh-build-check.c",
+                        include_str!("../../../scripts/native-input/acceptance/zsh-build-check.c"),
+                    ),
+                    (
+                        "scripts/native-input/integration/resource-paths.mjs",
+                        include_str!(
+                            "../../../scripts/native-input/integration/resource-paths.mjs"
+                        ),
+                    ),
+                ]
+                .into_iter()
+                .map(|(path, contents)| (path, nip::sha(contents)))
+                .collect()
+            })
+        }
+        "linux-aarch64-glibc-2.36" => {
+            static HASHES: OnceLock<Vec<(&'static str, String)>> = OnceLock::new();
+            HASHES.get_or_init(|| {
+                [
+                    (
+                        "src-tauri/native-input-adapter/Cargo.toml",
+                        include_str!("../../native-input-adapter/Cargo.toml"),
+                    ),
+                    (
+                        "src-tauri/native-input-adapter/Cargo.lock",
+                        include_str!("../../native-input-adapter/Cargo.lock"),
+                    ),
+                    (
+                        "src-tauri/native-input-adapter/src/bin/native-input-relay.rs",
+                        include_str!("../../native-input-adapter/src/bin/native-input-relay.rs"),
+                    ),
+                    (
+                        "scripts/native-input/acceptance/linux-build.sh",
+                        include_str!("../../../scripts/native-input/acceptance/linux-build.sh"),
+                    ),
+                    (
+                        "scripts/native-input/acceptance/publish-linux.py",
+                        include_str!("../../../scripts/native-input/acceptance/publish-linux.py"),
+                    ),
+                    (
+                        "scripts/native-input/build_paths.py",
+                        include_str!("../../../scripts/native-input/build_paths.py"),
+                    ),
+                    (
+                        "scripts/native-input/integration/resource-paths.mjs",
+                        include_str!(
+                            "../../../scripts/native-input/integration/resource-paths.mjs"
+                        ),
+                    ),
+                    (
+                        "scripts/native-input/acceptance/zsh-build-check.c",
+                        include_str!("../../../scripts/native-input/acceptance/zsh-build-check.c"),
+                    ),
+                ]
+                .into_iter()
+                .map(|(path, contents)| (path, nip::sha(contents)))
+                .collect()
+            })
+        }
+        _ => &[],
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -120,142 +277,14 @@ pub(crate) fn read_catalogue(root: &Path, target: &str) -> Result<Vec<EditorArti
     if catalogue.version != 1 || catalogue.profiles.len() > 8 {
         return Err("TERMINAL_NATIVE_MANIFEST_INVALID".into());
     }
-    for (path, contents) in [
-        (
-            "src-tauri/native-input-editors/Cargo.toml",
-            include_str!("../../native-input-editors/Cargo.toml"),
-        ),
-        (
-            "src-tauri/native-input-editors/Cargo.lock",
-            include_str!("../../native-input-editors/Cargo.lock"),
-        ),
-        (
-            "src-tauri/native-input-editors/src/lib.rs",
-            include_str!("../../native-input-editors/src/lib.rs"),
-        ),
-        (
-            "src-tauri/native-input-editors/src/ffi.rs",
-            include_str!("../../native-input-editors/src/ffi.rs"),
-        ),
-        (
-            "src-tauri/native-input-editors/zle.c",
-            include_str!("../../native-input-editors/zle.c"),
-        ),
-        (
-            "src-tauri/native-input-editors/zle.zsh",
-            include_str!("../../native-input-editors/zle.zsh"),
-        ),
-        (
-            "src-tauri/native-input-editors/psreadline.cs",
-            include_str!("../../native-input-editors/psreadline.cs"),
-        ),
-        (
-            "src-tauri/native-input-editors/psreadline.ps1",
-            include_str!("../../native-input-editors/psreadline.ps1"),
-        ),
-        (
-            "src-tauri/src/terminal_command/protocol.rs",
-            include_str!("protocol.rs"),
-        ),
-        (
-            "src-tauri/src/terminal_jobs.rs",
-            include_str!("../terminal_jobs.rs"),
-        ),
-        (
-            "src-tauri/src/terminal_jobs.ps1",
-            include_str!("../terminal_jobs.ps1"),
-        ),
-        (
-            "src-tauri/src/terminal_job_host.cs",
-            include_str!("../terminal_job_host.cs"),
-        ),
-        (
-            "src-tauri/src/terminal_console_signals.cs",
-            include_str!("../terminal_console_signals.cs"),
-        ),
-    ] {
-        if catalogue.sources.get(path) != Some(&nip::sha(contents)) {
+    for (path, expected_sha) in embedded_common_source_hashes() {
+        if catalogue.sources.get(*path) != Some(expected_sha) {
             return Err("TERMINAL_NATIVE_STALE_ARTIFACTS".into());
         }
     }
-    if target == "windows-x64"
-        && catalogue
-            .sources
-            .get("src-tauri/resources/powershell/PSReadLine/2.4.5/ShellSpan.Build.json")
-            != Some(&nip::sha(include_str!(
-                "../../resources/powershell/PSReadLine/2.4.5/ShellSpan.Build.json"
-            )))
-    {
-        return Err("TERMINAL_NATIVE_STALE_ARTIFACTS".into());
-    }
-    if target == "windows-x64"
-        && catalogue
-            .sources
-            .get("src-tauri/resources/conpty/1.25.260930003/pin.json")
-            != Some(&nip::sha(include_str!(
-                "../../resources/conpty/1.25.260930003/pin.json"
-            )))
-    {
-        return Err("TERMINAL_NATIVE_STALE_ARTIFACTS".into());
-    }
-    if target == "macos-arm64" {
-        for (path, contents) in [
-            (
-                "scripts/native-input/acceptance/build.mjs",
-                include_str!("../../../scripts/native-input/acceptance/build.mjs"),
-            ),
-            (
-                "scripts/native-input/acceptance/zsh-build-check.c",
-                include_str!("../../../scripts/native-input/acceptance/zsh-build-check.c"),
-            ),
-            (
-                "scripts/native-input/integration/resource-paths.mjs",
-                include_str!("../../../scripts/native-input/integration/resource-paths.mjs"),
-            ),
-        ] {
-            if catalogue.sources.get(path) != Some(&nip::sha(contents)) {
-                return Err("TERMINAL_NATIVE_STALE_ARTIFACTS".into());
-            }
-        }
-    }
-    if target == "linux-aarch64-glibc-2.36" {
-        for (path, contents) in [
-            (
-                "src-tauri/native-input-adapter/Cargo.toml",
-                include_str!("../../native-input-adapter/Cargo.toml"),
-            ),
-            (
-                "src-tauri/native-input-adapter/Cargo.lock",
-                include_str!("../../native-input-adapter/Cargo.lock"),
-            ),
-            (
-                "src-tauri/native-input-adapter/src/bin/native-input-relay.rs",
-                include_str!("../../native-input-adapter/src/bin/native-input-relay.rs"),
-            ),
-            (
-                "scripts/native-input/acceptance/linux-build.sh",
-                include_str!("../../../scripts/native-input/acceptance/linux-build.sh"),
-            ),
-            (
-                "scripts/native-input/acceptance/publish-linux.py",
-                include_str!("../../../scripts/native-input/acceptance/publish-linux.py"),
-            ),
-            (
-                "scripts/native-input/build_paths.py",
-                include_str!("../../../scripts/native-input/build_paths.py"),
-            ),
-            (
-                "scripts/native-input/integration/resource-paths.mjs",
-                include_str!("../../../scripts/native-input/integration/resource-paths.mjs"),
-            ),
-            (
-                "scripts/native-input/acceptance/zsh-build-check.c",
-                include_str!("../../../scripts/native-input/acceptance/zsh-build-check.c"),
-            ),
-        ] {
-            if catalogue.sources.get(path) != Some(&nip::sha(contents)) {
-                return Err("TERMINAL_NATIVE_STALE_ARTIFACTS".into());
-            }
+    for (path, expected_sha) in embedded_target_source_hashes(target) {
+        if catalogue.sources.get(*path) != Some(expected_sha) {
+            return Err("TERMINAL_NATIVE_STALE_ARTIFACTS".into());
         }
     }
     for artifact in &catalogue.profiles {

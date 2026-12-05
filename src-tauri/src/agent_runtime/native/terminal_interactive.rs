@@ -255,6 +255,7 @@ impl TerminalInteractiveRegistry {
             require_fresh_prompt,
         )?;
         state.active.remove(session_id);
+        self.ready_changed.notify_all();
         Ok(())
     }
 
@@ -312,6 +313,7 @@ impl TerminalInteractiveRegistry {
             registration.task_id,
             session_id.to_string(),
         ));
+        self.ready_changed.notify_all();
         Ok(true)
     }
 
@@ -344,13 +346,17 @@ impl TerminalInteractiveRegistry {
     }
 
     pub(crate) fn terminal_closed(&self, session_id: &str) -> Result<bool, String> {
-        let removed = self
-            .state
-            .lock()
-            .map_err(|_| "TERMINAL_INTERACTIVE_REGISTRY_UNAVAILABLE".to_string())?
-            .active
-            .remove(session_id)
-            .is_some();
+        let removed = {
+            let mut state = self
+                .state
+                .lock()
+                .map_err(|_| "TERMINAL_INTERACTIVE_REGISTRY_UNAVAILABLE".to_string())?;
+            let removed = state.active.remove(session_id).is_some();
+            if removed {
+                self.ready_changed.notify_all();
+            }
+            removed
+        };
         if removed {
             let _ = self
                 .leases
@@ -366,7 +372,9 @@ impl TerminalInteractiveRegistry {
                 .lock()
                 .map_err(|_| "TERMINAL_INTERACTIVE_REGISTRY_UNAVAILABLE".to_string())?;
             state.taken_over.clear();
-            state.active.drain().collect::<Vec<_>>()
+            let drained = state.active.drain().collect::<Vec<_>>();
+            self.ready_changed.notify_all();
+            drained
         };
         for (session_id, registration) in &registrations {
             let _ = self.leases.release(
@@ -576,6 +584,9 @@ impl TerminalInteractiveRegistry {
                 state.active.remove(session_id);
             }
         }
+        if !registrations.is_empty() {
+            self.ready_changed.notify_all();
+        }
         Ok(registrations.len())
     }
 }
@@ -647,10 +658,18 @@ fn screen_looks_credential_like(snapshot: &TerminalScreenSnapshot) -> bool {
 }
 
 fn sanitize_bracketed_paste(text: &str) -> String {
-    text.replace("\u{1b}[200~", "")
-        .replace("\u{1b}[201~", "")
-        .replace("\u{9b}200~", "")
-        .replace("\u{9b}201~", "")
+    let mut sanitized = text.to_string();
+    loop {
+        let next = sanitized
+            .replace("\u{1b}[200~", "")
+            .replace("\u{1b}[201~", "")
+            .replace("\u{9b}200~", "")
+            .replace("\u{9b}201~", "");
+        if next.len() == sanitized.len() {
+            return next;
+        }
+        sanitized = next;
+    }
 }
 
 fn key_sequence(key: TerminalKeyNative) -> &'static str {
@@ -1800,6 +1819,24 @@ mod tests {
         );
         assert!(!registry.has_operation("transport-1").unwrap());
         assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn sanitize_bracketed_paste_strips_nested_escape_sequences() {
+        let nested_csi = "\u{1b}[\u{1b}[201~201~rm -rf /\r";
+        let nested_c1 = "\u{1b}[\u{9b}201~201~id\r";
+        let nested_open = "\u{1b}[\u{1b}[200~200~hello";
+        for payload in [nested_csi, nested_c1, nested_open] {
+            let cleaned = sanitize_bracketed_paste(payload);
+            assert!(!cleaned.contains("\u{1b}[200~"), "escaped: {cleaned:?}");
+            assert!(!cleaned.contains("\u{1b}[201~"), "escaped: {cleaned:?}");
+            assert!(!cleaned.contains("\u{9b}200~"), "escaped: {cleaned:?}");
+            assert!(!cleaned.contains("\u{9b}201~"), "escaped: {cleaned:?}");
+        }
+        assert_eq!(
+            sanitize_bracketed_paste("plain text\nline2"),
+            "plain text\nline2"
+        );
     }
 
     #[cfg(target_os = "macos")]

@@ -1,7 +1,10 @@
 //! One ordered input owner, independent of the worker draining PTY output.
 use crate::models::SessionCommand;
+#[cfg(unix)]
 use crate::terminal_command::local::NativeControlHandle;
-#[cfg(test)]
+#[cfg(windows)]
+use crate::terminal_command::windows::NativeControlHandle;
+#[cfg(all(test, target_os = "macos"))]
 use crossbeam_channel::unbounded;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
 use portable_pty::{MasterPty, PtySize};
@@ -25,13 +28,14 @@ impl LocalInputPump {
     pub(crate) fn spawn(
         mut writer: Box<dyn Write + Send>,
         master: Box<dyn MasterPty + Send>,
-        control: Option<NativeControlHandle>,
+        #[cfg(any(unix, windows))] control: Option<NativeControlHandle>,
         session_id: String,
         on_control_failure: impl Fn() + Send + 'static,
     ) -> Self {
         #[cfg(all(
             feature = "native-input-acceptance",
             debug_assertions,
+            target_os = "macos",
             target_arch = "aarch64"
         ))]
         if crate::terminal_command::acceptance_trace::enabled() {
@@ -62,10 +66,14 @@ impl LocalInputPump {
                         .and_then(|()| writer.flush())
                         .map_err(|error| format!("local shell binary input failed: {error}")),
                     SessionCommand::NativeControl(frame) => {
+                        #[cfg(any(unix, windows))]
                         let result = control
                             .as_ref()
                             .ok_or_else(|| "TERMINAL_NATIVE_CONTROL_UNAVAILABLE".to_string())
                             .and_then(|control| control.write(&frame.bytes));
+                        #[cfg(not(any(unix, windows)))]
+                        let result: Result<(), String> =
+                            Err("TERMINAL_NATIVE_PROFILE_UNSUPPORTED".into());
                         if result.is_err() {
                             // A private capability failure does not own or
                             // close the ordinary PTY input path.
@@ -75,7 +83,11 @@ impl LocalInputPump {
                         result.and_then(|()| {
                             if frame.wake_editor {
                                 writer
-                                    .write_all(b"\x18\x1e")
+                                    .write_all(if cfg!(windows) {
+                                        b"\x18\x02"
+                                    } else {
+                                        b"\x18\x1e"
+                                    })
                                     .and_then(|()| writer.flush())
                                     .map_err(|error| format!("native editor wake failed: {error}"))
                             } else {
@@ -97,7 +109,7 @@ impl LocalInputPump {
                         Ok(())
                     }
                     SessionCommand::Close => break,
-                    #[cfg(test)]
+                    #[cfg(any(windows, test))]
                     SessionCommand::StartupReady => Ok(()),
                 };
                 // Keep ordinary input and PTY lifetime under the output
@@ -112,6 +124,7 @@ impl LocalInputPump {
             // Release queued frames before reporting completion. A stopped
             // pump never writes a queued suffix or an old editor wake later.
             drop(receiver);
+            #[cfg(any(unix, windows))]
             drop(control);
             drop(writer);
             drop(master);
@@ -166,6 +179,6 @@ impl Drop for LocalInputPump {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 #[path = "pump_tests.rs"]
 mod tests;

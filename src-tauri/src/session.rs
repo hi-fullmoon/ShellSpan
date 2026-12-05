@@ -230,6 +230,7 @@ impl RemoteSshShellIntegration {
 
     fn cleanup_files(&mut self, session: &Session) {
         let previous_timeout = session.timeout();
+        let was_blocking = session.is_blocking();
         session.set_timeout(if previous_timeout == 0 {
             1500
         } else {
@@ -244,6 +245,7 @@ impl RemoteSshShellIntegration {
                 &self.fifo_path,
             );
         }
+        session.set_blocking(was_blocking);
         session.set_timeout(previous_timeout);
     }
 
@@ -382,20 +384,35 @@ fn detect_remote_login_shell_identity(
     session: &Session,
     username: &str,
 ) -> Result<RemoteLoginShellIdentity, String> {
-    let sftp = session
-        .sftp()
-        .map_err(|error| format!("failed to inspect remote login shell: {error}"))?;
-    let file = sftp
-        .open(Path::new("/etc/passwd"))
-        .map_err(|error| format!("failed to open remote account database: {error}"))?;
-    let mut contents = String::new();
-    file.take(1_048_577)
-        .read_to_string(&mut contents)
-        .map_err(|error| format!("failed to read remote account database: {error}"))?;
-    if contents.len() > 1_048_576 {
-        return Err("remote account database exceeds the integration inspection limit".into());
+    let sftp_error = match session.sftp() {
+        Ok(sftp) => match sftp.open(Path::new("/etc/passwd")) {
+            Ok(file) => {
+                let mut contents = String::new();
+                match file.take(1_048_577).read_to_string(&mut contents) {
+                    Ok(_) if contents.len() > 1_048_576 => {
+                        "remote account database exceeds the integration inspection limit"
+                            .to_string()
+                    }
+                    Ok(_) => match parse_remote_login_shell_identity(&contents, username) {
+                        Ok(identity) => return Ok(identity),
+                        Err(error) => error,
+                    },
+                    Err(error) => format!("failed to read remote account database: {error}"),
+                }
+            }
+            Err(error) => format!("failed to open remote account database: {error}"),
+        },
+        Err(error) => format!("failed to inspect remote login shell: {error}"),
+    };
+    // Fall back to `getent passwd` for NSS/LDAP/AD/SSSD accounts absent from /etc/passwd.
+    if username.is_empty() || username.contains('\0') {
+        return Err(sftp_error);
     }
-    parse_remote_login_shell_identity(&contents, username)
+    let quoted_user = format!("'{}'", username.replace('\'', "'\\''"));
+    let command = format!("getent passwd -- {quoted_user}");
+    let output = read_ssh_setup_command(session, &command).map_err(|_| sftp_error.clone())?;
+    let text = String::from_utf8(output).map_err(|_| sftp_error.clone())?;
+    parse_remote_login_shell_identity(&text, username).map_err(|_| sftp_error)
 }
 
 fn parse_remote_login_shell_identity(
@@ -1325,9 +1342,10 @@ pub(crate) fn run_ssh_session<C: FnOnce() -> Result<(), String> + Send>(
                     }
                 },
             );
-            if aborted.get() {
-                // On cancellation with a packet in flight, the socket is
-                // already shut down. Do not start SFTP or a second SSH write.
+            if aborted.get() || result.is_err() {
+                // On cancellation or transport error, the peer may be unreachable;
+                // skip blocking remote SFTP teardown that would hang session exit.
+                aborted.set(true);
                 drop(remote_integration.take());
             }
             result
@@ -1561,6 +1579,7 @@ fn session_loop(
     initial_pty_output: Vec<u8>,
     aborted: &Cell<bool>,
 ) -> Result<Option<String>, String> {
+    let initial_for_recovery = initial_pty_output.clone();
     let mut pending_bytes = initial_pty_output;
     let mut pending_output = String::new();
     drain_decoded_output(&mut pending_bytes, &mut pending_output);
@@ -1575,6 +1594,7 @@ fn session_loop(
         wake,
         output_ready,
         output_paused,
+        &initial_for_recovery,
         &mut pending_bytes,
         &mut pending_output,
         output_wait_started,
@@ -1768,6 +1788,7 @@ fn session_loop_inner(
     wake: &SessionWakeSource,
     output_ready: &AtomicBool,
     output_paused: &AtomicBool,
+    initial_pty_output: &[u8],
     pending_bytes: &mut Vec<u8>,
     pending_output: &mut String,
     output_wait_started: Instant,
@@ -1777,6 +1798,7 @@ fn session_loop_inner(
     vim_bridge: &mut Option<RemoteVimBridge>,
     aborted: &Cell<bool>,
 ) -> Result<Option<String>, String> {
+    const SSH_WRITE_QUEUE_MAX_BYTES: usize = 4 * 1024 * 1024;
     let mut buffer = [0u8; 8192];
     let mut tty_recovery = native_integration
         .as_deref()
@@ -1797,6 +1819,19 @@ fn session_loop_inner(
             )
         });
     let mut writes = VecDeque::new();
+    if !initial_pty_output.is_empty() {
+        if let Some((recovery, native)) = tty_recovery.as_mut() {
+            if let Some(bytes) = recovery.observe_ssh(initial_pty_output) {
+                writes.push_back(SshWrite::Data {
+                    payload: SshPayload::TtyReply {
+                        bytes,
+                        native: *native,
+                    },
+                    offset: 0,
+                });
+            }
+        }
+    }
     let mut retry = None;
     let mut next_keepalive_at =
         Instant::now() + normalize_keepalive_delay(SSH_SESSION_KEEPALIVE_INTERVAL_SECS);
@@ -1834,15 +1869,38 @@ fn session_loop_inner(
             }
         }
 
+        let queued_write_bytes = |writes: &VecDeque<SshWrite>| -> usize {
+            writes
+                .iter()
+                .map(|item| match item {
+                    SshWrite::Data { payload, offset } => {
+                        payload.bytes().len().saturating_sub(*offset)
+                    }
+                    SshWrite::Resize { .. } => 0,
+                })
+                .sum()
+        };
         for command in coalesce_session_commands(pending_commands) {
             match command {
                 SessionCommand::Write(data) => {
                     if !data.is_empty() {
+                        if queued_write_bytes(&writes).saturating_add(data.len())
+                            > SSH_WRITE_QUEUE_MAX_BYTES
+                        {
+                            warn!("Dropping SSH write because outbound queue exceeded {SSH_WRITE_QUEUE_MAX_BYTES} bytes session_id={session_id}");
+                            continue;
+                        }
                         writes.push_back(SshWrite::pty(data.into_bytes()));
                     }
                 }
                 SessionCommand::WriteBytes(bytes) => {
                     if !bytes.is_empty() {
+                        if queued_write_bytes(&writes).saturating_add(bytes.len())
+                            > SSH_WRITE_QUEUE_MAX_BYTES
+                        {
+                            warn!("Dropping SSH binary write because outbound queue exceeded {SSH_WRITE_QUEUE_MAX_BYTES} bytes session_id={session_id}");
+                            continue;
+                        }
                         writes.push_back(SshWrite::pty(bytes));
                     }
                 }
@@ -1959,32 +2017,74 @@ fn session_loop_inner(
                     retry = None;
                 }
                 Err(error) => {
-                    let control_eof = match writes.front() {
+                    enum SideChannel {
+                        Native,
+                        Legacy,
+                        Vim,
+                    }
+                    let side_channel = match writes.front() {
                         Some(SshWrite::Data {
                             payload:
                                 SshPayload::Native(_) | SshPayload::TtyReply { native: true, .. },
                             ..
-                        }) => native_integration
-                            .as_deref()
-                            .is_some_and(RemoteNativeBash::control_eof),
+                        }) => Some(SideChannel::Native),
                         Some(SshWrite::Data {
                             payload: SshPayload::TtyReply { native: false, .. },
                             ..
-                        }) => remote_integration
-                            .as_deref()
-                            .is_some_and(|integration| integration.control.eof()),
+                        }) => Some(SideChannel::Legacy),
                         Some(SshWrite::Data {
                             payload: SshPayload::Vim(_),
                             ..
-                        }) => vim_bridge
-                            .as_ref()
-                            .is_some_and(|bridge| bridge.channel.eof()),
-                        _ => false,
+                        }) => Some(SideChannel::Vim),
+                        _ => None,
                     };
-                    if control_eof && !ssh_wants_write(session) {
-                        // Let the control reader report and retire its EOF.
-                        // A closing private channel need not end the PTY.
+                    if let (Some(channel_kind), false) = (side_channel, ssh_wants_write(session)) {
+                        // A failing private control channel must not kill a
+                        // healthy interactive PTY when no transport packet is pinned.
                         writes.pop_front();
+                        match channel_kind {
+                            SideChannel::Native => {
+                                if let Some(native) = native_integration.as_deref_mut() {
+                                    native.active = false;
+                                }
+                                writes.retain(|item| {
+                                    !matches!(
+                                        item,
+                                        SshWrite::Data {
+                                            payload: SshPayload::Native(_)
+                                                | SshPayload::TtyReply { native: true, .. },
+                                            ..
+                                        }
+                                    )
+                                });
+                            }
+                            SideChannel::Legacy => {
+                                if let Some(integration) = remote_integration.as_deref_mut() {
+                                    integration.disable_after_control_failure(session);
+                                }
+                                writes.retain(|item| {
+                                    !matches!(
+                                        item,
+                                        SshWrite::Data {
+                                            payload: SshPayload::TtyReply { native: false, .. },
+                                            ..
+                                        }
+                                    )
+                                });
+                            }
+                            SideChannel::Vim => {
+                                let _ = vim_bridge.take();
+                                writes.retain(|item| {
+                                    !matches!(
+                                        item,
+                                        SshWrite::Data {
+                                            payload: SshPayload::Vim(_),
+                                            ..
+                                        }
+                                    )
+                                });
+                            }
+                        }
                         retry = None;
                         made_progress = true;
                     } else {
@@ -2242,7 +2342,7 @@ fn should_release_startup_output(
     buffered_bytes: usize,
 ) -> bool {
     output_ready
-        || elapsed > SSH_OUTPUT_READY_TIMEOUT
+        || elapsed >= SSH_OUTPUT_READY_TIMEOUT
         || buffered_bytes > SSH_STARTUP_OUTPUT_BUFFER_LIMIT_BYTES
 }
 

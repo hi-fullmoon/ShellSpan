@@ -1630,19 +1630,19 @@ fn create_local_session_blocking(
     );
     thread::spawn(move || {
         let _terminal_integration_control = terminal_integration_control;
-        #[cfg(any(unix, windows))]
-        let native_control = native_control;
         #[cfg(windows)]
         let mut native_origin = native_origin;
-        #[cfg(not(target_os = "macos"))]
-        let mut writer = writer;
-        #[cfg(target_os = "macos")]
+        #[cfg(windows)]
+        let native_bootstrap = native_control
+            .as_ref()
+            .map(|control| control.bootstrap_lifetime());
         let mut input_pump = {
             let event_app = app.clone();
             let event_id = worker_id.clone();
             crate::local_terminal_input::LocalInputPump::spawn(
                 writer,
                 master,
+                #[cfg(any(unix, windows))]
                 native_control,
                 worker_id.clone(),
                 move || {
@@ -1658,10 +1658,6 @@ fn create_local_session_blocking(
         let (output_tx, output_rx) = bounded::<Vec<u8>>(LOCAL_OUTPUT_QUEUE_CAPACITY);
         let (child_exit_tx, child_exit_rx) = bounded::<()>(1);
         let mut child_killer = child.clone_killer();
-        #[cfg(windows)]
-        let native_bootstrap = native_control
-            .as_ref()
-            .map(|control| control.bootstrap_lifetime());
         let child_handle = thread::spawn(move || {
             #[cfg(windows)]
             let _native_bootstrap = native_bootstrap;
@@ -1763,7 +1759,6 @@ fn create_local_session_blocking(
             );
 
             match activity {
-                #[cfg(target_os = "macos")]
                 LocalWorkerActivity::Command(Ok(
                     command @ (SessionCommand::Write(_)
                     | SessionCommand::WriteBytes(_)
@@ -1772,66 +1767,6 @@ fn create_local_session_blocking(
                 )) => {
                     if let Err(error) = input_pump.send(command) {
                         warn!("Local terminal input unavailable session_id={worker_id}: {error}");
-                    }
-                }
-                #[cfg(not(target_os = "macos"))]
-                LocalWorkerActivity::Command(Ok(SessionCommand::Write(data))) => {
-                    if let Err(error) = writer.write_all(data.as_bytes()) {
-                        warn!("Failed to write local shell input session_id={worker_id}: {error}");
-                    }
-                    if let Err(error) = writer.flush() {
-                        warn!("Failed to flush local shell input session_id={worker_id}: {error}");
-                    }
-                }
-                #[cfg(not(target_os = "macos"))]
-                LocalWorkerActivity::Command(Ok(SessionCommand::WriteBytes(bytes))) => {
-                    if let Err(error) = writer.write_all(&bytes) {
-                        warn!("Failed to write local shell binary input session_id={worker_id}: {error}");
-                    }
-                    if let Err(error) = writer.flush() {
-                        warn!("Failed to flush local shell binary input session_id={worker_id}: {error}");
-                    }
-                }
-                #[cfg(not(target_os = "macos"))]
-                LocalWorkerActivity::Command(Ok(SessionCommand::NativeControl(frame))) => {
-                    #[cfg(any(unix, windows))]
-                    let result = native_control
-                        .as_ref()
-                        .ok_or("TERMINAL_NATIVE_CONTROL_UNAVAILABLE".to_string())
-                        .and_then(|control| control.write(&frame.bytes));
-                    #[cfg(not(any(unix, windows)))]
-                    let result: Result<(), String> =
-                        Err("TERMINAL_NATIVE_PROFILE_UNSUPPORTED".into());
-                    if result.is_ok() && frame.wake_editor {
-                        if let Err(error) = writer
-                            .write_all(if cfg!(windows) {
-                                b"\x18\x02"
-                            } else {
-                                b"\x18\x1e"
-                            })
-                            .and_then(|_| writer.flush())
-                        {
-                            warn!("Native editor wake failed session_id={worker_id}: {error}");
-                        }
-                    } else if result.is_err() {
-                        if let Some(runtime) = app.try_state::<crate::agent_runtime::AgentRuntime>()
-                        {
-                            let _ = runtime.native_terminal_control_closed(&worker_id);
-                        }
-                        emit_terminal_integration_state(&app, &worker_id);
-                    }
-                }
-                #[cfg(not(target_os = "macos"))]
-                LocalWorkerActivity::Command(Ok(SessionCommand::Resize { cols, rows })) => {
-                    if let Err(error) = master.resize(PtySize {
-                        rows: rows.clamp(1, u16::MAX as u32) as u16,
-                        cols: cols.clamp(1, u16::MAX as u32) as u16,
-                        pixel_width: 0,
-                        pixel_height: 0,
-                    }) {
-                        warn!(
-                            "Failed to resize local terminal session_id={worker_id} cols={cols} rows={rows}: {error}"
-                        );
                     }
                 }
                 #[cfg(any(windows, test))]
@@ -1937,16 +1872,8 @@ fn create_local_session_blocking(
                 .terminal_broker()
                 .detach_local_echo_probe(&worker_id);
         }
-        #[cfg(target_os = "macos")]
         input_pump.stop();
-        #[cfg(not(target_os = "macos"))]
-        drop(writer);
-        #[cfg(not(target_os = "macos"))]
-        drop(master);
-        #[cfg(target_os = "macos")]
         let mut input_closed = false;
-        #[cfg(not(target_os = "macos"))]
-        let input_closed = true;
         let shutdown_timeout = after(LOCAL_READER_SHUTDOWN_TIMEOUT);
         #[cfg(all(
             feature = "native-input-acceptance",
@@ -1968,14 +1895,11 @@ fn create_local_session_blocking(
                 &child_exit_rx
             };
             let never_input: Receiver<()> = never();
-            #[cfg(target_os = "macos")]
             let selectable_input = if input_closed {
                 &never_input
             } else {
                 input_pump.finished()
             };
-            #[cfg(not(target_os = "macos"))]
-            let selectable_input = &never_input;
             crossbeam_channel::select_biased! {
                 recv(shutdown_timeout) -> _ => {
                     #[cfg(all(
@@ -2004,12 +1928,10 @@ fn create_local_session_blocking(
                 },
                 recv(selectable_child) -> _ => child_exited = true,
                 recv(selectable_input) -> _ => {
-                    #[cfg(target_os = "macos")]
-                    { input_closed = true; }
+                    input_closed = true;
                 },
             }
         }
-        #[cfg(target_os = "macos")]
         if input_closed {
             if let Err(error) = input_pump.join_finished() {
                 warn!("Local terminal input shutdown failed session_id={worker_id}: {error}");
@@ -2212,11 +2134,12 @@ pub(crate) async fn get_terminal_display_snapshot(
     terminal_session_id: String,
     terminal_generation: u64,
 ) -> Result<crate::terminal_broker::TerminalDisplaySnapshot, String> {
-    runtime.terminal_broker().terminal_display_snapshot(
-        &session_id,
-        &terminal_session_id,
-        terminal_generation,
-    )
+    let broker = runtime.terminal_broker().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        broker.terminal_display_snapshot(&session_id, &terminal_session_id, terminal_generation)
+    })
+    .await
+    .map_err(|_| "terminal display snapshot worker failed".to_string())?
 }
 
 #[tauri::command]
@@ -5220,21 +5143,32 @@ pub(crate) fn remove_sftp_bookmark(db: State<'_, Database>, id: String) -> Resul
 }
 
 #[tauri::command]
-pub(crate) fn load_terminal_workspace(db: State<'_, Database>) -> Result<Option<String>, String> {
-    db.load_terminal_workspace()
+pub(crate) async fn load_terminal_workspace(
+    db: State<'_, Database>,
+) -> Result<Option<String>, String> {
+    let db = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || db.load_terminal_workspace())
+        .await
+        .map_err(|_| "terminal workspace load worker failed".to_string())?
 }
 
 #[tauri::command]
-pub(crate) fn save_terminal_workspace(
+pub(crate) async fn save_terminal_workspace(
     db: State<'_, Database>,
     sessions_json: String,
 ) -> Result<(), String> {
-    db.save_terminal_workspace(&sessions_json)
+    let db = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || db.save_terminal_workspace(&sessions_json))
+        .await
+        .map_err(|_| "terminal workspace save worker failed".to_string())?
 }
 
 #[tauri::command]
-pub(crate) fn clear_terminal_workspace(db: State<'_, Database>) -> Result<(), String> {
-    db.clear_terminal_workspace()
+pub(crate) async fn clear_terminal_workspace(db: State<'_, Database>) -> Result<(), String> {
+    let db = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || db.clear_terminal_workspace())
+        .await
+        .map_err(|_| "terminal workspace clear worker failed".to_string())?
 }
 
 #[tauri::command]

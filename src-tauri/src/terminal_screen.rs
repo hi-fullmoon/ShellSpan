@@ -7,7 +7,7 @@ use crate::terminal_display_recovery::DisplayRecovery;
 const MAX_TITLE_BYTES: usize = 4_096;
 const PRIVATE_KEY_BOUNDARY_BYTES: usize = 64;
 // Allow for the UTF-8 size of xterm's 10,000,000 UTF-16 unit string limit.
-const DISPLAY_TAIL_LIMIT: usize = 32 * 1024 * 1024;
+const DISPLAY_TAIL_LIMIT: usize = 2 * 1024 * 1024;
 
 #[derive(Default)]
 struct DisplayVtActions {
@@ -96,17 +96,77 @@ struct PrivateKeyScreenFilter {
     state: PrivateKeyScreenState,
 }
 
+const PRIVATE_KEY_MAX_MASKED_BYTES: usize = 64 * 1024;
+const PRIVATE_KEY_MAX_NON_PEM_LINES: usize = 4;
+
+fn is_pem_line_char(character: char) -> bool {
+    character.is_ascii_alphanumeric()
+        || matches!(character, '+' | '/' | '=' | '-' | ':' | ',' | ' ' | '\t')
+}
+
 #[derive(Default)]
 struct PrivateKeyScreenState {
     boundary: String,
     inside_private_key: bool,
     mask_ascii: bool,
+    masked_bytes: usize,
+    line_has_printable: bool,
+    line_has_non_pem: bool,
+    consecutive_non_pem_lines: usize,
+}
+
+impl PrivateKeyScreenState {
+    fn reset_private_key(&mut self) {
+        self.inside_private_key = false;
+        self.masked_bytes = 0;
+        self.line_has_printable = false;
+        self.line_has_non_pem = false;
+        self.consecutive_non_pem_lines = 0;
+        self.boundary.clear();
+    }
 }
 
 impl vte::Perform for PrivateKeyScreenState {
+    fn execute(&mut self, byte: u8) {
+        if !self.inside_private_key || !matches!(byte, b'\n' | b'\r') {
+            return;
+        }
+        if self.line_has_printable {
+            if self.line_has_non_pem {
+                self.consecutive_non_pem_lines += 1;
+                if self.consecutive_non_pem_lines >= PRIVATE_KEY_MAX_NON_PEM_LINES {
+                    self.reset_private_key();
+                    return;
+                }
+            } else {
+                self.consecutive_non_pem_lines = 0;
+            }
+            self.line_has_printable = false;
+            self.line_has_non_pem = false;
+        }
+    }
+
+    fn esc_dispatch(&mut self, intermediates: &[u8], _ignore: bool, byte: u8) {
+        // RIS (ESC c) resets the terminal screen; exit any unclosed PEM block.
+        if intermediates.is_empty() && byte == b'c' && self.inside_private_key {
+            self.reset_private_key();
+        }
+    }
+
     fn print(&mut self, character: char) {
         // PEM/OpenSSH delimiters and encoded key material are ASCII. VTE
         // identifies printable characters so escape sequences stay untouched.
+        if self.inside_private_key {
+            self.masked_bytes = self.masked_bytes.saturating_add(1);
+            if self.masked_bytes > PRIVATE_KEY_MAX_MASKED_BYTES {
+                self.reset_private_key();
+            } else if !character.is_ascii_whitespace() {
+                self.line_has_printable = true;
+                if !is_pem_line_char(character) {
+                    self.line_has_non_pem = true;
+                }
+            }
+        }
         self.mask_ascii = self.inside_private_key && character.is_ascii();
         if character.is_ascii_whitespace() {
             return;
@@ -129,15 +189,14 @@ impl vte::Perform for PrivateKeyScreenState {
             .saturating_sub(PRIVATE_KEY_BOUNDARY_BYTES);
         match crate::redaction::terminal_private_key_boundary(&self.boundary[window_start..]) {
             Some(crate::redaction::PrivateKeyBoundary::Begin) => {
+                self.reset_private_key();
                 self.inside_private_key = true;
                 // Also break the opening delimiter in the safe screen, so a
                 // later snapshot sanitizer cannot hide ordinary output after END.
                 self.mask_ascii = true;
-                self.boundary.clear();
             }
             Some(crate::redaction::PrivateKeyBoundary::End) => {
-                self.inside_private_key = false;
-                self.boundary.clear();
+                self.reset_private_key();
             }
             None => {}
         }
@@ -154,7 +213,7 @@ impl PrivateKeyScreenFilter {
         let mut owned: Option<Vec<u8>> = None;
         let mut index = 0;
         while index < bytes.len() {
-            if !self.state.inside_private_key && self.state.boundary.is_empty() {
+            if !self.state.inside_private_key {
                 let tail = &bytes[index..];
                 let next_dash = tail.iter().position(|&b| b == b'-');
                 let bulk_len = match next_dash {
@@ -601,5 +660,48 @@ mod tests {
         let snapshot = model.snapshot("terminal-1", 1);
         assert_eq!((snapshot.rows, snapshot.columns), (40, 120));
         assert_eq!(snapshot.screen_version, 2);
+    }
+
+    #[test]
+    fn unclosed_private_key_recovers_after_non_pem_lines_or_terminal_reset() {
+        let mut model = TerminalScreenModel::new(TerminalGeometry::new(80, 24));
+        let truncated = concat!(
+            "-----BEGIN OPENSSH PRIVATE KEY-----\r\n",
+            "b3BlbnNzaC1rZXktdjEAAAAABG5vbmU=\r\n",
+            "user@host:~$ echo one\r\n",
+            "user@host:~$ echo two\r\n",
+            "user@host:~$ echo three\r\n",
+            "user@host:~$ echo four\r\n",
+            "VISIBLE_AFTER_RECOVERY\r\n",
+        );
+        model.observe(&frame(1, truncated.as_bytes())).unwrap();
+        let snapshot = model.snapshot("terminal-1", 1);
+        assert!(
+            !snapshot
+                .content
+                .iter()
+                .any(|row| row.contains("b3BlbnNzaC1rZXktdjE")),
+            "truncated private key body must stay masked"
+        );
+        assert!(
+            snapshot
+                .content
+                .iter()
+                .any(|row| row == "VISIBLE_AFTER_RECOVERY"),
+            "screen should recover after consecutive non-PEM lines"
+        );
+
+        let mut reset_model = TerminalScreenModel::new(TerminalGeometry::new(80, 24));
+        reset_model
+            .observe(&frame(
+                1,
+                b"-----BEGIN PRIVATE KEY-----\r\nMIIEvQIBADANBgkqhkiG\r\n\x1bcRECOVERED_BY_RIS\r\n",
+            ))
+            .unwrap();
+        let reset_snapshot = reset_model.snapshot("terminal-1", 1);
+        assert!(reset_snapshot
+            .content
+            .iter()
+            .any(|row| row == "RECOVERED_BY_RIS"));
     }
 }

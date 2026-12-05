@@ -647,7 +647,12 @@ impl PreparedNativePowerShell {
         )
         .map_err(|_| "TERMINAL_NATIVE_STARTUP_UNAVAILABLE")?;
         let name = format!("shellspan-nip-{}", uuid::Uuid::new_v4().simple());
-        let quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
+        let quote = |s: &str| {
+            format!(
+                "'{}'",
+                crate::terminal_integration::escape_powershell_single_quoted(s)
+            )
+        };
         // Canonical Rust paths may carry the Win32 verbatim prefix. Expose the
         // existing local-path representation to PowerShell, whose URL/security
         // classifier does not treat that prefix as an ordinary local drive.

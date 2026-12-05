@@ -179,11 +179,11 @@ pub(crate) fn run_with_plain_ssh_fallback<T, E>(
         };
         (result, failure, retry)
     };
-    let Some((retry_deadline, reason)) = retry.filter(|_| !cancelled()) else {
+    let Some((_retry_deadline, reason)) = retry.filter(|_| !cancelled()) else {
         return (result, failure);
     };
     let _fallback =
-        TerminalConnectionGuard::new(retry_deadline + PLAIN_SSH_FALLBACK_TIMEOUT, cancelled);
+        TerminalConnectionGuard::new(Instant::now() + PLAIN_SSH_FALLBACK_TIMEOUT, cancelled);
     let result = run(TerminalStartupMode::PlainRetry(reason));
     (result, failure_reason())
 }

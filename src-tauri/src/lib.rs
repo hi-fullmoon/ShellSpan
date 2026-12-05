@@ -125,14 +125,19 @@ pub(crate) fn emit_data(
         return Ok(());
     }
     if let Some(runtime) = app.try_state::<agent_runtime::AgentRuntime>() {
-        if let Ok(Some(frame)) = runtime
+        match runtime
             .terminal_broker()
-            .observe_display_output(session_id, &chunk)
+            .observe_display_delivery(session_id, &chunk)
         {
-            if let Err(error) = app.emit(&format!("terminal-display:{session_id}"), &frame) {
-                log::warn!("Failed to emit sequenced terminal display output session_id={session_id}: {error}");
+            Ok(Some(terminal_broker::TerminalDisplayDelivery::Sequenced(frame))) => {
+                return app
+                    .emit(&format!("terminal-display:{session_id}"), &frame)
+                    .map_err(|error| format!("failed to emit display event: {error}"));
             }
-            chunk = frame.text;
+            Ok(Some(terminal_broker::TerminalDisplayDelivery::Plain(text))) => {
+                chunk = text;
+            }
+            Ok(None) | Err(_) => {}
         }
     }
     app.emit(&format!("{SSH_DATA_EVENT_PREFIX}{session_id}"), chunk)

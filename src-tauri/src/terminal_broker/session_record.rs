@@ -160,7 +160,7 @@ impl SubscriberSet {
 
 #[derive(Debug)]
 pub(super) struct SessionRecord {
-    pub(super) snapshot_sequence: Mutex<(Option<String>, u64)>,
+    pub(super) snapshot_sequence: Mutex<(Option<u64>, u64)>,
     pub(super) input_mode: InputMode,
     pub(super) native_display_negotiated: bool,
     pub(super) native_peer_profile: Option<nip::PeerProfile>,
@@ -224,6 +224,7 @@ pub(super) struct SessionRecord {
     pub(super) screen_model: Option<TerminalScreenModel>,
     pub(super) display_screen: Option<TerminalScreenModel>,
     pub(super) display_sequence: u64,
+    pub(super) sequenced_display_subscribed: bool,
     pub(super) last_output_at: Instant,
     pub(super) lease: Option<TerminalLeaseSnapshot>,
     pub(super) next_input_sequence: u64,
@@ -385,6 +386,7 @@ impl SessionRecord {
             replay: VecDeque::new(),
             display_screen: None,
             display_sequence: 0,
+            sequenced_display_subscribed: false,
             replay_bytes: 0,
             capture: Vec::new(),
             capture_truncated: false,
@@ -558,9 +560,7 @@ impl SessionRecord {
         // Acceptance-only observations must not change the production cursor.
         #[cfg(all(feature = "native-input-acceptance", debug_assertions))]
         let acceptance_capture = snapshot.acceptance_command_capture.take();
-        let digest = nip::sha(
-            &serde_json::to_string(&snapshot).map_err(|_| "TERMINAL_COMMAND_UNAVAILABLE")?,
-        );
+        let digest = hash_snapshot(&snapshot)?;
         #[cfg(all(feature = "native-input-acceptance", debug_assertions))]
         {
             snapshot.acceptance_command_capture = acceptance_capture;
@@ -569,11 +569,32 @@ impl SessionRecord {
             .snapshot_sequence
             .lock()
             .map_err(|_| "TERMINAL_COMMAND_UNAVAILABLE")?;
-        if cursor.0.as_ref() != Some(&digest) {
+        if cursor.0 != Some(digest) {
             cursor.1 = next_command_revision(cursor.1)?;
             cursor.0 = Some(digest);
         }
         snapshot.input_observation.snapshot_sequence = cursor.1;
         Ok(snapshot)
     }
+}
+
+struct HashingWriter(std::collections::hash_map::DefaultHasher);
+
+impl std::io::Write for HashingWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        use std::hash::Hasher;
+        self.0.write(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn hash_snapshot(snapshot: &TerminalBrokerSessionSnapshot) -> Result<u64, String> {
+    use std::hash::Hasher;
+    let mut writer = HashingWriter(std::collections::hash_map::DefaultHasher::new());
+    serde_json::to_writer(&mut writer, snapshot).map_err(|_| "TERMINAL_COMMAND_UNAVAILABLE")?;
+    Ok(writer.0.finish())
 }

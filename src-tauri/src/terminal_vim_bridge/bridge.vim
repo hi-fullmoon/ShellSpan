@@ -302,12 +302,18 @@ function! s:check_links(path) abort
         let stat = luaeval('(vim.uv or vim.loop).fs_lstat(_A)', a:path)
         let links = get(stat is v:null ? {} : stat, 'nlink', 0)
     else
-        let job = job_start(['stat', '-c', '%h', '--', a:path],
-                    \ {'in_io': 'null', 'err_io': 'null', 'out_mode': 'nl'})
-        let reply = job_status(job) ==# 'fail' ? '' : ch_read(job, {'timeout': 500})
-        if empty(reply) && job_status(job) ==# 'run'
-            call job_stop(job)
-        endif
+        let reply = ''
+        for cmd in [['stat', '-c', '%h', '--', a:path], ['stat', '-f', '%l', a:path]]
+            let job = job_start(cmd, {'in_io': 'null', 'err_io': 'null', 'out_mode': 'nl'})
+            let candidate = job_status(job) ==# 'fail' ? '' : ch_read(job, {'timeout': 500})
+            if empty(candidate) && job_status(job) ==# 'run'
+                call job_stop(job)
+            endif
+            if candidate =~# '\m^\d\+$'
+                let reply = candidate
+                break
+            endif
+        endfor
         let links = reply =~# '\m^\d\+$' ? str2nr(reply) : 0
     endif
     if links > 1

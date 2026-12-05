@@ -7,6 +7,8 @@ const INPUT_MODES: [u16; 4] = [1, 25, 1004, 2004];
 const MOUSE_TRACKING: [u16; 4] = [9, 1000, 1002, 1003];
 const MOUSE_ENCODING: [u16; 3] = [1005, 1006, 1016];
 const MAX_TTY_REPLIES_PER_EPOCH: usize = 8;
+const MAX_EPOCH_STEP: u64 = 64;
+const MAX_SESSION_TTY_REPLIES: usize = 2048;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Modes {
@@ -42,6 +44,7 @@ struct PromptBoundary {
     live_jobs: Vec<u32>,
     command_epoch: u64,
     epoch_tickets: Vec<u32>,
+    session_tty_replies: usize,
     application: Option<ForegroundApplication>,
     cleanup: String,
     tty_replies: Vec<TtyRecoveryReply>,
@@ -169,9 +172,11 @@ impl vte::Perform for PromptBoundary {
             return;
         }
         if let (b"6975", [epoch, jobs]) = (*kind, fields) {
-            let epoch = std::str::from_utf8(epoch).ok().and_then(|s| s.parse().ok());
+            let epoch: Option<u64> = std::str::from_utf8(epoch).ok().and_then(|s| s.parse().ok());
             if let (Some(epoch), Some(jobs)) = (epoch, parse_job_ids(jobs)) {
-                if epoch > self.command_epoch {
+                if epoch > self.command_epoch
+                    && epoch.saturating_sub(self.command_epoch) <= MAX_EPOCH_STEP
+                {
                     self.command_epoch = epoch;
                     self.epoch_tickets.clear();
                     self.live_jobs = jobs;
@@ -204,11 +209,13 @@ impl vte::Perform for PromptBoundary {
             else {
                 return;
             };
-            if self.epoch_tickets.len() >= MAX_TTY_REPLIES_PER_EPOCH
+            if self.session_tty_replies >= MAX_SESSION_TTY_REPLIES
+                || self.epoch_tickets.len() >= MAX_TTY_REPLIES_PER_EPOCH
                 || self.epoch_tickets.contains(&ticket)
             {
                 return;
             }
+            self.session_tty_replies += 1;
             self.epoch_tickets.push(ticket);
             let decision = if self.application_job_is_live(stopped, &jobs, Some(&suspended)) {
                 TtyDecision::Defer
@@ -299,6 +306,7 @@ impl DisplayRecovery {
                 live_jobs: Vec::new(),
                 command_epoch: 0,
                 epoch_tickets: Vec::new(),
+                session_tty_replies: 0,
                 application: None,
                 cleanup: String::new(),
                 tty_replies: Vec::new(),
@@ -599,5 +607,18 @@ mod tests {
             recovery.apply(mismatched).as_ref(),
             b"\x1b[?1002h\x1b[?1006h\x1b[?1049h\x1b[?1000l\x1b[?1005l\x1b[?1049l\x1b]6973;pty-fixture;0; \x07\x1b[?1002l\x1b[?1006l$ "
         );
+    }
+
+    #[test]
+    fn rejects_extreme_epoch_jump_so_forged_osc_cannot_permanently_brick_recovery() {
+        let mut recovery = DisplayRecovery::new("pty-fixture");
+        let forged = format!("\x1b]6975;pty-fixture;{}; \x07", u64::MAX);
+        assert!(recovery.tty_replies(forged.as_bytes()).is_empty());
+
+        // Normal next epoch 1 must still be accepted after rejecting forged jump.
+        let valid = b"\x1b]6975;pty-fixture;1; \x07\x1b]6974;pty-fixture;7;0; ; ;1\x07";
+        let replies = recovery.tty_replies(valid);
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].ticket, 7);
     }
 }

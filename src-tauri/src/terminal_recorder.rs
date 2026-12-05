@@ -6,9 +6,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
+use crossbeam_channel::{bounded, Receiver, RecvTimeoutError, Sender, TrySendError};
 use serde::{Deserialize, Serialize};
 use vte::{Params, Parser, Perform};
 
@@ -18,6 +18,8 @@ use crate::redaction::{
 
 const FRAME_CAPACITY: usize = 64;
 const MAX_LINE_BYTES: usize = 64 * 1024;
+const TUI_FRAME_FLUSH_THRESHOLD: usize = MAX_LINE_BYTES / 2;
+const TUI_IDLE_FLUSH_INTERVAL: Duration = Duration::from_millis(250);
 const MAX_EXPORT_BYTES: usize = 32 * 1024 * 1024;
 const OMITTED_LINE: &str = "[terminal output omitted]";
 
@@ -279,6 +281,7 @@ struct SanitizedOutput {
     boundary_tail: String,
     ready: String,
     ansi: bool,
+    tui_positioned: bool,
     inside_private_key: bool,
     omit_line: bool,
 }
@@ -388,6 +391,7 @@ impl SanitizedOutput {
         self.text.clear();
         self.styled.clear();
         self.boundary_tail.clear();
+        self.tui_positioned = false;
         self.omit_line = false;
     }
 
@@ -395,7 +399,15 @@ impl SanitizedOutput {
         self.text.clear();
         self.styled.clear();
         self.boundary_tail.clear();
+        self.tui_positioned = false;
         self.omit_line = true;
+    }
+
+    fn has_tui_pending_output(&self) -> bool {
+        self.ansi
+            && self.tui_positioned
+            && !self.inside_private_key
+            && (!self.text.is_empty() || !self.styled.is_empty())
     }
 
     fn limited(&mut self) -> bool {
@@ -459,6 +471,17 @@ impl Perform for SanitizedOutput {
         {
             return;
         }
+        if intermediates.is_empty() && matches!(action, 'H' | 'f' | 'J') {
+            if self.styled.len() >= TUI_FRAME_FLUSH_THRESHOLD
+                && !self.inside_private_key
+                && !self.omit_line
+            {
+                self.finish_line(false);
+            }
+            self.tui_positioned = true;
+        } else if intermediates.is_empty() && matches!(action, 'A'..='G' | 'K') {
+            self.tui_positioned = true;
+        }
         self.styled.push_str("\x1b[");
         if !intermediates.is_empty() {
             self.styled.push('?');
@@ -492,7 +515,26 @@ fn record(
     let mut parser = Parser::new();
     let mut last_time = 0.0;
     let mut last_loss = 0;
-    while let Ok((time, loss, frame)) = rx.recv() {
+    loop {
+        let received = if clean.has_tui_pending_output() {
+            match rx.recv_timeout(TUI_IDLE_FLUSH_INTERVAL) {
+                Ok(item) => item,
+                Err(RecvTimeoutError::Timeout) => {
+                    clean.finish_line(false);
+                    write_output(&mut file, ansi, last_time, &clean.ready)?;
+                    clean.ready.clear();
+                    file.flush()?;
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            match rx.recv() {
+                Ok(item) => item,
+                Err(_) => break,
+            }
+        };
+        let (time, loss, frame) = received;
         last_time = time;
         if loss != last_loss {
             clean.mark_gap();
@@ -769,5 +811,24 @@ mod tests {
         let _opened = open_output_file(&file).unwrap();
         let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+    }
+
+    #[test]
+    fn tui_cursor_addressed_output_flushes_incrementally_without_truncation() {
+        let mut clean = SanitizedOutput {
+            ansi: true,
+            ..Default::default()
+        };
+        let mut parser = Parser::new();
+        let frame = format!("\x1b[H{}", "x".repeat(4096));
+        for _ in 0..24 {
+            parser.advance(&mut clean, frame.as_bytes());
+        }
+        clean.finish_line(false);
+        assert!(
+            !clean.ready.contains(OMITTED_LINE),
+            "expected incremental TUI flush to avoid line omission"
+        );
+        assert!(clean.ready.len() > MAX_LINE_BYTES);
     }
 }

@@ -615,7 +615,7 @@ impl TerminalLeaseManager {
         task_id: &str,
         operation_id: &str,
     ) -> Result<bool, String> {
-        let lease = {
+        let (lease, cleared_guard) = {
             let mut taken_over = self
                 .taken_over
                 .lock()
@@ -628,20 +628,23 @@ impl TerminalLeaseManager {
                 .leases
                 .lock()
                 .map_err(|_| TerminalLeaseError::Unavailable.to_string())?;
-            let Some(record) = leases.get(session_id) else {
-                return Ok(false);
+            let (lease, cleared_guard) = if let Some(record) = leases.get(session_id) {
+                validate_owner(&record.lease, agent_session_id, Some(task_id), operation_id)?;
+                if let Err(error) = self.broker.release_agent_lease(
+                    session_id,
+                    agent_session_id,
+                    task_id,
+                    operation_id,
+                ) {
+                    log::warn!(
+                        "Terminal broker lease was already unavailable while releasing lease after takeover session_id={session_id}: {error}"
+                    );
+                }
+                (leases.remove(session_id).map(|record| record.lease), false)
+            } else {
+                (None, false)
             };
-            validate_owner(&record.lease, agent_session_id, Some(task_id), operation_id)?;
-            if let Err(error) =
-                self.broker
-                    .release_agent_lease(session_id, agent_session_id, task_id, operation_id)
-            {
-                log::warn!(
-                    "Terminal broker lease was already unavailable while releasing lease after takeover session_id={session_id}: {error}"
-                );
-            }
-            let lease = leases.remove(session_id).map(|record| record.lease);
-            if turn_guards
+            let cleared_guard = if turn_guards
                 .get(session_id)
                 .is_some_and(|guard| guard.admits(agent_session_id))
             {
@@ -650,15 +653,25 @@ impl TerminalLeaseManager {
                     for delegate in guard.delegates {
                         taken_over.insert((session_id.to_string(), delegate));
                     }
+                    true
+                } else {
+                    cleared_guard
                 }
+            } else {
+                cleared_guard
+            };
+            if lease.is_some() || cleared_guard {
+                taken_over.insert((session_id.to_string(), agent_session_id.to_string()));
             }
-            taken_over.insert((session_id.to_string(), agent_session_id.to_string()));
-            lease
+            (lease, cleared_guard)
         };
         if let Some(lease) = lease {
             self.changed.notify_all();
             log_release(&lease, TerminalLeaseReleaseReason::TakenOver);
             self.publish(released_event(lease, TerminalLeaseReleaseReason::TakenOver));
+            Ok(true)
+        } else if cleared_guard {
+            self.changed.notify_all();
             Ok(true)
         } else {
             Ok(false)

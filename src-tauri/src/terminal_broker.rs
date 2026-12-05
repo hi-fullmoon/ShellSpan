@@ -1046,6 +1046,7 @@ impl TerminalSessionBroker {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn observe_display_output(
         &self,
         transport_session_id: &str,
@@ -1083,6 +1084,49 @@ impl TerminalSessionBroker {
         }))
     }
 
+    pub(crate) fn observe_display_delivery(
+        &self,
+        transport_session_id: &str,
+        text: &str,
+    ) -> Result<Option<TerminalDisplayDelivery>, String> {
+        let (attachment, slot) = {
+            let state = self.lock()?;
+            if !state.rollout.enabled || !state.transports.contains_key(transport_session_id) {
+                return Ok(None);
+            }
+            let attachment = current_attachment(&state, transport_session_id)?.clone();
+            let slot = state
+                .sessions
+                .get(&attachment.terminal_session_id)
+                .cloned()
+                .ok_or_else(|| "TERMINAL_BROKER_SESSION_NOT_FOUND".to_string())?;
+            (attachment, slot)
+        };
+        let mut record = slot.lock_current(transport_session_id, &attachment)?;
+        let sequence = record
+            .display_sequence
+            .checked_add(1)
+            .ok_or_else(counter_exhausted)?;
+        let geometry = record.geometry;
+        let text = record
+            .display_screen
+            .get_or_insert_with(|| TerminalScreenModel::new(geometry))
+            .observe_display(sequence, text);
+        record.display_sequence = sequence;
+        if record.sequenced_display_subscribed {
+            Ok(Some(TerminalDisplayDelivery::Sequenced(
+                TerminalDisplayFrame {
+                    terminal_session_id: record.terminal_session_id.clone(),
+                    terminal_generation: record.terminal_generation,
+                    sequence,
+                    text,
+                },
+            )))
+        } else {
+            Ok(Some(TerminalDisplayDelivery::Plain(text)))
+        }
+    }
+
     pub(crate) fn terminal_display_snapshot(
         &self,
         transport_session_id: &str,
@@ -1090,12 +1134,15 @@ impl TerminalSessionBroker {
         terminal_generation: u64,
     ) -> Result<TerminalDisplaySnapshot, String> {
         let (attachment, slot) = self.lookup_session_slot(transport_session_id)?;
-        let record = slot.lock_current(transport_session_id, &attachment)?;
+        let mut record = slot.lock_current(transport_session_id, &attachment)?;
         if record.terminal_session_id != terminal_session_id
             || record.terminal_generation != terminal_generation
         {
             return Err("TERMINAL_BROKER_STALE_GENERATION".into());
         }
+        // Once the frontend requests a sequenced display snapshot, it has already
+        // attached `terminal-display:{id}` and detached `ssh-data:{id}`.
+        record.sequenced_display_subscribed = true;
         let (through_sequence, contents) = record
             .display_screen
             .as_ref()

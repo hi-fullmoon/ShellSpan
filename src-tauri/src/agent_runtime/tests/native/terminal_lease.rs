@@ -389,6 +389,47 @@
     }
 
     #[test]
+    fn takeover_clears_turn_guard_and_records_fence_even_after_lease_already_released() {
+        let manager = disabled_broker_manager();
+        let (sessions, receiver) = sessions();
+        manager.begin_turn("terminal-1", "agent-1").unwrap();
+        acquire(&manager);
+
+        // Simulate execution thread racing ahead and releasing the lease before takeover()
+        // runs release_after_takeover().
+        assert!(manager
+            .release(
+                "terminal-1",
+                "agent-1",
+                "task-1",
+                "operation-1",
+                TerminalLeaseReleaseReason::Completed,
+            )
+            .unwrap());
+
+        assert!(manager
+            .release_after_takeover("terminal-1", "agent-1", "task-1", "operation-1")
+            .unwrap());
+
+        manager
+            .write(
+                &sessions,
+                "terminal-1",
+                "user-unlocked".into(),
+                TerminalInputSource::User,
+            )
+            .unwrap();
+        assert!(matches!(
+            receiver.recv().unwrap(),
+            SessionCommand::Write(data) if data == "user-unlocked"
+        ));
+        assert!(manager
+            .acquire("terminal-1", "agent-1", "task-1", "operation-2", None)
+            .unwrap_err()
+            .starts_with("TERMINAL_LEASE_TAKEN_OVER:"));
+    }
+
+    #[test]
     fn command_presentation_publishes_source_only_for_visible_commands() {
         let manager = disabled_broker_manager();
         let events = Arc::new(Mutex::new(Vec::new()));

@@ -653,6 +653,15 @@ impl NativeInputCoordinator {
         }
         result?;
         if let Err(error) = self.check_deadline() {
+            // No commit key has been enqueued yet; settle the durable intent so
+            // it cannot leak as an orphaned `settled = 0` recovery gate.
+            if let Ok(identity) = self
+                .operation
+                .lock()
+                .map(|data| data.intent.identity.clone())
+            {
+                let _ = self.broker.submission_journal.settle(&identity);
+            }
             let _ = self.control_closed();
             return Err(error);
         }
@@ -1152,6 +1161,20 @@ impl NativeInputCoordinator {
                     *utf8_bytes,
                     *cursor_utf8_bytes,
                     *end_utf8_bytes,
+                )?;
+                if data.native_prepare_rejected || !data.lifecycle.can_edit() {
+                    return Ok(());
+                }
+            }
+            Payload::ControlInputConfirmed {
+                plan_digest,
+                editor_empty,
+            } => {
+                let _ = FullInputProof::verify_native_control(
+                    &data.intent,
+                    &data.plan,
+                    plan_digest,
+                    *editor_empty,
                 )?;
                 if data.native_prepare_rejected || !data.lifecycle.can_edit() {
                     return Ok(());
