@@ -128,7 +128,10 @@ export function appendTerminalOutput(sessionId: string, chunk: string): void {
   const trimmed = trimBufferHead(buffer, MAX_BUFFER_BYTES);
   buffer.version += 1;
   if (trimmed && buffer.contextCache) {
-    buffer.contextCache = undefined;
+    const firstRetainedChunkIndex = buffer.baseChunkIndex + buffer.head;
+    if (firstRetainedChunkIndex >= buffer.contextCache.nextChunkIndex) {
+      buffer.contextCache = undefined;
+    }
   }
   buffers.set(sessionId, buffer);
   notifyOutputChanged(sessionId);
@@ -193,9 +196,10 @@ export function getRecentTerminalOutputSnapshot(
 
   const raw = decodeBuffer(buffer);
   const normalized = renderTerminalText(stripAnsi(raw));
-  const redactedLines = redactTerminalSecrets(normalized)
-    .split('\n')
-    .slice(-lineLimit);
+  const hasPrivateKey = /-----BEGIN (?:OPENSSH |RSA |EC |DSA |ENCRYPTED )?PRIVATE KEY-----/i.test(normalized);
+  const redactedLines = hasPrivateKey
+    ? redactTerminalSecrets(normalized).split('\n').slice(-lineLimit)
+    : redactTerminalSecrets(normalized.split('\n').slice(-lineLimit).join('\n')).split('\n');
   const snapshot = createContextSnapshot(buffer.version, redactedLines);
   buffer.contextCache = {
     version: buffer.version,
@@ -258,6 +262,12 @@ export function renderTerminalText(value: string): string {
 }
 
 function renderTerminalLines(value: string): string[] {
+  if (!value.includes('\r') && !value.includes('\b')) {
+    if (!value) return [];
+    const rawLines = value.split('\n');
+    if (rawLines.length > 0 && rawLines[rawLines.length - 1] === '') rawLines.pop();
+    return rawLines.map((line) => line.replace(/[ \t]+$/g, ''));
+  }
   const lines: string[] = [];
   let current: string[] = [];
   let cursor = 0;
@@ -282,7 +292,7 @@ function renderTerminalLines(value: string): string[] {
 const SENSITIVE_KEY_PATTERN = '(?:api[_-]?key|access[_-]?(?:key|token)|auth[_-]?token|client[_-]?secret|private[_-]?key|aws[_-]?secret[_-]?access[_-]?key|openai[_-]?api[_-]?key|anthropic[_-]?api[_-]?key|google[_-]?api[_-]?key|secret|token|password|passwd|passphrase|pwd)';
 const SENSITIVE_FLAG_PATTERN = '(?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|secret|token|password|passwd|passphrase)';
 const SENSITIVE_KEY_VALUE_REGEX = new RegExp(
-  `\\b(${SENSITIVE_KEY_PATTERN}\\s*[:=]\\s*)(?:"(?:\\\\.|[^"\\\\\\r\\n])*"|'(?:\\\\.|[^'\\\\\\r\\n])*'|[^\\s"']+)`,
+  `\\b(${SENSITIVE_KEY_PATTERN}\\s*[:=]\\s*)(?:"(?:\\\\.|[^"\\\\\\r\\n])*(?:"|$)|'(?:\\\\.|[^'\\\\\\r\\n])*(?:'|$)|\\S+)`,
   'gi',
 );
 const SENSITIVE_FLAG_VALUE_REGEX = new RegExp(
@@ -466,15 +476,18 @@ function isIncrementalAppendBoundarySafe(raw: string, normalized: string): boole
 
 function hasIncompleteAnsiSequence(value: string): boolean {
   let state: 'ground' | 'escape' | 'csi-params' | 'csi-intermediates' | 'osc' | 'osc-escape' = 'ground';
-  for (const character of value) {
-    const code = character.charCodeAt(0);
+  for (let index = 0; index < value.length; index += 1) {
     if (state === 'ground') {
-      if (code === 0x1b) state = 'escape';
+      const nextEsc = value.indexOf('\x1b', index);
+      if (nextEsc === -1) return false;
+      index = nextEsc;
+      state = 'escape';
       continue;
     }
+    const code = value.charCodeAt(index);
     if (state === 'escape') {
-      if (character === '[') state = 'csi-params';
-      else if (character === ']') state = 'osc';
+      if (code === 0x5b) state = 'csi-params';
+      else if (code === 0x5d) state = 'osc';
       else state = 'ground';
       continue;
     }
@@ -484,7 +497,7 @@ function hasIncompleteAnsiSequence(value: string): boolean {
       continue;
     }
     if (state === 'osc-escape') {
-      if (character === '\\') state = 'ground';
+      if (code === 0x5c) state = 'ground';
       else if (code !== 0x1b) state = 'osc';
       continue;
     }

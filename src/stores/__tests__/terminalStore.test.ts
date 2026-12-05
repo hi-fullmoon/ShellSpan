@@ -752,4 +752,26 @@ describe('terminalStore', () => {
     expect(useTerminalStore.getState().sessions[0]?.vimAttached).toBe(false);
     expect(useTerminalStore.getState().sessions[0]?.vimEditor).toBeUndefined();
   });
+
+  it('avoids creating new state references for no-op status, reconnecting, and selection updates', () => {
+    const store = useTerminalStore.getState();
+    store.addSession({
+      sessionId: 's1',
+      title: 'Alpha',
+      host: 'example.com',
+      port: 22,
+      username: 'root',
+    });
+    store.setStatus('s1', { sessionId: 's1', status: 'connected', message: 'ready' });
+    const afterConnected = useTerminalStore.getState();
+
+    store.setStatus('s1', { sessionId: 's1', status: 'connected', message: 'ready' });
+    expect(useTerminalStore.getState().sessions).toBe(afterConnected.sessions);
+
+    store.setReconnecting('s1', false);
+    expect(useTerminalStore.getState().sessions).toBe(afterConnected.sessions);
+
+    store.setActiveSession('s1');
+    expect(useTerminalStore.getState()).toBe(afterConnected);
+  });
 });

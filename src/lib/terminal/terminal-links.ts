@@ -7,7 +7,7 @@ import { parsePosixPath, parentPosixPath } from '@/lib/path-utils';
 
 const URL_PATTERN = /https?:\/\/[^\s<>"']+/gi;
 const ABSOLUTE_PATH = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/;
-const UNC_PATH = /^(?:\\\\|\/\/)/;
+const UNC_PATH = /^[\\/]{2}/;
 const PATH_PATTERN = /(?:^|[\s("'\x60[=])((?:(?:[A-Za-z]:[\\/]|\/|\\\\)[^\s"'\x60<>()\[\]]+|[^\s"'\x60<>()\[\]:]+:\d+(?::\d+)?))/g;
 const PATH_POSITION = /^(.*?):([1-9]\d*)(?::([1-9]\d*))?$/;
 const MAX_WRAPPED_SCAN_ROWS = 32;

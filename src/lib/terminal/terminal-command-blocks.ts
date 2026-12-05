@@ -23,9 +23,21 @@ export function createTerminalCommandBlocks(terminal: Terminal) {
   let pendingPrompt: IMarker | undefined;
   let columns = terminal.cols;
   let revision = 0;
+  let disposed = false;
+  let publishScheduled = false;
   const publish = () => {
+    if (disposed) return;
+    publishScheduled = false;
     revision++;
     listeners.forEach((listener) => listener());
+  };
+  const schedulePublish = () => {
+    if (disposed || publishScheduled) return;
+    publishScheduled = true;
+    queueMicrotask(() => {
+      if (!publishScheduled || disposed) return;
+      publish();
+    });
   };
   const removeSilent = (id: number): boolean => {
     const block = blocks.get(id);
@@ -36,15 +48,15 @@ export function createTerminalCommandBlocks(terminal: Terminal) {
     block.end?.marker.dispose();
     return true;
   };
-  const remove = (id: number) => {
-    if (removeSilent(id)) publish();
+  const removeDeferred = (id: number) => {
+    if (removeSilent(id)) schedulePublish();
   };
   const get = (id: number): TerminalCommandBlock => {
     const existing = blocks.get(id);
     if (existing) return existing;
     if (blocks.size >= MAX_BLOCKS) {
       const oldest = blocks.keys().next().value;
-      if (oldest !== undefined) remove(oldest);
+      if (oldest !== undefined) removeSilent(oldest);
     }
     const block = { id };
     blocks.set(id, block);
@@ -53,7 +65,7 @@ export function createTerminalCommandBlocks(terminal: Terminal) {
   const register = (id: number): Position | undefined => {
     const marker = terminal.registerMarker(0);
     if (!marker) return undefined;
-    marker.onDispose(() => remove(id));
+    marker.onDispose(() => removeDeferred(id));
     return { marker, column: terminal.buffer.active.cursorX };
   };
   const osc = terminal.parser.registerOscHandler(133, (payload) => {
@@ -72,7 +84,7 @@ export function createTerminalCommandBlocks(terminal: Terminal) {
       if (!block.output) {
         block.prompt = pendingPrompt && !pendingPrompt.isDisposed ? pendingPrompt : terminal.registerMarker(0);
         pendingPrompt = undefined;
-        block.prompt?.onDispose(() => remove(id));
+        block.prompt?.onDispose(() => removeDeferred(id));
         block.output = register(id);
         publish();
       }
@@ -91,12 +103,13 @@ export function createTerminalCommandBlocks(terminal: Terminal) {
     // xterm reflows its markers by row. Line-aligned boundaries (column 0)
     // remain valid across horizontal reflow, whereas mid-line column offsets
     // no longer identify the original span.
+    let removed = false;
     for (const [id, block] of [...blocks.entries()]) {
       const hasMidLineBoundary = (block.output !== undefined && block.output.column > 0)
         || (block.end !== undefined && block.end.column > 0);
-      if (hasMidLineBoundary) removeSilent(id);
+      if (hasMidLineBoundary && removeSilent(id)) removed = true;
     }
-    publish();
+    if (removed) publish();
   });
 
   return {
@@ -113,6 +126,8 @@ export function createTerminalCommandBlocks(terminal: Terminal) {
     getRevision: () => revision,
     list: () => [...blocks.values()],
     dispose() {
+      disposed = true;
+      publishScheduled = false;
       listeners.clear();
       osc.dispose();
       resize.dispose();

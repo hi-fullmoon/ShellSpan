@@ -68,3 +68,20 @@ it('caps pending out-of-order frames and invokes onOverflow', () => {
   expect(snapshotRequests).toBe(0);
   expect(replay.ready()).toBe(false);
 });
+
+it('invokes onOverflow when pending display frames exceed maxPendingBytes', () => {
+  const binding = { terminalSessionId: 'term-1', terminalGeneration: 1 };
+  let overflowCount = 0;
+  const replay = restoreTerminalDisplay(
+    binding,
+    () => {},
+    () => {},
+    { maxPendingFrames: 100, maxPendingBytes: 10, onOverflow: () => { overflowCount += 1; } },
+  );
+
+  replay.receive({ ...binding, sequence: 5, text: '123456' });
+  expect(overflowCount).toBe(0);
+  replay.receive({ ...binding, sequence: 6, text: '78901' });
+  expect(overflowCount).toBe(1);
+  expect(replay.ready()).toBe(false);
+});

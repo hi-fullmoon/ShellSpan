@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Terminal } from '@xterm/xterm';
 import { createPartialLinePromptWriter, type PartialLinePromptWriter } from '../partial-line-prompt';
 import { createTerminalCommandBlocks, readTerminalCommandOutput } from '../terminal-command-blocks';
@@ -163,6 +163,49 @@ describe('partial-line prompt guard', () => {
       await write(writer, 'partial\x1b]133;A\x07PS> ');
       expect(lineText(terminal, 0)).toBe('partialPS> ');
       expect(terminal.buffer.active.cursorY).toBe(0);
+    } finally {
+      writer.dispose();
+      terminal.dispose();
+    }
+  });
+
+  it('resolves queued barrier callbacks on dispose and after dispose without hanging', () => {
+    let barrierCallback: (() => void) | undefined;
+    const fakeTerminal = {
+      options: {},
+      buffer: { active: { type: 'normal', cursorX: 0 } },
+      write: (_data: string, cb?: () => void) => {
+        if (!barrierCallback) {
+          barrierCallback = cb;
+          return;
+        }
+        cb?.();
+      },
+    } as unknown as Terminal;
+
+    const writer = createPartialLinePromptWriter(fakeTerminal);
+    const queuedBarrier = vi.fn();
+    const afterDispose = vi.fn();
+
+    writer.write('partial\x1b]133;A\x07$ ');
+    writer.write('', queuedBarrier);
+    expect(queuedBarrier).not.toHaveBeenCalled();
+
+    writer.dispose();
+    expect(queuedBarrier).toHaveBeenCalledTimes(1);
+
+    writer.write('', afterDispose);
+    expect(afterDispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('scans heavy ANSI SGR output followed by OSC 133;A accurately', async () => {
+    const terminal = new Terminal({ cols: 80, rows: 10, allowProposedApi: true });
+    const writer = createPartialLinePromptWriter(terminal);
+    try {
+      const colored = `${'\x1b[32mA\x1b[0m'.repeat(30)}\x1b]133;A\x07$ `;
+      await write(writer, colored);
+      expect(lineText(terminal, 0)).toBe('A'.repeat(30));
+      expect(lineText(terminal, 1)).toBe('$ ');
     } finally {
       writer.dispose();
       terminal.dispose();

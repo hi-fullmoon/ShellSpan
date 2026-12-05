@@ -311,4 +311,29 @@ describe('terminal output buffer', () => {
     expect(stripAnsi(oscFlood)).toBe('keep');
     expect(performance.now() - start).toBeLessThan(1000);
   });
+
+  it('redacts unclosed quoted sensitive values produced by terminal wrapping or truncation', () => {
+    const wrapped = 'password="mySuperSecret123\ntoken=\'unterminatedSecret456';
+    const redacted = redactTerminalSecrets(wrapped);
+    expect(redacted).not.toContain('mySuperSecret123');
+    expect(redacted).not.toContain('unterminatedSecret456');
+    expect(redacted).toContain('password=[REDACTED]');
+    expect(redacted).toContain('token=[REDACTED]');
+  });
+
+  it('keeps incremental snapshots accurate after buffer exceeds 256KB head trim threshold', () => {
+    clearTerminalOutput('session-1');
+    for (let i = 0; i < 40; i += 1) {
+      appendTerminalOutput('session-1', `line-${i}-${'a'.repeat(7000)}\n`);
+    }
+    const before = getRecentTerminalOutputSnapshot('session-1', 5);
+    expect(before.content).toContain('line-39-');
+
+    appendTerminalOutput('session-1', 'after-trim-line-1\n');
+    appendTerminalOutput('session-1', 'after-trim-line-2\n');
+    const after = getRecentTerminalOutputSnapshot('session-1', 5);
+    expect(after.content).toContain('after-trim-line-1');
+    expect(after.content).toContain('after-trim-line-2');
+    expect(after.version).toBeGreaterThan(before.version);
+  });
 });

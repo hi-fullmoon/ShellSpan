@@ -9,6 +9,7 @@ type PromptSegment =
 
 interface QueuedWrite {
   segments: PromptSegment[];
+  segmentIndex: number;
   callback?: () => void;
 }
 
@@ -42,17 +43,24 @@ function scanPromptStartSegments(input: string): { segments: PromptSegment[]; pe
     const esc = input.indexOf('\x1b', cursor);
     if (esc === -1) break;
 
-    const remaining = input.slice(esc);
-    if (remaining.length < OSC_PROMPT_START_PREFIX.length) {
-      if (OSC_PROMPT_START_PREFIX.startsWith(remaining)) {
+    const remainingLen = input.length - esc;
+    if (remainingLen < OSC_PROMPT_START_PREFIX.length) {
+      let prefixMatch = true;
+      for (let i = 0; i < remainingLen; i += 1) {
+        if (input.charCodeAt(esc + i) !== OSC_PROMPT_START_PREFIX.charCodeAt(i)) {
+          prefixMatch = false;
+          break;
+        }
+      }
+      if (prefixMatch) {
         pushData(esc);
-        return { segments, pending: remaining };
+        return { segments, pending: input.slice(esc) };
       }
       cursor = esc + 1;
       continue;
     }
 
-    if (!remaining.startsWith(OSC_PROMPT_START_PREFIX)) {
+    if (!input.startsWith(OSC_PROMPT_START_PREFIX, esc)) {
       cursor = esc + 1;
       continue;
     }
@@ -60,7 +68,7 @@ function scanPromptStartSegments(input: string): { segments: PromptSegment[]; pe
     const afterPrefix = esc + OSC_PROMPT_START_PREFIX.length;
     if (afterPrefix === input.length) {
       pushData(esc);
-      return { segments, pending: remaining };
+      return { segments, pending: input.slice(esc) };
     }
 
     const nextChar = input[afterPrefix];
@@ -76,7 +84,7 @@ function scanPromptStartSegments(input: string): { segments: PromptSegment[]; pe
     if (nextChar === '\x1b') {
       if (afterPrefix + 1 === input.length) {
         pushData(esc);
-        return { segments, pending: remaining };
+        return { segments, pending: input.slice(esc) };
       }
       if (input[afterPrefix + 1] === '\\') {
         const end = afterPrefix + 2;
@@ -104,7 +112,7 @@ function scanPromptStartSegments(input: string): { segments: PromptSegment[]; pe
         if (ch === '\x1b') {
           if (index + 1 === input.length) {
             pushData(esc);
-            return { segments, pending: remaining };
+            return { segments, pending: input.slice(esc) };
           }
           if (input[index + 1] === '\\') {
             matchedEnd = index + 2;
@@ -130,7 +138,7 @@ function scanPromptStartSegments(input: string): { segments: PromptSegment[]; pe
 
       if (!aborted && input.length - esc < MAX_PENDING_OSC_LENGTH) {
         pushData(esc);
-        return { segments, pending: remaining };
+        return { segments, pending: input.slice(esc) };
       }
     }
 
@@ -153,22 +161,43 @@ function scanPromptStartSegments(input: string): { segments: PromptSegment[]; pe
  */
 export function createPartialLinePromptWriter(terminal: Terminal): PartialLinePromptWriter {
   const queue: QueuedWrite[] = [];
+  let queueHead = 0;
   let pending = '';
   let waitingForBarrier = false;
   let disposed = false;
   let generation = 0;
 
+  const advanceQueueHead = (): void => {
+    queueHead += 1;
+    if (queueHead >= queue.length) {
+      queue.length = 0;
+      queueHead = 0;
+    } else if (queueHead >= 64 && queueHead * 2 >= queue.length) {
+      queue.splice(0, queueHead);
+      queueHead = 0;
+    }
+  };
+
+  const clearPendingQueue = (): void => {
+    const dropped = queue.slice(queueHead);
+    queue.length = 0;
+    queueHead = 0;
+    for (const item of dropped) {
+      item.callback?.();
+    }
+  };
+
   const drain = (): void => {
     if (disposed || waitingForBarrier) return;
 
-    while (queue.length > 0) {
-      const item = queue[0];
-      while (item.segments.length > 0) {
-        const segment = item.segments[0];
+    while (queueHead < queue.length) {
+      const item = queue[queueHead];
+      while (item.segmentIndex < item.segments.length) {
+        const segment = item.segments[item.segmentIndex];
         if (segment.kind === 'data') {
-          item.segments.shift();
-          const next = item.segments[0];
-          const isLast = item.segments.length === 0;
+          item.segmentIndex += 1;
+          const next = item.segments[item.segmentIndex];
+          const isLast = item.segmentIndex >= item.segments.length;
 
           if (next?.kind === 'promptStart') {
             waitingForBarrier = true;
@@ -179,9 +208,9 @@ export function createPartialLinePromptWriter(terminal: Terminal): PartialLinePr
               if (shouldAdvancePromptLine(terminal)) {
                 terminal.write('\r\n');
               }
-              item.segments.shift();
-              if (item.segments.length === 0) {
-                queue.shift();
+              item.segmentIndex += 1;
+              if (item.segmentIndex >= item.segments.length) {
+                advanceQueueHead();
                 terminal.write(next.text, item.callback);
               } else {
                 terminal.write(next.text);
@@ -192,7 +221,7 @@ export function createPartialLinePromptWriter(terminal: Terminal): PartialLinePr
           }
 
           if (isLast) {
-            queue.shift();
+            advanceQueueHead();
             terminal.write(segment.text, item.callback);
           } else {
             terminal.write(segment.text);
@@ -208,9 +237,9 @@ export function createPartialLinePromptWriter(terminal: Terminal): PartialLinePr
           if (shouldAdvancePromptLine(terminal)) {
             terminal.write('\r\n');
           }
-          item.segments.shift();
-          if (item.segments.length === 0) {
-            queue.shift();
+          item.segmentIndex += 1;
+          if (item.segmentIndex >= item.segments.length) {
+            advanceQueueHead();
             terminal.write(segment.text, item.callback);
           } else {
             terminal.write(segment.text);
@@ -220,25 +249,28 @@ export function createPartialLinePromptWriter(terminal: Terminal): PartialLinePr
         return;
       }
 
-      queue.shift();
+      advanceQueueHead();
       item.callback?.();
     }
   };
 
   return {
     write(chunk: string, callback?: () => void): void {
-      if (disposed) return;
+      if (disposed) {
+        callback?.();
+        return;
+      }
 
       if (chunk.length === 0) {
-        if (!waitingForBarrier && queue.length === 0) {
+        if (!waitingForBarrier && queueHead >= queue.length) {
           terminal.write('', callback);
         } else {
-          queue.push({ segments: [{ kind: 'data', text: '' }], callback });
+          queue.push({ segments: [{ kind: 'data', text: '' }], segmentIndex: 0, callback });
         }
         return;
       }
 
-      if (!pending && !waitingForBarrier && queue.length === 0 && !chunk.includes('\x1b')) {
+      if (!pending && !waitingForBarrier && queueHead >= queue.length && !chunk.includes('\x1b')) {
         terminal.write(chunk, callback);
         return;
       }
@@ -248,7 +280,7 @@ export function createPartialLinePromptWriter(terminal: Terminal): PartialLinePr
       const segments = scanned.segments.length > 0
         ? scanned.segments
         : [{ kind: 'data' as const, text: '' }];
-      queue.push({ segments, callback });
+      queue.push({ segments, segmentIndex: 0, callback });
       drain();
     },
 
@@ -256,10 +288,7 @@ export function createPartialLinePromptWriter(terminal: Terminal): PartialLinePr
       generation += 1;
       pending = '';
       waitingForBarrier = false;
-      const dropped = queue.splice(0);
-      for (const item of dropped) {
-        item.callback?.();
-      }
+      clearPendingQueue();
     },
 
     dispose(): void {
@@ -267,7 +296,7 @@ export function createPartialLinePromptWriter(terminal: Terminal): PartialLinePr
       generation += 1;
       pending = '';
       waitingForBarrier = false;
-      queue.length = 0;
+      clearPendingQueue();
     },
   };
 }

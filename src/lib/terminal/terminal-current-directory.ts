@@ -9,9 +9,12 @@ import { agentTerminalLeaseState } from '@/components/terminal/agent-terminal-le
 import { terminalInputReadiness } from '@/components/terminal/terminal-input-readiness';
 
 const QUERY_TIMEOUT_MS = 4_000;
+const QUERY_QUIET_MS = 30;
+const QUERY_QUIET_MAX_MS = 150;
 const QUERY_BUFFER_LIMIT = 16 * 1024;
 const OSC = '\u001b]777;shellspan-cwd:';
 const BEL = '\u0007';
+const inFlightDirectoryProbes = new Map<string, Promise<string | null>>();
 
 function decodeDirectory(value: string): string | null {
   try {
@@ -43,7 +46,22 @@ function queryCommand(token: string): { command: string; terminator: string } {
  * integration can answer through a private OSC probe. A partial user command
  * is never disturbed.
  */
-export async function readTerminalCurrentDirectory(
+export function readTerminalCurrentDirectory(
+  session: TerminalSession,
+  mayProbe: () => boolean = () => true,
+): Promise<string | null> {
+  const existing = inFlightDirectoryProbes.get(session.sessionId);
+  if (existing) return existing;
+  const probe = readTerminalCurrentDirectoryInner(session, mayProbe).finally(() => {
+    if (inFlightDirectoryProbes.get(session.sessionId) === probe) {
+      inFlightDirectoryProbes.delete(session.sessionId);
+    }
+  });
+  inFlightDirectoryProbes.set(session.sessionId, probe);
+  return probe;
+}
+
+async function readTerminalCurrentDirectoryInner(
   session: TerminalSession,
   mayProbe: () => boolean = () => true,
 ): Promise<string | null> {
@@ -90,6 +108,7 @@ export async function readTerminalCurrentDirectory(
   let matched = false;
   let matchedDirectory: string | null = null;
   let quietTimeout: number | null = null;
+  let quietDeadline = 0;
   let finish!: (value: string | null) => void;
   const result = new Promise<string | null>((resolve) => { finish = resolve; });
   const settle = (value: string | null): void => {
@@ -99,28 +118,47 @@ export async function readTerminalCurrentDirectory(
   };
   const settleAfterPrompt = (value: string | null): void => {
     if (quietTimeout !== null) window.clearTimeout(quietTimeout);
-    quietTimeout = window.setTimeout(() => settle(value), 30);
+    const remaining = quietDeadline - Date.now();
+    if (remaining <= 0) {
+      settle(value);
+      return;
+    }
+    quietTimeout = window.setTimeout(() => settle(value), Math.min(QUERY_QUIET_MS, remaining));
   };
   const filter: TerminalOutputFilter = {
     push(chunk) {
       if (settled) return chunk;
       if (matched) {
         settleAfterPrompt(matchedDirectory);
-        return '';
+        return settled ? chunk : '';
       }
       buffer += chunk;
       const start = buffer.indexOf(prefix);
       if (start < 0) {
-        if (buffer.length > QUERY_BUFFER_LIMIT) settle(null);
+        if (buffer.length > QUERY_BUFFER_LIMIT) {
+          const flushed = buffer;
+          buffer = '';
+          settle(null);
+          return flushed;
+        }
         return '';
       }
       const payloadStart = start + prefix.length;
       const end = buffer.indexOf(BEL, payloadStart);
-      if (end < 0) return '';
+      if (end < 0) {
+        if (buffer.length > QUERY_BUFFER_LIMIT) {
+          const flushed = buffer;
+          buffer = '';
+          settle(null);
+          return flushed;
+        }
+        return '';
+      }
       const directory = decodeDirectory(buffer.slice(payloadStart, end));
       matched = true;
       matchedDirectory = directory && isAbsoluteTerminalPath(session, directory) ? directory : null;
       buffer = '';
+      quietDeadline = Date.now() + QUERY_QUIET_MAX_MS;
       settleAfterPrompt(matchedDirectory);
       return '';
     },
@@ -133,7 +171,7 @@ export async function readTerminalCurrentDirectory(
 
   const releaseInput = controller.suppressUserInput();
   const removeFilter = controller.subscribeOutputFilter(filter);
-  const timeout = window.setTimeout(() => settle(null), QUERY_TIMEOUT_MS);
+  const timeout = window.setTimeout(() => settle(matched ? matchedDirectory : null), QUERY_TIMEOUT_MS);
   try {
     const { command, terminator } = queryCommand(token);
     await controller.writeInput(`${command}${terminator}`);

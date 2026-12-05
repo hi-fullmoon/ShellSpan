@@ -102,6 +102,61 @@ describe('terminal workspace serialization', () => {
     expect(parsed.layout).toEqual(layout);
   });
 
+  it('strips excluded local session ids from serialized layout', () => {
+    const sessions: TerminalSession[] = [
+      {
+        sessionId: 'remote-1',
+        title: 'Remote',
+        host: 'example.com',
+        port: 22,
+        username: 'alice',
+        status: 'connected',
+        profileId: 'profile-1',
+      },
+      {
+        sessionId: 'local-1',
+        title: 'Local',
+        host: 'local',
+        port: 0,
+        username: 'alice',
+        status: 'connected',
+      },
+    ];
+    const layout: TerminalSplitState = {
+      kind: 'split',
+      orientation: 'horizontal',
+      first: {
+        kind: 'group',
+        id: 'first',
+        sessionIds: ['remote-1', 'local-1'],
+        activeSessionId: 'local-1',
+      },
+      second: {
+        kind: 'group',
+        id: 'second',
+        sessionIds: ['local-1'],
+        activeSessionId: 'local-1',
+      },
+    };
+    const parsed = parseTerminalWorkspace(serializeTerminalWorkspace(sessions, layout));
+    expect(parsed.layout).toEqual({
+      kind: 'split',
+      orientation: 'horizontal',
+      first: {
+        kind: 'group',
+        id: 'first',
+        sessionIds: ['remote-1'],
+        activeSessionId: 'remote-1',
+      },
+      second: {
+        kind: 'group',
+        id: 'second',
+        sessionIds: [],
+        activeSessionId: '',
+      },
+    });
+  });
+
   it('rejects non-boolean readOnly fields in persisted workspace entries', () => {
     const parsed = parseTerminalWorkspace(JSON.stringify({
       version: 1,

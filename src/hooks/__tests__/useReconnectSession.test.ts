@@ -2,6 +2,7 @@ import { describe, expect, it, beforeAll, beforeEach, afterEach, vi } from 'vite
 import { act, renderHook } from '@testing-library/react';
 import { initI18n } from '@/locales';
 import { useReconnectSession } from '../useReconnectSession';
+import { useCloseTerminal } from '../useCloseTerminal';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
@@ -622,5 +623,57 @@ describe('useReconnectSession', () => {
       '/root/apps/for-you/logs',
     );
     expect(noticeSpy).toHaveBeenCalledWith('/root/apps/for-you/logs');
+  });
+
+  it('discards replacement local session when the tab is already closing', async () => {
+    useTerminalStore.getState().addSession({
+      sessionId: 's1',
+      title: 'zsh',
+      host: 'local',
+      port: 0,
+      username: 'u',
+    });
+    terminalRegistry.create('s1', vi.fn(), vi.fn(), () => 'disconnected', vi.fn());
+
+    let resolveClose!: () => void;
+    let resolveCreate!: (summary: {
+      sessionId: string;
+      title: string;
+      host: string;
+      port: number;
+      username: string;
+    }) => void;
+
+    const { invokeCloseSession, invokeCreateLocalSession } = await import('@/lib/ipc/tauri');
+    vi.mocked(invokeCloseSession).mockImplementation((id: string) => {
+      if (id === 's1') {
+        return new Promise<void>((resolve) => { resolveClose = resolve; });
+      }
+      return Promise.resolve();
+    });
+    vi.mocked(invokeCreateLocalSession).mockImplementationOnce(() => (
+      new Promise((resolve) => { resolveCreate = resolve; })
+    ));
+
+    const reconnectHook = renderHook(() => useReconnectSession());
+    const closeHook = renderHook(() => useCloseTerminal());
+
+    const reconnectPromise = reconnectHook.result.current('s1');
+    const closePromise = closeHook.result.current('s1');
+
+    resolveCreate({
+      sessionId: 's-resurrected',
+      title: 'zsh',
+      host: 'local',
+      port: 0,
+      username: 'u',
+    });
+    await reconnectPromise;
+
+    resolveClose();
+    await closePromise;
+
+    expect(invokeCloseSession).toHaveBeenCalledWith('s-resurrected');
+    expect(useTerminalStore.getState().sessions).toHaveLength(0);
   });
 });

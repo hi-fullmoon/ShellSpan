@@ -104,10 +104,44 @@ interface WorkspaceView {
   focusedSlot: string;
 }
 
+function arraysEqual(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
+function layoutsEqual(left: TerminalLayoutNode | null, right: TerminalLayoutNode | null): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.kind !== right.kind) return false;
+  if (left.kind === 'group' && right.kind === 'group') {
+    return left.id === right.id
+      && left.activeSessionId === right.activeSessionId
+      && arraysEqual(left.sessionIds, right.sessionIds);
+  }
+  if (left.kind === 'split' && right.kind === 'split') {
+    return left.orientation === right.orientation
+      && left.split === right.split
+      && layoutsEqual(left.first, right.first)
+      && layoutsEqual(left.second, right.second);
+  }
+  return false;
+}
+
 function reconcileWorkspace(view: WorkspaceView, sessions: TerminalSession[]): WorkspaceView {
   const available = new Set(sessions.map(session => session.sessionId));
-  const replacements = new Map(sessions.filter(session => session.replacesSessionId)
-    .map(session => [session.replacesSessionId!, session.sessionId]));
+  const replacements = new Map<string, string>();
+  for (const session of sessions) {
+    if (session.replacesSessionId) {
+      replacements.set(session.replacesSessionId, session.sessionId);
+    }
+    if (session.replacedSessionIds) {
+      for (const prior of session.replacedSessionIds) {
+        replacements.set(prior, session.sessionId);
+      }
+    }
+  }
   const resolve = (id: string): string => replacements.get(id) ?? id;
   const order = [...new Set([...view.order.map(resolve).filter(id => available.has(id)), ...available])];
   const selected = view.activeSessionId ? resolve(view.activeSessionId) : null;
@@ -127,11 +161,22 @@ function reconcileWorkspace(view: WorkspaceView, sessions: TerminalSession[]): W
     const assigned = new Set(groups.flatMap(group => group.sessionIds));
     const group = groups.find(item => item.id === view.focusedSlot) ?? groups[0];
     // New shared connections become available without replacing the workspace's selection.
-    group.sessionIds = [...group.sessionIds, ...order.filter(id => !assigned.has(id))];
+    const unassigned = order.filter(id => !assigned.has(id));
+    if (unassigned.length > 0) {
+      group.sessionIds = [...group.sessionIds, ...unassigned];
+    }
   }
   const split = layout?.kind === 'split' ? layout : null;
   const focusedSlot = split && getTerminalGroups(split).some(group => group.id === view.focusedSlot)
     ? view.focusedSlot : split ? getTerminalGroups(split)[0].id : 'first';
+  if (
+    activeSessionId === view.activeSessionId
+    && focusedSlot === view.focusedSlot
+    && arraysEqual(order, view.order)
+    && layoutsEqual(split, view.split)
+  ) {
+    return view;
+  }
   return { activeSessionId, order, split, focusedSlot };
 }
 
@@ -226,12 +271,18 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
     const zoomedGroupSlot = state.zoomedGroupSlot && workspaceSplit
       && getTerminalGroups(workspaceSplit).some(group => group.id === state.zoomedGroupSlot)
       ? state.zoomedGroupSlot : null;
+    if (workspaceSplit === state.workspaceSplit && zoomedGroupSlot === state.zoomedGroupSlot) {
+      return state;
+    }
     return { workspaceSplit, zoomedGroupSlot };
   }),
-  setWorkspaceFocusedSlot: (workspaceFocusedSlot) => set(state => ({
-    workspaceFocusedSlot,
-    zoomedGroupSlot: state.zoomedGroupSlot === workspaceFocusedSlot ? state.zoomedGroupSlot : null,
-  })),
+  setWorkspaceFocusedSlot: (workspaceFocusedSlot) => set(state => {
+    const zoomedGroupSlot = state.zoomedGroupSlot === workspaceFocusedSlot ? state.zoomedGroupSlot : null;
+    if (workspaceFocusedSlot === state.workspaceFocusedSlot && zoomedGroupSlot === state.zoomedGroupSlot) {
+      return state;
+    }
+    return { workspaceFocusedSlot, zoomedGroupSlot };
+  }),
   restoredLayout: null,
   beginConnectionAttempt: (pending, attemptId = `pending-${generateId()}`) => {
     set((state) => {
@@ -466,12 +517,14 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
           : state.activeSessionId,
       };
     }),
-  setActiveSession: (sessionId) => set({ activeSessionId: sessionId }),
+  setActiveSession: (sessionId) => set((state) => (
+    state.activeSessionId === sessionId ? state : { activeSessionId: sessionId }
+  )),
   setReconnecting: (sessionId, reconnecting) =>
     set((state) => {
       let changed = false;
       const sessions = state.sessions.map((session) => {
-        if (session.sessionId !== sessionId) return session;
+        if (session.sessionId !== sessionId || session.reconnecting === reconnecting) return session;
         changed = true;
         return { ...session, reconnecting };
       });
@@ -494,14 +547,23 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
       let changed = false;
       const sessions = state.sessions.map((session) => {
         if (session.sessionId !== sessionId) return session;
+        const nextPending = event.status === 'error' ? false : session.pendingConnection;
+        const nextReconnecting = event.status === 'connecting' ? session.reconnecting : false;
+        if (
+          session.status === event.status
+          && session.statusMessage === event.message
+          && session.pendingConnection === nextPending
+          && session.reconnecting === nextReconnecting
+        ) {
+          return session;
+        }
         changed = true;
         return {
           ...session,
           status: event.status,
           statusMessage: event.message,
-          pendingConnection: event.status === 'error' ? false : session.pendingConnection,
-          reconnecting:
-            event.status === 'connecting' ? session.reconnecting : false,
+          pendingConnection: nextPending,
+          reconnecting: nextReconnecting,
         };
       });
       return changed ? { sessions } : state;
@@ -578,6 +640,7 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
       let changed = false;
       const sessions = state.sessions.map((session) => {
         if (session.sessionId !== sessionId) return session;
+        if (session.title === title && session.manualTitle === title) return session;
         changed = true;
         return { ...session, title, manualTitle: title };
       });
@@ -635,7 +698,7 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
     set((state) => {
       let changed = false;
       const sessions = state.sessions.map((session) => {
-        if (session.sessionId !== sessionId) return session;
+        if (session.sessionId !== sessionId || session.color === color) return session;
         changed = true;
         return { ...session, color };
       });
@@ -691,13 +754,12 @@ function sessionsTopologyChanged(current: TerminalSession[], previous: TerminalS
 
 function sessionsTitleInputsChanged(current: TerminalSession[], previous: TerminalSession[]): boolean {
   if (current.length !== previous.length) return true;
+  let oscOrCwdOnly = false;
   for (let index = 0; index < current.length; index += 1) {
     const next = current[index];
     const prev = previous[index];
     if (
       next.sessionId !== prev.sessionId
-      || next.oscTitle !== prev.oscTitle
-      || next.currentDirectory !== prev.currentDirectory
       || next.manualTitle !== prev.manualTitle
       || next.profileId !== prev.profileId
       || next.titleIndex !== prev.titleIndex
@@ -708,11 +770,22 @@ function sessionsTitleInputsChanged(current: TerminalSession[], previous: Termin
     ) {
       return true;
     }
+    if (next.oscTitle !== prev.oscTitle || next.currentDirectory !== prev.currentDirectory) {
+      oscOrCwdOnly = true;
+    }
   }
-  return false;
+  if (!oscOrCwdOnly) return false;
+  const preferences = useAppStore.getState();
+  const templates = [
+    preferences.terminalTabTitleTemplate,
+    ...Object.values(preferences.terminalTabTitleOverrides),
+  ];
+  return templates.some(
+    (template) => template.includes('{title}') || template.includes('{cwd}'),
+  );
 }
 
-useTerminalStore.subscribe((state, previous) => {
+const unsubscribeTerminalStore = useTerminalStore.subscribe((state, previous) => {
   if (state.sessions !== previous.sessions) {
     agentTerminalLeaseState.syncForegroundHandoff(
       state.sessions.filter((session) => session.foregroundHandoffActive === true).map((session) => session.sessionId),
@@ -746,12 +819,17 @@ useTerminalStore.subscribe((state, previous) => {
     }
   }
 });
-useAppStore.subscribe((state, previous) => {
+const unsubscribeAppStore = useAppStore.subscribe((state, previous) => {
   if (state.terminalTabTitleTemplate !== previous.terminalTabTitleTemplate
     || state.terminalTabTitleCustom !== previous.terminalTabTitleCustom
     || state.terminalTabTitleCustomOverrides !== previous.terminalTabTitleCustomOverrides
     || state.terminalTabTitleOverrides !== previous.terminalTabTitleOverrides) refreshTabTitles();
 });
-useProfileStore.subscribe((state, previous) => {
+const unsubscribeProfileStore = useProfileStore.subscribe((state, previous) => {
   if (state.profiles !== previous.profiles) refreshTabTitles();
+});
+import.meta.hot?.dispose(() => {
+  unsubscribeTerminalStore();
+  unsubscribeAppStore();
+  unsubscribeProfileStore();
 });

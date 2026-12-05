@@ -61,4 +61,27 @@ describe('terminal workspace persistence', () => {
     expect(invokeClearTerminalWorkspace).toHaveBeenCalledTimes(1);
     expect(invokeSaveTerminalWorkspace).not.toHaveBeenCalled();
   });
+
+  it('skips redundant IPC saves when staged snapshot matches last persisted snapshot', async () => {
+    stageTerminalWorkspace('same-snapshot');
+    await flushTerminalWorkspace();
+    expect(invokeSaveTerminalWorkspace).toHaveBeenCalledTimes(1);
+
+    stageTerminalWorkspace('same-snapshot');
+    await flushTerminalWorkspace();
+    expect(invokeSaveTerminalWorkspace).toHaveBeenCalledTimes(1);
+  });
+
+  it('restores pending snapshot for retry when save fails', async () => {
+    vi.mocked(invokeSaveTerminalWorkspace)
+      .mockRejectedValueOnce(new Error('sqlite busy'))
+      .mockResolvedValueOnce(undefined);
+
+    stageTerminalWorkspace('retry-me');
+    await expect(flushTerminalWorkspace()).rejects.toThrow('sqlite busy');
+
+    await flushTerminalWorkspace();
+    expect(invokeSaveTerminalWorkspace).toHaveBeenCalledTimes(2);
+    expect(invokeSaveTerminalWorkspace).toHaveBeenLastCalledWith('retry-me');
+  });
 });

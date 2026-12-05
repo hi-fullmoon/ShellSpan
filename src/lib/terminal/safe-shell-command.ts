@@ -1,6 +1,5 @@
 const GENERIC_READ_ONLY_COMMANDS = new Set([
-  'cat', 'df', 'du', 'grep', 'head', 'id', 'ls', 'ps', 'stat',
-  'tail', 'uname', 'uptime', 'whoami',
+  'df', 'du', 'id', 'ls', 'ps', 'stat', 'uname', 'uptime', 'whoami',
 ]);
 const SAFE_HOSTNAME_ARGUMENTS = new Set([
   '-A', '-d', '-f', '-i', '-I', '-s', '--all-fqdns', '--all-ip-addresses', '--domain',
@@ -10,6 +9,31 @@ const MUTATING_JOURNALCTL_OPTIONS = [
   '--flush', '--relinquish-var', '--rotate', '--setup-keys', '--smart-relinquish-var',
   '--sync', '--update-catalog', '--vacuum-',
 ];
+const UNSAFE_KUBECTL_OPTION_PREFIXES = [
+  '--kubeconfig', '--profile', '--profile-output', '--log-file', '--log-dir',
+  '--cache-dir', '--token', '--client-key', '--client-certificate',
+  '--certificate-authority', '--server', '--as', '--as-group', '--as-uid',
+  '--password', '--username', '--tls-server-name', '--insecure-skip-tls-verify',
+];
+
+function normalizePosixPath(value: string): string {
+  const stack: string[] = [];
+  for (const segment of value.split('/')) {
+    if (!segment || segment === '.') continue;
+    if (segment === '..') stack.pop();
+    else stack.push(segment);
+  }
+  return value.startsWith('/') ? `/${stack.join('/')}` : stack.join('/');
+}
+
+function isBlockingDevicePath(argument: string): boolean {
+  if (argument === '-') return true;
+  if (!argument.startsWith('/')) return false;
+  const normalized = normalizePosixPath(argument);
+  return /^\/(?:dev\/(?:full|null|random|urandom|zero|tty|stdin|fd\/0)|proc\/(?:self|\d+)\/fd\/0)$/.test(
+    normalized,
+  );
+}
 
 function hasFollowOrWatchOption(args: string[]): boolean {
   return args.some((argument) => (
@@ -22,27 +46,102 @@ function hasFollowOrWatchOption(args: string[]): boolean {
 }
 
 function hasEnabledFlag(args: string[], option: string): boolean {
-  return args.some((argument) => argument === option || argument === `${option}=true`);
+  let state: boolean | undefined;
+  for (const argument of args) {
+    if (argument === option || argument === `${option}=true`) {
+      state = true;
+    } else if (argument.startsWith(`${option}=`)) {
+      state = false;
+    }
+  }
+  return state === true;
+}
+
+function hasValidatedNumericLimit(
+  args: string[],
+  longOption: string,
+  shortOption: string | undefined,
+  pattern: RegExp,
+): boolean {
+  let seen = false;
+  const longPrefix = `${longOption}=`;
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index];
+    if (argument.startsWith(longPrefix)) {
+      seen = true;
+      if (!pattern.test(argument.slice(longPrefix.length))) return false;
+      continue;
+    }
+    if (argument === longOption) {
+      seen = true;
+      if (!pattern.test(args[index + 1] ?? '')) return false;
+      index += 1;
+      continue;
+    }
+    if (!shortOption) continue;
+    if (argument === shortOption) {
+      seen = true;
+      if (!pattern.test(args[index + 1] ?? '')) return false;
+      index += 1;
+      continue;
+    }
+    if (argument.startsWith(shortOption) && argument.length > shortOption.length) {
+      seen = true;
+      if (!pattern.test(argument.slice(shortOption.length))) return false;
+    }
+  }
+  return seen;
 }
 
 function hasNumericLimit(args: string[], longOption: string, shortOption?: string): boolean {
-  return args.some((argument, index) => {
-    if (new RegExp(`^${longOption}=\\d+$`).test(argument)) return true;
-    if (argument === longOption) return /^\d+$/.test(args[index + 1] ?? '');
-    if (!shortOption) return false;
-    if (argument === shortOption) return /^\d+$/.test(args[index + 1] ?? '');
-    return new RegExp(`^${shortOption}\\d+$`).test(argument);
-  });
+  return hasValidatedNumericLimit(args, longOption, shortOption, /^\d+$/);
 }
 
 function hasPositiveNumericLimit(args: string[], longOption: string, shortOption: string): boolean {
-  return args.some((argument, index) => {
-    if (new RegExp(`^${longOption}=[1-9]\\d*$`).test(argument)) return true;
-    if (argument === longOption || argument === shortOption) {
-      return /^[1-9]\d*$/.test(args[index + 1] ?? '');
+  return hasValidatedNumericLimit(args, longOption, shortOption, /^[1-9]\d*$/);
+}
+
+function hasUnsafeKubectlOption(args: string[]): boolean {
+  return args.some((argument) => (
+    argument === '-s'
+    || UNSAFE_KUBECTL_OPTION_PREFIXES.some(
+      (prefix) => argument === prefix || argument.startsWith(`${prefix}=`),
+    )
+  ));
+}
+
+const TAIL_HEAD_VALUE_OPTIONS = new Set(['-n', '-c', '--lines', '--bytes']);
+const GREP_VALUE_OPTIONS = new Set([
+  '-e', '-f', '-m', '-A', '-B', '-C', '--regexp', '--file', '--max-count',
+  '--after-context', '--before-context', '--context', '--color', '--exclude', '--include',
+]);
+
+function hasNonOptionFileOperand(
+  args: string[],
+  minOperands = 1,
+  valueOptions?: ReadonlySet<string>,
+): boolean {
+  let operands = 0;
+  let afterDoubleDash = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index];
+    if (!afterDoubleDash && argument === '--') {
+      afterDoubleDash = true;
+      continue;
     }
-    return new RegExp(`^${shortOption}[1-9]\\d*$`).test(argument);
-  });
+    if (argument === '-') return false;
+    if (!afterDoubleDash && argument.startsWith('-')) {
+      if (valueOptions?.has(argument)) {
+        const optionValue = args[index + 1];
+        if (!optionValue || isBlockingDevicePath(optionValue)) return false;
+        index += 1;
+      }
+      continue;
+    }
+    if (isBlockingDevicePath(argument)) return false;
+    operands += 1;
+  }
+  return operands >= minOperands;
 }
 
 /**
@@ -58,24 +157,29 @@ export function isSafeReadOnlyCommand(command: string): boolean {
   ) return false;
   const [program, ...args] = normalized.split(/ +/);
   const action = args[0];
-  if (program === 'tail') return !hasFollowOrWatchOption(args);
+  if (program === 'tail') {
+    return !hasFollowOrWatchOption(args) && hasNonOptionFileOperand(args, 1, TAIL_HEAD_VALUE_OPTIONS);
+  }
+  if (program === 'head') {
+    return hasNonOptionFileOperand(args, 1, TAIL_HEAD_VALUE_OPTIONS);
+  }
   if (program === 'cat') {
-    return args.some((argument) => !argument.startsWith('-'))
-      && !args.some((argument) => /^\/dev\/(?:full|null|random|urandom|zero|tty|stdin|fd\/0)$/.test(
-        argument.replace(/\/(?:\.)\//g, '/'),
-      ));
+    return hasNonOptionFileOperand(args, 1);
+  }
+  if (program === 'grep') {
+    return hasNonOptionFileOperand(args, 2, GREP_VALUE_OPTIONS);
   }
   if (program === 'free') {
     const repeats = args.some((argument) => (
       argument === '-s'
       || argument === '--seconds'
-      || /^-s\d/.test(argument)
+      || /^-[^-]*s/.test(argument)
       || argument.startsWith('--seconds=')
     ));
     return !repeats || hasPositiveNumericLimit(args, '--count', '-c');
   }
   if (program === 'lsof') {
-    return !args.some((argument) => /^[+-]r(?:\d+(?:\.\d+)?)?$/i.test(argument));
+    return !args.some((argument) => /^[+-][^-]*r/i.test(argument));
   }
   if (program === 'netstat') {
     return !args.some((argument) => (
@@ -107,7 +211,7 @@ export function isSafeReadOnlyCommand(command: string): boolean {
       || argument === '--events'
       || argument === '--diag'
       || argument.startsWith('--diag=')
-      || /^-[^-]*[DEK][^-]*$/.test(argument)
+      || /^-[^-]*[DEK]/.test(argument)
     ));
   }
   if (program === 'systemctl') return ['status', 'show', 'is-active', 'list-units'].includes(action);
@@ -120,11 +224,12 @@ export function isSafeReadOnlyCommand(command: string): boolean {
     return ['ps', 'inspect'].includes(action);
   }
   if (program === 'kubectl') {
+    const rest = args.slice(1);
+    if (hasUnsafeKubectlOption(rest)) return false;
     if (action === 'logs') {
-      return !hasFollowOrWatchOption(args.slice(1))
-        && hasNumericLimit(args.slice(1), '--tail');
+      return !hasFollowOrWatchOption(rest) && hasNumericLimit(rest, '--tail');
     }
-    if (action === 'get') return !hasFollowOrWatchOption(args.slice(1));
+    if (action === 'get') return !hasFollowOrWatchOption(rest);
     return ['describe', 'top'].includes(action);
   }
   return false;

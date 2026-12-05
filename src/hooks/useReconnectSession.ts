@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { isSessionClosing } from './useCloseTerminal';
 import { useProfileStore } from '@/stores/profileStore';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import {
@@ -162,7 +163,7 @@ export function useReconnectSession(): (
             ? await invokeCreateLocalSession(cols, rows, replacesSessionId, undefined, localProfile)
             : await invokeCreateLocalSession(cols, rows, replacesSessionId);
 
-          if (!useTerminalStore.getState().sessions.some((item) => item.sessionId === sessionId)) {
+          if (isSessionClosing(sessionId) || !useTerminalStore.getState().sessions.some((item) => item.sessionId === sessionId)) {
             logger.info(`Discarding replacement local session ${summary.sessionId}; source ${sessionId} was closed`);
             await invokeCloseSession(summary.sessionId).catch((error) => {
               logger.warn(`Failed to close orphaned replacement session ${summary.sessionId}`, error);
@@ -216,7 +217,7 @@ export function useReconnectSession(): (
         preparedProfile = profileWithKey;
       }
       let activeProfile = preparedProfile;
-      if (!useTerminalStore.getState().sessions.some((item) => item.sessionId === sessionId)) return;
+      if (isSessionClosing(sessionId) || !useTerminalStore.getState().sessions.some((item) => item.sessionId === sessionId)) return;
       connection = beginSshConnection(sessionId, 'replacement');
 
       setReconnecting(sessionId, true);
@@ -234,7 +235,7 @@ export function useReconnectSession(): (
       const replaceSession = async (
         summary: SessionSummary,
       ): Promise<void> => {
-        if (!useTerminalStore.getState().sessions.some((item) => item.sessionId === sessionId)) {
+        if (isSessionClosing(sessionId) || !useTerminalStore.getState().sessions.some((item) => item.sessionId === sessionId)) {
           logger.info(`Discarding replacement session ${summary.sessionId}; source ${sessionId} was closed`);
           await invokeCloseSession(summary.sessionId).catch((error) => {
             logger.warn(`Failed to close orphaned replacement session ${summary.sessionId}`, error);
@@ -270,7 +271,7 @@ export function useReconnectSession(): (
           updateReconnectStatus('connecting', t('terminal.notice.reconnectRetryIn', { seconds: delayMs / 1_000 }));
           await waitForConnectionRetry(delayMs, connection.signal);
           if (connection.signal.aborted) return;
-          if (!useTerminalStore.getState().sessions.some((item) => item.sessionId === sessionId)) return;
+          if (isSessionClosing(sessionId) || !useTerminalStore.getState().sessions.some((item) => item.sessionId === sessionId)) return;
           if (!useAppStore.getState().terminalAutoReconnect) {
             updateReconnectStatus('disconnected', t('terminal.notice.pressEnterReconnect'));
             return;

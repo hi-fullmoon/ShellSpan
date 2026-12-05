@@ -26,7 +26,8 @@ interface LocalStatusState {
 }
 
 const useSandboxChecks = create<{ checks: Readonly<Partial<Record<string, SandboxCheck>>> }>()(() => ({ checks: {} }));
-const useLocalSandboxStatusStore = create<LocalStatusState>()(() => ({ status: null, checking: false, generation: 0 }));
+const IDLE_LOCAL_STATUS: LocalStatusState = { status: null, checking: false, generation: 0 };
+const useLocalSandboxStatusStore = create<LocalStatusState>()(() => IDLE_LOCAL_STATUS);
 const localSandboxKey = 'local';
 const profileSandboxKey = (profileId: string): string => `profile:${profileId}`;
 
@@ -119,7 +120,9 @@ export function useTerminalAgentExecution(
   const local = native && isLocal(terminal);
   const profileId = native ? terminal?.profileId : undefined;
   const localCheck = useSandboxChecks(state => local ? state.checks[localSandboxKey] : undefined);
-  const localStatusState = useLocalSandboxStatusStore();
+  const localStatusState = useLocalSandboxStatusStore(state => (
+    local && platform === 'macos' ? state : IDLE_LOCAL_STATUS
+  ));
   const profileCheck = useSandboxChecks(state => profileId ? state.checks[profileSandboxKey(profileId)] : undefined);
   useEffect(() => {
     if (local) {
@@ -144,6 +147,8 @@ export function useTerminalAgentExecution(
     && !localSandboxPreview
     && localStatusState.status?.supportsVisiblePty === true;
   const profileSandbox = profileCheck?.configured === true;
+  const profileSandboxFailed = Boolean(profileId) && profileCheck !== undefined
+    && !profileCheck.checking && profileCheck.configured === null;
   const macStatusChecking = local && platform === 'macos' && sandboxEnabled
     && (localStatusState.checking || localStatusState.status === null);
   const sandboxChecking = (local && (!localCheck || localCheck.checking))
@@ -157,6 +162,7 @@ export function useTerminalAgentExecution(
   const localDirectOnly = localSandbox && !localSandboxSupportsVisiblePty;
   const creationSurface: AgentExecutionSurface = localDirectOnly
     || profileSandbox
+    || profileSandboxFailed
     || glibcMismatch
     || windowsPowerShell7Fallback
     || terminalIntegrationUnavailable

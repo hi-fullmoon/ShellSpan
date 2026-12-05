@@ -6,6 +6,11 @@ import { useToast } from './useToast';
 import { cancelSshConnection } from '@/lib/terminal/ssh-connection-attempt';
 
 const pendingCloses = new Map<string, Promise<void>>();
+const closingSessionIds = new Set<string>();
+
+export function isSessionClosing(sessionId: string): boolean {
+  return closingSessionIds.has(sessionId);
+}
 
 export function useCloseTerminal(): (sessionId: string) => Promise<void> {
   const { t } = useI18n();
@@ -13,22 +18,33 @@ export function useCloseTerminal(): (sessionId: string) => Promise<void> {
   return useCallback((sessionId: string): Promise<void> => {
     const pending = pendingCloses.get(sessionId);
     if (pending) return pending;
-    const session = useTerminalStore.getState().sessions.find(item => item.sessionId === sessionId);
+    const sessions = useTerminalStore.getState().sessions;
+    const session = sessions.find(item => item.sessionId === sessionId)
+      ?? sessions.find(item => item.replacesSessionId === sessionId);
+    const targetId = session?.sessionId ?? sessionId;
     cancelSshConnection(sessionId);
+    if (targetId !== sessionId) {
+      cancelSshConnection(targetId);
+    }
     if (session?.pendingConnection) {
-      useTerminalStore.getState().endConnectionAttempt(sessionId);
+      useTerminalStore.getState().endConnectionAttempt(targetId);
       return Promise.resolve();
     }
-    const close = (async () => {
+    closingSessionIds.add(sessionId);
+    closingSessionIds.add(targetId);
+    const run = async (): Promise<void> => {
       try {
-        await invokeCloseSession(sessionId);
-        useTerminalStore.getState().removeSession(sessionId);
+        await invokeCloseSession(targetId);
+        useTerminalStore.getState().removeSession(targetId);
       } catch {
-        error(t('terminal.tab.closeFailed', { title: session?.title ?? sessionId }));
-      } finally {
-        pendingCloses.delete(sessionId);
+        error(t('terminal.tab.closeFailed', { title: session?.title ?? targetId }));
       }
-    })();
+    };
+    const close = run().finally(() => {
+      pendingCloses.delete(sessionId);
+      closingSessionIds.delete(sessionId);
+      closingSessionIds.delete(targetId);
+    });
     pendingCloses.set(sessionId, close);
     return close;
   }, [error, t]);

@@ -13,6 +13,35 @@ const MAX_SESSIONS = 100;
 const MAX_STRING_LENGTH = 4096;
 const MAX_LAYOUT_DEPTH = 16;
 
+function stripExcludedLayoutSessions(
+  node: TerminalLayoutNode | null,
+  excludedIds: ReadonlySet<string>,
+): TerminalLayoutNode | null {
+  if (!node || excludedIds.size === 0) return node;
+  if (node.kind === 'group') {
+    const filteredIds = node.sessionIds.filter((id) => !excludedIds.has(id));
+    const activeSessionId = excludedIds.has(node.activeSessionId)
+      ? (filteredIds[0] ?? '')
+      : node.activeSessionId;
+    if (
+      filteredIds.length === node.sessionIds.length
+      && activeSessionId === node.activeSessionId
+    ) {
+      return node;
+    }
+    return {
+      ...node,
+      sessionIds: filteredIds,
+      activeSessionId,
+    };
+  }
+  const first = stripExcludedLayoutSessions(node.first, excludedIds);
+  const second = stripExcludedLayoutSessions(node.second, excludedIds);
+  if (!first || !second) return first ?? second;
+  if (first === node.first && second === node.second) return node;
+  return { ...node, first, second };
+}
+
 export function serializeTerminalWorkspace(
   sessions: TerminalSession[],
   layout: TerminalLayoutNode | null,
@@ -49,10 +78,17 @@ export function serializeTerminalWorkspace(
       color,
       readOnly,
     }));
+  const persistedIds = new Set(snapshots.map((session) => session.sessionId));
+  const excludedIds = new Set<string>();
+  for (const session of sessions) {
+    if (!persistedIds.has(session.sessionId)) {
+      excludedIds.add(session.sessionId);
+    }
+  }
   return JSON.stringify({
     version: TERMINAL_WORKSPACE_VERSION,
     sessions: snapshots,
-    layout,
+    layout: stripExcludedLayoutSessions(layout, excludedIds),
   });
 }
 

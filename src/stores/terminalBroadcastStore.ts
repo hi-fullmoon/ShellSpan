@@ -51,10 +51,10 @@ export const useTerminalBroadcastStore = create<TerminalBroadcastState>((set) =>
   },
 }));
 
-useTerminalStore.subscribe((state, previous) => {
+const unsubscribeTerminalBroadcastStore = useTerminalStore.subscribe((state, previous) => {
   const broadcast = useTerminalBroadcastStore.getState();
   if (broadcast.mode === 'off') {
-    syncLeasedIds();
+    if (previousLeasedIds.size > 0) previousLeasedIds.clear();
     return;
   }
   if (state.workspace !== previous.workspace) broadcast.configure('off');
@@ -75,18 +75,27 @@ useTerminalStore.subscribe((state, previous) => {
   syncLeasedIds();
 });
 
-agentTerminalLeaseState.subscribe(() => {
+const unsubscribeAgentLeaseBroadcast = agentTerminalLeaseState.subscribe(() => {
+  const broadcast = useTerminalBroadcastStore.getState();
+  if (broadcast.mode === 'off') {
+    if (previousLeasedIds.size > 0) previousLeasedIds.clear();
+    return;
+  }
   const released = new Set<string>();
   for (const id of previousLeasedIds) {
     if (!agentTerminalLeaseState.get(id)) released.add(id);
   }
-  const broadcast = useTerminalBroadcastStore.getState();
   syncLeasedIds();
-  if (broadcast.mode === 'off' || released.size === 0) return;
+  if (released.size === 0) return;
   const remaining = [...broadcast.sessionIds].filter((id) => !released.has(id));
   if (remaining.length !== broadcast.sessionIds.size) {
     broadcast.configure('custom', remaining);
   }
+});
+
+import.meta.hot?.dispose(() => {
+  unsubscribeTerminalBroadcastStore();
+  unsubscribeAgentLeaseBroadcast();
 });
 
 export function canReceiveTerminalBroadcast(session: TerminalSession): boolean {
