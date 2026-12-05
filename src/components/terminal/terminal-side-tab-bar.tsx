@@ -21,7 +21,6 @@ import {
   EllipsisIcon,
   Link2Icon,
   LockIcon,
-  Minimize2Icon,
   PinIcon,
   PlusIcon,
   RadioTowerIcon,
@@ -59,7 +58,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Kbd } from '@/components/ui/kbd';
 import { RESIZABLE_HANDLE_CLASS_NAME } from '@/components/ui/resizable';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { splitPaneDividerClassName } from '@/components/ui/split-pane';
@@ -1208,30 +1206,6 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
             </div>
           </ScrollArea>
           <div className="flex shrink-0 flex-col items-center gap-1 pb-1.5 pt-1">
-            {paneZoom?.zoomed && onArrangePanes && (
-              <Tooltip>
-                <TooltipTrigger
-                  render={(
-                    <Button
-                      type="button"
-                      variant="plain"
-                      size="icon-xs"
-                      data-slot="terminal-pane-zoom"
-                      data-zoomed="true"
-                      aria-pressed
-                      aria-label={t('terminal.tab.restoreZoom')}
-                      onClick={() => onArrangePanes('terminalZoomPane')}
-                      className="bg-app-primary/12 text-app-primary hover:bg-app-primary/20"
-                    />
-                  )}
-                >
-                  <Minimize2Icon aria-hidden="true" />
-                </TooltipTrigger>
-                <TooltipContent side={position === 'left' ? 'right' : 'left'}>
-                  {t('terminal.tab.restoreZoomTooltip', { count: Math.max(1, paneZoom.paneCount - 1) })}
-                </TooltipContent>
-              </Tooltip>
-            )}
             {renderActionsMenu()}
           </div>
         </TooltipProvider>
@@ -1365,54 +1339,6 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
             </div>
           </TooltipProvider>
         </div>
-
-        {paneZoom?.zoomed && onArrangePanes && (
-          <div className="shrink-0 border-b-[0.5px] border-border/50 px-1 py-1">
-            <TooltipProvider>
-              <Tooltip>
-                <TooltipTrigger
-                  render={(
-                    <Button
-                      type="button"
-                      variant="plain"
-                      size="xs"
-                      data-slot="terminal-pane-zoom"
-                      data-zoomed="true"
-                      aria-pressed
-                      aria-label={t('terminal.tab.restoreZoom')}
-                      onClick={() => onArrangePanes('terminalZoomPane')}
-                      className="w-full justify-start bg-app-primary/12 text-app-primary hover:bg-app-primary/20"
-                    />
-                  )}
-                >
-                  <Minimize2Icon aria-hidden="true" />
-                  <span className="truncate">{t('terminal.tab.paneMaximized')}</span>
-                  <span className="ml-auto shrink-0 tabular-nums">{paneZoom.paneIndex}/{paneZoom.paneCount}</span>
-                  {paneZoom.hiddenActivity && (
-                    <span
-                      data-slot="terminal-pane-zoom-activity"
-                      aria-hidden="true"
-                      className={cn(
-                        'size-1.5 shrink-0 rounded-full',
-                        paneZoom.hiddenActivity === 'error' ? 'bg-destructive' : 'bg-app-success',
-                      )}
-                    />
-                  )}
-                </TooltipTrigger>
-                <TooltipContent side={position === 'left' ? 'right' : 'left'}>
-                  <span>
-                    {t('terminal.tab.restoreZoomTooltip', { count: Math.max(1, paneZoom.paneCount - 1) })}
-                  </span>
-                  {paneZoom.shortcut && (
-                    <Kbd className="in-data-[slot=tooltip-content]:bg-muted in-data-[slot=tooltip-content]:text-muted-foreground">
-                      {paneZoom.shortcut}
-                    </Kbd>
-                  )}
-                </TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
-          </div>
-        )}
 
         <DndContext
           sensors={sensors}

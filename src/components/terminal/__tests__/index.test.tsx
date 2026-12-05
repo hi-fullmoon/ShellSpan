@@ -933,10 +933,15 @@ describe('Terminal', () => {
     fireEvent.click(maxButtons[0]);
 
     expect(screen.getAllByTestId('terminal-pane')).toHaveLength(1);
-    expect(container.querySelector('[data-slot="terminal-pane-zoom"]')).toBeInTheDocument();
+    const restoreButtons = screen.getAllByRole('button', { name: 'terminal.tab.restoreZoom' });
+    expect(restoreButtons).toHaveLength(1);
+    const zoomButton = container.querySelector('[data-slot="terminal-pane-zoom"]');
+    expect(zoomButton).toBe(restoreButtons[0]);
+    expect(zoomButton?.textContent).toBe('');
+    expect(container.querySelector('[data-terminal-side-tab-bar] [data-slot="terminal-pane-zoom"]')).toBeNull();
 
-    // Restore via the side tab bar zoom banner button
-    fireEvent.click(container.querySelector('[data-slot="terminal-pane-zoom"]')!);
+    // Restore via the single pane header zoom button
+    fireEvent.click(zoomButton!);
     expect(screen.getAllByTestId('terminal-pane')).toHaveLength(2);
   });
 

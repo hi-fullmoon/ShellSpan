@@ -10,6 +10,8 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { CompactDialogBody, CompactDialogContent, CompactDialogFooter, CompactDialogHeader } from '@/components/ui/compact-dialog';
+import { Kbd } from '@/components/ui/kbd';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Maximize2Icon, Minimize2Icon, SquareTerminalIcon } from 'lucide-react';
 import { SplitPane } from '@/components/ui/split-pane';
 import { useConnectSession } from '@/hooks/useConnectSession';
@@ -1039,31 +1041,68 @@ const Terminal: React.FC = () => {
               )}
             </div>
             <div className="flex shrink-0 items-center gap-1">
-              <Button
-                type="button"
-                variant={isZoomed ? 'plain' : 'ghost'}
-                size={isZoomed ? 'xs' : 'icon-xs'}
-                aria-label={t(isZoomed ? 'terminal.tab.restoreZoom' : 'terminal.tab.maximizePane')}
-                aria-pressed={isZoomed || undefined}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={() => {
-                  if (!focused && groupActiveSession) activateTab(slot, groupActiveSession.sessionId);
-                  arrangePanes('terminalZoomPane');
-                }}
-                className={cn(
-                  'shrink-0',
-                  isZoomed && 'bg-app-primary/12 text-app-primary hover:bg-app-primary/20',
-                )}
-              >
-                {isZoomed ? (
-                  <>
-                    <Minimize2Icon aria-hidden="true" />
-                    <span>{t('terminal.tab.paneMaximized')}</span>
-                  </>
-                ) : (
-                  <Maximize2Icon aria-hidden="true" className="size-3 text-app-text-soft" />
-                )}
-              </Button>
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={(
+                      <Button
+                        type="button"
+                        variant={isZoomed ? 'plain' : 'ghost'}
+                        size="icon-xs"
+                        data-slot={isZoomed ? 'terminal-pane-zoom' : undefined}
+                        data-zoomed={isZoomed ? 'true' : undefined}
+                        aria-label={t(isZoomed ? 'terminal.tab.restoreZoom' : 'terminal.tab.maximizePane')}
+                        aria-pressed={isZoomed || undefined}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onDoubleClick={(event) => event.stopPropagation()}
+                        onClick={() => {
+                          if (!focused && groupActiveSession) activateTab(slot, groupActiveSession.sessionId);
+                          arrangePanes('terminalZoomPane');
+                        }}
+                        className={cn(
+                          'relative shrink-0',
+                          isZoomed && 'bg-app-primary/12 text-app-primary hover:bg-app-primary/20',
+                        )}
+                      />
+                    )}
+                  >
+                    {isZoomed ? (
+                      <>
+                        <Minimize2Icon aria-hidden="true" />
+                        {hiddenActivity && (
+                          <span
+                            data-slot="terminal-pane-zoom-activity"
+                            aria-hidden="true"
+                            className={cn(
+                              'absolute top-0.5 right-0.5 size-1.5 rounded-full',
+                              hiddenActivity === 'error' ? 'bg-destructive' : 'bg-app-success',
+                            )}
+                          />
+                        )}
+                      </>
+                    ) : (
+                      <Maximize2Icon aria-hidden="true" className="size-3 text-app-text-soft" />
+                    )}
+                  </TooltipTrigger>
+                  <TooltipContent align="end">
+                    <span>
+                      {isZoomed
+                        ? t('terminal.tab.restoreZoomTooltip', { count: Math.max(1, groups.length - 1) })
+                        : t('terminal.tab.maximizePane')}
+                    </span>
+                    {isZoomed && hiddenActivity && (
+                      <span className="text-muted-foreground">
+                        · {t(hiddenActivity === 'error' ? 'terminal.tab.hiddenPaneError' : 'terminal.tab.hiddenPaneUnread')}
+                      </span>
+                    )}
+                    {zoomShortcut && (
+                      <Kbd className="in-data-[slot=tooltip-content]:bg-muted in-data-[slot=tooltip-content]:text-muted-foreground">
+                        {zoomShortcut}
+                      </Kbd>
+                    )}
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
             </div>
           </div>
         ) : (

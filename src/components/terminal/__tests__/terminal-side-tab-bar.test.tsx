@@ -218,6 +218,50 @@ describe('TerminalSideTabBar', () => {
     expect(onUnsplit).toHaveBeenCalledTimes(1);
   });
 
+  it('does not render a duplicate inline restore zoom button when zoomed while keeping the actions menu item', async () => {
+    const user = userEvent.setup();
+    const onArrangePanes = vi.fn();
+    const s1 = makeSession('s1', 'One');
+    const s2 = makeSession('s2', 'Two');
+    const groups: TerminalSideTabGroup[] = [
+      { id: 'first', index: 1, sessions: [s1], activeSessionId: 's1', focused: false, zoomed: false },
+      { id: 'second', index: 2, sessions: [s2], activeSessionId: 's2', focused: true, zoomed: true },
+    ];
+    const paneZoom = { zoomed: true, paneIndex: 2, paneCount: 2, shortcut: 'Ctrl+B Z' };
+
+    const { container } = render(
+      <TerminalSideTabBar
+        position="left"
+        sessions={[s1, s2]}
+        activeSessionId="s2"
+        groups={groups}
+        paneZoom={paneZoom}
+        onNewTabClick={vi.fn()}
+        onSplitTab={vi.fn()}
+        canSplitTab={() => true}
+        onArrangePanes={onArrangePanes}
+        onUnsplit={vi.fn()}
+        onTabActivate={vi.fn()}
+        onTabReorder={vi.fn()}
+      />,
+    );
+
+    expect(container.querySelector('[data-slot="terminal-pane-zoom"]')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'terminal.tab.restoreZoom' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'terminal.tab.moreActions' }));
+    const menu = within(await screen.findByRole('menu'));
+    const restoreItem = menu.getByRole('menuitem', { name: /terminal\.tab\.restoreZoom/ });
+    expect(restoreItem).toHaveTextContent('Ctrl+B Z');
+    await user.click(restoreItem);
+    expect(onArrangePanes).toHaveBeenCalledWith('terminalZoomPane');
+
+    // Collapsed rail also omits a duplicate zoom button
+    fireEvent.click(screen.getByRole('button', { name: 'terminal.tab.collapseSidebar' }));
+    expect(container.querySelector('[data-slot="terminal-pane-zoom"]')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'terminal.tab.restoreZoom' })).toBeNull();
+  });
+
   it('sizes the drag preview to the source tab width instead of forcing a wider fixed width', async () => {
     useAppStore.setState({ terminalSideTabWidth: MIN_TERMINAL_SIDE_TAB_WIDTH });
     const sessions = [makeSession('s1', '8.216.9.10'), makeSession('s2', '175.178.66.45')];
