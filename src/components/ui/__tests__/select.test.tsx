@@ -146,4 +146,26 @@ describe('overflow handling', () => {
     expect(content).toHaveClass('min-w-[max(var(--anchor-width),9rem)]');
     expect(content).not.toHaveClass('w-(--anchor-width)');
   });
+
+  it('matches system popup and item corner radius tokens', () => {
+    render(
+      <Select open onOpenChange={() => {}} defaultValue="a" items={[{ value: 'a', label: 'A' }]}>
+        <SelectTrigger>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            <SelectItem value="a">A</SelectItem>
+          </SelectGroup>
+        </SelectContent>
+      </Select>,
+    );
+
+    const content = document.querySelector('[data-slot="select-content"]');
+    const item = document.querySelector('[data-slot="select-item"]');
+    expect(content).toHaveClass('rounded-lg', 'shadow-md');
+    expect(content).not.toHaveClass('rounded-xl', 'shadow-lg');
+    expect(item).toHaveClass('rounded-md');
+    expect(item).not.toHaveClass('rounded-lg');
+  });
 });
