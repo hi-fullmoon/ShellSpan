@@ -516,7 +516,7 @@ export const KeychainPanel: React.FC<{ onEditConnection?: (profile: ConnectionPr
                       <div className="flex items-center gap-1">
                         <ManagementCardIcon>{key.kind === 'password' ? <Lock /> : <FileKey />}</ManagementCardIcon>
                         <div className="flex min-w-0 flex-1 flex-col gap-1">
-                          <span title={label} className="truncate text-[13px] font-medium leading-tight text-app-text">{label}</span>
+                          <span className="truncate text-[13px] font-medium leading-tight text-app-text">{label}</span>
                           <Badge variant="secondary" size="sm">{typeLabel(key)}</Badge>
                         </div>
                         {(!isProfilePassword || (onEditConnection && credentialProfiles(key, profiles).length > 0)) && (
@@ -549,7 +549,7 @@ export const KeychainPanel: React.FC<{ onEditConnection?: (profile: ConnectionPr
                               <ul className="flex flex-col gap-2">
                                 {linkedProfiles.map((profile) => (
                                   <li key={profile.id} className="min-w-0 text-xs">
-                                    <p className="truncate" title={profile.name}>{profile.name}</p>
+                                    <p className="truncate">{profile.name}</p>
                                     <p className="break-all text-muted-foreground">{credentialEndpoint(profile)}</p>
                                   </li>
                                 ))}
@@ -558,7 +558,7 @@ export const KeychainPanel: React.FC<{ onEditConnection?: (profile: ConnectionPr
                           </PopoverContent>
                         </Popover>
                       ) : (
-                        <p className="truncate text-xs text-muted-foreground" title={associations(key)}>{associations(key)}</p>
+                        <p className="truncate text-xs text-muted-foreground">{associations(key)}</p>
                       )}
                     </ManagementCard>
                   );

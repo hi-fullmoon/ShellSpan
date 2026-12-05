@@ -37,7 +37,7 @@ async function verify(): Promise<void> {
   const name = `credential-refresh-${crypto.randomUUID()}`;
   let profileId: string | undefined;
   const shows = (label: string): boolean =>
-    [...container.querySelectorAll('span[title]')].some((element) => element.textContent === label);
+    [...container.querySelectorAll('span')].some((element) => element.textContent === label);
   const username = name;
   const endpointLabel = `${username}@127.0.0.1`;
   try {
