@@ -100,3 +100,21 @@ it('inserts clicked variable chips cleanly and uses ghost selects', () => {
   fireEvent.click(screen.getByRole('button', { name: /\$\{host\}/ }));
   expect(input).toHaveValue('${name}${host} ${cwd}');
 });
+
+it('keeps long title previews on a single truncated row alongside the custom template label', () => {
+  const profile = { id: 'profile', name: 'prod', host: '8.216.9.10', port: 22, username: 'root', authMethod: 'password' as const, createdAt: 0, updatedAt: 0 };
+  useProfileStore.setState({ profiles: [profile] });
+  useTerminalStore.getState().addSession({ sessionId: 'connected', title: profile.host, host: profile.host, port: 22, username: 'root' }, profile.id);
+  const longTemplate = '${host}'.repeat(10);
+  useAppStore.getState().setTerminalTabTitleTemplate(longTemplate, true);
+
+  const { container } = render(<TerminalTitleSettings />);
+  const actionsRow = container.querySelector('[data-title-actions]');
+  const preview = container.querySelector('[data-title-preview]');
+
+  expect(actionsRow).toHaveClass('min-w-0', 'items-center', 'justify-between');
+  expect(actionsRow).not.toHaveClass('flex-wrap');
+  expect(preview).toHaveClass('min-w-0', 'max-w-full', 'truncate');
+  expect(preview).not.toHaveClass('break-all');
+  expect(preview).toHaveTextContent(`预览：${'8.216.9.10'.repeat(10)}`);
+});

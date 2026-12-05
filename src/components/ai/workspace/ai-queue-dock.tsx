@@ -189,7 +189,7 @@ function SortableQueueRow({
         {item.paused && <Badge variant="secondary">{t('ai.workspace.queue.paused')}</Badge>}
         {item.confirming && <Badge variant="secondary">{t('ai.workspace.messageConfirming')}</Badge>}
         {item.waitingForAdmission && <Badge variant="secondary">{t('ai.workspace.queue.waitingAdmission')}</Badge>}
-        {item.redirected && <Badge variant="secondary" title={t('ai.workspace.queue.redirectedDescription')}>{t('ai.workspace.queue.redirected')}</Badge>}
+        {item.redirected && <Badge variant="secondary">{t('ai.workspace.queue.redirected')}</Badge>}
         {item.lane === 'nextStep' && <Badge variant="secondary">{t(item.state === 'pending'
           ? 'ai.workspace.queue.lane.nextStep' : 'ai.workspace.queue.waitingNextStep')}</Badge>}
         {item.state === 'pending' && !item.waitingForAdmission && !item.confirming && (

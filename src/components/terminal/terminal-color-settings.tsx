@@ -59,7 +59,6 @@ function ColorField({ colorKey, inherited, value, onChange }: {
             size="xs"
             className="-mr-1.5 h-5 shrink-0 px-1.5 text-xs font-normal text-muted-foreground hover:text-foreground"
             aria-label={t('settings.terminal.colors.resetColor', { name: label })}
-            title={t('settings.terminal.colors.resetColor', { name: label })}
             onClick={() => { setDraft(null); onChange(colorKey); }}
           >
             {t('settings.terminal.colors.resetOne')}
@@ -183,7 +182,7 @@ function TerminalColorPreview({ colors }: { colors: Record<TerminalColorKey, str
     <Card size="sm" radius="compact" variant="outline" className="shrink-0 gap-0 overflow-hidden rounded-xl border-[0.5px] border-border/60 py-0" role="region" aria-label={t('settings.terminal.colors.preview')}>
       <CardHeader className="flex min-w-0 flex-row items-center justify-between gap-3 border-b-[0.5px] border-border/50 bg-muted/25 px-3.5 py-2">
         <CardTitle className="shrink-0">{t('settings.terminal.colors.previewTitle')}</CardTitle>
-        <CardDescription className="min-w-0 truncate text-xs" title={presetLabel}>{presetLabel}</CardDescription>
+        <CardDescription className="min-w-0 truncate text-xs">{presetLabel}</CardDescription>
       </CardHeader>
       <CardContent className="px-0">
         <div style={{ backgroundColor: colors.background, color: colors.foreground }}>
@@ -197,7 +196,7 @@ function TerminalColorPreview({ colors }: { colors: Record<TerminalColorKey, str
                 <div key={String(bright)} className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-2">
                   <span className="truncate text-xs opacity-75">{t(bright ? 'settings.terminal.colors.previewBright' : 'settings.terminal.colors.previewNormal')}</span>
                   <div className="grid grid-cols-8 gap-1.5" data-ansi-palette={bright ? 'bright' : 'normal'}>
-                    {TERMINAL_ANSI_COLOR_KEYS.slice(bright ? 8 : 0, bright ? 16 : 8).map(key => <span key={key} className="h-3.5 rounded-sm" style={{ backgroundColor: colors[key], boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${colors.foreground} 20%, transparent)` }} title={t(`settings.terminal.colors.${key}`)} />)}
+                    {TERMINAL_ANSI_COLOR_KEYS.slice(bright ? 8 : 0, bright ? 16 : 8).map(key => <span key={key} className="h-3.5 rounded-sm" style={{ backgroundColor: colors[key], boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${colors.foreground} 20%, transparent)` }} />)}
                   </div>
                 </div>
               ))}

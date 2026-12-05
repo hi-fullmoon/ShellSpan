@@ -445,11 +445,11 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({ target, co
             </DialogClose>
           </div>
           <div className="flex min-w-0 items-center gap-2">
-            <DialogDescription className="min-w-0 truncate text-xs leading-5" title={displayTarget.path}>
+            <DialogDescription className="min-w-0 truncate text-xs leading-5">
               {displayTarget.path}
             </DialogDescription>
             <div data-slot="sftp-preview-metadata" className="flex min-w-0 max-w-[65%] shrink-0 items-center gap-2">
-              <Badge variant="secondary" className="min-w-0 shrink" title={extensionLabel}>
+              <Badge variant="secondary" className="min-w-0 shrink">
                 <span className="min-w-0 truncate">{extensionLabel}</span>
               </Badge>
               {formattedSize !== undefined && (

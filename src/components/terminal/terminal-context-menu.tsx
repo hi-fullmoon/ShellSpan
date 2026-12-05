@@ -38,18 +38,16 @@ const TAB_COLORS = [
 interface MenuItemProps {
   onClick: () => void;
   disabled?: boolean;
-  title?: string;
   children: React.ReactNode;
 }
 
-const MenuItem: React.FC<MenuItemProps> = ({ onClick, disabled, title, children }) => (
+const MenuItem: React.FC<MenuItemProps> = ({ onClick, disabled, children }) => (
   <button
     type="button"
     role="menuitem"
     tabIndex={-1}
     onClick={onClick}
     disabled={disabled}
-    title={title}
     className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-xs text-app-text transition-colors focus:bg-accent focus:text-app-primary focus-visible:outline-hidden! disabled:pointer-events-none disabled:opacity-40"
   >
     <span className="leading-4">{children}</span>
@@ -318,7 +316,6 @@ export const TerminalContextMenu: React.FC<TerminalContextMenuProps> = ({
         {focus.enabled && <>
           <MenuItem disabled={focus.busy || focus.targetSessionId === target.sessionId
             || sessions.find(s => s.sessionId === target.sessionId)?.status !== 'connected'}
-            title={focus.busy ? t('focus.targetLocked') : undefined}
             onClick={() => { if (focus.setTarget(target.sessionId)) onClose(); }}>
             {focus.targetSessionId === target.sessionId ? t('focus.agentTarget') : t('focus.setTarget')}
           </MenuItem>

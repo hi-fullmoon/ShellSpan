@@ -351,7 +351,7 @@ try {
     await search.fill(crypto.randomUUID());
     const noResults = page.getByRole('status', { name: '未找到匹配项' });
     await noResults.waitFor();
-    assert.equal(await noResults.getAttribute('title'), '未找到匹配项');
+    assert.equal(await noResults.getAttribute('title'), null);
     assert.equal((await search.boundingBox()).width, inputWidth, 'No matches must not shrink the input');
     assert.ok(await page.getByRole('button', { name: '上一个', exact: true }).isDisabled());
     assert.ok(await page.getByRole('button', { name: '下一个', exact: true }).isDisabled());

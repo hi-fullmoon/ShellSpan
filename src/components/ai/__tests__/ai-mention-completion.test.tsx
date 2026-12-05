@@ -166,7 +166,7 @@ describe('grouped mention completion', () => {
     expect(header).toHaveTextContent(root);
     expect(header).toHaveClass('shrink-0');
     expect(screen.getByText(root)).toHaveClass('truncate');
-    expect(screen.getByText(root)).toHaveAttribute('title', root);
+    expect(screen.getByText(root)).not.toHaveAttribute('title');
     expect(within(list).queryByText(root)).toBeNull();
     await user.click(file);
     expect(editor.textContent).toBe('@package.json ');

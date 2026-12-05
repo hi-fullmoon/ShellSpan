@@ -257,13 +257,12 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
                     'min-w-0 max-w-24 shrink',
                     isSelected && 'bg-background',
                   )}
-                  title={group}
                 >
                   <span className="truncate">{group}</span>
                 </Badge>
               )}
               {tags[0] && (
-                <Badge variant="outline" className="min-w-0 max-w-24 shrink" title={tags[0]}>
+                <Badge variant="outline" className="min-w-0 max-w-24 shrink">
                   <span className="truncate">{tags[0]}</span>
                 </Badge>
               )}
@@ -271,22 +270,21 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
                 <Badge
                   variant="outline"
                   className="hidden min-w-0 max-w-24 shrink sm:inline-flex"
-                  title={tags[1]}
                 >
                   <span className="truncate">{tags[1]}</span>
                 </Badge>
               )}
               {tags.length === 2 && (
-                <Badge variant="outline" className="shrink-0 sm:hidden" title={tags[1]}>
+                <Badge variant="outline" className="shrink-0 sm:hidden">
                   +1
                 </Badge>
               )}
               {tags.length > 2 && (
                 <Badge variant="outline" className="shrink-0">
-                  <span className="sm:hidden" title={tags.slice(1).join(', ')}>
+                  <span className="sm:hidden">
                     +{tags.length - 1}
                   </span>
-                  <span className="hidden sm:inline" title={tags.slice(2).join(', ')}>
+                  <span className="hidden sm:inline">
                     +{tags.length - 2}
                   </span>
                 </Badge>

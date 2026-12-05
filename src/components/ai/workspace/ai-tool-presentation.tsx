@@ -1625,7 +1625,6 @@ const DiffFileSection = memo(function DiffFileSection({
                                   type="button"
                                   className="ai-diff-fold-step inline-flex h-5 items-center gap-0.5 px-1.5 tabular-nums"
                                   aria-label={t('ai.workspace.tool.diffExpandDown', { count: DIFF_EXPAND_STEP })}
-                                  title={t('ai.workspace.tool.diffExpandDown', { count: DIFF_EXPAND_STEP })}
                                   onClick={expandDown}
                                 >
                                   <ChevronDownIcon className="size-3 shrink-0" aria-hidden="true" />
@@ -1637,7 +1636,6 @@ const DiffFileSection = memo(function DiffFileSection({
                                   type="button"
                                   className="ai-diff-fold-step inline-flex h-5 items-center gap-0.5 px-1.5 tabular-nums"
                                   aria-label={t('ai.workspace.tool.diffExpandUp', { count: DIFF_EXPAND_STEP })}
-                                  title={t('ai.workspace.tool.diffExpandUp', { count: DIFF_EXPAND_STEP })}
                                   onClick={expandUp}
                                 >
                                   <ChevronUpIcon className="size-3 shrink-0" aria-hidden="true" />
@@ -1701,7 +1699,6 @@ const DiffFileSection = memo(function DiffFileSection({
                             type="button"
                             className="ai-diff-fold-step inline-flex h-5 items-center gap-0.5 px-1.5 tabular-nums"
                             aria-label={t('ai.workspace.tool.diffShowMoreLines', { count: DIFF_TAIL_EXPAND_STEP })}
-                            title={t('ai.workspace.tool.diffShowMoreLines', { count: DIFF_TAIL_EXPAND_STEP })}
                             onClick={() => setVisibleRowLimit((prev) => (
                               (Number.isFinite(prev) ? prev : effectiveLimit) + DIFF_TAIL_EXPAND_STEP
                             ))}
@@ -2336,7 +2333,7 @@ export function AiToolGroupRow({
           </span>
           <span className={AI_DISCLOSURE_TITLE_CLASS}>{title}</span>
           <span className={AI_DISCLOSURE_SEPARATOR_CLASS} aria-hidden="true" />
-          <span className={AI_DISCLOSURE_SUMMARY_CLASS} title={summary}>
+          <span className={AI_DISCLOSURE_SUMMARY_CLASS}>
             {summary}
           </span>
           {totalDurationMs !== null && (

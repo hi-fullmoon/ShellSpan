@@ -20,19 +20,18 @@ export function FocusTerminalHeader(): React.ReactNode {
     <SquareTerminalIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
     <div className="min-w-0 flex-1">
       <div className="flex min-w-0 items-center gap-1">
-        <h2 className="truncate text-sm font-medium leading-5 text-foreground" title={viewing?.title}>{viewing?.title ?? t('section.terminal')}</h2>
+        <h2 className="truncate text-sm font-medium leading-5 text-foreground">{viewing?.title ?? t('section.terminal')}</h2>
         {viewing && (
           <Badge
             variant="secondary"
             size="sm"
             className={currentTarget ? 'shrink-0 bg-app-success/10 text-app-success dark:bg-app-success/20' : 'shrink-0 text-muted-foreground'}
-            title={currentTarget && busy ? t('focus.targetLocked') : undefined}
           >
             {t(currentTarget ? 'focus.agentTarget' : 'focus.notAgentTarget')}
           </Badge>
         )}
       </div>
-      <p className="truncate text-[11px] leading-[15px] text-muted-foreground" title={context}>{context}</p>
+      <p className="truncate text-[11px] leading-[15px] text-muted-foreground">{context}</p>
     </div>
     {!currentTarget && viewing && <Tooltip>
         <TooltipTrigger render={<AiHeaderIconButton type="button" aria-label={t('focus.setTarget')}

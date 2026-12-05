@@ -8,6 +8,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
 interface TemplateVariableHint {
   token: string;
@@ -63,6 +64,7 @@ export function TerminalTitleSettings({ profileId }: { profileId?: string }) {
   const session = sessions.find((item) => scope ? item.profileId === scope : !item.manualTitle);
   const profile = profiles.find((item) => item.id === (scope || session?.profileId));
   const preview = session || profile ? formatTabTitle(draft, resolveTabTitleValues(session, profile), custom) : null;
+  const previewText = preview !== null ? t('terminal.title.preview', { title: preview }) : null;
   const variableHelpText = t('terminal.title.variables');
   const parsedVariables = useMemo(() => parseVariableHints(variableHelpText), [variableHelpText]);
 
@@ -145,23 +147,35 @@ export function TerminalTitleSettings({ profileId }: { profileId?: string }) {
       </div>
 
       <div className="flex min-w-0 flex-col gap-2.5 rounded-lg border-[0.5px] border-border/50 bg-muted/30 p-3 dark:bg-background/50">
-        <Field className="gap-2" data-invalid={!valid || undefined}>
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2" data-title-actions>
-            <FieldLabel htmlFor={`${id}-template`} className="text-xs font-medium text-muted-foreground">
+        <Field className="min-w-0 gap-2" data-invalid={!valid || undefined}>
+          <div className="flex min-w-0 items-center justify-between gap-3" data-title-actions>
+            <FieldLabel htmlFor={`${id}-template`} className="shrink-0 text-xs font-medium text-muted-foreground">
               {t('terminal.title.custom')}
             </FieldLabel>
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              {preview !== null && (
-                <span className="inline-flex max-w-full items-center rounded-md border-[0.5px] border-border/50 bg-card px-2 py-0.5 text-xs text-foreground break-all">
-                  {t('terminal.title.preview', { title: preview })}
-                </span>
-              )}
-              {scope && (
-                <Button size="sm" variant="soft" disabled={!overrides[scope]} onClick={() => setOverride(scope, null)}>
-                  {t('terminal.title.inherit')}
-                </Button>
-              )}
-            </div>
+            {(previewText !== null || scope) && (
+              <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+                {previewText !== null && (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <span
+                          data-title-preview
+                          className="block min-w-0 max-w-full truncate rounded-md border-[0.5px] border-border/50 bg-card px-2 py-0.5 text-xs leading-4 text-foreground"
+                        />
+                      }
+                    >
+                      {previewText}
+                    </TooltipTrigger>
+                    <TooltipContent align="end">{previewText}</TooltipContent>
+                  </Tooltip>
+                )}
+                {scope && (
+                  <Button size="sm" variant="soft" className="shrink-0" disabled={!overrides[scope]} onClick={() => setOverride(scope, null)}>
+                    {t('terminal.title.inherit')}
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
           <Input
             ref={inputRef}
@@ -186,7 +200,6 @@ export function TerminalTitleSettings({ profileId }: { profileId?: string }) {
                 <button
                   key={item.token}
                   type="button"
-                  title={item.label}
                   onClick={() => insertVariable(item.token)}
                   className="inline-flex items-center gap-1 rounded-md border-[0.5px] border-border/50 bg-card px-1.5 py-0.5 text-xs leading-4 text-muted-foreground transition-colors hover:border-border hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                 >

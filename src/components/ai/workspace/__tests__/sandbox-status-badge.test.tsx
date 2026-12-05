@@ -56,7 +56,7 @@ describe('SandboxStatusBadge', () => {
 
     expect(await screen.findByText('macOS nono')).toBeInTheDocument();
     const compactPath = screen.getByText('sandbox/01234567…/workspace');
-    expect(compactPath).toHaveAttribute('title', fullPath);
+    expect(compactPath).not.toHaveAttribute('title');
 
     await user.click(screen.getByRole('button', { name: 'Copy full workspace path' }));
     await waitFor(async () => {

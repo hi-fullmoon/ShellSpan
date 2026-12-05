@@ -518,6 +518,65 @@ describe('Terminal', () => {
     expect(within(groupsAfter[1]).getByRole('tab', { name: /s3/ })).toBeInTheDocument();
   });
 
+  it('insets the drop preview bottom edge by 1px above a vertical split divider so its bottom ring stays visible', async () => {
+    ['s1', 's2'].forEach((sessionId) => {
+      useTerminalStore.getState().addSession({
+        sessionId, title: sessionId, host: 'h', port: 22, username: 'u',
+      });
+    });
+
+    const { container } = render(<Terminal />);
+    fireEvent.contextMenu(screen.getAllByRole('tab')[0], { clientX: 10, clientY: 20 });
+    fireEvent.click(screen.getByRole('button', { name: 'split-down' }));
+
+    const firstGroup = container.querySelector<HTMLElement>('[data-terminal-group="first"]')!;
+    const secondGroup = container.querySelector<HTMLElement>('[data-terminal-group="second"]')!;
+    const setVerticalPaneRect = (group: HTMLElement, top: number): void => {
+      const setRect = (element: Element | null, rectTop: number, height: number): void => {
+        if (!element) return;
+        (element as HTMLElement).getBoundingClientRect = () => ({
+          left: 0,
+          top: rectTop,
+          right: 600,
+          bottom: rectTop + height,
+          x: 0,
+          y: rectTop,
+          width: 600,
+          height,
+          toJSON: () => ({}),
+        } as DOMRect);
+      };
+      setRect(group.querySelector('[data-terminal-tab-bar]'), top, 40);
+      setRect(group.querySelector('[data-terminal-content]'), top + 40, 260);
+    };
+    setVerticalPaneRect(firstGroup, 0);
+    setVerticalPaneRect(secondGroup, 300);
+
+    // Drag the lower pane's tab over the center of the upper pane.
+    await dragTabTo(within(secondGroup).getByRole('tab', { name: /s1/ }), 100, 300, 170);
+    const upperPreview = firstGroup.querySelector<HTMLElement>('[data-testid="terminal-split-drop-preview"]');
+    expect(upperPreview).toBeInTheDocument();
+    expect(upperPreview).toHaveAttribute('data-direction', 'center');
+    expect(upperPreview).toHaveClass('inset-x-0', 'top-0', 'bottom-px', 'ring-1', 'ring-inset');
+    expect(upperPreview).not.toHaveClass('inset-0');
+
+    await act(async () => {
+      fireEvent.pointerCancel(document);
+    });
+
+    // Drag the upper pane's tab over the center of the lower pane (no divider below).
+    await dragTabTo(within(firstGroup).getByRole('tab', { name: /s2/ }), 100, 300, 470);
+    const lowerPreview = secondGroup.querySelector<HTMLElement>('[data-testid="terminal-split-drop-preview"]');
+    expect(lowerPreview).toBeInTheDocument();
+    expect(lowerPreview).toHaveAttribute('data-direction', 'center');
+    expect(lowerPreview).toHaveClass('inset-0', 'ring-1', 'ring-inset');
+    expect(lowerPreview).not.toHaveClass('bottom-px');
+
+    await act(async () => {
+      fireEvent.pointerCancel(document);
+    });
+  });
+
   it('switches the matching group tab when the active session changes externally', () => {
     ['s1', 's2', 's3'].forEach((sessionId) => {
       useTerminalStore.getState().addSession({

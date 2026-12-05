@@ -828,7 +828,6 @@ function TurnProcessDisclosure({
               <span className={AI_DISCLOSURE_SEPARATOR_CLASS} aria-hidden="true" />
               <span
                 className={AI_DISCLOSURE_SUMMARY_CLASS}
-                title={liveAction ? summary : undefined}
                 data-ai-live-action={liveAction ? '' : undefined}
               >
                 {summary}

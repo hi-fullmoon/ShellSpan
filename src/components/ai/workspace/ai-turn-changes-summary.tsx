@@ -392,7 +392,6 @@ const TurnChangedFileItem = memo(function TurnChangedFileItem({
       <button
         type="button"
         className="ai-turn-changes-file flex h-8 w-full min-w-0 items-center justify-between gap-3 px-3.5 text-left"
-        title={file.path}
         aria-label={t('ai.workspace.turnChanges.openDiff', { path: file.path })}
         onClick={() => onSelect(file)}
       >
@@ -535,7 +534,6 @@ const TurnReviewFileSection = memo(function TurnReviewFileSection({
           className="ai-turn-changes-review-row flex h-9 min-w-0 items-center justify-between gap-2 border-b border-app-border/40 px-3.5"
           data-static=""
           tabIndex={-1}
-          title={file.path}
         >
           <span className="flex min-w-0 flex-1 items-center gap-2">
             <span className={cn('flex items-center gap-1', directory ? 'max-w-[60%] shrink-0' : 'min-w-0')}>
@@ -565,7 +563,6 @@ const TurnReviewFileSection = memo(function TurnReviewFileSection({
               <button
                 type="button"
                 className="ai-turn-changes-review-trigger flex h-full min-w-0 flex-1 items-center justify-between gap-2 px-3.5 text-left"
-                title={file.path}
                 aria-label={t('ai.workspace.turnChanges.openDiff', { path: file.path })}
                 aria-expanded={expanded}
               />
@@ -730,7 +727,6 @@ function TurnReviewFileJumpMenu({
                     <button
                       type="button"
                       className="ai-turn-changes-jump-item flex h-8 w-full min-w-0 items-center justify-between gap-2 px-2 text-left text-xs"
-                      title={file.path}
                       onClick={() => handleSelect(file.path)}
                     >
                       <span className="flex min-w-0 flex-1 items-center gap-1.5">

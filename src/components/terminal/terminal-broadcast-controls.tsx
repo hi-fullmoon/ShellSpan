@@ -100,7 +100,6 @@ export function TerminalBroadcastControls({
                     render={<button type="button" />}
                     variant="outline"
                     size="sm"
-                    title={session.title}
                     aria-current={isActive ? 'true' : undefined}
                     onClick={() => {
                       if (onSelectSession) onSelectSession(session.sessionId);
@@ -205,11 +204,11 @@ export function TerminalBroadcastControls({
                           });
                         }} />
                       <span className="flex min-w-0 flex-1 items-center gap-2">
-                        <span className="min-w-0 truncate text-xs font-medium text-foreground" title={session.title}>
+                        <span className="min-w-0 truncate text-xs font-medium text-foreground">
                           {session.title}
                         </span>
                         {isRemote && (
-                          <span className="min-w-0 truncate text-[11px] text-muted-foreground" title={`${session.username}@${session.host}`}>
+                          <span className="min-w-0 truncate text-[11px] text-muted-foreground">
                             {session.username}@{session.host}
                           </span>
                         )}

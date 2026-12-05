@@ -144,7 +144,7 @@ try {
       // Open the 21st file (a 460-line new file: index 20) and verify fast open + focused expansion.
       const targetPath = 'src/features/group-4/large-file-20.ts';
       const openElapsedMs = await page.evaluate(async (path) => {
-        const button = document.querySelector(`button[title="${path}"]`);
+        const button = document.querySelector(`button.ai-turn-changes-file[aria-label*="${path}"]`);
         const start = performance.now();
         button.click();
         await new Promise((resolve) => requestAnimationFrame(() => resolve()));

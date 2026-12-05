@@ -91,7 +91,7 @@ try {
     assert.equal(targetBounds.y, directoryBounds.y, 'Terminal target and directory share one line');
     assert.equal(targetBounds.height, directoryBounds.height, 'Neither terminal target nor directory wraps');
     assert.ok(targetBounds.x + targetBounds.width < directoryBounds.x, 'Terminal target precedes directory horizontally');
-    assert.equal(await directory.getAttribute('title'), root, 'Full directory is available on hover');
+    assert.equal(await directory.getAttribute('title'), null, 'Directory header does not render native title tooltip');
     assert.ok(directoryBounds.y + directoryBounds.height <= listBounds.y, 'Directory stays above the file list');
     assert.ok(directoryBounds.x >= 0 && directoryBounds.x + directoryBounds.width <= width, 'Directory fits the viewport');
     await mentions.evaluate(element => { element.scrollTop = element.scrollHeight; });

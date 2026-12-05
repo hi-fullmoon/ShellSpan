@@ -150,7 +150,7 @@ try {
               await waitForBackground(typeBadge, true);
               await waitForBackground(fileSize, false);
               const filePath = dialog.locator('[data-slot="dialog-description"]');
-              assert.equal(await filePath.getAttribute('title'), file.path);
+              assert.equal(await filePath.getAttribute('title'), null);
               const [pathBounds, badgeBounds, sizeBounds] = await Promise.all([filePath.boundingBox(), typeBadge.boundingBox(), fileSize.boundingBox()]);
               assert.ok(Math.abs(badgeBounds.x - pathBounds.x - pathBounds.width - 8) < 1, 'The type badge sits directly beside the path');
               assert.ok(Math.abs(sizeBounds.x - badgeBounds.x - badgeBounds.width - 8) < 1, 'The size sits outside the type badge');
@@ -513,7 +513,7 @@ try {
             const badgeBounds = await partial.boundingBox();
             const metadataBounds = await metadata.boundingBox();
             assert.ok(badgeBounds.x >= metadataBounds.x && badgeBounds.x + badgeBounds.width <= metadataBounds.x + metadataBounds.width + 1, `Partial-preview status stays visible in ${engine.name()} ${locale}, badge width ${badgeBounds.width}px and metadata width ${metadataBounds.width}px`);
-            assert.equal(await metadata.locator('[data-slot="badge"][data-variant="secondary"]').getAttribute('title'), 'TS', 'Clipped file types remain available on hover');
+            assert.equal(await metadata.locator('[data-slot="badge"][data-variant="secondary"]').getAttribute('title'), null, 'File type badges do not render native title tooltips');
             await dialog.locator('code[data-highlighted="true"]').waitFor();
           } else {
             assert.equal(await metadata.getByText(locale === 'zh-CN' ? '文本' : 'Text', { exact: true }).count(), 1, 'Extensionless readable files have a readable type label');

@@ -550,14 +550,14 @@ describe('TerminalPane', () => {
     expect(indicator).toHaveClass('px-4');
     expect(indicator.firstElementChild).toHaveClass(
       'gap-1',
-      'rounded-xl',
+      'rounded-lg',
       'border-app-border/75',
       'bg-app-surface/90',
       'text-xs',
-      'shadow-sm',
+      'shadow-xs',
       'backdrop-blur-md',
     );
-    expect(indicator.firstElementChild).not.toHaveClass('shadow-[var(--shadow-toast)]', 'font-mono');
+    expect(indicator.firstElementChild).not.toHaveClass('shadow-[var(--shadow-toast)]', 'shadow-sm', 'font-mono');
     expect(indicator.querySelectorAll('.animate-pulse')).toHaveLength(3);
     const spinner = indicator.querySelector('svg');
     expect(spinner).not.toBeNull();

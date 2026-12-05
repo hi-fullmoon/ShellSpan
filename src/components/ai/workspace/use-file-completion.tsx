@@ -288,9 +288,9 @@ export function useFileCompletion({ text, update, query, listDirectories, scopeK
     </Dialog>;
   return { panel: context && open ? <AiMentionPanel id={id} groups={groups} index={activeIndex} onIndexChange={setIndex}
     header={showFiles && (targetDetails || scope?.root) ? <div className="flex min-w-0 items-center gap-1">
-      {targetDetails && <span className="max-w-[50%] truncate" title={targetDetails}>{targetDetails}</span>}
+      {targetDetails && <span className="max-w-[50%] truncate">{targetDetails}</span>}
       {targetDetails && scope?.root && <span aria-hidden="true" className="shrink-0">·</span>}
-      {scope?.root && <span className="min-w-0 flex-1 truncate" title={scope.root}>{scope.root}</span>}
+      {scope?.root && <span className="min-w-0 flex-1 truncate">{scope.root}</span>}
     </div> : undefined}
     empty={!options.length && !loading && !context.sessionsLoading && !error && !context.sessionsError
       && !(showFiles && result?.status === 'ready' && !hasEntries)} /> : panel, dialog, open, editor, browse,

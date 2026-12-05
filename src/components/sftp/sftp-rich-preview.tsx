@@ -206,7 +206,7 @@ const DataTable: React.FC<{ data: TabularPreview }> = ({ data }) => {
             <TableRow key={rowIndex} className="even:bg-muted/25">
               <TableCell className="text-right font-mono text-muted-foreground">{rowIndex + 1}</TableCell>
               {data.columns.map((_, columnIndex) => (
-                <TableCell key={columnIndex} className="max-w-80 truncate font-mono" title={row[columnIndex]}>
+                <TableCell key={columnIndex} className="max-w-80 truncate font-mono">
                   {row[columnIndex]}
                 </TableCell>
               ))}
@@ -295,7 +295,7 @@ export const ArchivePreview: React.FC<{ content: string; extension: string; fall
                 <TableCell className="max-w-xl">
                   <span className="flex min-w-0 items-center gap-1">
                     {entry.isDirectory ? <FolderIcon className="size-4 shrink-0 text-muted-foreground" /> : <FileArchiveIcon className="size-4 shrink-0 text-muted-foreground" />}
-                    <span className="truncate" title={entry.name}>{entry.name}</span>
+                    <span className="truncate">{entry.name}</span>
                   </span>
                 </TableCell>
                 <TableCell>{entry.isDirectory ? t('sftp.preview.archive.folder') : t('sftp.preview.archive.file')}</TableCell>

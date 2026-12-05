@@ -97,7 +97,6 @@ export const TerminalAgentActiveIndicator: React.FC<TerminalAgentActiveIndicator
       role="img"
       data-terminal-agent-active
       aria-label={label}
-      title={label}
       className={cn(
         'flex size-4 shrink-0 items-center justify-center text-(--terminal-agent-glow)',
         className,
@@ -258,18 +257,17 @@ const SessionTab: React.FC<SessionTabProps> = ({
         {agentActiveInBackground && (session.pinned || session.pendingConnection) && (
           <TerminalAgentActiveIndicator label={t('terminal.agentLease.turnRunning')} />
         )}
-        {session.readOnly && <span title={t('terminal.inputLock.label')} data-terminal-input-lock className="inline-flex shrink-0 items-center">
+        {session.readOnly && <span data-terminal-input-lock className="inline-flex shrink-0 items-center">
           <LockIcon aria-hidden="true" className="size-3" />
         </span>}
-        {broadcastTarget && <span role="img" aria-label={t('terminal.broadcast.target')} title={t('terminal.broadcast.target')} className="inline-flex shrink-0 items-center text-app-warning">
+        {broadcastTarget && <span role="img" aria-label={t('terminal.broadcast.target')} className="inline-flex shrink-0 items-center text-app-warning">
           <RadioTowerIcon aria-hidden="true" className="size-3" />
         </span>}
-        {session.recording?.active && <span role="img" aria-label={t('terminal.recording.active')} title={t('terminal.recording.active')} className="inline-flex shrink-0 items-center text-app-error motion-safe:animate-pulse">
+        {session.recording?.active && <span role="img" aria-label={t('terminal.recording.active')} className="inline-flex shrink-0 items-center text-app-error motion-safe:animate-pulse">
           <CircleDotIcon aria-hidden="true" className="size-3" />
         </span>}
         {session.unreadCommand && <span role="img"
           aria-label={t(session.unreadCommand === 'failed' ? 'terminal.commandBlock.failed' : 'terminal.commandBlock.completed')}
-          title={t(session.unreadCommand === 'failed' ? 'terminal.commandBlock.failed' : 'terminal.commandBlock.completed')}
           className={cn('size-2 shrink-0 rounded-full', session.unreadCommand === 'failed' ? 'bg-destructive' : 'bg-app-success')} />}
         {agentTarget && (session.pinned || session.pendingConnection) && <span data-slot="focus-tab-target" role="img" aria-label={t('focus.agentTarget')} className="flex size-4 shrink-0 items-center justify-center text-app-success">
           <Link2Icon aria-hidden="true" className="size-3" />

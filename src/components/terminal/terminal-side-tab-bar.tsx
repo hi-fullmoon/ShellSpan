@@ -193,7 +193,6 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
       aria-selected={active}
       aria-busy={session.pendingConnection || undefined}
       aria-label={session.readOnly ? `${session.title} · ${t('terminal.inputLock.label')}` : session.title}
-      title={session.title}
       data-session-tab={session.sessionId}
       data-pane-active={paneActive ? 'true' : undefined}
       onPointerDown={(e) => {
@@ -266,7 +265,7 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
           <TerminalAgentActiveIndicator label={t('terminal.agentLease.turnRunning')} />
         )}
         {session.readOnly && (
-          <span title={t('terminal.inputLock.label')} data-terminal-input-lock className="inline-flex shrink-0 items-center text-muted-foreground">
+          <span data-terminal-input-lock className="inline-flex shrink-0 items-center text-muted-foreground">
             <LockIcon aria-hidden="true" className="size-3" />
           </span>
         )}
@@ -274,7 +273,6 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
           <span
             role="img"
             aria-label={t('terminal.broadcast.target')}
-            title={t('terminal.broadcast.target')}
             className="inline-flex shrink-0 items-center text-app-warning"
           >
             <RadioTowerIcon aria-hidden="true" className="size-3" />
@@ -284,7 +282,6 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
           <span
             role="img"
             aria-label={t('terminal.recording.active')}
-            title={t('terminal.recording.active')}
             className="inline-flex shrink-0 items-center text-app-error motion-safe:animate-pulse"
           >
             <CircleDotIcon aria-hidden="true" className="size-3" />
@@ -294,7 +291,6 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
           <span
             role="img"
             aria-label={t(session.unreadCommand === 'failed' ? 'terminal.commandBlock.failed' : 'terminal.commandBlock.completed')}
-            title={t(session.unreadCommand === 'failed' ? 'terminal.commandBlock.failed' : 'terminal.commandBlock.completed')}
             className={cn('size-1.5 shrink-0 rounded-full', session.unreadCommand === 'failed' ? 'bg-destructive' : 'bg-app-success')}
           />
         )}
@@ -354,7 +350,6 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
                 <span
                   role="img"
                   aria-label={t(session.unreadCommand === 'failed' ? 'terminal.commandBlock.failed' : 'terminal.commandBlock.completed')}
-                  title={t(session.unreadCommand === 'failed' ? 'terminal.commandBlock.failed' : 'terminal.commandBlock.completed')}
                   className={cn(
                     'size-1.5 rounded-full group-hover/session-tab-slot:hidden group-focus-within/session-tab-slot:hidden',
                     session.unreadCommand === 'failed' ? 'bg-destructive' : 'bg-app-success',
@@ -1478,7 +1473,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
                     >
                       <div
                         data-terminal-side-group-header={group.id}
-                        className="group/side-group flex h-5 items-center justify-between gap-1 px-1"
+                        className="group/side-group flex h-5 items-center justify-between gap-1"
                       >
                         <button
                           type="button"

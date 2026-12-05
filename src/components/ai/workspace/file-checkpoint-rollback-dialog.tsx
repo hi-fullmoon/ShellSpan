@@ -517,7 +517,6 @@ export function FileCheckpointRollbackDialog({
                             {dirPath && (
                               <span
                                 className="truncate font-mono text-[11px] leading-4 text-muted-foreground"
-                                title={item.targetPath}
                               >
                                 {item.targetPath}
                               </span>
@@ -558,7 +557,6 @@ export function FileCheckpointRollbackDialog({
                       {activePathParts.dirPath && (
                         <span
                           className="min-w-0 truncate font-mono text-[11px] text-muted-foreground"
-                          title={activeCheckpoint.targetPath}
                         >
                           {activePathParts.dirPath}
                         </span>

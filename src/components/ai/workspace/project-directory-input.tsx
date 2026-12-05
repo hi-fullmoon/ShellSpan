@@ -74,7 +74,7 @@ export function ProjectDirectoryInput({ id, value, onChange, disabled, list, onC
         {expanded && <div id={listId} role="listbox" aria-label={t('ai.workspace.skills.root')} className="flex min-w-0 flex-col">
           {entries.map((path, position) => <Button key={path} id={`${listId}-${position}`} type="button"
             role="option" aria-selected={index === position} tabIndex={-1} variant={index === position ? 'secondary' : 'ghost'}
-            title={path} className="w-full justify-start" onMouseDown={event => event.preventDefault()} onClick={() => choose(path)}>
+            className="w-full justify-start" onMouseDown={event => event.preventDefault()} onClick={() => choose(path)}>
             <FolderIcon data-icon="inline-start" /><span className="truncate">{path}</span>
           </Button>)}
         </div>}

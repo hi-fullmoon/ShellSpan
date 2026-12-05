@@ -21,8 +21,7 @@ import type { SftpDndPayload } from './sftp-dnd-context';
 import { parentPortablePath, parentPosixPath } from '@/lib/path-utils';
 import { hasActivePathOperation, useTransferStore } from '@/stores/transferStore';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
-import { eventMatchesShortcut, getShortcutKeys } from '@/lib/shortcuts';
-import { usePlatform } from '@/hooks/usePlatform';
+import { eventMatchesShortcut } from '@/lib/shortcuts';
 
 export interface SftpPaneProps {
   connection: SftpConnection;
@@ -63,7 +62,6 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
     ref,
   ) => {
     const { t } = useI18n();
-    const platform = usePlatform();
     const findShortcut = useAppStore((state) => state.shortcuts.findSftp ?? DEFAULT_SHORTCUTS.findSftp);
     const paneRef = useRef<HTMLDivElement | null>(null);
     const showHiddenFiles = useAppStore((state) => state.sftpShowHiddenFiles);
@@ -385,7 +383,6 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
     const paneTitle = isLocal ? t('sftp.local') : side === 'local' ? (connection.leftTitle ?? connection.title) : connection.title;
     const username = isLocal ? undefined : getSftpPaneConnection(connection, side).username;
     const accountLabel = username ? t('sftp.source.currentAccount', { username }) : undefined;
-    const paneTitleHint = accountLabel ? `${paneTitle}\n${accountLabel}` : undefined;
     const account = username && (
       <>
         <Separator
@@ -587,7 +584,6 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
               disabled={connecting}
               aria-label={t('sftp.source.switch')}
               aria-description={accountLabel}
-              title={paneTitleHint}
               className="min-w-0 max-w-[70%] justify-start px-1 h-8"
             >
               <span className="truncate text-sm font-semibold">{paneTitle}</span>
@@ -595,7 +591,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
               <ChevronsUpDownIcon data-icon="inline-end" />
             </Button>
           ) : (
-            <div className="flex min-w-0 items-center gap-1" title={paneTitleHint}>
+            <div className="flex min-w-0 items-center gap-1">
               <span className="truncate text-sm font-semibold text-app-text">{paneTitle}</span>
               {account}
             </div>
@@ -632,7 +628,6 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                       : 'size-7 rounded text-app-text-soft hover:text-app-text',
                   )}
                   aria-label={showSearch ? t('sftp.hideFilter') : t('sftp.showFilter')}
-                  title={showSearch ? t('sftp.hideFilter') : findShortcut ? `${t('sftp.showFilter')} (${getShortcutKeys(findShortcut, platform).join('+')})` : t('sftp.showFilter')}
                   data-shortcut-action="findSftp"
                   data-shortcut-hint-placement="center"
                 >
@@ -669,7 +664,6 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                       }}
                       className="mr-1 size-4 shrink-0 rounded-full text-app-text-soft/80 hover:bg-app-border/40 hover:text-app-text [&_svg]:size-3"
                       aria-label={t('sftp.clearFilter')}
-                      title={t('sftp.clearFilter')}
                     >
                       <XIcon />
                     </Button>

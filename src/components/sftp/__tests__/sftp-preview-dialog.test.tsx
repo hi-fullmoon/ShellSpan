@@ -76,7 +76,7 @@ describe('SftpPreviewDialog', () => {
     const metadata = document.querySelector('[data-slot="dialog-header"] [data-slot="sftp-preview-metadata"]');
     const typeBadge = metadata?.querySelector('[data-variant="secondary"]');
     expect(typeBadge).toHaveTextContent(/^TXT$/);
-    expect(typeBadge).toHaveAttribute('title', 'TXT');
+    expect(typeBadge).not.toHaveAttribute('title');
     expect(metadata).toContainElement(screen.getByText('12 B'));
     expect(typeBadge).not.toContainElement(screen.getByText('12 B'));
     const toolbar = document.querySelector('[data-slot="sftp-preview-surface"] [data-slot="sftp-preview-toolbar"]');

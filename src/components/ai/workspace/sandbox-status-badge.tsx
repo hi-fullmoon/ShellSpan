@@ -223,7 +223,6 @@ export function SandboxStatusBadge({
                 <dt className="shrink-0">{t('ai.sandboxStatus.sourceLabel')}</dt>
                 <dd
                   className="min-w-0 truncate text-right text-foreground"
-                  title={workspaceInfo.sourceRoot ?? t('ai.sandboxStatus.blankWorkspace')}
                 >
                   {workspaceInfo.sourceRoot ?? t('ai.sandboxStatus.blankWorkspace')}
                 </dd>
@@ -233,7 +232,7 @@ export function SandboxStatusBadge({
               <div className="flex flex-col gap-0.5">
                 <dt>{t('ai.sandboxStatus.workspaceLabel')}</dt>
                 <dd className="flex items-center gap-1 rounded bg-muted px-1.5 py-1 font-mono text-[11px] text-foreground">
-                  <span className="min-w-0 flex-1 break-all" title={workspacePath}>
+                  <span className="min-w-0 flex-1 break-all">
                     {displayWorkspacePath}
                   </span>
                   {localKind && isTauriRuntime() && (
@@ -243,7 +242,6 @@ export function SandboxStatusBadge({
                       size="icon-xs"
                       className="size-5 shrink-0 text-muted-foreground hover:text-foreground"
                       aria-label={t('ai.sandboxStatus.revealWorkspace')}
-                      title={t('ai.sandboxStatus.revealWorkspace')}
                       onClick={handleRevealWorkspacePath}
                     >
                       <FolderOpenIcon aria-hidden="true" className="size-3" />
@@ -255,7 +253,6 @@ export function SandboxStatusBadge({
                     size="icon-xs"
                     className="size-5 shrink-0 text-muted-foreground hover:text-foreground"
                     aria-label={t(copiedPath ? 'ai.sandboxStatus.workspacePathCopied' : 'ai.sandboxStatus.copyWorkspacePath')}
-                    title={t(copiedPath ? 'ai.sandboxStatus.workspacePathCopied' : 'ai.sandboxStatus.copyWorkspacePath')}
                     onClick={handleCopyWorkspacePath}
                   >
                     {copiedPath ? (

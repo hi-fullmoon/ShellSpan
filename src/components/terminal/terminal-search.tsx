@@ -166,29 +166,29 @@ export function TerminalSearch({ addon, onClose, active = true, initialQuery = '
           }}
         />
         <InputGroupAddon align="inline-end" className="ml-auto shrink-0 p-0.5 has-[>button]:mr-0">
-          <Button variant={caseSensitive ? 'secondary' : 'ghost'} size="icon-xs" onClick={() => setCaseSensitive(!caseSensitive)} aria-pressed={caseSensitive} aria-label={t('terminal.search.caseSensitive')} title={t('terminal.search.caseSensitive')}>
+          <Button variant={caseSensitive ? 'secondary' : 'ghost'} size="icon-xs" onClick={() => setCaseSensitive(!caseSensitive)} aria-pressed={caseSensitive} aria-label={t('terminal.search.caseSensitive')}>
             <CaseSensitiveIcon />
           </Button>
-          <Button variant={regex ? 'secondary' : 'ghost'} size="icon-xs" onClick={() => setRegex(!regex)} aria-pressed={regex} aria-label={t('terminal.search.regex')} title={t('terminal.search.regex')}>
+          <Button variant={regex ? 'secondary' : 'ghost'} size="icon-xs" onClick={() => setRegex(!regex)} aria-pressed={regex} aria-label={t('terminal.search.regex')}>
             <RegexIcon />
           </Button>
-          <Button variant={wholeWord ? 'secondary' : 'ghost'} size="icon-xs" onClick={() => setWholeWord(!wholeWord)} aria-pressed={wholeWord} aria-label={t('terminal.search.wholeWord')} title={t('terminal.search.wholeWord')}>
+          <Button variant={wholeWord ? 'secondary' : 'ghost'} size="icon-xs" onClick={() => setWholeWord(!wholeWord)} aria-pressed={wholeWord} aria-label={t('terminal.search.wholeWord')}>
             <WholeWordIcon />
           </Button>
         </InputGroupAddon>
       </InputGroup>
       <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-x-1 gap-y-0.5">
-        <span id={statusId} role="status" aria-live="polite" aria-atomic="true" aria-label={feedback || undefined} title={feedback} className="w-14 shrink-0 truncate text-center text-xs leading-none tabular-nums">
+        <span id={statusId} role="status" aria-live="polite" aria-atomic="true" aria-label={feedback || undefined} className="w-14 shrink-0 truncate text-center text-xs leading-none tabular-nums">
           {invalidRegex ? t('terminal.search.invalidRegexShort') : !query || result?.resultCount === 0 ? '0/0' : feedback}
         </span>
         <div className="flex shrink-0 items-center gap-1">
-          <Button variant="ghost" size="icon-xs" disabled={!query || invalidRegex || result?.resultCount === 0} onClick={() => find(true)} aria-label={t('terminal.search.previous')} title={t('terminal.search.previous')}>
+          <Button variant="ghost" size="icon-xs" disabled={!query || invalidRegex || result?.resultCount === 0} onClick={() => find(true)} aria-label={t('terminal.search.previous')}>
             <ArrowUpIcon />
           </Button>
-          <Button variant="ghost" size="icon-xs" disabled={!query || invalidRegex || result?.resultCount === 0} onClick={() => find(false)} aria-label={t('terminal.search.next')} title={t('terminal.search.next')}>
+          <Button variant="ghost" size="icon-xs" disabled={!query || invalidRegex || result?.resultCount === 0} onClick={() => find(false)} aria-label={t('terminal.search.next')}>
             <ArrowDownIcon />
           </Button>
-          <Button variant="ghost" size="icon-xs" onClick={onClose} aria-label={t('terminal.search.close')} title={t('terminal.search.close')}>
+          <Button variant="ghost" size="icon-xs" onClick={onClose} aria-label={t('terminal.search.close')}>
             <XIcon />
           </Button>
         </div>

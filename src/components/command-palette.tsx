@@ -648,7 +648,6 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
                         itemIndex === activeIndex && 'bg-accent text-accent-foreground',
                       )}
                       disabled={item.disabled}
-                      title={item.disabledReason}
                       onMouseMove={() => {
                         if (!item.disabled) setActiveIndex(itemIndex);
                       }}

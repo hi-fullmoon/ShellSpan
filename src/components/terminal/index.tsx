@@ -963,7 +963,7 @@ const Terminal: React.FC = () => {
     };
   }, [split, sideGroups, zoomLeader, zoomKey, platform, zoomedSlot, focusedSlot, sessions]);
 
-  const renderGroup = (slot: TerminalGroupSlot): React.ReactNode => {
+  const renderGroup = (slot: TerminalGroupSlot, hasBottomDivider = false): React.ReactNode => {
     if (!split) return null;
     const group = findTerminalGroup(split, slot);
     if (!group) return null;
@@ -1185,11 +1185,21 @@ const Terminal: React.FC = () => {
               data-direction={dropPreview.kind === 'split' ? dropPreview.direction : 'center'}
               className={cn(
                 'pointer-events-none absolute z-30 bg-app-primary/15',
-                dropPreview.kind === 'move' && 'inset-0 ring-1 ring-inset ring-app-primary/60',
-                dropPreview.kind === 'split' && dropPreview.direction === 'left' && 'inset-y-0 left-0 w-1/2',
-                dropPreview.kind === 'split' && dropPreview.direction === 'right' && 'inset-y-0 right-0 w-1/2',
+                dropPreview.kind === 'move' && (
+                  hasBottomDivider
+                    ? 'inset-x-0 top-0 bottom-px ring-1 ring-inset ring-app-primary/60'
+                    : 'inset-0 ring-1 ring-inset ring-app-primary/60'
+                ),
+                dropPreview.kind === 'split' && dropPreview.direction === 'left' && (
+                  hasBottomDivider ? 'top-0 bottom-px left-0 w-1/2' : 'inset-y-0 left-0 w-1/2'
+                ),
+                dropPreview.kind === 'split' && dropPreview.direction === 'right' && (
+                  hasBottomDivider ? 'top-0 bottom-px right-0 w-1/2' : 'inset-y-0 right-0 w-1/2'
+                ),
                 dropPreview.kind === 'split' && dropPreview.direction === 'top' && 'inset-x-0 top-0 h-1/2',
-                dropPreview.kind === 'split' && dropPreview.direction === 'bottom' && 'inset-x-0 bottom-0 h-1/2',
+                dropPreview.kind === 'split' && dropPreview.direction === 'bottom' && (
+                  hasBottomDivider ? 'inset-x-0 bottom-px h-1/2' : 'inset-x-0 bottom-0 h-1/2'
+                ),
               )}
             />
           )}
@@ -1206,14 +1216,15 @@ const Terminal: React.FC = () => {
   const renderLayout = (
     node: TerminalLayoutNode,
     path: TerminalLayoutPath = [],
+    hasBottomDivider = false,
   ): React.ReactNode => {
-    if (node.kind === 'group') return renderGroup(node.id);
+    if (node.kind === 'group') return renderGroup(node.id, hasBottomDivider);
     const splitId = `terminal-split-${path.length > 0 ? path.join('-') : 'root'}`;
     return (
       <SplitPane
         id={splitId}
-        left={renderLayout(node.first, [...path, 'first'])}
-        right={renderLayout(node.second, [...path, 'second'])}
+        left={renderLayout(node.first, [...path, 'first'], node.orientation === 'vertical' || hasBottomDivider)}
+        right={renderLayout(node.second, [...path, 'second'], hasBottomDivider)}
         direction={node.orientation}
         minWidth={TERMINAL_MIN_PANE_SIZE}
         split={node.split ?? 0.5}
@@ -1376,7 +1387,7 @@ const Terminal: React.FC = () => {
           <CompactDialogBody>
             <ul className="flex flex-col gap-1 rounded-md border border-app-border/60 bg-muted/50 px-3 py-2 text-xs text-app-text">
               {remoteFileDrop.paths.slice(0, 5).map((path, index) => (
-                <li key={`${index}:${path}`} className="truncate font-mono" title={path}>
+                <li key={`${index}:${path}`} className="truncate font-mono">
                   {path.split(/[\\/]/).pop() || path}
                 </li>
               ))}

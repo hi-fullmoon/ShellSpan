@@ -225,7 +225,7 @@ describe('reasoning duration and live turn process status', () => {
     const { container, rerender } = render(<AiConversationNodeList nodes={[process]} />);
     const summaryEl = () => container.querySelector('.ai-turn-process-trigger .ai-disclosure-summary');
     expect(summaryEl()).toHaveTextContent('Preparing Write: /etc/nginx/nginx.conf');
-    expect(summaryEl()).toHaveAttribute('title', 'Preparing Write: /etc/nginx/nginx.conf');
+    expect(summaryEl()).not.toHaveAttribute('title');
 
     act(() => {
       vi.advanceTimersByTime(12_000);

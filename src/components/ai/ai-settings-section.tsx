@@ -363,7 +363,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
                   {route && (
                     <div id={`provider-models-${provider.id}`} className="flex min-w-0 flex-wrap items-center gap-1" aria-label={t('settings.ai.modelsLabel', { name: provider.name })}>
                       {visibleModels.map(model=>(
-                        <Badge key={model.modelId} variant="secondary" className="max-w-full" title={model.displayName ? `${model.displayName} (${model.modelId})` : model.modelId}>
+                        <Badge key={model.modelId} variant="secondary" className="max-w-full">
                           <span className="truncate">{hasManyModels ? model.displayName || model.modelId : model.displayName ? `${model.displayName} (${model.modelId})` : model.modelId}</span>
                         </Badge>
                       ))}
@@ -373,7 +373,6 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
                           variant="secondary"
                           className="cursor-default"
                           aria-label={modelsExpanded ? t('settings.ai.collapseModels') : t('settings.ai.showMoreModels', { count: routeModels.length - 3 })}
-                          title={modelsExpanded ? t('settings.ai.collapseModels') : t('settings.ai.showMoreModels', { count: routeModels.length - 3 })}
                           aria-expanded={modelsExpanded}
                           aria-controls={`provider-models-${provider.id}`}
                           onClick={() => setExpandedModels(current => ({ ...current, [provider.id]: !modelsExpanded }))}

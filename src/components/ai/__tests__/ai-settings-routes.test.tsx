@@ -147,7 +147,8 @@ describe('route-backed AI settings', () => {
     const list = screen.getByLabelText('settings.ai.modelsLabel:Connection A');
     expect(list.querySelectorAll('span[data-slot="badge"]')).toHaveLength(3);
     for (const [index, badge] of [...list.querySelectorAll('span[data-slot="badge"]')].entries()) {
-      expect(badge).toHaveAttribute('title', models[index].modelId);
+      expect(badge).not.toHaveAttribute('title');
+      expect(badge).toHaveTextContent(models[index].modelId);
       expect(badge).toHaveClass('max-w-full');
       expect(badge.firstElementChild).toHaveClass('truncate');
     }

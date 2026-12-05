@@ -72,7 +72,13 @@ try {
           await page.locator('[data-slot="dialog-content"]').evaluate(element =>
             Promise.all(element.getAnimations().map(animation => animation.finished)));
           assert.equal(await test.isEnabled(), true, 'Ollama checks require no API key');
-          assert.match(await test.getAttribute('title'), locale === 'zh-CN' ? /费用/ : /charge/);
+          assert.equal(await test.getAttribute('title'), null, 'Test button does not render native title tooltip');
+          await test.hover();
+          const hintTooltip = page.locator('[data-slot="tooltip-content"]');
+          await hintTooltip.waitFor({ state: 'visible' });
+          assert.match(await hintTooltip.textContent(), locale === 'zh-CN' ? /费用/ : /charge/);
+          await page.mouse.move(0, 0);
+          await hintTooltip.waitFor({ state: 'hidden' });
           const geometry = await test.evaluate(button => {
             const footer = button.closest('[data-slot="dialog-footer"]');
             const dialog = button.closest('[data-slot="dialog-content"]');
@@ -117,7 +123,7 @@ try {
           const details = testFeedback.getByRole('button');
           assert.match(await details.getAttribute('aria-label'), locale === 'zh-CN' ? /桌面应用/ : /desktop app/);
           await details.hover();
-          const tooltip = page.locator('[data-slot="tooltip-content"]');
+          const tooltip = page.locator('[data-slot="tooltip-content"][data-open]');
           await tooltip.waitFor();
           assert.match(await tooltip.innerText(), locale === 'zh-CN' ? /桌面应用/ : /desktop app/);
           await test.hover();
