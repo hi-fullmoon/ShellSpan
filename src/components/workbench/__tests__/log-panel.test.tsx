@@ -371,4 +371,11 @@ describe('LogPanel', () => {
       screen.getByText('workbench.logs.emptyDescription:workbench.logs.frontend'),
     ).toBeInTheDocument();
   });
+
+  it('renders the live status badge in compact sm size next to the page title', () => {
+    render(<LogPanel />);
+
+    const badge = screen.getByText('workbench.logs.live').closest('[data-slot="badge"]');
+    expect(badge).toHaveClass('h-4', 'px-1.5', 'text-[10px]', 'gap-1');
+  });
 });

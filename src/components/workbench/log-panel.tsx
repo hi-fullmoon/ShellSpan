@@ -603,7 +603,7 @@ export const LogPanel: React.FC = () => {
           icon={FileTextIcon}
           title={t('workbench.logs.title')}
           titleMeta={(
-            <Badge variant="outline" className="gap-1.5 font-normal text-muted-foreground">
+            <Badge variant="outline" size="sm" className="font-normal text-muted-foreground">
               <span className={cn('size-1.5 rounded-full', isAtBottom ? 'bg-app-success' : 'bg-app-warning')} />
               {t(isAtBottom ? 'workbench.logs.live' : 'workbench.logs.followPaused')}
             </Badge>
