@@ -547,10 +547,21 @@ describe('TerminalPane', () => {
       name: 'terminal.notice.reconnectingLabel',
     });
     expect(indicator).toHaveTextContent('terminal.notice.reconnectingLabel...');
-    expect(indicator.firstElementChild).toHaveClass('shadow-[var(--shadow-toast)]');
-    expect(indicator.firstElementChild).not.toHaveClass('shadow-sm');
+    expect(indicator).toHaveClass('px-4');
+    expect(indicator.firstElementChild).toHaveClass(
+      'gap-1',
+      'rounded-xl',
+      'border-app-border/75',
+      'bg-app-surface/90',
+      'text-xs',
+      'shadow-sm',
+      'backdrop-blur-md',
+    );
+    expect(indicator.firstElementChild).not.toHaveClass('shadow-[var(--shadow-toast)]', 'font-mono');
     expect(indicator.querySelectorAll('.animate-pulse')).toHaveLength(3);
-    expect(indicator.querySelector('svg')).not.toBeNull();
+    const spinner = indicator.querySelector('svg');
+    expect(spinner).not.toBeNull();
+    expect(spinner).toHaveClass('text-app-warning');
     expect(screen.queryByText('terminal.status.connecting...')).toBeNull();
   });
 

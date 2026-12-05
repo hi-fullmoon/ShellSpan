@@ -435,27 +435,40 @@ function formatPasteTargetLabel(session: TerminalSessionState): string {
 const TerminalPromptIndicator: React.FC<{
   label: string;
   animatedDots?: boolean;
-}> = ({ label, animatedDots = false }) => (
+  tone?: 'default' | 'warning';
+}> = ({ label, animatedDots = false, tone = 'default' }) => (
   <div
-    className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center"
+    className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-4"
     role="status"
     aria-label={label}
   >
-    <span className="inline-flex items-center gap-1 rounded-sm border border-border/60 bg-app-surface/95 px-3 py-1.5 font-mono text-sm text-app-text-soft shadow-[var(--shadow-toast)]">
+    <span className="inline-flex max-w-full select-none items-center gap-1 rounded-xl border border-app-border/75 bg-app-surface/90 px-3 py-1.5 text-xs leading-4 font-medium text-app-text shadow-sm backdrop-blur-md tabular-nums motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-95 motion-safe:duration-150 motion-safe:ease-out">
       {animatedDots && (
-        <Spinner className="size-3.5" role={undefined} aria-label={undefined} aria-hidden="true" />
+        <Spinner
+          className={cn(
+            'size-3.5 shrink-0',
+            tone === 'warning' ? 'text-app-warning' : 'text-app-text-soft',
+          )}
+          role={undefined}
+          aria-label={undefined}
+          aria-hidden="true"
+        />
       )}
-      <span aria-hidden="true">
+      <span className="min-w-0 leading-4" aria-hidden="true">
         {label}
-        {animatedDots && [0, 1, 2].map((index) => (
-          <span
-            key={index}
-            className="inline-block animate-pulse"
-            style={{ animationDelay: `${index * 200}ms` }}
-          >
-            .
+        {animatedDots && (
+          <span className="inline-flex text-app-text-soft">
+            {[0, 1, 2].map((index) => (
+              <span
+                key={index}
+                className="inline-block animate-pulse"
+                style={{ animationDelay: `${index * 200}ms` }}
+              >
+                .
+              </span>
+            ))}
           </span>
-        ))}
+        )}
       </span>
     </span>
   </div>
@@ -980,6 +993,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
             label={activeSession.status === 'connecting' && activeSession.statusMessage
               ? activeSession.statusMessage : t('terminal.notice.reconnectingLabel')}
             animatedDots
+            tone="warning"
           />
         )}
         {showPreparingInputPrompt && (
