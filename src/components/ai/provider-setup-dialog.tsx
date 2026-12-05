@@ -910,7 +910,12 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
                     handleProfileChange(profile);
                   }}
                 >
-                  <ComboboxInput id="ai-provider-profile" className={SYSTEM_INPUT_GROUP_CLASS} disabled={!draft} />
+                  <ComboboxInput
+                    id="ai-provider-profile"
+                    className={SYSTEM_INPUT_GROUP_CLASS}
+                    placeholder={t(draft ? 'settings.ai.profilePlaceholder' : 'settings.ai.chooseProviderFirst')}
+                    disabled={!draft}
+                  />
                   <ComboboxContent>
                     <ComboboxEmpty>{t('settings.ai.providerNoResults')}</ComboboxEmpty>
                     <ComboboxList>
@@ -1021,7 +1026,8 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
             />
           </CompactDialogBody>
 
-          <CompactDialogFooter className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1 sm:gap-2">
+          <TooltipProvider delay={250}>
+            <CompactDialogFooter className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1 sm:gap-2">
             <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">
               {onDelete && (
                 <Button type="button" variant="destructiveSoft" size="sm" className="min-w-0" onClick={onDelete}>
@@ -1040,26 +1046,24 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
                 <span className="truncate">
                   {feedback.label ?? t(feedback.labelKey ?? (feedback.kind === 'error' ? 'settings.ai.connectionFailed' : 'settings.ai.ready'))}
                 </span>
-                <TooltipProvider delay={250}>
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          type="button"
-                          variant="plain"
-                          size="xs"
-                          className="size-4 shrink-0 p-0"
-                          aria-label={`${feedback.label ?? t(feedback.labelKey ?? (feedback.kind === 'error' ? 'settings.ai.connectionFailed' : 'settings.ai.ready'))}: ${feedback.message}`}
-                        />
-                      }
-                    >
-                      {feedback.kind === 'error' ? <CircleAlertIcon /> : <CheckCircle2Icon />}
-                    </TooltipTrigger>
-                    <TooltipContent align="start" className="max-w-sm break-words">
-                      {feedback.message}
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="plain"
+                        size="xs"
+                        className="size-4 shrink-0 p-0"
+                        aria-label={`${feedback.label ?? t(feedback.labelKey ?? (feedback.kind === 'error' ? 'settings.ai.connectionFailed' : 'settings.ai.ready'))}: ${feedback.message}`}
+                      />
+                    }
+                  >
+                    {feedback.kind === 'error' ? <CircleAlertIcon /> : <CheckCircle2Icon />}
+                  </TooltipTrigger>
+                  <TooltipContent align="start" className="max-w-sm break-words">
+                    {feedback.message}
+                  </TooltipContent>
+                </Tooltip>
               </div>
             )}
             </div>
@@ -1067,23 +1071,32 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
               <Button type="button" variant="soft" size="sm" onClick={() => handleOpenChange(false)}>
                 {t('common.cancel')}
               </Button>
-              <Button
-                type="button"
-                variant="soft"
-                size="sm"
-                title={t('settings.ai.testConnectionHint')}
-                disabled={!canTest || !defaultModelExists || Boolean(modelFailure) || busy || modelBusy || testing}
-                aria-busy={testing}
-                onClick={() => void handleTestConnection()}
-              >
-                {testing && <Spinner data-icon="inline-start" />}
-                {t(testing ? 'settings.ai.testingConnection' : 'settings.ai.testConnection')}
-              </Button>
+              <Tooltip>
+                <TooltipTrigger
+                  render={(
+                    <Button
+                      type="button"
+                      variant="soft"
+                      size="sm"
+                      disabled={!canTest || !defaultModelExists || Boolean(modelFailure) || busy || modelBusy || testing}
+                      aria-busy={testing}
+                      onClick={() => void handleTestConnection()}
+                    />
+                  )}
+                >
+                  {testing && <Spinner data-icon="inline-start" />}
+                  {t(testing ? 'settings.ai.testingConnection' : 'settings.ai.testConnection')}
+                </TooltipTrigger>
+                <TooltipContent className="break-words">
+                  {t('settings.ai.testConnectionHint')}
+                </TooltipContent>
+              </Tooltip>
               <Button type="submit" size="sm" className="rounded-lg" disabled={!canSave || busy}>
                 {t('common.save')}
               </Button>
             </div>
-          </CompactDialogFooter>
+            </CompactDialogFooter>
+          </TooltipProvider>
         </form>
       </CompactDialogContent>
     </Dialog>

@@ -107,7 +107,9 @@ describe('ProviderSetupDialog', () => {
     const provider = useAiSettingsStore.getState().providers[0];
     render(<ProviderSetupDialog open provider={provider} onOpenChange={vi.fn()} onSaved={vi.fn()} />);
 
-    await user.click(screen.getByRole('combobox', { name: 'settings.ai.profile' }));
+    const profileCombobox = screen.getByRole('combobox', { name: 'settings.ai.profile' });
+    expect(profileCombobox).toHaveAttribute('placeholder', 'settings.ai.profilePlaceholder');
+    await user.click(profileCombobox);
     const options = await screen.findAllByRole('option');
 
     expect(options.map(option => option.textContent)).toEqual([
@@ -170,6 +172,10 @@ describe('ProviderSetupDialog', () => {
     expect(fieldGroups).toHaveLength(2);
     expect(dialog.querySelector('[data-slot="collapsible"]')).toBeNull();
     expect(screen.getByLabelText('settings.ai.baseUrl')).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'settings.ai.profile' })).toHaveAttribute(
+      'placeholder',
+      'settings.ai.chooseProviderFirst',
+    );
     expect(screen.queryByText('settings.ai.modelsRequired')).not.toBeInTheDocument();
     expect(screen.queryByText('settings.ai.modelsCustomized')).not.toBeInTheDocument();
     expect(screen.queryByText('settings.ai.modelsInherited')).not.toBeInTheDocument();
@@ -925,7 +931,9 @@ describe('ProviderSetupDialog', () => {
     render(<ProviderSetupDialog open provider={provider} onOpenChange={vi.fn()} onSaved={vi.fn()} />);
     await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:1' }));
     expect(screen.getByLabelText('settings.ai.contextWindow')).toBeVisible();
-    await user.click(screen.getByRole('combobox', { name: 'settings.ai.profile' }));
+    const profileCombobox = screen.getByRole('combobox', { name: 'settings.ai.profile' });
+    expect(profileCombobox).toHaveAttribute('placeholder', 'settings.ai.profilePlaceholder');
+    await user.click(profileCombobox);
     await user.click(await screen.findByRole('option', { name: 'settings.ai.profileName.qwen' }));
     expect(screen.queryByLabelText('settings.ai.contextWindow')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'common.save' }));
