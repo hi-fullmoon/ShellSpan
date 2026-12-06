@@ -206,7 +206,7 @@ export function AiComposerSeat({
   useEffect(() => {
     const toolbar = cardRef.current?.querySelector<HTMLElement>('.ai-composer-toolbar');
     if (toolbar) return observeComposerToolbar(toolbar);
-  }, [inputExpanded]);
+  }, [inputExpanded, observeComposerToolbar]);
   const documentInputRef = useRef<HTMLInputElement>(null);
   const [dragActive, setDragActive] = useState(false);
   const [localDraft, setLocalDraft] = useState(defaultDraft);
