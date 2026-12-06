@@ -45,6 +45,7 @@ export function aiErrorMessage(message: string, t: (key: LocaleKey, values?: Rec
   if (code === 'TERMINAL_AGENT_CONFLICT') return t('terminal.occupancy.conflict');
   if (code === 'TERMINAL_INTERACTIVE_EDITOR_HANDOFF_REQUIRED') return t('ai.error.interactiveEditorHandoffRequired');
   if (code === 'TERMINAL_INTERACTIVE_EDITOR_UNSUPPORTED') return t('ai.error.interactiveEditorUnsupported');
+  if (code === 'TERMINAL_PAGER_COMMAND_UNSUPPORTED') return t('ai.error.pagerCommandUnsupported');
   if (code === 'INVALID_MODEL_SELECTION') return t('ai.error.invalidModelSelection');
   if (code === 'CHILD_RETRY_UNAVAILABLE') return t('ai.error.childRetryUnavailable');
   if (code === 'MODEL_RETRY_COOLDOWN') return t('ai.error.childRetryCooldown');

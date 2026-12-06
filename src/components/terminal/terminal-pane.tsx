@@ -14,6 +14,7 @@ import { installTerminalSelectionGuard } from '@/components/terminal/terminal-se
 import { useTerminalStore, type TerminalSession as TerminalSessionState } from '@/stores/terminalStore';
 import { useReconnectSession } from '@/hooks/useReconnectSession';
 import { useToast } from '@/hooks/useToast';
+import { invokeHandoffUncertainForeground } from '@/lib/ipc/tauri';
 import { getPlatform } from '@/lib/platform';
 import { copyTerminalText, installTerminalPasteHandler } from './terminal-clipboard';
 import { terminalInputReadiness } from './terminal-input-readiness';
@@ -586,6 +587,30 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     isVisible,
     controller ?? null,
   );
+  const [foregroundTakeoverPending, setForegroundTakeoverPending] = useState(false);
+  useEffect(() => {
+    setForegroundTakeoverPending(false);
+  }, [activeSessionId, activeSession?.uncertainCommand?.operationId, activeSession?.foregroundHandoffActive]);
+  const handleTakeoverUncertainForeground = useCallback(async () => {
+    if (!activeSession?.uncertainCommand || foregroundTakeoverPending) return;
+    setForegroundTakeoverPending(true);
+    try {
+      const handedOff = await invokeHandoffUncertainForeground({
+        sessionId: activeSession.sessionId,
+        agentSessionId: activeSession.uncertainCommand.agentSessionId,
+        operationId: activeSession.uncertainCommand.operationId,
+      });
+      if (!handedOff) {
+        showError(t('terminal.notice.foregroundTakeoverFailed'));
+        return;
+      }
+      focus();
+    } catch {
+      showError(t('terminal.notice.foregroundTakeoverFailed'));
+    } finally {
+      setForegroundTakeoverPending(false);
+    }
+  }, [activeSession, focus, foregroundTakeoverPending, showError, t]);
 
   useLayoutEffect(() => {
     if (!terminal || !agentTyping) return;
@@ -944,12 +969,40 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           focus();
         }}>{t('terminal.inputLock.unlock')}</Button>
       </div>}
-      {activeSession?.status === 'connected' && activeSession.nativeRecoveryRequired && !activeSession.reconnecting && !activeLease && (
+      {activeSession?.status === 'connected' && !activeSession.reconnecting && !activeLease && (
+        activeSession.nativeRecoveryRequired
+        || (
+          activeSession.uncertainCommand
+          && (activeSession.integrationState !== 'ready' || !activeSession.uncertainCommand.startObserved)
+        )
+      ) && (
         <div role="status" data-terminal-recovery-bar className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-app-border/50 bg-app-surface px-2.5 py-1 text-xs text-app-text">
           <span className="flex items-center gap-1"><TriangleAlertIcon aria-hidden="true" className="size-3.5 shrink-0 text-warning" />{t('terminal.notice.inputRecoveryRequired')}</span>
           <Button type="button" size="xs" variant="ghost" onClick={() => {
             void reconnectSession(activeSession.sessionId);
           }}>{t('terminal.menu.reconnect')}</Button>
+        </div>
+      )}
+      {activeSession?.status === 'connected'
+        && !activeSession.reconnecting
+        && !activeLease
+        && !activeSession.nativeRecoveryRequired
+        && !activeSession.foregroundHandoffActive
+        && activeSession.integrationState === 'ready'
+        && activeSession.uncertainCommand?.startObserved && (
+        <div role="status" data-terminal-recovery-bar className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-app-border/50 bg-app-surface px-2.5 py-1 text-xs text-app-text">
+          <span className="flex items-center gap-1"><TriangleAlertIcon aria-hidden="true" className="size-3.5 shrink-0 text-warning" />{t('terminal.notice.foregroundProgramTakeoverRequired')}</span>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            disabled={foregroundTakeoverPending}
+            onClick={() => {
+              void handleTakeoverUncertainForeground();
+            }}
+          >
+            {t(foregroundTakeoverPending ? 'terminal.agentLease.takingOver' : 'terminal.notice.takeoverInput')}
+          </Button>
         </div>
       )}
       {activeLease?.waitingForUserAction && (

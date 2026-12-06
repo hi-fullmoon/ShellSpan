@@ -1414,6 +1414,27 @@ impl TerminalExecuteRegistry {
         Ok(true)
     }
 
+    pub(crate) fn handoff_uncertain_foreground(
+        &self,
+        session_id: &str,
+        agent_session_id: &str,
+        operation_id: &str,
+    ) -> Result<bool, String> {
+        let registration = self.registration(session_id, operation_id)?;
+        if registration.agent_session_id != agent_session_id {
+            return Err(TerminalLeaseError::OwnerMismatch.to_string());
+        }
+        let _coordinator = registration
+            .native
+            .lock()
+            .map_err(|_| "TERMINAL_NATIVE_COORDINATOR_UNAVAILABLE")?;
+        self.leases.release_for_uncertain_foreground_handoff(
+            session_id,
+            agent_session_id,
+            operation_id,
+        )
+    }
+
     pub(crate) fn terminal_closed(&self, session_id: &str) -> Result<bool, String> {
         let registration = self
             .operations

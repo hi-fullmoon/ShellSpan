@@ -74,6 +74,7 @@ describe.each([['zh-CN', zhCN], ['en-US', enUS]] as const)('AI error messages in
     ['Error: TERMINAL_AGENT_CONFLICT', 'terminal.occupancy.conflict'],
     ['TERMINAL_INTERACTIVE_EDITOR_HANDOFF_REQUIRED: launching interactive `vim` without handoffToUser=true', 'ai.error.interactiveEditorHandoffRequired'],
     ['TERMINAL_INTERACTIVE_EDITOR_UNSUPPORTED: interactive `vim` cannot run in background', 'ai.error.interactiveEditorUnsupported'],
+    ['TERMINAL_PAGER_COMMAND_UNSUPPORTED: `git` writes directly to the bound terminal', 'ai.error.pagerCommandUnsupported'],
     ['ephemeralInputUnavailable: no input was executed', 'ai.error.ephemeralInputUnavailable'],
     ['Error: ephemeralInputRecoveryRequired: repeated historical input', 'ai.error.ephemeralInputRecoveryRequired'],
     ['IMAGE_MODEL_UNSUPPORTED: image input is not enabled for this model', 'ai.workspace.images.error.model'],

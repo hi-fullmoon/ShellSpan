@@ -618,6 +618,7 @@ pub fn run() {
             agent_runtime::agent_runtime_terminal_owner,
             agent_runtime::agent_runtime_terminal_manual_handoffs,
             agent_runtime::agent_runtime_takeover_terminal,
+            agent_runtime::agent_runtime_handoff_uncertain_foreground,
             agent_runtime::agent_runtime_interrupt,
             agent_runtime::agent_runtime_resume,
             agent_runtime::agent_runtime_retry_model,

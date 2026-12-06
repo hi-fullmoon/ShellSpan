@@ -588,3 +588,203 @@ fn top_level_shell_exit_hazards_are_rejected_before_lease_or_pty_input() {
         before
     );
 }
+
+#[test]
+fn observation_only_blocks_write_terminal_input_before_schema_validation_and_includes_schema_otherwise(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let target: AgentSessionTarget = serde_json::from_value(serde_json::json!({
+        "kind": "local",
+        "targetId": "terminal-local",
+        "sessionId": "terminal",
+        "label": "local",
+        "cwd": "/tmp",
+    }))
+    .unwrap();
+    let sessions = AgentSessionStore::default();
+    sessions.configure(dir.path().to_path_buf()).unwrap();
+    sessions
+        .create(
+            serde_json::from_value(serde_json::json!({
+                "sessionId": "agent",
+                "taskId": "task",
+                "goal": "Check terminal",
+                "target": target,
+                "permissionMode": "operator",
+                "executionSurface": "boundTerminal",
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    sessions
+        .append(
+            "agent",
+            Some("turn".into()),
+            None,
+            AgentSessionEventPayload::TurnStart,
+        )
+        .unwrap();
+    let slot = Arc::new(NativeToolRuntimeSlot::default());
+    slot.install(Arc::new(StubTerminalCapabilitiesRuntime {
+        response: Ok(None),
+    }))
+    .unwrap();
+    let pipeline = AgentToolPipeline::new(
+        Default::default(),
+        sessions.clone(),
+        Default::default(),
+        slot,
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    );
+
+    // Before uncertain execution, a schema-rejected write_terminal_input returns its inputSchema.
+    let invalid_request = NativeToolRequest {
+        session_id: "agent".into(),
+        task_id: "task".into(),
+        goal: "Quit pager".into(),
+        success_criteria: vec![],
+        turn_id: "turn".into(),
+        step_id: "step-schema".into(),
+        request_id: "request-schema".into(),
+        model_call: ModelToolCall {
+            call_id: "call-schema".into(),
+            provider_call_id: None,
+            name: "write_terminal_input".into(),
+            arguments: serde_json::json!({"text": "q"}),
+        },
+        scratch_target: target.clone(),
+        target: target.clone(),
+        permission_mode: super::super::AgentSessionPermissionMode::Operator,
+        execution_surface: super::super::AgentExecutionSurface::BoundTerminal,
+    };
+    pipeline
+        .commit_prepare_failure(&invalid_request, "missing field `inputKind`")
+        .unwrap();
+    let schema_result = sessions
+        .all_events("agent")
+        .unwrap()
+        .into_iter()
+        .find_map(|event| match event.payload {
+            AgentSessionEventPayload::ToolResult {
+                call_id,
+                status,
+                data,
+                ..
+            } if call_id == "call-schema" => Some((status, data)),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(schema_result.0, AgentToolResultStatus::Rejected);
+    let schema_data = schema_result.1.unwrap();
+    assert!(
+        schema_data["inputSchema"]["properties"]["inputKind"].is_object(),
+        "interactive terminal tool schema should be populated on normal preparation rejection: {schema_data}"
+    );
+
+    // Record an uncertain execution so the session enters execution-observation-only.
+    let mut uncertain_call = super::super::recorded_tool_call(ModelToolCall {
+        call_id: "call-uncertain".into(),
+        provider_call_id: None,
+        name: "run_terminal_command".into(),
+        arguments: serde_json::json!({"command": "git log", "explanation": "Log"}),
+    });
+    uncertain_call.native_name = Some("terminal_execute".into());
+    uncertain_call.target = Some(target.clone());
+    uncertain_call.effect = Some(AgentSessionEffect::ExternalSideEffect);
+    let uncertain_request = NativeToolRequest {
+        session_id: "agent".into(),
+        task_id: "task".into(),
+        goal: "Check log".into(),
+        success_criteria: vec![],
+        turn_id: "turn".into(),
+        step_id: "step-uncertain".into(),
+        request_id: "request-uncertain".into(),
+        model_call: ModelToolCall {
+            call_id: "call-uncertain".into(),
+            provider_call_id: None,
+            name: "run_terminal_command".into(),
+            arguments: serde_json::json!({"command": "git log", "explanation": "Log"}),
+        },
+        scratch_target: target.clone(),
+        target: target.clone(),
+        permission_mode: super::super::AgentSessionPermissionMode::Operator,
+        execution_surface: super::super::AgentExecutionSurface::BoundTerminal,
+    };
+    let preparation = NativeToolPreparation {
+        token: "unused".into(),
+        call: uncertain_call,
+        requires_approval: false,
+        prompt: String::new(),
+        expires_at_unix_ms: u64::MAX,
+        idempotency: NativeToolIdempotency::Conditional,
+        parallel: false,
+        exclusive: true,
+    };
+    pipeline
+        .append_auto_approved_call(&uncertain_request, &preparation)
+        .unwrap();
+    pipeline
+        .append_execution_dispatch(&uncertain_request, &preparation)
+        .unwrap();
+    sessions
+        .append(
+            "agent",
+            Some("turn".into()),
+            Some("step-uncertain".into()),
+            AgentSessionEventPayload::ToolResult {
+                call_id: "call-uncertain".into(),
+                name: "run_terminal_command".into(),
+                status: AgentToolResultStatus::Uncertain,
+                summary: "Visible terminal command reached uncertain.".into(),
+                data: Some(serde_json::json!({"state": "uncertain"})),
+                evidence_refs: vec![],
+                duration_ms: Some(33000),
+            },
+        )
+        .unwrap();
+
+    // Under observation-only, invalid write_terminal_input must fail immediately with UNKNOWN_EXECUTION_WRITE_BLOCKED.
+    let blocked_request = NativeToolRequest {
+        step_id: "step-blocked".into(),
+        request_id: "request-blocked".into(),
+        model_call: ModelToolCall {
+            call_id: "call-blocked".into(),
+            provider_call_id: None,
+            name: "write_terminal_input".into(),
+            arguments: serde_json::json!({"text": "q"}),
+        },
+        ..invalid_request
+    };
+    let blocked_err = pipeline.prepare_native(&blocked_request).unwrap_err();
+    assert_eq!(
+        blocked_err,
+        super::super::recovery::UNKNOWN_EXECUTION_WRITE_BLOCKED
+    );
+    pipeline
+        .commit_prepare_failure(&blocked_request, &blocked_err)
+        .unwrap();
+    let blocked_result = sessions
+        .all_events("agent")
+        .unwrap()
+        .into_iter()
+        .find_map(|event| match event.payload {
+            AgentSessionEventPayload::ToolResult {
+                call_id,
+                status,
+                data,
+                ..
+            } if call_id == "call-blocked" => Some((status, data)),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(blocked_result.0, AgentToolResultStatus::Rejected);
+    let blocked_data = blocked_result.1.unwrap();
+    assert_eq!(blocked_data["code"], "EXECUTION_OUTCOME_UNKNOWN");
+    assert_eq!(
+        blocked_data["recoveryAction"],
+        "useReadOnlyInspectionOrAskUser"
+    );
+    assert!(blocked_data.get("inputSchema").is_none());
+}

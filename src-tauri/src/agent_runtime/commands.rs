@@ -85,12 +85,36 @@ pub(crate) async fn agent_runtime_takeover_terminal(
     // publishes an event back to the same webview, which must remain free to
     // receive it and update the terminal UI.
     configure_runtime(&app, &runtime)?;
-    runtime.takeover_terminal(
+    let result = runtime.takeover_terminal(
         &sessions,
         &input.session_id,
         &input.agent_session_id,
         &input.operation_id,
-    )
+    );
+    if let Err(ref error) = result {
+        if error.starts_with("TERMINAL_INPUT_RECOVERY_REQUIRED") {
+            crate::commands::emit_terminal_integration_state(&app, &input.session_id);
+        }
+    }
+    result
+}
+
+#[tauri::command]
+pub(crate) async fn agent_runtime_handoff_uncertain_foreground(
+    app: AppHandle,
+    runtime: State<'_, AgentRuntime>,
+    input: AgentTerminalLeaseControlInput,
+) -> Result<bool, String> {
+    configure_runtime(&app, &runtime)?;
+    let handed_off = runtime.handoff_uncertain_foreground(
+        &input.session_id,
+        &input.agent_session_id,
+        &input.operation_id,
+    )?;
+    if handed_off {
+        crate::commands::emit_terminal_integration_state(&app, &input.session_id);
+    }
+    Ok(handed_off)
 }
 
 #[tauri::command]

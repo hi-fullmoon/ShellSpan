@@ -691,6 +691,100 @@ describe('terminalStore', () => {
     expect(useTerminalStore.getState().sessions[0]?.nativeRecoveryRequired).toBe(false);
   });
 
+  it('tracks uncertainCommand from inputObservation and clears it on handoff or settlement', () => {
+    const store = useTerminalStore.getState();
+    store.addSession({
+      sessionId: 's1',
+      terminalSessionId: 'term-1',
+      terminalGeneration: 1,
+      title: 'local',
+      host: 'localhost',
+      port: 0,
+      username: 'local',
+    });
+
+    store.setIntegrationState({
+      sessionId: 's1',
+      terminalSessionId: 'term-1',
+      terminalGeneration: 1,
+      state: 'ready',
+      integrationStateRevision: 1,
+      promptReady: false,
+      promptReadyRevision: 1,
+      inputObservation: {
+        snapshotSequence: 1,
+        commandInputPending: false,
+        nativeRecoveryRequired: false,
+        nativeClearPending: false,
+        commandObservationUnavailable: false,
+        foregroundHandoffActive: false,
+        activeCommand: {
+          submissionIntentDurable: true,
+          draftCleared: false,
+          phase: 'uncertain',
+          mayHaveSubmitted: true,
+          fullInputConfirmed: true,
+          leaseGeneration: 1,
+          sourceRevision: 1,
+          safeActions: ['query', 'requestStop'],
+          agentSessionId: 'agent-1',
+          taskId: 'task-1',
+          operationId: 'op-1',
+          commandId: 'cmd-1',
+          legacyState: 'uncertain',
+          legacyRevision: 2,
+          sourceMayBeEnqueued: false,
+          executionEvidence: 'startObserved',
+          noAutoReplay: true,
+        },
+      },
+    });
+    expect(useTerminalStore.getState().sessions[0]?.uncertainCommand).toEqual({
+      agentSessionId: 'agent-1',
+      operationId: 'op-1',
+      startObserved: true,
+    });
+
+    store.setIntegrationState({
+      sessionId: 's1',
+      terminalSessionId: 'term-1',
+      terminalGeneration: 1,
+      state: 'ready',
+      integrationStateRevision: 2,
+      promptReady: false,
+      promptReadyRevision: 1,
+      inputObservation: {
+        snapshotSequence: 2,
+        commandInputPending: false,
+        nativeRecoveryRequired: false,
+        nativeClearPending: false,
+        commandObservationUnavailable: false,
+        foregroundHandoffActive: true,
+        activeCommand: {
+          submissionIntentDurable: true,
+          draftCleared: false,
+          phase: 'uncertain',
+          mayHaveSubmitted: true,
+          fullInputConfirmed: true,
+          leaseGeneration: 1,
+          sourceRevision: 1,
+          safeActions: ['query', 'requestStop'],
+          agentSessionId: 'agent-1',
+          taskId: 'task-1',
+          operationId: 'op-1',
+          commandId: 'cmd-1',
+          legacyState: 'uncertain',
+          legacyRevision: 2,
+          sourceMayBeEnqueued: false,
+          executionEvidence: 'startObserved',
+          noAutoReplay: true,
+        },
+      },
+    });
+    expect(useTerminalStore.getState().sessions[0]?.uncertainCommand).toBeUndefined();
+    expect(useTerminalStore.getState().sessions[0]?.foregroundHandoffActive).toBe(true);
+  });
+
   it('avoids cascading workspaceViews churn on non-topology updates and no-op setters', () => {
     const store = useTerminalStore.getState();
     store.addSession({ sessionId: 's1', title: 's1', host: 'localhost', username: 'user', port: 22 });

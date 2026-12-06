@@ -1206,4 +1206,67 @@ describe('TerminalPane', () => {
     expect(keyHandler?.(escapeEvent)).toBe(true);
     expect(requestTakeover).not.toHaveBeenCalled();
   });
+
+  it('shows a foreground takeover bar for a started uncertain command without an active lease and invokes handoff IPC', async () => {
+    const tauri = await import('@/lib/ipc/tauri');
+    const handoffSpy = vi.spyOn(tauri, 'invokeHandoffUncertainForeground').mockResolvedValue(true);
+    makeMockTerminal();
+    const session = makeSession({
+      status: 'connected',
+      integrationState: 'ready',
+      uncertainCommand: {
+        agentSessionId: 'agent-1',
+        operationId: 'op-1',
+        startObserved: true,
+      },
+    });
+    useTerminalStore.setState({ sessions: [session] });
+    const { container, rerender } = render(<TerminalPane activeSession={session} />);
+
+    const bar = container.querySelector('[data-terminal-recovery-bar]');
+    expect(bar).toBeInTheDocument();
+    expect(bar).toHaveTextContent('terminal.notice.foregroundProgramTakeoverRequired');
+    const takeoverButton = screen.getByRole('button', { name: 'terminal.notice.takeoverInput' });
+    await userEvent.click(takeoverButton);
+    expect(handoffSpy).toHaveBeenCalledWith({
+      sessionId: 's1',
+      agentSessionId: 'agent-1',
+      operationId: 'op-1',
+    });
+
+    // A degraded integration channel must fall back to the reconnect bar even if startObserved is true.
+    rerender(
+      <TerminalPane
+        activeSession={makeSession({
+          status: 'connected',
+          integrationState: 'degraded',
+          uncertainCommand: {
+            agentSessionId: 'agent-1',
+            operationId: 'op-1',
+            startObserved: true,
+          },
+        })}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'terminal.menu.reconnect' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'terminal.notice.takeoverInput' })).toBeNull();
+
+    // An unstarted uncertain command must show the reconnect bar instead of takeover.
+    rerender(
+      <TerminalPane
+        activeSession={makeSession({
+          status: 'connected',
+          integrationState: 'ready',
+          uncertainCommand: {
+            agentSessionId: 'agent-1',
+            operationId: 'op-2',
+            startObserved: false,
+          },
+        })}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'terminal.menu.reconnect' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'terminal.notice.takeoverInput' })).toBeNull();
+    handoffSpy.mockRestore();
+  });
 });

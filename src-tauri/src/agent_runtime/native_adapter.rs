@@ -45,6 +45,7 @@ struct PreparedNativeCall {
 }
 
 pub(crate) struct NativeToolAdapter {
+    app: Option<AppHandle>,
     services: NativeToolServices,
     engine: Arc<NativeToolEngine>,
     prepared: Mutex<HashMap<String, PreparedNativeCall>>,
@@ -68,7 +69,7 @@ impl NativeToolAdapter {
         let data_root = crate::shellspan_data_dir(&home);
         #[cfg(target_os = "macos")]
         engine.configure_mac_sandbox_paths(data_root.clone(), app.path().resource_dir().ok())?;
-        Self::from_services(
+        let mut adapter = Self::from_services(
             NativeToolServices {
                 sessions: app.state::<SessionManager>().inner().clone(),
                 database: app.state::<Database>().inner().clone(),
@@ -77,7 +78,9 @@ impl NativeToolAdapter {
                 data_root,
             },
             engine,
-        )
+        )?;
+        adapter.app = Some(app);
+        Ok(adapter)
     }
 
     pub(crate) fn from_services(
@@ -93,6 +96,7 @@ impl NativeToolAdapter {
             &engine,
         )?;
         Ok(Self {
+            app: None,
             services,
             engine,
             prepared: Mutex::new(HashMap::new()),
@@ -996,6 +1000,19 @@ impl NativeToolRuntime for NativeToolAdapter {
                     &cancellation,
                     journal,
                 )?;
+                if result.tool_name == "terminal_execute"
+                    && result.status == AgentToolResultStatusNative::Uncertain
+                {
+                    if let Some(app) = &self.app {
+                        match &prepared.call.target {
+                            AgentToolTargetNative::Local { session_id, .. }
+                            | AgentToolTargetNative::Remote { session_id, .. } => {
+                                crate::commands::emit_terminal_integration_state(app, session_id);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 let public_target_id = project_native_result_target(
                     &prepared.call.target,
                     &result.target_id,
@@ -1262,6 +1279,19 @@ fn normalize_arguments(
                 }
                 return Err(format!(
                     "TERMINAL_INTERACTIVE_EDITOR_UNSUPPORTED: interactive `{editor}` cannot run in background, Direct, sandboxed, or directRequired execution; no command was executed. Use file tools (write_file, edit_file, apply_patch) or non-interactive commands instead."
+                ));
+            }
+        }
+        if !arguments.handoff_to_user
+            && !background
+            && request.execution_surface == super::AgentExecutionSurface::BoundTerminal
+            && !direct_lifecycle_required
+            && !terminal_command_requires_direct_lifecycle(request)?
+        {
+            if let Some(pager) = detect_terminal_pager_command(&arguments.command) {
+                return Err(format!(
+                    "TERMINAL_PAGER_COMMAND_UNSUPPORTED: `{}` writes directly to the bound terminal and would open an interactive pager (blocking until timeout and locking the terminal); no command was executed. {}",
+                    pager.command, pager.guidance
                 ));
             }
         }
@@ -1568,19 +1598,25 @@ fn redirection_inline_target(word: &str) -> Option<&str> {
     (!rest.is_empty()).then_some(rest)
 }
 
+struct ShellSegment {
+    piped_in: bool,
+    piped_out: bool,
+    words: Vec<ShellWord>,
+}
+
 fn split_line_segments(
     line: &str,
     heredocs: &mut Vec<HeredocDelimiter>,
     single_quote: &mut bool,
     double_quote: &mut bool,
-) -> Vec<(bool, Vec<ShellWord>)> {
-    let mut segments: Vec<(bool, Vec<ShellWord>)> = Vec::new();
+) -> Vec<ShellSegment> {
+    let mut segments: Vec<ShellSegment> = Vec::new();
     let mut words: Vec<ShellWord> = Vec::new();
     let mut current = String::new();
     let mut current_raw = String::new();
     let mut current_quoted = *single_quote || *double_quote;
     let mut in_word = *single_quote || *double_quote;
-    let mut piped = false;
+    let mut piped_in = false;
     let mut escaped = false;
     let mut pending_heredoc: Option<bool> = None;
 
@@ -1715,9 +1751,13 @@ fn split_line_segments(
                     heredocs,
                 );
                 if !words.is_empty() {
-                    segments.push((piped, std::mem::take(&mut words)));
+                    segments.push(ShellSegment {
+                        piped_in,
+                        piped_out: false,
+                        words: std::mem::take(&mut words),
+                    });
                 }
-                piped = false;
+                piped_in = false;
             }
             '|' => {
                 if chars.peek() == Some(&'|') {
@@ -1732,9 +1772,13 @@ fn split_line_segments(
                         heredocs,
                     );
                     if !words.is_empty() {
-                        segments.push((piped, std::mem::take(&mut words)));
+                        segments.push(ShellSegment {
+                            piped_in,
+                            piped_out: false,
+                            words: std::mem::take(&mut words),
+                        });
                     }
-                    piped = false;
+                    piped_in = false;
                 } else if in_word && current.ends_with('>') {
                     current.push('|');
                     current_raw.push('|');
@@ -1748,7 +1792,14 @@ fn split_line_segments(
                         &mut pending_heredoc,
                         heredocs,
                     );
-                    piped = true;
+                    if !words.is_empty() {
+                        segments.push(ShellSegment {
+                            piped_in,
+                            piped_out: true,
+                            words: std::mem::take(&mut words),
+                        });
+                    }
+                    piped_in = true;
                 }
             }
             '&' => {
@@ -1764,9 +1815,13 @@ fn split_line_segments(
                         heredocs,
                     );
                     if !words.is_empty() {
-                        segments.push((piped, std::mem::take(&mut words)));
+                        segments.push(ShellSegment {
+                            piped_in,
+                            piped_out: false,
+                            words: std::mem::take(&mut words),
+                        });
                     }
-                    piped = false;
+                    piped_in = false;
                 } else if chars.peek() == Some(&'>')
                     || (in_word && (current.ends_with('>') || current.ends_with('<')))
                 {
@@ -1784,9 +1839,13 @@ fn split_line_segments(
                         heredocs,
                     );
                     if !words.is_empty() {
-                        segments.push((piped, std::mem::take(&mut words)));
+                        segments.push(ShellSegment {
+                            piped_in,
+                            piped_out: false,
+                            words: std::mem::take(&mut words),
+                        });
                     }
-                    piped = false;
+                    piped_in = false;
                 }
             }
             other => {
@@ -1806,7 +1865,11 @@ fn split_line_segments(
         heredocs,
     );
     if !words.is_empty() {
-        segments.push((piped, words));
+        segments.push(ShellSegment {
+            piped_in,
+            piped_out: false,
+            words,
+        });
     }
     segments
 }
@@ -2033,12 +2096,553 @@ pub(crate) fn detect_interactive_fullscreen_editor(command: &str) -> Option<&'st
             &mut single_quote,
             &mut double_quote,
         );
-        for (idx, (piped, words)) in segments.into_iter().enumerate() {
-            if piped || (started_quoted && idx == 0) {
+        for (idx, segment) in segments.into_iter().enumerate() {
+            if segment.piped_in || segment.piped_out || (started_quoted && idx == 0) {
                 continue;
             }
-            if let Some(editor) = check_segment_interactive_editor(&words) {
+            if let Some(editor) = check_segment_interactive_editor(&segment.words) {
                 return Some(editor);
+            }
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PagerCommandMatch {
+    pub(crate) command: &'static str,
+    pub(crate) guidance: &'static str,
+}
+
+#[derive(Default)]
+struct PagerEnvState {
+    pager_disabled: bool,
+    git_pager_disabled: Option<bool>,
+    systemd_pager_disabled: Option<bool>,
+    man_pager_disabled: Option<bool>,
+}
+
+impl PagerEnvState {
+    fn apply_assignment(&mut self, assignment: &str) {
+        let Some((name, value)) = assignment.split_once('=') else {
+            return;
+        };
+        let disabled = is_non_interactive_pager_value(value);
+        match name {
+            "PAGER" => self.pager_disabled = disabled,
+            "GIT_PAGER" => self.git_pager_disabled = Some(disabled),
+            "SYSTEMD_PAGER" => self.systemd_pager_disabled = Some(disabled),
+            "MANPAGER" => self.man_pager_disabled = Some(disabled),
+            _ => {}
+        }
+    }
+
+    fn git_disabled(&self) -> bool {
+        self.git_pager_disabled.unwrap_or(self.pager_disabled)
+    }
+
+    fn systemd_disabled(&self) -> bool {
+        self.systemd_pager_disabled.unwrap_or(self.pager_disabled)
+    }
+
+    fn man_disabled(&self) -> bool {
+        self.man_pager_disabled.unwrap_or(self.pager_disabled)
+    }
+}
+
+fn is_non_interactive_pager_value(value: &str) -> bool {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let first = trimmed.split_whitespace().next().unwrap_or("");
+    let basename = first.rsplit(['/', '\\']).next().unwrap_or(first);
+    matches!(basename, "cat" | "true" | "head" | "tail")
+}
+
+fn is_stdout_file_redirection(word: &str) -> bool {
+    if word.starts_with("&>>") || word.starts_with("&>") {
+        return true;
+    }
+    let digits_len = word
+        .bytes()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    let fd = &word[..digits_len];
+    let rest = &word[digits_len..];
+    if !(fd.is_empty() || fd == "1") {
+        return false;
+    }
+    // Exclude fd duplication like `>&2` / `1>&2` which still writes to a terminal.
+    if rest.starts_with(">&") {
+        return false;
+    }
+    rest.starts_with(">>") || rest.starts_with(">|") || rest.starts_with('>')
+}
+
+fn check_segment_pager_command(
+    segment: &ShellSegment,
+    script_env: &mut PagerEnvState,
+) -> Option<PagerCommandMatch> {
+    let mut clean: Vec<&ShellWord> = Vec::with_capacity(segment.words.len());
+    let mut stdout_redirected = segment.piped_out;
+    let mut index = 0usize;
+    while index < segment.words.len() {
+        let word = &segment.words[index];
+        if !word.raw.starts_with(['\'', '"', '\\']) {
+            if let Some((_, needs_target)) = classify_redirection(&word.text) {
+                if is_stdout_file_redirection(&word.text) {
+                    stdout_redirected = true;
+                }
+                index += if needs_target { 2 } else { 1 };
+                continue;
+            }
+        }
+        clean.push(word);
+        index += 1;
+    }
+
+    let mut pos = 0usize;
+    let mut env_state = PagerEnvState {
+        pager_disabled: script_env.pager_disabled,
+        git_pager_disabled: script_env.git_pager_disabled,
+        systemd_pager_disabled: script_env.systemd_pager_disabled,
+        man_pager_disabled: script_env.man_pager_disabled,
+    };
+    while pos < clean.len() {
+        if !clean[pos].quoted
+            && matches!(
+                clean[pos].text.as_str(),
+                "then" | "do" | "else" | "elif" | "!" | "time" | "{"
+            )
+        {
+            pos += 1;
+            continue;
+        }
+        if is_shell_assignment(clean[pos]) {
+            env_state.apply_assignment(&clean[pos].text);
+            pos += 1;
+            continue;
+        }
+        break;
+    }
+
+    // Track `export GIT_PAGER=cat` / `PAGER=cat` across subsequent lines in the same script.
+    if pos == clean.len() {
+        for word in &clean {
+            if is_shell_assignment(word) {
+                script_env.apply_assignment(&word.text);
+            }
+        }
+        return None;
+    }
+    if !clean[pos].quoted && clean[pos].text == "export" {
+        for arg in &clean[pos + 1..] {
+            if is_shell_assignment(arg) {
+                script_env.apply_assignment(&arg.text);
+            }
+        }
+        return None;
+    }
+
+    if stdout_redirected {
+        return None;
+    }
+
+    loop {
+        let head = clean.get(pos)?;
+        if head.quoted {
+            break;
+        }
+        match head.text.as_str() {
+            "command" => {
+                pos += 1;
+                while let Some(arg) = clean.get(pos) {
+                    if arg.quoted {
+                        break;
+                    }
+                    match arg.text.as_str() {
+                        "-v" | "-V" => return None,
+                        "-p" => pos += 1,
+                        "--" => {
+                            pos += 1;
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            "exec" => {
+                pos += 1;
+                while let Some(arg) = clean.get(pos) {
+                    if arg.quoted {
+                        break;
+                    }
+                    match arg.text.as_str() {
+                        "-c" | "-l" => pos += 1,
+                        "-a" => pos += 2,
+                        "--" => {
+                            pos += 1;
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            "env" => {
+                pos += 1;
+                while let Some(arg) = clean.get(pos) {
+                    if is_shell_assignment(arg) {
+                        env_state.apply_assignment(&arg.text);
+                        pos += 1;
+                        continue;
+                    }
+                    if arg.quoted {
+                        break;
+                    }
+                    match arg.text.as_str() {
+                        "-i" | "-0" | "--ignore-environment" => pos += 1,
+                        "-u" | "-C" => pos += 2,
+                        "--" => {
+                            pos += 1;
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            "sudo" => {
+                pos += 1;
+                while let Some(arg) = clean.get(pos) {
+                    if arg.quoted {
+                        break;
+                    }
+                    if arg.text == "--" {
+                        pos += 1;
+                        break;
+                    }
+                    if matches!(arg.text.as_str(), "-u" | "-g" | "-h" | "-p" | "-C" | "-T") {
+                        pos += 2;
+                        continue;
+                    }
+                    if arg.text.starts_with('-') {
+                        pos += 1;
+                        continue;
+                    }
+                    if is_shell_assignment(arg) {
+                        env_state.apply_assignment(&arg.text);
+                        pos += 1;
+                        continue;
+                    }
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+
+    let program = clean.get(pos)?.text.as_str();
+    let basename = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    let args = &clean[pos + 1..];
+
+    match basename {
+        "git" => check_git_pager(args, &env_state),
+        "systemctl" => check_systemctl_pager(args, &env_state),
+        "journalctl" => check_journalctl_pager(args, &env_state),
+        "less" => check_direct_pager("less", args),
+        "more" => check_direct_pager("more", args),
+        "man" => check_man_pager(args, &env_state),
+        _ => None,
+    }
+}
+
+fn check_git_pager(args: &[&ShellWord], env_state: &PagerEnvState) -> Option<PagerCommandMatch> {
+    if env_state.git_disabled() {
+        return None;
+    }
+    let mut index = 0usize;
+    let mut pager_disabled = false;
+    let mut config_pairs: Vec<&str> = Vec::new();
+    while index < args.len() {
+        let arg = args[index].text.as_str();
+        if matches!(arg, "--no-pager" | "-P") {
+            pager_disabled = true;
+            index += 1;
+            continue;
+        }
+        if arg == "-c" {
+            if let Some(pair) = args.get(index + 1) {
+                config_pairs.push(pair.text.as_str());
+            }
+            index += 2;
+            continue;
+        }
+        if let Some(pair) = arg.strip_prefix("-c") {
+            config_pairs.push(pair);
+            index += 1;
+            continue;
+        }
+        if matches!(
+            arg,
+            "-C" | "--git-dir"
+                | "--work-tree"
+                | "--namespace"
+                | "--super-prefix"
+                | "--config-env"
+                | "--exec-path"
+        ) {
+            index += 2;
+            continue;
+        }
+        if matches!(arg, "-h" | "-v" | "--version") {
+            return None;
+        }
+        if arg.starts_with('-') {
+            index += 1;
+            continue;
+        }
+        break;
+    }
+    if pager_disabled {
+        return None;
+    }
+    let subcommand = args.get(index)?.text.as_str();
+    if config_pairs
+        .iter()
+        .any(|pair| git_config_disables_pager(pair, subcommand))
+    {
+        return None;
+    }
+    let sub_args = &args[index + 1..];
+    if sub_args.iter().any(|arg| arg.text == "-h") {
+        return None;
+    }
+    let pages = match subcommand {
+        "log" | "diff" | "show" | "blame" | "shortlog" | "reflog" | "grep" | "whatchanged" => true,
+        "stash" => sub_args
+            .first()
+            .is_some_and(|first| matches!(first.text.as_str(), "show" | "list")),
+        "branch" => git_branch_or_tag_lists(sub_args, true),
+        "tag" => git_branch_or_tag_lists(sub_args, false),
+        _ => false,
+    };
+    pages.then_some(PagerCommandMatch {
+        command: "git",
+        guidance: "Use `git --no-pager ...` (or pipe output such as `| head` / `| cat`) for bounded Git inspection.",
+    })
+}
+
+fn git_config_disables_pager(pair: &str, subcommand: &str) -> bool {
+    let Some((key, value)) = pair.split_once('=') else {
+        return false;
+    };
+    let lower = key.trim().to_ascii_lowercase();
+    if lower == "core.pager" {
+        return is_non_interactive_pager_value(value);
+    }
+    lower.strip_prefix("pager.").is_some_and(|target| {
+        target == subcommand.to_ascii_lowercase()
+            && matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "false" | "0" | "off"
+            )
+    })
+}
+
+fn git_branch_or_tag_lists(args: &[&ShellWord], is_branch: bool) -> bool {
+    let mut explicit_list = false;
+    let mut has_positional = false;
+    let mut index = 0usize;
+    while index < args.len() {
+        let arg = args[index].text.as_str();
+        if arg == "--" {
+            has_positional = index + 1 < args.len();
+            break;
+        }
+        if is_branch
+            && (matches!(
+                arg,
+                "-d" | "-D"
+                    | "--delete"
+                    | "-m"
+                    | "-M"
+                    | "--move"
+                    | "-c"
+                    | "-C"
+                    | "--copy"
+                    | "--show-current"
+                    | "--set-upstream-to"
+                    | "--unset-upstream"
+                    | "--edit-description"
+            ) || arg.starts_with("--set-upstream-to="))
+        {
+            return false;
+        }
+        if !is_branch && matches!(arg, "-d" | "--delete" | "-a" | "-s" | "-v" | "--verify") {
+            return false;
+        }
+        if matches!(
+            arg,
+            "-l" | "--list" | "-a" | "--all" | "-r" | "--remotes" | "-v" | "-vv"
+        ) {
+            explicit_list = true;
+            index += 1;
+            continue;
+        }
+        if arg.starts_with('-') {
+            index += 1;
+            continue;
+        }
+        has_positional = true;
+        break;
+    }
+    explicit_list || !has_positional
+}
+
+fn check_systemctl_pager(
+    args: &[&ShellWord],
+    env_state: &PagerEnvState,
+) -> Option<PagerCommandMatch> {
+    if env_state.systemd_disabled()
+        || args.iter().any(|arg| {
+            matches!(
+                arg.text.as_str(),
+                "--no-pager" | "-h" | "--help" | "--version"
+            )
+        })
+    {
+        return None;
+    }
+    let subcommand = args.iter().find(|arg| !arg.text.starts_with('-'));
+    let pages = match subcommand.map(|word| word.text.as_str()) {
+        None => true,
+        Some(
+            "status" | "cat" | "show" | "list-units" | "list-unit-files" | "list-sockets"
+            | "list-timers" | "list-jobs" | "list-dependencies" | "list-machines",
+        ) => true,
+        _ => false,
+    };
+    pages.then_some(PagerCommandMatch {
+        command: "systemctl",
+        guidance:
+            "Pass `--no-pager` (e.g. `systemctl status --no-pager ...`) or use `inspect_service`.",
+    })
+}
+
+fn check_journalctl_pager(
+    args: &[&ShellWord],
+    env_state: &PagerEnvState,
+) -> Option<PagerCommandMatch> {
+    if env_state.systemd_disabled()
+        || args.iter().any(|arg| {
+            matches!(
+                arg.text.as_str(),
+                "--no-pager" | "-h" | "--help" | "--version" | "-f" | "--follow"
+            )
+        })
+    {
+        return None;
+    }
+    Some(PagerCommandMatch {
+        command: "journalctl",
+        guidance: "Pass `--no-pager` with a bounded line limit (e.g. `journalctl --no-pager -n 100 ...`) or use `query_logs`.",
+    })
+}
+
+fn check_direct_pager(command: &'static str, args: &[&ShellWord]) -> Option<PagerCommandMatch> {
+    if args
+        .iter()
+        .any(|arg| matches!(arg.text.as_str(), "-h" | "--help" | "-V" | "--version"))
+    {
+        return None;
+    }
+    Some(PagerCommandMatch {
+        command,
+        guidance: "Use `read_file`, `search_text`, or bounded `head`/`tail`/`cat` instead of an interactive pager, or pass `handoffToUser=true` if the user asked to browse interactively.",
+    })
+}
+
+fn check_man_pager(args: &[&ShellWord], env_state: &PagerEnvState) -> Option<PagerCommandMatch> {
+    if env_state.man_disabled() {
+        return None;
+    }
+    let mut index = 0usize;
+    while index < args.len() {
+        let arg = args[index].text.as_str();
+        if matches!(
+            arg,
+            "-h" | "--help"
+                | "-V"
+                | "--version"
+                | "-w"
+                | "--where"
+                | "-f"
+                | "--whatis"
+                | "-k"
+                | "--apropos"
+        ) {
+            return None;
+        }
+        if arg == "-P" || arg == "--pager" {
+            if args
+                .get(index + 1)
+                .is_some_and(|val| is_non_interactive_pager_value(&val.text))
+            {
+                return None;
+            }
+            index += 2;
+            continue;
+        }
+        if let Some(val) = arg.strip_prefix("--pager=") {
+            if is_non_interactive_pager_value(val) {
+                return None;
+            }
+        }
+        index += 1;
+    }
+    Some(PagerCommandMatch {
+        command: "man",
+        guidance: "Use `PAGER=cat man ...` (or pipe through `| col -bx | head`) instead of opening an interactive pager.",
+    })
+}
+
+/// Detects commands that write directly to the bound terminal TTY and would open
+/// an interactive pager (such as `git log` without `--no-pager`, `systemctl status`,
+/// `journalctl`, `less`, `more`, or `man`) unless output is piped/redirected or
+/// paging is explicitly disabled.
+pub(crate) fn detect_terminal_pager_command(command: &str) -> Option<PagerCommandMatch> {
+    let mut pending_heredocs: Vec<HeredocDelimiter> = Vec::new();
+    let mut single_quote = false;
+    let mut double_quote = false;
+    let mut script_env = PagerEnvState::default();
+    for raw_line in command.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        if !single_quote && !double_quote {
+            if let Some(expected) = pending_heredocs.first() {
+                let candidate = if expected.strip_tabs {
+                    line.trim_start_matches('\t')
+                } else {
+                    line
+                };
+                if candidate == expected.delimiter {
+                    pending_heredocs.remove(0);
+                }
+                continue;
+            }
+        }
+        let started_quoted = single_quote || double_quote;
+        let segments = split_line_segments(
+            line,
+            &mut pending_heredocs,
+            &mut single_quote,
+            &mut double_quote,
+        );
+        for (idx, segment) in segments.into_iter().enumerate() {
+            if started_quoted && idx == 0 {
+                continue;
+            }
+            if let Some(matched) = check_segment_pager_command(&segment, &mut script_env) {
+                return Some(matched);
             }
         }
     }

@@ -1313,6 +1313,16 @@ impl AgentRuntime {
             .takeover_terminal(sessions, session_id, agent_session_id, operation_id)
     }
 
+    pub(crate) fn handoff_uncertain_foreground(
+        &self,
+        session_id: &str,
+        agent_session_id: &str,
+        operation_id: &str,
+    ) -> Result<bool, String> {
+        self.native_engine
+            .handoff_uncertain_foreground(session_id, agent_session_id, operation_id)
+    }
+
     pub(crate) fn terminal_closed(&self, session_id: &str) -> Result<bool, String> {
         self.native_engine.terminal_closed(session_id)
     }

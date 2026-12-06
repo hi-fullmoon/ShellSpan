@@ -824,6 +824,12 @@ export async function invokeTakeoverAgentTerminal(
   return invokeLogged<boolean>('agent_runtime_takeover_terminal', { input });
 }
 
+export async function invokeHandoffUncertainForeground(
+  input: AgentTerminalLeaseControlInput,
+): Promise<boolean> {
+  return invokeLogged<boolean>('agent_runtime_handoff_uncertain_foreground', { input });
+}
+
 export async function invokeDeleteAgentRuntimeSession(
   input: AgentSessionIdInput,
 ): Promise<void> {

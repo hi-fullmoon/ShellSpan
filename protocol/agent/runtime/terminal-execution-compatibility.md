@@ -181,7 +181,20 @@ or scripted-exit flag and without `handoffToUser: true` is rejected before
 submission (`TERMINAL_INTERACTIVE_EDITOR_HANDOFF_REQUIRED` when handoff is
 eligible, or `TERMINAL_INTERACTIVE_EDITOR_UNSUPPORTED` otherwise) so it does not
 time out, fail to interrupt on `Ctrl+C`, or leave the terminal lease locked in
-an uncertain state. The broker requires the native start receipt and
+an uncertain state. Likewise, foreground `boundTerminal` commands that write
+directly to the terminal TTY and would invoke an interactive pager (such as
+unpiped `git log`/`diff`/`show`/`branch`/`tag`/`blame`/`shortlog`/`reflog`/`grep`,
+`systemctl` status/listing commands, `journalctl` without `--no-pager`, or
+explicit `less`/`more`/`man`) without `handoffToUser: true` or explicit
+non-paging flags/environment are rejected before submission with
+`TERMINAL_PAGER_COMMAND_UNSUPPORTED`. If a foreground command that has already
+confirmed native `Started` still reaches `uncertain` (for example, an
+unclassified full-screen TUI or pager that ignores `Ctrl+C`), the user may
+explicitly take over foreground keyboard input via
+`agent_runtime_handoff_uncertain_foreground` to exit the program manually
+without prematurely settling the command or lifting `execution-observation-only`;
+unstarted uncertain commands and recovery-required states continue to require
+reconnection. The broker requires the native start receipt and
 alternate-screen output within that command's capture fence. The tool returns
 `handedOffToUser: true`, `execution: running`, and a null exit status (and
 `vimBridgeAttached` when the bound SSH session has a registered Vim bridge). The

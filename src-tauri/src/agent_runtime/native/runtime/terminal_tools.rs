@@ -289,7 +289,7 @@ impl NativeToolEngine {
                 Some(job) => format!("Native shell job launchConfirmed={}, jobState={}; output remains shared with the terminal.",job.launch_confirmed,job.state),
                 None if handed_off && vim_bridge_attached => "The foreground command entered the alternate screen and the SSH Vim bridge attached. Terminal input was handed to the user. If the task requires editing in Vim, continue with inspect_vim_buffer, insert_vim_text, save_vim_buffer, or close_vim_editor without sending raw terminal input; otherwise tell the user the terminal is theirs and finish the turn.".into(),
                 None if handed_off => "The foreground command entered the alternate screen. Terminal input was handed to the user. Finish the turn without sending more terminal input.".into(),
-                None if uncertain_in_alternate_screen => "Visible terminal command reached uncertain while the terminal is still in a full-screen alternate screen (such as Vim). Terminal input remains locked by the active Agent lease until the user selects 'Stop and take over' (or presses Esc) to unlock the keyboard and exit the program.".into(),
+                None if uncertain_in_alternate_screen => "Visible terminal command reached uncertain while the terminal is still in a full-screen alternate screen (such as a pager or editor). Terminal input remains locked until the user takes over terminal input from the terminal banner (or 'Stop and take over' during an active turn) to unlock the keyboard and exit the program.".into(),
                 None => format!("Visible terminal command reached {state}."),
             },
         });

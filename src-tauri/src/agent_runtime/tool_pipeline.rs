@@ -2615,6 +2615,13 @@ impl AgentToolPipeline {
             &request.model_call.name,
             &request.model_call.arguments,
         )?;
+        if is_observation_only_blocked_tool(&request.model_call.name, false)
+            && self
+                .sessions
+                .execution_observation_only(&request.session_id)?
+        {
+            return Err(super::recovery::UNKNOWN_EXECUTION_WRITE_BLOCKED.into());
+        }
         let preparation = match approved_call {
             Some(approved) => self
                 .native
@@ -2863,6 +2870,15 @@ impl AgentToolPipeline {
                                 "retryable": false,
                                 "recoveryAction": if reason.starts_with("TERMINAL_DIRECT_REQUIRED") { "selectDirect" } else { "reconnectTerminal" },
                             }))
+                        } else if reason == super::recovery::UNKNOWN_EXECUTION_WRITE_BLOCKED {
+                            Some(serde_json::json!({
+                                "code": "EXECUTION_OUTCOME_UNKNOWN",
+                                "phase": "preparation",
+                                "execution": "notStarted",
+                                "executed": false,
+                                "retryable": false,
+                                "recoveryAction": "useReadOnlyInspectionOrAskUser",
+                            }))
                         } else if ephemeral { Some(serde_json::json!({
                             "code": "ephemeralInputUnavailable",
                             "executed": false,
@@ -2875,7 +2891,7 @@ impl AgentToolPipeline {
                             "executed": false,
                             "retryable": false,
                             "recoveryAction": "inspectErrorAndCorrectRequest",
-                            "inputSchema": super::model_tools::default_model_tools().into_iter()
+                            "inputSchema": super::model_tools::model_tools_with_terminal_interaction(true).into_iter()
                                 .chain(super::model_tools::vim_model_tools())
                                 .find(|tool| tool.name == request.model_call.name)
                                 .map(|tool| tool.input_schema),

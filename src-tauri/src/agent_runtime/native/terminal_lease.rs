@@ -719,6 +719,48 @@ impl TerminalLeaseManager {
         Ok(Some(snapshot))
     }
 
+    pub(crate) fn release_for_uncertain_foreground_handoff(
+        &self,
+        session_id: &str,
+        agent_session_id: &str,
+        operation_id: &str,
+    ) -> Result<bool, String> {
+        let lease = {
+            let turn_guards = self
+                .turn_guards
+                .lock()
+                .map_err(|_| TerminalLeaseError::Unavailable.to_string())?;
+            if turn_guards
+                .get(session_id)
+                .is_some_and(|guard| !guard.admits(agent_session_id))
+            {
+                return Err(TerminalLeaseError::OwnerMismatch.to_string());
+            }
+            let mut leases = self
+                .leases
+                .lock()
+                .map_err(|_| TerminalLeaseError::Unavailable.to_string())?;
+            if let Some(record) = leases.get(session_id) {
+                validate_owner(&record.lease, agent_session_id, None, operation_id)?;
+            }
+            if !self.broker.handoff_uncertain_foreground_to_user(
+                session_id,
+                agent_session_id,
+                operation_id,
+            )? {
+                return Ok(false);
+            }
+            leases.remove(session_id).map(|record| record.lease)
+        };
+        let reason = TerminalLeaseReleaseReason::HandedOff;
+        self.changed.notify_all();
+        if let Some(lease) = lease {
+            log_release(&lease, reason);
+            self.publish(released_event(lease, reason));
+        }
+        Ok(true)
+    }
+
     pub(crate) fn set_reduced_motion(
         &self,
         session_id: &str,

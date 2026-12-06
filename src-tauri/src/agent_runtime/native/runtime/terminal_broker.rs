@@ -546,6 +546,23 @@ impl NativeToolEngine {
         }
     }
 
+    pub(crate) fn handoff_uncertain_foreground(
+        &self,
+        session_id: &str,
+        agent_session_id: &str,
+        operation_id: &str,
+    ) -> Result<bool, String> {
+        if self.terminal_execute.has_operation(session_id)? {
+            self.terminal_execute.handoff_uncertain_foreground(
+                session_id,
+                agent_session_id,
+                operation_id,
+            )
+        } else {
+            Ok(false)
+        }
+    }
+
     pub(crate) fn terminal_closed(&self, session_id: &str) -> Result<bool, String> {
         let interactive = self.terminal_interactive.terminal_closed(session_id)?;
         let visible = self.terminal_execute.terminal_closed(session_id)?;

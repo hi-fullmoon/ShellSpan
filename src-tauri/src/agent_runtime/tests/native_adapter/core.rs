@@ -1086,3 +1086,116 @@
         .unwrap();
         assert_eq!(scripted_name, "terminal_execute");
     }
+
+    #[test]
+    fn rejects_bound_terminal_pager_commands_unless_non_paging_piped_or_handed_off() {
+        let local_target = AgentSessionTarget {
+            kind: "local".into(),
+            target_id: "terminal-local".into(),
+            session_id: "local-1".into(),
+            label: Some("local".into()),
+            profile_id: None,
+            host: None,
+            port: None,
+            username: None,
+            cwd: Some("/tmp".into()),
+            root_path: None,
+            local_root: None,
+            local_sandbox_required: None,
+            remote_sandbox_required: None,
+        };
+        let local_native = target_native(&local_target).unwrap();
+
+        let make_bound_req = |command: &str, handoff: bool| {
+            let mut req = request(
+                "run_terminal_command",
+                json!({
+                    "command": command,
+                    "explanation": "Check pager guard",
+                    "handoffToUser": handoff
+                }),
+            );
+            req.target = local_target.clone();
+            req.execution_surface = AgentExecutionSurface::BoundTerminal;
+            req
+        };
+
+        // Must reject direct-to-TTY paging commands, including the real multi-line script repro.
+        for blocked in [
+                "echo \"=== 26. 仓库远端与分支 ===\"\ngit -C \"$HOME/Developer/my/for-you\" remote -v 2>&1\ngit -C \"$HOME/Developer/my/for-you\" branch -vv 2>&1 | head\ngit -C \"$HOME/Developer/my/for-you\" log --oneline -5 2>&1",
+                "git log --oneline -5",
+                "git -C /repo diff",
+                "git show HEAD",
+                "git branch -vv",
+                "systemctl status nginx.service",
+                "sudo systemctl status nginx.service",
+                "journalctl -u nginx.service -n 50",
+                "less README.md",
+                "cat README.md | less",
+                "more README.md",
+                "man ls",
+                "git -c pager.diff=false log -5",
+            ] {
+                let err = normalize_arguments(
+                    &make_bound_req(blocked, false),
+                    &local_native,
+                    Some(TerminalVisibleCommandRoute::TerminalExecute),
+                    false,
+                )
+                .unwrap_err();
+                assert!(
+                    err.starts_with("TERMINAL_PAGER_COMMAND_UNSUPPORTED:"),
+                    "expected pager rejection for `{blocked}`, got: {err}"
+                );
+            }
+
+        // Must allow non-paging, piped, redirected, script-exported, Direct, and handed-off commands.
+        for allowed in [
+            "git --no-pager -C \"$HOME/Developer/my/for-you\" log --oneline -5 2>&1",
+            "git -P log -5",
+            "git -c core.pager=cat log -5",
+            "git -c pager.log=false log -5",
+            "GIT_PAGER=cat git log -5",
+            "PAGER=cat git diff",
+            "export GIT_PAGER=cat\ngit log -5",
+            "git log --oneline -5 | head -5",
+            "git log --oneline -5 > /tmp/git.log",
+            "git branch --show-current",
+            "git branch -d old-branch",
+            "git branch --set-upstream-to=origin/main",
+            "git branch --unset-upstream",
+            "git status",
+            "systemctl status --no-pager nginx.service",
+            "SYSTEMD_PAGER=cat systemctl status nginx.service",
+            "journalctl --no-pager -n 50 -u nginx.service",
+            "PAGER=cat man ls",
+            "less --version",
+        ] {
+            let (name, _) = normalize_arguments(
+                &make_bound_req(allowed, false),
+                &local_native,
+                Some(TerminalVisibleCommandRoute::TerminalExecute),
+                false,
+            )
+            .unwrap_or_else(|err| panic!("expected `{allowed}` to be allowed, got: {err}"));
+            assert_eq!(name, "terminal_execute");
+        }
+
+        // handoffToUser=true permits opening an interactive pager explicitly.
+        let (handed_off_name, handed_off_args) = normalize_arguments(
+            &make_bound_req("less README.md", true),
+            &local_native,
+            Some(TerminalVisibleCommandRoute::TerminalExecute),
+            false,
+        )
+        .unwrap();
+        assert_eq!(handed_off_name, "terminal_execute");
+        assert_eq!(handed_off_args["handoffToUser"], true);
+
+        // Direct surface has piped stdout (not a TTY), so git log is not blocked there.
+        let mut direct_req = make_bound_req("git log --oneline -5", false);
+        direct_req.execution_surface = AgentExecutionSurface::Direct;
+        let (direct_name, _) =
+            normalize_arguments(&direct_req, &local_native, None, false).unwrap();
+        assert_eq!(direct_name, "exec_command");
+    }

@@ -3201,10 +3201,15 @@ impl TerminalSessionBroker {
         if command.command_id()?.as_str() != command_id {
             return Err("TERMINAL_COMMAND_IDENTITY_MISMATCH".into());
         }
-        Ok(settle_command_uncertain(
-            command,
-            record.next_output_sequence.saturating_sub(1),
-        ))
+        let changed =
+            settle_command_uncertain(command, record.next_output_sequence.saturating_sub(1));
+        if changed {
+            advance_integration_state_revision(record)?;
+            drop(record_guard);
+            notify_session(&state, &attachment.terminal_session_id);
+            self.changed.notify_all();
+        }
+        Ok(changed)
     }
 
     pub(crate) fn retire_command(
@@ -3443,6 +3448,82 @@ impl TerminalSessionBroker {
         Ok(Some(snapshot))
     }
 
+    pub(crate) fn handoff_uncertain_foreground_to_user(
+        &self,
+        transport: &str,
+        agent_session_id: &str,
+        operation_id: &str,
+    ) -> Result<bool, String> {
+        let state = self.lock()?;
+        if !state.rollout.enabled {
+            return Ok(false);
+        }
+        let attachment = current_attachment(&state, transport)?.clone();
+        let mut record_guard = current_record_mut(&state, transport, &attachment)?;
+        let record = &mut *record_guard;
+        let Some(command) = record.active_command.clone() else {
+            return Ok(false);
+        };
+        let mut data = command.lock()?;
+        let identity = &data.intent.identity;
+        if identity.agent_session_id != agent_session_id || identity.operation_id != operation_id {
+            return Err(
+                "TERMINAL_HANDOFF_UNAVAILABLE: foreground command ownership changed".into(),
+            );
+        }
+        if data.handed_off {
+            return Ok(true);
+        }
+        if !record.open
+            || record.integration_id != data.integration_id
+            || record.integration_state != TerminalIntegrationState::Ready
+            || record.native_recovery_required
+            || record.native_clear_pending.is_some()
+            || !data.native_protocol
+            || data.lifecycle.phase() != CommandPhase::Uncertain
+            || !data.lifecycle.started()
+            || data.lifecycle.ended()
+        {
+            return Err(
+                "TERMINAL_HANDOFF_UNAVAILABLE: foreground command cannot be handed off".into(),
+            );
+        }
+        let lease = record
+            .lease
+            .as_ref()
+            .ok_or("TERMINAL_BROKER_LEASE_UNAVAILABLE")?;
+        match &lease.owner {
+            TerminalLeaseOwner::Agent {
+                agent_session_id: owner_agent,
+                operation_id: owner_operation,
+                ..
+            }
+            | TerminalLeaseOwner::Revoking {
+                agent_session_id: owner_agent,
+                operation_id: owner_operation,
+                ..
+            } if owner_agent == agent_session_id && owner_operation == operation_id => {
+                let revision = next_command_revision(lease.revision)?;
+                record.lease = Some(user_lease(revision));
+            }
+            TerminalLeaseOwner::User { .. } => {}
+            _ => {
+                return Err(
+                    "TERMINAL_HANDOFF_UNAVAILABLE: foreground command ownership changed".into(),
+                );
+            }
+        }
+        advance_integration_state_revision(record)?;
+        data.handed_off = true;
+        data.handoff_screen = None;
+        record.command_input_pending = false;
+        drop(data);
+        drop(record_guard);
+        notify_session(&state, &attachment.terminal_session_id);
+        self.changed.notify_all();
+        Ok(true)
+    }
+
     pub(crate) fn release_agent_lease_checked(
         &self,
         transport_session_id: &str,
@@ -3670,6 +3751,7 @@ impl TerminalSessionBroker {
             .clone();
         if bytes != [3]
             && matches!(source, TerminalBrokerInputSource::User)
+            && !record.user_controls_foreground()
             && record.active_command.as_ref().is_some_and(|command| {
                 command.lock().is_ok_and(|data| {
                     data.lifecycle.requested_settlement().is_some()

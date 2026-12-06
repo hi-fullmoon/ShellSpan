@@ -16,6 +16,12 @@ import { cleanTerminalTitle, formatTabTitle, resolveTabTitleValues } from '@/lib
 import type { TerminalRecordingStatus } from '@/lib/ipc/tauri';
 import { agentTerminalLeaseState } from '@/components/terminal/agent-terminal-lease-state';
 
+export interface TerminalUncertainCommand {
+  agentSessionId: string;
+  operationId: string;
+  startObserved: boolean;
+}
+
 export interface TerminalSession {
   sessionId: string;
   restoreDisplay?: true;
@@ -34,6 +40,7 @@ export interface TerminalSession {
   vimEditor?: 'vim' | 'neovim';
   credentialPromptActive?: boolean;
   nativeRecoveryRequired?: boolean;
+  uncertainCommand?: TerminalUncertainCommand;
   currentDirectory?: string;
   oscTitle?: string;
   readOnly?: boolean;
@@ -602,6 +609,18 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
           && session.integrationStateRevision !== undefined
           && event.integrationStateRevision <= session.integrationStateRevision
         ) return session;
+        const activeCommand = event.inputObservation?.activeCommand;
+        const uncertainCommand: TerminalUncertainCommand | undefined = (
+          !event.inputObservation?.foregroundHandoffActive
+          && activeCommand
+          && (activeCommand.phase === 'uncertain' || activeCommand.phase === 'recoveryRequired')
+        )
+          ? {
+              agentSessionId: activeCommand.agentSessionId,
+              operationId: activeCommand.operationId,
+              startObserved: activeCommand.executionEvidence === 'startObserved',
+            }
+          : undefined;
         if (
           session.integrationState === event.state
           && session.integrationReason === event.reason
@@ -614,6 +633,9 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
           && session.vimEditor === event.inputObservation?.vimEditor
           && session.credentialPromptActive === event.inputObservation?.credentialPromptActive
           && session.nativeRecoveryRequired === event.inputObservation?.nativeRecoveryRequired
+          && session.uncertainCommand?.agentSessionId === uncertainCommand?.agentSessionId
+          && session.uncertainCommand?.operationId === uncertainCommand?.operationId
+          && session.uncertainCommand?.startObserved === uncertainCommand?.startObserved
         ) return session;
         changed = true;
         return {
@@ -631,6 +653,7 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
           vimEditor: event.inputObservation?.vimEditor,
           credentialPromptActive: event.inputObservation?.credentialPromptActive,
           nativeRecoveryRequired: event.inputObservation?.nativeRecoveryRequired,
+          uncertainCommand,
         };
       });
       return changed ? { sessions } : state;

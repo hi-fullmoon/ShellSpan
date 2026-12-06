@@ -3174,3 +3174,155 @@ fn observe_display_delivery_switches_from_plain_to_sequenced_after_snapshot() {
             if frame.sequence == 2 && frame.text == "after-restore\r\n"
     ));
 }
+
+#[test]
+fn uncertain_started_foreground_command_allows_explicit_user_handoff_without_settling() {
+    let broker = ready_phase3_broker();
+    let operation = begin_phase3_command(&broker, "operation-1", "git log");
+    let command_id = operation.command_id().unwrap();
+    {
+        let mut data = operation.lock().unwrap();
+        data.native_protocol = true;
+        data.intent.identity.agent_session_id = "agent-1".into();
+        data.intent.identity.operation_id = "operation-1".into();
+        data.integration_id = Some("integration-1".into());
+        data.lifecycle.apply(CommandEvent::ConfirmInput).unwrap();
+        data.lifecycle
+            .apply(CommandEvent::AttemptSubmission)
+            .unwrap();
+        data.lifecycle.apply(CommandEvent::Started).unwrap();
+    }
+    operation
+        .request_settlement(TerminalCommandRequestedSettlement::TimedOut)
+        .unwrap();
+
+    let rev_before = broker
+        .snapshot(Some("transport-1"))
+        .unwrap()
+        .session
+        .unwrap()
+        .integration_state_revision;
+    assert!(broker
+        .mark_command_uncertain("transport-1", &command_id)
+        .unwrap());
+    let snap_uncertain = broker
+        .snapshot(Some("transport-1"))
+        .unwrap()
+        .session
+        .unwrap();
+    assert!(
+        snap_uncertain.integration_state_revision > rev_before,
+        "mark_command_uncertain must advance integration_state_revision"
+    );
+    assert_eq!(
+        snap_uncertain
+            .input_observation
+            .active_command
+            .as_ref()
+            .unwrap()
+            .phase,
+        CommandPhase::Uncertain
+    );
+    assert_eq!(
+        snap_uncertain
+            .input_observation
+            .active_command
+            .as_ref()
+            .unwrap()
+            .execution_evidence,
+        TerminalCommandExecutionEvidence::StartObserved
+    );
+
+    // Before handoff, user 'q' is blocked.
+    assert!(broker
+        .admit_terminal_input(
+            "transport-1",
+            TerminalBrokerInputSource::User,
+            TerminalInputKind::Text,
+            b"q",
+            || panic!("user input must stay blocked before explicit handoff"),
+        )
+        .is_err());
+
+    // Wrong owner is rejected.
+    assert!(broker
+        .handoff_uncertain_foreground_to_user("transport-1", "other-agent", "operation-1")
+        .is_err());
+
+    // Explicit user handoff unlocks foreground keyboard without settling the command.
+    assert!(broker
+        .handoff_uncertain_foreground_to_user("transport-1", "agent-1", "operation-1")
+        .unwrap());
+    let snap_handed_off = broker
+        .snapshot(Some("transport-1"))
+        .unwrap()
+        .session
+        .unwrap();
+    assert!(snap_handed_off.input_observation.foreground_handoff_active);
+    assert!(snap_handed_off.input_observation.active_command.is_some());
+    assert!(matches!(
+        snap_handed_off.lease.as_ref().unwrap().owner,
+        TerminalLeaseOwner::User { .. }
+    ));
+    assert!(!operation.lock().unwrap().lifecycle.ended());
+
+    // New agent leases remain blocked while user controls foreground.
+    assert_eq!(
+        broker
+            .acquire_agent_lease("transport-1", "agent-2", "task-2", "operation-2")
+            .unwrap_err(),
+        "TERMINAL_BROKER_LEASE_BUSY"
+    );
+
+    // User can now send 'q' to exit less.
+    let mut written = Vec::new();
+    broker
+        .admit_terminal_input(
+            "transport-1",
+            TerminalBrokerInputSource::User,
+            TerminalInputKind::Text,
+            b"q",
+            || {
+                written.extend_from_slice(b"q");
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(written, b"q");
+}
+
+#[test]
+fn uncertain_unstarted_command_rejects_foreground_handoff() {
+    let broker = ready_phase3_broker();
+    let operation = begin_phase3_command(&broker, "operation-1", "git log");
+    let command_id = operation.command_id().unwrap();
+    {
+        let mut data = operation.lock().unwrap();
+        data.native_protocol = true;
+        data.intent.identity.agent_session_id = "agent-1".into();
+        data.intent.identity.operation_id = "operation-1".into();
+        data.integration_id = Some("integration-1".into());
+        data.lifecycle.apply(CommandEvent::ConfirmInput).unwrap();
+        data.lifecycle
+            .apply(CommandEvent::AttemptSubmission)
+            .unwrap();
+    }
+    operation
+        .request_settlement(TerminalCommandRequestedSettlement::TimedOut)
+        .unwrap();
+    broker
+        .mark_command_uncertain("transport-1", &command_id)
+        .unwrap();
+    assert!(broker
+        .handoff_uncertain_foreground_to_user("transport-1", "agent-1", "operation-1")
+        .is_err());
+    assert!(broker
+        .admit_terminal_input(
+            "transport-1",
+            TerminalBrokerInputSource::User,
+            TerminalInputKind::Text,
+            b"q",
+            || panic!("unstarted uncertain command must not admit user input"),
+        )
+        .is_err());
+}
