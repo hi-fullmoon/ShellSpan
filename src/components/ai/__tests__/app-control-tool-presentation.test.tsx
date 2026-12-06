@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AiToolRow } from '@/components/ai/workspace/ai-tool-presentation';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { OPEN_AGENT_SESSION_EVENT, OPEN_CONNECTION_DRAFT_EVENT } from '@/lib/app-actions/types';
 import type { AiConversationNodeOf } from '@/lib/ai/conversation-node';
@@ -256,5 +257,234 @@ describe('App control tool presentation', () => {
       window.requestAnimationFrame = originalRaf;
       registrySpy.mockRestore();
     }
+  });
+
+  it('formats concise localized summaries for app control tools without raw prefixes or IDs', async () => {
+    const previousLocale = useAppStore.getState().locale;
+    try {
+      useAppStore.setState({ locale: 'zh-CN' });
+      await initI18n('zh-CN');
+      const { container, rerender } = render(
+        <AiToolRow
+          node={createToolNode({
+            input: { target: 'workbenchTab', workbenchTab: 'connections' },
+            output: {
+              actionId: 'app-act-nav',
+              cardId: 'app-card-nav',
+              cardKind: 'navigation',
+              title: 'Open workbench/connections',
+              action: {
+                type: 'navigateSection',
+                section: 'workbench',
+                workbenchTab: 'connections',
+              },
+            },
+            summary: 'Dispatched UI navigation: Open workbench/connections',
+          })}
+        />,
+      );
+      expect(container.querySelector('.ai-disclosure-summary')).toHaveTextContent('工作台 / 连接管理');
+      expect(container.textContent).not.toContain('Dispatched UI navigation');
+
+      rerender(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-app-inspect-1',
+            name: 'app_inspect',
+            title: 'Inspect ShellSpan workspace',
+            input: { resource: 'profiles' },
+            output: { resource: 'profiles', total: 3, items: [{ id: '1' }, { id: '2' }, { id: '3' }] },
+            summary: 'Inspected 3 of 3 saved connection profiles',
+          })}
+        />,
+      );
+      expect(container.querySelector('.ai-disclosure-summary')).toHaveTextContent('已保存连接（3 项）');
+
+      rerender(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-app-inspect-2',
+            name: 'app_inspect',
+            title: 'Inspect ShellSpan workspace',
+            input: { resource: 'terminals', limit: 1 },
+            output: { resource: 'terminals', total: 5, items: [{ sessionId: 'term-1' }] },
+            summary: 'Inspected 1 of 5 open terminal sessions',
+          })}
+        />,
+      );
+      expect(container.querySelector('.ai-disclosure-summary')).toHaveTextContent('已打开终端（1/5 项）');
+
+      rerender(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-app-nav-host-tool',
+            input: { target: 'hostTool', profileId: 'prof-secret-id', hostTool: 'overview' },
+            output: {
+              actionId: 'app-act-host',
+              cardId: 'app-card-host',
+              cardKind: 'hostTool',
+              title: 'Open host tool (overview)',
+              subtitle: 'prof-secret-id',
+              action: { type: 'openHostTool', profileId: 'prof-secret-id', tool: 'overview' },
+            },
+            summary: 'Dispatched UI navigation: Open host tool (overview) (prof-secret-id)',
+          })}
+        />,
+      );
+      expect(container.querySelector('.ai-disclosure-summary')).toHaveTextContent('主机概览');
+      expect(container.querySelector('.ai-disclosure-summary')?.textContent).not.toContain('prof-secret-id');
+
+      rerender(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-app-nav-sftp',
+            input: { target: 'sftpPath', profileId: 'prof-1', path: '/var/log/nginx' },
+            output: {
+              actionId: 'app-act-sftp',
+              cardId: 'app-card-sftp',
+              cardKind: 'sftpPath',
+              title: 'Open SFTP prod',
+              subtitle: '/var/log/nginx',
+              action: { type: 'openSftpPath', profileId: 'prof-1', path: '/var/log/nginx' },
+            },
+            summary: 'Dispatched UI navigation: Open SFTP prod (/var/log/nginx)',
+          })}
+        />,
+      );
+      expect(container.querySelector('.ai-disclosure-summary')).toHaveTextContent('SFTP · prod (/var/log/nginx)');
+
+      rerender(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-app-terminal',
+            name: 'app_terminal',
+            title: 'Manage ShellSpan terminal',
+            input: { action: 'openLocal' },
+            output: {
+              actionId: 'app-act-local',
+              cardId: 'app-card-local',
+              cardKind: 'terminal',
+              title: 'Open local terminal',
+              action: { type: 'openLocalTerminal' },
+            },
+            summary: 'Dispatched terminal action: Open local terminal',
+          })}
+        />,
+      );
+      expect(container.querySelector('.ai-disclosure-summary')).toHaveTextContent('本地终端');
+
+      rerender(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-app-session',
+            name: 'app_session',
+            title: 'Manage ShellSpan AI session',
+            input: { action: 'create', title: '排查慢查询' },
+            output: {
+              sessionAction: 'create',
+              sessionId: 'session-new-2',
+              title: '排查慢查询',
+              action: { type: 'openAgentSession', agentSessionId: 'session-new-2' },
+            },
+            summary: "Created and started independent AI session '排查慢查询' (session-new-2)",
+          })}
+        />,
+      );
+      expect(container.querySelector('.ai-disclosure-summary')).toHaveTextContent('新建会话 · 排查慢查询');
+
+      await act(async () => {
+        useAppStore.setState({ locale: 'en-US' });
+        await initI18n('en-US');
+      });
+      rerender(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-app-nav-settings-en',
+            input: { target: 'settings', settingsSection: 'appearance' },
+            output: {
+              actionId: 'app-act-settings',
+              cardId: 'app-card-settings',
+              cardKind: 'navigation',
+              title: 'Open settings/appearance',
+              action: { type: 'navigateSettings', settingsSection: 'appearance' },
+            },
+            summary: 'Dispatched UI navigation: Open settings/appearance',
+          })}
+        />,
+      );
+      expect(container.querySelector('.ai-disclosure-summary')).toHaveTextContent('Settings / Appearance');
+    } finally {
+      await act(async () => {
+        useAppStore.setState({ locale: previousLocale });
+        await initI18n('en-US');
+      });
+    }
+  });
+
+  it('shows a tooltip when a collapsed tool summary is truncated and wraps the summary when expanded', async () => {
+    const longSummary = 'inspect-service-health-and-collect-extended-diagnostics-from-production-cluster-node-01';
+    const { container } = render(
+      <TooltipProvider delay={0}>
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-long-summary',
+            name: 'custom_check',
+            title: 'Custom check',
+            input: { summary: longSummary },
+            output: { ok: true },
+            summary: longSummary,
+          })}
+        />
+      </TooltipProvider>,
+    );
+
+    const trigger = container.querySelector('button.ai-tool-row') as HTMLButtonElement;
+    const summaryEl = container.querySelector('.ai-disclosure-summary') as HTMLSpanElement;
+    expect(summaryEl).toHaveClass('truncate');
+
+    Object.defineProperty(summaryEl, 'clientWidth', { configurable: true, value: 120 });
+    Object.defineProperty(summaryEl, 'scrollWidth', { configurable: true, value: 360 });
+
+    fireEvent.mouseEnter(trigger);
+    fireEvent.focus(trigger);
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="tooltip-content"]')).toHaveTextContent(longSummary);
+    });
+
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(trigger).toHaveClass('items-start');
+    expect(summaryEl).not.toHaveClass('truncate');
+    expect(summaryEl).toHaveClass('whitespace-normal');
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
+    });
+  });
+
+  it('does not show a tooltip when a collapsed tool summary fits without truncation', async () => {
+    const shortSummary = 'short summary';
+    const { container } = render(
+      <TooltipProvider delay={0}>
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-short-summary',
+            name: 'custom_check',
+            title: 'Custom check',
+            input: { summary: shortSummary },
+            output: { ok: true },
+            summary: shortSummary,
+          })}
+        />
+      </TooltipProvider>,
+    );
+
+    const trigger = container.querySelector('button.ai-tool-row') as HTMLButtonElement;
+    const summaryEl = container.querySelector('.ai-disclosure-summary') as HTMLSpanElement;
+    Object.defineProperty(summaryEl, 'clientWidth', { configurable: true, value: 240 });
+    Object.defineProperty(summaryEl, 'scrollWidth', { configurable: true, value: 90 });
+
+    fireEvent.mouseEnter(trigger);
+    fireEvent.focus(trigger);
+    expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
   });
 });

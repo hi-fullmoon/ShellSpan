@@ -489,7 +489,8 @@ describe('AI tool presentation', () => {
     expect(summary).toHaveClass('truncate');
     expect(summary).not.toHaveClass('line-clamp-2');
     await userEvent.setup().click(screen.getByRole('button', { name: /^更新任务计划:/u }));
-    expect(summary).toHaveClass('truncate');
+    expect(summary).not.toHaveClass('truncate');
+    expect(summary).toHaveClass('whitespace-normal');
     expect(summary).not.toHaveClass('whitespace-pre-wrap', 'overflow-auto');
   });
 

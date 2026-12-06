@@ -1,4 +1,4 @@
-import { memo, use, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react';
+import { memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { applyPatch, diffLines, parsePatch } from 'diff';
 import {
@@ -365,13 +365,187 @@ function localizedPlanSummary(
   return parts.length > 0 ? parts.join(t('ai.workspace.turnProcess.separator')) : null;
 }
 
+const APP_SECTION_LABEL_KEYS: Record<string, LocaleKey> = {
+  workbench: 'section.workbench',
+  terminal: 'section.terminal',
+  sftp: 'section.sftp',
+};
+
+const APP_WORKBENCH_TAB_LABEL_KEYS: Record<string, LocaleKey> = {
+  connections: 'workbench.connections.title',
+  portForwards: 'workbench.portForwards.title',
+  knownHosts: 'workbench.knownHosts.title',
+  keychain: 'workbench.keychain.title',
+  monitor: 'workbench.monitor.title',
+  logs: 'workbench.logs.title',
+};
+
+const APP_SETTINGS_SECTION_LABEL_KEYS: Record<string, LocaleKey> = {
+  appearance: 'settings.appearance.title',
+  general: 'settings.general.title',
+  notifications: 'settings.notifications.title',
+  terminal: 'settings.terminal.title',
+  sftp: 'settings.sftp.title',
+  ai: 'settings.ai.title',
+  shortcuts: 'settings.shortcuts.title',
+  experimental: 'settings.experimental.title',
+  feedback: 'settings.feedback.title',
+};
+
+const APP_INSPECT_RESOURCE_LABEL_KEYS: Record<string, LocaleKey> = {
+  profiles: 'ai.workspace.tool.appInspect.resource.profiles',
+  terminals: 'ai.workspace.tool.appInspect.resource.terminals',
+  portForwards: 'ai.workspace.tool.appInspect.resource.portForwards',
+  sessions: 'ai.workspace.tool.appInspect.resource.sessions',
+};
+
+function localizedAppControlSummary(
+  node: ToolNode,
+  t: ReturnType<typeof useI18n>['t'],
+): string | null {
+  const toolName = node.nativeName ?? node.name;
+  const input = asRecord(node.input);
+  const output = asRecord(node.output);
+  const action = asRecord(output?.action);
+
+  if (node.name === 'app_inspect' || toolName === 'app_inspect') {
+    const resource = firstString(output, ['resource']) ?? firstString(input, ['resource']);
+    const resourceKey = resource ? APP_INSPECT_RESOURCE_LABEL_KEYS[resource] : undefined;
+    if (!resourceKey) return null;
+    const resourceLabel = t(resourceKey);
+    const total = firstNumber(output, ['total']);
+    const items = Array.isArray(output?.items) ? output.items : null;
+    if (total !== null) {
+      const shown = items ? items.length : total;
+      return shown < total
+        ? t('ai.workspace.tool.appInspect.partialCount', { resource: resourceLabel, shown, total })
+        : t('ai.workspace.tool.appInspect.count', { resource: resourceLabel, total });
+    }
+    return resourceLabel;
+  }
+
+  if (node.name === 'app_navigate' || toolName === 'app_navigate') {
+    const actionType = firstString(action, ['type']);
+    const inputTarget = firstString(input, ['target']);
+
+    if (actionType === 'navigateSection' || inputTarget === 'section' || inputTarget === 'workbenchTab') {
+      const section = firstString(action, ['section'])
+        ?? (inputTarget === 'workbenchTab' ? 'workbench' : firstString(input, ['section']));
+      const workbenchTab = firstString(action, ['workbenchTab']) ?? firstString(input, ['workbenchTab']);
+      const sectionLabel = section && APP_SECTION_LABEL_KEYS[section] ? t(APP_SECTION_LABEL_KEYS[section]) : null;
+      const tabLabel = workbenchTab && APP_WORKBENCH_TAB_LABEL_KEYS[workbenchTab]
+        ? t(APP_WORKBENCH_TAB_LABEL_KEYS[workbenchTab])
+        : null;
+      if (sectionLabel && tabLabel) return `${sectionLabel} / ${tabLabel}`;
+      return tabLabel ?? sectionLabel;
+    }
+
+    if (actionType === 'navigateSettings' || inputTarget === 'settings') {
+      const settingsSection = firstString(action, ['settingsSection'])
+        ?? firstString(input, ['settingsSection'])
+        ?? 'general';
+      const sectionLabel = APP_SETTINGS_SECTION_LABEL_KEYS[settingsSection]
+        ? t(APP_SETTINGS_SECTION_LABEL_KEYS[settingsSection])
+        : null;
+      const settingsTitle = t('workbench.settings.title');
+      return sectionLabel ? `${settingsTitle} / ${sectionLabel}` : settingsTitle;
+    }
+
+    if (actionType === 'focusTerminal' || inputTarget === 'terminal') {
+      const terminalSessionId = firstString(action, ['terminalSessionId']) ?? firstString(input, ['terminalSessionId']);
+      const subtitle = firstString(output, ['subtitle']);
+      const target = subtitle && subtitle !== terminalSessionId ? subtitle : null;
+      return target
+        ? t('ai.workspace.tool.appNavigate.focusTerminal', { target })
+        : t('ai.workspace.tool.appNavigate.focusTerminalGeneric');
+    }
+
+    if (actionType === 'openSftpPath' || inputTarget === 'sftpPath') {
+      const path = firstString(output, ['subtitle'])
+        ?? firstString(action, ['path'])
+        ?? firstString(input, ['path']);
+      const profileId = firstString(action, ['profileId']) ?? firstString(input, ['profileId']);
+      const rawTitle = firstString(output, ['title']);
+      const profileName = rawTitle?.startsWith('Open SFTP ') ? rawTitle.slice('Open SFTP '.length).trim() : null;
+      const readableProfile = profileName && profileName !== profileId ? profileName : null;
+      const sftpLabel = t('section.sftp');
+      if (readableProfile && path) return `${sftpLabel} · ${readableProfile} (${path})`;
+      if (path) return `${sftpLabel} · ${path}`;
+      return readableProfile ? `${sftpLabel} · ${readableProfile}` : sftpLabel;
+    }
+
+    if (actionType === 'openHostTool' || inputTarget === 'hostTool') {
+      const hostTool = firstString(action, ['tool']) ?? firstString(input, ['hostTool']);
+      if (hostTool === 'overview') return t('ai.workspace.tool.appNavigate.hostOverview');
+      if (hostTool === 'portForward') return t('workbench.portForwards.title');
+      return null;
+    }
+
+    if (actionType === 'openAgentSession' || inputTarget === 'agentSession') {
+      return t('ai.workspace.tool.appNavigate.openSession');
+    }
+    return null;
+  }
+
+  if (node.name === 'app_propose_action' || toolName === 'app_propose_action') {
+    const summary = firstString(input, ['summary']) ?? firstString(output, ['summary', 'title']);
+    return summary?.split('\n')[0] ?? null;
+  }
+
+  if (node.name === 'app_terminal' || toolName === 'app_terminal') {
+    const actionType = firstString(action, ['type']);
+    const inputAction = firstString(input, ['action']);
+    if (actionType === 'connectTerminalProfile' || inputAction === 'openProfile') {
+      const profileId = firstString(action, ['profileId']) ?? firstString(input, ['profileId']);
+      const subtitle = firstString(output, ['subtitle']);
+      const target = subtitle && subtitle !== profileId ? subtitle : null;
+      return target
+        ? t('ai.workspace.tool.appTerminal.connect', { target })
+        : t('ai.workspace.tool.appTerminal.connectGeneric');
+    }
+    if (actionType === 'openLocalTerminal' || inputAction === 'openLocal') {
+      return t('ai.workspace.tool.appTerminal.openLocal');
+    }
+    if (actionType === 'focusTerminal' || inputAction === 'focus') {
+      const terminalSessionId = firstString(action, ['terminalSessionId']) ?? firstString(input, ['terminalSessionId']);
+      const subtitle = firstString(output, ['subtitle']);
+      const target = subtitle && subtitle !== terminalSessionId ? subtitle : null;
+      return target
+        ? t('ai.workspace.tool.appNavigate.focusTerminal', { target })
+        : t('ai.workspace.tool.appNavigate.focusTerminalGeneric');
+    }
+    return null;
+  }
+
+  if (node.name === 'app_session' || toolName === 'app_session') {
+    const sessionAction = firstString(output, ['sessionAction']) ?? firstString(input, ['action']);
+    const title = firstString(output, ['title']) ?? firstString(input, ['title']);
+    if (sessionAction === 'create' && title) {
+      return t('ai.workspace.tool.appSession.create', { title });
+    }
+    if (sessionAction === 'open') {
+      return t('ai.workspace.tool.appSession.open');
+    }
+    if (sessionAction === 'sendPrompt' && title) {
+      return t('ai.workspace.tool.appSession.sendPrompt', { title });
+    }
+    return null;
+  }
+
+  return null;
+}
+
 export function toolDisplaySummary(node: ToolNode, t: ReturnType<typeof useI18n>['t']): string {
   if (node.recoveredByToolKey) return t('ai.workspace.tool.recoveredSummary');
   if (node.state === 'uncertain') return t('ai.workspace.tool.uncertain');
   const variant = classifyAiTool(node.name, node.nativeName);
-  if (variant === 'plan' && node.state !== 'failed' && node.state !== 'rejected') {
-    const planSummary = localizedPlanSummary(node, t);
-    if (planSummary) return planSummary;
+  if (node.state !== 'failed' && node.state !== 'rejected') {
+    if (variant === 'plan') {
+      const planSummary = localizedPlanSummary(node, t);
+      if (planSummary) return planSummary;
+    }
+    const appSummary = localizedAppControlSummary(node, t);
+    if (appSummary) return appSummary;
   }
   const raw = toolSummary(node, variant);
   if (node.state === 'failed' || node.state === 'rejected') {
@@ -2584,6 +2758,32 @@ function StandardAiToolRow({
   const model = useMemo(() => variant === 'write' || variant === 'edit' ? diffModel(node) : null, [node, variant]);
   const changeStat = model ? diffStat(model) : null;
   const appActionCard = useMemo(() => extractAppActionFromToolOutput(node), [node]);
+  const summaryRef = useRef<HTMLSpanElement>(null);
+  const [isSummaryTruncated, setIsSummaryTruncated] = useState(false);
+  const updateSummaryTruncation = useCallback(() => {
+    if (open) {
+      setIsSummaryTruncated(false);
+      return;
+    }
+    const element = summaryRef.current;
+    if (!element) return;
+    const nextIsTruncated = element.scrollWidth > element.clientWidth;
+    setIsSummaryTruncated((current) => (current === nextIsTruncated ? current : nextIsTruncated));
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (open) {
+      setIsSummaryTruncated(false);
+      return;
+    }
+    updateSummaryTruncation();
+    const element = summaryRef.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(updateSummaryTruncation);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [open, summary, updateSummaryTruncation]);
+
   if (linkedJob && !hasError && node.state !== 'uncertain') {
     return (
       <div
@@ -2609,18 +2809,22 @@ function StandardAiToolRow({
       </div>
     );
   }
-  const trigger = (
+  const collapsibleTrigger = (
     <CollapsibleTrigger
       render={(
         <button
           type="button"
-          className={cn(AI_TOOL_ROW_CLASS, appActionCard && 'w-auto min-w-44 flex-1')}
+          className={cn(
+            AI_TOOL_ROW_CLASS,
+            open && 'items-start',
+            appActionCard && 'w-auto min-w-44 flex-1',
+          )}
           data-ai-node-action=""
           aria-label={`${title}: ${summary}${changeStat ? ` ${changeStat}` : ''}`}
         />
       )}
     >
-      <span className={AI_DISCLOSURE_LEADING_CLASS} aria-hidden="true">
+      <span className={cn(AI_DISCLOSURE_LEADING_CLASS, open && 'mt-1')} aria-hidden="true">
         {node.state === 'uncertain' ? <CircleHelpIcon /> : hasError
           ? <span className={AI_STATE_DOT_CLASS} data-state="failed" />
           : node.state === 'approval'
@@ -2629,15 +2833,19 @@ function StandardAiToolRow({
         <ChevronDownIcon className="ai-disclosure-chevron" />
       </span>
       <span className={AI_DISCLOSURE_TITLE_CLASS}>{title}</span>
-      <span className={AI_DISCLOSURE_SEPARATOR_CLASS} aria-hidden="true" />
+      <span className={cn(AI_DISCLOSURE_SEPARATOR_CLASS, open && 'mt-[11px]')} aria-hidden="true" />
       <span
-        className={AI_DISCLOSURE_SUMMARY_CLASS}
+        ref={summaryRef}
+        className={open
+          ? 'ai-disclosure-summary min-w-0 flex-auto whitespace-normal [overflow-wrap:anywhere]'
+          : AI_DISCLOSURE_SUMMARY_CLASS}
         data-error={hasError || undefined}
+        data-summary-expanded={open || undefined}
       >
         {summary}
       </span>
       {(changeStat || showStatusLabel || node.durationMs !== null) && (
-        <span className="ai-tool-meta ml-2 inline-flex shrink-0 items-baseline gap-2 whitespace-nowrap">
+        <span className={cn('ai-tool-meta ml-2 inline-flex shrink-0 items-baseline gap-2 whitespace-nowrap', open && 'pt-0.5')}>
           {changeStat && <span className="ai-tool-diff-stat">{changeStat}</span>}
           {showStatusLabel && (
             <span className="ai-subagent-row-meta" data-state="failed">{statusLabel}</span>
@@ -2648,6 +2856,23 @@ function StandardAiToolRow({
         </span>
       )}
     </CollapsibleTrigger>
+  );
+  const trigger = (
+    <Tooltip disabled={open || !isSummaryTruncated} disableHoverablePopup>
+      <TooltipTrigger
+        render={collapsibleTrigger}
+        onMouseEnter={updateSummaryTruncation}
+        onFocus={updateSummaryTruncation}
+      />
+      <TooltipContent
+        anchor={summaryRef}
+        side="top"
+        align="start"
+        className="max-w-sm whitespace-pre-wrap [overflow-wrap:anywhere] break-normal"
+      >
+        {summary}
+      </TooltipContent>
+    </Tooltip>
   );
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
@@ -2660,7 +2885,7 @@ function StandardAiToolRow({
       >
         <span className="sr-only" role="status">{t(node.recoveredByToolKey ? 'ai.workspace.tool.recovered' : stateKey)}</span>
         {appActionCard ? (
-          <div className="flex min-h-6 w-full min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+          <div className={cn('flex min-h-6 w-full min-w-0 flex-wrap justify-end gap-x-2 gap-y-1', open ? 'items-start' : 'items-center')}>
             {trigger}
             <AppActionInlineBar
               action={appActionCard.action}
