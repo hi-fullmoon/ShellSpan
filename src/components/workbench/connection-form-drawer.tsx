@@ -6,7 +6,6 @@ import {
   KeyRound,
   Network,
   Server,
-  ShieldCheckIcon,
   TagsIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -658,10 +657,9 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
                 </TabsTrigger>
                 <TabsTrigger
                   value="agentSecurity"
-                  className="h-full gap-1 py-0 data-active:bg-card dark:data-active:border-border dark:data-active:bg-card"
+                  className="h-full py-0 data-active:bg-card dark:data-active:border-border dark:data-active:bg-card"
                 >
-                  <ShieldCheckIcon aria-hidden="true" className="size-3.5" />
-                  <span>{t('connection.form.tab.agentSecurity')}</span>
+                  {t('connection.form.tab.agentSecurity')}
                 </TabsTrigger>
               </TabsList>
             </Tabs>

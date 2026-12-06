@@ -523,6 +523,8 @@ describe('ConnectionFormDrawer', () => {
     expect(tabList).not.toHaveClass('border');
     expect(generalTab).toHaveClass('h-full', 'py-0', 'data-active:bg-card');
     expect(agentSecurityTab).toHaveClass('h-full', 'py-0', 'data-active:bg-card');
+    expect(generalTab.querySelector('svg')).toBeNull();
+    expect(agentSecurityTab.querySelector('svg')).toBeNull();
     expect(generalTab).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('button', { name: 'connection.sandbox.manage' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'connection.sudo.manage' })).not.toBeInTheDocument();
