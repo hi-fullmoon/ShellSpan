@@ -60,6 +60,29 @@
         );
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_local_shell_fallback_prefers_installed_powershell7_over_windows_powershell() {
+        use super::WindowsLocalShell;
+        use std::path::PathBuf;
+
+        let unconfigured = WindowsLocalShell { configured: None };
+        assert_eq!(
+            unconfigured
+                .fallback_with(|| Some(PathBuf::from(r"D:\Programs\PowerShell\7\pwsh.exe"))),
+            r"D:\Programs\PowerShell\7\pwsh.exe"
+        );
+        assert_eq!(unconfigured.fallback_with(|| None), "powershell.exe");
+
+        let explicit = WindowsLocalShell {
+            configured: Some("cmd.exe".into()),
+        };
+        assert_eq!(
+            explicit.fallback_with(|| panic!("explicit shell should not scan for PowerShell 7")),
+            "cmd.exe"
+        );
+    }
+
     #[test]
     fn local_terminal_options_identify_both_powershell_executables() {
         use super::{LocalTerminalOptions, TerminalShellKind};

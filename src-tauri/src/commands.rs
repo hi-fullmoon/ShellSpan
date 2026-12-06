@@ -258,8 +258,20 @@ impl WindowsLocalShell {
         }
     }
 
-    fn fallback(&self) -> &str {
-        self.configured.as_deref().unwrap_or("powershell.exe")
+    fn fallback(&self) -> String {
+        self.fallback_with(crate::terminal_command::windows::select_installed_powershell7)
+    }
+
+    fn fallback_with<F>(&self, detect_powershell7: F) -> String
+    where
+        F: FnOnce() -> Option<std::path::PathBuf>,
+    {
+        if let Some(configured) = self.configured.as_deref() {
+            return configured.to_owned();
+        }
+        detect_powershell7()
+            .and_then(|shell| shell.into_os_string().into_string().ok())
+            .unwrap_or_else(|| "powershell.exe".to_owned())
     }
 
     fn native_candidate(
@@ -296,13 +308,17 @@ impl WindowsLocalShell {
     fn preview(&self, app: &AppHandle, native_requested: bool) -> String {
         // An explicit selection remains the same even if native preparation fails.
         if self.configured.is_some() || app.path().home_dir().is_err() {
-            return self.fallback().to_owned();
+            return self.fallback();
         }
-        self.native_candidate(app, native_requested)
-            .ok()
-            .flatten()
-            .and_then(|(shell, _)| shell.into_os_string().into_string().ok())
-            .unwrap_or_else(|| self.fallback().to_owned())
+        match self.native_candidate(app, native_requested) {
+            Ok(Some((shell, _))) => shell
+                .into_os_string()
+                .into_string()
+                .unwrap_or_else(|_| self.fallback()),
+            Ok(None) => self.fallback(),
+            Err(error) if error.integration_reason.is_some() => self.fallback_with(|| None),
+            Err(_) => self.fallback(),
+        }
     }
 }
 
@@ -342,7 +358,7 @@ fn prepare_windows_local_shell(
         });
     match prepared {
         Ok(Some((executable, native))) => (executable, Some(native), None),
-        Ok(None) => (selection.fallback().to_owned(), None, None),
+        Ok(None) => (selection.fallback(), None, None),
         Err(error) => {
             let reason = error.code;
             let code = if reason.starts_with("TERMINAL_NATIVE_")
@@ -356,11 +372,12 @@ fn prepare_windows_local_shell(
                 "TERMINAL_NATIVE_PREPARATION_FAILED"
             };
             warn!("Native Windows input preparation rejected session_id={session_id} code={code}");
-            (
-                selection.fallback().to_owned(),
-                None,
-                error.integration_reason,
-            )
+            let fallback = if error.integration_reason.is_some() {
+                selection.fallback_with(|| None)
+            } else {
+                selection.fallback()
+            };
+            (fallback, None, error.integration_reason)
         }
     }
 }

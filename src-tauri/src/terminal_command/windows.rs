@@ -352,6 +352,22 @@ pub(crate) fn powershell7_candidates() -> impl Iterator<Item = PathBuf> {
     })
 }
 
+pub(crate) fn select_installed_powershell7() -> Option<PathBuf> {
+    let mut best: Option<InspectedPowerShell7> = None;
+    for candidate in powershell7_candidates() {
+        let Ok(inspected) = inspect_powershell7(&candidate) else {
+            continue;
+        };
+        let replace = best
+            .as_ref()
+            .is_none_or(|current| inspected.numeric > current.numeric);
+        if replace {
+            best = Some(inspected);
+        }
+    }
+    best.map(|inspected| inspected.path)
+}
+
 pub(crate) fn select_powershell7(
     resources: &Path,
 ) -> Result<InspectedPowerShell7, WindowsNativePreparationError> {
