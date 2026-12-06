@@ -53,35 +53,108 @@
   max-height: inherit;
 }
 
-@keyframes terminal-agent-glow-pulse {
+@keyframes terminal-agent-glow-flow-primary {
   0%,
   100% {
-    opacity: 0.74;
-    transform: scale(0.98);
+    opacity: 0.72;
+    transform: translate3d(-12%, -2%, 0) scale3d(0.98, 1.04, 1);
+  }
+
+  12.5% {
+    opacity: 0.86;
+    transform: translate3d(-8.5%, -8%, 0) scale3d(1.02, 1.01, 1);
+  }
+
+  25% {
+    opacity: 0.96;
+    transform: translate3d(0%, -10%, 0) scale3d(1.06, 0.96, 1);
+  }
+
+  37.5% {
+    opacity: 0.9;
+    transform: translate3d(8.5%, -7%, 0) scale3d(1.04, 1.01, 1);
   }
 
   50% {
-    opacity: 1;
-    transform: scale(1.04);
+    opacity: 0.76;
+    transform: translate3d(12%, 2%, 0) scale3d(1.01, 1.06, 1);
+  }
+
+  62.5% {
+    opacity: 0.88;
+    transform: translate3d(8.5%, 8%, 0) scale3d(0.98, 1.04, 1);
+  }
+
+  75% {
+    opacity: 0.96;
+    transform: translate3d(0%, 10%, 0) scale3d(0.96, 1.01, 1);
+  }
+
+  87.5% {
+    opacity: 0.84;
+    transform: translate3d(-8.5%, 7%, 0) scale3d(0.97, 1.03, 1);
   }
 }
 
-/* Soft full-terminal aurora glow: fills the interior organically and feathers
-   all the way to transparent before reaching the pane edges so there is no
-   border or hard clipping seam. */
+@keyframes terminal-agent-glow-flow-secondary {
+  0%,
+  100% {
+    opacity: 0.86;
+    transform: translate3d(12%, 2%, 0) scale3d(1.04, 0.97, 1);
+  }
+
+  12.5% {
+    opacity: 0.78;
+    transform: translate3d(8.5%, 8%, 0) scale3d(1.01, 1.02, 1);
+  }
+
+  25% {
+    opacity: 0.68;
+    transform: translate3d(0%, 10%, 0) scale3d(0.96, 1.06, 1);
+  }
+
+  37.5% {
+    opacity: 0.82;
+    transform: translate3d(-8.5%, 7%, 0) scale3d(0.99, 1.03, 1);
+  }
+
+  50% {
+    opacity: 0.94;
+    transform: translate3d(-12%, -2%, 0) scale3d(1.05, 0.98, 1);
+  }
+
+  62.5% {
+    opacity: 0.86;
+    transform: translate3d(-8.5%, -8%, 0) scale3d(1.02, 0.97, 1);
+  }
+
+  75% {
+    opacity: 0.74;
+    transform: translate3d(0%, -10%, 0) scale3d(0.98, 1.04, 1);
+  }
+
+  87.5% {
+    opacity: 0.82;
+    transform: translate3d(8.5%, -7%, 0) scale3d(1.01, 1.01, 1);
+  }
+}
+
+/* Soft flowing full-terminal aurora glow: counter-drifting translucent clouds
+   wash gently across the interior and feather to transparent before the pane
+   edges so there is no border or hard clipping seam. */
 .agent-visible-terminal-aura {
   overflow: hidden;
   -webkit-mask-image: radial-gradient(
-    ellipse 78% 76% at 50% 50%,
-    #000 30%,
-    rgb(0 0 0 / 48%) 66%,
-    transparent 96%
+    ellipse 50% 50% at 50% 50%,
+    #000 32%,
+    rgb(0 0 0 / 44%) 68%,
+    transparent 97%
   );
   mask-image: radial-gradient(
-    ellipse 78% 76% at 50% 50%,
-    #000 30%,
-    rgb(0 0 0 / 48%) 66%,
-    transparent 96%
+    ellipse 50% 50% at 50% 50%,
+    #000 32%,
+    rgb(0 0 0 / 44%) 68%,
+    transparent 97%
   );
 }
 
@@ -89,37 +162,37 @@
 .agent-visible-terminal-aura::after {
   content: '';
   position: absolute;
-  inset: 0;
+  inset: -24%;
   will-change: opacity, transform;
-  animation: terminal-agent-glow-pulse 5.2s ease-in-out infinite;
 }
 
 .agent-visible-terminal-aura::before {
+  animation: terminal-agent-glow-flow-primary 8s linear infinite;
   background:
     radial-gradient(
-      ellipse 56% 52% at 28% 30%,
-      color-mix(in srgb, var(--terminal-agent-glow-highlight) 12%, transparent) 0%,
-      transparent 76%
+      ellipse 38% 36% at 36% 38%,
+      color-mix(in srgb, var(--terminal-agent-glow-highlight) 6.5%, transparent) 0%,
+      transparent 72%
     ),
     radial-gradient(
-      ellipse 58% 54% at 70% 66%,
-      color-mix(in srgb, var(--terminal-agent-glow) 11%, transparent) 0%,
-      transparent 76%
+      ellipse 40% 38% at 64% 62%,
+      color-mix(in srgb, var(--terminal-agent-glow) 6%, transparent) 0%,
+      transparent 72%
     );
 }
 
 .agent-visible-terminal-aura::after {
-  animation-delay: -2.6s;
+  animation: terminal-agent-glow-flow-secondary 11s linear infinite;
   background:
     radial-gradient(
-      ellipse 54% 50% at 72% 32%,
-      color-mix(in srgb, var(--terminal-agent-glow-secondary) 10%, transparent) 0%,
-      transparent 74%
+      ellipse 36% 35% at 64% 38%,
+      color-mix(in srgb, var(--terminal-agent-glow-secondary) 5.5%, transparent) 0%,
+      transparent 70%
     ),
     radial-gradient(
-      ellipse 56% 52% at 30% 68%,
-      color-mix(in srgb, var(--terminal-agent-glow-accent) 8.5%, transparent) 0%,
-      transparent 74%
+      ellipse 38% 36% at 36% 62%,
+      color-mix(in srgb, var(--terminal-agent-glow-accent) 4.5%, transparent) 0%,
+      transparent 70%
     );
 }
 
@@ -133,28 +206,28 @@
 [data-theme='dark'] .agent-visible-terminal-aura::before {
   background:
     radial-gradient(
-      ellipse 56% 52% at 28% 30%,
-      color-mix(in srgb, var(--terminal-agent-glow-highlight) 15%, transparent) 0%,
-      transparent 76%
+      ellipse 38% 36% at 36% 38%,
+      color-mix(in srgb, var(--terminal-agent-glow-highlight) 8%, transparent) 0%,
+      transparent 72%
     ),
     radial-gradient(
-      ellipse 58% 54% at 70% 66%,
-      color-mix(in srgb, var(--terminal-agent-glow) 13%, transparent) 0%,
-      transparent 76%
+      ellipse 40% 38% at 64% 62%,
+      color-mix(in srgb, var(--terminal-agent-glow) 7%, transparent) 0%,
+      transparent 72%
     );
 }
 
 [data-theme='dark'] .agent-visible-terminal-aura::after {
   background:
     radial-gradient(
-      ellipse 54% 50% at 72% 32%,
-      color-mix(in srgb, var(--terminal-agent-glow-secondary) 12%, transparent) 0%,
-      transparent 74%
+      ellipse 36% 35% at 64% 38%,
+      color-mix(in srgb, var(--terminal-agent-glow-secondary) 6.5%, transparent) 0%,
+      transparent 70%
     ),
     radial-gradient(
-      ellipse 56% 52% at 30% 68%,
-      color-mix(in srgb, var(--terminal-agent-glow-accent) 10%, transparent) 0%,
-      transparent 74%
+      ellipse 38% 36% at 36% 62%,
+      color-mix(in srgb, var(--terminal-agent-glow-accent) 5.5%, transparent) 0%,
+      transparent 70%
     );
 }
 
@@ -162,7 +235,7 @@
   .agent-visible-terminal-aura::before,
   .agent-visible-terminal-aura::after {
     animation: none;
-    opacity: 0.88;
+    opacity: 0.84;
     transform: none;
   }
 }
