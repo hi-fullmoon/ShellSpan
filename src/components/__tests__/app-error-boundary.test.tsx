@@ -55,11 +55,14 @@ describe('AppErrorBoundary', () => {
     expect(screen.getByText('app.errorBoundary.title')).toBeInTheDocument();
     expect(screen.getByText('shortcut.split failed')).toBeInTheDocument();
     const retryButton = screen.getByRole('button', { name: 'common.retry' });
+    const reloadButton = screen.getByRole('button', {
+      name: 'app.errorBoundary.reload',
+    });
     expect(retryButton).toHaveClass('leading-none');
     expect(retryButton.className).toContain('[&_svg]:size-3.5');
-    expect(
-      screen.getByRole('button', { name: 'app.errorBoundary.reload' }),
-    ).toBeInTheDocument();
+    expect(retryButton.querySelector('svg')).toBeNull();
+    expect(reloadButton).toBeInTheDocument();
+    expect(reloadButton.querySelector('svg')).toBeNull();
     expect(loggerError).toHaveBeenCalledWith(
       'React render failed',
       expect.any(Error),

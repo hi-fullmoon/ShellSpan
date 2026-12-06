@@ -1,5 +1,5 @@
 import React from 'react';
-import { CircleAlertIcon, RefreshCwIcon, RotateCcwIcon } from 'lucide-react';
+import { CircleAlertIcon } from 'lucide-react';
 import { useI18n } from '@/hooks/useI18n';
 import { createLogger } from '@/lib/logger';
 import { Button } from '@/components/ui/button';
@@ -61,11 +61,9 @@ const AppErrorFallback: React.FC<AppErrorFallbackProps> = ({
         </div>
         <div className="flex flex-row justify-end gap-2 bg-app-surface px-4 py-2.5">
           <Button variant="outline" size="sm" onClick={onRetry}>
-            <RotateCcwIcon data-icon="inline-start" />
             {t('common.retry')}
           </Button>
           <Button size="sm" onClick={onReload}>
-            <RefreshCwIcon data-icon="inline-start" />
             {t('app.errorBoundary.reload')}
           </Button>
         </div>
