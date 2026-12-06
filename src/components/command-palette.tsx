@@ -583,6 +583,15 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
 
   const listRef = React.useRef<HTMLDivElement>(null);
   const shouldScrollActiveRef = React.useRef(false);
+  const lastPointerRef = React.useRef<{ x: number; y: number } | null>(null);
+  const keyboardNavActiveRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!open) {
+      lastPointerRef.current = null;
+      keyboardNavActiveRef.current = false;
+    }
+  }, [open]);
 
   React.useEffect(() => {
     shouldScrollActiveRef.current = false;
@@ -592,8 +601,23 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
 
   const moveSelection = React.useCallback((direction: 1 | -1): void => {
     shouldScrollActiveRef.current = true;
+    keyboardNavActiveRef.current = true;
     setActiveIndex((index) => findEnabledItemIndex(filteredItems, index, direction));
   }, [filteredItems]);
+
+  const handleItemMouseMove = React.useCallback((event: React.MouseEvent, itemIndex: number): void => {
+    const last = lastPointerRef.current;
+    const next = { x: event.clientX, y: event.clientY };
+    if (last && last.x === next.x && last.y === next.y) return;
+    if (keyboardNavActiveRef.current && !last) {
+      lastPointerRef.current = next;
+      return;
+    }
+    keyboardNavActiveRef.current = false;
+    lastPointerRef.current = next;
+    shouldScrollActiveRef.current = false;
+    setActiveIndex(itemIndex);
+  }, []);
 
   React.useEffect(() => {
     if (!shouldScrollActiveRef.current) return;
@@ -696,16 +720,15 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
                         <Button
                           key={item.id}
                           data-command-index={itemIndex}
-                          variant="ghost"
+                          variant="plain"
                           className={cn(
                             'h-auto w-full items-start justify-start gap-1 rounded-lg px-3 py-2 text-left',
                             selected && 'bg-accent text-accent-foreground',
                           )}
                           disabled={item.disabled}
-                          onMouseMove={() => {
+                          onMouseMove={(event) => {
                             if (!item.disabled) {
-                              shouldScrollActiveRef.current = false;
-                              setActiveIndex(itemIndex);
+                              handleItemMouseMove(event, itemIndex);
                             }
                           }}
                           onClick={() => runItem(item)}

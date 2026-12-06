@@ -403,4 +403,60 @@ describe('CommandPalette', () => {
       HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
     }
   });
+
+  it('keeps a single highlight and ignores stationary-pointer mousemove when navigating with Ctrl+N', () => {
+    render(<CommandPalette />);
+
+    act(() => document.dispatchEvent(new Event('shellspan:open-command-palette')));
+    const dialog = screen.getByRole('dialog');
+    const input = screen.getByRole('textbox');
+    const rows = Array.from(dialog.querySelectorAll<HTMLElement>('[data-command-index]'));
+
+    expect(rows[0]).not.toHaveClass('hover:bg-accent');
+    expect(rows[1]).not.toHaveClass('hover:bg-accent');
+
+    fireEvent.mouseMove(rows[1], { clientX: 240, clientY: 320 });
+    expect(rows[1]).toHaveClass('bg-accent');
+    expect(rows[1].textContent).toContain('↵');
+    expect(rows[0]).not.toHaveClass('bg-accent');
+
+    fireEvent.keyDown(input, { key: 'n', ctrlKey: true });
+    expect(rows[1]).not.toHaveClass('bg-accent');
+    expect(rows[2]).toHaveClass('bg-accent');
+    expect(rows[2].textContent).toContain('↵');
+
+    // Scroll-induced synthetic mousemove at the same stationary coordinates must not steal selection back
+    fireEvent.mouseMove(rows[1], { clientX: 240, clientY: 320 });
+    expect(rows[2]).toHaveClass('bg-accent');
+    expect(rows[1]).not.toHaveClass('bg-accent');
+
+    // Genuine pointer movement transfers selection to the hovered row
+    fireEvent.mouseMove(rows[0], { clientX: 245, clientY: 280 });
+    expect(rows[0]).toHaveClass('bg-accent');
+    expect(rows[0].textContent).toContain('↵');
+    expect(rows[2]).not.toHaveClass('bg-accent');
+  });
+
+  it('ignores the first synthetic mousemove after opening directly into keyboard navigation', () => {
+    render(<CommandPalette />);
+
+    act(() => document.dispatchEvent(new Event('shellspan:open-command-palette')));
+    const dialog = screen.getByRole('dialog');
+    const input = screen.getByRole('textbox');
+    const rows = Array.from(dialog.querySelectorAll<HTMLElement>('[data-command-index]'));
+
+    fireEvent.keyDown(input, { key: 'n', ctrlKey: true });
+    expect(rows[1]).toHaveClass('bg-accent');
+
+    fireEvent.mouseMove(rows[3], { clientX: 200, clientY: 360 });
+    expect(rows[1]).toHaveClass('bg-accent');
+    expect(rows[3]).not.toHaveClass('bg-accent');
+
+    fireEvent.mouseMove(rows[3], { clientX: 200, clientY: 360 });
+    expect(rows[1]).toHaveClass('bg-accent');
+
+    fireEvent.mouseMove(rows[3], { clientX: 204, clientY: 360 });
+    expect(rows[3]).toHaveClass('bg-accent');
+    expect(rows[1]).not.toHaveClass('bg-accent');
+  });
 });
