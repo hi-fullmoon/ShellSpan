@@ -4,7 +4,6 @@ import {
   type DragEndEvent,
   DragOverlay,
   type Modifier,
-  PointerSensor,
   useDndContext,
   useSensor,
   useSensors,
@@ -12,6 +11,7 @@ import {
 import { getEventCoordinates } from '@dnd-kit/utilities';
 import { FileIcon, FolderIcon, LinkIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { TrackpadSafePointerSensor } from '@/lib/trackpad-safe-pointer-sensor';
 import { cn } from '@/lib/utils';
 import type { FileEntry } from './utils';
 
@@ -134,7 +134,7 @@ export const SftpDndContext: React.FC<SftpDndContextProps> = ({
   onDragEnd,
 }) => {
   const sensors = useSensors(
-    useSensor(PointerSensor, {
+    useSensor(TrackpadSafePointerSensor, {
       activationConstraint: {
         distance: 8,
       },

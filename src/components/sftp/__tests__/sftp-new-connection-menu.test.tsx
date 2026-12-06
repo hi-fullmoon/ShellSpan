@@ -180,6 +180,29 @@ describe('SftpNewConnectionMenu', () => {
     const scrollArea = dialog.querySelector('[data-slot="scroll-area"]');
     expect(scrollArea).toHaveClass('min-h-0', 'flex-1');
     expect(scrollArea).not.toHaveClass('min-h-32');
+    expect(dialog.querySelectorAll('[data-slot="separator"]')).toHaveLength(1);
+  });
+
+  it('moves selection with Ctrl+J and Ctrl+K', () => {
+    useProfileStore.setState({ profiles: [profile] });
+
+    render(
+      <SftpNewConnectionMenu
+        open
+        onClose={vi.fn()}
+        onConnect={vi.fn().mockResolvedValue(undefined)}
+        onOpenLocal={vi.fn()}
+      />,
+    );
+
+    const localRow = screen.getByRole('button', { name: /sftp\.newConnectionMenu\.openLocal/ });
+    const profileRow = screen.getByRole('button', { name: 'Alpha' });
+
+    expect(localRow).toHaveClass('bg-accent');
+    fireEvent.keyDown(document, { key: 'j', ctrlKey: true });
+    expect(profileRow).toHaveClass('bg-accent');
+    fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+    expect(localRow).toHaveClass('bg-accent');
   });
 
   it('highlights the active local and profile rows with accent styling', () => {

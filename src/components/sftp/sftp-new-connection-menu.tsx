@@ -122,10 +122,12 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if (!hasResults) return;
+      if (!hasResults || event.isComposing || event.keyCode === 229) return;
 
-      const isNext = event.key === 'ArrowDown' || (event.ctrlKey && event.key.toLowerCase() === 'n');
-      const isPrevious = event.key === 'ArrowUp' || (event.ctrlKey && event.key.toLowerCase() === 'p');
+      const key = event.key.toLocaleLowerCase();
+      const isCtrlOnly = event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+      const isNext = event.key === 'ArrowDown' || (isCtrlOnly && (key === 'n' || key === 'j'));
+      const isPrevious = event.key === 'ArrowUp' || (isCtrlOnly && (key === 'p' || key === 'k'));
       if (isNext) {
         event.preventDefault();
         setSelectedIndex((prev) => (prev + 1) % itemCount);
@@ -197,7 +199,7 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
           </InputGroup>
         </div>
 
-        <Separator />
+        <Separator className="data-horizontal:border-border/65" />
         <ScrollArea className="min-h-0 flex-1">
           <div ref={listRef} className="flex flex-col gap-2 px-4 py-3">
             {hasResults ? (
@@ -225,7 +227,9 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
                         {t('sftp.newConnectionMenu.openLocalHint')}
                       </span>
                     </span>
-                    {selectedIndex === 0 && <Kbd aria-hidden="true">↵</Kbd>}
+                    <span className="flex w-5 shrink-0 items-center justify-end">
+                      {selectedIndex === 0 && <Kbd aria-hidden="true">↵</Kbd>}
+                    </span>
                   </Button>
                 )}
                 {filteredItems.length > 0 && (
@@ -265,7 +269,9 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
                                   {profile.username}@{profile.host}:{profile.port}
                                 </span>
                               </span>
-                              {isSelected && <Kbd aria-hidden="true">↵</Kbd>}
+                              <span className="flex w-5 shrink-0 items-center justify-end">
+                                {isSelected && <Kbd aria-hidden="true">↵</Kbd>}
+                              </span>
                             </Button>
                           </li>
                         );
@@ -288,7 +294,6 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
             )}
           </div>
         </ScrollArea>
-        <Separator />
 
         <DialogFooter className="shrink-0 flex-row flex-wrap items-center justify-between gap-2 px-4 py-3 pt-3">
           <Button

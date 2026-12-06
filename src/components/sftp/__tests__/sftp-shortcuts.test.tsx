@@ -152,8 +152,20 @@ describe('SFTP shortcuts', () => {
     press('l', true);
     const dialog = screen.getByRole('dialog');
     expect(dialog.className).toContain('min-h-0');
+    expect(dialog.querySelector('[data-slot="dialog-footer"]')).toHaveClass('shrink-0');
+    expect(dialog.querySelectorAll('[data-slot="separator"]')).toHaveLength(1);
     expect(within(dialog).getByText(/L$/)).toBeInTheDocument();
     const input = within(dialog).getByRole('searchbox');
+    expect(input.parentElement).toHaveClass('h-10');
+
+    const initialOptions = within(dialog).getAllByRole('option');
+    expect(initialOptions).toHaveLength(2);
+    expect(initialOptions[1]).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(input, { key: 'k', ctrlKey: true });
+    expect(initialOptions[0]).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(input, { key: 'j', ctrlKey: true });
+    expect(initialOptions[1]).toHaveAttribute('aria-selected', 'true');
+
     fireEvent.change(input, { target: { value: 'Documents' } });
     const filteredOptions = within(dialog).getAllByRole('option');
     expect(filteredOptions).toHaveLength(1);
