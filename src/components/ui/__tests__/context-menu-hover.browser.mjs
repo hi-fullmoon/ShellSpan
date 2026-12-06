@@ -140,7 +140,22 @@ try {
           if (kind === 'account') await button(labels.account).click();
           if (kind === 'connection-card') {
             await button(labels[kind]).click();
-            await verifyMenuAlignment(page.getByRole('menu'), kind);
+            const menu = page.getByRole('menu');
+            await verifyMenuAlignment(menu, kind);
+            await page.keyboard.press('ArrowDown');
+            await menu.getByRole('menuitem').first().hover();
+            await page.mouse.move(0, 0);
+            await menu.and(page.locator(':focus')).waitFor();
+            const popupFocusStyle = await menu.evaluate(async element => {
+              await new Promise(requestAnimationFrame);
+              const { outlineStyle, transitionProperty, animationDuration } = getComputedStyle(element);
+              return { outlineStyle, transitionProperty, animationDuration };
+            });
+            assert.deepEqual(
+              popupFocusStyle,
+              { outlineStyle: 'none', transitionProperty: 'none', animationDuration: '0.1s' },
+              `${kind}: leaving a keyboard-focused menu does not show or transition a popup outline`,
+            );
             await page.screenshot({ path: `${output}/${engine}-${theme}-${locale}-${width}-${kind}.png` });
             continue;
           }

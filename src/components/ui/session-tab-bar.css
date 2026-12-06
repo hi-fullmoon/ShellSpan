@@ -5,7 +5,7 @@
 }
 
 .session-tab-action {
-  @apply absolute top-1/2 right-[7px] z-10 flex size-5 -translate-y-1/2 items-center justify-center rounded text-app-text-soft transition-all hover:bg-accent hover:text-app-text;
+  @apply absolute top-1/2 right-[7px] z-10 flex size-5 -translate-y-1/2 items-center justify-center rounded text-app-text-soft transition-[color,background-color,opacity] hover:bg-accent hover:text-app-text;
 }
 
 .session-tab-slot:first-child > .session-tab {

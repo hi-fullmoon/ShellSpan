@@ -14,8 +14,8 @@ describe('Badge', () => {
     const defaultBadge = screen.getByTestId('badge-default');
     const smBadge = screen.getByTestId('badge-sm');
 
-    expect(defaultBadge).toHaveClass('h-5', 'text-xs', 'leading-none');
-    expect(defaultBadge).not.toHaveClass('py-0.5');
+    expect(defaultBadge).toHaveClass('h-5', 'text-xs', 'leading-none', 'transition-colors');
+    expect(defaultBadge).not.toHaveClass('py-0.5', 'transition-all');
     expect(smBadge).toHaveClass('h-4', 'text-[10px]', 'leading-none');
   });
 });

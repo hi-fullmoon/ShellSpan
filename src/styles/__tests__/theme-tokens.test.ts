@@ -62,4 +62,26 @@ describe('base theme palette and focus ring tokens', () => {
   it('insets the shared focus-visible outline by its full width so all four edges render evenly', () => {
     expect(baseCss).toMatch(/outline:\s*1\.5px solid var\(--ring\);\s*outline-offset:\s*-1\.5px;/);
   });
+
+  it('suppresses focus-visible outlines on shared popups and highlight-driven rows so programmatic focus does not flash a ring', () => {
+    for (const slot of [
+      'dropdown-menu-content',
+      'dropdown-menu-sub-content',
+      'context-menu-content',
+      'select-content',
+      'combobox-content',
+      'popover-content',
+      'dialog-content',
+      'alert-dialog-content',
+      'drawer-content',
+      'dropdown-menu-item',
+      'dropdown-menu-sub-trigger',
+      'dropdown-menu-checkbox-item',
+      'dropdown-menu-radio-item',
+      'select-item',
+      'combobox-item',
+    ]) {
+      expect(baseCss).toContain(`[data-slot='${slot}']`);
+    }
+  });
 });

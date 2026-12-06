@@ -78,4 +78,24 @@ describe('menu text alignment', () => {
     expect(positioner).toHaveAttribute('data-side', 'right');
     expect(positioner?.style.transform).toContain('8px');
   });
+
+  it('disables implicit all-property transitions on menu popups while keeping open/close duration', async () => {
+    render(<DropdownMenu defaultOpen>
+      <DropdownMenuTrigger>Menu</DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <DropdownMenuSub defaultOpen>
+          <DropdownMenuSubTrigger>More</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            <DropdownMenuItem>Nested</DropdownMenuItem>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      </DropdownMenuContent>
+    </DropdownMenu>);
+
+    const menus = await screen.findAllByRole('menu');
+    expect(menus).toHaveLength(2);
+    for (const menu of menus) {
+      expect(menu).toHaveClass('transition-none', 'duration-100', 'outline-none');
+    }
+  });
 });

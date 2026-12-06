@@ -163,7 +163,7 @@ describe('overflow handling', () => {
 
     const content = document.querySelector('[data-slot="select-content"]');
     const item = document.querySelector('[data-slot="select-item"]');
-    expect(content).toHaveClass('rounded-lg', 'shadow-md');
+    expect(content).toHaveClass('rounded-lg', 'shadow-md', 'transition-none', 'duration-100', 'outline-none');
     expect(content).not.toHaveClass('rounded-xl', 'shadow-lg');
     expect(item).toHaveClass('rounded-md');
     expect(item).not.toHaveClass('rounded-lg');
