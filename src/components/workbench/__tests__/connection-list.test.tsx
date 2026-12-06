@@ -867,6 +867,8 @@ describe('ConnectionList', () => {
       'text-muted-foreground',
       'in-data-[has-overflow-y]:last:pr-4',
     );
+    expect(columnHeaders[3]).toHaveTextContent('workbench.connections.table.group');
+    expect(columnHeaders[4]).toHaveTextContent('workbench.connections.table.tags');
     const firstRowCells = within(tableRows[1]).getAllByRole('cell');
     expect(firstRowCells[0]).toHaveClass('border-b', 'border-app-border/45');
     expect(firstRowCells[firstRowCells.length - 1]).toHaveClass(
@@ -874,6 +876,13 @@ describe('ConnectionList', () => {
       'border-app-border/45',
       'in-data-[has-overflow-y]:last:pr-4',
     );
+    expect(within(firstRowCells[3]).getByText('Production')).toBeInTheDocument();
+    expect(within(firstRowCells[3]).queryByText('api')).not.toBeInTheDocument();
+    expect(within(firstRowCells[4]).getByText('api')).toBeInTheDocument();
+    expect(within(firstRowCells[4]).queryByText('Production')).not.toBeInTheDocument();
+    const secondRowCells = within(tableRows[2]).getAllByRole('cell');
+    expect(secondRowCells[3]).toHaveTextContent('—');
+    expect(secondRowCells[4]).toHaveTextContent('—');
     expect(table.querySelector('[data-connection-text="address"]')).toHaveTextContent('deploy@10.0.0.10:2222');
     const narrowAddressFallback = within(table).getAllByText('deploy@10.0.0.10:2222').find(
       (element) => element.getAttribute('data-connection-text') !== 'address',
@@ -1030,12 +1039,12 @@ describe('ConnectionList', () => {
         el.getAttribute('data-workbench-column-id'),
       );
 
-    expect(getColumnOrder()).toEqual(['name', 'address', 'auth', 'group', 'notes']);
+    expect(getColumnOrder()).toEqual(['name', 'address', 'auth', 'group', 'tags', 'notes']);
 
     // Reorder 'name' right by one slot via keyboard and resize via pointer drag
     const nameHead = screen.getByRole('table').querySelector('th[data-workbench-column-id="name"]') as HTMLTableCellElement;
     fireEvent.keyDown(nameHead, { key: 'ArrowRight', altKey: true });
-    expect(getColumnOrder()).toEqual(['address', 'name', 'auth', 'group', 'notes']);
+    expect(getColumnOrder()).toEqual(['address', 'name', 'auth', 'group', 'tags', 'notes']);
 
     // Actions header remains last and un-draggable
     const allHeaders = within(screen.getByRole('table')).getAllByRole('columnheader');
@@ -1073,7 +1082,7 @@ describe('ConnectionList', () => {
       />,
     );
 
-    expect(getColumnOrder()).toEqual(['address', 'name', 'auth', 'group', 'notes']);
+    expect(getColumnOrder()).toEqual(['address', 'name', 'auth', 'group', 'tags', 'notes']);
     expect(
       (screen.getByRole('table').querySelector('th[data-workbench-column-id="address"]') as HTMLTableCellElement).style
         .width,

@@ -698,14 +698,15 @@ const ConnectionCard = React.memo<ConnectionCardProps>(
   },
 );
 
-type ConnectionTableColumnId = 'name' | 'address' | 'auth' | 'group' | 'notes';
+type ConnectionTableColumnId = 'name' | 'address' | 'auth' | 'group' | 'tags' | 'notes';
 
 const CONNECTION_TABLE_COLUMNS: readonly WorkbenchTableColumnDef<ConnectionTableColumnId>[] = [
-  { id: 'name', defaultWeight: 28, minWidth: 120 },
-  { id: 'address', defaultWeight: 24, minWidth: 120, responsiveClassName: 'hidden @min-[36rem]:table-cell' },
-  { id: 'auth', defaultWeight: 13, minWidth: 84, responsiveClassName: 'hidden @min-[52rem]:table-cell' },
-  { id: 'group', defaultWeight: 18, minWidth: 96, responsiveClassName: 'hidden @min-[44rem]:table-cell' },
-  { id: 'notes', defaultWeight: 17, minWidth: 88, responsiveClassName: 'hidden @min-[62rem]:table-cell' },
+  { id: 'name', defaultWeight: 24, minWidth: 120 },
+  { id: 'address', defaultWeight: 22, minWidth: 120, responsiveClassName: 'hidden @min-[36rem]:table-cell' },
+  { id: 'auth', defaultWeight: 11, minWidth: 84, responsiveClassName: 'hidden @min-[52rem]:table-cell' },
+  { id: 'group', defaultWeight: 12, minWidth: 88, responsiveClassName: 'hidden @min-[44rem]:table-cell' },
+  { id: 'tags', defaultWeight: 15, minWidth: 96, responsiveClassName: 'hidden @min-[58rem]:table-cell' },
+  { id: 'notes', defaultWeight: 16, minWidth: 88, responsiveClassName: 'hidden @min-[66rem]:table-cell' },
 ];
 
 interface ConnectionTableProps extends Omit<ConnectionCardProps, 'profile'> {
@@ -807,13 +808,22 @@ const ConnectionTableRow = React.memo<ConnectionTableRowProps>(
         case 'group':
           return (
             <TableCell key="group" className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[44rem]:table-cell')}>
-              {profile.group || tags.length > 0 ? (
+              {profile.group?.trim() ? (
+                <div className="flex min-w-0 flex-nowrap items-center">
+                  <Badge variant="secondary" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'min-w-0 max-w-full bg-muted/80 text-foreground/85')}>
+                    <ConnectionText text={profile.group.trim()} />
+                  </Badge>
+                </div>
+              ) : (
+                <span className="text-muted-foreground/40" aria-hidden="true">—</span>
+              )}
+            </TableCell>
+          );
+        case 'tags':
+          return (
+            <TableCell key="tags" className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[58rem]:table-cell')}>
+              {tags.length > 0 ? (
                 <div className="flex min-w-0 flex-nowrap items-center gap-1">
-                  {profile.group && (
-                    <Badge variant="secondary" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'min-w-0 max-w-28 shrink-0 bg-muted/80 text-foreground/85')}>
-                      <ConnectionText text={profile.group} />
-                    </Badge>
-                  )}
                   {tags[0] && (
                     <Badge variant="secondary" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'min-w-0 max-w-24 shrink', getWorkbenchTagToneClass(tags[0]))}>
                       <ConnectionText text={tags[0]} />
@@ -847,7 +857,7 @@ const ConnectionTableRow = React.memo<ConnectionTableRowProps>(
           );
         case 'notes':
           return (
-            <TableCell key="notes" className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[62rem]:table-cell')} data-slot="connection-notes">
+            <TableCell key="notes" className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[66rem]:table-cell')} data-slot="connection-notes">
               {profile.notes?.trim() ? (
                 <ConnectionText text={profile.notes} kind="notes" className="text-xs text-muted-foreground" />
               ) : (
@@ -918,7 +928,9 @@ const ConnectionTable: React.FC<ConnectionTableProps> = ({
           case 'auth':
             return { ...column, label: t('workbench.connections.table.auth'), sortColumn: 'auth' };
           case 'group':
-            return { ...column, label: t('workbench.connections.table.organization'), sortColumn: 'group' };
+            return { ...column, label: t('workbench.connections.table.group'), sortColumn: 'group' };
+          case 'tags':
+            return { ...column, label: t('workbench.connections.table.tags') };
           case 'notes':
             return { ...column, label: t('workbench.connections.table.notes') };
         }
