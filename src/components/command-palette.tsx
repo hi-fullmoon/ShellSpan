@@ -28,13 +28,18 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { EmptyState } from '@/components/ui/empty-state';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
+import { Kbd } from '@/components/ui/kbd';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Separator } from '@/components/ui/separator';
 import { useI18n } from '@/hooks/useI18n';
+import { usePlatform } from '@/hooks/usePlatform';
 import { useToast } from '@/hooks/useToast';
+import { getShortcutKeys } from '@/lib/shortcuts';
 import { openHostPath } from '@/lib/host/host-navigation';
 import {
   invokeGetTerminalRecordingStatus,
@@ -51,7 +56,7 @@ import {
 } from '@/lib/terminal/terminal-buffer-export';
 import type { LocaleKey } from '@/locales';
 import { cn } from '@/lib/utils';
-import { useAppStore } from '@/stores/appStore';
+import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { dispatchAppAction, switchSftpConnection } from '@/lib/app-actions/registry';
 import { useFocusStore } from '@/stores/focusStore';
 import { isPortForwardActive, usePortForwardStore } from '@/stores/portForwardStore';
@@ -426,7 +431,14 @@ export function findEnabledItemIndex(
 
 export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpen = false }) => {
   const { t } = useI18n();
+  const platform = usePlatform();
   const { error: showError } = useToast();
+  const commandPaletteShortcut = useAppStore(
+    (state) => state.shortcuts.openCommandPalette ?? DEFAULT_SHORTCUTS.openCommandPalette,
+  );
+  const shortcutLabel = commandPaletteShortcut
+    ? getShortcutKeys(commandPaletteShortcut, platform).join(' ')
+    : '';
   const profiles = useProfileStore((state) => state.profiles);
   const terminalSessions = useTerminalStore((state) => state.sessions);
   const activeTerminalSessionId = useTerminalStore((state) => state.activeSessionId);
@@ -569,10 +581,27 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
     [items, query],
   );
 
+  const listRef = React.useRef<HTMLDivElement>(null);
+  const shouldScrollActiveRef = React.useRef(false);
+
   React.useEffect(() => {
+    shouldScrollActiveRef.current = false;
     const firstEnabled = filteredItems.findIndex((item) => !item.disabled);
     setActiveIndex(firstEnabled >= 0 ? firstEnabled : 0);
   }, [filteredItems, open, query]);
+
+  const moveSelection = React.useCallback((direction: 1 | -1): void => {
+    shouldScrollActiveRef.current = true;
+    setActiveIndex((index) => findEnabledItemIndex(filteredItems, index, direction));
+  }, [filteredItems]);
+
+  React.useEffect(() => {
+    if (!shouldScrollActiveRef.current) return;
+    shouldScrollActiveRef.current = false;
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-command-index="${activeIndex}"]`)
+      ?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeIndex, filteredItems]);
 
   const runItem = React.useCallback((item: CommandPaletteItem | undefined): void => {
     if (!item || item.disabled) return;
@@ -597,78 +626,128 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
       setOpen(nextOpen);
       if (!nextOpen) setQuery('');
     }}>
-      <DialogContent className="top-[18%] max-w-2xl translate-y-0 gap-3 p-4" showCloseButton={false}>
-        <DialogHeader className="sr-only">
+      <DialogContent
+        className="top-[12vh] flex h-[76vh] max-h-[76vh] w-[calc(100%-2rem)] max-w-2xl translate-y-0 flex-col gap-0 overflow-hidden p-0"
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          const key = event.key.toLocaleLowerCase();
+          const isCtrlOnly = event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+          if (event.key === 'ArrowDown' || (isCtrlOnly && (key === 'j' || key === 'n'))) {
+            event.preventDefault();
+            moveSelection(1);
+          } else if (event.key === 'ArrowUp' || (isCtrlOnly && (key === 'k' || key === 'p'))) {
+            event.preventDefault();
+            moveSelection(-1);
+          }
+        }}
+      >
+        <DialogHeader className="shrink-0 px-4 pb-3 pt-4 pr-12">
           <DialogTitle>{t('commandPalette.title')}</DialogTitle>
           <DialogDescription>{t('commandPalette.description')}</DialogDescription>
         </DialogHeader>
-        <InputGroup>
-          <InputGroupAddon><SearchIcon /></InputGroupAddon>
-          <InputGroupInput
-            autoFocus
-            aria-label={t('commandPalette.title')}
-            placeholder={t('commandPalette.placeholder')}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'ArrowDown') {
-                event.preventDefault();
-                setActiveIndex((index) => findEnabledItemIndex(filteredItems, index, 1));
-              } else if (event.key === 'ArrowUp') {
-                event.preventDefault();
-                setActiveIndex((index) => findEnabledItemIndex(filteredItems, index, -1));
-              } else if (event.key === 'Enter') {
-                event.preventDefault();
-                runItem(filteredItems[activeIndex]);
-              }
-            }}
-          />
-        </InputGroup>
 
-        <div className="native-scrollbar-default -mr-4 max-h-[min(32rem,65vh)] overflow-y-auto pr-4">
-          {filteredItems.length === 0 ? (
-            <EmptyState className="min-h-36" title={t('commandPalette.noResults')} icon={<SearchIcon className="size-5" />} />
-          ) : groups.map((group) => {
-            const groupItems = filteredItems.filter((item) => item.group === group);
-            if (groupItems.length === 0) return null;
-            return (
-              <section key={group} aria-label={t(`commandPalette.group.${group}`)} className="mb-2 last:mb-0">
-                <div className="px-2 py-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                  {t(`commandPalette.group.${group}`)}
-                </div>
-                {groupItems.map((item) => {
-                  const itemIndex = filteredItems.indexOf(item);
-                  const Icon = item.icon;
-                  return (
-                    <Button
-                      key={item.id}
-                      variant="ghost"
-                      className={cn(
-                        'h-auto w-full justify-start gap-1 px-2 py-2 text-left',
-                        itemIndex === activeIndex && 'bg-accent text-accent-foreground',
-                      )}
-                      disabled={item.disabled}
-                      onMouseMove={() => {
-                        if (!item.disabled) setActiveIndex(itemIndex);
-                      }}
-                      onClick={() => runItem(item)}
-                    >
-                      <Icon data-icon="inline-start" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm">{item.label}</span>
-                        {(item.disabledReason || item.detail) && (
-                          <span className="block truncate text-xs text-muted-foreground">
-                            {item.disabledReason ?? item.detail}
-                          </span>
-                        )}
-                      </span>
-                    </Button>
-                  );
-                })}
-              </section>
-            );
-          })}
+        <div className="shrink-0 px-4 pb-4">
+          <InputGroup className="h-10">
+            <InputGroupInput
+              autoFocus
+              aria-label={t('commandPalette.title')}
+              placeholder={t('commandPalette.placeholder')}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  runItem(filteredItems[activeIndex]);
+                }
+              }}
+            />
+            <InputGroupAddon align="inline-start"><SearchIcon /></InputGroupAddon>
+            {shortcutLabel && (
+              <InputGroupAddon align="inline-end">
+                <Kbd aria-label={t('commandPalette.shortcut')}>{shortcutLabel}</Kbd>
+              </InputGroupAddon>
+            )}
+          </InputGroup>
         </div>
+
+        <Separator className="data-horizontal:border-border/65" />
+        <ScrollArea className="min-h-0 flex-1">
+          <div ref={listRef} className="flex flex-col gap-2 px-4 py-3">
+            {filteredItems.length === 0 ? (
+              <div className="flex min-h-32 flex-col items-center justify-center gap-1 p-6 text-center">
+                <p className="text-sm font-medium">{t('commandPalette.noResults')}</p>
+                <p className="text-xs text-muted-foreground">{t('commandPalette.noResultsHint')}</p>
+              </div>
+            ) : groups.map((group) => {
+              const groupItems = filteredItems.filter((item) => item.group === group);
+              if (groupItems.length === 0) return null;
+              return (
+                <section key={group} aria-label={t(`commandPalette.group.${group}`)} className="flex flex-col gap-1">
+                  <h3 className="px-3 py-1.5 text-xs font-medium text-muted-foreground">
+                    {t(`commandPalette.group.${group}`)}
+                  </h3>
+                  <div className="flex flex-col gap-0.5">
+                    {groupItems.map((item) => {
+                      const itemIndex = filteredItems.indexOf(item);
+                      const selected = itemIndex === activeIndex;
+                      const Icon = item.icon;
+                      return (
+                        <Button
+                          key={item.id}
+                          data-command-index={itemIndex}
+                          variant="ghost"
+                          className={cn(
+                            'h-auto w-full items-start justify-start gap-1 rounded-lg px-3 py-2 text-left',
+                            selected && 'bg-accent text-accent-foreground',
+                          )}
+                          disabled={item.disabled}
+                          onMouseMove={() => {
+                            if (!item.disabled) {
+                              shouldScrollActiveRef.current = false;
+                              setActiveIndex(itemIndex);
+                            }
+                          }}
+                          onClick={() => runItem(item)}
+                        >
+                          <Icon data-icon="inline-start" className="mt-0.5" />
+                          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                            <span className="block truncate text-sm font-medium">{item.label}</span>
+                            {(item.disabledReason || item.detail) && (
+                              <span className="block truncate text-xs font-normal text-muted-foreground">
+                                {item.disabledReason ?? item.detail}
+                              </span>
+                            )}
+                          </span>
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-end">
+                            {selected && !item.disabled && <Kbd aria-hidden="true">↵</Kbd>}
+                          </span>
+                        </Button>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        </ScrollArea>
+
+        <DialogFooter className="shrink-0 flex-row flex-wrap items-center justify-between gap-2 px-4 py-3 pt-3">
+          <span className="text-xs text-muted-foreground">
+            {t('commandPalette.count', { count: filteredItems.length })}
+          </span>
+          <div className="hidden items-center gap-2 text-xs text-muted-foreground sm:flex">
+            <span className="flex items-center gap-1">
+              <Kbd>↑</Kbd><Kbd>↓</Kbd>{t('commandPalette.navigate')}
+            </span>
+            <span className="flex items-center gap-1">
+              <Kbd>↵</Kbd>{t('commandPalette.run')}
+            </span>
+            <span className="flex items-center gap-1">
+              <Kbd>Esc</Kbd>{t('commandPalette.close')}
+            </span>
+          </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   </>);

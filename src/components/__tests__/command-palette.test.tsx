@@ -218,14 +218,27 @@ describe('CommandPalette', () => {
     document.removeEventListener('shellspan:connect-profile', connectListener);
   });
 
-  it('aligns the list scrollbar with the dialog edge and shared scrollbar width', () => {
+  it('matches the shared quick-picker dialog structure without a footer separator', () => {
     render(<CommandPalette />);
 
     act(() => document.dispatchEvent(new Event('shellspan:open-command-palette')));
 
     const dialog = screen.getByRole('dialog');
-    const list = dialog.querySelector('.native-scrollbar-default');
-    expect(list).toHaveClass('-mr-4', 'pr-4', 'overflow-y-auto');
+    const header = dialog.querySelector('[data-slot="dialog-header"]');
+    const footer = dialog.querySelector('[data-slot="dialog-footer"]');
+    const scrollArea = dialog.querySelector('[data-slot="scroll-area"]');
+    const input = screen.getByRole('textbox');
+
+    expect(dialog).toHaveClass('h-[76vh]', 'max-h-[76vh]', 'flex-col', 'overflow-hidden');
+    expect(header).toHaveClass('shrink-0');
+    expect(header).not.toHaveClass('sr-only');
+    expect(input.parentElement).toHaveClass('h-10');
+    expect(scrollArea).toHaveClass('min-h-0', 'flex-1');
+    expect(footer).toHaveClass('shrink-0');
+    const separators = dialog.querySelectorAll('[data-slot="separator"]');
+    expect(separators).toHaveLength(1);
+    expect(separators[0]).toHaveClass('data-horizontal:border-border/65');
+    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
   });
 
   it('loads and searches saved bookmarks across profiles when opened', async () => {
@@ -334,5 +347,60 @@ describe('CommandPalette', () => {
     const stopItem = recordingItems.find((item) => item.id === 'terminal-recording-stop');
     stopItem?.run();
     expect(changeTerminalRecording).toHaveBeenCalledWith(terminalSession.sessionId);
+  });
+
+  it('top-aligns leading icons with the first line of command rows', () => {
+    useTerminalStore.setState({
+      sessions: [terminalSession],
+      activeSessionId: terminalSession.sessionId,
+    });
+    render(<CommandPalette />);
+
+    act(() => document.dispatchEvent(new Event('shellspan:open-command-palette')));
+    const detailRow = screen.getByRole('button', { name: /ANSI/ });
+    const icon = detailRow.querySelector('[data-icon="inline-start"]');
+
+    expect(detailRow).toHaveClass('items-start', 'gap-1');
+    expect(icon).toHaveClass('mt-0.5');
+  });
+
+  it('moves selection with Ctrl+J/K and Ctrl+N/P and scrolls the active item into view', () => {
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    try {
+      render(<CommandPalette />);
+
+      act(() => document.dispatchEvent(new Event('shellspan:open-command-palette')));
+      const dialog = screen.getByRole('dialog');
+      const input = screen.getByRole('textbox');
+      const rows = Array.from(dialog.querySelectorAll<HTMLElement>('[data-command-index]'));
+
+      expect(rows[0]).toHaveClass('bg-accent');
+      expect(rows[0].textContent).toContain('↵');
+      expect(rows[1]).not.toHaveClass('bg-accent');
+
+      fireEvent.keyDown(input, { key: 'j', ctrlKey: true });
+      expect(rows[0]).not.toHaveClass('bg-accent');
+      expect(rows[1]).toHaveClass('bg-accent');
+      expect(rows[1].textContent).toContain('↵');
+      expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'nearest' });
+
+      fireEvent.keyDown(input, { key: 'n', ctrlKey: true });
+      expect(rows[2]).toHaveClass('bg-accent');
+
+      fireEvent.keyDown(input, { key: 'j', ctrlKey: true, shiftKey: true });
+      expect(rows[2]).toHaveClass('bg-accent');
+
+      fireEvent.keyDown(input, { key: 'p', ctrlKey: true });
+      expect(rows[1]).toHaveClass('bg-accent');
+
+      fireEvent.keyDown(input, { key: 'k', ctrlKey: true });
+      expect(rows[0]).toHaveClass('bg-accent');
+      expect(rows[1]).not.toHaveClass('bg-accent');
+      expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'nearest' });
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    }
   });
 });
