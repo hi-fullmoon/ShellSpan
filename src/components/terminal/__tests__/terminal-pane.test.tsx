@@ -243,12 +243,18 @@ describe('TerminalPane', () => {
     expect(bar.firstElementChild).not.toHaveClass('shadow-md');
     expect(screen.getByTestId('agent-visible-terminal-aura'))
       .toHaveClass('agent-visible-terminal-aura', 'pointer-events-none', 'absolute', 'inset-0');
-    const lightAuraBlock = baseCss.match(/\.agent-visible-terminal-aura\s*\{[^}]+\}/)?.[0] ?? '';
-    const darkAuraBlock = baseCss.match(/\[data-theme='dark'\]\s+\.agent-visible-terminal-aura\s*\{[^}]+\}/)?.[0] ?? '';
-    expect(lightAuraBlock).not.toContain('inset 0 0 0 2px');
-    expect(darkAuraBlock).not.toContain('inset 0 0 0 2px');
-    expect(lightAuraBlock).toMatch(/inset 0 0 [1-9]\d*px/);
-    expect(darkAuraBlock).toMatch(/inset 0 0 [1-9]\d*px/);
+    const lightAuraBlock = baseCss.match(/(?:^|\n)\.agent-visible-terminal-aura\s*\{[^}]+\}/)?.[0] ?? '';
+    const lightPrimaryCloud = Array.from(baseCss.matchAll(/(?:^|\n)\.agent-visible-terminal-aura::before\s*\{[^}]+\}/g), (m) => m[0]).join('\n');
+    const darkPrimaryCloud = baseCss.match(/\[data-theme='dark'\]\s+\.agent-visible-terminal-aura::before\s*\{[^}]+\}/)?.[0] ?? '';
+    const lightSecondaryCloud = Array.from(baseCss.matchAll(/(?:^|\n)\.agent-visible-terminal-aura::after\s*\{[^}]+\}/g), (m) => m[0]).join('\n');
+    const darkSecondaryCloud = baseCss.match(/\[data-theme='dark'\]\s+\.agent-visible-terminal-aura::after\s*\{[^}]+\}/)?.[0] ?? '';
+    expect(lightAuraBlock).not.toContain('box-shadow');
+    expect(lightAuraBlock).not.toContain('border');
+    expect(lightAuraBlock).toContain('mask-image: radial-gradient');
+    expect(lightPrimaryCloud).toContain('radial-gradient');
+    expect(darkPrimaryCloud).toContain('radial-gradient');
+    expect(lightSecondaryCloud).toContain('radial-gradient');
+    expect(darkSecondaryCloud).toContain('radial-gradient');
     expect(bar).not.toHaveTextContent('[Agent] $ echo [REDACTED]');
     expect(screen.getByRole('button', { name: 'terminal.agentLease.takeover' }))
       .toHaveAttribute('data-slot', 'button');

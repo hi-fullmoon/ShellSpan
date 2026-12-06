@@ -839,21 +839,29 @@ try {
         const readPillStyle = () => bar.evaluate(element => {
           const { borderTopWidth, borderRadius, boxShadow } = getComputedStyle(element.firstElementChild);
           const aura = element.parentElement.querySelector('[data-testid="agent-visible-terminal-aura"]');
-          const auraShadow = aura ? getComputedStyle(aura).boxShadow : 'none';
+          const auraStyle = aura ? getComputedStyle(aura) : null;
+          const auraBefore = aura ? getComputedStyle(aura, '::before') : null;
+          const auraAfter = aura ? getComputedStyle(aura, '::after') : null;
+          const auraShadow = auraStyle ? auraStyle.boxShadow : 'none';
+          const auraMask = auraStyle ? (auraStyle.maskImage || auraStyle.webkitMaskImage || '') : '';
           return {
             borderTopWidth,
             hasRadius: Number.parseFloat(borderRadius) >= 6,
             hasShadow: boxShadow !== 'none',
-            hasInsetAura: auraShadow.includes('inset'),
-            hasHardBorder: auraShadow.includes('0px 0px 0px 2px'),
+            hasFeatheredAura: Boolean(
+              auraMask.includes('radial-gradient')
+              && auraBefore?.backgroundImage.includes('radial-gradient')
+              && auraAfter?.backgroundImage.includes('radial-gradient'),
+            ),
+            hasInsetShadow: auraShadow.includes('inset'),
           };
         });
         assert.deepEqual(await readPillStyle(), {
           borderTopWidth: '1px',
           hasRadius: true,
           hasShadow: true,
-          hasInsetAura: true,
-          hasHardBorder: false,
+          hasFeatheredAura: true,
+          hasInsetShadow: false,
         });
         await bar.screenshot({ animations: 'disabled', path: `${root}artifacts/tests/terminal-lease/zh-CN-wide.png` });
         await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
@@ -861,8 +869,8 @@ try {
           borderTopWidth: '1px',
           hasRadius: true,
           hasShadow: true,
-          hasInsetAura: true,
-          hasHardBorder: false,
+          hasFeatheredAura: true,
+          hasInsetShadow: false,
         });
         await bar.screenshot({ animations: 'disabled', path: `${root}artifacts/tests/terminal-lease/zh-CN-dark.png` });
         await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
@@ -1757,10 +1765,16 @@ try {
         ctx.drawImage(workspaceShot, 0, 0);
         const sampleX = Math.round(auraBox.x - hostBox.x + auraBox.width / 2);
         const bottomEdgeY = Math.round(auraBox.y - hostBox.y + auraBox.height) - 2;
+        const centerY = Math.round(auraBox.y - hostBox.y + auraBox.height / 2);
         const [edgeR, , edgeB] = ctx.getImageData(sampleX, bottomEdgeY, 1, 1).data;
+        const [centerR, , centerB] = ctx.getImageData(sampleX, centerY, 1, 1).data;
         assert.ok(
-          edgeB - edgeR >= 40,
-          `aura-${theme}: second pixel from bottom edge must remain visibly blue-tinted (edge=[${edgeR},${edgeB}])`,
+          centerB - centerR >= 8,
+          `aura-${theme}: interior must remain softly suffused by the feathered aurora (center=[${centerR},${centerB}])`,
+        );
+        assert.ok(
+          Math.abs(edgeB - edgeR) <= 3,
+          `aura-${theme}: outer edge must fade to transparent without a border seam (edge=[${edgeR},${edgeB}])`,
         );
       }
       await page.evaluate((sessionId) => {

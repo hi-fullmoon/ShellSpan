@@ -56,41 +56,114 @@
 @keyframes terminal-agent-glow-pulse {
   0%,
   100% {
-    opacity: 0.72;
+    opacity: 0.74;
+    transform: scale(0.98);
   }
 
   50% {
     opacity: 1;
+    transform: scale(1.04);
   }
 }
 
+/* Soft full-terminal aurora glow: fills the interior organically and feathers
+   all the way to transparent before reaching the pane edges so there is no
+   border or hard clipping seam. */
 .agent-visible-terminal-aura {
-  box-shadow:
-    inset 0 0 8px color-mix(in srgb, var(--terminal-agent-glow) 34%, transparent),
-    inset 0 0 18px color-mix(in srgb, var(--terminal-agent-glow) 18%, transparent),
-    inset 0 0 32px color-mix(in srgb, var(--terminal-agent-glow-secondary) 10%, transparent);
-  animation: terminal-agent-glow-pulse 2.8s ease-in-out infinite;
+  overflow: hidden;
+  -webkit-mask-image: radial-gradient(
+    ellipse 78% 76% at 50% 50%,
+    #000 30%,
+    rgb(0 0 0 / 48%) 66%,
+    transparent 96%
+  );
+  mask-image: radial-gradient(
+    ellipse 78% 76% at 50% 50%,
+    #000 30%,
+    rgb(0 0 0 / 48%) 66%,
+    transparent 96%
+  );
+}
+
+.agent-visible-terminal-aura::before,
+.agent-visible-terminal-aura::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  will-change: opacity, transform;
+  animation: terminal-agent-glow-pulse 5.2s ease-in-out infinite;
+}
+
+.agent-visible-terminal-aura::before {
+  background:
+    radial-gradient(
+      ellipse 56% 52% at 28% 30%,
+      color-mix(in srgb, var(--terminal-agent-glow-highlight) 12%, transparent) 0%,
+      transparent 76%
+    ),
+    radial-gradient(
+      ellipse 58% 54% at 70% 66%,
+      color-mix(in srgb, var(--terminal-agent-glow) 11%, transparent) 0%,
+      transparent 76%
+    );
+}
+
+.agent-visible-terminal-aura::after {
+  animation-delay: -2.6s;
+  background:
+    radial-gradient(
+      ellipse 54% 50% at 72% 32%,
+      color-mix(in srgb, var(--terminal-agent-glow-secondary) 10%, transparent) 0%,
+      transparent 74%
+    ),
+    radial-gradient(
+      ellipse 56% 52% at 30% 68%,
+      color-mix(in srgb, var(--terminal-agent-glow-accent) 8.5%, transparent) 0%,
+      transparent 74%
+    );
 }
 
 /* Vertical SplitPane dividers use -mt-px to overlap the preceding pane's bottom
-   pixel; inset the aura by 1px there so its bottom edge stays visible above the
-   divider instead of being painted over. */
+   pixel; inset the aura by 1px there so its bounds stay clear of the divider. */
 [data-direction='vertical'] > [data-slot='resizable-panel']:has(+ [data-slot='split-pane-divider'])
   .agent-visible-terminal-aura {
   bottom: 1px;
 }
 
-[data-theme='dark'] .agent-visible-terminal-aura {
-  box-shadow:
-    inset 0 0 10px color-mix(in srgb, var(--terminal-agent-glow) 38%, transparent),
-    inset 0 0 20px color-mix(in srgb, var(--terminal-agent-glow) 22%, transparent),
-    inset 0 0 34px color-mix(in srgb, var(--terminal-agent-glow-secondary) 14%, transparent);
+[data-theme='dark'] .agent-visible-terminal-aura::before {
+  background:
+    radial-gradient(
+      ellipse 56% 52% at 28% 30%,
+      color-mix(in srgb, var(--terminal-agent-glow-highlight) 15%, transparent) 0%,
+      transparent 76%
+    ),
+    radial-gradient(
+      ellipse 58% 54% at 70% 66%,
+      color-mix(in srgb, var(--terminal-agent-glow) 13%, transparent) 0%,
+      transparent 76%
+    );
+}
+
+[data-theme='dark'] .agent-visible-terminal-aura::after {
+  background:
+    radial-gradient(
+      ellipse 54% 50% at 72% 32%,
+      color-mix(in srgb, var(--terminal-agent-glow-secondary) 12%, transparent) 0%,
+      transparent 74%
+    ),
+    radial-gradient(
+      ellipse 56% 52% at 30% 68%,
+      color-mix(in srgb, var(--terminal-agent-glow-accent) 10%, transparent) 0%,
+      transparent 74%
+    );
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-visible-terminal-aura {
+  .agent-visible-terminal-aura::before,
+  .agent-visible-terminal-aura::after {
     animation: none;
     opacity: 0.88;
+    transform: none;
   }
 }
 
@@ -251,6 +324,8 @@
   --app-tab-accent: var(--app-primary);
   --terminal-agent-glow: #3b82f6;
   --terminal-agent-glow-secondary: #6366f1;
+  --terminal-agent-glow-highlight: #38bdf8;
+  --terminal-agent-glow-accent: #8b5cf6;
   --app-scrollbar-thumb: color-mix(in srgb, var(--app-text-soft) 32%, transparent);
   --app-scrollbar-thumb-hover: color-mix(in srgb, var(--app-text-soft) 52%, transparent);
   --radius: 0.375rem;
@@ -318,6 +393,8 @@
   --app-tab-accent: var(--app-primary);
   --terminal-agent-glow: #60a5fa;
   --terminal-agent-glow-secondary: #818cf8;
+  --terminal-agent-glow-highlight: #38bdf8;
+  --terminal-agent-glow-accent: #a78bfa;
   --shadow-card: 0 1px 0 0 rgba(255, 255, 255, 0.035), 0 16px 32px -20px rgba(0, 0, 0, 0.86);
   --shadow-dialog: 0 28px 64px -20px rgba(0, 0, 0, 0.88), 0 0 0 1px rgba(255, 255, 255, 0.045);
   --shadow-toast: 0 14px 32px -12px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.06);
