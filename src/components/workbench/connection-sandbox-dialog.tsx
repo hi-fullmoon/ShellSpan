@@ -7,8 +7,6 @@ import {
   CircleDashedIcon,
   InfoIcon,
   LoaderCircleIcon,
-  RocketIcon,
-  TerminalIcon,
   XCircleIcon,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -18,11 +16,12 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { CompactDialogBody, CompactDialogContent, CompactDialogFooter, CompactDialogHeader } from '@/components/ui/compact-dialog';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
-import { CopyButton } from '@/components/ui/copy-button';
+import { CopyButton, CopyFeedbackLabel } from '@/components/ui/copy-button';
 import { Dialog, DialogTrigger } from '@/components/ui/dialog';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { useConnectSession } from '@/hooks/useConnectSession';
+import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { useI18n } from '@/hooks/useI18n';
 import {
   invokeCancelConnectionPreflight,
@@ -73,6 +72,27 @@ function compactStatusBadgeClass(status: ConnectionPreflightStepStatus): string 
   if (status === 'warning') return BADGE_TONES.amber;
   if (status === 'failed') return undefined;
   return BADGE_TONES.neutral;
+}
+
+function TextCopyButton({ text, label, errorLabel }: {
+  readonly text: string;
+  readonly label: string;
+  readonly errorLabel: string;
+}) {
+  const { t } = useI18n();
+  const { copied, copy } = useCopyFeedback(errorLabel);
+  const activeLabel = copied ? t('common.copied') : label;
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      aria-label={activeLabel}
+      onClick={() => { void copy(text); }}
+    >
+      <CopyFeedbackLabel copied={copied} label={label} className="text-center" />
+    </Button>
+  );
 }
 
 type Mode = SandboxMode | 'off';
@@ -756,8 +776,9 @@ export function ConnectionSandboxDialog({
                       <div className="flex flex-wrap items-center gap-2">
                         <Button
                           type="button"
-                          variant="outline"
-                          size="sm"
+                          variant="link"
+                          size="xs"
+                          className="h-auto px-0"
                           disabled={!ready || !valid}
                           onClick={() => void test()}
                         >
@@ -914,9 +935,9 @@ export function ConnectionSandboxDialog({
                                     </span>
                                   )}
                                 </span>
-                                <span className="shrink-0 text-emerald-600 dark:text-emerald-400">
+                                <Badge variant="secondary" size="sm" className={compactStatusBadgeClass(step.status)}>
                                   {t(`connection.preflight.status.${step.status}`)}
-                                </span>
+                                </Badge>
                               </li>
                             ))}
                           </ol>
@@ -1029,11 +1050,11 @@ export function ConnectionSandboxDialog({
                       {report.deployScript && (
                         <div className="flex flex-col gap-2">
                           <p className="text-muted-foreground">{t('connection.sandbox.deployScriptHint')}</p>
-                          <details className="rounded-md border border-border bg-background p-2">
-                            <summary className="cursor-pointer text-xs font-medium text-foreground">
+                          <details className="overflow-hidden rounded-md border border-border bg-background">
+                            <summary className="cursor-pointer p-2 text-xs font-medium text-foreground">
                               {t('connection.sandbox.deployScriptSummary')}
                             </summary>
-                            <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-4 text-foreground">
+                            <pre className="max-h-44 overflow-auto px-2 pb-2 whitespace-pre-wrap break-all font-mono text-[11px] leading-4 text-foreground">
                               {report.deployScript}
                             </pre>
                           </details>
@@ -1042,19 +1063,15 @@ export function ConnectionSandboxDialog({
                               type="button"
                               variant="default"
                               size="sm"
-                              className="gap-1"
                               disabled={!ready || !effectiveStrictL3 || !valid}
                               data-testid="connection-sandbox-deploy-now"
                               onClick={() => setDeployConfirmOpen(true)}
                             >
-                              <RocketIcon aria-hidden="true" className="size-3.5" />
-                              <span>{t('connection.sandbox.deployNow')}</span>
+                              {t('connection.sandbox.deployNow')}
                             </Button>
-                            <CopyButton
+                            <TextCopyButton
                               key={report.deployScript}
                               text={report.deployScript}
-                              variant="outline"
-                              size="sm"
                               label={t('connection.sandbox.copyDeployScript')}
                               errorLabel={t('connection.sandbox.copyFailed')}
                             />
@@ -1063,14 +1080,12 @@ export function ConnectionSandboxDialog({
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                className="gap-1"
                                 onClick={() => {
                                   setOpen(false);
                                   void connect(profile);
                                 }}
                               >
-                                <TerminalIcon aria-hidden="true" className="size-3.5" />
-                                <span>{t('connection.sandbox.openTerminal')}</span>
+                                {t('connection.sandbox.openTerminal')}
                               </Button>
                             )}
                           </div>

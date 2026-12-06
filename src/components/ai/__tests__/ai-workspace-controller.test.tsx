@@ -2673,6 +2673,7 @@ describe('Queue mutation controller', () => {
 
       const trigger = await screen.findByRole('button', { name: t('connection.sandbox.badge.clientReadOnly') });
       expect(trigger).toHaveAttribute('data-slot', 'ai-composer-remote-sandbox-trigger');
+      expect(trigger).toHaveClass('ai-sandbox-trigger');
 
       fireEvent.click(trigger);
       expect(await screen.findByText('ops@10.0.0.22:22')).toBeInTheDocument();

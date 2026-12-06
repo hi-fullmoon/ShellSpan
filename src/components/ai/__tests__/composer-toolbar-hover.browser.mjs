@@ -14,7 +14,8 @@ const server = await createServer({
   cacheDir: `${artifacts}/vite`,
   optimizeDeps: {
     entries: ['src/components/ai/workspace/ai-composer-seat.tsx', 'src/components/ai/agent-permission-selector.tsx',
-      'src/components/ai/agent-execution-surface-selector.tsx', 'src/components/ui/button.tsx'],
+      'src/components/ai/agent-execution-surface-selector.tsx', 'src/components/ai/workspace/remote-host-security-popover.tsx',
+      'src/components/ui/button.tsx'],
     include: ['react', 'react-dom/client'],
   },
   plugins: [react(), tailwindcss()],
@@ -28,6 +29,7 @@ server.middlewares.use(async (request, response, next) => {
 });
 
 const background = locator => locator.evaluate(element => getComputedStyle(element).backgroundColor);
+const borderRadius = locator => locator.evaluate(element => getComputedStyle(element).borderRadius);
 const tokenBackground = (locator, token) => locator.evaluate((element, token) => {
   const probe = document.createElement('span');
   probe.style.backgroundColor = `var(${token})`;
@@ -56,6 +58,7 @@ try {
           const { AiComposerSeat } = await import('/src/components/ai/workspace/ai-composer-seat.tsx');
           const { AgentExecutionSurfaceSelector } = await import('/src/components/ai/agent-execution-surface-selector.tsx');
           const { AgentPermissionSelector } = await import('/src/components/ai/agent-permission-selector.tsx');
+          const { RemoteHostSecurityPopover } = await import('/src/components/ai/workspace/remote-host-security-popover.tsx');
           const { Button } = await import('/src/components/ui/button.tsx');
           const { initI18n } = await import('/src/locales/index.ts');
           const { useAppStore } = await import('/src/stores/appStore.ts');
@@ -74,6 +77,13 @@ try {
               sessionId: '', mode: 'fullAccess', variant: 'composer',
             }),
             executionSurfaceControl: h(AgentExecutionSurfaceSelector, { surface: 'direct' }),
+            sandboxToggleControl: h(RemoteHostSecurityPopover, {
+              profile: {
+                id: 'hover-profile', name: 'Prod', host: '10.0.0.10', port: 22, username: 'root',
+                authMethod: 'password', sandboxMode: 'guardedOps', createdAt: 1, updatedAt: 1,
+              },
+              disabled: false,
+            }),
             contextUsage: { source: 'pending', usedTokens: null, contextWindow: 128_000 },
           })));
         }, locale);
@@ -84,10 +94,10 @@ try {
           for (const width of [760, 360]) {
             await page.setViewportSize({ width, height: 400 });
             const controls = toolbar.locator([
-              '.ai-composer-add', '.ai-execution-surface-trigger', '.ai-model-trigger',
-              '.ai-context-meter-trigger',
+              '.ai-composer-add', '.ai-execution-surface-trigger', '.ai-sandbox-trigger',
+              '.ai-model-trigger', '.ai-context-meter-trigger',
             ].join(', '));
-            assert.equal(await controls.count(), 4);
+            assert.equal(await controls.count(), 5);
             const expected = await tokenBackground(toolbar, '--accent');
             for (const control of await controls.all()) {
               assert.ok(await control.getAttribute('aria-label'), 'Toolbar actions retain readable labels');
@@ -96,8 +106,18 @@ try {
               await settle(control);
               assert.equal(await background(control), expected,
                 `${engine.name()}/${locale}/${theme}/${width}: ${await control.getAttribute('class')}`);
+              assert.ok(Number.parseFloat(await borderRadius(control)) >= 999,
+                `${engine.name()}/${locale}/${theme}/${width}: expected pill border-radius on ${await control.getAttribute('class')}`);
               assert.deepEqual(await control.boundingBox(), before, 'Hover preserves control dimensions and placement');
             }
+            const sandbox = toolbar.locator('.ai-sandbox-trigger');
+            await sandbox.click();
+            await page.getByRole('dialog').waitFor();
+            await page.mouse.move(0, 0);
+            await settle(sandbox);
+            assert.equal(await background(sandbox), expected, 'An open sandbox popover retains the toolbar highlight');
+            await page.keyboard.press('Escape');
+            await page.getByRole('dialog').waitFor({ state: 'hidden' });
             const permission = toolbar.locator('.ai-permission-trigger');
             assert.equal(await permission.isDisabled(), true, 'An unconnected terminal cannot change permissions');
             assert.equal(await background(permission), 'rgba(0, 0, 0, 0)', 'Disabled actions retain a transparent background');

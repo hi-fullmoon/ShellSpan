@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { KeyRound, ShieldCheckIcon, ShieldOffIcon } from 'lucide-react';
+import { ChevronRightIcon, KeyRound, ShieldCheckIcon, ShieldOffIcon } from 'lucide-react';
 import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -10,6 +10,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import { Separator } from '@/components/ui/separator';
 import { AiControlTooltip } from '../ai-control-tooltip';
 import { ConnectionSandboxDialog } from '@/components/workbench/connection-sandbox-dialog';
 import {
@@ -18,6 +19,7 @@ import {
 } from '@/components/workbench/connection-sudo-policy-dialog';
 import { useI18n } from '@/hooks/useI18n';
 import { invokeGetProfileSandbox, invokeGetProfileSudoPolicy } from '@/lib/ipc/tauri';
+import { cn } from '@/lib/utils';
 import type { ConnectionProfile, SandboxPolicy } from '@/types';
 
 export interface RemoteHostSecurityPopoverProps {
@@ -96,6 +98,7 @@ export function RemoteHostSecurityPopover({
       <Popover open={popoverOpen} onOpenChange={(next) => { if (!disabled) setPopoverOpen(next); }}>
         <AiControlTooltip
           controlDisabled={disabled}
+          menuOpen={popoverOpen}
           label={t(
             activeMode
               ? 'ai.composer.remoteSandbox.activeTooltip'
@@ -108,7 +111,7 @@ export function RemoteHostSecurityPopover({
                 type="button"
                 variant="ghost"
                 size="xs"
-                className="h-7 shrink-0 gap-1 px-[7px]"
+                className="ai-sandbox-trigger h-7 shrink-0 gap-1 px-[7px]"
                 disabled={disabled}
                 aria-label={triggerLabel}
                 data-slot="ai-composer-remote-sandbox-trigger"
@@ -118,101 +121,138 @@ export function RemoteHostSecurityPopover({
             {activeMode
               ? <ShieldCheckIcon data-icon="inline-start" className="text-emerald-600 dark:text-emerald-400" strokeWidth={1.75} />
               : <ShieldOffIcon data-icon="inline-start" className="text-muted-foreground" strokeWidth={1.75} />}
-            <span className="truncate">{triggerLabel}</span>
+            <span className="ai-sandbox-trigger-label truncate">{triggerLabel}</span>
           </PopoverTrigger>
         </AiControlTooltip>
 
-        <PopoverContent side="top" align="start" className="w-80 gap-2.5 p-3">
-          <PopoverHeader>
-            <PopoverTitle className="flex items-center gap-1 text-xs font-medium">
-              <ShieldCheckIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
-              <span>{t('connection.form.tab.agentSecurity')}</span>
+        <PopoverContent
+          side="top"
+          align="start"
+          sideOffset={8}
+          className="ai-remote-security-popover w-[296px] max-w-[calc(100vw-16px)] gap-0 overflow-hidden p-0"
+        >
+          <PopoverHeader className="gap-0.5 px-3 pt-2.5 pb-2">
+            <PopoverTitle className="text-xs font-medium leading-4 text-foreground">
+              {t('connection.form.tab.agentSecurity')}
             </PopoverTitle>
-            <PopoverDescription className="truncate font-mono text-[11px]">
+            <PopoverDescription className="truncate font-mono text-[11px] leading-4">
               {profile.username}@{hostDisplay}:{profile.port}
             </PopoverDescription>
           </PopoverHeader>
 
-          <div className="flex flex-col gap-2">
-            <div className="flex items-start justify-between gap-2 rounded-lg border border-border bg-card px-2.5 py-2">
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <div className="flex flex-wrap items-center gap-1">
-                  <ShieldCheckIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="text-xs font-medium text-foreground">{t('connection.security.sandboxTitle')}</span>
+          <Separator className="opacity-70" />
+
+          <div className="flex flex-col gap-0.5 p-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="ai-remote-security-row group/row h-auto min-h-9 w-full min-w-0 cursor-default justify-between gap-1.5 px-2 py-1.5 text-left font-normal whitespace-normal focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:outline-hidden"
+              aria-label={t('connection.sandbox.manage')}
+              data-slot="remote-security-sandbox-row"
+              onClick={() => {
+                setPopoverOpen(false);
+                setSandboxOpen(true);
+              }}
+            >
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="flex min-w-0 items-center justify-between gap-2">
+                  <span className="flex min-w-0 items-center gap-1 text-[13px] font-medium leading-4 text-foreground">
+                    {activeMode ? (
+                      <ShieldCheckIcon
+                        aria-hidden="true"
+                        className="shrink-0 text-emerald-600 dark:text-emerald-400"
+                        strokeWidth={1.75}
+                      />
+                    ) : (
+                      <ShieldOffIcon
+                        aria-hidden="true"
+                        className="shrink-0 text-muted-foreground"
+                        strokeWidth={1.75}
+                      />
+                    )}
+                    <span className="truncate">{t('connection.security.sandboxTitle')}</span>
+                  </span>
                   <Badge
                     variant="secondary"
                     size="sm"
-                    className={activeMode ? BADGE_TONES.emerald : BADGE_TONES.neutral}
+                    className={cn('shrink-0', activeMode ? BADGE_TONES.emerald : BADGE_TONES.neutral)}
                   >
                     {activeMode
                       ? t(`connection.sandbox.badge.${activeMode}`)
                       : t('connection.security.status.disabled')}
                   </Badge>
-                </div>
+                </span>
                 {sandboxPolicy?.workspace && (
-                  <code className="truncate font-mono text-[11px] text-muted-foreground">
+                  <code className="truncate pl-[18px] font-mono text-[11px] leading-4 text-muted-foreground">
                     {sandboxPolicy.workspace}
                   </code>
                 )}
-              </div>
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                className="shrink-0"
-                aria-label={t('connection.sandbox.manage')}
-                onClick={() => {
-                  setPopoverOpen(false);
-                  setSandboxOpen(true);
-                }}
-              >
-                {t('connection.security.configure')}
-              </Button>
-            </div>
+              </span>
+              <ChevronRightIcon
+                aria-hidden="true"
+                className="shrink-0 text-muted-foreground/60 transition-colors group-hover/row:text-foreground"
+              />
+            </Button>
 
-            <div className="flex items-start justify-between gap-2 rounded-lg border border-border bg-card px-2.5 py-2">
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <div className="flex flex-wrap items-center gap-1">
-                  <KeyRound aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="text-xs font-medium text-foreground">{t('connection.security.sudoTitle')}</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="ai-remote-security-row group/row h-auto min-h-9 w-full min-w-0 cursor-default justify-between gap-1.5 px-2 py-1.5 text-left font-normal whitespace-normal focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:outline-hidden"
+              aria-label={t('connection.sudo.manage')}
+              data-slot="remote-security-sudo-row"
+              onClick={() => {
+                setPopoverOpen(false);
+                setSudoOpen(true);
+              }}
+            >
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="flex min-w-0 items-center justify-between gap-2">
+                  <span className="flex min-w-0 items-center gap-1 text-[13px] font-medium leading-4 text-foreground">
+                    <KeyRound
+                      aria-hidden="true"
+                      className={cn(
+                        'shrink-0',
+                        sudoSummary && sudoSummary.operationCount > 0
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-muted-foreground',
+                      )}
+                      strokeWidth={1.75}
+                    />
+                    <span className="truncate">{t('connection.security.sudoTitle')}</span>
+                  </span>
                   {loading && !sudoSummary ? (
-                    <Badge variant="secondary" size="sm" className={BADGE_TONES.neutral}>
+                    <Badge variant="secondary" size="sm" className={cn('shrink-0', BADGE_TONES.neutral)}>
                       {t('common.loading')}
                     </Badge>
                   ) : sudoSummary && sudoSummary.operationCount > 0 ? (
-                    <Badge variant="secondary" size="sm" className={BADGE_TONES.emerald}>
+                    <Badge variant="secondary" size="sm" className={cn('shrink-0', BADGE_TONES.emerald)}>
                       {t('connection.security.sudoCount', { count: sudoSummary.operationCount })}
                     </Badge>
                   ) : isRootUser ? (
-                    <Badge variant="secondary" size="sm" className={BADGE_TONES.neutral}>
+                    <Badge variant="secondary" size="sm" className={cn('shrink-0', BADGE_TONES.neutral)}>
                       {t('connection.security.status.rootNotNeeded')}
                     </Badge>
                   ) : (
-                    <Badge variant="secondary" size="sm" className={BADGE_TONES.neutral}>
+                    <Badge variant="secondary" size="sm" className={cn('shrink-0', BADGE_TONES.neutral)}>
                       {t('connection.security.status.notConfigured')}
                     </Badge>
                   )}
-                  {sudoSummary?.runnerEnabled && (
+                </span>
+                {sudoSummary?.runnerEnabled && (
+                  <span className="flex pl-[18px] pt-0.5">
                     <Badge variant="secondary" size="sm" className={BADGE_TONES.sky}>
                       {t('connection.security.sudoRunnerBadge')}
                     </Badge>
-                  )}
-                </div>
-              </div>
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                className="shrink-0"
-                aria-label={t('connection.sudo.manage')}
-                onClick={() => {
-                  setPopoverOpen(false);
-                  setSudoOpen(true);
-                }}
-              >
-                {t('connection.security.manage')}
-              </Button>
-            </div>
+                  </span>
+                )}
+              </span>
+              <ChevronRightIcon
+                aria-hidden="true"
+                className="shrink-0 text-muted-foreground/60 transition-colors group-hover/row:text-foreground"
+              />
+            </Button>
           </div>
         </PopoverContent>
       </Popover>

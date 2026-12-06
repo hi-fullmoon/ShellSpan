@@ -14,6 +14,7 @@ const server = await createServer({ root, configFile: false, appType: 'custom', 
     'src/components/ai/agent-execution-surface-selector.tsx',
     'src/components/ai/agent-permission-selector.tsx',
     'src/components/ai/workspace/ai-composer-seat.tsx',
+    'src/components/ai/workspace/remote-host-security-popover.tsx',
   ], include: ['react', 'react-dom/client', 'react/jsx-runtime'] },
   server: { host: '127.0.0.1', port: 0, hmr: false, watch: null } });
 server.middlewares.use(async (request, response, next) => {
@@ -42,6 +43,7 @@ try {
         const { AgentExecutionSurfaceSelector } = await import('/src/components/ai/agent-execution-surface-selector.tsx');
         const { AgentPermissionSelector } = await import('/src/components/ai/agent-permission-selector.tsx');
         const { AiComposerSeat } = await import('/src/components/ai/workspace/ai-composer-seat.tsx');
+        const { RemoteHostSecurityPopover } = await import('/src/components/ai/workspace/remote-host-security-popover.tsx');
         const { initI18n } = await import('/src/locales/index.ts');
         const { useTerminalStore } = await import('/src/stores/terminalStore.ts');
         await import('/src/styles/base.css');
@@ -67,6 +69,13 @@ try {
           nativeStartupTimedOut: fallback === 'timeout',
           glibcMismatch: fallback === 'glibc' ? { actual: '2.27', minimum: '2.28' } : null,
         });
+        const sandboxToggleControl = (disabled = false) => h(RemoteHostSecurityPopover, {
+          profile: {
+            id: 'alignment-profile', name: 'Prod', host: '10.0.0.10', port: 22, username: 'root',
+            authMethod: 'password', createdAt: 1, updatedAt: 1,
+          },
+          disabled,
+        });
         const root = ReactDOM.createRoot(document.getElementById('root'));
         const render = (status = 'idle', fallback = null) => root.render(
           h('main', {
@@ -79,7 +88,9 @@ try {
           ),
           h(AiComposerSeat, {
             phase: 'active', status, modelLabel: 'MiniMax-M3 · Default',
-            permissionControl: permissionControl(), executionSurfaceControl: executionSurfaceControl(fallback, status === 'running'),
+            permissionControl: permissionControl(),
+            executionSurfaceControl: executionSurfaceControl(fallback, status === 'running'),
+            sandboxToggleControl: sandboxToggleControl(status === 'running'),
           })),
         );
         window.setComposerStatus = render;
@@ -139,7 +150,7 @@ try {
       assert.equal(await modelLabel.evaluate(element => element.scrollWidth <= element.clientWidth), true,
         'Model label should remain fully visible while toolbar controls compete for width');
       const stages = [];
-      for (const width of [760, 600, 540, 520, 500, 480, 460, 450, 440, 420, 360, 320, 280, 600]) {
+      for (const width of [760, 680, 620, 580, 560, 540, 520, 500, 480, 460, 450, 440, 420, 360, 320, 280, 680]) {
         await page.setViewportSize({ width, height: 260 });
         await page.waitForTimeout(80);
         const stage = await composer.locator('.ai-composer-toolbar').getAttribute('data-compact');
@@ -147,9 +158,11 @@ try {
         const visible = selector => composer.locator(selector).evaluate(element => getComputedStyle(element).display !== 'none');
         assert.equal(await visible('.ai-permission-trigger-label'), stage !== 'permission');
         assert.equal(await visible('.ai-execution-surface-label'), !['surface', 'permission'].includes(stage));
-        if (width === 600) {
+        assert.equal(await visible('.ai-sandbox-trigger-label'), !['sandbox', 'surface', 'permission'].includes(stage));
+        if (width === 680) {
           assert.equal(await visible('.ai-permission-trigger-label'), true, 'Permission text must return when space is available');
-          assert.equal(await visible('.ai-execution-surface-label'), true, 'Surface text must remain visible below the old 640px breakpoint');
+          assert.equal(await visible('.ai-execution-surface-label'), true, 'Surface text must return when space is available');
+          assert.equal(await visible('.ai-sandbox-trigger-label'), true, 'Sandbox text must return when space is available');
         }
         const spacing = await composer.evaluate(() => {
           const toolbar = document.querySelector('.ai-composer-toolbar');
@@ -168,7 +181,7 @@ try {
           `Toolbar controls must not overlap at width ${width} (${stage}): ${spacing.items}`);
         await page.screenshot({ path: `/tmp/shellspan-composer-${engine.name()}-${locale}-${width}.png`, fullPage: true });
       }
-      for (const stage of ['full', 'model', 'surface', 'permission']) {
+      for (const stage of ['full', 'model', 'sandbox', 'surface', 'permission']) {
         assert.ok(stages.includes(stage), `Expected progressive stage ${stage}, got ${stages}`);
       }
       await page.setViewportSize({ width: 280, height: 300 });
@@ -179,15 +192,17 @@ try {
       await page.keyboard.press('Escape');
       // A docked panel changes its own width without resizing the window.
       await page.setViewportSize({ width: 1000, height: 400 });
-      for (const width of [360, 600]) {
+      for (const width of [360, 680]) {
         await page.locator('main').evaluate((element, width) => {
           element.style.width = `${width}px`;
         }, width);
         await page.waitForTimeout(80);
-        assert.equal(await composer.locator('.ai-permission-trigger-label').isVisible(), width === 600,
+        assert.equal(await composer.locator('.ai-permission-trigger-label').isVisible(), width === 680,
           'Permission text must follow container width independently of the viewport');
-        assert.equal(await composer.locator('.ai-execution-surface-label').isVisible(), width === 600,
+        assert.equal(await composer.locator('.ai-execution-surface-label').isVisible(), width === 680,
           'Execution text must return when a docked panel expands');
+        assert.equal(await composer.locator('.ai-sandbox-trigger-label').isVisible(), width === 680,
+          'Sandbox text must return when a docked panel expands');
       }
       assert.deepEqual(pageErrors, [], 'Rendering the real composer must not raise browser errors');
       await page.locator('main').evaluate(element => { element.style.width = ''; });

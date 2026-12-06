@@ -649,9 +649,17 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
                 }
               }}
             >
-              <TabsList className="grid w-full grid-cols-2">
-                <TabsTrigger value="general">{t('connection.form.tab.general')}</TabsTrigger>
-                <TabsTrigger value="agentSecurity" className="gap-1">
+              <TabsList className="grid w-full grid-cols-2 items-stretch bg-foreground/[0.04] dark:bg-black/15">
+                <TabsTrigger
+                  value="general"
+                  className="h-full py-0 data-active:bg-card dark:data-active:border-border dark:data-active:bg-card"
+                >
+                  {t('connection.form.tab.general')}
+                </TabsTrigger>
+                <TabsTrigger
+                  value="agentSecurity"
+                  className="h-full gap-1 py-0 data-active:bg-card dark:data-active:border-border dark:data-active:bg-card"
+                >
                   <ShieldCheckIcon aria-hidden="true" className="size-3.5" />
                   <span>{t('connection.form.tab.agentSecurity')}</span>
                 </TabsTrigger>

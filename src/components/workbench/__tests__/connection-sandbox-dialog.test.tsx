@@ -26,6 +26,8 @@ describe('sandbox installation copy', () => {
     render(<ConnectionSandboxDialog profileId="profile" />);
     fireEvent.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
     const test = await screen.findByRole('button', { name: 'connection.sandbox.test' });
+    expect(test).toHaveAttribute('data-variant', 'link');
+    expect(test).toHaveClass('h-auto', 'px-0');
     await waitFor(() => expect(test).toBeEnabled());
     fireEvent.click(test);
     fireEvent.click(await screen.findByRole('button', { name: 'connection.sandbox.copyInstall' }));
@@ -56,9 +58,20 @@ describe('sandbox installation copy', () => {
     await waitFor(() => expect(test).toBeEnabled());
     fireEvent.click(test);
 
-    const copyScript = await screen.findByRole('button', { name: 'connection.sandbox.copyDeployScript' });
+    const deployNow = await screen.findByTestId('connection-sandbox-deploy-now');
+    const copyScript = screen.getByRole('button', { name: 'connection.sandbox.copyDeployScript' });
+    const summary = screen.getByText('connection.sandbox.deployScriptSummary');
+    const details = summary.closest('details');
+    const pre = details?.querySelector('pre');
+    expect(details).not.toHaveClass('p-2');
+    expect(summary).toHaveClass('p-2');
+    expect(pre).toHaveClass('overflow-auto', 'px-2', 'pb-2');
+    expect(deployNow.querySelector('svg')).toBeNull();
+    expect(copyScript.querySelector('svg')).toBeNull();
     fireEvent.click(copyScript);
     expect(writeText).toHaveBeenCalledExactlyOnceWith('#!/usr/bin/env bash\n# Subsystem shellspan-bwrap-v1');
+    await waitFor(() => expect(copyScript).toHaveAccessibleName('common.copied'));
+    expect(copyScript.querySelector('svg')).toBeNull();
   });
 
   it('allows arbitrary safe absolute paths when configured in L1 clientReadOnly mode', async () => {
@@ -326,5 +339,10 @@ describe('sandbox installation copy', () => {
     expect(card).toHaveTextContent('connection.sandbox.report.workspaceUnavailable');
     expect(card).toHaveTextContent('connection.sandbox.reportSshSummary');
     expect(card).toHaveTextContent('connection.sandbox.step.workspaceRead');
+    const sshStepBadges = card.querySelectorAll('ol li [data-slot="badge"]');
+    expect(sshStepBadges).toHaveLength(2);
+    for (const badge of sshStepBadges) {
+      expect(badge).toHaveClass('h-4', 'px-1.5');
+    }
   });
 });

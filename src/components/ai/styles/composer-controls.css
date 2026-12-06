@@ -11,6 +11,7 @@
   .ai-composer-add,
   .ai-permission-trigger,
   .ai-execution-surface-trigger,
+  .ai-sandbox-trigger,
   .ai-model-trigger,
   .ai-context-meter-trigger
 ):is(:hover, [aria-expanded='true']):not(:disabled) {
@@ -22,11 +23,13 @@
 }
 
 .ai-composer-toolbar[data-compact]:not([data-compact='full']) .ai-model-trigger-reasoning,
+.ai-composer-toolbar:is([data-compact='sandbox'], [data-compact='surface'], [data-compact='permission']) :is(.ai-sandbox-trigger-label, .ai-sandbox-trigger [data-icon='inline-end']),
 .ai-composer-toolbar:is([data-compact='surface'], [data-compact='permission']) :is(.ai-execution-surface-label, .ai-execution-surface-trigger [data-icon='inline-end']),
 .ai-composer-toolbar[data-compact='permission'] :is(.ai-permission-trigger-label, .ai-permission-trigger [data-icon='inline-end']) {
   display: none;
 }
 
+.ai-composer-toolbar:is([data-compact='sandbox'], [data-compact='surface'], [data-compact='permission']) .ai-sandbox-trigger,
 .ai-composer-toolbar:is([data-compact='surface'], [data-compact='permission']) .ai-execution-surface-trigger,
 .ai-composer-toolbar[data-compact='permission'] .ai-permission-trigger {
   width: 28px;
@@ -264,6 +267,7 @@
 
 .ai-permission-trigger,
 .ai-execution-surface-trigger,
+.ai-sandbox-trigger,
 .ai-model-trigger {
   border-radius: 999px;
   color: var(--ai-text-secondary);
@@ -276,7 +280,8 @@
 }
 
 .ai-permission-trigger [data-icon='inline-start'],
-.ai-execution-surface-trigger [data-icon='inline-start'] {
+.ai-execution-surface-trigger [data-icon='inline-start'],
+.ai-sandbox-trigger [data-icon='inline-start'] {
   width: 16px;
   height: 16px;
 }

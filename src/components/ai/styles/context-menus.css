@@ -116,6 +116,15 @@
   box-shadow: var(--shadow-dialog);
 }
 
+.ai-remote-security-popover {
+  border-radius: 10px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow:
+    var(--shadow-dialog),
+    0 0 0 0.5px var(--ai-border-soft);
+}
+
 .ai-model-menu-cell [data-slot='ai-model-menu-value'] {
   color: var(--ai-text-muted);
 }
@@ -142,6 +151,7 @@
 .ai-model-menu-option,
 .ai-permission-menu-option,
 .ai-execution-surface-menu-option,
+.ai-remote-security-row,
 .ai-composer-add-menu [data-slot='dropdown-menu-item'],
 .ai-completion-popup [data-mention-completion] [role='option'] {
   border-radius: 8px;

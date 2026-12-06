@@ -473,7 +473,7 @@ export function AiWorkspaceController({
                 type="button"
                 variant="ghost"
                 size="xs"
-                className="h-7 shrink-0 gap-1 px-[7px]"
+                className="ai-sandbox-trigger h-7 shrink-0 gap-1 px-[7px]"
                 disabled={executionSurfaceLocked}
                 aria-pressed={!controller.localSandboxOptOut}
                 aria-label={t(controller.localSandboxOptOut ? 'ai.composer.sandbox.off' : 'ai.composer.sandbox.on')}
@@ -483,7 +483,7 @@ export function AiWorkspaceController({
                 {controller.localSandboxOptOut
                   ? <ShieldOffIcon data-icon="inline-start" className="text-muted-foreground" strokeWidth={1.75} />
                   : <ShieldCheckIcon data-icon="inline-start" className="text-emerald-600 dark:text-emerald-400" strokeWidth={1.75} />}
-                <span className="truncate">
+                <span className="ai-sandbox-trigger-label truncate">
                   {t(controller.localSandboxOptOut ? 'ai.composer.sandbox.off' : 'ai.composer.sandbox.on')}
                 </span>
               </Button>

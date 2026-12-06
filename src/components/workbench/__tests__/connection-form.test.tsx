@@ -516,7 +516,14 @@ describe('ConnectionFormDrawer', () => {
     );
 
     // Default tab keeps SSH form clean without Agent security triggers inline
-    expect(screen.getByRole('tab', { name: 'connection.form.tab.general' })).toHaveAttribute('aria-selected', 'true');
+    const tabList = screen.getByRole('tablist');
+    const generalTab = screen.getByRole('tab', { name: 'connection.form.tab.general' });
+    const agentSecurityTab = screen.getByRole('tab', { name: 'connection.form.tab.agentSecurity' });
+    expect(tabList).toHaveClass('items-stretch', 'bg-foreground/[0.04]', 'dark:bg-black/15');
+    expect(tabList).not.toHaveClass('border');
+    expect(generalTab).toHaveClass('h-full', 'py-0', 'data-active:bg-card');
+    expect(agentSecurityTab).toHaveClass('h-full', 'py-0', 'data-active:bg-card');
+    expect(generalTab).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('button', { name: 'connection.sandbox.manage' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'connection.sudo.manage' })).not.toBeInTheDocument();
 
