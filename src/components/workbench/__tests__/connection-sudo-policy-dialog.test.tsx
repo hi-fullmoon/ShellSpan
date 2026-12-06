@@ -210,6 +210,38 @@ describe('ConnectionSudoPolicyDialog', () => {
     expect(screen.getAllByLabelText('connection.sudo.field.label')).toHaveLength(3);
   });
 
+  it('renders equal-height sm header actions with muted ghost toggle and soft add button', async () => {
+    tauriMocks.getPolicy.mockResolvedValueOnce({
+      profileBinding: 'binding',
+      host: '175.178.66.45',
+      port: 22,
+      username: 'ops',
+      revision: 3,
+      runner: null,
+      operations: [
+        { id: 'check-nginx', label: 'Test Nginx config', command: '/usr/sbin/nginx -t' },
+        { id: 'reload-nginx', label: 'Reload Nginx', command: '/usr/sbin/nginx -s reload' },
+      ],
+    });
+
+    render(<ConnectionSudoPolicyDialog profileId="profile-1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'connection.sudo.manage' }));
+
+    await screen.findByTestId('connection-sudo-operations-list');
+
+    const expandAllButton = screen.getByRole('button', { name: 'connection.sudo.expandAll' });
+    const addButton = screen.getByRole('button', { name: 'connection.sudo.add' });
+
+    expect(expandAllButton).toHaveAttribute('data-variant', 'ghost');
+    expect(expandAllButton.className).toContain('h-8');
+    expect(expandAllButton.className).toContain('gap-1');
+    expect(expandAllButton.className).toContain('text-muted-foreground');
+
+    expect(addButton).toHaveAttribute('data-variant', 'soft');
+    expect(addButton.className).toContain('h-8');
+    expect(addButton.className).toContain('gap-1');
+  });
+
   it('auto-expands and focuses an invalid collapsed operation on save and badges errors when collapsed', async () => {
     render(<ConnectionSudoPolicyDialog profileId="profile-1" />);
     fireEvent.click(screen.getByRole('button', { name: 'connection.sudo.manage' }));

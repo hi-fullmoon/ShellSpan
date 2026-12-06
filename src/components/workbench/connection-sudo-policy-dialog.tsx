@@ -486,7 +486,8 @@ export function ConnectionSudoPolicyDialog({
                       <Button
                         type="button"
                         variant="ghost"
-                        size="xs"
+                        size="sm"
+                        className="rounded-lg text-muted-foreground hover:text-foreground"
                         disabled={saving}
                         onClick={toggleAllExpanded}
                       >
@@ -500,8 +501,8 @@ export function ConnectionSudoPolicyDialog({
                     )}
                     <Button
                       type="button"
-                      variant="outline"
-                      size="xs"
+                      variant="soft"
+                      size="sm"
                       disabled={saving || draft.length >= MAX_OPERATIONS}
                       onClick={addBlankOperation}
                     >
