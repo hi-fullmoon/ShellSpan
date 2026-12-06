@@ -70,7 +70,7 @@ describe('menu text alignment', () => {
 
     const trigger = screen.getByRole('menuitem', { name: 'Tab Bar Position' });
     const chevron = trigger.querySelector('svg');
-    expect(chevron).toHaveClass('ml-auto', 'text-muted-foreground');
+    expect(chevron).toHaveClass('ml-auto', 'text-muted-foreground/60');
     expect(trigger.className).not.toContain('focus:**:text-accent-foreground');
 
     const submenu = await screen.findByRole('menu', { name: 'Tab Bar Position' });
