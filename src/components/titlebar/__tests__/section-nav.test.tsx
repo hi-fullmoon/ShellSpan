@@ -154,4 +154,142 @@ describe('SectionNav', () => {
       vi.useRealTimers();
     }
   });
+
+  it('clears a dropped pointerup on buttonless movement so the next tap-to-click still activates', () => {
+    render(<SectionNav />);
+    const terminal = screen.getByRole('button', { name: 'section.terminal' });
+    const hasPointerCapture = vi.fn(() => true);
+    const releasePointerCapture = vi.fn();
+    Object.defineProperty(terminal, 'setPointerCapture', { configurable: true, value: vi.fn() });
+    Object.defineProperty(terminal, 'hasPointerCapture', { configurable: true, value: hasPointerCapture });
+    Object.defineProperty(terminal, 'releasePointerCapture', { configurable: true, value: releasePointerCapture });
+
+    // First tap delivers pointerdown, but WKWebView drops pointerup.
+    fireEvent.pointerDown(terminal, { button: 0, pointerId: 1, pointerType: 'mouse' });
+    expect(useAppStore.getState().activeSection).toBe('terminal');
+
+    // Moving the cursor with no button held proves the press ended.
+    fireEvent.pointerMove(window, { pointerId: 1, pointerType: 'mouse', buttons: 0 });
+    expect(releasePointerCapture).toHaveBeenCalledWith(1);
+
+    act(() => {
+      useAppStore.getState().setActiveSection('sftp');
+    });
+
+    // A later tap whose pointerdown is omitted must still activate immediately.
+    fireEvent.pointerUp(terminal, { button: 0, pointerId: 1, pointerType: 'mouse' });
+    fireEvent.click(terminal, { detail: 1 });
+
+    expect(useAppStore.getState().activeSection).toBe('terminal');
+  });
+
+  it('clears a dropped pointerup after interacting elsewhere, releasing outside, or blurring the window', () => {
+    render(<SectionNav />);
+    const workbench = screen.getByRole('button', { name: 'section.workbench' });
+    const terminal = screen.getByRole('button', { name: 'section.terminal' });
+    const sftp = screen.getByRole('button', { name: 'section.sftp' });
+
+    // 1. Dropped pointerup followed by tapping another section.
+    fireEvent.pointerDown(terminal, { button: 0, pointerId: 1, pointerType: 'mouse' });
+    fireEvent.pointerDown(sftp, { button: 0, pointerId: 1, pointerType: 'mouse' });
+    fireEvent.pointerUp(sftp, { button: 0, pointerId: 1, pointerType: 'mouse' });
+    expect(useAppStore.getState().activeSection).toBe('sftp');
+
+    fireEvent.pointerUp(terminal, { button: 0, pointerId: 1, pointerType: 'mouse' });
+    expect(useAppStore.getState().activeSection).toBe('terminal');
+
+    // 2. Dropped pointerup on the button, released outside on document.body.
+    fireEvent.pointerDown(workbench, { button: 0, pointerId: 1, pointerType: 'mouse' });
+    fireEvent.pointerUp(document.body, { button: 0, pointerId: 1, pointerType: 'mouse' });
+    act(() => {
+      useAppStore.getState().setActiveSection('sftp');
+    });
+
+    fireEvent.click(workbench, { detail: 1 });
+    expect(useAppStore.getState().activeSection).toBe('workbench');
+
+    // 3. Dropped pointerup followed by window blur.
+    fireEvent.pointerDown(terminal, { button: 0, pointerId: 1, pointerType: 'mouse' });
+    fireEvent.blur(window);
+    act(() => {
+      useAppStore.getState().setActiveSection('sftp');
+    });
+
+    fireEvent.pointerUp(terminal, { button: 0, pointerId: 1, pointerType: 'mouse' });
+    expect(useAppStore.getState().activeSection).toBe('terminal');
+  });
+
+  it('keeps press deduplication intact when the pointer jitters while the button is still held', () => {
+    render(<SectionNav />);
+    const terminal = screen.getByRole('button', { name: 'section.terminal' });
+    const onStoreChange = vi.fn();
+    const unsubscribe = useAppStore.subscribe(onStoreChange);
+
+    try {
+      fireEvent.pointerDown(terminal, { button: 0, pointerId: 1, pointerType: 'mouse' });
+      fireEvent.pointerMove(window, { pointerId: 1, pointerType: 'mouse', buttons: 1 });
+      fireEvent.pointerUp(terminal, { button: 0, pointerId: 1, pointerType: 'mouse' });
+      fireEvent.click(terminal, { detail: 1 });
+
+      expect(useAppStore.getState().activeSection).toBe('terminal');
+      expect(onStoreChange).toHaveBeenCalledOnce();
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('cancels a prior pending-click timer when a rapid second press starts', () => {
+    vi.useFakeTimers();
+    const onStoreChange = vi.fn();
+    let unsubscribe: (() => void) | undefined;
+    try {
+      render(<SectionNav />);
+      const terminal = screen.getByRole('button', { name: 'section.terminal' });
+
+      // First tap ends without a click, scheduling the 0ms reset timer.
+      fireEvent.pointerDown(terminal, { button: 0, pointerId: 1, pointerType: 'mouse' });
+      fireEvent.pointerUp(terminal, { button: 0, pointerId: 1, pointerType: 'mouse' });
+
+      act(() => {
+        useAppStore.getState().setActiveSection('workbench');
+      });
+
+      unsubscribe = useAppStore.subscribe(onStoreChange);
+
+      // Second press begins before the previous reset timer fires.
+      fireEvent.pointerDown(terminal, { button: 0, pointerId: 1, pointerType: 'mouse' });
+      vi.runAllTimers();
+      fireEvent.pointerUp(terminal, { button: 0, pointerId: 1, pointerType: 'mouse' });
+      fireEvent.click(terminal, { detail: 1 });
+
+      expect(useAppStore.getState().activeSection).toBe('terminal');
+      expect(onStoreChange).toHaveBeenCalledOnce();
+    } finally {
+      unsubscribe?.();
+      vi.useRealTimers();
+    }
+  });
+
+  it('clears press state even when an outside pointerup stops propagation', () => {
+    render(
+      <>
+        <SectionNav />
+        <div
+          data-testid="outside-stopper"
+          onPointerUp={(event) => event.stopPropagation()}
+        />
+      </>,
+    );
+    const terminal = screen.getByRole('button', { name: 'section.terminal' });
+    const outside = screen.getByTestId('outside-stopper');
+
+    fireEvent.pointerDown(terminal, { button: 0, pointerId: 1, pointerType: 'mouse' });
+    fireEvent.pointerUp(outside, { button: 0, pointerId: 1, pointerType: 'mouse' });
+    act(() => {
+      useAppStore.getState().setActiveSection('sftp');
+    });
+
+    fireEvent.click(terminal, { detail: 1 });
+    expect(useAppStore.getState().activeSection).toBe('terminal');
+  });
 });
