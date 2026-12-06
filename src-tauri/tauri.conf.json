@@ -25,7 +25,8 @@
         "resizable": true,
         "fullscreen": false,
         "transparent": true,
-        "titleBarStyle": "Overlay"
+        "titleBarStyle": "Overlay",
+        "acceptFirstMouse": true
       }
     ],
     "security": {
