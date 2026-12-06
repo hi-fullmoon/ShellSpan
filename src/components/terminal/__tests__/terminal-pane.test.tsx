@@ -238,7 +238,8 @@ describe('TerminalPane', () => {
     expect(bar.querySelector('[aria-label="terminal.agentLease.runtime"]')).toBeNull();
     expect(bar).toHaveClass('@container/terminal-lease', 'pointer-events-none', 'absolute');
     expect(bar.querySelector('[title]')).toBeNull();
-    expect(bar.firstElementChild).toHaveClass('bg-app-surface/55', 'border-app-border/45', 'shadow-xs', 'cursor-grab');
+    expect(bar.firstElementChild).toHaveClass('bg-app-surface/55', 'border-app-border/45', 'shadow-xs', 'cursor-default');
+    expect(bar.firstElementChild).not.toHaveClass('cursor-grab');
     expect(bar.firstElementChild).not.toHaveClass('shadow-md');
     expect(screen.getByTestId('agent-visible-terminal-aura'))
       .toHaveClass('agent-visible-terminal-aura', 'pointer-events-none', 'absolute', 'inset-0');
@@ -288,6 +289,7 @@ describe('TerminalPane', () => {
     // Dragging the pill moves it and clamps to the terminal pane insets (8px).
     fireEvent.pointerDown(pill, { pointerId: 2, button: 0, clientX: 350, clientY: 20 });
     expect(pill).toHaveAttribute('data-dragging', 'true');
+    expect(pill).toHaveClass('cursor-grabbing');
     fireEvent.pointerMove(window, { pointerId: 2, clientX: 470, clientY: 140 });
     expect(pill.style.left).toBe('120px');
     expect(pill.style.top).toBe('120px');
@@ -302,6 +304,7 @@ describe('TerminalPane', () => {
     fireEvent.pointerMove(window, { pointerId: 2, clientX: 430, clientY: 110 });
     fireEvent.pointerUp(window, { pointerId: 2, clientX: 430, clientY: 110 });
     expect(pill).not.toHaveAttribute('data-dragging');
+    expect(pill).toHaveClass('cursor-default');
     expect(pill.style.left).toBe('80px');
     expect(pill.style.top).toBe('90px');
 

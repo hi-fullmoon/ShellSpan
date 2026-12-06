@@ -393,7 +393,7 @@ const AgentTerminalStatusBar: React.FC<{
         onDoubleClick={handlePillDoubleClick}
         className={cn(
           'pointer-events-auto relative flex w-fit max-w-full min-w-0 touch-none select-none items-center gap-1.5 overflow-hidden rounded-lg border border-app-border/45 bg-app-surface/55 p-1 shadow-xs backdrop-blur-md transition-none motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150 motion-safe:ease-out',
-          isDragging ? 'cursor-grabbing' : 'cursor-grab active:cursor-grabbing',
+          isDragging ? 'cursor-grabbing' : 'cursor-default',
         )}
       >
         {statusSummary}
