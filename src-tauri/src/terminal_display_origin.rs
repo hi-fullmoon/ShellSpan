@@ -499,4 +499,36 @@ mod tests {
             (vec![1; final_column.columns as usize], true)
         );
     }
+
+    #[test]
+    fn cancelled_timeout_allows_subsequent_request_on_same_binding() {
+        let registry = DisplayOriginRegistry::default();
+        let binding = registry.bind("ui", "terminal", 3).unwrap();
+        let (first, first_receiver) = registry
+            .request(&binding, 1, geometry(), Duration::from_secs(8))
+            .unwrap();
+        assert_eq!(first.timeout_ms, 8_000);
+        registry.cancel(&binding, &first.request_id);
+        assert!(first_receiver.recv().is_err());
+        assert_eq!(
+            registry.respond(DisplayOriginResponse {
+                request: first,
+                cell_widths: vec![1, 1],
+                wrap_pending: false,
+            }),
+            Err("TERMINAL_DISPLAY_ORIGIN_STALE".into())
+        );
+
+        let (second, second_receiver) = registry
+            .request(&binding, 2, geometry(), Duration::from_secs(8))
+            .unwrap();
+        registry
+            .respond(DisplayOriginResponse {
+                request: second,
+                cell_widths: vec![1, 2, 1],
+                wrap_pending: false,
+            })
+            .unwrap();
+        assert_eq!(second_receiver.recv().unwrap(), (vec![1, 2, 1], false));
+    }
 }

@@ -261,6 +261,7 @@ class TerminalControllerImpl implements TerminalController {
   private originUnlisten?: () => void;
   private readonly originPending = new Set<string>();
   private readonly originWaitCancelers = new Set<() => void>();
+  private originWaitingRequest?: { requestIndex: number; cancel: () => void };
   private originTail: Promise<void> = Promise.resolve();
   private readonly removeFromRegistry: (sessionId: string) => void;
   sessionId: string;
@@ -733,7 +734,7 @@ class TerminalControllerImpl implements TerminalController {
 
   private clearListeners(): number {
     this.listenerGeneration += 1;
-    this.originUnlisten?.();this.originUnlisten = undefined;this.originPending.clear();this.originTail = Promise.resolve();
+    this.originUnlisten?.();this.originUnlisten = undefined;this.originPending.clear();this.originWaitingRequest = undefined;this.originTail = Promise.resolve();
     for (const cancel of [...this.originWaitCancelers]) cancel();
     this.originWaitCancelers.clear();
     this.unlisten.data?.();
@@ -1404,8 +1405,12 @@ class TerminalControllerImpl implements TerminalController {
     };
     if (!request || typeof request !== 'object' || !Number.isSafeInteger(request.timeoutMs)
       || request.timeoutMs < 1 || request.timeoutMs > 10_000 || !request.geometry
+      || !Number.isSafeInteger(request.requestIndex) || request.requestIndex < 1 || request.requestIndex > 0x7fffffff
       || typeof request.requestId !== 'string' || request.requestId.length > 128
       || !current() || this.originPending.has(request.requestId) || this.originPending.size >= 2) return;
+    if (this.originWaitingRequest && request.requestIndex > this.originWaitingRequest.requestIndex) {
+      this.originWaitingRequest.cancel();
+    }
     this.originPending.add(request.requestId);
     const end = Date.now() + request.timeoutMs;
     // The transport can emit its next request before the IPC acknowledgement
@@ -1424,11 +1429,13 @@ class TerminalControllerImpl implements TerminalController {
             settled = true;
             clearTimeout(timer);
             this.originWaitCancelers.delete(cancel);
+            if (this.originWaitingRequest?.cancel === cancel) this.originWaitingRequest = undefined;
             resolve(value);
           };
           const cancel = () => finish(false);
           const timer = setTimeout(cancel, Math.max(1, end - Date.now()));
           this.originWaitCancelers.add(cancel);
+          this.originWaitingRequest = { requestIndex: request.requestIndex, cancel };
           this.terminalWriter.write('', () => finish(true));
         });
         if (!drained) return;
@@ -1446,12 +1453,14 @@ class TerminalControllerImpl implements TerminalController {
             settled = true;
             clearTimeout(timer);
             this.originWaitCancelers.delete(cancel);
+            if (this.originWaitingRequest?.cancel === cancel) this.originWaitingRequest = undefined;
             for (const disposable of disposables) disposable.dispose();
             resolve(value);
           };
           const cancel = () => finish(false);
           const timer = setTimeout(cancel, Math.max(1, end - Date.now()));
           this.originWaitCancelers.add(cancel);
+          this.originWaitingRequest = { requestIndex: request.requestIndex, cancel };
           disposables.push(
             this.terminal.onWriteParsed(() => finish(true)),
             this.terminal.onCursorMove(() => finish(true)),

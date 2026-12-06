@@ -12,6 +12,9 @@ use windows_sys::Win32::System::Pipes::PeekNamedPipe;
 mod transport;
 use transport::{connect, read_exact, response, write_all_nonblocking};
 
+const DISPLAY_ORIGIN_REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
+const DISPLAY_ORIGIN_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+
 pub(crate) struct DisplayOriginPipe {
     stopped: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
@@ -118,12 +121,12 @@ fn serve(
             )?;
             let (index, geometry) = decode_request(&header)?;
             let (request, receiver) =
-                registry.request(&binding, index, geometry, Duration::from_secs(10))?;
+                registry.request(&binding, index, geometry, DISPLAY_ORIGIN_REQUEST_TIMEOUT)?;
             if emit(&request).is_err() {
                 registry.cancel(&binding, &request.request_id);
                 return Err("TERMINAL_DISPLAY_ORIGIN_UNAVAILABLE".into());
             }
-            let end = Instant::now() + Duration::from_secs(10);
+            let end = Instant::now() + DISPLAY_ORIGIN_REQUEST_TIMEOUT;
             let widths = loop {
                 if stop.load(Ordering::Acquire) || Instant::now() >= end {
                     break None;
@@ -142,7 +145,7 @@ fn serve(
                 &mut file,
                 &response(index, widths),
                 stop,
-                Instant::now() + Duration::from_secs(2),
+                Instant::now() + DISPLAY_ORIGIN_WRITE_TIMEOUT,
             )?;
         }
     })();
@@ -178,8 +181,12 @@ mod tests {
             response(7, Some((vec![1, 2], false))),
             b"SSDO\x02\x01\0\0\x07\0\0\0\x02\0\0\0\x01\x02"
         );
-        assert_eq!(response(7, None).len(), 16);
+        let unavailable = response(7, None);
+        assert_eq!(unavailable, b"SSDO\x02\0\0\0\x07\0\0\0\0\0\0\0");
         assert_eq!(response(7, Some((vec![1, 2], true)))[6], 1);
+        assert!(
+            DISPLAY_ORIGIN_REQUEST_TIMEOUT + DISPLAY_ORIGIN_WRITE_TIMEOUT < Duration::from_secs(12)
+        );
     }
 
     #[test]

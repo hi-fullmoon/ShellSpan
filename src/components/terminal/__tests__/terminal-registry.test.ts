@@ -222,6 +222,37 @@ describe('terminalRegistry', () => {
     } finally {clock.mockRestore();releaseResponse?.();}
   });
 
+  it('supersedes a stalled earlier prompt origin wait immediately when a newer requestIndex arrives', async () => {
+    const ipc = await import('@/lib/ipc/tauri');
+    vi.mocked(ipc.invokeRespondTerminalPromptOrigin).mockClear();
+    useTerminalStore.getState().addSession({sessionId: 'origin-supersede', title: 'owned', host: 'local', port: 0, username: 'test', terminalSessionId: 'origin-supersede-terminal', terminalGeneration: 9});
+    const controller = createController('origin-supersede', {transportKind: 'windowsConPty', inputMode: 'native-inline', nativeDisplayBinding: {
+      protocol: 'shellspan.native-input', inputMode: 'native-inline', oscIdentifier: 1337,
+      enterPayload: 'SetUserVar=ShellSpanNativeInput=MQ==', exitPayload: 'SetUserVar=ShellSpanNativeInput=MA==',
+      unicodeVersion: '15-graphemes', unicodeScope: 'session', ownedReflowCursorLine: false,
+    }});
+    await controller.whenOutputReady();
+    await new Promise<void>(resolve => controller.terminal.write('PS> ', resolve));
+    const calls = vi.mocked(ipc.listenToTerminalPromptOrigin).mock.calls;
+    const callback = calls[calls.length - 1]?.[0];expect(callback).toBeDefined();
+    const staleRequest = {sessionId: 'origin-supersede', terminalSessionId: 'origin-supersede-terminal', terminalGeneration: 9,
+      requestId: 'stale-origin-1', requestIndex: 1, timeoutMs: 8000,
+      geometry: {columns: controller.terminal.cols + 10, rows: controller.terminal.rows,
+        cursorX: controller.terminal.buffer.active.cursorX, cursorY: controller.terminal.buffer.active.cursorY}};
+    const freshRequest = {sessionId: 'origin-supersede', terminalSessionId: 'origin-supersede-terminal', terminalGeneration: 9,
+      requestId: 'fresh-origin-2', requestIndex: 2, timeoutMs: 8000,
+      geometry: {columns: controller.terminal.cols, rows: controller.terminal.rows,
+        cursorX: controller.terminal.buffer.active.cursorX, cursorY: controller.terminal.buffer.active.cursorY}};
+    callback?.({event: 'terminal-prompt-origin-request', id: 1, payload: staleRequest});
+    await act(async () => {await new Promise(resolve => setTimeout(resolve, 20));});
+    expect(ipc.invokeRespondTerminalPromptOrigin).not.toHaveBeenCalled();
+    callback?.({event: 'terminal-prompt-origin-request', id: 2, payload: freshRequest});
+    await vi.waitFor(() => expect(ipc.invokeRespondTerminalPromptOrigin).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(ipc.invokeRespondTerminalPromptOrigin).mock.calls[0][0].requestId).toBe('fresh-origin-2');
+    expect(vi.mocked(ipc.invokeRespondTerminalPromptOrigin).mock.calls[0][1].cellWidths).toEqual([1, 1, 1, 1]);
+    controller.dispose();
+  });
+
   it.each([47, 199])('keeps the native prompt cursor at width %i when rejected input produces deduplicated feedback', async columns => {
     const ipc = await import('@/lib/ipc/tauri');
     const controller = createController(`origin-write-feedback-${columns}`, {transportKind: 'windowsConPty', inputMode: 'native-inline'});
