@@ -1,6 +1,6 @@
 import '@xterm/xterm/css/xterm.css';
 import { Terminal } from '@xterm/xterm';
-import { FitAddon } from '@xterm/addon-fit';
+import type { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { UnicodeGraphemesAddon } from '@xterm/addon-unicode-graphemes';
 import { terminalFontStack } from '@/lib/terminal/terminal-font';
@@ -10,7 +10,7 @@ import { writeClipboardText } from '@/lib/clipboard';
 import { useAppStore } from '@/stores/appStore';
 import { useFocusStore } from '@/stores/focusStore';
 import { getTerminalBroadcastTargets } from '@/stores/terminalBroadcastStore';
-import { createTerminalResizeHandler, installTerminalScrollbarVisibility, measureTerminalGeometry, TERMINAL_CONTAINER_CLASS } from './terminal-geometry';
+import { createTerminalResizeHandler, installTerminalScrollbarVisibility, measureTerminalGeometry, StableFitAddon, TERMINAL_CONTAINER_CLASS } from './terminal-geometry';
 import { installTerminalEdgeBackground } from './terminal-edge-background';
 import { installTerminalCommandDecorations } from './terminal-command-decorations';
 import { attachNativeInputDisplay, type NativeInputDisplayController } from '@/lib/terminal/native-input-display';
@@ -158,6 +158,42 @@ const OUTPUT_PAUSE_HIGH_WATERMARK = 512 * 1024;
 const OUTPUT_RESUME_LOW_WATERMARK = 128 * 1024;
 const OUTPUT_RESUME_RETRY_BASE_MS = 250;
 const OUTPUT_RESUME_RETRY_MAX_MS = 2000;
+const MAX_LIVE_WEBGL_ADDONS = 6;
+
+type WebglAddonInstance = import('@xterm/addon-webgl').WebglAddon;
+type WebglAddonConstructor = new (preserveDrawingBuffer?: boolean) => WebglAddonInstance;
+
+let cachedWebglAddonCtor: WebglAddonConstructor | null = null;
+let pendingWebglAddonImport: Promise<WebglAddonConstructor> | null = null;
+const liveWebglControllers = new Set<TerminalControllerImpl>();
+
+function loadWebglAddonCtor(): Promise<WebglAddonConstructor> {
+  if (cachedWebglAddonCtor) return Promise.resolve(cachedWebglAddonCtor);
+  pendingWebglAddonImport ??= import('@xterm/addon-webgl')
+    .then(({ WebglAddon }) => {
+      cachedWebglAddonCtor = WebglAddon;
+      return WebglAddon;
+    })
+    .catch((error) => {
+      pendingWebglAddonImport = null;
+      throw error;
+    });
+  return pendingWebglAddonImport;
+}
+
+function touchLiveWebglController(controller: TerminalControllerImpl): void {
+  liveWebglControllers.delete(controller);
+  liveWebglControllers.add(controller);
+}
+
+function trimDetachedWebglAddons(maxLive: number): void {
+  if (liveWebglControllers.size <= maxLive) return;
+  for (const candidate of [...liveWebglControllers]) {
+    if (liveWebglControllers.size <= maxLive) break;
+    if (candidate.host !== null) continue;
+    candidate.releaseWebglAddon();
+  }
+}
 
 export interface RebindSessionOptions {
   /** Clear screen, scrollback, and buffered output so the rebound session starts fresh. */
@@ -328,7 +364,7 @@ class TerminalControllerImpl implements TerminalController {
       letterSpacing: preferences.letterSpacing,
       windowsPty: resolveWindowsPty(ptyInfo),
     });
-    this.fitAddon = new FitAddon();
+    this.fitAddon = new StableFitAddon();
     this.searchAddon = new TerminalSearchAddon();
     this.terminal.loadAddon(this.fitAddon);
     this.terminal.loadAddon(this.searchAddon);
@@ -1134,10 +1170,9 @@ class TerminalControllerImpl implements TerminalController {
     this.resizeObserver = null;
     this.cancelPendingResize();
     this.webglLoadToken += 1;
-    this.webglAddon?.dispose();
-    this.webglAddon = undefined;
     this.container.remove();
     this.host = null;
+    trimDetachedWebglAddons(MAX_LIVE_WEBGL_ADDONS);
   }
 
   // Drop any scheduled resize frame so a disposed or rebound
@@ -1766,37 +1801,67 @@ class TerminalControllerImpl implements TerminalController {
     }
   }
 
+  releaseWebglAddon(): void {
+    this.webglLoadToken += 1;
+    liveWebglControllers.delete(this);
+    const addon = this.webglAddon;
+    this.webglAddon = undefined;
+    if (!addon) return;
+    try {
+      addon.dispose();
+    } catch {
+      // Context may already be lost or terminal disposed; DOM renderer takes over.
+    }
+  }
+
+  private activateWebglAddon(WebglAddon: WebglAddonConstructor): void {
+    if (this.disposed || !this.opened || !this.host || !this.preferences.webglRenderer || this.webglAddon) {
+      return;
+    }
+    trimDetachedWebglAddons(MAX_LIVE_WEBGL_ADDONS - 1);
+    try {
+      const addon = new WebglAddon();
+      addon.onContextLoss(() => {
+        if (this.webglAddon === addon) {
+          this.webglAddon = undefined;
+          liveWebglControllers.delete(this);
+        }
+        try {
+          addon.dispose();
+        } catch {
+          // Context already lost; DOM renderer takes over automatically.
+        }
+        logger.warn(`WebGL context lost for session ${this.sessionId}; fell back to DOM renderer`);
+      });
+      this.terminal.loadAddon(addon);
+      this.webglAddon = addon;
+      touchLiveWebglController(this);
+    } catch (error) {
+      logger.warn(`WebGL renderer unavailable for session ${this.sessionId}; using DOM renderer`, error);
+    }
+  }
+
   private syncWebglRenderer(enabled: boolean): void {
     this.webglLoadToken += 1;
     const token = this.webglLoadToken;
-    if (!enabled || !this.opened || !this.host || this.disposed) {
-      this.webglAddon?.dispose();
-      this.webglAddon = undefined;
+    if (!enabled || this.disposed) {
+      this.releaseWebglAddon();
       return;
     }
-    if (this.webglAddon) return;
-    void import('@xterm/addon-webgl').then(({ WebglAddon }) => {
-      if (this.disposed || !this.opened || !this.host || token !== this.webglLoadToken || !this.preferences.webglRenderer || this.webglAddon) {
-        return;
-      }
-      try {
-        const addon = new WebglAddon();
-        addon.onContextLoss(() => {
-          if (this.webglAddon === addon) {
-            this.webglAddon = undefined;
-          }
-          try {
-            addon.dispose();
-          } catch {
-            // Context already lost; DOM renderer takes over automatically.
-          }
-          logger.warn(`WebGL context lost for session ${this.sessionId}; fell back to DOM renderer`);
-        });
-        this.terminal.loadAddon(addon);
-        this.webglAddon = addon;
-      } catch (error) {
-        logger.warn(`WebGL renderer unavailable for session ${this.sessionId}; using DOM renderer`, error);
-      }
+    if (!this.opened || !this.host) {
+      return;
+    }
+    if (this.webglAddon) {
+      touchLiveWebglController(this);
+      return;
+    }
+    if (cachedWebglAddonCtor) {
+      this.activateWebglAddon(cachedWebglAddonCtor);
+      return;
+    }
+    void loadWebglAddonCtor().then((WebglAddon) => {
+      if (token !== this.webglLoadToken) return;
+      this.activateWebglAddon(WebglAddon);
     }).catch((error) => {
       logger.warn(`Failed to load WebGL renderer addon for session ${this.sessionId}`, error);
     });
@@ -1822,6 +1887,7 @@ class TerminalControllerImpl implements TerminalController {
     if (this.outputPaused) {
       this.setOutputPaused(false);
     }
+    this.releaseWebglAddon();
     this.detach();
     this.clearListeners();
     this.linkProviderDisposable?.dispose();
@@ -1832,9 +1898,6 @@ class TerminalControllerImpl implements TerminalController {
     this.rawDisplay?.dispose();
     this.rawDisplay = undefined;
     this.scrollbarVisibility?.dispose();
-    this.webglLoadToken += 1;
-    this.webglAddon?.dispose();
-    this.webglAddon = undefined;
     this.terminal.dispose();
     clearTerminalOutput(this.sessionId);
     this.outputListeners.clear();
@@ -1933,6 +1996,9 @@ export const terminalRegistry: TerminalRegistry = retainedRegistry ?? (() => {
     },
     updateOptions(nextPreferences) {
       preferences = nextPreferences;
+      if (preferences.webglRenderer) {
+        void loadWebglAddonCtor().catch(() => {});
+      }
       for (const controller of controllers.values()) {
         controller.updateOptions(preferences);
       }

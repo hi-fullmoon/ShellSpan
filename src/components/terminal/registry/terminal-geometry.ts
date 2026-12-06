@@ -1,8 +1,127 @@
 import '@xterm/xterm/css/xterm.css';
 import { Terminal, type ITerminalOptions } from '@xterm/xterm';
-import { FitAddon } from '@xterm/addon-fit';
+import { FitAddon, type ITerminalDimensions } from '@xterm/addon-fit';
 
 export const TERMINAL_CONTAINER_CLASS = 'h-full w-full [&_.xterm-viewport]:opacity-0 [&>.terminal.xterm]:h-full [&>.terminal.xterm]:p-[4px_0_4px_4px]';
+
+// xterm's DomRenderer derives css.cell.height from Math.round(rows * deviceCellH / dpr) / rows,
+// making css.cell.height wobble with rows under fractional DPI (e.g. Windows 125%/150%).
+// At exact resonant heights (such as 1056px on a maximized 2560x1440@125% screen), repeated
+// FitAddon calls ping-pong rows (e.g. 59 <-> 60), shifting Blink's subpixel line box by 1px
+// on every tab switch. Recovering the invariant integer deviceCellH breaks the feedback loop.
+export function stabilizeTerminalDimensions(
+  proposed: ITerminalDimensions,
+  metrics: {
+    currentCols: number;
+    currentRows: number;
+    availableWidth: number;
+    availableHeight: number;
+    screenWidth: number;
+    screenHeight: number;
+    devicePixelRatio: number;
+  },
+): ITerminalDimensions {
+  const {
+    currentCols,
+    currentRows,
+    availableWidth,
+    availableHeight,
+    screenWidth,
+    screenHeight,
+    devicePixelRatio,
+  } = metrics;
+
+  let rows = proposed.rows;
+  if (
+    Number.isFinite(availableHeight)
+    && availableHeight > 0
+    && Number.isFinite(screenHeight)
+    && screenHeight > 0
+    && Number.isFinite(devicePixelRatio)
+    && devicePixelRatio > 0
+    && currentRows >= Math.max(4, Math.ceil(devicePixelRatio * 2))
+  ) {
+    const deviceCellHeight = Math.round((screenHeight * devicePixelRatio) / currentRows);
+    if (
+      deviceCellHeight >= 1
+      && Math.abs(Math.round((currentRows * deviceCellHeight) / devicePixelRatio) - screenHeight) <= 1
+    ) {
+      rows = Math.max(1, Math.floor((availableHeight * devicePixelRatio + 1e-9) / deviceCellHeight));
+    }
+  }
+
+  let cols = proposed.cols;
+  if (
+    Number.isFinite(availableWidth)
+    && availableWidth > 0
+    && Number.isFinite(screenWidth)
+    && screenWidth > 0
+    && currentCols >= 4
+  ) {
+    const cellWidth = screenWidth / currentCols;
+    if (cellWidth > 0) {
+      cols = Math.max(2, Math.floor((availableWidth + 1e-9) / cellWidth));
+      if (cols === currentCols - 1 && screenWidth <= availableWidth) {
+        cols = currentCols;
+      } else if (cols === currentCols + 1 && screenWidth + cellWidth - availableWidth > 0.5) {
+        cols = currentCols;
+      }
+    }
+  }
+
+  return { cols, rows };
+}
+
+export class StableFitAddon extends FitAddon {
+  private boundTerminal: Terminal | undefined;
+
+  override activate(terminal: Terminal): void {
+    this.boundTerminal = terminal;
+    super.activate(terminal);
+  }
+
+  override dispose(): void {
+    this.boundTerminal = undefined;
+    super.dispose();
+  }
+
+  override proposeDimensions(): ITerminalDimensions | undefined {
+    const proposed = super.proposeDimensions();
+    const terminal = this.boundTerminal;
+    const element = terminal?.element;
+    const parent = element?.parentElement;
+    const screen = element?.querySelector<HTMLElement>('.xterm-screen');
+    if (!proposed || !terminal || !element || !parent || !screen) return proposed;
+
+    const screenWidth = parseFloat(screen.style.width);
+    const screenHeight = parseFloat(screen.style.height);
+    if (!Number.isFinite(screenWidth) || screenWidth <= 0 || !Number.isFinite(screenHeight) || screenHeight <= 0) {
+      return proposed;
+    }
+
+    const parentStyle = window.getComputedStyle(parent);
+    const parentHeight = parseInt(parentStyle.getPropertyValue('height'), 10);
+    const parentWidth = Math.max(0, parseInt(parentStyle.getPropertyValue('width'), 10));
+    const elementStyle = window.getComputedStyle(element);
+    const paddingY = parseInt(elementStyle.getPropertyValue('padding-top'), 10)
+      + parseInt(elementStyle.getPropertyValue('padding-bottom'), 10);
+    const paddingX = parseInt(elementStyle.getPropertyValue('padding-right'), 10)
+      + parseInt(elementStyle.getPropertyValue('padding-left'), 10);
+    const overviewRulerWidth = terminal.options.scrollback === 0
+      ? 0
+      : terminal.options.overviewRuler?.width || 14;
+
+    return stabilizeTerminalDimensions(proposed, {
+      currentCols: terminal.cols,
+      currentRows: terminal.rows,
+      availableWidth: parentWidth - paddingX - overviewRulerWidth,
+      availableHeight: parentHeight - paddingY,
+      screenWidth,
+      screenHeight,
+      devicePixelRatio: window.devicePixelRatio || 1,
+    });
+  }
+}
 
 export function installTerminalScrollbarVisibility(terminal: Terminal) {
   // xterm's pixel-based scrollbar dimensions can lag behind a resize or clear.
@@ -91,7 +210,7 @@ export function measureTerminalGeometry(host: HTMLElement, options: ITerminalOpt
   container.className = TERMINAL_CONTAINER_CLASS;
   container.style.visibility = 'hidden';
   const terminal = new Terminal(options);
-  const fit = new FitAddon();
+  const fit = new StableFitAddon();
   terminal.loadAddon(fit);
   host.appendChild(container);
   try {
