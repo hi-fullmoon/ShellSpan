@@ -57,7 +57,7 @@ export function PetdexDiagnostics({ snapshot, status, health }: {
       <Collapsible open={open} onOpenChange={setOpen} className="flex min-w-0 flex-col">
         <CollapsibleTrigger
           type="button"
-          className="flex w-full items-center justify-between gap-3 rounded-lg px-4 py-2.5 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 [&[aria-expanded=true]_.petdex-chevron]:rotate-180"
+          className="flex w-full items-center justify-between gap-3 rounded-lg px-4 py-2.5 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 [&[aria-expanded=true]_.petdex-chevron]:rotate-180"
         >
           <span className="flex min-w-0 items-center text-sm font-medium text-foreground">
             <span className="truncate">{t('settings.experimental.petdex.details')}</span>

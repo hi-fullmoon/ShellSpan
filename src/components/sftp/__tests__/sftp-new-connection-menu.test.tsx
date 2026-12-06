@@ -181,4 +181,31 @@ describe('SftpNewConnectionMenu', () => {
     expect(scrollArea).toHaveClass('min-h-0', 'flex-1');
     expect(scrollArea).not.toHaveClass('min-h-32');
   });
+
+  it('highlights the active local and profile rows with accent styling', () => {
+    useProfileStore.setState({ profiles: [profile] });
+
+    render(
+      <SftpNewConnectionMenu
+        open
+        onClose={vi.fn()}
+        onConnect={vi.fn().mockResolvedValue(undefined)}
+        onOpenLocal={vi.fn()}
+      />,
+    );
+
+    const localRow = screen.getByRole('button', { name: /sftp\.newConnectionMenu\.openLocal/ });
+    const profileRow = screen.getByRole('button', { name: 'Alpha' });
+
+    expect(localRow).toHaveAttribute('data-variant', 'ghost');
+    expect(localRow).toHaveClass('bg-accent', 'text-accent-foreground');
+    expect(profileRow).toHaveAttribute('data-variant', 'ghost');
+    expect(profileRow).not.toHaveClass('bg-accent');
+
+    fireEvent.mouseEnter(profileRow);
+
+    expect(profileRow).toHaveAttribute('data-variant', 'ghost');
+    expect(profileRow).toHaveClass('bg-accent', 'text-accent-foreground');
+    expect(localRow).not.toHaveClass('bg-accent');
+  });
 });

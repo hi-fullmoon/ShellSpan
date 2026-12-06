@@ -203,8 +203,11 @@ export const TerminalTabSwitcher: React.FC<TerminalTabSwitcherProps> = ({
                     key={session.sessionId}
                     role="option"
                     aria-selected={selected}
-                    variant={selected ? 'secondary' : 'ghost'}
-                    className="h-auto w-full justify-start gap-2.5 rounded-lg px-3 py-2.5 text-left"
+                    variant="ghost"
+                    className={cn(
+                      'h-auto w-full justify-start gap-2.5 rounded-lg px-3 py-2.5 text-left',
+                      selected && 'bg-accent text-accent-foreground',
+                    )}
                     onMouseEnter={() => setActiveIndex(index)}
                     onFocus={() => setActiveIndex(index)}
                     onClick={() => selectSession(session)}

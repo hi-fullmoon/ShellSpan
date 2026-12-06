@@ -488,7 +488,7 @@ export function FileCheckpointRollbackDialog({
                             'flex items-start gap-2 rounded-md border px-2.5 py-2 transition-colors',
                             selected
                               ? 'border-app-border bg-background shadow-2xs'
-                              : 'border-transparent hover:bg-muted/50',
+                              : 'border-transparent hover:bg-accent',
                           )}
                         >
                           <Checkbox

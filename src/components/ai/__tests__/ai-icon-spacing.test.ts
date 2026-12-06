@@ -15,7 +15,7 @@ describe('AI inline icon spacing', () => {
     ['ai-context-meter.tsx', 'flex min-w-0 items-center gap-1'],
   ])('%s keeps icon labels centered with the shared gap', (file, classes) => {
     const source = readFileSync(`src/components/ai/workspace/${file}`, 'utf8');
-    expect(source).toContain(`className="${classes}"`);
+    expect(source).toContain(classes);
     if (file === 'ai-context-meter.tsx') {
       expect(source).not.toContain('mr-1.5 inline-block size-2 align-baseline');
     }

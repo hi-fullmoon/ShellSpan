@@ -260,7 +260,13 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
         {profiles.length > 0 && (
           <WorkbenchPageToolbar className="flex-row flex-wrap items-center gap-1.5">
             {(['all', 'favorites', 'recent'] as const).map((filter) => (
-              <Button key={filter} variant={activityFilter === filter ? 'secondary' : 'ghost'} size="xs" onClick={() => setActivityFilter(filter)}>
+              <Button
+                key={filter}
+                variant="ghost"
+                size="xs"
+                className={cn(activityFilter === filter && 'bg-accent text-accent-foreground')}
+                onClick={() => setActivityFilter(filter)}
+              >
                 {t(`workbench.connections.filter.${filter}`)}
               </Button>
             ))}
@@ -272,8 +278,11 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
                 items={[{ value: 'all', label: t('workbench.connections.allGroups') }, ...groups.map(group => ({ value: group, label: group }))]}
                 value={groupFilter} onValueChange={(value) => setGroupFilter(value ?? 'all')}>
                 <SelectPrimitive.Trigger
-                  render={<Button variant={groupFilter === 'all' ? 'ghost' : 'secondary'} size="xs" />}
-                  className="min-w-0 max-w-40 shrink focus-visible:bg-accent data-popup-open:bg-accent"
+                  render={<Button variant="ghost" size="xs" />}
+                  className={cn(
+                    'min-w-0 max-w-40 shrink focus-visible:bg-accent data-popup-open:bg-accent',
+                    groupFilter !== 'all' && 'bg-accent text-accent-foreground',
+                  )}
                   aria-label={t('workbench.connections.groupFilter')}>
                   <SelectValue />
                   <SelectPrimitive.Icon><ChevronDownIcon aria-hidden data-icon="inline-end" /></SelectPrimitive.Icon>
@@ -293,8 +302,11 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
             {tags.length > 0 && (
               <DropdownMenu>
                 <DropdownMenuTrigger render={
-                  <Button variant={activeTags.length === 0 ? 'ghost' : 'secondary'} size="xs"
-                    className="min-w-0 max-w-40 shrink focus-visible:bg-accent data-popup-open:bg-accent"
+                  <Button variant="ghost" size="xs"
+                    className={cn(
+                      'min-w-0 max-w-40 shrink focus-visible:bg-accent data-popup-open:bg-accent',
+                      activeTags.length > 0 && 'bg-accent text-accent-foreground',
+                    )}
                     aria-label={t('workbench.connections.tagFilter')} />
                 }>
                   <span className="min-w-0 truncate">

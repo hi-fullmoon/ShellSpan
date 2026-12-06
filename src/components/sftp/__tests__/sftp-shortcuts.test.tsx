@@ -155,7 +155,10 @@ describe('SFTP shortcuts', () => {
     expect(within(dialog).getByText(/L$/)).toBeInTheDocument();
     const input = within(dialog).getByRole('searchbox');
     fireEvent.change(input, { target: { value: 'Documents' } });
-    expect(within(dialog).getAllByRole('option')).toHaveLength(1);
+    const filteredOptions = within(dialog).getAllByRole('option');
+    expect(filteredOptions).toHaveLength(1);
+    expect(filteredOptions[0]).toHaveAttribute('data-variant', 'ghost');
+    expect(filteredOptions[0]).toHaveClass('bg-accent', 'text-accent-foreground');
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(useSftpStore.getState().activeConnectionId).toBe(first);
   });

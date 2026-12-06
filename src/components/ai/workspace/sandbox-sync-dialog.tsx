@@ -345,7 +345,7 @@ export function SandboxSyncDialog({
                       return (
                         <div
                           key={change.path}
-                          className={`flex items-center gap-2 rounded-sm px-2 py-1.5 text-xs ${isActive ? 'bg-muted' : 'hover:bg-muted/50'}`}
+                          className={`flex items-center gap-2 rounded-sm px-2 py-1.5 text-xs ${isActive ? 'bg-accent text-accent-foreground' : 'hover:bg-accent'}`}
                         >
                           <Checkbox
                             checked={checked}

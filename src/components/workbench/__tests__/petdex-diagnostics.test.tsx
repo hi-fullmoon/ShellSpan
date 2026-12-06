@@ -21,6 +21,7 @@ describe('Petdex diagnostics with real components and translations', () => {
     const strings = locale === 'zh-CN' ? zhCN : enUS;
     render(<PetdexDiagnostics snapshot={null} status="disabled" health={null} />);
     const trigger = screen.getByRole('button', { name: strings['settings.experimental.petdex.details'] });
+    expect(trigger).toHaveClass('hover:bg-accent');
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryAllByRole('definition')).toHaveLength(0);
     trigger.focus();

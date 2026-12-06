@@ -23,6 +23,7 @@ import {
 import { Kbd } from '@/components/ui/kbd';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
+import { cn } from '@/lib/utils';
 
 interface SftpNewConnectionMenuProps {
   open: boolean;
@@ -204,11 +205,14 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
                 {showLocal && (
                   <Button
                     type="button"
-                    variant={selectedIndex === 0 ? 'secondary' : 'ghost'}
+                    variant="ghost"
                     data-command-index={0}
                     onClick={() => activateOnce(() => onOpenLocal?.())}
                     onMouseEnter={() => setSelectedIndex(0)}
-                    className="h-auto w-full justify-start gap-1 rounded-lg p-3 text-left"
+                    className={cn(
+                      'h-auto w-full justify-start gap-1 rounded-lg p-3 text-left',
+                      selectedIndex === 0 && 'bg-accent text-accent-foreground',
+                    )}
                   >
                     <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
                       <FolderIcon data-icon="inline-start" />
@@ -241,11 +245,14 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
                             <Button
                               type="button"
                               aria-label={profile.name}
-                              variant={isSelected ? 'secondary' : 'ghost'}
+                              variant="ghost"
                               onClick={() => handleConnect(profile)}
                               onMouseEnter={() => setSelectedIndex(commandIndex)}
                               data-command-index={commandIndex}
-                              className="h-auto w-full justify-start gap-1 rounded-lg p-3 text-left"
+                              className={cn(
+                                'h-auto w-full justify-start gap-1 rounded-lg p-3 text-left',
+                                isSelected && 'bg-accent text-accent-foreground',
+                              )}
                             >
                               <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
                                 <ServerIcon data-icon="inline-start" />

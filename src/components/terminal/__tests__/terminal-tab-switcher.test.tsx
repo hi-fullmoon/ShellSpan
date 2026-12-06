@@ -142,4 +142,28 @@ describe('TerminalTabSwitcher', () => {
     fireEvent.keyDown(search, { key: 'Enter' });
     expect(onSelect).toHaveBeenCalledWith('s1');
   });
+
+  it('highlights the selected tab row with accent styling matching the command palette', () => {
+    render(
+      <TerminalTabSwitcher
+        sessions={sessions}
+        activeSessionId="s1"
+        open
+        onOpenChange={vi.fn()}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    const options = screen.getAllByRole('option');
+    expect(options[0]).toHaveAttribute('data-variant', 'ghost');
+    expect(options[0]).toHaveClass('bg-accent', 'text-accent-foreground');
+    expect(options[1]).toHaveAttribute('data-variant', 'ghost');
+    expect(options[1]).not.toHaveClass('bg-accent');
+
+    fireEvent.mouseEnter(options[1]);
+
+    expect(options[1]).toHaveAttribute('data-variant', 'ghost');
+    expect(options[1]).toHaveClass('bg-accent', 'text-accent-foreground');
+    expect(options[0]).not.toHaveClass('bg-accent');
+  });
 });

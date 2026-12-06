@@ -7,6 +7,7 @@ import { Kbd } from '@/components/ui/kbd';
 import { useI18n } from '@/hooks/useI18n';
 import { usePlatform } from '@/hooks/usePlatform';
 import { getShortcutKeys } from '@/lib/shortcuts';
+import { cn } from '@/lib/utils';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { useSftpStore } from '@/stores/sftpStore';
 
@@ -70,8 +71,9 @@ export function SftpTabSwitcher() {
         <div role="listbox" aria-label={t('settings.shortcuts.switchSftpTab')} className="flex flex-col gap-1">
           {filtered.map((connection, itemIndex) => <Button key={connection.id} role="option"
             ref={index === itemIndex ? selectedRef : undefined}
-            aria-selected={index === itemIndex} variant={index === itemIndex ? 'secondary' : 'ghost'}
-            className="w-full justify-start" onMouseEnter={() => setIndex(itemIndex)} onFocus={() => setIndex(itemIndex)}
+            aria-selected={index === itemIndex} variant="ghost"
+            className={cn('w-full justify-start', index === itemIndex && 'bg-accent text-accent-foreground')}
+            onMouseEnter={() => setIndex(itemIndex)} onFocus={() => setIndex(itemIndex)}
             onClick={() => select(connection.id)}>
             <span className="truncate">{connection.title}</span>
           </Button>)}

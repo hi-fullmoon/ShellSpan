@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent } from '@/components/ui/popover';
 import { useI18n } from '@/hooks/useI18n';
+import { cn } from '@/lib/utils';
 import type { ListProjectDirectories } from '@/types/agent-file-reference';
 
 export function ProjectDirectoryInput({ id, value, onChange, disabled, list, onConfirm }: {
@@ -73,8 +74,9 @@ export function ProjectDirectoryInput({ id, value, onChange, disabled, list, onC
         className="max-h-[min(240px,var(--available-height))] w-(--anchor-width) max-w-(--available-width) overflow-y-auto p-1 data-open:animate-none data-closed:animate-none">
         {expanded && <div id={listId} role="listbox" aria-label={t('ai.workspace.skills.root')} className="flex min-w-0 flex-col">
           {entries.map((path, position) => <Button key={path} id={`${listId}-${position}`} type="button"
-            role="option" aria-selected={index === position} tabIndex={-1} variant={index === position ? 'secondary' : 'ghost'}
-            className="w-full justify-start" onMouseDown={event => event.preventDefault()} onClick={() => choose(path)}>
+            role="option" aria-selected={index === position} tabIndex={-1} variant="ghost"
+            className={cn('w-full justify-start', index === position && 'bg-accent text-accent-foreground')}
+            onMouseDown={event => event.preventDefault()} onClick={() => choose(path)}>
             <FolderIcon data-icon="inline-start" /><span className="truncate">{path}</span>
           </Button>)}
         </div>}

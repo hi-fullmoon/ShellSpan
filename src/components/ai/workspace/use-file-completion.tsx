@@ -18,6 +18,7 @@ import { AiErrorNotice } from './ai-error-notice';
 import { AiMentionPanel, type MentionContext, type MentionGroup, type MentionOption } from './ai-mention-panel';
 import { useComposerMenuGroups } from './ai-composer-menu-content';
 import { isTopLevelAiSession } from '@/lib/ai/session-list';
+import { cn } from '@/lib/utils';
 
 export function useFileCompletion({ text, update, query, listDirectories, scopeKey, needsRoot, targetLabel, disabled, context }: {
   text: string; update: (value: string, selectedSkill?: string) => void; query?: ListFileReferences; scopeKey?: string;
@@ -233,8 +234,11 @@ export function useFileCompletion({ text, update, query, listDirectories, scopeK
             const parent = slash >= 0 ? candidate.path.slice(0, slash + 1) : '';
             const name = candidate.path.slice(slash + 1);
             return <Button key={candidate.path} id={`${id}-${i}`} type="button" role="option" aria-label={label}
-              aria-selected={i === index} tabIndex={-1} variant={i === index ? 'secondary' : 'ghost'}
-              className="h-auto min-h-10 w-full min-w-0 shrink-0 justify-start gap-1 px-2.5 py-2"
+              aria-selected={i === index} tabIndex={-1} variant="ghost"
+              className={cn(
+                'h-auto min-h-10 w-full min-w-0 shrink-0 justify-start gap-1 px-2.5 py-2',
+                i === index && 'bg-accent text-accent-foreground',
+              )}
               onMouseEnter={() => setIndex(i)}
               onMouseDown={event => event.preventDefault()} onClick={() => choose(candidate)}>
               {directory ? <FolderIcon data-icon="inline-start" /> : <FileIcon data-icon="inline-start" />}

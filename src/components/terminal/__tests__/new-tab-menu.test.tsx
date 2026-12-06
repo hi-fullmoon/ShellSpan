@@ -398,4 +398,31 @@ describe('NewSessionDialog', () => {
     expect(screen.getByText('web')).toBeInTheDocument();
     expect(screen.queryByText('api')).not.toBeInTheDocument();
   });
+
+  it('highlights the active local and profile rows with accent styling matching the command palette', () => {
+    useProfileStore.setState({ profiles: [makeProfile('p1', 'Alpha', 'host1.io', 'user1')] });
+
+    render(
+      <NewSessionDialog
+        open
+        onClose={vi.fn()}
+        onConnect={mockConnect}
+        onOpenLocal={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    const localRow = screen.getByRole('button', { name: 'terminal.newSession.localTerminal' });
+    const profileRow = screen.getByRole('button', { name: 'Alpha' });
+
+    expect(localRow).toHaveAttribute('data-variant', 'ghost');
+    expect(localRow).toHaveClass('bg-accent', 'text-accent-foreground');
+    expect(profileRow).toHaveAttribute('data-variant', 'ghost');
+    expect(profileRow).not.toHaveClass('bg-accent');
+
+    fireEvent.mouseEnter(profileRow);
+
+    expect(profileRow).toHaveAttribute('data-variant', 'ghost');
+    expect(profileRow).toHaveClass('bg-accent', 'text-accent-foreground');
+    expect(localRow).not.toHaveClass('bg-accent');
+  });
 });

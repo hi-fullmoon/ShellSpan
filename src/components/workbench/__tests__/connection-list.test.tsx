@@ -137,7 +137,7 @@ describe('ConnectionList', () => {
     expect(separator).toHaveAttribute('data-slot', 'separator');
     expect(separator).toHaveAttribute('aria-hidden', 'true');
     expect(separator).toHaveClass('mx-0.5', 'h-3', 'data-vertical:self-center');
-    expect(groupTrigger).not.toHaveClass('ml-auto', 'w-40', 'border', 'bg-secondary');
+    expect(groupTrigger).not.toHaveClass('ml-auto', 'w-40', 'border', 'bg-accent');
     expect(groupTrigger).toHaveTextContent('workbench.connections.allGroups');
     expect(groupTrigger.querySelector('[data-slot="select-value"]')).toHaveClass('truncate');
     expect(groupTrigger.querySelector('[data-icon="inline-start"]')).not.toBeInTheDocument();
@@ -154,7 +154,7 @@ describe('ConnectionList', () => {
     await userEvent.click(screen.getByRole('combobox', { name: 'workbench.connections.groupFilter' }));
     await userEvent.click(await screen.findByRole('option', { name: 'team' }));
     expect(groupTrigger).toHaveTextContent('team');
-    expect(groupTrigger).toHaveClass('bg-secondary');
+    expect(groupTrigger).toHaveClass('bg-accent', 'text-accent-foreground');
     expect(names()).toEqual(['Zulu', 'Alpha']);
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Alpha' } });
     expect(names()).toEqual(['Alpha']);
@@ -175,7 +175,7 @@ describe('ConnectionList', () => {
     const names = () => Array.from(container.querySelectorAll('[data-connection-text="name"]')).map(el => el.textContent);
     const trigger = screen.getByRole('button', { name: 'workbench.connections.tagFilter' });
     expect(trigger).toHaveClass('h-6', 'max-w-40', 'min-w-0', 'gap-1');
-    expect(trigger).not.toHaveClass('border', 'bg-secondary');
+    expect(trigger).not.toHaveClass('border', 'bg-accent');
     expect(trigger).toHaveTextContent('workbench.connections.allTags');
     await userEvent.click(trigger);
     const productionTag = await screen.findByRole('menuitemcheckbox', { name: 'production' });
@@ -184,7 +184,7 @@ describe('ConnectionList', () => {
     expect(within(productionTag).getByText('production')).not.toHaveAttribute('title');
     await userEvent.click(productionTag);
     expect(trigger).toHaveTextContent('production');
-    expect(trigger).toHaveClass('bg-secondary');
+    expect(trigger).toHaveClass('bg-accent', 'text-accent-foreground');
     expect(names()).toEqual(['Alpha']);
     await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'staging' }));
     expect(trigger).toHaveTextContent('workbench.connections.selectedTags');

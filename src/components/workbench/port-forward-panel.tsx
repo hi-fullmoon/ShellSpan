@@ -570,8 +570,9 @@ export const PortForwardPanel: React.FC = () => {
             {(['all', 'active', 'failed'] as const).map((filter) => (
               <Button
                 key={filter}
-                variant={statusFilter === filter ? 'secondary' : 'ghost'}
+                variant="ghost"
                 size="xs"
+                className={cn(statusFilter === filter && 'bg-accent text-accent-foreground')}
                 onClick={() => setStatusFilter(filter)}
               >
                 {t(`portForward.filter.${filter}`)}
@@ -584,8 +585,11 @@ export const PortForwardPanel: React.FC = () => {
               onValueChange={(value) => selectProfile(value ?? 'all')}
             >
               <SelectPrimitive.Trigger
-                render={<Button variant={effectiveProfileFilter === 'all' ? 'ghost' : 'secondary'} size="xs" />}
-                className="min-w-0 max-w-48 shrink focus-visible:bg-accent data-popup-open:bg-accent"
+                render={<Button variant="ghost" size="xs" />}
+                className={cn(
+                  'min-w-0 max-w-48 shrink focus-visible:bg-accent data-popup-open:bg-accent',
+                  effectiveProfileFilter !== 'all' && 'bg-accent text-accent-foreground',
+                )}
                 aria-label={t('portForward.hostFilter')}
               >
                 <SelectValue />

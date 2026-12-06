@@ -230,11 +230,14 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
           id={`new-session-command-${index}`}
           type="button"
           aria-label={command.profile.name}
-          variant={isSelected ? 'secondary' : 'ghost'}
+          variant="ghost"
           onClick={() => activateCommand(command)}
           onMouseEnter={() => setSelectedIndex(index)}
           data-command-index={index}
-          className="h-auto w-full justify-start gap-1 rounded-lg p-3 text-left"
+          className={cn(
+            'h-auto w-full justify-start gap-1 rounded-lg p-3 text-left',
+            isSelected && 'bg-accent text-accent-foreground',
+          )}
         >
           <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
             <ServerIcon data-icon="inline-start" />
@@ -348,11 +351,14 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
                 type="button"
                 aria-label={command.label}
                 aria-describedby={`new-session-command-${index}-hint`}
-                variant={selectedIndex === index ? 'secondary' : 'ghost'}
+                variant="ghost"
                 onClick={() => activateCommand(command)}
                 onMouseEnter={() => setSelectedIndex(index)}
                 data-command-index={index}
-                className="h-auto w-full justify-start gap-1 rounded-lg p-3 text-left"
+                className={cn(
+                  'h-auto w-full justify-start gap-1 rounded-lg p-3 text-left',
+                  selectedIndex === index && 'bg-accent text-accent-foreground',
+                )}
               >
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
                   <SquareTerminalIcon data-icon="inline-start" />
