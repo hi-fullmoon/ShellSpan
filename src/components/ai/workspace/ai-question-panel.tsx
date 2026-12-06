@@ -444,7 +444,7 @@ export function AiQuestionPanel({
                 <Field className="gap-1">
                   <FieldDescription>{t('ai.workspace.question.actionVerification')}</FieldDescription>
                   <div className="ai-code-block flex min-w-0 items-baseline" data-ai-copy-region>
-                    <pre className={cn(AI_CONTENT_CODE_CLASS, 'flex-1 pr-12 whitespace-pre-wrap [overflow-wrap:anywhere]')}>
+                    <pre className={cn(AI_CONTENT_CODE_CLASS, 'flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]')}>
                       <code>{userAction.verification_command}</code>
                     </pre>
                     {/* A zero-size box shares the first text baseline without taking space from the command. */}

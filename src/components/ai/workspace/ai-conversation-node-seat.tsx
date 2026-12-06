@@ -126,7 +126,7 @@ function SemanticNoteDisclosure({
           <Separator className="ai-semantic-note-separator" />
           {content ?? (
             <div className={cn(
-              'ai-semantic-note-body relative mt-1 ml-[22px] box-border max-h-65 w-[calc(100%-22px)] overflow-auto pt-2.5 pr-10 pb-3 pl-3 whitespace-pre-wrap [overflow-wrap:anywhere]',
+              'ai-semantic-note-body relative mt-1 ml-[22px] box-border max-h-65 w-[calc(100%-22px)] overflow-auto px-3 pt-2.5 pb-3 whitespace-pre-wrap [overflow-wrap:anywhere]',
               bodyClassName,
             )}>
               {body}

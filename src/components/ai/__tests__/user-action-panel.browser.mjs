@@ -131,9 +131,12 @@ try {
           const iconCenter = iconBox.y + iconBox.height / 2;
           assert.ok(Math.abs(iconCenter - firstLineCenter) <= 0.5,
             `The copy icon center (${iconCenter}) must align with the first command line (${firstLineCenter}).`);
-          const commandPadding = await command.evaluate(element => parseFloat(getComputedStyle(element).paddingRight));
-          assert.ok(commandBox.x + commandBox.width - commandPadding <= copyBox.x,
-            'The copy button must stay inside the space reserved to the right of the command text.');
+          const commandPadding = await command.evaluate(element => {
+            const style = getComputedStyle(element);
+            return { left: parseFloat(style.paddingLeft), right: parseFloat(style.paddingRight) };
+          });
+          assert.equal(commandPadding.right, commandPadding.left,
+            'Overlay copy buttons must not reserve an asymmetric right gutter on wrapped commands.');
           const rightBorder = await region.evaluate(element => parseFloat(getComputedStyle(element).borderRightWidth));
           const rightInset = regionBox.x + regionBox.width - rightBorder - copyBox.x - copyBox.width;
           assert.ok(Math.abs(rightInset - 14) <= 0.5,
@@ -167,9 +170,22 @@ try {
           }
           const markdownRegion = page.locator('.ai-markdown-code-block [data-ai-copy-region]').first();
           if (await markdownRegion.count()) {
+            const markdownPre = markdownRegion.locator('pre');
+            const markdownButton = markdownRegion.locator('button.ai-markdown-code-copy').last();
+            const markdownPadding = await markdownPre.evaluate(element => {
+              const style = getComputedStyle(element);
+              return { left: parseFloat(style.paddingLeft), right: parseFloat(style.paddingRight) };
+            });
+            assert.equal(markdownPadding.right, markdownPadding.left,
+              'Instruction code blocks must keep symmetric horizontal padding without a permanent right gutter.');
+            await page.mouse.move(0, 0);
+            assert.equal(await markdownButton.evaluate(element => getComputedStyle(element).opacity), '0',
+              'Instruction code block copy buttons must stay hidden at rest.');
             const source = await markdownRegion.locator('code').textContent();
             await markdownRegion.hover();
-            await markdownRegion.locator('button').click();
+            assert.equal(await markdownButton.evaluate(element => getComputedStyle(element).opacity), '1',
+              'Hovering an instruction code block must reveal its copy button.');
+            await markdownButton.click();
             await markdownRegion.getByRole('button', { name: copiedLabel, exact: true }).waitFor();
             if (engine === chromium) assert.equal((await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n'), source.replace(/\n$/, ''));
             assert.equal(await page.locator('[data-sonner-toast]').count(), 0);

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -45,6 +46,11 @@ describe('user operation within the existing question card', () => {
 
     const commands = container.querySelectorAll('pre');
     expect(commands).toHaveLength(2);
+    expect(commands[1]).toHaveClass('px-3.5');
+    expect(commands[1]).not.toHaveClass('pr-12');
+    const questionsCss = readFileSync('src/components/ai/styles/questions.css', 'utf8');
+    expect(questionsCss).not.toMatch(/\.ai-question-panel-content\s+\.ai-markdown-code-copy/);
+    expect(questionsCss).not.toMatch(/\.ai-question-panel-content\s+\.ai-markdown-code-block[^}]*padding-right/);
     for (const [index, expected] of [command, action.verification_command].entries()) {
       const copy = commands[index].closest('[data-ai-copy-region]')!.querySelector('button')!;
       await user.click(copy);
