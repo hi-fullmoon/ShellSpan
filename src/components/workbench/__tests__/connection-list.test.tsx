@@ -10,7 +10,11 @@ import {
   saveConnectionViewMode,
 } from '@/lib/connections/connection-view';
 import { saveLocalState } from '@/lib/preferences/local-state';
-import { WORKBENCH_TABLE_LAYOUT_STORAGE_KEYS } from '../workbench-view-mode';
+import {
+  WORKBENCH_TABLE_LAYOUT_STORAGE_KEYS,
+  WORKBENCH_TAG_TONES,
+  getWorkbenchTagToneClass,
+} from '../workbench-view-mode';
 
 vi.mock('@/hooks/useI18n', () => ({
   useI18n: () => ({
@@ -1079,5 +1083,86 @@ describe('ConnectionList', () => {
     ).getAllByRole('cell');
     expect(firstRowCells[0].querySelector('[data-connection-text="address"]')).not.toBeNull();
     expect(firstRowCells[1].querySelector('[data-connection-text="name"]')).not.toBeNull();
+  });
+
+  it('renders connection tags and jump-host badges as borderless tinted pills in card and table views', async () => {
+    const profile = makeProfile({
+      id: 'tinted-1',
+      name: 'Gateway',
+      group: 'Core',
+      tags: ['work', 'vpn'],
+      jumpHost: {
+        host: 'bastion.example.com',
+        port: 22,
+        username: 'jump',
+        authMethod: 'key',
+      },
+    });
+
+    const { rerender } = render(
+      <ConnectionList
+        profiles={[profile]}
+        initialized
+        onAdd={() => {}}
+        onEdit={() => {}}
+        onDelete={() => {}}
+        onConnectTerminal={() => {}}
+        onConnectSftp={() => {}}
+        onDuplicate={() => {}}
+        onToggleFavorite={() => {}}
+        onImport={() => {}}
+        onExport={() => {}}
+      />,
+    );
+
+    const cardTag = screen.getByText('work').closest('[data-slot="badge"]');
+    const cardJumpHost = screen.getByText('connection.form.jumpHost', { selector: 'span' }).closest('[data-slot="badge"]');
+    const cardMoreTags = screen.getByRole('button', { name: 'workbench.connections.moreTags' });
+
+    expect(cardTag).toHaveAttribute('data-variant', 'secondary');
+    expect(cardTag).toHaveClass('border-transparent', ...getWorkbenchTagToneClass('work').split(' '));
+    expect(cardJumpHost).toHaveAttribute('data-variant', 'secondary');
+    expect(cardJumpHost).toHaveClass('border-transparent', ...WORKBENCH_TAG_TONES.indigo.split(' '));
+    expect(cardMoreTags).toHaveAttribute('data-variant', 'secondary');
+    expect(cardMoreTags).toHaveClass('border-transparent');
+
+    await userEvent.click(cardMoreTags);
+    const cardPopover = await screen.findByRole('dialog', { name: 'connection.form.tags' });
+    const popoverVpn = within(cardPopover).getByText('vpn').closest('[data-slot="badge"]');
+    expect(popoverVpn).toHaveAttribute('data-variant', 'secondary');
+    expect(popoverVpn).toHaveClass('border-transparent', ...getWorkbenchTagToneClass('VPN').split(' '));
+    await userEvent.keyboard('{Escape}');
+
+    await userEvent.click(screen.getByRole('button', { name: 'workbench.connections.view.table' }));
+    rerender(
+      <ConnectionList
+        profiles={[profile]}
+        initialized
+        onAdd={() => {}}
+        onEdit={() => {}}
+        onDelete={() => {}}
+        onConnectTerminal={() => {}}
+        onConnectSftp={() => {}}
+        onDuplicate={() => {}}
+        onToggleFavorite={() => {}}
+        onImport={() => {}}
+        onExport={() => {}}
+      />,
+    );
+
+    const table = screen.getByRole('table', { name: 'workbench.connections.title' });
+    const tableTag = within(table).getByText('work').closest('[data-slot="badge"]');
+    const tableMoreTags = within(table).getByRole('button', { name: 'workbench.connections.moreTags' });
+
+    expect(tableTag).toHaveAttribute('data-variant', 'secondary');
+    expect(tableTag).toHaveClass('border-transparent', ...getWorkbenchTagToneClass('work').split(' '));
+    expect(tableMoreTags).toHaveAttribute('data-variant', 'secondary');
+    expect(tableMoreTags).toHaveClass('border-transparent');
+
+    await userEvent.click(tableMoreTags);
+    const tablePopover = await screen.findByRole('dialog', { name: 'connection.form.tags' });
+    const tablePopoverWork = within(tablePopover).getByText('work').closest('[data-slot="badge"]');
+    expect(tablePopoverWork).toHaveAttribute('data-variant', 'secondary');
+    expect(tablePopoverWork).toHaveClass('border-transparent', ...getWorkbenchTagToneClass('work').split(' '));
   });
 });

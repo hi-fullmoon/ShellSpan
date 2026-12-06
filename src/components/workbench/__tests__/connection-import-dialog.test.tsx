@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ConnectionImportDialog } from '../connection-import-dialog';
+import { getWorkbenchTagToneClass } from '../workbench-view-mode';
 
 vi.mock('@/hooks/useI18n', () => ({
   useI18n: () => ({
@@ -59,5 +60,12 @@ describe('ConnectionImportDialog', () => {
     }));
 
     expect(onImport).toHaveBeenCalledWith(['new']);
+
+    const sourceBadges = screen.getAllByText('openssh').map((el) => el.closest('[data-slot="badge"]'));
+    expect(sourceBadges).toHaveLength(2);
+    for (const badge of sourceBadges) {
+      expect(badge).toHaveAttribute('data-variant', 'secondary');
+      expect(badge).toHaveClass('border-transparent', ...getWorkbenchTagToneClass('openssh').split(' '));
+    }
   });
 });

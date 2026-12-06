@@ -29,6 +29,7 @@ import {
 import { Kbd } from '@/components/ui/kbd';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
+import { getWorkbenchTagToneClass } from '@/components/workbench/workbench-view-mode';
 import { cn } from '@/lib/utils';
 import type { ConnectionProfile, LocalTerminalOptions, LocalTerminalProfile } from '@/types';
 
@@ -257,33 +258,51 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
                 <Badge
                   variant="secondary"
                   className={cn(
-                    'min-w-0 max-w-24 shrink',
-                    isSelected && 'bg-background',
+                    'min-w-0 max-w-24 shrink text-foreground/85',
+                    isSelected ? 'bg-background' : 'bg-foreground/[0.06]',
                   )}
                 >
                   <span className="truncate">{group}</span>
                 </Badge>
               )}
               {tags[0] && (
-                <Badge variant="outline" className="min-w-0 max-w-24 shrink">
+                <Badge
+                  variant="secondary"
+                  className={cn('min-w-0 max-w-24 shrink', getWorkbenchTagToneClass(tags[0]))}
+                >
                   <span className="truncate">{tags[0]}</span>
                 </Badge>
               )}
               {tags[1] && (
                 <Badge
-                  variant="outline"
-                  className="hidden min-w-0 max-w-24 shrink sm:inline-flex"
+                  variant="secondary"
+                  className={cn(
+                    'hidden min-w-0 max-w-24 shrink sm:inline-flex',
+                    getWorkbenchTagToneClass(tags[1]),
+                  )}
                 >
                   <span className="truncate">{tags[1]}</span>
                 </Badge>
               )}
               {tags.length === 2 && (
-                <Badge variant="outline" className="shrink-0 sm:hidden">
+                <Badge
+                  variant="secondary"
+                  className={cn(
+                    'shrink-0 text-muted-foreground sm:hidden',
+                    isSelected ? 'bg-background' : 'bg-foreground/[0.06]',
+                  )}
+                >
                   +1
                 </Badge>
               )}
               {tags.length > 2 && (
-                <Badge variant="outline" className="shrink-0">
+                <Badge
+                  variant="secondary"
+                  className={cn(
+                    'shrink-0 text-muted-foreground',
+                    isSelected ? 'bg-background' : 'bg-foreground/[0.06]',
+                  )}
+                >
                   <span className="sm:hidden">
                     +{tags.length - 1}
                   </span>

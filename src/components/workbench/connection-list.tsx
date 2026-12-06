@@ -38,9 +38,11 @@ import {
   WORKBENCH_TABLE_LAYOUT_STORAGE_KEYS,
   WORKBENCH_TABLE_ROW_CLASS,
   WORKBENCH_TABLE_TAG_CLASS,
+  WORKBENCH_TAG_TONES,
   WORKBENCH_VIEW_STORAGE_KEYS,
   WorkbenchTableFrame,
   WorkbenchViewModeToggle,
+  getWorkbenchTagToneClass,
   useWorkbenchViewMode,
 } from './workbench-view-mode';
 import {
@@ -619,12 +621,14 @@ const ConnectionCard = React.memo<ConnectionCardProps>(
               </TooltipTrigger>
               <TooltipContent>{authLabel}</TooltipContent>
             </Tooltip>
-            {profile.jumpHost && <Badge variant="outline" className={cn('min-w-0 max-w-24 shrink',
+            {profile.jumpHost && <Badge variant="secondary" className={cn('min-w-0 max-w-24 shrink',
+              WORKBENCH_TAG_TONES.indigo,
               (profile.group || tags.length > 0) && 'hidden @min-[25rem]/connection-card:inline-flex',
             )}><span className="truncate">{t('connection.form.jumpHost')}</span></Badge>}
             {profile.group && <Badge variant="secondary" className="min-w-0 max-w-[min(6rem,40%)] shrink-0"><ConnectionText text={profile.group} /></Badge>}
             {tags[0] && (
-              <Badge variant="outline" className={cn('min-w-0 max-w-24 shrink',
+              <Badge variant="secondary" className={cn('min-w-0 max-w-24 shrink',
+                getWorkbenchTagToneClass(tags[0]),
                 tags.length > 1 && 'hidden @min-[25rem]/connection-card:inline-flex',
               )}>
                 <ConnectionText text={tags[0]} />
@@ -634,7 +638,7 @@ const ConnectionCard = React.memo<ConnectionCardProps>(
               <Popover>
                 <PopoverTrigger
                   aria-label={t('workbench.connections.moreTags', { count: tags.length })}
-                  render={<Badge variant="outline" render={<button type="button" />} />}
+                  render={<Badge variant="secondary" className="text-muted-foreground hover:bg-secondary/80 hover:text-foreground" render={<button type="button" />} />}
                 >
                   <span className="@min-[25rem]/connection-card:hidden">+{tags.length}</span>
                   <span className="hidden @min-[25rem]/connection-card:inline">+{tags.length - 1}</span>
@@ -642,7 +646,7 @@ const ConnectionCard = React.memo<ConnectionCardProps>(
                 <PopoverContent align="end">
                   <PopoverTitle>{t('connection.form.tags')}</PopoverTitle>
                   <div className="flex flex-wrap gap-1">
-                    {tags.map(tag => <Badge key={tag} variant="outline" className="min-w-0 max-w-24">
+                    {tags.map(tag => <Badge key={tag} variant="secondary" className={cn('min-w-0 max-w-24', getWorkbenchTagToneClass(tag))}>
                       <ConnectionText text={tag} />
                     </Badge>)}
                   </div>
@@ -811,7 +815,7 @@ const ConnectionTableRow = React.memo<ConnectionTableRowProps>(
                     </Badge>
                   )}
                   {tags[0] && (
-                    <Badge variant="outline" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'min-w-0 max-w-24 shrink border-app-border/75 text-muted-foreground')}>
+                    <Badge variant="secondary" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'min-w-0 max-w-24 shrink', getWorkbenchTagToneClass(tags[0]))}>
                       <ConnectionText text={tags[0]} />
                     </Badge>
                   )}
@@ -819,7 +823,7 @@ const ConnectionTableRow = React.memo<ConnectionTableRowProps>(
                     <Popover>
                       <PopoverTrigger
                         aria-label={t('workbench.connections.moreTags', { count: tags.length })}
-                        render={<Badge variant="outline" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'border-app-border/75 text-muted-foreground hover:text-foreground')} render={<button type="button" />} />}
+                        render={<Badge variant="secondary" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'bg-muted/80 text-muted-foreground hover:bg-muted hover:text-foreground')} render={<button type="button" />} />}
                       >
                         <span>+{tags.length - 1}</span>
                       </PopoverTrigger>
@@ -827,7 +831,7 @@ const ConnectionTableRow = React.memo<ConnectionTableRowProps>(
                         <PopoverTitle>{t('connection.form.tags')}</PopoverTitle>
                         <div className="flex flex-wrap gap-1">
                           {tags.map((tag) => (
-                            <Badge key={tag} variant="outline" className="min-w-0 max-w-24">
+                            <Badge key={tag} variant="secondary" className={cn('min-w-0 max-w-24', getWorkbenchTagToneClass(tag))}>
                               <ConnectionText text={tag} />
                             </Badge>
                           ))}

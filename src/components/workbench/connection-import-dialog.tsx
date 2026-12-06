@@ -12,6 +12,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { useI18n } from '@/hooks/useI18n';
 import type { ConnectionImportPreview } from '@/lib/connections/connection-import';
+import { getWorkbenchTagToneClass } from './workbench-view-mode';
 
 interface ConnectionImportDialogProps {
   open: boolean;
@@ -67,7 +68,9 @@ export const ConnectionImportDialog: React.FC<ConnectionImportDialogProps> = ({
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-1.5">
                     <span className="truncate text-sm font-medium">{candidate.name}</span>
-                    <Badge variant="outline">{candidate.source}</Badge>
+                    <Badge variant="secondary" className={getWorkbenchTagToneClass(candidate.source)}>
+                      {candidate.source}
+                    </Badge>
                     {candidate.conflict && (
                       <Badge variant="destructive">{t('workbench.connections.importConflict')}</Badge>
                     )}

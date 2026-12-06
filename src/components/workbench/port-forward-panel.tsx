@@ -82,6 +82,7 @@ import {
   WORKBENCH_TABLE_ICON_BUTTON_CLASS,
   WORKBENCH_TABLE_LAYOUT_STORAGE_KEYS,
   WORKBENCH_TABLE_ROW_CLASS,
+  WORKBENCH_TAG_TONES,
   WORKBENCH_VIEW_STORAGE_KEYS,
   WorkbenchTableFrame,
   WorkbenchViewModeToggle,
@@ -176,6 +177,12 @@ function statusVariant(
   if (status === 'starting' || status === 'stopping') return 'secondary';
   return 'outline';
 }
+
+const PORT_FORWARD_KIND_TONE: Record<PortForwardKind, string> = {
+  local: WORKBENCH_TAG_TONES.sky,
+  remote: WORKBENCH_TAG_TONES.violet,
+  dynamic: WORKBENCH_TAG_TONES.teal,
+};
 
 function statusDotClass(status: ManagedPortForwardRuntime['status'] | undefined): string {
   if (status === 'running') return 'bg-app-success';
@@ -1021,8 +1028,14 @@ export const PortForwardPanel: React.FC = () => {
 
                     <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-0.5">
                       <div className="flex min-w-0 flex-wrap items-center gap-1">
-                        <Badge variant="outline" size="sm">{t(`portForward.kind.${rule.kind}`)}</Badge>
-                        <Badge variant={rule.autoStart ? 'secondary' : 'outline'} size="sm">
+                        <Badge variant="secondary" size="sm" className={PORT_FORWARD_KIND_TONE[rule.kind]}>
+                          {t(`portForward.kind.${rule.kind}`)}
+                        </Badge>
+                        <Badge
+                          variant="secondary"
+                          size="sm"
+                          className={rule.autoStart ? WORKBENCH_TAG_TONES.emerald : 'text-muted-foreground'}
+                        >
                           {rule.autoStart ? t('portForward.mode.auto') : t('portForward.mode.manual')}
                         </Badge>
                       </div>

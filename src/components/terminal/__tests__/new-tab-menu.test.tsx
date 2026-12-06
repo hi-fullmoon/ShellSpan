@@ -1,6 +1,7 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { NewSessionDialog } from '../new-session-dialog';
+import { getWorkbenchTagToneClass } from '@/components/workbench/workbench-view-mode';
 import { useProfileStore } from '@/stores/profileStore';
 import { useAppStore } from '@/stores/appStore';
 import { useRecentProfilesStore } from '@/stores/recentProfilesStore';
@@ -364,10 +365,13 @@ describe('NewSessionDialog', () => {
 
     const firstTagBadge = screen.getByText('web').closest('[data-slot="badge"]');
     const secondTagBadge = screen.getByText('cn-shanghai').closest('[data-slot="badge"]');
-    expect(firstTagBadge).toHaveAttribute('data-variant', 'outline');
-    expect(secondTagBadge).toHaveAttribute('data-variant', 'outline');
-    expect(secondTagBadge).toHaveClass('hidden', 'sm:inline-flex');
-    expect(screen.getByText('+1').closest('[data-slot="badge"]')).toHaveClass('sm:hidden');
+    const overflowBadge = screen.getByText('+1').closest('[data-slot="badge"]');
+    expect(firstTagBadge).toHaveAttribute('data-variant', 'secondary');
+    expect(firstTagBadge).toHaveClass('border-transparent', ...getWorkbenchTagToneClass('web').split(' '));
+    expect(secondTagBadge).toHaveAttribute('data-variant', 'secondary');
+    expect(secondTagBadge).toHaveClass('hidden', 'sm:inline-flex', 'border-transparent', ...getWorkbenchTagToneClass('cn-shanghai').split(' '));
+    expect(overflowBadge).toHaveAttribute('data-variant', 'secondary');
+    expect(overflowBadge).toHaveClass('border-transparent', 'sm:hidden');
 
     fireEvent.click(screen.getByText('Production'));
     expect(mockConnect).toHaveBeenCalledTimes(1);

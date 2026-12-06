@@ -185,6 +185,30 @@ export const WORKBENCH_TABLE_DESTRUCTIVE_ICON_BUTTON_CLASS =
 export const WORKBENCH_TABLE_TAG_CLASS =
   'h-[19px] rounded-md px-1.5 text-[11px] font-normal';
 
+export const WORKBENCH_TAG_TONES = {
+  sky: 'bg-sky-500/12 text-sky-700 dark:bg-sky-400/15 dark:text-sky-300',
+  emerald: 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300',
+  violet: 'bg-violet-500/12 text-violet-700 dark:bg-violet-400/15 dark:text-violet-300',
+  amber: 'bg-amber-500/14 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300',
+  rose: 'bg-rose-500/12 text-rose-700 dark:bg-rose-400/15 dark:text-rose-300',
+  teal: 'bg-teal-500/12 text-teal-700 dark:bg-teal-400/15 dark:text-teal-300',
+  indigo: 'bg-indigo-500/12 text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300',
+} as const;
+
+export type WorkbenchTagTone = keyof typeof WORKBENCH_TAG_TONES;
+
+const WORKBENCH_TAG_TONE_LIST: readonly string[] = Object.values(WORKBENCH_TAG_TONES);
+
+export function getWorkbenchTagToneClass(value: string): string {
+  const normalized = value.trim().toLowerCase();
+  let hash = 2166136261;
+  for (let i = 0; i < normalized.length; i += 1) {
+    hash ^= normalized.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return WORKBENCH_TAG_TONE_LIST[(hash >>> 0) % WORKBENCH_TAG_TONE_LIST.length];
+}
+
 export function WorkbenchSortableHead<TColumn extends string>({
   column,
   label,

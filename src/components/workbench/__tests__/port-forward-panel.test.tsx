@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PortForwardPanel } from '../port-forward-panel';
 import {
+  WORKBENCH_TAG_TONES,
   WORKBENCH_VIEW_STORAGE_KEYS,
   readWorkbenchViewMode,
   saveWorkbenchViewMode,
@@ -403,5 +404,23 @@ describe('PortForwardPanel', () => {
     unmount();
     render(<PortForwardPanel />);
     expect(screen.getByRole('table', { name: 'workbench.portForwards.title' })).toBeInTheDocument();
+  });
+
+  it('renders port-forward kind and start-mode attributes as borderless tinted badges', () => {
+    render(<PortForwardPanel />);
+
+    const localBadge = screen.getAllByText('portForward.kind.local')[0].closest('[data-slot="badge"]');
+    const dynamicBadge = screen.getByText('portForward.kind.dynamic').closest('[data-slot="badge"]');
+    const autoBadge = screen.getByText('portForward.mode.auto').closest('[data-slot="badge"]');
+    const manualBadge = screen.getAllByText('portForward.mode.manual')[0].closest('[data-slot="badge"]');
+
+    expect(localBadge).toHaveAttribute('data-variant', 'secondary');
+    expect(localBadge).toHaveClass('border-transparent', ...WORKBENCH_TAG_TONES.sky.split(' '));
+    expect(dynamicBadge).toHaveAttribute('data-variant', 'secondary');
+    expect(dynamicBadge).toHaveClass('border-transparent', ...WORKBENCH_TAG_TONES.teal.split(' '));
+    expect(autoBadge).toHaveAttribute('data-variant', 'secondary');
+    expect(autoBadge).toHaveClass('border-transparent', ...WORKBENCH_TAG_TONES.emerald.split(' '));
+    expect(manualBadge).toHaveAttribute('data-variant', 'secondary');
+    expect(manualBadge).toHaveClass('border-transparent', 'text-muted-foreground');
   });
 });
