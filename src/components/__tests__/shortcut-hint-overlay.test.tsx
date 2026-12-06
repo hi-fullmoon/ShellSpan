@@ -105,7 +105,19 @@ describe('ShortcutHintOverlay', () => {
     expect(hiddenBadge).toBeNull();
 
     // Non-anchored contextual items appear in the bottom HUD without duplicating anchored badges.
-    expect(document.querySelector('[data-slot="shortcut-hint-hud-item"][data-shortcut-hint-action="openCommandPalette"]')?.textContent).toContain('⇧P');
+    const holdHud = document.querySelector<HTMLElement>('[data-slot="shortcut-hint-hud"]');
+    const commandPaletteItem = document.querySelector<HTMLElement>(
+      '[data-slot="shortcut-hint-hud-item"][data-shortcut-hint-action="openCommandPalette"]',
+    );
+    expect(holdHud?.className).toContain('px-2');
+    expect(holdHud?.className).toContain('py-1.5');
+    expect(holdHud?.querySelector('[data-slot="kbd"]')?.className).toContain('h-[18px]');
+    expect(holdHud?.querySelector('[data-slot="kbd"]')?.className).toContain('rounded-[4px]');
+    expect(commandPaletteItem?.textContent).toContain('⇧P');
+    expect(commandPaletteItem?.className).toContain('gap-1.5');
+    expect(commandPaletteItem?.parentElement?.className).toContain('min-w-0');
+    expect(commandPaletteItem?.parentElement?.className).toContain('gap-3');
+    expect(commandPaletteItem?.querySelector('[data-slot="kbd"]')?.className).toContain('h-[18px]');
     expect(document.querySelector('[data-slot="shortcut-hint-hud-item"][data-shortcut-hint-action="openTerminal"]')).toBeNull();
 
     // Pressing Shift narrows hints to mod+shift+ bindings and strips the held ⇧ prefix.
@@ -174,6 +186,16 @@ describe('ShortcutHintOverlay', () => {
     const badges = document.querySelectorAll<HTMLElement>('[data-slot="shortcut-hint-badge"][data-shortcut-hint-action="findSftp"]');
     expect(badges).toHaveLength(1);
     expect(badges[0].style.left).toBe('614px');
+
+    // Multi-row contextual HUD (SFTP has >3 items) shares the same compact padding and spacing tokens.
+    const sftpHoldHud = document.querySelector<HTMLElement>('[data-slot="shortcut-hint-hud"]');
+    const sftpHudItem = document.querySelector<HTMLElement>('[data-slot="shortcut-hint-hud-item"]');
+    expect(sftpHoldHud?.className).toContain('px-2');
+    expect(sftpHoldHud?.className).toContain('py-1.5');
+    expect(sftpHoldHud?.className).toContain('gap-1.5');
+    expect(sftpHudItem?.parentElement?.className).toContain('min-w-0');
+    expect(sftpHudItem?.parentElement?.className).toContain('gap-x-3.5');
+    expect(sftpHudItem?.querySelector('[data-slot="kbd"]')?.className).toContain('h-[18px]');
   });
 
   it('defaults sftpOpenTerminalHere to the remote pane when neither remote pane is focused and supports center-end placement', () => {
@@ -248,10 +270,16 @@ describe('ShortcutHintOverlay', () => {
 
     const hud = document.querySelector<HTMLElement>('[data-slot="terminal-leader-hud"]');
     expect(hud).not.toBeNull();
+    expect(hud?.className).toContain('px-2');
+    expect(hud?.className).toContain('pt-1.5');
+    expect(hud?.className).toContain('pb-1');
     const splitButton = hud?.querySelector<HTMLButtonElement>(
       '[data-slot="terminal-leader-hud-item"][data-shortcut-hint-action="terminalSplitRight"]',
     );
     expect(splitButton?.textContent).toContain('V');
+    expect(splitButton?.className).toContain('px-1');
+    expect(splitButton?.className).toContain('py-0.5');
+    expect(splitButton?.querySelector('[data-slot="kbd"]')?.className).toContain('h-[18px]');
 
     // Clicking an item executes the command and dismisses the HUD.
     act(() => {

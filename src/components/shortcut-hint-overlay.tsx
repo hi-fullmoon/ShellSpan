@@ -494,7 +494,7 @@ export const ShortcutHintOverlay: React.FC = () => {
               >
                 <Kbd
                   className={cn(
-                    'h-[18px] min-w-[18px] gap-0.5 rounded-[5px] border border-border/70 bg-popover/95 px-1 text-[10px] leading-none font-semibold text-popover-foreground shadow-[var(--shadow-card)] backdrop-blur-sm',
+                    'h-[18px] min-w-[18px] gap-0.5 rounded-[4px] border border-border/70 bg-popover/95 px-1 text-[10px] leading-none font-semibold text-popover-foreground shadow-[var(--shadow-card)] backdrop-blur-sm',
                     anchor.keys.length > 1 && 'px-1.5',
                     highlighted && 'border-primary/70 bg-primary text-primary-foreground',
                   )}
@@ -514,24 +514,24 @@ export const ShortcutHintOverlay: React.FC = () => {
               <div
                 data-slot="shortcut-hint-hud"
                 className={cn(
-                  'w-fit max-w-full rounded-lg border border-border/70 bg-popover/95 text-xs text-popover-foreground shadow-[var(--shadow-card)] backdrop-blur-md animate-in fade-in-0 slide-in-from-bottom-2 duration-150',
+                  'w-fit max-w-full rounded-lg border border-border/70 bg-popover/95 text-xs text-popover-foreground shadow-[var(--shadow-card)] backdrop-blur-md animate-in fade-in-0 slide-in-from-bottom-2 duration-100',
                   compactHudSingleRow
-                    ? 'flex items-center gap-2.5 px-2.5 py-1.5'
-                    : 'flex flex-col gap-2 px-3 py-2 xl:flex-row xl:items-center xl:gap-2.5 xl:px-2.5 xl:py-1.5',
+                    ? 'flex items-center gap-2 px-2 py-1.5'
+                    : 'flex flex-col gap-1.5 px-2 py-1.5 xl:flex-row xl:items-center xl:gap-2',
                 )}
               >
                 <div
                   className={cn(
                     'flex shrink-0 items-center',
-                    !compactHudSingleRow && 'border-b border-border/60 pb-1.5 xl:border-b-0 xl:border-r xl:pb-0 xl:pr-2.5',
-                    compactHudSingleRow && 'border-r border-border/60 pr-2.5',
+                    !compactHudSingleRow && 'border-b border-border/60 pb-1.5 xl:border-b-0 xl:border-r xl:pb-0 xl:pr-2',
+                    compactHudSingleRow && 'border-r border-border/60 pr-2',
                   )}
                 >
                   <KbdGroup className="gap-0.5">
                     {heldModifierLabels.map((label) => (
                       <Kbd
                         key={label}
-                        className="h-5 min-w-5 rounded-[5px] bg-muted px-1.5 text-[11px] leading-none font-semibold text-foreground ring-1 ring-inset ring-border/50"
+                        className="h-[18px] min-w-[18px] rounded-[4px] bg-muted px-1 text-[10px] leading-none font-semibold text-foreground ring-1 ring-inset ring-border/50"
                       >
                         {label}
                       </Kbd>
@@ -540,9 +540,10 @@ export const ShortcutHintOverlay: React.FC = () => {
                 </div>
                 <div
                   className={cn(
+                    'min-w-0',
                     compactHudSingleRow
-                      ? 'flex items-center gap-3.5'
-                      : 'grid grid-cols-2 gap-x-5 gap-y-1.5 sm:grid-cols-3 xl:flex xl:items-center xl:gap-x-3.5 xl:gap-y-0',
+                      ? 'flex items-center gap-3'
+                      : 'grid grid-cols-2 gap-x-3.5 gap-y-1.5 sm:grid-cols-3 xl:flex xl:items-center xl:gap-x-3 xl:gap-y-0',
                   )}
                 >
                   {hudItems.map((item) => {
@@ -554,11 +555,14 @@ export const ShortcutHintOverlay: React.FC = () => {
                         data-shortcut-hint-action={item.action}
                         data-shortcut-hint-matched={item.matchesSecondary ? 'true' : 'false'}
                         className={cn(
-                          'flex min-w-0 items-center justify-between gap-2 whitespace-nowrap transition-opacity duration-100 xl:justify-start xl:gap-1.5',
+                          'flex min-w-0 items-center whitespace-nowrap transition-opacity duration-100',
+                          compactHudSingleRow
+                            ? 'gap-1.5'
+                            : 'justify-between gap-2 xl:justify-start xl:gap-1.5',
                           !item.matchesSecondary && 'opacity-30',
                         )}
                       >
-                        <span className="truncate text-xs leading-none text-muted-foreground">
+                        <span className="truncate text-[11px] leading-none text-muted-foreground">
                           {t(item.labelKey)}
                         </span>
                         <KbdGroup className="shrink-0 gap-0.5">
@@ -566,7 +570,7 @@ export const ShortcutHintOverlay: React.FC = () => {
                             <Kbd
                               key={`${key}-${index}`}
                               className={cn(
-                                'h-5 min-w-5 rounded-[5px] bg-muted/85 px-1 text-[11px] leading-none font-medium text-foreground ring-1 ring-inset ring-border/50',
+                                'h-[18px] min-w-[18px] rounded-[4px] bg-muted/85 px-1 text-[10px] leading-none font-medium text-foreground ring-1 ring-inset ring-border/50',
                                 highlighted && 'bg-primary text-primary-foreground ring-primary/60',
                               )}
                             >
@@ -592,21 +596,21 @@ export const ShortcutHintOverlay: React.FC = () => {
             data-slot="terminal-leader-hud"
             onPointerEnter={pauseTerminalLeaderTimeout}
             onPointerLeave={resumeTerminalLeaderTimeout}
-            className="pointer-events-auto flex w-fit max-w-full flex-col gap-2 rounded-lg border border-border/70 bg-popover/95 px-3 py-2.5 text-xs text-popover-foreground shadow-[var(--shadow-card)] backdrop-blur-md animate-in fade-in-0 slide-in-from-bottom-2 duration-100"
+            className="pointer-events-auto flex w-fit max-w-full flex-col gap-1 rounded-lg border border-border/70 bg-popover/95 px-2 pt-1.5 pb-1 text-xs text-popover-foreground shadow-[var(--shadow-card)] backdrop-blur-md animate-in fade-in-0 slide-in-from-bottom-2 duration-100"
           >
-            <div className="flex items-center justify-between gap-4 border-b border-border/60 pb-2">
-              <div className="flex items-center gap-1.5">
+            <div className="flex items-center justify-between gap-3 border-b border-border/60 pb-1.5">
+              <div className="flex items-center gap-1">
                 <KbdGroup className="gap-0.5">
                   {leaderPrefixKeys.map((key) => (
                     <Kbd
                       key={key}
-                      className="h-5 min-w-5 rounded-[5px] bg-muted px-1.5 text-[11px] leading-none font-semibold text-foreground ring-1 ring-inset ring-border/50"
+                      className="h-[18px] min-w-[18px] rounded-[4px] bg-muted px-1 text-[10px] leading-none font-semibold text-foreground ring-1 ring-inset ring-border/50"
                     >
                       {key}
                     </Kbd>
                   ))}
                 </KbdGroup>
-                <span className="text-xs leading-none font-medium text-foreground">
+                <span className="text-[11px] leading-none font-medium text-foreground">
                   {t('settings.shortcuts.leaderPrefix')}
                 </span>
               </div>
@@ -614,15 +618,15 @@ export const ShortcutHintOverlay: React.FC = () => {
                 type="button"
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={resetTerminalLeader}
-                className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
+                className="-my-0.5 -mr-1 flex shrink-0 cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
               >
                 <span className="text-[11px] leading-none">{t('common.cancel')}</span>
-                <Kbd className="h-5 min-w-5 rounded-[5px] bg-muted/85 px-1.5 text-[11px] leading-none font-medium text-foreground ring-1 ring-inset ring-border/50">
+                <Kbd className="h-[18px] min-w-[18px] rounded-[4px] bg-muted/85 px-1 text-[10px] leading-none font-medium text-foreground ring-1 ring-inset ring-border/50">
                   Esc
                 </Kbd>
               </button>
             </div>
-            <div className="-mx-1.5 grid grid-cols-2 gap-x-4 gap-y-0.5 sm:grid-cols-3 md:grid-cols-4">
+            <div className="-mx-1 grid grid-cols-2 gap-x-1.5 gap-y-0.5 sm:grid-cols-3 md:grid-cols-4">
               {leaderItems.map((item) => (
                 <button
                   key={item.action}
@@ -631,16 +635,16 @@ export const ShortcutHintOverlay: React.FC = () => {
                   data-shortcut-hint-action={item.action}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => executeTerminalLeaderAction(item.action)}
-                  className="group/leader-item flex min-w-0 cursor-pointer items-center justify-between gap-3 rounded-md px-1.5 py-1 text-left whitespace-nowrap transition-colors hover:bg-accent/70"
+                  className="group/leader-item flex min-w-0 cursor-pointer items-center justify-between gap-2 rounded px-1 py-0.5 text-left whitespace-nowrap transition-colors hover:bg-accent/70"
                 >
-                  <span className="truncate text-xs leading-none text-muted-foreground transition-colors group-hover/leader-item:text-foreground">
+                  <span className="truncate text-[11px] leading-none text-muted-foreground transition-colors group-hover/leader-item:text-foreground">
                     {item.label}
                   </span>
                   <KbdGroup className="shrink-0 gap-0.5">
                     {item.keys.map((key, index) => (
                       <Kbd
                         key={`${key}-${index}`}
-                        className="h-5 min-w-5 rounded-[5px] bg-muted/85 px-1 text-[11px] leading-none font-medium text-foreground ring-1 ring-inset ring-border/50"
+                        className="h-[18px] min-w-[18px] rounded-[4px] bg-muted/85 px-1 text-[10px] leading-none font-medium text-foreground ring-1 ring-inset ring-border/50"
                       >
                         {key}
                       </Kbd>
