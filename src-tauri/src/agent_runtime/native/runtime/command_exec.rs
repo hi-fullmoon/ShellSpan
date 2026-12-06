@@ -817,6 +817,7 @@ impl NativeToolEngine {
     ) -> Result<AgentToolResultNative, String> {
         use crate::remote_sandbox::{CommandOutcome, CommandState};
         let connection = connection_for_remote_target(&call.target, database, credentials)?;
+        let extra_domains = self.session_sandbox_domains(&context.request.user_session_id);
         let outcome = crate::remote_sandbox::execute_command(
             database,
             binding,
@@ -825,8 +826,27 @@ impl NativeToolEngine {
             command,
             timeout,
             cancellation,
+            &extra_domains,
         );
         let mut result = completed_result(&context.request, call, effect, "", json!(null), false);
+        let strict_l3 = binding
+            .state
+            .policy
+            .as_ref()
+            .is_some_and(crate::remote_sandbox::Policy::is_strict_l3);
+        let sandbox_kind = binding
+            .state
+            .policy
+            .as_ref()
+            .map(|p| match p.mode {
+                crate::remote_sandbox::Mode::ClientReadOnly => "sshClientReadOnly",
+                crate::remote_sandbox::Mode::GuardedOps => "sshGuardedOps",
+                crate::remote_sandbox::Mode::WorkspaceWrite if !p.is_strict_l3() => {
+                    "bubblewrapLightweight"
+                }
+                _ => "bubblewrap",
+            })
+            .unwrap_or("bubblewrap");
         match outcome {
             CommandOutcome::Confirmed {
                 state,
@@ -834,6 +854,8 @@ impl NativeToolEngine {
                 stdout,
                 stderr,
                 truncated,
+                redacted_count,
+                blocked_domains,
             } => {
                 (result.status, result.summary) = match state {
                     CommandState::Exited => (
@@ -858,10 +880,37 @@ impl NativeToolEngine {
                     ),
                 };
                 result.truncated = Some(truncated);
-                result.data = Some(
-                    json!({"channel":"direct","sandbox":"bubblewrap","state":state,"exitCode":exit_code,"stdout":stdout,"stderr":stderr,"terminationConfirmed":true,"truncated":truncated}),
-                );
+                let mut payload = json!({
+                    "channel": "direct",
+                    "sandbox": sandbox_kind,
+                    "remoteProfileId": binding.profile_id,
+                    "strictL3": strict_l3,
+                    "state": state,
+                    "exitCode": exit_code,
+                    "stdout": stdout,
+                    "stderr": stderr,
+                    "terminationConfirmed": true,
+                    "truncated": truncated,
+                });
+                if redacted_count > 0 {
+                    payload["redactedCount"] = json!(redacted_count);
+                }
+                result.data = Some(payload);
                 attach_sandbox_violation_diagnostic(&mut result);
+                if !blocked_domains.is_empty() {
+                    if let Some(obj) = result.data.as_mut().and_then(Value::as_object_mut) {
+                        obj.insert(
+                            "sandboxViolation".into(),
+                            json!({
+                                "category": "networkBlocked",
+                                "blockedDomains": blocked_domains,
+                                "remoteProfileId": binding.profile_id,
+                                "strictL3": strict_l3,
+                                "hint": "Blocked by remote sandbox domain allowlist proxy.",
+                            }),
+                        );
+                    }
+                }
             }
             CommandOutcome::NotStarted(error) => {
                 result.status = if cancellation.is_cancelled() {
@@ -870,7 +919,7 @@ impl NativeToolEngine {
                     AgentToolResultStatusNative::Failed
                 };
                 result.summary = error;
-                result.data = Some(json!({"started":false,"sandbox":"bubblewrap"}));
+                result.data = Some(json!({"started":false,"sandbox":sandbox_kind}));
             }
             CommandOutcome::Uncertain => {
                 result.status = AgentToolResultStatusNative::Uncertain;

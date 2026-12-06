@@ -20,7 +20,7 @@ import {
   useSessionSandboxDomainsStore,
 } from '@/lib/terminal/sandbox-terminal';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
-import type { LocalSandboxPtyBinding, SandboxMode } from '@/types';
+import type { LocalSandboxPtyBinding, SandboxMode, SandboxPolicy } from '@/types';
 import type { AgentSessionTarget } from '@/types/agent-session';
 
 interface SandboxStatusBadgeProps {
@@ -62,7 +62,7 @@ export function SandboxStatusBadge({
   const sessionSandboxDomains = useSessionSandboxDomainsStore((state) => (
     sessionId ? (state.domainsBySession[sessionId] ?? EMPTY_SANDBOX_DOMAINS) : EMPTY_SANDBOX_DOMAINS
   ));
-  const [loadedRemoteMode, setLoadedRemoteMode] = useState<SandboxMode | null>(null);
+  const [loadedRemotePolicy, setLoadedRemotePolicy] = useState<SandboxPolicy | null>(null);
   const [workspaceInfo, setWorkspaceInfo] = useState<SandboxWorkspaceSourceInfo | null>(null);
   const [open, setOpen] = useState(false);
   const [copiedPath, setCopiedPath] = useState(false);
@@ -79,17 +79,17 @@ export function SandboxStatusBadge({
   const remoteProfileId = isRemoteSandbox ? (target?.profileId ?? null) : null;
 
   useEffect(() => {
-    if (remoteSandboxMode !== undefined || !remoteProfileId || !isTauriRuntime()) {
-      setLoadedRemoteMode(null);
+    if (!remoteProfileId || !isTauriRuntime()) {
+      setLoadedRemotePolicy(null);
       return;
     }
     let cancelled = false;
     void invokeGetProfileSandbox(remoteProfileId)
       .then((result) => {
-        if (!cancelled) setLoadedRemoteMode(result.policy?.mode ?? null);
+        if (!cancelled) setLoadedRemotePolicy(result.policy ?? null);
       })
       .catch(() => {
-        if (!cancelled) setLoadedRemoteMode(null);
+        if (!cancelled) setLoadedRemotePolicy(null);
       });
     return () => {
       cancelled = true;
@@ -118,7 +118,14 @@ export function SandboxStatusBadge({
   if (!target) return null;
   if (!localKind && !isRemoteSandbox) return null;
 
-  const effectiveRemoteMode = remoteSandboxMode !== undefined ? remoteSandboxMode : loadedRemoteMode;
+  const effectiveRemoteMode = remoteSandboxMode !== undefined
+    ? remoteSandboxMode
+    : (loadedRemotePolicy?.mode ?? null);
+  const isRemoteLightweight = effectiveRemoteMode === 'workspaceWrite'
+    && loadedRemotePolicy?.strictL3 === false;
+  const remoteAllowlistEnabled = isRemoteLightweight
+    && loadedRemotePolicy?.network?.mode === 'allowlist';
+  const remoteCustomCount = loadedRemotePolicy?.network?.customDomains?.length ?? 0;
 
   const backendLabel = localKind === 'macNono'
     ? t('ai.sandboxStatus.backend.macNono')
@@ -126,11 +133,15 @@ export function SandboxStatusBadge({
       ? t('ai.sandboxStatus.backend.windowsAppContainer')
       : effectiveRemoteMode === 'clientReadOnly'
         ? t('ai.sandboxStatus.backend.remoteClientReadOnly')
-        : effectiveRemoteMode === 'readOnly'
-          ? t('ai.sandboxStatus.backend.remoteBubblewrapReadOnly')
-          : effectiveRemoteMode === 'workspaceWrite'
-            ? t('ai.sandboxStatus.backend.remoteBubblewrapWrite')
-            : t('ai.sandboxStatus.backend.remote');
+        : effectiveRemoteMode === 'guardedOps'
+          ? t('ai.sandboxStatus.backend.remoteGuardedOps')
+          : effectiveRemoteMode === 'readOnly'
+            ? t('ai.sandboxStatus.backend.remoteBubblewrapReadOnly')
+            : isRemoteLightweight
+              ? t('ai.sandboxStatus.backend.remoteBubblewrapLightweight')
+              : effectiveRemoteMode === 'workspaceWrite'
+                ? t('ai.sandboxStatus.backend.remoteBubblewrapWrite')
+                : t('ai.sandboxStatus.backend.remote');
 
   const liveLocalEffective = effectiveSandboxNetworkPolicy(
     networkMode,
@@ -153,15 +164,23 @@ export function SandboxStatusBadge({
     ? t('ai.sandboxStatus.networkDevRegistries')
     : localKind === 'macNono' && effectiveLocalNetworkMode === 'customAllowlist' && effectiveLocalAllowlistCount > 0
       ? t('ai.sandboxStatus.networkCustomAllowlist', { count: effectiveLocalAllowlistCount })
-      : !localKind && effectiveRemoteMode === 'clientReadOnly'
-        ? t('ai.sandboxStatus.networkClientReadOnly')
-        : t('ai.sandboxStatus.networkBlocked');
+      : !localKind && remoteAllowlistEnabled && remoteCustomCount > 0
+        ? t('ai.sandboxStatus.networkCustomAllowlist', { count: remoteCustomCount })
+        : !localKind && remoteAllowlistEnabled && loadedRemotePolicy?.network?.includeDevRegistries
+          ? t('ai.sandboxStatus.networkDevRegistries')
+          : !localKind && effectiveRemoteMode === 'clientReadOnly'
+            ? t('ai.sandboxStatus.networkClientReadOnly')
+            : !localKind && effectiveRemoteMode === 'guardedOps'
+              ? t('ai.sandboxStatus.networkGuardedOps')
+              : t('ai.sandboxStatus.networkBlocked');
 
   const boundaryHint = localKind
     ? t('ai.sandboxStatus.localBoundaryHint')
     : effectiveRemoteMode === 'clientReadOnly'
       ? t('ai.sandboxStatus.remoteClientReadOnlyHint')
-      : t('ai.sandboxStatus.remoteBoundaryHint');
+      : effectiveRemoteMode === 'guardedOps'
+        ? t('ai.sandboxStatus.remoteGuardedOpsHint')
+        : t('ai.sandboxStatus.remoteBoundaryHint');
 
   const workspacePath = localKind ? (target.cwd ?? target.localRoot ?? '') : (target.rootPath ?? '');
   const displayWorkspacePath = formatSandboxWorkspacePath(workspacePath, Boolean(localKind));

@@ -84,10 +84,32 @@ describe('SandboxStatusBadge', () => {
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: /SSH Read-only \(L1\)/i }));
-    expect(await screen.findByText('SSH Read-only (L1)')).toBeInTheDocument();
-    expect(screen.getByText('Client read-only guard (no remote shell)')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /SSH Read-only Diagnostics/i }));
+    expect(await screen.findByText('SSH Read-only Diagnostics')).toBeInTheDocument();
+    expect(screen.getByText('Read-only diagnostic guard (edits require confirmation)')).toBeInTheDocument();
     expect(screen.getByText('/etc/nginx')).toBeInTheDocument();
+  });
+
+  it('shows guarded operations posture for zero-config SSH sessions', async () => {
+    useAppStore.setState({ locale: 'en-US' });
+    await initI18n('en-US');
+    const user = userEvent.setup();
+    render(
+      <SandboxStatusBadge
+        remoteSandboxMode="guardedOps"
+        target={{
+          kind: 'remote',
+          targetId: 'remote-2',
+          sessionId: 'term-3',
+          rootPath: '/etc/nginx',
+          remoteSandboxRequired: true,
+        }}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: /SSH Guarded Ops/i }));
+    expect(await screen.findByText('SSH Guarded Ops')).toBeInTheDocument();
+    expect(screen.getByText('Standard SSH (pre-write Diff + snapshot rollback)')).toBeInTheDocument();
   });
 
   it('reflects active macOS sandbox proxy network policy in the popover', async () => {
@@ -282,5 +304,124 @@ describe('SandboxStatusBadge', () => {
     expect(header).toBeInTheDocument();
     expect(header?.querySelector('[data-slot="ai-sandbox-status-trigger"]')).toBeInTheDocument();
     expect(screen.getByText('Sandbox')).toBeInTheDocument();
+  });
+
+  it('supports adding blocked remote sandbox domains to the connection allowlist, hides actions in strict L3, and displays secret redaction count', async () => {
+    useAppStore.setState({ locale: 'en-US' });
+    await initI18n('en-US');
+    const appendSpy = vi
+      .spyOn(tauri, 'invokeAppendProfileSandboxDomain')
+      .mockResolvedValue({
+        binding: 'b2',
+        policy: {
+          mode: 'workspaceWrite',
+          workspace: '/opt/apps/api',
+          strictL3: false,
+          network: {
+            mode: 'allowlist',
+            includeDevRegistries: true,
+            customDomains: ['mirrors.aliyun.com'],
+          },
+        },
+      });
+    const user = userEvent.setup();
+    const nodes: AiConversationNode[] = [
+      {
+        kind: 'tool',
+        key: 'tool:remote-1',
+        sourceKind: 'agent',
+        sessionId: 'sess-remote',
+        turnId: 'turn-1',
+        stepId: 'step-1',
+        firstSeq: 1,
+        lastSeq: 2,
+        timestamp: '2026-12-06T12:00:00.000Z',
+        callId: 'remote-1',
+        name: 'exec_command',
+        nativeName: 'exec_command',
+        title: null,
+        summary: '',
+        state: 'failed',
+        effect: 'stateChange',
+        durationMs: 200,
+        detailRef: { kind: 'agentTool', sessionId: 'sess-remote', callId: 'remote-1' },
+        evidenceRefs: [],
+        input: { command: 'pip install stripe' },
+        output: {
+          channel: 'direct',
+          sandbox: 'bubblewrapLightweight',
+          remoteProfileId: 'profile-dev',
+          strictL3: false,
+          exitCode: 1,
+          stderr: 'HTTP 403 Forbidden',
+          redactedCount: 2,
+          sandboxViolation: {
+            category: 'networkBlocked',
+            blockedDomains: ['mirrors.aliyun.com'],
+            remoteProfileId: 'profile-dev',
+            strictL3: false,
+            hint: 'Blocked by remote sandbox domain allowlist proxy.',
+          },
+        },
+        error: null,
+        target: null,
+        idempotency: 'no',
+        approval: null,
+      },
+      {
+        kind: 'tool',
+        key: 'tool:remote-l3',
+        sourceKind: 'agent',
+        sessionId: 'sess-remote-l3',
+        turnId: 'turn-1',
+        stepId: 'step-2',
+        firstSeq: 3,
+        lastSeq: 4,
+        timestamp: '2026-12-06T12:00:01.000Z',
+        callId: 'remote-l3',
+        name: 'exec_command',
+        nativeName: 'exec_command',
+        title: null,
+        summary: '',
+        state: 'failed',
+        effect: 'stateChange',
+        durationMs: 150,
+        detailRef: { kind: 'agentTool', sessionId: 'sess-remote-l3', callId: 'remote-l3' },
+        evidenceRefs: [],
+        input: { command: 'curl https://evil.example.com' },
+        output: {
+          channel: 'direct',
+          sandbox: 'bubblewrap',
+          remoteProfileId: 'profile-prod',
+          strictL3: true,
+          exitCode: 7,
+          stderr: 'Network is unreachable',
+          sandboxViolation: {
+            category: 'networkBlocked',
+            blockedDomains: ['evil.example.com'],
+            remoteProfileId: 'profile-prod',
+            strictL3: true,
+            hint: 'Blocked by strict L3 sandbox.',
+          },
+        },
+        error: null,
+        target: null,
+        idempotency: 'no',
+        approval: null,
+      },
+    ];
+
+    render(<AiConversation nodes={nodes} status="idle" throughSeq={4} />);
+
+    await user.click(screen.getByRole('button', { name: /pip install stripe/i }));
+    expect(await screen.findByText('Redacted 2 sensitive secret(s)')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Add to connection allowlist' }));
+    await waitFor(() => expect(appendSpy).toHaveBeenCalledWith('profile-dev', 'mirrors.aliyun.com'));
+
+    await user.click(screen.getByRole('button', { name: /curl https:\/\/evil\.example\.com/i }));
+    expect(await screen.findByText('Blocked domains: evil.example.com')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Allow evil\.example\.com/i })).not.toBeInTheDocument();
+
+    appendSpy.mockRestore();
   });
 });

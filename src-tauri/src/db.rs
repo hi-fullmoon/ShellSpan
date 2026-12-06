@@ -580,6 +580,49 @@ impl Database {
         Ok(())
     }
 
+    pub(crate) fn append_profile_sandbox_domain(
+        &self,
+        id: &str,
+        domain: &str,
+    ) -> Result<crate::remote_sandbox::ProfileSandbox, String> {
+        let normalized = crate::agent_runtime::normalize_domain_rule(domain)
+            .ok_or_else(|| format!("SANDBOX_NETWORK_INVALID: invalid domain rule '{domain}'"))?;
+        let conn = self.conn.lock().map_err(|_| "database lock unavailable")?;
+        let current = Self::read_profile_sandbox(&conn, id)?;
+        let mut policy = current.policy.ok_or_else(|| {
+            "SANDBOX_POLICY_MISSING: remote sandbox is not configured".to_string()
+        })?;
+        if policy.is_strict_l3() {
+            return Err(
+                "SANDBOX_STRICT_LOCKED: strict L3 sandbox does not allow dynamic domain allowlisting"
+                    .into(),
+            );
+        }
+        if !policy.uses_lightweight_bwrap() {
+            return Err(
+                "SANDBOX_NETWORK_UNSUPPORTED: domain allowlist is only applicable to sandbox isolation mode"
+                    .into(),
+            );
+        }
+        let mut network = policy.network.unwrap_or_default();
+        network.mode = crate::remote_sandbox::RemoteNetworkMode::Allowlist;
+        let mut existing = network.normalized_custom_domains();
+        if !existing.contains(&normalized) {
+            existing.push(normalized);
+        }
+        network.custom_domains = existing;
+        network.validate()?;
+        policy.network = Some(network);
+        policy.validate()?;
+        conn.execute(
+            "INSERT INTO profile_sandbox (profile_id, revision, policy_json, was_configured)
+             VALUES (?1, ?2, ?3, 1)
+             ON CONFLICT(profile_id) DO UPDATE SET revision=excluded.revision, policy_json=excluded.policy_json, was_configured=1",
+            params![id, uuid::Uuid::new_v4().to_string(), serde_json::to_string(&Some(&policy)).map_err(|e| e.to_string())?],
+        ).map_err(|e| e.to_string())?;
+        Self::read_profile_sandbox(&conn, id)
+    }
+
     pub(crate) fn endpoint_has_sandbox(
         &self,
         host: &str,

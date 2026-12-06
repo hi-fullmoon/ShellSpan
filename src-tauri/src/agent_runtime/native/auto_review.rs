@@ -32,12 +32,24 @@ pub(crate) struct ApprovalReview {
     pub(crate) command: Option<ReviewedReadCommand>,
 }
 
+#[cfg(test)]
 pub(crate) fn review_call(
     mode: AgentPermissionModeNative,
     call: &AgentToolCallNative,
     effect: &AgentObservedEffectNative,
     scope: &CallPolicyScopeNative,
     managed_workspace: Option<&Path>,
+) -> ApprovalReview {
+    review_call_with_remote_sandbox(mode, call, effect, scope, managed_workspace, None)
+}
+
+pub(crate) fn review_call_with_remote_sandbox(
+    mode: AgentPermissionModeNative,
+    call: &AgentToolCallNative,
+    effect: &AgentObservedEffectNative,
+    scope: &CallPolicyScopeNative,
+    managed_workspace: Option<&Path>,
+    remote_sandbox: Option<&crate::remote_sandbox::Policy>,
 ) -> ApprovalReview {
     if call.tool_name == "exec_command"
         && matches!(
@@ -115,6 +127,11 @@ pub(crate) fn review_call(
             }
         }
     }
+    if let Some(remote_policy) = remote_sandbox {
+        if let Some(review) = review_remote_sandbox_call(call, scope, remote_policy) {
+            return review;
+        }
+    }
     // A generic read-only classification does not prove paths or side effects.
     let requires_approval = !matches!(call.tool_name.as_str(), "wait_process" | "kill_process");
     ApprovalReview {
@@ -125,6 +142,93 @@ pub(crate) fn review_call(
             "owned_process_lifecycle"
         },
         command: None,
+    }
+}
+
+fn review_remote_sandbox_call(
+    call: &AgentToolCallNative,
+    scope: &CallPolicyScopeNative,
+    policy: &crate::remote_sandbox::Policy,
+) -> Option<ApprovalReview> {
+    if !matches!(&call.target, AgentToolTargetNative::Remote { .. }) {
+        return None;
+    }
+    if scope.sensitive_path_count > 0 || scope.critical_path_count > 0 {
+        return None;
+    }
+    let is_remote_command = matches!(
+        call.tool_name.as_str(),
+        "exec_command" | "run_terminal_command"
+    );
+    let command_text = call
+        .arguments
+        .get("command")
+        .and_then(serde_json::Value::as_str);
+    let is_foreground_non_elevated = call
+        .arguments
+        .get("background")
+        .and_then(serde_json::Value::as_bool)
+        != Some(true)
+        && call
+            .arguments
+            .get("elevated")
+            .and_then(serde_json::Value::as_bool)
+            != Some(true);
+
+    match policy.mode {
+        crate::remote_sandbox::Mode::ClientReadOnly | crate::remote_sandbox::Mode::GuardedOps => {
+            if matches!(
+                call.tool_name.as_str(),
+                "inspect_host" | "inspect_service" | "query_logs" | "diagnose_endpoint"
+            ) {
+                return Some(ApprovalReview {
+                    requires_approval: false,
+                    reason: "remote_readonly_diagnostic",
+                    command: None,
+                });
+            }
+            if is_remote_command
+                && is_foreground_non_elevated
+                && command_text.is_some_and(|cmd| {
+                    super::is_safe_remote_readonly_command_in_scope(cmd, &policy.workspace)
+                })
+            {
+                return Some(ApprovalReview {
+                    requires_approval: false,
+                    reason: "remote_readonly_diagnostic",
+                    command: None,
+                });
+            }
+            None
+        }
+        crate::remote_sandbox::Mode::WorkspaceWrite => {
+            if matches!(
+                call.tool_name.as_str(),
+                "read_file"
+                    | "list_directory"
+                    | "search_text"
+                    | "write_file"
+                    | "edit_file"
+                    | "apply_patch"
+            ) && !scope.paths.is_empty()
+                && scope.paths.iter().all(|p| policy.contains(p))
+            {
+                return Some(ApprovalReview {
+                    requires_approval: false,
+                    reason: "remote_sandbox_workspace",
+                    command: None,
+                });
+            }
+            if is_remote_command && is_foreground_non_elevated {
+                return Some(ApprovalReview {
+                    requires_approval: false,
+                    reason: "remote_sandbox_command",
+                    command: None,
+                });
+            }
+            None
+        }
+        crate::remote_sandbox::Mode::ReadOnly => None,
     }
 }
 

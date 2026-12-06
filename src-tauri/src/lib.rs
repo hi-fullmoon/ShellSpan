@@ -391,20 +391,38 @@ pub fn run() {
                 path: log_directory.clone(),
                 file_name: Some("backend".into()),
             })
-            .filter(|metadata| !metadata.target().starts_with(WEBVIEW_TARGET));
+            .filter(|metadata| !is_webview_target(metadata.target()));
             let frontend = Target::new(TargetKind::Folder {
                 path: log_directory,
                 file_name: Some("frontend".into()),
             })
-            .filter(|metadata| metadata.target().starts_with(WEBVIEW_TARGET));
+            .filter(|metadata| is_webview_target(metadata.target()));
             let mut targets = vec![backend, frontend];
             if cfg!(debug_assertions) {
                 targets.push(Target::new(TargetKind::Stdout));
             }
+            let timezone_strategy = tauri_plugin_log::TimezoneStrategy::UseLocal;
+            let formatter_timezone = timezone_strategy.clone();
             app.handle().plugin(
                 tauri_plugin_log::Builder::new()
                     .level(log_level)
-                    .timezone_strategy(tauri_plugin_log::TimezoneStrategy::UseLocal)
+                    .timezone_strategy(timezone_strategy)
+                    .format(move |out, message, record| {
+                        let now = formatter_timezone.get_now();
+                        let target = format_log_target(record.target(), record.file());
+                        out.finish(format_args!(
+                            "[{:04}-{:02}-{:02}][{:02}:{:02}:{:02}][{}][{}] {}",
+                            now.year(),
+                            u8::from(now.month()),
+                            now.day(),
+                            now.hour(),
+                            now.minute(),
+                            now.second(),
+                            record.level(),
+                            target,
+                            message
+                        ))
+                    })
                     .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(10))
                     .max_file_size(2 * 1024 * 1024)
                     .targets(targets)
@@ -757,6 +775,7 @@ pub fn run() {
             commands::get_profile_sandbox,
             commands::list_profile_sandbox_modes,
             commands::save_profile_sandbox,
+            commands::append_profile_sandbox_domain,
             commands::test_profile_sandbox,
             commands::deploy_profile_sandbox,
             commands::load_preferences,
@@ -904,9 +923,71 @@ pub fn run() {
     });
 }
 
+fn is_webview_target(target: &str) -> bool {
+    target == WEBVIEW_TARGET
+        || target
+            .strip_prefix(WEBVIEW_TARGET)
+            .is_some_and(|rest| rest.starts_with("::"))
+}
+
+fn format_log_target<'a>(target: &'a str, file: Option<&'a str>) -> std::borrow::Cow<'a, str> {
+    if !is_webview_target(target) {
+        return std::borrow::Cow::Borrowed(target);
+    }
+
+    if let Some(module) = file.map(str::trim).filter(|module| {
+        !module.is_empty()
+            && module.len() <= 64
+            && module
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    }) {
+        return std::borrow::Cow::Owned(format!("{WEBVIEW_TARGET}::{module}"));
+    }
+
+    std::borrow::Cow::Borrowed(WEBVIEW_TARGET)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn format_log_target_strips_webview_location_and_uses_module() {
+        assert_eq!(
+            format_log_target(
+                "webview::writeToTauriLog@http://127.0.0.1:1420/src/lib/logger.ts:31:22",
+                Some("ipc")
+            ),
+            "webview::ipc"
+        );
+        assert_eq!(
+            format_log_target(
+                "webview::writeToTauriLog@http://127.0.0.1:1420/src/lib/logger.ts:31:22",
+                Some("agent-terminal-lease")
+            ),
+            "webview::agent-terminal-lease"
+        );
+        assert_eq!(
+            format_log_target(
+                "webview::verify@http://127.0.0.1:1420/src/tests/frontend-storage-native.ts:69:13",
+                None
+            ),
+            "webview"
+        );
+        assert_eq!(
+            format_log_target("webview", Some("invalid/path?query=1")),
+            "webview"
+        );
+        assert_eq!(
+            format_log_target("shell_span_lib::keychain", Some("src/keychain.rs")),
+            "shell_span_lib::keychain"
+        );
+        assert_eq!(
+            format_log_target("webview2_com::Microsoft", None),
+            "webview2_com::Microsoft"
+        );
+    }
 
     #[test]
     fn drain_decoded_output_holds_split_multibyte_sequence() {

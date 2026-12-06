@@ -33,6 +33,8 @@ fn set_policy(db: &Database, profile: &ProfileRow, mode: Mode) {
     let policy = Policy {
         mode,
         workspace: WORKSPACE.into(),
+        strict_l3: None,
+        network: None,
     };
     db.save_profile_sandbox(&profile.id, &prior.binding, Some(policy))
         .unwrap();
@@ -48,7 +50,9 @@ fn connection_policy_rejects_paths_outside_the_administrator_workspace_tree() {
     ] {
         assert!(Policy {
             workspace: invalid.into(),
-            mode: Mode::ReadOnly
+            mode: Mode::ReadOnly,
+            strict_l3: None,
+            network: None,
         }
         .validate()
         .is_err());
@@ -56,6 +60,8 @@ fn connection_policy_rejects_paths_outside_the_administrator_workspace_tree() {
     let policy = Policy {
         workspace: WORKSPACE.into(),
         mode: Mode::ReadOnly,
+        strict_l3: None,
+        network: None,
     };
     assert!(policy.contains(&format!("{WORKSPACE}/src")));
     assert!(!policy.contains(&format!("{WORKSPACE}/../another")));
@@ -287,6 +293,8 @@ fn linux_ssh_bubblewrap_acceptance() {
             &Policy {
                 mode,
                 workspace: WORKSPACE.into(),
+                strict_l3: None,
+                network: None,
             },
             "sandbox-fixture".into(),
             &known_hosts,
@@ -373,6 +381,8 @@ fn linux_ssh_bubblewrap_acceptance() {
             &Policy {
                 mode: Mode::ReadOnly,
                 workspace: WORKSPACE.into(),
+                strict_l3: None,
+                network: None,
             },
             "sandbox-jump-fixture".into(),
             &known_hosts,
@@ -739,6 +749,8 @@ fn client_read_only_policy_validation_and_tool_guard() {
     let valid = Policy {
         mode: Mode::ClientReadOnly,
         workspace: "/var/log/nginx".into(),
+        strict_l3: None,
+        network: None,
     };
     assert!(valid.validate().is_ok());
     assert!(valid.contains("/var/log/nginx"));
@@ -750,6 +762,8 @@ fn client_read_only_policy_validation_and_tool_guard() {
         let bad = Policy {
             mode: Mode::ClientReadOnly,
             workspace: invalid.into(),
+            strict_l3: None,
+            network: None,
         };
         assert!(bad.validate().is_err(), "expected {invalid:?} to fail");
     }
@@ -808,6 +822,21 @@ fn client_read_only_policy_validation_and_tool_guard() {
         assert!(guard_tool(&db, Some(&binding), shell_tool, &json!({}))
             .unwrap_err()
             .contains("SANDBOX_TOOL_UNAVAILABLE"));
+        assert!(guard_tool(
+            &db,
+            Some(&binding),
+            shell_tool,
+            &json!({"command": "rm -rf /tmp/x"})
+        )
+        .unwrap_err()
+        .contains("SANDBOX_TOOL_UNAVAILABLE"));
+        assert!(guard_tool(
+            &db,
+            Some(&binding),
+            shell_tool,
+            &json!({"command": "systemctl status nginx --no-pager"})
+        )
+        .is_ok());
     }
 }
 
@@ -816,6 +845,8 @@ fn bubblewrap_deployment_script_contains_subsystem_and_workspace() {
     let policy = Policy {
         mode: Mode::WorkspaceWrite,
         workspace: "/srv/shellspan-workspaces/staging".into(),
+        strict_l3: Some(true),
+        network: None,
     };
     let script = deployment_script(&policy, Some("dnf install bubblewrap"));
     assert!(script.starts_with("#!/usr/bin/env sh\nset -eu\n"));
@@ -860,4 +891,129 @@ fn parse_deploy_probe_and_list_profile_sandbox_modes_work() {
     set_policy(&db, &row, Mode::WorkspaceWrite);
     let modes = db.list_profile_sandbox_modes().unwrap();
     assert_eq!(modes.get(&row.id), Some(&Mode::WorkspaceWrite));
+}
+
+#[test]
+fn guarded_ops_and_lightweight_sandbox_policies_validate_and_preserve_legacy_l3() {
+    // Legacy JSON without strictL3 defaults to strict L3.
+    let legacy: Policy = serde_json::from_str(
+        r#"{"mode":"workspaceWrite","workspace":"/srv/shellspan-workspaces/app"}"#,
+    )
+    .unwrap();
+    assert!(legacy.is_strict_l3());
+    assert!(legacy.uses_l3_subsystem());
+    assert!(!legacy.uses_lightweight_bwrap());
+    assert!(legacy.validate().is_ok());
+
+    // GuardedOps allows empty or arbitrary absolute paths and blocks traversal.
+    let guarded = Policy {
+        mode: Mode::GuardedOps,
+        workspace: String::new(),
+        strict_l3: None,
+        network: None,
+    };
+    assert!(guarded.validate().is_ok());
+    assert!(!guarded.is_strict_l3());
+    assert!(guarded.contains("/etc/nginx/nginx.conf"));
+    assert!(!guarded.contains("/etc/../shadow"));
+
+    let guarded_bad = Policy {
+        mode: Mode::GuardedOps,
+        workspace: "/etc/../shadow".into(),
+        strict_l3: None,
+        network: None,
+    };
+    assert!(guarded_bad.validate().is_err());
+
+    // Lightweight WorkspaceWrite accepts arbitrary non-root paths and domain allowlists.
+    let lightweight = Policy {
+        mode: Mode::WorkspaceWrite,
+        workspace: "/opt/apps/order-api".into(),
+        strict_l3: Some(false),
+        network: Some(RemoteNetworkPolicy {
+            mode: RemoteNetworkMode::Allowlist,
+            include_dev_registries: true,
+            custom_domains: vec!["git.corp.internal".into(), "*.npmmirror.com".into()],
+        }),
+    };
+    assert!(lightweight.validate().is_ok());
+    assert!(lightweight.uses_lightweight_bwrap());
+    assert!(!lightweight.uses_l3_subsystem());
+    let effective = lightweight.effective_network_policy();
+    assert!(effective.allows_host("github.com"));
+    assert!(effective.allows_host("git.corp.internal"));
+    assert!(effective.allows_host("registry.npmmirror.com"));
+    assert!(!effective.allows_host("evil.example.com"));
+
+    // Lightweight WorkspaceWrite rejects "/" root and invalid domain rules.
+    assert!(Policy {
+        mode: Mode::WorkspaceWrite,
+        workspace: "/".into(),
+        strict_l3: Some(false),
+        network: None,
+    }
+    .validate()
+    .is_err());
+    assert!(Policy {
+        mode: Mode::WorkspaceWrite,
+        workspace: "/opt/apps/order-api".into(),
+        strict_l3: Some(false),
+        network: Some(RemoteNetworkPolicy {
+            mode: RemoteNetworkMode::Allowlist,
+            include_dev_registries: false,
+            custom_domains: vec!["*.com".into()],
+        }),
+    }
+    .validate()
+    .is_err());
+}
+
+#[test]
+fn append_profile_sandbox_domain_updates_lightweight_policy_and_rejects_strict_l3() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = Database::open(&temp.path().join("db")).unwrap();
+    let row = profile(2222);
+    db.insert_profile(&row).unwrap();
+
+    // Strict L3 refuses dynamic domain allowlisting.
+    set_policy(&db, &row, Mode::WorkspaceWrite);
+    assert!(db
+        .append_profile_sandbox_domain(&row.id, "mirrors.aliyun.com")
+        .unwrap_err()
+        .contains("SANDBOX_STRICT_LOCKED"));
+
+    // Lightweight sandbox accepts dynamic domain allowlisting and deduplicates.
+    let saved = db.profile_sandbox(&row.id).unwrap();
+    db.save_profile_sandbox(
+        &row.id,
+        &saved.binding,
+        Some(Policy {
+            mode: Mode::WorkspaceWrite,
+            workspace: "/opt/apps/billing".into(),
+            strict_l3: Some(false),
+            network: Some(RemoteNetworkPolicy {
+                mode: RemoteNetworkMode::Blocked,
+                include_dev_registries: true,
+                custom_domains: Vec::new(),
+            }),
+        }),
+    )
+    .unwrap();
+
+    let updated = db
+        .append_profile_sandbox_domain(&row.id, "  Mirrors.Aliyun.com. ")
+        .unwrap();
+    let policy = updated.policy.unwrap();
+    let net = policy.network.unwrap();
+    assert_eq!(net.mode, RemoteNetworkMode::Allowlist);
+    assert!(net.include_dev_registries);
+    assert_eq!(net.custom_domains, vec!["mirrors.aliyun.com"]);
+
+    let deduped = db
+        .append_profile_sandbox_domain(&row.id, "mirrors.aliyun.com")
+        .unwrap();
+    assert_eq!(
+        deduped.policy.unwrap().network.unwrap().custom_domains,
+        vec!["mirrors.aliyun.com"]
+    );
 }

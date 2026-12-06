@@ -29,6 +29,7 @@ import {
   OctagonAlertIcon,
   SearchIcon,
   ShieldAlertIcon,
+  ShieldCheckIcon,
   SparklesIcon,
   SquareTerminalIcon,
   Trash2Icon,
@@ -53,7 +54,7 @@ import {
   restartManagedSandboxTerminalIfOpen,
   useSessionSandboxDomainsStore,
 } from '@/lib/terminal/sandbox-terminal';
-import { invokeAllowSessionSandboxDomain } from '@/lib/ipc/tauri';
+import { invokeAllowSessionSandboxDomain, invokeAppendProfileSandboxDomain } from '@/lib/ipc/tauri';
 import { renderTerminalTranscript } from '@/lib/terminal/terminal-output-buffer';
 import { cn } from '@/lib/utils';
 import type { LocaleKey } from '@/locales';
@@ -669,6 +670,12 @@ function TerminalSurface({ node, showCopyActions, scrollable, showInput, headerA
   const blockedDomains = Array.isArray(sandboxViolationRecord?.blockedDomains)
     ? sandboxViolationRecord.blockedDomains.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
     : [];
+  const remoteProfileId = firstString(sandboxViolationRecord, ['remoteProfileId'])
+    ?? firstString(outputRecord, ['remoteProfileId']);
+  const strictL3Locked = sandboxViolationRecord?.strictL3 === true || outputRecord?.strictL3 === true;
+  const redactedCount = typeof outputRecord?.redactedCount === 'number' && outputRecord.redactedCount > 0
+    ? outputRecord.redactedCount
+    : 0;
   const { error: showError, success: showSuccess } = useToast();
   const networkMode = useAiSettingsStore((state) => state.agentSandboxNetworkMode);
   const networkAllowlist = useAiSettingsStore((state) => state.agentSandboxNetworkAllowlist);
@@ -679,6 +686,8 @@ function TerminalSurface({ node, showCopyActions, scrollable, showInput, headerA
   ));
   const setSessionDomains = useSessionSandboxDomainsStore((state) => state.setSessionDomains);
   const [sessionAllowSaving, setSessionAllowSaving] = useState(false);
+  const [profileAllowedDomains, setProfileAllowedDomains] = useState<string[]>([]);
+  const [profileAllowSaving, setProfileAllowSaving] = useState(false);
   const sandboxViolationKey: LocaleKey | null = rawViolationCategory === 'networkBlocked'
     ? 'ai.sandbox.violation.networkBlocked'
     : rawViolationCategory === 'filesystemDenied'
@@ -787,12 +796,13 @@ function TerminalSurface({ node, showCopyActions, scrollable, showInput, headerA
               {t('ai.sandbox.violation.blockedDomains', { domains: blockedDomains.join(', ') })}
             </span>
           )}
-          {rawViolationCategory === 'networkBlocked' && blockedDomains.map((domain) => {
+          {rawViolationCategory === 'networkBlocked' && !strictL3Locked && blockedDomains.map((domain) => {
             const normalized = domain.trim().toLowerCase();
-            const alreadyGlobal = networkMode === 'customAllowlist'
+            const alreadyProfile = profileAllowedDomains.includes(normalized);
+            const alreadyGlobal = !remoteProfileId && networkMode === 'customAllowlist'
               && networkAllowlist.includes(normalized);
             const alreadySession = sessionSandboxDomains.includes(normalized);
-            const alreadyAllowed = alreadyGlobal || alreadySession;
+            const alreadyAllowed = alreadyProfile || alreadyGlobal || alreadySession;
             return (
               <span key={domain} className="inline-flex flex-wrap items-center gap-1">
                 {node.sessionId && (
@@ -801,7 +811,7 @@ function TerminalSurface({ node, showCopyActions, scrollable, showInput, headerA
                     variant="outline"
                     size="xs"
                     className="text-foreground"
-                    disabled={alreadyAllowed || sessionAllowSaving || networkSaving}
+                    disabled={alreadyAllowed || sessionAllowSaving || networkSaving || profileAllowSaving}
                     onClick={() => {
                       const sessionId = node.sessionId;
                       if (!sessionId) return;
@@ -829,40 +839,73 @@ function TerminalSurface({ node, showCopyActions, scrollable, showInput, headerA
                       : t('ai.sandbox.violation.allowDomainSession', { domain: normalized })}
                   </Button>
                 )}
-                {!alreadyGlobal && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    className="text-foreground"
-                    disabled={networkSaving || sessionAllowSaving}
-                    onClick={() => {
-                      void allowSandboxDomain(domain)
-                        .then(async () => {
-                          const restartState = node.sessionId
-                            ? await restartManagedSandboxTerminalIfOpen(node.sessionId, {
-                                formatTitle: (shell) => t('terminal.sandbox.tabTitle', { shell }),
-                              })
-                            : 'not_open';
-                          if (restartState === 'restarted') {
-                            showSuccess(t('ai.sandbox.violation.domainAllowedAndRestarted', { domain: normalized }));
-                          } else if (restartState === 'busy' || restartState === 'failed') {
-                            showSuccess(t('ai.sandbox.violation.domainAllowedNeedsRestart', { domain: normalized }));
-                          } else {
-                            showSuccess(t('ai.sandbox.violation.domainAllowed', { domain: normalized }));
-                          }
-                        })
-                        .catch(() => showError(t('settings.ai.agent.sandboxNetworkSaveFailed')));
-                    }}
-                  >
-                    {node.sessionId
-                      ? t('ai.sandbox.violation.allowDomainGlobal')
-                      : t('ai.sandbox.violation.allowDomain', { domain: normalized })}
-                  </Button>
+                {remoteProfileId ? (
+                  !alreadyProfile && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      className="text-foreground"
+                      disabled={profileAllowSaving || sessionAllowSaving}
+                      onClick={() => {
+                        setProfileAllowSaving(true);
+                        void invokeAppendProfileSandboxDomain(remoteProfileId, normalized)
+                          .then(() => {
+                            setProfileAllowedDomains((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
+                            showSuccess(t('ai.sandbox.violation.domainAllowedProfile', { domain: normalized }));
+                          })
+                          .catch(() => showError(t('settings.ai.agent.sandboxNetworkSaveFailed')))
+                          .finally(() => setProfileAllowSaving(false));
+                      }}
+                    >
+                      {t('ai.sandbox.violation.allowDomainProfile')}
+                    </Button>
+                  )
+                ) : (
+                  !alreadyGlobal && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      className="text-foreground"
+                      disabled={networkSaving || sessionAllowSaving}
+                      onClick={() => {
+                        void allowSandboxDomain(domain)
+                          .then(async () => {
+                            const restartState = node.sessionId
+                              ? await restartManagedSandboxTerminalIfOpen(node.sessionId, {
+                                  formatTitle: (shell) => t('terminal.sandbox.tabTitle', { shell }),
+                                })
+                              : 'not_open';
+                            if (restartState === 'restarted') {
+                              showSuccess(t('ai.sandbox.violation.domainAllowedAndRestarted', { domain: normalized }));
+                            } else if (restartState === 'busy' || restartState === 'failed') {
+                              showSuccess(t('ai.sandbox.violation.domainAllowedNeedsRestart', { domain: normalized }));
+                            } else {
+                              showSuccess(t('ai.sandbox.violation.domainAllowed', { domain: normalized }));
+                            }
+                          })
+                          .catch(() => showError(t('settings.ai.agent.sandboxNetworkSaveFailed')));
+                      }}
+                    >
+                      {node.sessionId
+                        ? t('ai.sandbox.violation.allowDomainGlobal')
+                        : t('ai.sandbox.violation.allowDomain', { domain: normalized })}
+                    </Button>
+                  )
                 )}
               </span>
             );
           })}
+        </div>
+      )}
+      {redactedCount > 0 && (
+        <div
+          className="flex items-center gap-1 border-t border-border/60 bg-muted/30 px-3.5 py-1 text-xs text-emerald-700 dark:text-emerald-400"
+          data-ai-secret-redacted={redactedCount}
+        >
+          <ShieldCheckIcon aria-hidden="true" className="size-3.5 shrink-0" />
+          <span>{t('ai.sandbox.redactedSecrets', { count: redactedCount })}</span>
         </div>
       )}
       {showInput && (

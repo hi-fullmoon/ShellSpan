@@ -53,6 +53,8 @@ async fn linux_bubblewrap_disconnect_reaches_session_recovery() {
             Some(crate::remote_sandbox::Policy {
                 mode: crate::remote_sandbox::Mode::WorkspaceWrite,
                 workspace: WORKSPACE.into(),
+                strict_l3: None,
+                network: None,
             }),
         )
         .unwrap();

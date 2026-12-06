@@ -9,9 +9,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::agent_runtime::SandboxNetworkMode;
-#[cfg(any(target_os = "macos", test))]
-use crate::agent_runtime::SandboxNetworkPolicy;
+use crate::agent_runtime::{SandboxNetworkMode, SandboxNetworkPolicy};
 use crate::remote_sandbox;
 
 pub(crate) const SANDBOX_POLICY_CONTRACT_VERSION: u32 = 1;
@@ -22,6 +20,8 @@ pub(crate) enum SandboxBackendKind {
     MacNono,
     WindowsAppContainer,
     SshClientReadOnly,
+    SshGuardedOps,
+    SshBubblewrapLightweight,
     SshBubblewrap,
     OpenSandboxPty,
 }
@@ -32,6 +32,8 @@ impl SandboxBackendKind {
             Self::MacNono => "macNono",
             Self::WindowsAppContainer => "windowsAppContainer",
             Self::SshClientReadOnly => "sshClientReadOnly",
+            Self::SshGuardedOps => "sshGuardedOps",
+            Self::SshBubblewrapLightweight => "sshBubblewrapLightweight",
             Self::SshBubblewrap => "sshBubblewrap",
             Self::OpenSandboxPty => "openSandboxPty",
         }
@@ -65,7 +67,6 @@ pub(crate) enum SandboxNetworkPosture {
 }
 
 impl SandboxNetworkPosture {
-    #[cfg(any(target_os = "macos", test))]
     pub(crate) fn from_local_policy(policy: &SandboxNetworkPolicy) -> Self {
         if !policy.uses_proxy() {
             return Self::Blocked;
@@ -161,12 +162,32 @@ impl SandboxPolicy {
                 supports_visible_pty: false,
                 supports_shell_commands: false,
             },
+            remote_sandbox::Mode::GuardedOps => Self {
+                version: SANDBOX_POLICY_CONTRACT_VERSION,
+                backend: SandboxBackendKind::SshGuardedOps,
+                filesystem_mode: SandboxFilesystemMode::WorkspaceWrite,
+                workspace_root: policy.workspace.clone(),
+                network: SandboxNetworkPosture::Blocked,
+                supports_visible_pty: false,
+                supports_shell_commands: true,
+            },
             remote_sandbox::Mode::ReadOnly => Self {
                 version: SANDBOX_POLICY_CONTRACT_VERSION,
                 backend: SandboxBackendKind::SshBubblewrap,
                 filesystem_mode: SandboxFilesystemMode::ReadOnly,
                 workspace_root: policy.workspace.clone(),
                 network: SandboxNetworkPosture::Blocked,
+                supports_visible_pty: false,
+                supports_shell_commands: true,
+            },
+            remote_sandbox::Mode::WorkspaceWrite if !policy.is_strict_l3() => Self {
+                version: SANDBOX_POLICY_CONTRACT_VERSION,
+                backend: SandboxBackendKind::SshBubblewrapLightweight,
+                filesystem_mode: SandboxFilesystemMode::WorkspaceWrite,
+                workspace_root: policy.workspace.clone(),
+                network: SandboxNetworkPosture::from_local_policy(
+                    &policy.effective_network_policy(),
+                ),
                 supports_visible_pty: false,
                 supports_shell_commands: true,
             },
@@ -271,14 +292,50 @@ mod tests {
         let l1 = SandboxPolicy::for_remote(&remote_sandbox::Policy {
             mode: remote_sandbox::Mode::ClientReadOnly,
             workspace: "/etc/nginx".into(),
+            strict_l3: None,
+            network: None,
         });
         assert_eq!(l1.backend, SandboxBackendKind::SshClientReadOnly);
         assert_eq!(l1.filesystem_mode, SandboxFilesystemMode::ReadOnly);
         assert!(!l1.supports_shell_commands);
 
+        let guarded = SandboxPolicy::for_remote(&remote_sandbox::Policy {
+            mode: remote_sandbox::Mode::GuardedOps,
+            workspace: "".into(),
+            strict_l3: None,
+            network: None,
+        });
+        assert_eq!(guarded.backend, SandboxBackendKind::SshGuardedOps);
+        assert_eq!(
+            guarded.filesystem_mode,
+            SandboxFilesystemMode::WorkspaceWrite
+        );
+        assert!(guarded.supports_shell_commands);
+
+        let lightweight = SandboxPolicy::for_remote(&remote_sandbox::Policy {
+            mode: remote_sandbox::Mode::WorkspaceWrite,
+            workspace: "/opt/apps/order-api".into(),
+            strict_l3: Some(false),
+            network: Some(remote_sandbox::RemoteNetworkPolicy {
+                mode: remote_sandbox::RemoteNetworkMode::Allowlist,
+                include_dev_registries: true,
+                custom_domains: vec!["git.corp.internal".into()],
+            }),
+        });
+        assert_eq!(
+            lightweight.backend,
+            SandboxBackendKind::SshBubblewrapLightweight
+        );
+        assert!(matches!(
+            lightweight.network,
+            SandboxNetworkPosture::FilteredProxy { .. }
+        ));
+
         let l3_ro = SandboxPolicy::for_remote(&remote_sandbox::Policy {
             mode: remote_sandbox::Mode::ReadOnly,
             workspace: "/srv/shellspan-workspaces/app".into(),
+            strict_l3: None,
+            network: None,
         });
         assert_eq!(l3_ro.backend, SandboxBackendKind::SshBubblewrap);
         assert_eq!(l3_ro.filesystem_mode, SandboxFilesystemMode::ReadOnly);
@@ -287,10 +344,13 @@ mod tests {
         let l3_rw = SandboxPolicy::for_remote(&remote_sandbox::Policy {
             mode: remote_sandbox::Mode::WorkspaceWrite,
             workspace: "/srv/shellspan-workspaces/app".into(),
+            strict_l3: None,
+            network: None,
         });
         assert_eq!(l3_rw.backend, SandboxBackendKind::SshBubblewrap);
         assert_eq!(l3_rw.filesystem_mode, SandboxFilesystemMode::WorkspaceWrite);
         assert_ne!(l3_ro.digest(), l3_rw.digest());
+        assert_ne!(lightweight.digest(), l3_rw.digest());
     }
 
     #[test]

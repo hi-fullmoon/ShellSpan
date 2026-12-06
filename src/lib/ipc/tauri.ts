@@ -1732,6 +1732,18 @@ export async function invokeSaveProfileSandbox(profileId: string, binding: strin
   window.dispatchEvent(new CustomEvent('shellspan:connection-sandbox-changed', { detail: profileId }));
 }
 
+export async function invokeAppendProfileSandboxDomain(
+  profileId: string,
+  domain: string,
+): Promise<import('@/types').ProfileSandbox> {
+  const updated = await invokeLogged<import('@/types').ProfileSandbox>('append_profile_sandbox_domain', {
+    profileId,
+    domain,
+  });
+  window.dispatchEvent(new CustomEvent('shellspan:connection-sandbox-changed', { detail: profileId }));
+  return updated;
+}
+
 export function invokeTestProfileSandbox(profileId: string, binding: string, policy: import('@/types').SandboxPolicy, operationId: string): Promise<import('@/types').SandboxTestResult> {
   return invokeLogged('test_profile_sandbox', { profileId, binding, policy, operationId });
 }

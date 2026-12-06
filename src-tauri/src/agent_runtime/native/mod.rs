@@ -14,6 +14,7 @@ mod mac_sandbox_workspace;
 mod mcp;
 mod process;
 mod registry;
+mod remote_readonly_cmd;
 mod runtime;
 pub(crate) mod sandbox_proxy;
 pub(crate) mod sandbox_sync;
@@ -46,10 +47,9 @@ pub(crate) use mac_sandbox_workspace::recover_on_startup as recover_mac_sandbox_
 pub(crate) use mcp::*;
 pub(crate) use process::*;
 pub(crate) use registry::*;
+pub(crate) use remote_readonly_cmd::is_safe_remote_readonly_command_in_scope;
 pub(crate) use runtime::*;
-pub(crate) use sandbox_proxy::SandboxNetworkMode;
-#[cfg(any(target_os = "macos", test))]
-pub(crate) use sandbox_proxy::SandboxNetworkPolicy;
+pub(crate) use sandbox_proxy::{normalize_domain_rule, SandboxNetworkMode, SandboxNetworkPolicy};
 #[cfg(test)]
 pub(crate) use shell_guard::REMOTE_PRIVILEGE_DENIED;
 pub(crate) use shell_guard::{

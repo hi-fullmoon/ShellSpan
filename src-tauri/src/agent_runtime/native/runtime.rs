@@ -485,12 +485,13 @@ impl NativeToolEngine {
         } else {
             preview_call()?
         };
-        let review = super::review_call(
+        let review = super::review_call_with_remote_sandbox(
             context.request.permission_mode,
             &call,
             &effect,
             &scope,
             managed_workspace,
+            sandbox.as_ref().and_then(|b| b.state.policy.as_ref()),
         );
         effect
             .summary
@@ -506,11 +507,31 @@ impl NativeToolEngine {
                 sandbox
                     .as_ref()
                     .and_then(|b| b.state.policy.as_ref())
-                    .map(|p| {
-                        format!(
+                    .map(|p| match p.mode {
+                        crate::remote_sandbox::Mode::ClientReadOnly => format!(
+                            "\nRemote read-only diagnostics mode (scope: {}). Writes require explicit approval.",
+                            p.workspace
+                        ),
+                        crate::remote_sandbox::Mode::GuardedOps => {
+                            "\nRemote guarded operations mode: pre-write snapshots and one-click rollback are enabled."
+                                .to_string()
+                        }
+                        crate::remote_sandbox::Mode::WorkspaceWrite if !p.is_strict_l3() => {
+                            let net = p.effective_network_policy();
+                            let net_summary = if net.uses_proxy() {
+                                format!("Filtered domain allowlist ({} rules).", net.effective_rules().len())
+                            } else {
+                                "Network is disabled.".to_string()
+                            };
+                            format!(
+                                "\nRemote lightweight Bubblewrap sandbox: {}. {net_summary}",
+                                p.workspace
+                            )
+                        }
+                        _ => format!(
                             "\nRemote Bubblewrap sandbox: {} ({:?}). Network is disabled.",
                             p.workspace, p.mode
-                        )
+                        ),
                     })
                     .unwrap_or_default()
             }

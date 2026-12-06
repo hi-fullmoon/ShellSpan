@@ -20,6 +20,7 @@ use crate::agent_runtime::AgentToolTargetNative;
 use crate::db::Database;
 use crate::models::RemoteConnectionRequest;
 
+mod lightweight;
 mod sftp;
 pub(crate) use sftp::{AgentSftp, AgentSftpConnection};
 
@@ -53,40 +54,172 @@ const PROBES: &[&str] = &[
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Mode {
     ClientReadOnly,
+    GuardedOps,
     ReadOnly,
     WorkspaceWrite,
 }
 
 impl Mode {
     pub(crate) fn uses_bubblewrap(self) -> bool {
-        !matches!(self, Self::ClientReadOnly)
+        matches!(self, Self::ReadOnly | Self::WorkspaceWrite)
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum RemoteNetworkMode {
+    #[default]
+    Blocked,
+    Allowlist,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct RemoteNetworkPolicy {
+    #[serde(default)]
+    pub(crate) mode: RemoteNetworkMode,
+    #[serde(default)]
+    pub(crate) include_dev_registries: bool,
+    #[serde(default)]
+    pub(crate) custom_domains: Vec<String>,
+}
+
+const MAX_REMOTE_CUSTOM_DOMAINS: usize = 64;
+
+impl RemoteNetworkPolicy {
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        if self.custom_domains.len() > MAX_REMOTE_CUSTOM_DOMAINS {
+            return Err("SANDBOX_NETWORK_INVALID: too many custom domains".into());
+        }
+        for raw in &self.custom_domains {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if crate::agent_runtime::normalize_domain_rule(trimmed).is_none() {
+                return Err(format!(
+                    "SANDBOX_NETWORK_INVALID: invalid domain allowlist rule '{trimmed}'"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn normalized_custom_domains(&self) -> Vec<String> {
+        let mut set = std::collections::BTreeSet::new();
+        for raw in &self.custom_domains {
+            if let Some(rule) = crate::agent_runtime::normalize_domain_rule(raw) {
+                set.insert(rule);
+            }
+        }
+        set.into_iter().collect()
+    }
+
+    pub(crate) fn to_sandbox_network_policy(&self) -> crate::agent_runtime::SandboxNetworkPolicy {
+        use crate::agent_runtime::{SandboxNetworkMode, SandboxNetworkPolicy};
+        if self.mode != RemoteNetworkMode::Allowlist {
+            return SandboxNetworkPolicy::blocked();
+        }
+        let custom = self.normalized_custom_domains();
+        match (self.include_dev_registries, custom.is_empty()) {
+            (false, true) => SandboxNetworkPolicy::blocked(),
+            (true, true) => SandboxNetworkPolicy {
+                mode: SandboxNetworkMode::DevRegistries,
+                custom_domains: Vec::new(),
+            },
+            (false, false) => SandboxNetworkPolicy {
+                mode: SandboxNetworkMode::CustomAllowlist,
+                custom_domains: custom,
+            },
+            (true, false) => {
+                let base = SandboxNetworkPolicy {
+                    mode: SandboxNetworkMode::DevRegistries,
+                    custom_domains: Vec::new(),
+                };
+                base.with_extra_domains(&custom)
+            }
+        }
+    }
+}
+
+fn is_safe_absolute_remote_path(path: &str) -> bool {
+    path.starts_with('/')
+        && path.len() <= 512
+        && !path.contains('\\')
+        && !path.chars().any(char::is_control)
+        && (path == "/"
+            || (!path.ends_with('/')
+                && !path
+                    .split('/')
+                    .skip(1)
+                    .any(|part| matches!(part, "" | "." | ".."))))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Policy {
     pub(crate) mode: Mode,
+    #[serde(default)]
     pub(crate) workspace: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) strict_l3: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) network: Option<RemoteNetworkPolicy>,
 }
 
 impl Policy {
+    pub(crate) fn is_strict_l3(&self) -> bool {
+        match self.mode {
+            Mode::ReadOnly => true,
+            Mode::WorkspaceWrite => self.strict_l3.unwrap_or(true),
+            Mode::ClientReadOnly | Mode::GuardedOps => false,
+        }
+    }
+
+    pub(crate) fn uses_l3_subsystem(&self) -> bool {
+        self.is_strict_l3()
+    }
+
+    pub(crate) fn uses_lightweight_bwrap(&self) -> bool {
+        self.mode == Mode::WorkspaceWrite && !self.is_strict_l3()
+    }
+
+    pub(crate) fn effective_network_policy(&self) -> crate::agent_runtime::SandboxNetworkPolicy {
+        if !self.uses_lightweight_bwrap() {
+            return crate::agent_runtime::SandboxNetworkPolicy::blocked();
+        }
+        self.network
+            .as_ref()
+            .map(RemoteNetworkPolicy::to_sandbox_network_policy)
+            .unwrap_or_else(crate::agent_runtime::SandboxNetworkPolicy::blocked)
+    }
+
     pub(crate) fn validate(&self) -> Result<(), String> {
-        if self.mode == Mode::ClientReadOnly {
-            let path = self.workspace.as_str();
-            let valid = path.starts_with('/')
-                && path.len() <= 512
-                && !path.contains('\\')
-                && !path.chars().any(char::is_control)
-                && (path == "/"
-                    || (!path.ends_with('/')
-                        && !path
-                            .split('/')
-                            .skip(1)
-                            .any(|part| matches!(part, "" | "." | ".."))));
-            if !valid {
+        if let Some(network) = &self.network {
+            network.validate()?;
+        }
+        if self.mode == Mode::GuardedOps {
+            if !self.workspace.is_empty() && !is_safe_absolute_remote_path(&self.workspace) {
                 return Err(
                     "SANDBOX_WORKSPACE_INVALID: use an absolute remote directory without '..' segments"
+                        .into(),
+                );
+            }
+            return Ok(());
+        }
+        if self.mode == Mode::ClientReadOnly {
+            if !is_safe_absolute_remote_path(&self.workspace) {
+                return Err(
+                    "SANDBOX_WORKSPACE_INVALID: use an absolute remote directory without '..' segments"
+                        .into(),
+                );
+            }
+            return Ok(());
+        }
+        if self.uses_lightweight_bwrap() {
+            if !is_safe_absolute_remote_path(&self.workspace) || self.workspace == "/" {
+                return Err(
+                    "SANDBOX_WORKSPACE_INVALID: use a non-root absolute remote directory without '..' segments"
                         .into(),
                 );
             }
@@ -124,7 +257,7 @@ impl Policy {
         {
             return false;
         }
-        if self.workspace == "/" {
+        if self.workspace.is_empty() || self.workspace == "/" {
             return true;
         }
         normalized == self.workspace
@@ -300,10 +433,33 @@ pub(crate) fn guard_tool(
         return Ok(());
     };
     db.require_agent_sandbox_enabled()?;
+    if policy.mode == Mode::GuardedOps {
+        return match name {
+            "read_file" | "list_directory" | "search_text" | "write_file" | "edit_file"
+            | "apply_patch" | "transfer_file" | "inspect_host" | "inspect_service"
+            | "query_logs" | "diagnose_endpoint" => Ok(()),
+            "run_terminal_command" | "exec_command" if args["background"] != true => Ok(()),
+            _ => Err(
+                "SANDBOX_TOOL_UNAVAILABLE: this tool cannot run inside the remote guarded mode"
+                    .into(),
+            ),
+        };
+    }
     if policy.mode == Mode::ClientReadOnly {
         return match name {
             "read_file" | "list_directory" | "search_text" | "inspect_host" | "inspect_service"
             | "query_logs" | "diagnose_endpoint" => Ok(()),
+            "run_terminal_command" | "exec_command"
+                if args["background"] != true
+                    && args["command"].as_str().is_some_and(|cmd| {
+                        crate::agent_runtime::is_safe_remote_readonly_command_in_scope(
+                            cmd,
+                            &policy.workspace,
+                        )
+                    }) =>
+            {
+                Ok(())
+            }
             "transfer_file" if args["direction"] == "download" => Ok(()),
             "write_file" | "edit_file" | "apply_patch" | "transfer_file" => {
                 Err("SANDBOX_READ_ONLY: the remote workspace is read-only".into())
@@ -414,6 +570,8 @@ pub(crate) enum CommandOutcome {
         stdout: String,
         stderr: String,
         truncated: bool,
+        redacted_count: usize,
+        blocked_domains: Vec<String>,
     },
     NotStarted(String),
     Uncertain,
@@ -860,7 +1018,8 @@ pub(crate) fn test_executor(
             control.is_cancelled() || ssh.status == ConnectionPreflightStatus::Cancelled;
         let workspace_ok = !cancelled
             && ssh.status == ConnectionPreflightStatus::Passed
-            && verify_client_readonly_workspace(&connection, known_hosts, policy, &control);
+            && (policy.workspace.is_empty()
+                || verify_client_readonly_workspace(&connection, known_hosts, policy, &control));
         let step_status = if workspace_ok {
             Step::Passed
         } else if cancelled || ssh.status != ConnectionPreflightStatus::Passed {
@@ -876,6 +1035,88 @@ pub(crate) fn test_executor(
             protocol_version: None,
             package_missing: false,
             install_command: None,
+            deploy_script: None,
+        };
+    }
+    if policy.uses_lightweight_bwrap() {
+        let cancelled =
+            control.is_cancelled() || ssh.status == ConnectionPreflightStatus::Cancelled;
+        let probe_report = if !cancelled && ssh.status == ConnectionPreflightStatus::Passed {
+            setup(&connection, known_hosts, &control)
+                .ok()
+                .and_then(|session| {
+                    let script = lightweight::build_lightweight_probe_script(policy);
+                    run_ssh_exec_with_stdin(
+                        &session.ssh.target,
+                        "sh -s",
+                        Some(script.as_bytes()),
+                        &control,
+                    )
+                    .ok()
+                    .and_then(|(_, out)| lightweight::parse_lightweight_probe_output(&out))
+                })
+        } else {
+            None
+        };
+        let needs_proxy = policy.effective_network_policy().uses_proxy();
+        let network_ok = probe_report
+            .as_ref()
+            .is_some_and(|r| !needs_proxy || r.python3);
+        let raw_steps: [(&'static str, bool); 6] = match &probe_report {
+            Some(r) => [
+                ("linux", r.linux),
+                ("bubblewrap", r.bubblewrap),
+                ("sandboxStart", r.sandbox_start),
+                ("workspaceRead", r.workspace_read),
+                ("workspaceWrite", r.workspace_write),
+                ("networkIsolation", network_ok),
+            ],
+            None => [
+                ("linux", false),
+                ("bubblewrap", false),
+                ("sandboxStart", false),
+                ("workspaceRead", false),
+                ("workspaceWrite", false),
+                ("networkIsolation", false),
+            ],
+        };
+        let mut blocked = ssh.status != ConnectionPreflightStatus::Passed;
+        let steps: Vec<(&'static str, Step)> = raw_steps
+            .into_iter()
+            .map(|(id, ok)| {
+                let status = if ok {
+                    Step::Passed
+                } else if blocked || cancelled {
+                    Step::Blocked
+                } else {
+                    blocked = true;
+                    Step::Failed
+                };
+                (id, status)
+            })
+            .collect();
+        let passed = !cancelled
+            && ssh.status == ConnectionPreflightStatus::Passed
+            && raw_steps.iter().all(|(_, ok)| *ok);
+        let package_missing = probe_report
+            .as_ref()
+            .is_some_and(|r| r.linux && !r.bubblewrap);
+        let install_cmd = if package_missing {
+            probe_report
+                .as_ref()
+                .and_then(|r| r.package_manager.as_deref())
+                .and_then(install_command)
+        } else {
+            None
+        };
+        return TestResult {
+            passed,
+            cancelled,
+            ssh,
+            steps,
+            protocol_version: None,
+            package_missing,
+            install_command: install_cmd,
             deploy_script: None,
         };
     }
@@ -1209,6 +1450,173 @@ pub(crate) fn deploy_executor(
     }
 }
 
+const MAX_EXEC_STDOUT_BYTES: usize = 256 * 1024;
+const MAX_EXEC_STDERR_BYTES: usize = 64 * 1024;
+
+fn run_ssh_exec_split_streams(
+    session: &ssh2::Session,
+    command: &str,
+    stdin_payload: Option<&[u8]>,
+    control: &Control,
+) -> Result<(CommandState, i32, String, String, bool), String> {
+    control.check()?;
+    session.set_blocking(true);
+    session.set_timeout(
+        control
+            .deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+            .clamp(1, 5000) as u32,
+    );
+    let mut channel = session
+        .channel_session()
+        .map_err(|error| format!("SANDBOX_EXEC_CHANNEL_FAILED: {error}"))?;
+    channel
+        .exec(command)
+        .map_err(|error| format!("SANDBOX_EXEC_FAILED: {error}"))?;
+    session.set_blocking(false);
+
+    let mut stdout_buf = Vec::new();
+    let mut stderr_buf = Vec::new();
+    let mut truncated = false;
+    let mut scratch = [0_u8; 4096];
+
+    let drain = |channel: &mut ssh2::Channel,
+                 stdout_buf: &mut Vec<u8>,
+                 stderr_buf: &mut Vec<u8>,
+                 truncated: &mut bool,
+                 scratch: &mut [u8; 4096]| {
+        while let Ok(n) = channel.read(scratch) {
+            if n == 0 {
+                break;
+            }
+            if stdout_buf.len() < MAX_EXEC_STDOUT_BYTES {
+                let keep = (MAX_EXEC_STDOUT_BYTES - stdout_buf.len()).min(n);
+                stdout_buf.extend_from_slice(&scratch[..keep]);
+                if keep < n {
+                    *truncated = true;
+                }
+            } else {
+                *truncated = true;
+            }
+        }
+        while let Ok(n) = channel.stderr().read(scratch) {
+            if n == 0 {
+                break;
+            }
+            if stderr_buf.len() < MAX_EXEC_STDERR_BYTES {
+                let keep = (MAX_EXEC_STDERR_BYTES - stderr_buf.len()).min(n);
+                stderr_buf.extend_from_slice(&scratch[..keep]);
+                if keep < n {
+                    *truncated = true;
+                }
+            } else {
+                *truncated = true;
+            }
+        }
+    };
+
+    if let Some(mut remaining) = stdin_payload {
+        while !remaining.is_empty() {
+            if control.is_cancelled() || Instant::now() >= control.deadline {
+                let _ = channel.close();
+                return Ok((
+                    if control.is_cancelled() {
+                        CommandState::Cancelled
+                    } else {
+                        CommandState::TimedOut
+                    },
+                    124,
+                    String::from_utf8_lossy(&stdout_buf).into_owned(),
+                    String::from_utf8_lossy(&stderr_buf).into_owned(),
+                    truncated,
+                ));
+            }
+            match channel.write(remaining) {
+                Ok(n) if n > 0 => remaining = &remaining[n..],
+                Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                    drain(
+                        &mut channel,
+                        &mut stdout_buf,
+                        &mut stderr_buf,
+                        &mut truncated,
+                        &mut scratch,
+                    );
+                    std::thread::sleep(POLL);
+                }
+                _ => return Err("SANDBOX_EXEC_WRITE_FAILED".into()),
+            }
+        }
+        loop {
+            if control.is_cancelled() || Instant::now() >= control.deadline {
+                break;
+            }
+            match channel.send_eof() {
+                Ok(()) => break,
+                Err(err) if err.code() == ssh2::ErrorCode::Session(-37) => {
+                    drain(
+                        &mut channel,
+                        &mut stdout_buf,
+                        &mut stderr_buf,
+                        &mut truncated,
+                        &mut scratch,
+                    );
+                    std::thread::sleep(POLL);
+                }
+                Err(_) => break,
+            }
+        }
+    }
+
+    loop {
+        if control.is_cancelled() || Instant::now() >= control.deadline {
+            let _ = channel.send_eof();
+            let _ = channel.close();
+            return Ok((
+                if control.is_cancelled() {
+                    CommandState::Cancelled
+                } else {
+                    CommandState::TimedOut
+                },
+                124,
+                String::from_utf8_lossy(&stdout_buf).into_owned(),
+                String::from_utf8_lossy(&stderr_buf).into_owned(),
+                truncated,
+            ));
+        }
+        drain(
+            &mut channel,
+            &mut stdout_buf,
+            &mut stderr_buf,
+            &mut truncated,
+            &mut scratch,
+        );
+        if channel.eof() {
+            break;
+        }
+        std::thread::sleep(POLL);
+    }
+
+    session.set_blocking(true);
+    session.set_timeout(2000);
+    let _ = channel.wait_eof();
+    let _ = channel.wait_close();
+    let exit_code = channel.exit_status().unwrap_or(1).clamp(0, 255);
+    let state = if exit_code == 124 && Instant::now() >= control.deadline {
+        CommandState::TimedOut
+    } else {
+        CommandState::Exited
+    };
+    Ok((
+        state,
+        exit_code,
+        String::from_utf8_lossy(&stdout_buf).into_owned(),
+        String::from_utf8_lossy(&stderr_buf).into_owned(),
+        truncated,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_command(
     db: &Database,
     binding: &Binding,
@@ -1217,6 +1625,7 @@ pub(crate) fn execute_command(
     command: &str,
     timeout: Duration,
     cancellation: &CancellationToken,
+    extra_domains: &[String],
 ) -> CommandOutcome {
     let mut attempted = false;
     let result = (|| -> Result<CommandOutcome, String> {
@@ -1229,14 +1638,108 @@ pub(crate) fn execute_command(
             .policy
             .as_ref()
             .ok_or("SANDBOX_POLICY_CHANGED")?;
-        if !policy.mode.uses_bubblewrap() {
+        if policy.mode == Mode::ClientReadOnly
+            && !crate::agent_runtime::is_safe_remote_readonly_command_in_scope(
+                command,
+                &policy.workspace,
+            )
+        {
             return Err(
-                "SANDBOX_TOOL_UNAVAILABLE: client-side read-only sandbox does not allow shell commands"
+                "SANDBOX_TOOL_UNAVAILABLE: read-only diagnostics mode only allows verified read-only diagnostic commands"
                     .into(),
             );
         }
         binding.check(db, known_hosts)?;
         let session = setup(connection, known_hosts, &control)?;
+        let secrets = crate::execution::known_connection_secret_values(connection);
+
+        if matches!(policy.mode, Mode::ClientReadOnly | Mode::GuardedOps) {
+            let exec_control = Control::new(
+                Instant::now() + timeout + Duration::from_secs(3),
+                cancellation.clone(),
+            );
+            let secs = timeout.as_secs().max(1);
+            let cmd_q = lightweight::shell_quote(command);
+            let cd_prefix = if !policy.workspace.is_empty() && policy.workspace != "/" {
+                format!("cd {} && ", lightweight::shell_quote(&policy.workspace))
+            } else {
+                String::new()
+            };
+            let wrapped = format!(
+                "{cd_prefix}if command -v timeout >/dev/null 2>&1; then exec timeout -k 3 {secs} /bin/sh -c {cmd_q}; else exec /bin/sh -c {cmd_q}; fi"
+            );
+            let outcome = binding.write(db, known_hosts, || {
+                attempted = true;
+                run_ssh_exec_split_streams(&session.ssh.target, &wrapped, None, &exec_control)
+            })??;
+            let (state, exit_code, raw_stdout, raw_stderr, truncated) = outcome;
+            let (stdout, c1) = crate::execution::redact_sensitive_output(&raw_stdout, &secrets);
+            let (stderr, c2) = crate::execution::redact_sensitive_output(&raw_stderr, &secrets);
+            return Ok(CommandOutcome::Confirmed {
+                state,
+                exit_code,
+                stdout,
+                stderr,
+                truncated,
+                redacted_count: c1 + c2,
+                blocked_domains: Vec::new(),
+            });
+        }
+
+        if policy.uses_lightweight_bwrap() {
+            let effective_net = policy
+                .effective_network_policy()
+                .with_extra_domains(extra_domains);
+            let exec_control = Control::new(
+                Instant::now() + timeout + Duration::from_secs(5),
+                cancellation.clone(),
+            );
+            let (script, sentinel_nonce) = if effective_net.uses_proxy() {
+                let nonce = uuid::Uuid::new_v4().simple().to_string();
+                let rules = effective_net.effective_rules();
+                (
+                    lightweight::build_allowlist_bwrap_script(
+                        &policy.workspace,
+                        command,
+                        &rules,
+                        timeout,
+                        &nonce,
+                    ),
+                    Some(nonce),
+                )
+            } else {
+                (
+                    lightweight::build_offline_bwrap_script(&policy.workspace, command, timeout),
+                    None,
+                )
+            };
+            let outcome = binding.write(db, known_hosts, || {
+                attempted = true;
+                run_ssh_exec_split_streams(
+                    &session.ssh.target,
+                    "sh -s",
+                    Some(script.as_bytes()),
+                    &exec_control,
+                )
+            })??;
+            let (state, exit_code, raw_stdout, raw_stderr, truncated) = outcome;
+            let (clean_stderr, blocked_domains) = match sentinel_nonce {
+                Some(nonce) => lightweight::extract_blocked_domains(&raw_stderr, &nonce),
+                None => (raw_stderr, Vec::new()),
+            };
+            let (stdout, c1) = crate::execution::redact_sensitive_output(&raw_stdout, &secrets);
+            let (stderr, c2) = crate::execution::redact_sensitive_output(&clean_stderr, &secrets);
+            return Ok(CommandOutcome::Confirmed {
+                state,
+                exit_code,
+                stdout,
+                stderr,
+                truncated,
+                redacted_count: c1 + c2,
+                blocked_domains,
+            });
+        }
+
         ensure_verified(&session.ssh.target, binding, policy, &control)?;
         let mut channel = open_channel(&session.ssh.target, &control)?;
         send_frame(
@@ -1315,25 +1818,28 @@ pub(crate) fn execute_command(
         if returned != receipt || !(0..=255).contains(&exit_code) {
             return Err("SANDBOX_INVALID_RESULT".into());
         }
-        let secrets = crate::execution::known_connection_secret_values(connection);
-        let decode = |encoded: &str, max: usize| -> Result<String, String> {
+        let decode = |encoded: &str, max: usize| -> Result<(String, usize), String> {
             let data = STANDARD
                 .decode(encoded)
                 .map_err(|_| "SANDBOX_INVALID_OUTPUT")?;
             if data.len() > max {
                 return Err("SANDBOX_OUTPUT_LIMIT".into());
             }
-            Ok(crate::execution::redact_known_secrets(
+            Ok(crate::execution::redact_sensitive_output(
                 &String::from_utf8_lossy(&data),
                 &secrets,
             ))
         };
+        let (stdout, c1) = decode(&stdout, 256 * 1024)?;
+        let (stderr, c2) = decode(&stderr, 64 * 1024)?;
         Ok(CommandOutcome::Confirmed {
             state,
             exit_code,
-            stdout: decode(&stdout, 256 * 1024)?,
-            stderr: decode(&stderr, 64 * 1024)?,
+            stdout,
+            stderr,
             truncated,
+            redacted_count: c1 + c2,
+            blocked_domains: Vec::new(),
         })
     })();
     match result {

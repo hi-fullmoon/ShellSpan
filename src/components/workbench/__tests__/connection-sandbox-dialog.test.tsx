@@ -10,6 +10,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.f
 vi.mock('@/lib/ipc/tauri', async original => ({
   ...await original<typeof import('@/lib/ipc/tauri')>(),
   invokeGetProfileSandbox: vi.fn().mockResolvedValue({ binding: 'binding', policy: { mode: 'readOnly', workspace: '/srv/shellspan-workspaces/example' } }),
+  invokeSaveProfileSandbox: vi.fn().mockResolvedValue(undefined),
   invokeDeployProfileSandbox: vi.fn(),
   invokeTestProfileSandbox: vi.fn().mockResolvedValue({
     ssh: { operationId: 'test', status: 'passed', checkedAt: 0, steps: [] },
@@ -74,7 +75,7 @@ describe('sandbox installation copy', () => {
     expect(screen.getByText('connection.sandbox.descriptionClientReadOnly')).toBeInTheDocument();
     expect(screen.getByText('connection.sandbox.workspaceHintClientReadOnly')).toBeInTheDocument();
 
-    const input = screen.getByLabelText('connection.sandbox.workspace');
+    const input = screen.getByLabelText('connection.sandbox.workspaceReadOnly');
     fireEvent.change(input, { target: { value: '/var/log/../etc' } });
     expect(screen.getByRole('alert')).toHaveTextContent('connection.sandbox.workspaceInvalidClientReadOnly');
     expect(save).toBeDisabled();
@@ -134,7 +135,7 @@ describe('sandbox installation copy', () => {
       expect(tauri.invokeDeployProfileSandbox).toHaveBeenCalledWith(
         'profile',
         'binding',
-        { mode: 'readOnly', workspace: '/srv/shellspan-workspaces/example' },
+        { mode: 'readOnly', workspace: '/srv/shellspan-workspaces/example', strictL3: true },
         expect.stringMatching(/^sandbox-deploy-/),
       );
     });
@@ -144,38 +145,111 @@ describe('sandbox installation copy', () => {
     expect(screen.getByText(/installed shellspan-bwrap-v1/)).toBeInTheDocument();
   });
 
-  it('prefills a valid default workspace directory when enabling sandbox from off and updates it across modes until customized', async () => {
+  it('supports minimal 3-mode switching, lightweight arbitrary paths, comma-separated domains, guarded ops, and disable protection', async () => {
     const user = userEvent.setup();
     const tauri = await import('@/lib/ipc/tauri');
     vi.mocked(tauri.invokeGetProfileSandbox).mockResolvedValueOnce({
       binding: 'binding',
       policy: null,
     });
+    vi.mocked(tauri.invokeSaveProfileSandbox).mockResolvedValueOnce(undefined);
 
     render(<ConnectionSandboxDialog profileId="profile" />);
     await user.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
-    const modeSelect = await screen.findByRole('combobox', { name: 'connection.sandbox.mode' });
-    await waitFor(() => expect(modeSelect).toBeEnabled());
+    const workspaceWriteRadio = await screen.findByRole('radio', { name: /connection\.sandbox\.mode\.workspaceWrite/ });
+    await waitFor(() => expect(workspaceWriteRadio).toBeEnabled());
 
-    await user.click(modeSelect);
-    await user.click(await screen.findByRole('option', { name: 'connection.sandbox.mode.workspaceWrite' }));
-
+    // Selecting Sandbox Isolation defaults to lightweight Bubblewrap with arbitrary path & network toggle
+    await user.click(workspaceWriteRadio);
     const input = await screen.findByLabelText('connection.sandbox.workspace');
-    expect(input).toHaveValue('/srv/shellspan-workspaces/default');
-    expect(screen.getByRole('button', { name: 'connection.sandbox.test' })).toBeEnabled();
+    expect(input).toHaveValue('/opt/apps/project');
+    expect(screen.getByTestId('connection-sandbox-network-section')).toBeInTheDocument();
+    expect(screen.queryByTestId('connection-sandbox-l3-guide')).not.toBeInTheDocument();
+
+    // Switch network to allowlist and enter comma-separated domains (EN + ZH commas, URL strip, dedupe)
+    await user.click(screen.getByRole('radio', { name: 'connection.sandbox.networkAllowlist' }));
+    const domainsInput = screen.getByPlaceholderText('connection.sandbox.networkCustomPlaceholder');
+    fireEvent.change(domainsInput, { target: { value: 'https://git.corp.internal, *.npmmirror.com，git.corp.internal' } });
     expect(screen.getByRole('button', { name: 'common.save' })).toBeEnabled();
 
-    await user.click(modeSelect);
-    await user.click(await screen.findByRole('option', { name: 'connection.sandbox.mode.clientReadOnly' }));
-    expect(input).toHaveValue('/var/log');
+    // Invalid domain disables Save and shows alert
+    fireEvent.change(domainsInput, { target: { value: 'good.example.com, *.com' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('connection.sandbox.networkCustomInvalid');
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
 
-    await user.click(modeSelect);
-    await user.click(await screen.findByRole('option', { name: 'connection.sandbox.mode.readOnly' }));
-    expect(input).toHaveValue('/srv/shellspan-workspaces/default');
+    // Fix domains and save lightweight policy
+    fireEvent.change(domainsInput, { target: { value: 'git.corp.internal, *.npmmirror.com' } });
+    await user.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(tauri.invokeSaveProfileSandbox).toHaveBeenCalledWith(
+        'profile',
+        'binding',
+        {
+          mode: 'workspaceWrite',
+          workspace: '/opt/apps/project',
+          strictL3: false,
+          network: {
+            mode: 'allowlist',
+            includeDevRegistries: true,
+            customDomains: ['git.corp.internal', '*.npmmirror.com'],
+          },
+        },
+      );
+    });
+  });
 
-    fireEvent.change(input, { target: { value: '/srv/shellspan-workspaces/custom-app' } });
-    await user.click(modeSelect);
-    await user.click(await screen.findByRole('option', { name: 'connection.sandbox.mode.workspaceWrite' }));
-    expect(input).toHaveValue('/srv/shellspan-workspaces/custom-app');
+  it('supports zero-config guardedOps and disabling protection from footer', async () => {
+    const user = userEvent.setup();
+    const tauri = await import('@/lib/ipc/tauri');
+    vi.mocked(tauri.invokeGetProfileSandbox).mockResolvedValueOnce({
+      binding: 'binding',
+      policy: null,
+    });
+    vi.mocked(tauri.invokeSaveProfileSandbox).mockResolvedValueOnce(undefined);
+
+    render(<ConnectionSandboxDialog profileId="profile" />);
+    await user.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+    const guardedRadio = await screen.findByRole('radio', { name: /connection\.sandbox\.mode\.guardedOps/ });
+    await waitFor(() => expect(guardedRadio).toBeEnabled());
+
+    await user.click(guardedRadio);
+    expect(screen.getByTestId('connection-sandbox-guarded-ops-note')).toBeInTheDocument();
+    expect(screen.queryByLabelText('connection.sandbox.workspace')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(tauri.invokeSaveProfileSandbox).toHaveBeenCalledWith(
+        'profile',
+        'binding',
+        { mode: 'guardedOps', workspace: '' },
+      );
+    });
+  });
+
+  it('supports controlled open state without rendering a trigger button and notifies onSaved', async () => {
+    const tauri = await import('@/lib/ipc/tauri');
+    vi.mocked(tauri.invokeSaveProfileSandbox).mockResolvedValueOnce(undefined);
+    const onOpenChange = vi.fn();
+    const onSaved = vi.fn();
+
+    render(
+      <ConnectionSandboxDialog
+        profileId="profile"
+        open={true}
+        onOpenChange={onOpenChange}
+        renderTrigger={false}
+        onSaved={onSaved}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: 'connection.sandbox.manage' })).not.toBeInTheDocument();
+    const save = await screen.findByRole('button', { name: 'common.save' });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+
+    await waitFor(() => {
+      expect(onSaved).toHaveBeenCalledWith({ mode: 'readOnly', workspace: '/srv/shellspan-workspaces/example', strictL3: true });
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+    });
   });
 });

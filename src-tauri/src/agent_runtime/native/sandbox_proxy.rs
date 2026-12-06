@@ -5,7 +5,6 @@
 //! can only connect to `127.0.0.1:<ephemeral_port>`. All DNS resolution and
 //! outbound domain/IP validation happens here on the host.
 
-#[cfg(any(target_os = "macos", test))]
 use std::collections::BTreeSet;
 #[cfg(any(target_os = "macos", test))]
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -35,7 +34,6 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 #[cfg(any(target_os = "macos", test))]
 const IO_TIMEOUT: Duration = Duration::from_secs(60);
 
-#[cfg(any(target_os = "macos", test))]
 pub(crate) const DEV_REGISTRY_DOMAINS: &[&str] = &[
     "registry.npmjs.org",
     "pypi.org",
@@ -63,7 +61,6 @@ pub(crate) enum SandboxNetworkMode {
     CustomAllowlist,
 }
 
-#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SandboxNetworkPolicy {
@@ -72,9 +69,7 @@ pub(crate) struct SandboxNetworkPolicy {
     pub(crate) custom_domains: Vec<String>,
 }
 
-#[cfg(any(target_os = "macos", test))]
 impl SandboxNetworkPolicy {
-    #[cfg(test)]
     pub(crate) fn blocked() -> Self {
         Self {
             mode: SandboxNetworkMode::Blocked,
@@ -110,6 +105,7 @@ impl SandboxNetworkPolicy {
         rules.into_iter().collect()
     }
 
+    #[cfg(any(target_os = "macos", test))]
     pub(crate) fn allows_host(&self, host: &str) -> bool {
         let Some(host) = normalize_request_host(host) else {
             return false;
@@ -202,7 +198,7 @@ pub(crate) fn normalize_domain_rule(raw: &str) -> Option<String> {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn normalize_request_host(raw: &str) -> Option<String> {
+pub(crate) fn normalize_request_host(raw: &str) -> Option<String> {
     let trimmed = raw.trim().to_ascii_lowercase();
     let trimmed = trimmed.trim_end_matches('.');
     if trimmed.is_empty()
@@ -217,7 +213,7 @@ fn normalize_request_host(raw: &str) -> Option<String> {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn domain_rule_matches(rule: &str, host: &str) -> bool {
+pub(crate) fn domain_rule_matches(rule: &str, host: &str) -> bool {
     if let Some(suffix) = rule.strip_prefix("*.") {
         host.len() > suffix.len() + 1
             && host.ends_with(suffix)

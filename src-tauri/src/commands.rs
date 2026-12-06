@@ -5121,6 +5121,20 @@ pub(crate) async fn save_profile_sandbox(
 }
 
 #[tauri::command]
+pub(crate) async fn append_profile_sandbox_domain(
+    db: State<'_, Database>,
+    profile_id: String,
+    domain: String,
+) -> Result<crate::remote_sandbox::ProfileSandbox, String> {
+    let db = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        db.append_profile_sandbox_domain(&profile_id, &domain)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub(crate) async fn test_profile_sandbox(
     app: AppHandle,
     db: State<'_, Database>,
@@ -5185,7 +5199,7 @@ pub(crate) async fn deploy_profile_sandbox(
     operation_id: String,
 ) -> Result<crate::remote_sandbox::DeployResult, String> {
     policy.validate()?;
-    if !policy.mode.uses_bubblewrap() {
+    if !policy.uses_l3_subsystem() {
         return Err("SANDBOX_DEPLOY_REQUIRES_BUBBLEWRAP_MODE".into());
     }
     if operation_id.is_empty()

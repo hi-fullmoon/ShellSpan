@@ -606,11 +606,21 @@ export interface ConnectionPreflightRequest extends RemoteConnectionRequest {
   operationId: string;
 }
 
-export type SandboxMode = 'clientReadOnly' | 'readOnly' | 'workspaceWrite';
+export type SandboxMode = 'clientReadOnly' | 'guardedOps' | 'readOnly' | 'workspaceWrite';
+
+export type RemoteSandboxNetworkMode = 'blocked' | 'allowlist';
+
+export interface RemoteSandboxNetworkPolicy {
+  mode: RemoteSandboxNetworkMode;
+  includeDevRegistries?: boolean;
+  customDomains?: string[];
+}
 
 export interface SandboxPolicy {
   mode: SandboxMode;
   workspace: string;
+  strictL3?: boolean;
+  network?: RemoteSandboxNetworkPolicy;
 }
 
 export interface ProfileSandbox {

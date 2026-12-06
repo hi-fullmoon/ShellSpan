@@ -510,7 +510,7 @@ impl AgentSftpConnection {
                 .state
                 .policy
                 .as_ref()
-                .is_some_and(|policy| policy.mode.uses_bubblewrap())
+                .is_some_and(|policy| policy.uses_l3_subsystem())
             {
                 return SandboxSftp::connect(db, binding, connection, known_hosts, control)
                     .map(Box::new)
