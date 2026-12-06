@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronRightIcon, KeyRound, ShieldCheckIcon, ShieldOffIcon } from 'lucide-react';
+import { ChevronRightIcon, KeyRound, ShieldAlertIcon, ShieldCheckIcon, ShieldOffIcon } from 'lucide-react';
 import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -20,6 +20,7 @@ import {
 import { useI18n } from '@/hooks/useI18n';
 import { invokeGetProfileSandbox, invokeGetProfileSudoPolicy } from '@/lib/ipc/tauri';
 import { cn } from '@/lib/utils';
+import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import type { ConnectionProfile, SandboxPolicy } from '@/types';
 
 export interface RemoteHostSecurityPopoverProps {
@@ -40,6 +41,8 @@ export function RemoteHostSecurityPopover({
   );
   const [sudoSummary, setSudoSummary] = useState<SudoPolicySummary | null>(null);
   const [loading, setLoading] = useState(false);
+  const aiSettingsInitialized = useAiSettingsStore((state) => state.initialized);
+  const globalSandboxEnabled = useAiSettingsStore((state) => state.agentSandboxEnabled);
 
   useEffect(() => {
     setPopoverOpen(false);
@@ -47,6 +50,21 @@ export function RemoteHostSecurityPopover({
     setSudoOpen(false);
     setSandboxPolicy(profile.sandboxMode ? { mode: profile.sandboxMode, workspace: '' } : null);
     setSudoSummary(null);
+    let active = true;
+    void invokeGetProfileSudoPolicy(profile.id).then((value) => {
+      if (!active || !value) return;
+      setSudoSummary({
+        operationCount: value.operations?.length ?? 0,
+        runnerEnabled: value.runner !== null,
+        managedByOtherProfile: value.managedByOtherProfile ?? null,
+      });
+    }, () => {
+      // Ignore outside Tauri runtime or transient background fetch failures;
+      // opening the popover retries both policies explicitly.
+    });
+    return () => {
+      active = false;
+    };
   }, [profile.id]);
 
   useEffect(() => {
@@ -77,6 +95,7 @@ export function RemoteHostSecurityPopover({
         setSudoSummary({
           operationCount: sudoResult.value.operations?.length ?? 0,
           runnerEnabled: sudoResult.value.runner !== null,
+          managedByOtherProfile: sudoResult.value.managedByOtherProfile ?? null,
         });
       }
       setLoading(false);
@@ -88,9 +107,39 @@ export function RemoteHostSecurityPopover({
 
   const isRootUser = profile.username.trim().toLowerCase() === 'root';
   const activeMode = sandboxPolicy?.mode ?? profile.sandboxMode;
-  const triggerLabel = activeMode
-    ? t(`connection.sandbox.badge.${activeMode}`)
-    : t('ai.composer.remoteSandbox.off');
+  const isSudoDraftLock = Boolean(sudoSummary && sudoSummary.operationCount > 0 && !sudoSummary.runnerEnabled);
+  const isSudoRunnerEmpty = Boolean(sudoSummary && sudoSummary.runnerEnabled && sudoSummary.operationCount === 0);
+  const isSudoRunnerActive = Boolean(sudoSummary && sudoSummary.runnerEnabled && sudoSummary.operationCount > 0);
+  const managedByOtherProfile = sudoSummary?.managedByOtherProfile ?? null;
+  const isSudoBlocked = isSudoDraftLock || isSudoRunnerEmpty || (!isSudoRunnerActive && Boolean(managedByOtherProfile));
+  const isSandboxGloballyBlocked = Boolean(activeMode && aiSettingsInitialized && !globalSandboxEnabled);
+  const triggerLabel = isSudoBlocked
+    ? t('ai.composer.remoteSecurity.sudoBlocked')
+    : isSandboxGloballyBlocked
+      ? t('ai.composer.remoteSecurity.sandboxGlobalOff')
+      : isSudoRunnerActive
+        ? t('ai.composer.remoteSecurity.runnerOnly')
+        : activeMode
+          ? t(`connection.sandbox.badge.${activeMode}`)
+          : t('ai.composer.remoteSandbox.off');
+  const triggerTooltip = isSudoBlocked
+    ? t('ai.composer.remoteSecurity.sudoBlockedTooltip')
+    : isSandboxGloballyBlocked
+      ? t('ai.composer.remoteSecurity.sandboxGlobalOffTooltip')
+      : isSudoRunnerActive
+        ? t('ai.composer.remoteSecurity.runnerOnlyTooltip')
+        : t(
+          activeMode
+            ? 'ai.composer.remoteSandbox.activeTooltip'
+            : 'ai.composer.remoteSandbox.offTooltip',
+        );
+  const sudoBlockedHint = managedByOtherProfile
+    ? t('connection.security.sudoOtherProfileHint', { profile: managedByOtherProfile })
+    : isSudoRunnerEmpty
+      ? t('connection.security.sudoRunnerEmptyHint')
+      : isRootUser
+        ? t('connection.security.sudoRootBlockingHint')
+        : t('connection.security.sudoDraftBlockingHint');
   const hostDisplay = profile.host.includes(':') ? `[${profile.host}]` : profile.host;
 
   return (
@@ -99,11 +148,7 @@ export function RemoteHostSecurityPopover({
         <AiControlTooltip
           controlDisabled={disabled}
           menuOpen={popoverOpen}
-          label={t(
-            activeMode
-              ? 'ai.composer.remoteSandbox.activeTooltip'
-              : 'ai.composer.remoteSandbox.offTooltip',
-          )}
+          label={triggerTooltip}
         >
           <PopoverTrigger
             render={
@@ -118,9 +163,13 @@ export function RemoteHostSecurityPopover({
               />
             }
           >
-            {activeMode
-              ? <ShieldCheckIcon data-icon="inline-start" className="text-emerald-600 dark:text-emerald-400" strokeWidth={1.75} />
-              : <ShieldOffIcon data-icon="inline-start" className="text-muted-foreground" strokeWidth={1.75} />}
+            {isSudoBlocked || isSandboxGloballyBlocked
+              ? <ShieldAlertIcon data-icon="inline-start" className="text-amber-600 dark:text-amber-400" strokeWidth={1.75} />
+              : isSudoRunnerActive
+                ? <KeyRound data-icon="inline-start" className="text-sky-600 dark:text-sky-400" strokeWidth={1.75} />
+                : activeMode
+                  ? <ShieldCheckIcon data-icon="inline-start" className="text-emerald-600 dark:text-emerald-400" strokeWidth={1.75} />
+                  : <ShieldOffIcon data-icon="inline-start" className="text-muted-foreground" strokeWidth={1.75} />}
             <span className="ai-sandbox-trigger-label truncate">{triggerLabel}</span>
           </PopoverTrigger>
         </AiControlTooltip>
@@ -158,7 +207,13 @@ export function RemoteHostSecurityPopover({
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="flex min-w-0 items-center justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-1 text-[13px] font-medium leading-4 text-foreground">
-                    {activeMode ? (
+                    {isSandboxGloballyBlocked ? (
+                      <ShieldAlertIcon
+                        aria-hidden="true"
+                        className="shrink-0 text-amber-600 dark:text-amber-400"
+                        strokeWidth={1.75}
+                      />
+                    ) : activeMode ? (
                       <ShieldCheckIcon
                         aria-hidden="true"
                         className="shrink-0 text-emerald-600 dark:text-emerald-400"
@@ -176,7 +231,14 @@ export function RemoteHostSecurityPopover({
                   <Badge
                     variant="secondary"
                     size="sm"
-                    className={cn('shrink-0', activeMode ? BADGE_TONES.emerald : BADGE_TONES.neutral)}
+                    className={cn(
+                      'shrink-0',
+                      isSandboxGloballyBlocked
+                        ? BADGE_TONES.amber
+                        : activeMode
+                          ? BADGE_TONES.emerald
+                          : BADGE_TONES.neutral,
+                    )}
                   >
                     {activeMode
                       ? t(`connection.sandbox.badge.${activeMode}`)
@@ -187,6 +249,16 @@ export function RemoteHostSecurityPopover({
                   <code className="truncate pl-[18px] font-mono text-[11px] leading-4 text-muted-foreground">
                     {sandboxPolicy.workspace}
                   </code>
+                )}
+                {isSandboxGloballyBlocked && (
+                  <span className="flex flex-col gap-1 pl-[18px] pt-0.5">
+                    <Badge variant="secondary" size="sm" className={cn('self-start', BADGE_TONES.amber)}>
+                      {t('connection.security.sandboxGlobalDisabledBadge')}
+                    </Badge>
+                    <span className="text-[11px] leading-4 text-muted-foreground">
+                      {t('connection.security.sandboxGlobalDisabledHint')}
+                    </span>
+                  </span>
                 )}
               </span>
               <ChevronRightIcon
@@ -214,9 +286,11 @@ export function RemoteHostSecurityPopover({
                       aria-hidden="true"
                       className={cn(
                         'shrink-0',
-                        sudoSummary && sudoSummary.operationCount > 0
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : 'text-muted-foreground',
+                        isSudoBlocked
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : isSudoRunnerActive
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-muted-foreground',
                       )}
                       strokeWidth={1.75}
                     />
@@ -227,8 +301,16 @@ export function RemoteHostSecurityPopover({
                       {t('common.loading')}
                     </Badge>
                   ) : sudoSummary && sudoSummary.operationCount > 0 ? (
-                    <Badge variant="secondary" size="sm" className={cn('shrink-0', BADGE_TONES.emerald)}>
+                    <Badge
+                      variant="secondary"
+                      size="sm"
+                      className={cn('shrink-0', isSudoBlocked ? BADGE_TONES.amber : BADGE_TONES.emerald)}
+                    >
                       {t('connection.security.sudoCount', { count: sudoSummary.operationCount })}
+                    </Badge>
+                  ) : isSudoBlocked ? (
+                    <Badge variant="secondary" size="sm" className={cn('shrink-0', BADGE_TONES.amber)}>
+                      {t('connection.security.status.blockingTools')}
                     </Badge>
                   ) : isRootUser ? (
                     <Badge variant="secondary" size="sm" className={cn('shrink-0', BADGE_TONES.neutral)}>
@@ -240,11 +322,23 @@ export function RemoteHostSecurityPopover({
                     </Badge>
                   )}
                 </span>
-                {sudoSummary?.runnerEnabled && (
+                {isSudoRunnerActive && (
                   <span className="flex pl-[18px] pt-0.5">
                     <Badge variant="secondary" size="sm" className={BADGE_TONES.sky}>
                       {t('connection.security.sudoRunnerBadge')}
                     </Badge>
+                  </span>
+                )}
+                {isSudoBlocked && (
+                  <span className="flex flex-col gap-1 pl-[18px] pt-0.5">
+                    {sudoSummary && sudoSummary.operationCount > 0 && (
+                      <Badge variant="secondary" size="sm" className={cn('self-start', BADGE_TONES.amber)}>
+                        {t('connection.security.status.blockingTools')}
+                      </Badge>
+                    )}
+                    <span className="text-[11px] leading-4 text-muted-foreground">
+                      {sudoBlockedHint}
+                    </span>
                   </span>
                 )}
               </span>

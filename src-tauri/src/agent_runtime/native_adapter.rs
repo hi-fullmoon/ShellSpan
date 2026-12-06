@@ -197,6 +197,59 @@ impl NativeToolRuntime for NativeToolAdapter {
             .unwrap_or_default()
     }
 
+    fn is_managed_sudo_target(&self, target: &AgentSessionTarget) -> bool {
+        target_native(target)
+            .and_then(|target| match target {
+                AgentToolTargetNative::Remote {
+                    host,
+                    port,
+                    username,
+                    ..
+                } => self
+                    .services
+                    .database
+                    .is_managed_sudo_account(&host, port, &username),
+                _ => Ok(false),
+            })
+            .unwrap_or(false)
+    }
+
+    fn remote_sandbox_state(
+        &self,
+        target: &AgentSessionTarget,
+    ) -> super::tool_pipeline::RemoteSandboxRuntimeState {
+        use super::tool_pipeline::RemoteSandboxRuntimeState;
+        let Ok(native) = target_native(target) else {
+            return RemoteSandboxRuntimeState::None;
+        };
+        let Ok(binding) = crate::remote_sandbox::binding_for_target(
+            &native,
+            &self.services.database,
+            &self.services.known_hosts_path,
+        ) else {
+            return RemoteSandboxRuntimeState::None;
+        };
+        if crate::remote_sandbox::validate_session_requirement(
+            binding.as_ref(),
+            target.remote_sandbox_required,
+        )
+        .is_err()
+        {
+            return RemoteSandboxRuntimeState::PolicyChanged;
+        }
+        match binding.and_then(|binding| binding.state.policy) {
+            Some(policy) => RemoteSandboxRuntimeState::Active(policy.mode),
+            None => RemoteSandboxRuntimeState::None,
+        }
+    }
+
+    fn agent_sandbox_enabled(&self) -> bool {
+        self.services
+            .database
+            .require_agent_sandbox_enabled()
+            .is_ok()
+    }
+
     fn preferred_ui_locale(&self) -> Option<String> {
         self.services
             .database

@@ -123,7 +123,7 @@ describe('ConnectionSudoPolicyDialog', () => {
     });
   });
 
-  it('explains why runner cannot be enabled on a root profile and disables the runner switch', async () => {
+  it('explains why runner cannot be enabled on a root profile and disables adding operations', async () => {
     tauriMocks.getPolicy.mockResolvedValueOnce({
       profileBinding: 'binding',
       host: '175.178.66.45',
@@ -144,6 +144,55 @@ describe('ConnectionSudoPolicyDialog', () => {
       'aria-disabled',
       'true',
     );
+    expect(screen.getByRole('button', { name: 'connection.sudo.add' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'connection.sudo.preset.nginxTest' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
+  });
+
+  it('warns and allows clearing legacy saved operations on a root profile before saving', async () => {
+    tauriMocks.getPolicy.mockResolvedValueOnce({
+      profileBinding: 'binding',
+      host: '175.178.66.45',
+      port: 22,
+      username: 'root',
+      revision: 'rev-1',
+      runner: null,
+      operations: [
+        { id: 'check-nginx', label: 'Test Nginx config', command: '/usr/sbin/nginx -t' },
+      ],
+    });
+
+    render(<ConnectionSudoPolicyDialog profileId="profile-root" />);
+    fireEvent.click(screen.getByRole('button', { name: 'connection.sudo.manage' }));
+
+    const alert = await screen.findByTestId('connection-sudo-root-operations-alert');
+    expect(alert).toHaveTextContent('connection.sudo.rootOperationsBlockedTitle');
+    expect(alert).toHaveTextContent('connection.sudo.rootOperationsBlocked');
+    expect(alert.className).toContain('text-foreground');
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
+
+    const clearAllButton = screen.getByRole('button', { name: 'connection.sudo.clearAll' });
+    expect(clearAllButton).toHaveAttribute('data-variant', 'soft');
+    expect(clearAllButton.className).toContain('h-6');
+    expect(clearAllButton.className).toContain('gap-1');
+    expect(clearAllButton.className).toContain('bg-app-warning/15');
+    expect(clearAllButton.className).toContain('text-app-warning');
+
+    fireEvent.click(clearAllButton);
+
+    const saveButton = screen.getByRole('button', { name: 'common.save' });
+    expect(saveButton).toBeEnabled();
+    fireEvent.click(saveButton);
+
+    await waitFor(() => {
+      expect(tauriMocks.savePolicy).toHaveBeenCalledWith(
+        'profile-root',
+        expect.objectContaining({
+          runner: null,
+          operations: [],
+        }),
+      );
+    });
   });
 
   it('validates runner port, username, and SHA256 fingerprint inline before saving', async () => {
@@ -251,10 +300,13 @@ describe('ConnectionSudoPolicyDialog', () => {
     fireEvent.change(screen.getByLabelText('connection.sudo.field.command'), { target: { value: 'sudo /usr/bin/pg_isready' } });
 
     const firstRow = screen.getByTestId('connection-sudo-operation-0');
+    const firstHeader = screen.getByTestId('connection-sudo-operation-header-0');
+    expect(firstHeader.className).toContain('items-start');
     const firstTrigger = firstRow.querySelector('[data-slot="collapsible-trigger"]') as HTMLButtonElement;
     fireEvent.click(firstTrigger);
 
     expect(firstTrigger).toHaveAttribute('aria-expanded', 'false');
+    expect(firstHeader.className).toContain('items-start');
     expect(screen.getByText('connection.sudo.needsAttention')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
@@ -265,5 +317,30 @@ describe('ConnectionSudoPolicyDialog', () => {
       expect(screen.getByLabelText('connection.sudo.field.command')).toHaveFocus();
     });
     expect(screen.getByText('connection.sudo.inline.commandAbsolute')).toBeInTheDocument();
+  });
+
+  it('warns when runner is enabled with zero operations or another profile holds the account lock', async () => {
+    tauriMocks.getPolicy.mockResolvedValueOnce({
+      profileBinding: 'binding',
+      host: '175.178.66.45',
+      port: 22,
+      username: 'ops',
+      revision: null,
+      runner: null,
+      operations: [],
+      managedByOtherProfile: 'Prod Elevated',
+    });
+
+    render(<ConnectionSudoPolicyDialog profileId="profile-1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'connection.sudo.manage' }));
+
+    expect(await screen.findByTestId('connection-sudo-other-profile-alert')).toHaveTextContent(
+      'connection.security.sudoOtherProfileHint:{"profile":"Prod Elevated"}',
+    );
+
+    fireEvent.click(screen.getByRole('switch', { name: 'connection.sudo.runnerEnabled' }));
+    expect(screen.getByTestId('connection-sudo-runner-empty-alert')).toHaveTextContent(
+      'connection.sudo.runnerEmptyWarning',
+    );
   });
 });

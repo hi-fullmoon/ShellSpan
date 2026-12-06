@@ -829,8 +829,12 @@ impl super::AgentToolPipeline {
                 );
             }
             let args = workflow::parse_call(&call.name, call.arguments.clone())?;
+            let header = self.sessions.snapshot(&entry.session_id)?.header;
+            let blocked_by_policy = header.target.as_ref().is_some_and(|target| {
+                self.is_managed_sudo_target(target) || self.is_sandbox_blocked_target(target)
+            }) || self.is_terminal_recovery_observation_only(&header);
             if args.questions.iter().any(|q| q.user_action.is_some() || q.options.iter().flatten().any(|o|o.user_action.is_some()))
-                && !supports_user_action(&self.sessions.snapshot(&entry.session_id)?.header) {
+                && (!supports_user_action(&header) || blocked_by_policy) {
                 return Err("user action requires an available native command verification capability; do not collect credentials or promise automatic continuation".into());
             }
             Ok(args)

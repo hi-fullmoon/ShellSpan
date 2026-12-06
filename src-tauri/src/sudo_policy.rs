@@ -25,6 +25,8 @@ pub(crate) struct ProfileSudoPolicy {
     pub(crate) revision: Option<String>,
     pub(crate) runner: Option<SudoRunner>,
     pub(crate) operations: Vec<SudoOperation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) managed_by_other_profile: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -52,7 +54,7 @@ impl SudoRunner {
             || self.port == policy.port
             || self.username == policy.username
             || self.username == "root"
-            || policy.username == "root"
+            || policy.username.trim().eq_ignore_ascii_case("root")
             || self.username.is_empty()
             || self.username.len() > 32
             || !self

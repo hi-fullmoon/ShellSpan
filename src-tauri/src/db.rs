@@ -698,6 +698,20 @@ impl Database {
             ).optional().map_err(|e| e.to_string())?.ok_or("SSH profile no longer exists")?;
         let binding = serde_json::to_vec(&(profile_id, &host, port, &username, auth, key, &jump))
             .map_err(|e| e.to_string())?;
+        let managed_by_other_profile: Option<String> = conn
+            .query_row(
+                "SELECT p.name FROM profiles p JOIN profile_sudo_policy s ON p.id=s.profile_id
+                 WHERE p.id != ?1
+                 AND lower(p.host)=lower(?2)
+                 AND (s.runner_json IS NOT NULL OR json_array_length(s.operations_json) > 0)
+                 AND ((p.port=?3 AND p.username=?4) OR
+                     (json_extract(s.runner_json,'$.port')=?3 AND json_extract(s.runner_json,'$.username')=?4))
+                 ORDER BY p.name LIMIT 1",
+                params![profile_id, &host, port, &username],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
         Ok(ProfileSudoPolicy {
             profile_binding: hex::encode(Sha256::digest(binding)),
             host,
@@ -716,6 +730,7 @@ impl Database {
                 .transpose()
                 .map_err(|_| "SSH elevation policy is invalid")?
                 .unwrap_or_default(),
+            managed_by_other_profile,
         })
     }
 
@@ -741,6 +756,9 @@ impl Database {
         let current = Self::read_sudo_policy(&tx, profile_id)?;
         if current.profile_binding != input.profile_binding || current.revision != input.revision {
             return Err("AGENT_SUDO_POLICY_CHANGED".into());
+        }
+        if current.username.trim().eq_ignore_ascii_case("root") && !operations.is_empty() {
+            return Err("AGENT_SUDO_ROOT_UNSUPPORTED".into());
         }
         if let Some(runner) = &input.runner {
             runner.validate(&current)?;

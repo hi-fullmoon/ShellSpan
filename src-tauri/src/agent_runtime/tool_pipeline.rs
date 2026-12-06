@@ -215,12 +215,31 @@ pub(crate) struct NativeToolResult {
     pub(crate) artifacts: Vec<NativeToolArtifact>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RemoteSandboxRuntimeState {
+    None,
+    Active(crate::remote_sandbox::Mode),
+    PolicyChanged,
+}
+
 pub(crate) trait NativeToolRuntime: Send + Sync {
     fn configured_sudo_operations(
         &self,
         _target: &AgentSessionTarget,
     ) -> Vec<crate::sudo_policy::SudoOperation> {
         Vec::new()
+    }
+
+    fn is_managed_sudo_target(&self, _target: &AgentSessionTarget) -> bool {
+        false
+    }
+
+    fn remote_sandbox_state(&self, _target: &AgentSessionTarget) -> RemoteSandboxRuntimeState {
+        RemoteSandboxRuntimeState::None
+    }
+
+    fn agent_sandbox_enabled(&self) -> bool {
+        true
     }
 
     fn terminal_execution_capabilities(
@@ -523,6 +542,23 @@ impl NativeToolRuntime for NativeToolRuntimeSlot {
         self.runtime()
             .map(|runtime| runtime.configured_sudo_operations(target))
             .unwrap_or_default()
+    }
+
+    fn is_managed_sudo_target(&self, target: &AgentSessionTarget) -> bool {
+        self.runtime()
+            .is_ok_and(|runtime| runtime.is_managed_sudo_target(target))
+    }
+
+    fn remote_sandbox_state(&self, target: &AgentSessionTarget) -> RemoteSandboxRuntimeState {
+        self.runtime()
+            .map(|runtime| runtime.remote_sandbox_state(target))
+            .unwrap_or(RemoteSandboxRuntimeState::None)
+    }
+
+    fn agent_sandbox_enabled(&self) -> bool {
+        self.runtime()
+            .map(|runtime| runtime.agent_sandbox_enabled())
+            .unwrap_or(true)
     }
 
     fn terminal_execution_capabilities(
@@ -907,6 +943,38 @@ impl AgentToolPipeline {
         self.bound_terminal_capabilities(header).map(|_| ())
     }
 
+    pub(crate) fn is_managed_sudo_target(&self, target: &AgentSessionTarget) -> bool {
+        self.native.is_managed_sudo_target(target)
+    }
+
+    pub(crate) fn is_sandbox_blocked_target(&self, target: &AgentSessionTarget) -> bool {
+        if target.local_sandbox_required.is_some() && !self.native.agent_sandbox_enabled() {
+            return true;
+        }
+        match self.native.remote_sandbox_state(target) {
+            RemoteSandboxRuntimeState::PolicyChanged => true,
+            RemoteSandboxRuntimeState::Active(_) => !self.native.agent_sandbox_enabled(),
+            RemoteSandboxRuntimeState::None => false,
+        }
+    }
+
+    pub(crate) fn is_terminal_recovery_observation_only(
+        &self,
+        header: &super::AgentSessionHeader,
+    ) -> bool {
+        if header.execution_surface != super::AgentExecutionSurface::BoundTerminal {
+            return false;
+        }
+        self.sessions
+            .execution_observation_only(&header.session_id)
+            .unwrap_or(false)
+            && self
+                .bound_terminal_capabilities(header)
+                .ok()
+                .flatten()
+                .is_some_and(|state| state.input_recovery_required)
+    }
+
     pub(crate) fn sync_terminal_execution_context(
         &self,
         header: &super::AgentSessionHeader,
@@ -917,9 +985,33 @@ impl AgentToolPipeline {
             self.native.preferred_ui_locale().as_deref(),
             assembly,
         );
+        let mut managed_sudo = false;
+        let mut sandbox_blocked = false;
         if let Some(target) = &header.target {
             let operations = self.native.configured_sudo_operations(target);
-            super::prompt::apply_sudo_operations(&mut assembly.tools, &operations);
+            managed_sudo = self.native.is_managed_sudo_target(target) || !operations.is_empty();
+            super::prompt::apply_managed_sudo_policy(assembly, managed_sudo, &operations);
+            if !managed_sudo {
+                if target.local_sandbox_required.is_some() && !self.native.agent_sandbox_enabled() {
+                    sandbox_blocked = true;
+                    super::prompt::apply_local_sandbox_disabled_policy(assembly);
+                } else {
+                    match self.native.remote_sandbox_state(target) {
+                        RemoteSandboxRuntimeState::PolicyChanged => {
+                            sandbox_blocked = true;
+                            super::prompt::apply_remote_sandbox_policy_changed(assembly);
+                        }
+                        RemoteSandboxRuntimeState::Active(mode) => {
+                            let enabled = self.native.agent_sandbox_enabled();
+                            if !enabled {
+                                sandbox_blocked = true;
+                            }
+                            super::prompt::apply_remote_sandbox_policy(assembly, mode, enabled);
+                        }
+                        RemoteSandboxRuntimeState::None => {}
+                    }
+                }
+            }
         }
         let state = self.bound_terminal_capabilities(header)?;
         let observation_only = self
@@ -934,6 +1026,9 @@ impl AgentToolPipeline {
             assembly.tools.retain(|tool| {
                 !is_observation_only_blocked_tool(&tool.name, terminal_recovery_required)
             });
+            if terminal_recovery_required {
+                super::prompt::strip_user_action_from_questions(&mut assembly.tools);
+            }
             let terminal_note = if terminal_recovery_required {
                 " The bound terminal requires reconnect before running commands, so run_terminal_command is currently unavailable."
             } else {
@@ -956,6 +1051,9 @@ impl AgentToolPipeline {
                 .is_some_and(|state| state.input_recovery_required)
         {
             return Err("TERMINAL_INPUT_RECOVERY_REQUIRED: terminal input is quarantined; reconnect and verify execution state before continuing; no automatic replay".into());
+        }
+        if managed_sudo || sandbox_blocked {
+            return Ok(());
         }
         super::prompt::apply_terminal_execution_context(header, state.as_ref(), assembly);
         Ok(())
@@ -3329,7 +3427,11 @@ fn is_observation_only_blocked_tool(name: &str, terminal_recovery_required: bool
             | crate::terminal_vim_bridge::INSERT
             | crate::terminal_vim_bridge::SAVE
             | crate::terminal_vim_bridge::CLOSE
-    ) || (terminal_recovery_required && name == "run_terminal_command")
+    ) || (terminal_recovery_required
+        && matches!(
+            name,
+            "run_terminal_command" | super::user_questions::ACTION_TOOL_NAME
+        ))
 }
 
 #[cfg(test)]

@@ -7,10 +7,11 @@ import {
   PlusIcon,
   SparklesIcon,
   Trash2Icon,
+  TriangleAlertIcon,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -115,6 +116,7 @@ function validateCommandClient(command: string): 'empty' | 'notAbsolute' | 'priv
 export interface SudoPolicySummary {
   operationCount: number;
   runnerEnabled: boolean;
+  managedByOtherProfile?: string | null;
 }
 
 export interface ConnectionSudoPolicyDialogProps {
@@ -295,6 +297,7 @@ export function ConnectionSudoPolicyDialog({
   };
 
   const addBlankOperation = () => {
+    if (isRootProfile || draft.length >= MAX_OPERATIONS) return;
     const key = `new-${nextKey.current++}`;
     focusAfterRender.current = `${id}-${key}-label`;
     setDraft((items) => [...items, { key, id: '', label: '', command: '', idCustomized: false }]);
@@ -302,7 +305,7 @@ export function ConnectionSudoPolicyDialog({
   };
 
   const addPreset = (preset: SudoPreset) => {
-    if (draft.length >= MAX_OPERATIONS) return;
+    if (isRootProfile || draft.length >= MAX_OPERATIONS) return;
     const key = `new-${nextKey.current++}`;
     const takenIds = new Set(draft.map((item) => item.id.trim()).filter(Boolean));
     const uniqueId = deriveOperationId(preset.baseId, preset.command, takenIds);
@@ -322,6 +325,7 @@ export function ConnectionSudoPolicyDialog({
 
   const save = async () => {
     if (!policy || saving) return;
+    if (isRootProfile && draft.length > 0) return;
     setSubmitted(true);
 
     const badIndices: number[] = [];
@@ -390,7 +394,11 @@ export function ConnectionSudoPolicyDialog({
           command: command.trim(),
         })),
       });
-      onSaved?.({ operationCount: draft.length, runnerEnabled });
+      onSaved?.({
+        operationCount: draft.length,
+        runnerEnabled,
+        managedByOtherProfile: policy.managedByOtherProfile ?? null,
+      });
       toast.success(t('connection.sudo.saved'));
       setOpen(false);
     } catch (error) {
@@ -410,6 +418,7 @@ export function ConnectionSudoPolicyDialog({
         }
       } else {
         toast.error(t(message === 'AGENT_SUDO_POLICY_CHANGED' ? 'connection.sudo.changed'
+          : message === 'AGENT_SUDO_ROOT_UNSUPPORTED' ? 'connection.sudo.rootProfileUnsupported'
           : message === 'AGENT_SUDO_INVALID_RUNNER' ? 'connection.sudo.runnerInvalid'
           : message === 'AGENT_SUDO_RUNNER_REQUIRES_DISCONNECT' ? 'connection.sudo.runnerDisconnect'
           : 'connection.sudo.saveFailed'));
@@ -461,11 +470,64 @@ export function ConnectionSudoPolicyDialog({
               {t('common.loading')}
             </div>
           ) : (
-            <form id={id} noValidate className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+            <form id={id} noValidate className="@container/sudo-dialog flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); void save(); }}>
               <p className="text-xs text-muted-foreground">{t('connection.sudo.description')}</p>
 
-              {isRootProfile && (
-                <Alert variant="info" size="sm" role="note" data-testid="connection-sudo-root-notice">
+              {policy.managedByOtherProfile && !(runnerEnabled && draft.length > 0) && (
+                <Alert variant="warning" size="sm" role="alert" data-testid="connection-sudo-other-profile-alert">
+                  <TriangleAlertIcon aria-hidden="true" />
+                  <AlertDescription>
+                    {t('connection.security.sudoOtherProfileHint', { profile: policy.managedByOtherProfile })}
+                  </AlertDescription>
+                </Alert>
+              )}
+
+              {isRootProfile && draft.length > 0 ? (
+                <Alert
+                  variant="default"
+                  size="sm"
+                  role="alert"
+                  data-testid="connection-sudo-root-operations-alert"
+                  className="flex flex-col gap-1.5 border-app-warning/30 bg-app-warning/[0.06] px-3 py-2.5 text-foreground"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+                    <div className="flex min-w-0 items-center gap-1">
+                      <TriangleAlertIcon
+                        aria-hidden="true"
+                        className="size-3.5 shrink-0 text-app-warning"
+                      />
+                      <AlertTitle className="text-xs leading-4 font-medium text-foreground">
+                        {t('connection.sudo.rootOperationsBlockedTitle')}
+                      </AlertTitle>
+                    </div>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="soft"
+                      className="shrink-0 bg-app-warning/15 text-app-warning hover:bg-app-warning/25 active:bg-app-warning/30"
+                      disabled={saving}
+                      onClick={() => {
+                        setDraft([]);
+                        setExpandedKeys(new Set());
+                        setRunnerEnabled(false);
+                      }}
+                    >
+                      <Trash2Icon data-icon="inline-start" aria-hidden="true" />
+                      {t('connection.sudo.clearAll')}
+                    </Button>
+                  </div>
+                  <AlertDescription className="pl-[18px] text-xs leading-5 text-pretty text-muted-foreground">
+                    {t('connection.sudo.rootOperationsBlocked')}
+                  </AlertDescription>
+                </Alert>
+              ) : isRootProfile && (
+                <Alert
+                  variant="info"
+                  size="sm"
+                  role="note"
+                  data-testid="connection-sudo-root-notice"
+                  className="px-3 py-2.5"
+                >
                   <InfoIcon aria-hidden="true" />
                   <AlertDescription>{t('connection.sudo.rootProfileUnsupported')}</AlertDescription>
                 </Alert>
@@ -503,7 +565,7 @@ export function ConnectionSudoPolicyDialog({
                       type="button"
                       variant="soft"
                       size="sm"
-                      disabled={saving || draft.length >= MAX_OPERATIONS}
+                      disabled={saving || isRootProfile || draft.length >= MAX_OPERATIONS}
                       onClick={addBlankOperation}
                     >
                       <PlusIcon data-icon="inline-start" aria-hidden="true" />
@@ -515,24 +577,26 @@ export function ConnectionSudoPolicyDialog({
                 {draft.length === 0 ? (
                   <div className="flex flex-col gap-2.5 rounded-lg border border-dashed border-app-border px-3 py-3">
                     <p className="text-xs text-muted-foreground">{t('connection.sudo.empty')}</p>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                        <SparklesIcon aria-hidden="true" className="size-3" />
-                        <span>{t('connection.sudo.presetsLabel')}</span>
-                      </span>
-                      {SUDO_PRESETS.map((preset) => (
-                        <Button
-                          key={preset.baseId}
-                          type="button"
-                          size="xs"
-                          variant="secondary"
-                          disabled={saving}
-                          onClick={() => addPreset(preset)}
-                        >
-                          {t(preset.labelKey)}
-                        </Button>
-                      ))}
-                    </div>
+                    {!isRootProfile && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                          <SparklesIcon aria-hidden="true" className="size-3" />
+                          <span>{t('connection.sudo.presetsLabel')}</span>
+                        </span>
+                        {SUDO_PRESETS.map((preset) => (
+                          <Button
+                            key={preset.baseId}
+                            type="button"
+                            size="xs"
+                            variant="secondary"
+                            disabled={saving}
+                            onClick={() => addPreset(preset)}
+                          >
+                            {t(preset.labelKey)}
+                          </Button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div
@@ -572,13 +636,14 @@ export function ConnectionSudoPolicyDialog({
                         >
                           <div
                             className={cn(
-                              'flex items-center gap-1 pr-2 transition-colors',
+                              'flex items-start gap-1 pr-2 transition-colors',
                               isOpen ? 'bg-muted/30' : 'hover:bg-muted/30',
                             )}
+                            data-testid={`connection-sudo-operation-header-${index}`}
                           >
                             <CollapsibleTrigger
                               type="button"
-                              className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1 gap-y-0.5 px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                              className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1 gap-y-0.5 py-2 pr-1 pl-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                             >
                               <ChevronRightIcon
                                 aria-hidden="true"
@@ -587,7 +652,7 @@ export function ConnectionSudoPolicyDialog({
                                   isOpen && 'rotate-90',
                                 )}
                               />
-                              <div className="flex min-w-0 items-center gap-1.5">
+                              <div className="flex h-6 min-w-0 items-center gap-1.5">
                                 <span
                                   className={cn(
                                     'truncate text-xs leading-4 font-medium',
@@ -614,7 +679,7 @@ export function ConnectionSudoPolicyDialog({
                               {!isOpen && (
                                 <code
                                   className={cn(
-                                    'col-start-2 block truncate font-mono text-[11px]',
+                                    'col-start-2 block truncate pb-0.5 font-mono text-[11px] leading-4',
                                     displayCommand ? 'text-muted-foreground' : 'italic text-muted-foreground/70',
                                   )}
                                 >
@@ -622,24 +687,26 @@ export function ConnectionSudoPolicyDialog({
                                 </code>
                               )}
                             </CollapsibleTrigger>
-                            <Tooltip>
-                              <TooltipTrigger
-                                render={
-                                  <Button
-                                    size="icon-xs"
-                                    type="button"
-                                    variant="ghost"
-                                    className="shrink-0 text-muted-foreground hover:text-destructive"
-                                    disabled={saving}
-                                    aria-label={t('connection.sudo.removeOperation', { index: index + 1 })}
-                                    onClick={() => removeOperation(operation.key)}
-                                  />
-                                }
-                              >
-                                <Trash2Icon aria-hidden="true" />
-                              </TooltipTrigger>
-                              <TooltipContent>{t('connection.sudo.remove')}</TooltipContent>
-                            </Tooltip>
+                            <div className="flex shrink-0 items-center py-2">
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={
+                                    <Button
+                                      size="icon-xs"
+                                      type="button"
+                                      variant="ghost"
+                                      className="shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                                      disabled={saving}
+                                      aria-label={t('connection.sudo.removeOperation', { index: index + 1 })}
+                                      onClick={() => removeOperation(operation.key)}
+                                    />
+                                  }
+                                >
+                                  <Trash2Icon aria-hidden="true" />
+                                </TooltipTrigger>
+                                <TooltipContent>{t('connection.sudo.remove')}</TooltipContent>
+                              </Tooltip>
+                            </div>
                           </div>
 
                           <CollapsibleContent className="border-t border-border/60 bg-background/50 px-3 py-2.5">
@@ -759,6 +826,12 @@ export function ConnectionSudoPolicyDialog({
                         <AlertDescription>{t('connection.sudo.runnerDraftHint')}</AlertDescription>
                       </Alert>
                     )}
+                    {runnerEnabled && draft.length === 0 && (
+                      <Alert variant="warning" size="sm" role="alert" data-testid="connection-sudo-runner-empty-alert">
+                        <TriangleAlertIcon aria-hidden="true" />
+                        <AlertDescription>{t('connection.sudo.runnerEmptyWarning')}</AlertDescription>
+                      </Alert>
+                    )}
                     {runnerEnabled && (
                       <FieldGroup className="gap-2">
                         <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-2">
@@ -836,7 +909,17 @@ export function ConnectionSudoPolicyDialog({
         </CompactDialogBody>
         <CompactDialogFooter>
           <Button variant="outline" size="sm" disabled={saving} onClick={() => setOpen(false)}>{t('common.cancel')}</Button>
-          <Button type="submit" form={id} size="sm" disabled={!policy || saving}>
+          <Button
+            type="submit"
+            form={id}
+            size="sm"
+            disabled={
+              !policy
+              || saving
+              || (isRootProfile && draft.length > 0)
+              || (isRootProfile && policy.operations.length === 0 && policy.runner === null)
+            }
+          >
             {saving && <Spinner data-icon="inline-start" aria-hidden="true" />}
             {t('common.save')}
           </Button>

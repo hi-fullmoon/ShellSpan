@@ -231,6 +231,7 @@ export interface ProfileSudoPolicy {
   revision: string | null;
   runner: SudoRunner | null;
   operations: SudoOperation[];
+  managedByOtherProfile?: string | null;
 }
 
 export interface SudoRunner {

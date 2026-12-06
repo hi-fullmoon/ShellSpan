@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useI18n } from '@/hooks/useI18n';
 import { invokeGetProfileSandbox, invokeGetProfileSudoPolicy } from '@/lib/ipc/tauri';
+import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import type { SandboxMode, SandboxPolicy } from '@/types';
 import { ConnectionSandboxDialog } from './connection-sandbox-dialog';
 import { ConnectionSudoPolicyDialog, type SudoPolicySummary } from './connection-sudo-policy-dialog';
@@ -47,6 +48,8 @@ export function ConnectionAgentSecurityPanel({
     status: 'loading',
     summary: null,
   });
+  const aiSettingsInitialized = useAiSettingsStore((state) => state.initialized);
+  const globalSandboxEnabled = useAiSettingsStore((state) => state.agentSandboxEnabled);
 
   useEffect(() => {
     let active = true;
@@ -80,6 +83,7 @@ export function ConnectionAgentSecurityPanel({
           summary: {
             operationCount: sudoResult.value.operations.length,
             runnerEnabled: sudoResult.value.runner !== null,
+            managedByOtherProfile: sudoResult.value.managedByOtherProfile ?? null,
           },
         });
       } else {
@@ -95,6 +99,25 @@ export function ConnectionAgentSecurityPanel({
   const isRootUser = username.trim().toLowerCase() === 'root';
   const activeSandboxPolicy = sandboxState.policy;
   const activeSudoSummary = sudoState.summary;
+  const isSandboxGloballyBlocked = Boolean(activeSandboxPolicy && aiSettingsInitialized && !globalSandboxEnabled);
+  const isSudoDraftLock = Boolean(
+    activeSudoSummary && activeSudoSummary.operationCount > 0 && !activeSudoSummary.runnerEnabled,
+  );
+  const isSudoRunnerEmpty = Boolean(
+    activeSudoSummary && activeSudoSummary.runnerEnabled && activeSudoSummary.operationCount === 0,
+  );
+  const isSudoRunnerActive = Boolean(
+    activeSudoSummary && activeSudoSummary.runnerEnabled && activeSudoSummary.operationCount > 0,
+  );
+  const managedByOtherProfile = activeSudoSummary?.managedByOtherProfile ?? null;
+  const isSudoBlocked = isSudoDraftLock || isSudoRunnerEmpty || (!isSudoRunnerActive && Boolean(managedByOtherProfile));
+  const sudoBlockedHint = managedByOtherProfile
+    ? t('connection.security.sudoOtherProfileHint', { profile: managedByOtherProfile })
+    : isSudoRunnerEmpty
+      ? t('connection.security.sudoRunnerEmptyHint')
+      : isRootUser
+        ? t('connection.security.sudoRootBlockingHint')
+        : t('connection.security.sudoDraftBlockingHint');
 
   return (
     <div className="flex flex-col gap-3">
@@ -127,9 +150,20 @@ export function ConnectionAgentSecurityPanel({
           </CardTitle>
           <CardDescription className="flex flex-wrap items-center gap-1 pt-0.5">
             {activeSandboxPolicy ? (
-              <Badge variant="secondary" size="sm" className={BADGE_TONES.emerald}>
-                {t(`connection.sandbox.badge.${activeSandboxPolicy.mode}`)}
-              </Badge>
+              <>
+                <Badge
+                  variant="secondary"
+                  size="sm"
+                  className={isSandboxGloballyBlocked ? BADGE_TONES.amber : BADGE_TONES.emerald}
+                >
+                  {t(`connection.sandbox.badge.${activeSandboxPolicy.mode}`)}
+                </Badge>
+                {isSandboxGloballyBlocked && (
+                  <Badge variant="secondary" size="sm" className={BADGE_TONES.amber}>
+                    {t('connection.security.sandboxGlobalDisabledBadge')}
+                  </Badge>
+                )}
+              </>
             ) : sandboxState.status === 'loading' ? (
               <Badge variant="secondary" size="sm" className={BADGE_TONES.neutral}>
                 {t('common.loading')}
@@ -162,6 +196,12 @@ export function ConnectionAgentSecurityPanel({
               </code>
             </div>
           )}
+          {isSandboxGloballyBlocked && (
+            <Alert variant="warning" size="sm" role="alert" data-testid="connection-security-sandbox-global-off-alert">
+              <TriangleAlertIcon aria-hidden="true" />
+              <AlertDescription>{t('connection.security.sandboxGlobalDisabledHint')}</AlertDescription>
+            </Alert>
+          )}
           {sandboxState.status === 'error' && (
             <div className="flex items-center justify-between gap-2 text-destructive">
               <span>{t('connection.sandbox.loadFailed')}</span>
@@ -190,8 +230,16 @@ export function ConnectionAgentSecurityPanel({
                 {t('common.loading')}
               </Badge>
             ) : activeSudoSummary && activeSudoSummary.operationCount > 0 ? (
-              <Badge variant="secondary" size="sm" className={BADGE_TONES.emerald}>
+              <Badge
+                variant="secondary"
+                size="sm"
+                className={isSudoBlocked ? BADGE_TONES.amber : BADGE_TONES.emerald}
+              >
                 {t('connection.security.sudoCount', { count: activeSudoSummary.operationCount })}
+              </Badge>
+            ) : isSudoBlocked ? (
+              <Badge variant="secondary" size="sm" className={BADGE_TONES.amber}>
+                {t('connection.security.status.blockingTools')}
               </Badge>
             ) : isRootUser ? (
               <Badge variant="secondary" size="sm" className={BADGE_TONES.neutral}>
@@ -202,9 +250,14 @@ export function ConnectionAgentSecurityPanel({
                 {t('connection.security.status.notConfigured')}
               </Badge>
             )}
-            {activeSudoSummary?.runnerEnabled && (
+            {activeSudoSummary?.runnerEnabled && activeSudoSummary.operationCount > 0 && (
               <Badge variant="secondary" size="sm" className={BADGE_TONES.sky}>
                 {t('connection.security.sudoRunnerBadge')}
+              </Badge>
+            )}
+            {isSudoBlocked && activeSudoSummary && activeSudoSummary.operationCount > 0 && (
+              <Badge variant="secondary" size="sm" className={BADGE_TONES.amber}>
+                {t('connection.security.status.blockingTools')}
               </Badge>
             )}
           </CardDescription>
@@ -222,7 +275,13 @@ export function ConnectionAgentSecurityPanel({
         </CardHeader>
         <CardContent className="flex flex-col gap-2 text-xs text-muted-foreground">
           <p>{t('connection.security.sudoSummary')}</p>
-          {isRootUser && (
+          {isSudoBlocked && (
+            <Alert variant="warning" size="sm" role="alert" data-testid="connection-security-sudo-blocking-alert">
+              <TriangleAlertIcon aria-hidden="true" />
+              <AlertDescription>{sudoBlockedHint}</AlertDescription>
+            </Alert>
+          )}
+          {isRootUser && !isSudoBlocked && (
             <Alert variant="info" size="sm" role="note" data-testid="connection-security-root-hint">
               <InfoIcon aria-hidden="true" />
               <AlertDescription>{t('connection.security.rootAccountHint')}</AlertDescription>

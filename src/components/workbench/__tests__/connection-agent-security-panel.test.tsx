@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { ConnectionAgentSecurityPanel } from '../connection-agent-security-panel';
 
 vi.mock('@/hooks/useI18n', () => ({
@@ -46,6 +47,10 @@ describe('ConnectionAgentSecurityPanel', () => {
     });
     tauriMocks.saveSandbox.mockResolvedValue(undefined);
     tauriMocks.saveSudo.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    useAiSettingsStore.setState({ initialized: false, agentSandboxEnabled: false });
   });
 
   it('renders disabled/unconfigured summaries and CardAction triggers for a non-root profile', async () => {
@@ -209,6 +214,80 @@ describe('ConnectionAgentSecurityPanel', () => {
 
     await waitFor(() => {
       expect(screen.getByText('connection.security.sudoCount:{"count":1}')).toBeInTheDocument();
+      expect(screen.getByText('connection.security.status.blockingTools')).toBeInTheDocument();
+      expect(screen.getByTestId('connection-security-sudo-blocking-alert')).toHaveTextContent(
+        'connection.security.sudoDraftBlockingHint',
+      );
+    });
+  });
+
+  it('warns when a root profile has legacy saved sudo operations that disable ordinary Agent tools', async () => {
+    tauriMocks.getSudo.mockResolvedValueOnce({
+      profileBinding: 'sudo-binding',
+      host: '10.0.0.10',
+      port: 22,
+      username: 'root',
+      revision: 'rev-legacy',
+      runner: null,
+      operations: [
+        { id: 'check-nginx', label: 'Check nginx', command: '/usr/sbin/nginx -t' },
+      ],
+    });
+
+    render(
+      <ConnectionAgentSecurityPanel
+        profileId="profile-root"
+        username="root"
+        hasUnsavedConnectionChanges={false}
+        savingConnection={false}
+        onSaveConnection={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('connection.security.status.blockingTools')).toBeInTheDocument();
+      expect(screen.getByTestId('connection-security-sudo-blocking-alert')).toHaveTextContent(
+        'connection.security.sudoRootBlockingHint',
+      );
+    });
+    expect(screen.queryByTestId('connection-security-root-hint')).not.toBeInTheDocument();
+  });
+
+  it('warns when global sandbox is off for a sandboxed profile or another profile holds a sudo lock', async () => {
+    useAiSettingsStore.setState({ initialized: true, agentSandboxEnabled: false });
+    tauriMocks.getSandbox.mockResolvedValueOnce({
+      binding: 'sandbox-binding',
+      policy: { mode: 'guardedOps', workspace: '/srv/app' },
+    });
+    tauriMocks.getSudo.mockResolvedValueOnce({
+      profileBinding: 'sudo-binding',
+      host: '10.0.0.10',
+      port: 22,
+      username: 'ops',
+      revision: null,
+      runner: null,
+      operations: [],
+      managedByOtherProfile: 'Prod Elevated',
+    });
+
+    render(
+      <ConnectionAgentSecurityPanel
+        profileId="profile-1"
+        username="ops"
+        initialSandboxMode="guardedOps"
+        hasUnsavedConnectionChanges={false}
+        savingConnection={false}
+        onSaveConnection={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('connection-security-sandbox-global-off-alert')).toHaveTextContent(
+        'connection.security.sandboxGlobalDisabledHint',
+      );
+      expect(screen.getByTestId('connection-security-sudo-blocking-alert')).toHaveTextContent(
+        'connection.security.sudoOtherProfileHint:{"profile":"Prod Elevated"}',
+      );
     });
   });
 });

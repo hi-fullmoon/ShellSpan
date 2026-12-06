@@ -41,11 +41,16 @@ export function aiErrorMessage(message: string, t: (key: LocaleKey, values?: Rec
   if (diagnostic.startsWith('childRecoveryReplayBlocked:')) return t('ai.error.childRecoveryReplayBlocked');
   if (diagnostic.startsWith('subagentBudgetExhausted:')) return t('ai.error.childRecoveryBudgetExhausted');
   if (diagnostic.startsWith('terminalTargetUnavailable:') || diagnostic === 'terminalTargetUnavailable') return t('ai.error.terminalTargetUnavailable');
+  if (diagnostic.startsWith('Invalid update_plan arguments:')) return t('ai.error.invalidPlanArguments');
   const code = /^(?:Error:\s*)?([A-Z][A-Z0-9_]+)(?=:|\s|$)/.exec(message.trim())?.[1];
   if (code === 'TERMINAL_AGENT_CONFLICT') return t('terminal.occupancy.conflict');
   if (code === 'TERMINAL_INTERACTIVE_EDITOR_HANDOFF_REQUIRED') return t('ai.error.interactiveEditorHandoffRequired');
   if (code === 'TERMINAL_INTERACTIVE_EDITOR_UNSUPPORTED') return t('ai.error.interactiveEditorUnsupported');
   if (code === 'TERMINAL_PAGER_COMMAND_UNSUPPORTED') return t('ai.error.pagerCommandUnsupported');
+  if (code === 'TERMINAL_HANDOFF_UNAVAILABLE') return t('ai.error.terminalHandoffUnavailable');
+  if (code === 'TERMINAL_INPUT_RECOVERY_REQUIRED') return t('ai.error.terminalInputRecoveryRequired');
+  if (code === 'TERMINAL_RECONNECT_BUSY') return t('ai.error.terminalReconnectBusy');
+  if (code === 'EXECUTION_SURFACE_BUSY') return t('ai.error.executionSurfaceBusy');
   if (code === 'INVALID_MODEL_SELECTION') return t('ai.error.invalidModelSelection');
   if (code === 'CHILD_RETRY_UNAVAILABLE') return t('ai.error.childRetryUnavailable');
   if (code === 'MODEL_RETRY_COOLDOWN') return t('ai.error.childRetryCooldown');
@@ -53,6 +58,8 @@ export function aiErrorMessage(message: string, t: (key: LocaleKey, values?: Rec
   if (code === 'AGENT_CRITICAL_OPERATION_DENIED') return t('ai.error.criticalOperationDenied');
   if (code === 'AGENT_SANDBOX_DISABLED') return t('ai.error.sandboxDisabled');
   if (code === 'SANDBOX_DIRECT_REQUIRED') return t('ai.error.sandboxDirectRequired');
+  if (code === 'SANDBOX_TOOL_UNAVAILABLE') return t('ai.error.sandboxToolUnavailable');
+  if (code === 'SANDBOX_WORKSPACE_MISMATCH') return t('ai.error.sandboxWorkspaceMismatch');
   if (code === 'MAC_SANDBOX_PREVIEW_DIRECT_ONLY' || code === 'MAC_SANDBOX_DIRECT_REQUIRED' || code === 'WINDOWS_SANDBOX_DIRECT_REQUIRED') return t('ai.error.localSandboxDirectRequired');
   if (code === 'MAC_SANDBOX_PREVIEW_MANAGED_ROOT_REQUIRED' || code === 'MAC_SANDBOX_MANAGED_ROOT_REQUIRED' || code === 'WINDOWS_SANDBOX_MANAGED_ROOT_REQUIRED') return t('ai.error.localSandboxManagedRoot');
   if (code === 'MAC_SANDBOX_START_FAILED' || code === 'WINDOWS_SANDBOX_START_FAILED') return t('ai.error.localSandboxStartFailed');
@@ -71,6 +78,10 @@ export function aiErrorMessage(message: string, t: (key: LocaleKey, values?: Rec
   if (code === 'SANDBOX_SESSION_POLICY_CHANGED') return t('ai.error.sandboxSessionPolicyChanged');
   if (code === 'AUTO_REVIEW_CHANGED') return t('ai.error.autoReviewChanged');
   if (code === 'AGENT_UNSAFE_FILE_ROOT') return t('ai.error.unsafeFileRoot');
+  if (code === 'AGENT_MANAGED_RUNNER_ONLY') return t('ai.error.managedRunnerOnly');
+  if (code === 'AGENT_SUDO_UNAVAILABLE') return t('ai.error.sudoUnavailable');
+  if (code === 'AGENT_SUDO_POLICY_CHANGED') return t('ai.error.sudoPolicyChanged');
+  if (code === 'AGENT_SUDO_ROOT_UNSUPPORTED') return t('ai.error.sudoRootUnsupported');
   if (code?.startsWith('IMAGE_')) {
     const key = imageErrorKey(code);
     if (key !== 'ai.workspace.images.error.retry') return t(key);

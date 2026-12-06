@@ -362,6 +362,129 @@ fn sudo_policy_edits_are_scoped_and_revoked_on_profile_identity_change() {
         "AGENT_SUDO_POLICY_CHANGED"
     );
 }
+
+#[test]
+fn root_profile_rejects_nonempty_sudo_operations_and_allows_clearing_legacy_entries() {
+    use crate::sudo_policy::{SaveProfileSudoPolicy, SudoOperation};
+    let db = test_db();
+    let mut root_profile = test_profile("root-host", "Root host");
+    root_profile.username = "root".into();
+    db.insert_profile(&root_profile).unwrap();
+
+    let baseline = db.profile_sudo_policy(&root_profile.id).unwrap();
+    let operation = SudoOperation {
+        id: "check-nginx".into(),
+        label: "Check nginx".into(),
+        command: "/usr/sbin/nginx -t".into(),
+    };
+    assert_eq!(
+        db.save_profile_sudo_policy(
+            &root_profile.id,
+            SaveProfileSudoPolicy {
+                profile_binding: baseline.profile_binding.clone(),
+                revision: baseline.revision.clone(),
+                runner: None,
+                operations: vec![operation],
+            }
+        )
+        .unwrap_err(),
+        "AGENT_SUDO_ROOT_UNSUPPORTED"
+    );
+    assert!(!db
+        .is_managed_sudo_account(
+            &root_profile.host,
+            root_profile.port,
+            &root_profile.username
+        )
+        .unwrap());
+
+    db.with_connection(|conn| {
+        conn.execute(
+            "INSERT INTO profile_sudo_policy (profile_id, revision, operations_json, runner_json) VALUES (?1, ?2, ?3, NULL)",
+            params![
+                root_profile.id,
+                "legacy-root-rev",
+                r#"[{"id":"check-nginx","label":"Check nginx","command":"/usr/sbin/nginx -t"}]"#,
+            ],
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+    })
+    .unwrap();
+    assert!(db
+        .is_managed_sudo_account(
+            &root_profile.host,
+            root_profile.port,
+            &root_profile.username
+        )
+        .unwrap());
+
+    let legacy = db.profile_sudo_policy(&root_profile.id).unwrap();
+    db.save_profile_sudo_policy(
+        &root_profile.id,
+        SaveProfileSudoPolicy {
+            profile_binding: legacy.profile_binding,
+            revision: legacy.revision,
+            runner: None,
+            operations: Vec::new(),
+        },
+    )
+    .unwrap();
+    assert!(!db
+        .is_managed_sudo_account(
+            &root_profile.host,
+            root_profile.port,
+            &root_profile.username
+        )
+        .unwrap());
+}
+
+#[test]
+fn sudo_policy_reports_cross_profile_lock_for_same_remote_account() {
+    use crate::sudo_policy::{SaveProfileSudoPolicy, SudoOperation};
+    let db = test_db();
+    let primary = test_profile("ops-primary", "Prod Primary");
+    let sibling = test_profile("ops-secondary", "Prod Secondary");
+    db.insert_profile(&primary).unwrap();
+    db.insert_profile(&sibling).unwrap();
+
+    assert_eq!(
+        db.profile_sudo_policy(&sibling.id)
+            .unwrap()
+            .managed_by_other_profile,
+        None
+    );
+
+    let baseline = db.profile_sudo_policy(&primary.id).unwrap();
+    db.save_profile_sudo_policy(
+        &primary.id,
+        SaveProfileSudoPolicy {
+            profile_binding: baseline.profile_binding,
+            revision: baseline.revision,
+            runner: None,
+            operations: vec![SudoOperation {
+                id: "check-nginx".into(),
+                label: "Check nginx".into(),
+                command: "/usr/sbin/nginx -t".into(),
+            }],
+        },
+    )
+    .unwrap();
+
+    assert_eq!(
+        db.profile_sudo_policy(&primary.id)
+            .unwrap()
+            .managed_by_other_profile,
+        None
+    );
+    assert_eq!(
+        db.profile_sudo_policy(&sibling.id)
+            .unwrap()
+            .managed_by_other_profile
+            .as_deref(),
+        Some("Prod Primary")
+    );
+}
 #[test]
 fn repeated_open_is_idempotent() {
     let directory = tempfile::tempdir().unwrap();

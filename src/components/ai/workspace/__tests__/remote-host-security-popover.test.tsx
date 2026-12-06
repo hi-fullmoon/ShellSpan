@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as tauri from '@/lib/ipc/tauri';
 import { initI18n, t } from '@/locales';
+import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { useAppStore } from '@/stores/appStore';
 import type { ConnectionProfile, ProfileSandbox, ProfileSudoPolicy } from '@/types';
 import { RemoteHostSecurityPopover } from '../remote-host-security-popover';
@@ -35,6 +36,7 @@ function makeProfile(overrides: Partial<ConnectionProfile> = {}): ConnectionProf
 describe('RemoteHostSecurityPopover', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    useAiSettingsStore.setState({ initialized: false, agentSandboxEnabled: false });
   });
 
   it('renders clean full-row interactive actions without nested bordered cards and opens dialogs on row click', async () => {
@@ -67,7 +69,7 @@ describe('RemoteHostSecurityPopover', () => {
     const user = userEvent.setup();
     render(<RemoteHostSecurityPopover profile={makeProfile()} disabled={false} />);
 
-    const trigger = screen.getByRole('button', { name: t('connection.sandbox.badge.guardedOps') });
+    const trigger = await screen.findByRole('button', { name: t('ai.composer.remoteSecurity.sudoBlocked') });
     expect(trigger).toHaveClass('ai-sandbox-trigger');
 
     await user.click(trigger);
@@ -84,6 +86,8 @@ describe('RemoteHostSecurityPopover', () => {
     expect(sudoRow).toHaveAttribute('data-slot', 'remote-security-sudo-row');
     expect(sudoRow).toHaveClass('ai-remote-security-row');
     expect(await screen.findByText(t('connection.security.sudoCount', { count: 1 }))).toBeInTheDocument();
+    expect(screen.getByText(t('connection.security.status.blockingTools'))).toBeInTheDocument();
+    expect(screen.getByText(t('connection.security.sudoRootBlockingHint'))).toBeInTheDocument();
 
     await user.click(sandboxRow);
     expect(await screen.findByTestId('mock-sandbox-dialog')).toHaveTextContent('sandbox:profile-1');
@@ -119,6 +123,7 @@ describe('RemoteHostSecurityPopover', () => {
           command: 'systemctl reload app',
         },
       ],
+      managedByOtherProfile: 'Sibling Deploy',
     };
 
     vi.spyOn(tauri, 'invokeGetProfileSandbox').mockResolvedValue(sandboxResponse);
@@ -138,7 +143,7 @@ describe('RemoteHostSecurityPopover', () => {
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: t('connection.sandbox.badge.workspaceWrite') }));
+    await user.click(await screen.findByRole('button', { name: t('ai.composer.remoteSecurity.runnerOnly') }));
 
     expect(await screen.findByText('deploy@[2001:db8::1]:2222')).toBeInTheDocument();
     await waitFor(() => {
@@ -181,5 +186,86 @@ describe('RemoteHostSecurityPopover', () => {
     await user.click(screen.getByRole('button', { name: t('ai.composer.remoteSandbox.off') }));
     expect(await screen.findByText(t('connection.security.status.disabled'))).toBeInTheDocument();
     expect(await screen.findByText(t('connection.security.status.rootNotNeeded'))).toBeInTheDocument();
+  });
+
+  it('surfaces locked state when runner has zero operations, another profile holds the lock, or global sandbox is off', async () => {
+    useAppStore.setState({ locale: 'en-US' });
+    await initI18n('en-US');
+
+    vi.spyOn(tauri, 'invokeGetProfileSandbox').mockResolvedValue({
+      binding: 'profile-4',
+      policy: null,
+    });
+    vi.spyOn(tauri, 'invokeGetProfileSudoPolicy').mockResolvedValue({
+      profileBinding: 'profile-4',
+      host: '10.0.0.6',
+      port: 22,
+      username: 'ops',
+      revision: 'rev-empty',
+      runner: { port: 2222, username: 'shellspan-runner', hostKeySha256: 'SHA256:abc' },
+      operations: [],
+    });
+
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <RemoteHostSecurityPopover
+        profile={makeProfile({ id: 'profile-4', host: '10.0.0.6', username: 'ops', sandboxMode: undefined })}
+        disabled={false}
+      />,
+    );
+
+    const emptyRunnerTrigger = await screen.findByRole('button', { name: t('ai.composer.remoteSecurity.sudoBlocked') });
+    await user.click(emptyRunnerTrigger);
+    expect(await screen.findByText(t('connection.security.sudoRunnerEmptyHint'))).toBeInTheDocument();
+    unmount();
+
+    vi.spyOn(tauri, 'invokeGetProfileSudoPolicy').mockResolvedValue({
+      profileBinding: 'profile-5',
+      host: '10.0.0.6',
+      port: 22,
+      username: 'ops',
+      revision: null,
+      runner: null,
+      operations: [],
+      managedByOtherProfile: 'Prod Elevated',
+    });
+    const second = render(
+      <RemoteHostSecurityPopover
+        profile={makeProfile({ id: 'profile-5', host: '10.0.0.6', username: 'ops', sandboxMode: undefined })}
+        disabled={false}
+      />,
+    );
+    const otherProfileTrigger = await screen.findByRole('button', { name: t('ai.composer.remoteSecurity.sudoBlocked') });
+    await user.click(otherProfileTrigger);
+    expect(
+      await screen.findByText(t('connection.security.sudoOtherProfileHint', { profile: 'Prod Elevated' })),
+    ).toBeInTheDocument();
+    second.unmount();
+
+    useAiSettingsStore.setState({ initialized: true, agentSandboxEnabled: false });
+    vi.spyOn(tauri, 'invokeGetProfileSandbox').mockResolvedValue({
+      binding: 'profile-6',
+      policy: { mode: 'guardedOps', workspace: '/srv/app' },
+    });
+    vi.spyOn(tauri, 'invokeGetProfileSudoPolicy').mockResolvedValue({
+      profileBinding: 'profile-6',
+      host: '10.0.0.7',
+      port: 22,
+      username: 'ops',
+      revision: null,
+      runner: null,
+      operations: [],
+    });
+    render(
+      <RemoteHostSecurityPopover
+        profile={makeProfile({ id: 'profile-6', host: '10.0.0.7', username: 'ops', sandboxMode: 'guardedOps' })}
+        disabled={false}
+      />,
+    );
+    const globalOffTrigger = await screen.findByRole('button', {
+      name: t('ai.composer.remoteSecurity.sandboxGlobalOff'),
+    });
+    await user.click(globalOffTrigger);
+    expect(await screen.findByText(t('connection.security.sandboxGlobalDisabledHint'))).toBeInTheDocument();
   });
 });

@@ -464,7 +464,7 @@ fn tool_available_on_target(name: &str, header: &AgentSessionHeader) -> bool {
     }
 }
 
-fn specialize_tools_for_target(tools: &mut [AgentRequestToolSchema], header: &AgentSessionHeader) {
+fn refresh_subagent_role_descriptions(tools: &mut [AgentRequestToolSchema]) {
     let available_tool_names: std::collections::HashSet<String> =
         tools.iter().map(|tool| tool.name.clone()).collect();
     let filter_role_tools = |role: super::AgentSubagentRole| -> String {
@@ -497,6 +497,12 @@ fn specialize_tools_for_target(tools: &mut [AgentRequestToolSchema], header: &Ag
             role.insert("description".into(), json!(role_description));
         }
     }
+}
+
+fn specialize_tools_for_target(tools: &mut [AgentRequestToolSchema], header: &AgentSessionHeader) {
+    let available_tool_names: std::collections::HashSet<String> =
+        tools.iter().map(|tool| tool.name.clone()).collect();
+    refresh_subagent_role_descriptions(tools);
     if let Some(command) = tools
         .iter_mut()
         .find(|tool| tool.name == "run_terminal_command")
@@ -522,6 +528,10 @@ fn specialize_tools_for_target(tools: &mut [AgentRequestToolSchema], header: &Ag
                 description.push_str(
                     " Background commands (background=true) are disabled inside the local sandbox.",
                 );
+            } else if sandboxed {
+                description.push_str(
+                    " Background commands (background=true) are disabled inside the remote sandbox.",
+                );
             } else {
                 description.push_str(" Set background=true to run asynchronously and manage it with write_process_input, wait_process, and kill_process; clean up background services explicitly.");
             }
@@ -532,7 +542,7 @@ fn specialize_tools_for_target(tools: &mut [AgentRequestToolSchema], header: &Ag
                     " Use write_file for generated files and read_file plus apply_patch for focused edits.",
                 );
             }
-            if !local_sandbox && available_tool_names.contains("probe_http") {
+            if !sandboxed && available_tool_names.contains("probe_http") {
                 description.push_str(" Use probe_http for target-loopback HTTP.");
             }
             if sandboxed {
@@ -552,6 +562,8 @@ fn specialize_tools_for_target(tools: &mut [AgentRequestToolSchema], header: &Ag
                 {
                     let background_description = if local_sandbox {
                         "Disabled inside the local sandbox; omit or leave false."
+                    } else if sandboxed {
+                        "Disabled inside the remote sandbox; omit or leave false."
                     } else {
                         "Run asynchronously in an independent background proc-* process and manage it via write_process_input, wait_process, and kill_process."
                     };
@@ -686,6 +698,479 @@ pub(crate) fn apply_sudo_operations(
         .map(|op| json!({"id": op.id, "label": op.label}))
         .collect();
     tool.description.push_str(&json!(names).to_string());
+}
+
+fn is_pure_session_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "update_plan"
+            | "read_tool_result"
+            | "propose_skill"
+            | "app_inspect"
+            | "app_navigate"
+            | "app_propose_action"
+            | "app_terminal"
+            | "app_session"
+    ) || name == super::skills::SKILL_TOOL
+        || name == super::user_questions::TOOL_NAME
+}
+
+pub(crate) fn strip_user_action_from_questions(tools: &mut [AgentRequestToolSchema]) {
+    if let Some(tool) = tools
+        .iter_mut()
+        .find(|tool| tool.name == super::user_questions::TOOL_NAME)
+    {
+        if let Some(properties) = tool
+            .input_schema
+            .pointer_mut("/properties/questions/items/properties/options/items/properties")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            properties.remove("user_action");
+        }
+        const NO_VERIFY_NOTE: &str = " This session cannot verify manual operations. Do not attach user_action or call request_user_action; explain the capability limitation instead.";
+        if !tool.description.contains(NO_VERIFY_NOTE) {
+            tool.description.push_str(NO_VERIFY_NOTE);
+        }
+    }
+}
+
+pub(crate) fn apply_managed_sudo_policy(
+    assembly: &mut ModelInputAssembly,
+    managed_sudo: bool,
+    operations: &[crate::sudo_policy::SudoOperation],
+) {
+    if !managed_sudo && operations.is_empty() {
+        return;
+    }
+    let has_configured_operations = !operations.is_empty();
+    if has_configured_operations {
+        apply_sudo_operations(&mut assembly.tools, operations);
+    }
+    assembly.tools.retain(|tool| {
+        is_pure_session_tool(&tool.name)
+            || (has_configured_operations && tool.name == "run_terminal_command")
+    });
+    strip_user_action_from_questions(&mut assembly.tools);
+    let content = if has_configured_operations {
+        "This SSH connection is managed by a restricted elevation policy. Ordinary Agent shell, file, diagnostic, interactive terminal, manual-verification, and child-agent tools are disabled and have been removed from this request. Only the administrator-configured operations listed on run_terminal_command (via sudoOperationId) may be requested with human approval. If the user's request falls outside those configured operations, explain the limitation in plain language in the user's language without exposing internal error codes or tool names.".to_string()
+    } else {
+        "This SSH connection is currently locked by a restricted elevation policy with no executable elevation operations available (either the restricted elevation runner is not enabled, no operations are configured, or another saved connection for the same host and account holds the elevation policy). All ordinary Agent shell, file, diagnostic, interactive terminal, manual-verification, and child-agent tools are disabled and have been removed from this request. To restore Agent execution, the user must either finish configuring the restricted elevation runner and operations (on a non-root SSH account) or clear the saved elevation policy in Agent Security settings. Explain this clearly in plain language in the user's language without exposing internal error codes or tool names, and do not try to work around the restriction.".to_string()
+    };
+    assembly.context.push(ModelContextInjection {
+        content,
+        source: AgentMessageSource::runtime("managed-sudo-policy".into()),
+    });
+}
+
+pub(crate) fn apply_remote_sandbox_policy(
+    assembly: &mut ModelInputAssembly,
+    mode: crate::remote_sandbox::Mode,
+    sandbox_enabled: bool,
+) {
+    if !sandbox_enabled {
+        assembly
+            .tools
+            .retain(|tool| is_pure_session_tool(&tool.name));
+        strip_user_action_from_questions(&mut assembly.tools);
+        assembly.context.push(ModelContextInjection {
+            content: "This SSH connection requires remote Agent sandbox isolation, but the global Agent sandbox setting is currently turned off in AI Settings. All remote execution, file, diagnostic, manual-verification, and child-agent tools are disabled and have been removed from this request until the user either enables Agent sandbox in AI Settings or turns off remote sandbox protection for this connection. Explain this clearly in plain language in the user's language without exposing internal error codes or tool names.".into(),
+            source: AgentMessageSource::runtime("remote-sandbox-disabled".into()),
+        });
+        return;
+    }
+
+    let allows_diagnostics = matches!(
+        mode,
+        crate::remote_sandbox::Mode::ClientReadOnly | crate::remote_sandbox::Mode::GuardedOps
+    );
+    let allows_writes = matches!(
+        mode,
+        crate::remote_sandbox::Mode::GuardedOps | crate::remote_sandbox::Mode::WorkspaceWrite
+    );
+    assembly.tools.retain(|tool| match tool.name.as_str() {
+        "probe_http"
+        | "trash_file"
+        | "write_process_input"
+        | "wait_process"
+        | "kill_process"
+        | "call_mcp_tool"
+        | "read_terminal"
+        | "write_terminal_input"
+        | "wait_terminal" => false,
+        name if crate::terminal_vim_bridge::is_tool(name) => false,
+        "inspect_host" | "inspect_service" | "query_logs" | "diagnose_endpoint" => {
+            allows_diagnostics
+        }
+        "write_file" | "edit_file" | "apply_patch" => allows_writes,
+        _ => true,
+    });
+    if let Some(command) = assembly
+        .tools
+        .iter_mut()
+        .find(|tool| tool.name == "run_terminal_command")
+    {
+        if let Some(properties) = command
+            .input_schema
+            .get_mut("properties")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            properties.remove("background");
+        }
+    }
+    if !allows_writes {
+        if let Some(transfer) = assembly
+            .tools
+            .iter_mut()
+            .find(|tool| tool.name == "transfer_file")
+        {
+            if let Some(direction) = transfer
+                .input_schema
+                .pointer_mut("/properties/direction")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                direction.insert("enum".into(), json!(["download"]));
+            }
+            transfer
+                .description
+                .push_str(" Read-only remote sandbox: only direction=download is permitted.");
+        }
+    }
+    let mode_guidance = match mode {
+        crate::remote_sandbox::Mode::ClientReadOnly => {
+            "Remote sandbox mode is read-only diagnostics: file edits, uploads, background processes, and HTTP probes are disabled and removed. Only read-only inspection tools and allowlisted non-mutating shell commands within the configured workspace may run."
+        }
+        crate::remote_sandbox::Mode::ReadOnly => {
+            "Remote sandbox mode is strict read-only isolation: file edits, uploads, background processes, host diagnostic helpers, and HTTP probes are disabled and removed. Only read-only workspace inspection and foreground read-only commands may run."
+        }
+        crate::remote_sandbox::Mode::GuardedOps => {
+            "Remote sandbox mode is guarded operations: background processes, interactive terminal tools, and HTTP probes are disabled and removed. Use foreground commands, file tools (with automatic pre-write checkpoints), and available diagnostic tools."
+        }
+        crate::remote_sandbox::Mode::WorkspaceWrite => {
+            "Remote sandbox mode is isolated workspace write: background processes, host diagnostic helpers, interactive terminal tools, and HTTP probes are disabled and removed. File edits and foreground commands are restricted to the configured sandbox workspace."
+        }
+    };
+    refresh_subagent_role_descriptions(&mut assembly.tools);
+    assembly.context.push(ModelContextInjection {
+        content: mode_guidance.into(),
+        source: AgentMessageSource::runtime("remote-sandbox-policy".into()),
+    });
+}
+
+pub(crate) fn apply_remote_sandbox_policy_changed(assembly: &mut ModelInputAssembly) {
+    assembly
+        .tools
+        .retain(|tool| is_pure_session_tool(&tool.name));
+    strip_user_action_from_questions(&mut assembly.tools);
+    assembly.context.push(ModelContextInjection {
+        content: "The remote sandbox requirement for this SSH connection changed after this session was created. All remote execution, file, diagnostic, manual-verification, and child-agent tools are blocked in this session and have been removed from this request. Ask the user in plain language in their language to start a new Agent session or restore the connection's previous sandbox setting, without exposing internal error codes or tool names.".into(),
+        source: AgentMessageSource::runtime("remote-sandbox-policy-changed".into()),
+    });
+}
+
+pub(crate) fn apply_local_sandbox_disabled_policy(assembly: &mut ModelInputAssembly) {
+    assembly
+        .tools
+        .retain(|tool| is_pure_session_tool(&tool.name));
+    strip_user_action_from_questions(&mut assembly.tools);
+    assembly.context.push(ModelContextInjection {
+        content: "This local session requires Agent sandbox isolation, but the global Agent sandbox setting is currently turned off in AI Settings. All local execution, file, manual-verification, and child-agent tools are disabled and have been removed from this request until the user enables Agent sandbox in AI Settings or starts a new non-sandboxed session. Explain this clearly in plain language in the user's language without exposing internal error codes or tool names.".into(),
+        source: AgentMessageSource::runtime("local-sandbox-disabled".into()),
+    });
+}
+
+#[cfg(test)]
+#[test]
+fn managed_sudo_policy_prunes_blocked_tools_and_injects_context() {
+    let make_assembly = || ModelInputAssembly {
+        system_prompt: String::new(),
+        tools: vec![
+            AgentRequestToolSchema {
+                name: "run_terminal_command".into(),
+                description: String::new(),
+                input_schema: json!({"type":"object","properties":{"command":{"type":"string"}},"required":["command","explanation"]}),
+            },
+            AgentRequestToolSchema {
+                name: "read_file".into(),
+                description: String::new(),
+                input_schema: json!({"type":"object","properties":{}}),
+            },
+            AgentRequestToolSchema {
+                name: "probe_http".into(),
+                description: String::new(),
+                input_schema: json!({"type":"object","properties":{}}),
+            },
+            AgentRequestToolSchema {
+                name: "spawn_one_shot_agent".into(),
+                description: String::new(),
+                input_schema: json!({"type":"object","properties":{}}),
+            },
+            AgentRequestToolSchema {
+                name: "request_user_action".into(),
+                description: String::new(),
+                input_schema: json!({"type":"object","properties":{}}),
+            },
+            AgentRequestToolSchema {
+                name: "ask_user_question".into(),
+                description: String::new(),
+                input_schema: json!({
+                    "type":"object",
+                    "properties":{
+                        "questions":{
+                            "items":{
+                                "properties":{
+                                    "options":{
+                                        "items":{
+                                            "properties":{
+                                                "label":{"type":"string"},
+                                                "user_action":{"type":"object"}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }),
+            },
+            AgentRequestToolSchema {
+                name: "update_plan".into(),
+                description: String::new(),
+                input_schema: json!({"type":"object","properties":{}}),
+            },
+            AgentRequestToolSchema {
+                name: "app_navigate".into(),
+                description: String::new(),
+                input_schema: json!({"type":"object","properties":{}}),
+            },
+        ],
+        context: Vec::new(),
+    };
+
+    let mut locked_without_runner = make_assembly();
+    apply_managed_sudo_policy(&mut locked_without_runner, true, &[]);
+    let names: Vec<_> = locked_without_runner
+        .tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        vec!["ask_user_question", "update_plan", "app_navigate"]
+    );
+    assert!(locked_without_runner.tools[0]
+        .input_schema
+        .pointer("/properties/questions/items/properties/options/items/properties/user_action")
+        .is_none());
+    assert_eq!(locked_without_runner.context.len(), 1);
+    assert!(locked_without_runner.context[0]
+        .content
+        .contains("no executable elevation operations available"));
+
+    let mut active_runner = make_assembly();
+    apply_managed_sudo_policy(
+        &mut active_runner,
+        true,
+        &[crate::sudo_policy::SudoOperation {
+            id: "check-nginx".into(),
+            label: "Check nginx".into(),
+            command: "/usr/sbin/nginx -t".into(),
+        }],
+    );
+    let active_names: Vec<_> = active_runner
+        .tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert_eq!(
+        active_names,
+        vec![
+            "run_terminal_command",
+            "ask_user_question",
+            "update_plan",
+            "app_navigate"
+        ]
+    );
+    assert_eq!(
+        active_runner.tools[0].input_schema["properties"]["sudoOperationId"]["enum"],
+        json!(["check-nginx"])
+    );
+    assert_eq!(active_runner.context.len(), 1);
+    assert!(active_runner.context[0]
+        .content
+        .contains("managed by a restricted elevation policy"));
+}
+
+#[cfg(test)]
+#[test]
+fn remote_sandbox_policy_prunes_disallowed_tools_per_mode_and_when_globally_disabled() {
+    let make_assembly = || ModelInputAssembly {
+        system_prompt: String::new(),
+        tools: vec![
+            AgentRequestToolSchema {
+                name: "run_terminal_command".into(),
+                description: String::new(),
+                input_schema: json!({"type":"object","properties":{"command":{"type":"string"},"background":{"type":"boolean"}}}),
+            },
+            AgentRequestToolSchema {
+                name: "read_file".into(),
+                description: String::new(),
+                input_schema: json!({"type":"object","properties":{}}),
+            },
+            AgentRequestToolSchema {
+                name: "write_file".into(),
+                description: String::new(),
+                input_schema: json!({"type":"object","properties":{}}),
+            },
+            AgentRequestToolSchema {
+                name: "transfer_file".into(),
+                description: String::new(),
+                input_schema: json!({"type":"object","properties":{"direction":{"type":"string","enum":["upload","download"]}}}),
+            },
+            AgentRequestToolSchema {
+                name: "inspect_service".into(),
+                description: String::new(),
+                input_schema: json!({"type":"object","properties":{}}),
+            },
+            AgentRequestToolSchema {
+                name: "probe_http".into(),
+                description: String::new(),
+                input_schema: json!({"type":"object","properties":{}}),
+            },
+            AgentRequestToolSchema {
+                name: "write_process_input".into(),
+                description: String::new(),
+                input_schema: json!({"type":"object","properties":{}}),
+            },
+            AgentRequestToolSchema {
+                name: "request_user_action".into(),
+                description: String::new(),
+                input_schema: json!({"type":"object","properties":{}}),
+            },
+            AgentRequestToolSchema {
+                name: "ask_user_question".into(),
+                description: String::new(),
+                input_schema: json!({
+                    "type":"object",
+                    "properties":{
+                        "questions":{
+                            "items":{
+                                "properties":{
+                                    "options":{
+                                        "items":{
+                                            "properties":{
+                                                "label":{"type":"string"},
+                                                "user_action":{"type":"object"}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }),
+            },
+            AgentRequestToolSchema {
+                name: "update_plan".into(),
+                description: String::new(),
+                input_schema: json!({"type":"object","properties":{}}),
+            },
+        ],
+        context: Vec::new(),
+    };
+
+    fn names(assembly: &ModelInputAssembly) -> Vec<&str> {
+        assembly
+            .tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect()
+    }
+
+    let mut client_ro = make_assembly();
+    apply_remote_sandbox_policy(
+        &mut client_ro,
+        crate::remote_sandbox::Mode::ClientReadOnly,
+        true,
+    );
+    assert_eq!(
+        names(&client_ro),
+        vec![
+            "run_terminal_command",
+            "read_file",
+            "transfer_file",
+            "inspect_service",
+            "request_user_action",
+            "ask_user_question",
+            "update_plan",
+        ]
+    );
+    assert!(client_ro.tools[0]
+        .input_schema
+        .pointer("/properties/background")
+        .is_none());
+    assert_eq!(
+        client_ro.tools[2].input_schema["properties"]["direction"]["enum"],
+        json!(["download"])
+    );
+
+    let mut strict_ro = make_assembly();
+    apply_remote_sandbox_policy(&mut strict_ro, crate::remote_sandbox::Mode::ReadOnly, true);
+    assert_eq!(
+        names(&strict_ro),
+        vec![
+            "run_terminal_command",
+            "read_file",
+            "transfer_file",
+            "request_user_action",
+            "ask_user_question",
+            "update_plan",
+        ]
+    );
+
+    let mut guarded = make_assembly();
+    apply_remote_sandbox_policy(&mut guarded, crate::remote_sandbox::Mode::GuardedOps, true);
+    assert_eq!(
+        names(&guarded),
+        vec![
+            "run_terminal_command",
+            "read_file",
+            "write_file",
+            "transfer_file",
+            "inspect_service",
+            "request_user_action",
+            "ask_user_question",
+            "update_plan",
+        ]
+    );
+
+    let mut global_off = make_assembly();
+    apply_remote_sandbox_policy(
+        &mut global_off,
+        crate::remote_sandbox::Mode::GuardedOps,
+        false,
+    );
+    assert_eq!(names(&global_off), vec!["ask_user_question", "update_plan"]);
+    assert!(global_off.tools[0]
+        .input_schema
+        .pointer("/properties/questions/items/properties/options/items/properties/user_action")
+        .is_none());
+    assert!(global_off.context[0]
+        .content
+        .contains("global Agent sandbox setting is currently turned off"));
+
+    let mut drifted = make_assembly();
+    apply_remote_sandbox_policy_changed(&mut drifted);
+    assert_eq!(names(&drifted), vec!["ask_user_question", "update_plan"]);
+    assert!(drifted.context[0]
+        .content
+        .contains("start a new Agent session or restore"));
+
+    let mut local_off = make_assembly();
+    apply_local_sandbox_disabled_policy(&mut local_off);
+    assert_eq!(names(&local_off), vec!["ask_user_question", "update_plan"]);
+    assert!(local_off.context[0]
+        .content
+        .contains("This local session requires Agent sandbox isolation"));
 }
 
 #[cfg(test)]
