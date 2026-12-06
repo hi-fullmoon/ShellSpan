@@ -195,6 +195,11 @@ const SessionTab: React.FC<SessionTabProps> = ({
       onPointerDown={(e) => {
         if (e.button === 0) onActivate(session.sessionId);
       }}
+      onMouseDown={(e) => {
+        // Keep DOM focus on the active terminal textarea so clicking a tab
+        // does not trigger an xterm blur -> rAF -> focus repaint cycle.
+        if (e.button === 0) e.preventDefault();
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
         if (session.pendingConnection) return;

@@ -515,4 +515,32 @@ describe('TerminalSideTabBar', () => {
 
     expect(onTabMoveToGroup).toHaveBeenCalledWith('s1', 'first', 'second', 1);
   });
+
+  it('prevents primary mousedown on expanded and collapsed tabs from stealing terminal focus while keeping keyboard focus', () => {
+    const sessions = [makeSession('s1', 'local', { host: 'local', port: 0 })];
+    render(
+      <TerminalSideTabBar
+        position="left"
+        sessions={sessions}
+        activeSessionId="s1"
+        groups={null}
+        onNewTabClick={vi.fn()}
+        onTabActivate={vi.fn()}
+        onTabReorder={vi.fn()}
+      />,
+    );
+
+    const expandedTab = screen.getByRole('tab', { name: 'local' });
+    expect(fireEvent.mouseDown(expandedTab, { button: 0 })).toBe(false);
+    expect(fireEvent.mouseDown(expandedTab, { button: 2 })).toBe(true);
+    expandedTab.focus();
+    expect(document.activeElement).toBe(expandedTab);
+
+    fireEvent.click(screen.getByRole('button', { name: 'terminal.tab.collapseSidebar' }));
+    const collapsedTab = screen.getByRole('tab', { name: 'local' });
+    expect(fireEvent.mouseDown(collapsedTab, { button: 0 })).toBe(false);
+    expect(fireEvent.mouseDown(collapsedTab, { button: 2 })).toBe(true);
+    collapsedTab.focus();
+    expect(document.activeElement).toBe(collapsedTab);
+  });
 });

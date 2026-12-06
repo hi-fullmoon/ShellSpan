@@ -198,6 +198,11 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
       onPointerDown={(e) => {
         if (e.button === 0) onActivate(session.sessionId);
       }}
+      onMouseDown={(e) => {
+        // Keep DOM focus on the active terminal textarea so clicking a tab
+        // does not trigger an xterm blur -> rAF -> focus repaint cycle.
+        if (e.button === 0) e.preventDefault();
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
         if (session.pendingConnection) return;
@@ -584,6 +589,9 @@ const CollapsedSortableTab: React.FC<CollapsedSortableTabProps> = ({
               data-pane-active={paneActive ? 'true' : undefined}
               onPointerDown={(e) => {
                 if (e.button === 0) onActivate(session.sessionId);
+              }}
+              onMouseDown={(e) => {
+                if (e.button === 0) e.preventDefault();
               }}
               onClick={(e) => {
                 if (e.detail === 0) onActivate(session.sessionId);

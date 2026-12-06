@@ -254,6 +254,30 @@ describe('Terminal', () => {
     expect(document.activeElement).toBe(controller.terminal.textarea);
   });
 
+  it.each(['left', 'top'] as const)(
+    'does not blur or redundantly refocus/fit when clicking an already active and focused %s tab',
+    async (position) => {
+      useAppStore.setState({ activeSection: 'terminal', terminalTabPosition: position });
+      useTerminalStore.getState().addSession({
+        sessionId: 's1', title: 'local', host: 'local', port: 0, username: 'u',
+      });
+      const controller = attachFocusController('s1');
+      controller.terminal.textarea!.focus();
+      const focusSpy = vi.spyOn(controller, 'focus');
+      const fitSpy = vi.spyOn(controller, 'fit');
+
+      render(<Terminal />);
+      const tab = screen.getByRole('tab', { name: 'local' });
+      fireEvent.pointerDown(tab, { button: 0 });
+      expect(fireEvent.mouseDown(tab, { button: 0 })).toBe(false);
+      await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+
+      expect(document.activeElement).toBe(controller.terminal.textarea);
+      expect(focusSpy).not.toHaveBeenCalled();
+      expect(fitSpy).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(['sectionChanged', 'controllerReplaced', 'unmounted'] as const)(
     'discards delayed focus when the terminal is %s before the next frame', async (transition) => {
       useAppStore.getState().setActiveSection('terminal');

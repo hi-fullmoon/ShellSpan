@@ -644,6 +644,9 @@ const Terminal: React.FC = () => {
   }, [arrangePanes]);
 
   const activateTab = useCallback((slot: TerminalGroupSlot | null, sessionId: string): void => {
+    const state = useTerminalStore.getState();
+    const alreadyActive = state.activeSessionId === sessionId
+      && (slot === null || state.workspaceFocusedSlot === slot);
     if (slot !== null) {
       focusGroup(slot);
       setSplit((current) => current
@@ -652,9 +655,19 @@ const Terminal: React.FC = () => {
         )) as TerminalSplitState
         : current);
     }
-    useTerminalStore.getState().setActiveSession(sessionId);
+    state.setActiveSession(sessionId);
+    const controller = alreadyActive ? terminalRegistry.get(sessionId) : undefined;
+    if (
+      alreadyActive
+      && controller?.host
+      && controller.terminal.textarea
+      && document.activeElement === controller.terminal.textarea
+    ) {
+      cancelPendingFocus();
+      return;
+    }
     focusSession(sessionId);
-  }, [focusGroup, focusSession]);
+  }, [cancelPendingFocus, focusGroup, focusSession]);
 
   const activateSwitcherTab = useCallback((sessionId: string): void => {
     const group = split
