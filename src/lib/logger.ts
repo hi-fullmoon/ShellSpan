@@ -30,18 +30,33 @@ function serializeDetail(detail: unknown): string {
   }
 }
 
-function formatRecord(module: string, message: string, details: unknown[]): string {
-  const base = `[${module}] ${message}`;
+function formatPayload(message: string, details: unknown[]): string {
   if (details.length === 0) {
-    return base;
+    return message;
   }
-  return `${base} ${details.map(serializeDetail).join(' ')}`;
+  return `${message} ${details.map(serializeDetail).join(' ')}`;
 }
 
-async function writeToTauriLog(level: LogLevel, record: string): Promise<void> {
+function formatRecord(module: string, message: string, details: unknown[]): string {
+  return `[${module}] ${formatPayload(message, details)}`;
+}
+
+let tauriLogPluginPromise: Promise<typeof import('@tauri-apps/plugin-log')> | null = null;
+
+function loadTauriLogPlugin(): Promise<typeof import('@tauri-apps/plugin-log')> {
+  if (!tauriLogPluginPromise) {
+    tauriLogPluginPromise = import('@tauri-apps/plugin-log').catch((error: unknown) => {
+      tauriLogPluginPromise = null;
+      throw error;
+    });
+  }
+  return tauriLogPluginPromise;
+}
+
+async function writeToTauriLog(level: LogLevel, module: string, payload: string): Promise<void> {
   try {
-    const plugin = await import('@tauri-apps/plugin-log');
-    await plugin[level](record);
+    const plugin = await loadTauriLogPlugin();
+    await plugin[level](payload, { file: module });
   } catch {
     // Logging must never throw.
   }
@@ -50,12 +65,11 @@ async function writeToTauriLog(level: LogLevel, record: string): Promise<void> {
 export function createLogger(module: string): Logger {
   const write = (level: LogLevel, message: string, details: unknown[]): void => {
     try {
-      const record = formatRecord(module, message, details);
       if (isTauriRuntime()) {
-        void writeToTauriLog(level, record);
+        void writeToTauriLog(level, module, formatPayload(message, details));
         return;
       }
-      console[level](record);
+      console[level](formatRecord(module, message, details));
     } catch {
       // Logging must never throw.
     }

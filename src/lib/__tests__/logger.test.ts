@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLogger, initGlobalErrorLogging } from '@/lib/logger';
 
+const pluginLogMocks = vi.hoisted(() => ({
+  debug: vi.fn().mockResolvedValue(undefined),
+  info: vi.fn().mockResolvedValue(undefined),
+  warn: vi.fn().mockResolvedValue(undefined),
+  error: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock('@tauri-apps/plugin-log', () => pluginLogMocks);
+
 describe('createLogger (non-Tauri fallback)', () => {
   beforeEach(() => {
     vi.spyOn(console, 'debug').mockImplementation(() => {});
@@ -52,6 +61,33 @@ describe('createLogger (non-Tauri fallback)', () => {
 
     expect(() => logger.warn('circular', circular)).not.toThrow();
     expect(console.warn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('createLogger (Tauri runtime)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {},
+      configurable: true,
+    });
+  });
+
+  afterEach(() => {
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    vi.restoreAllMocks();
+  });
+
+  it('forwards payload with module in file metadata instead of repeating module prefix', async () => {
+    const logger = createLogger('ipc');
+
+    logger.debug('invoke started', { id: 1 });
+    logger.info('invoke completed');
+
+    await vi.waitFor(() => {
+      expect(pluginLogMocks.debug).toHaveBeenCalledWith('invoke started {"id":1}', { file: 'ipc' });
+      expect(pluginLogMocks.info).toHaveBeenCalledWith('invoke completed', { file: 'ipc' });
+    });
   });
 });
 
