@@ -79,6 +79,8 @@ describe('TerminalSideTabBar', () => {
     const tab1 = screen.getByRole('tab', { name: 'prod-web' });
     const tab2 = screen.getByRole('tab', { name: 'staging-db' });
     expect(tab1).toHaveAttribute('aria-selected', 'true');
+    expect(tab1).toHaveClass('px-1.5');
+    expect(tab1.parentElement?.querySelector('[data-slot="session-tab-action"]')).toHaveClass('right-1!');
     expect(tab2).toHaveAttribute('aria-selected', 'false');
     expect(tab2).toHaveClass('group-hover/session-tab-slot:bg-accent/65', 'group-hover/session-tab-slot:text-foreground');
 

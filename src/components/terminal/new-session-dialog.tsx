@@ -182,11 +182,13 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   }, [open]);
 
   const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
-    if (!open || commands.length === 0 || event.nativeEvent.isComposing) return;
+    if (!open || commands.length === 0 || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    const key = event.key.toLocaleLowerCase();
+    const isCtrlOnly = event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
     const isNext = event.key === 'ArrowDown'
-      || (event.ctrlKey && event.key.toLocaleLowerCase() === 'n');
+      || (isCtrlOnly && (key === 'n' || key === 'j'));
     const isPrevious = event.key === 'ArrowUp'
-      || (event.ctrlKey && event.key.toLocaleLowerCase() === 'p');
+      || (isCtrlOnly && (key === 'p' || key === 'k'));
 
     if (isNext) {
       event.preventDefault();
@@ -360,7 +362,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
           </InputGroup>
         </div>
 
-        <Separator />
+        <Separator className="data-horizontal:border-border/65" />
         <ScrollArea className="min-h-0 flex-1">
           <div id="new-session-command-list" ref={commandListRef} className="flex flex-col gap-2 px-4 py-3">
             {indexedCommands.map(({ command, index }) => command.kind === 'local' && (
@@ -411,7 +413,6 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
             )}
           </div>
         </ScrollArea>
-        <Separator />
 
         <DialogFooter className="shrink-0 flex-row flex-wrap items-center justify-between gap-2 px-4 py-3 pt-3">
           <div className="flex items-center gap-1">

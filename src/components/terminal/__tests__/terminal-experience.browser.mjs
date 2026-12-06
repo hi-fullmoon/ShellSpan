@@ -845,7 +845,7 @@ try {
             hasRadius: Number.parseFloat(borderRadius) >= 6,
             hasShadow: boxShadow !== 'none',
             hasInsetAura: auraShadow.includes('inset'),
-            hasLuminousRim: auraShadow.includes('0px 0px 0px 2px'),
+            hasHardBorder: auraShadow.includes('0px 0px 0px 2px'),
           };
         });
         assert.deepEqual(await readPillStyle(), {
@@ -853,7 +853,7 @@ try {
           hasRadius: true,
           hasShadow: true,
           hasInsetAura: true,
-          hasLuminousRim: true,
+          hasHardBorder: false,
         });
         await bar.screenshot({ animations: 'disabled', path: `${root}artifacts/tests/terminal-lease/zh-CN-wide.png` });
         await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
@@ -862,7 +862,7 @@ try {
           hasRadius: true,
           hasShadow: true,
           hasInsetAura: true,
-          hasLuminousRim: true,
+          hasHardBorder: false,
         });
         await bar.screenshot({ animations: 'disabled', path: `${root}artifacts/tests/terminal-lease/zh-CN-dark.png` });
         await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));

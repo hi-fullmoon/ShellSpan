@@ -245,8 +245,10 @@ describe('TerminalPane', () => {
       .toHaveClass('agent-visible-terminal-aura', 'pointer-events-none', 'absolute', 'inset-0');
     const lightAuraBlock = baseCss.match(/\.agent-visible-terminal-aura\s*\{[^}]+\}/)?.[0] ?? '';
     const darkAuraBlock = baseCss.match(/\[data-theme='dark'\]\s+\.agent-visible-terminal-aura\s*\{[^}]+\}/)?.[0] ?? '';
-    expect(lightAuraBlock).toContain('inset 0 0 0 2px');
-    expect(darkAuraBlock).toContain('inset 0 0 0 2px');
+    expect(lightAuraBlock).not.toContain('inset 0 0 0 2px');
+    expect(darkAuraBlock).not.toContain('inset 0 0 0 2px');
+    expect(lightAuraBlock).toMatch(/inset 0 0 [1-9]\d*px/);
+    expect(darkAuraBlock).toMatch(/inset 0 0 [1-9]\d*px/);
     expect(bar).not.toHaveTextContent('[Agent] $ echo [REDACTED]');
     expect(screen.getByRole('button', { name: 'terminal.agentLease.takeover' }))
       .toHaveAttribute('data-slot', 'button');

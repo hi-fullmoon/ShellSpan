@@ -184,11 +184,14 @@ describe('NewSessionDialog', () => {
     const search = screen.getByRole('searchbox');
     fireEvent.keyDown(search, { key: 'n', ctrlKey: true });
     fireEvent.keyDown(search, { key: 'p', ctrlKey: true });
+    fireEvent.keyDown(search, { key: 'j', ctrlKey: true });
+    fireEvent.keyDown(search, { key: 'k', ctrlKey: true });
     fireEvent.keyDown(search, { key: 'Enter' });
 
     expect(onOpenLocal).toHaveBeenCalledTimes(1);
     expect(mockConnect).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('dialog').querySelectorAll('[data-slot="separator"]')).toHaveLength(1);
   });
 
   it('renders the local terminal icon with the same tinted background as profile icons', () => {

@@ -223,7 +223,7 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
         }
       }}
       className={cn(
-        'relative flex h-7 w-full cursor-default items-center gap-1 rounded-md px-2 text-left text-xs outline-none transition-colors select-none',
+        'relative flex h-7 w-full cursor-default items-center gap-1 rounded-md px-1.5 text-left text-xs outline-none transition-colors select-none',
         dragPreview && 'session-tab-drag-preview max-w-44',
         !dragPreview && (active
           ? 'bg-app-tab-active font-medium text-foreground'
@@ -330,7 +330,7 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
             else onClose(session.sessionId);
           }}
           className={cn(
-            'session-tab-action group/close right-1 rounded-md text-muted-foreground/80 hover:bg-background/70 hover:text-foreground',
+            'session-tab-action group/close right-1! rounded-md text-muted-foreground/80 hover:bg-background/70 hover:text-foreground',
             !canUnpin && !canCancel && !showTrailingIndicatorInActionSlot && (dragging || !active)
               && 'invisible group-hover/session-tab-slot:visible group-focus-within/session-tab-slot:visible',
           )}
@@ -1280,7 +1280,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
                     {draggingSession && (
                       <div
                         data-slot="collapsed-drag-preview"
-                        className="session-tab-drag-preview inline-flex h-7 w-max max-w-44 items-center gap-1 rounded-md px-2 text-xs font-medium"
+                        className="session-tab-drag-preview inline-flex h-7 w-max max-w-44 items-center gap-1 rounded-md px-1.5 text-xs font-medium"
                         style={draggingSession.color ? {
                           backgroundColor: `color-mix(in srgb, ${draggingSession.color} 16%, var(--app-surface-muted))`,
                         } : undefined}

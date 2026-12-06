@@ -91,8 +91,12 @@ export const TerminalTabSwitcher: React.FC<TerminalTabSwitcherProps> = ({
   const activeSessionIdRef = useRef(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
 
+  const listRef = useRef<HTMLDivElement>(null);
+  const shouldScrollActiveRef = useRef(false);
+
   useEffect(() => {
     if (!open) return;
+    shouldScrollActiveRef.current = false;
     const currentIndex = filteredSessionsRef.current.findIndex(
       (session) => session.sessionId === activeSessionIdRef.current,
     );
@@ -106,8 +110,17 @@ export const TerminalTabSwitcher: React.FC<TerminalTabSwitcherProps> = ({
     ));
   }, [filteredSessions.length, open]);
 
+  useEffect(() => {
+    if (!open || !shouldScrollActiveRef.current) return;
+    shouldScrollActiveRef.current = false;
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-command-index="${activeIndex}"]`)
+      ?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeIndex, filteredSessions.length, open]);
+
   const moveSelection = (direction: 1 | -1): void => {
     if (filteredSessions.length === 0) return;
+    shouldScrollActiveRef.current = true;
     setActiveIndex((index) => (
       (index + direction + filteredSessions.length) % filteredSessions.length
     ));
@@ -129,15 +142,15 @@ export const TerminalTabSwitcher: React.FC<TerminalTabSwitcherProps> = ({
     >
       <DialogContent
         data-testid="terminal-tab-switcher"
-        className="top-[12vh] flex max-h-[76vh] w-[calc(100%-2rem)] max-w-xl translate-y-0 flex-col gap-0 overflow-hidden p-0"
+        className="top-[12vh] flex h-[min(32rem,76vh)] max-h-[76vh] min-h-0 w-[calc(100%-2rem)] max-w-xl translate-y-0 flex-col gap-0 overflow-hidden p-0"
       >
-        <DialogHeader className="px-4 pb-2 pt-4 pr-11">
+        <DialogHeader className="shrink-0 px-4 pb-3 pt-4 pr-12">
           <DialogTitle>{t('terminal.tabSwitcher.title')}</DialogTitle>
           <DialogDescription>{t('terminal.tabSwitcher.description')}</DialogDescription>
         </DialogHeader>
 
-        <div className="px-4 pb-3">
-          <InputGroup className="h-9">
+        <div className="shrink-0 px-4 pb-4">
+          <InputGroup className="h-10">
             <InputGroupInput
               autoFocus
               type="search"
@@ -148,12 +161,13 @@ export const TerminalTabSwitcher: React.FC<TerminalTabSwitcherProps> = ({
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                 const key = event.key.toLocaleLowerCase();
+                const isCtrlOnly = event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
                 const isNext = event.key === 'ArrowDown'
                   || (event.key === 'Tab' && !event.shiftKey)
-                  || (event.ctrlKey && key === 'n');
+                  || (isCtrlOnly && (key === 'n' || key === 'j'));
                 const isPrevious = event.key === 'ArrowUp'
                   || (event.key === 'Tab' && event.shiftKey)
-                  || (event.ctrlKey && key === 'p');
+                  || (isCtrlOnly && (key === 'p' || key === 'k'));
 
                 if (isNext) {
                   event.preventDefault();
@@ -163,9 +177,11 @@ export const TerminalTabSwitcher: React.FC<TerminalTabSwitcherProps> = ({
                   moveSelection(-1);
                 } else if (event.key === 'Home') {
                   event.preventDefault();
+                  shouldScrollActiveRef.current = true;
                   setActiveIndex(0);
                 } else if (event.key === 'End') {
                   event.preventDefault();
+                  shouldScrollActiveRef.current = true;
                   setActiveIndex(Math.max(0, filteredSessions.length - 1));
                 } else if (event.key === 'Enter') {
                   event.preventDefault();
@@ -180,11 +196,11 @@ export const TerminalTabSwitcher: React.FC<TerminalTabSwitcherProps> = ({
           </InputGroup>
         </div>
 
-        <Separator />
+        <Separator className="data-horizontal:border-border/65" />
 
         <ScrollArea
           aria-label={t('terminal.tabSwitcher.sessions')}
-          className="min-h-32 flex-1"
+          className="min-h-0 flex-1"
         >
           {filteredSessions.length === 0 ? (
             <div className="flex min-h-32 flex-col items-center justify-center gap-1 p-6 text-center">
@@ -194,13 +210,14 @@ export const TerminalTabSwitcher: React.FC<TerminalTabSwitcherProps> = ({
               </p>
             </div>
           ) : (
-            <div role="listbox" className="flex flex-col gap-1 px-4 py-3">
+            <div ref={listRef} role="listbox" className="flex flex-col gap-1 px-4 py-3">
               {filteredSessions.map((session, index) => {
                 const selected = index === activeIndex;
                 const current = session.sessionId === activeSessionId;
                 return (
                   <Button
                     key={session.sessionId}
+                    data-command-index={index}
                     role="option"
                     aria-selected={selected}
                     variant="ghost"
@@ -208,7 +225,10 @@ export const TerminalTabSwitcher: React.FC<TerminalTabSwitcherProps> = ({
                       'h-auto w-full justify-start gap-2.5 rounded-lg px-3 py-2.5 text-left',
                       selected && 'bg-accent text-accent-foreground',
                     )}
-                    onMouseEnter={() => setActiveIndex(index)}
+                    onMouseEnter={() => {
+                      shouldScrollActiveRef.current = false;
+                      setActiveIndex(index);
+                    }}
                     onFocus={() => setActiveIndex(index)}
                     onClick={() => selectSession(session)}
                   >
@@ -232,7 +252,9 @@ export const TerminalTabSwitcher: React.FC<TerminalTabSwitcherProps> = ({
                         {session.username}@{session.host}:{session.port}
                       </span>
                     </span>
-                    {selected && <Kbd aria-hidden="true">↵</Kbd>}
+                    <span className="flex w-5 shrink-0 items-center justify-end">
+                      {selected && <Kbd aria-hidden="true">↵</Kbd>}
+                    </span>
                   </Button>
                 );
               })}
@@ -240,9 +262,7 @@ export const TerminalTabSwitcher: React.FC<TerminalTabSwitcherProps> = ({
           )}
         </ScrollArea>
 
-        <Separator />
-
-        <DialogFooter className="flex-row flex-wrap items-center justify-between gap-2 px-4 py-2.5 pt-2.5">
+        <DialogFooter className="shrink-0 flex-row flex-wrap items-center justify-between gap-2 px-4 py-3 pt-3">
           <span className="text-xs text-muted-foreground">
             {t('terminal.tabSwitcher.count', { count: filteredSessions.length })}
           </span>

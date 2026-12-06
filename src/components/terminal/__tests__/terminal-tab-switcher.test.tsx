@@ -131,12 +131,22 @@ describe('TerminalTabSwitcher', () => {
     const search = screen.getByRole('searchbox', {
       name: 'terminal.tabSwitcher.searchPlaceholder',
     });
+    const dialog = screen.getByRole('dialog');
     const options = screen.getAllByRole('option');
+
+    expect(search.parentElement).toHaveClass('h-10');
+    expect(dialog.querySelectorAll('[data-slot="separator"]')).toHaveLength(1);
 
     fireEvent.keyDown(search, { key: 'n', ctrlKey: true });
     expect(options[1]).toHaveAttribute('aria-selected', 'true');
 
     fireEvent.keyDown(search, { key: 'p', ctrlKey: true });
+    expect(options[0]).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.keyDown(search, { key: 'j', ctrlKey: true });
+    expect(options[1]).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.keyDown(search, { key: 'k', ctrlKey: true });
     expect(options[0]).toHaveAttribute('aria-selected', 'true');
 
     fireEvent.keyDown(search, { key: 'Enter' });
