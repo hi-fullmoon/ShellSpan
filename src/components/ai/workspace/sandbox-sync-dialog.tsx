@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FolderSyncIcon, RefreshCwIcon, AlertTriangleIcon, Undo2Icon } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
@@ -359,7 +360,7 @@ export function SandboxSyncDialog({
                             onClick={() => void loadPreview(change.path)}
                           >
                             <span className="min-w-0 flex-1 truncate font-mono">{change.path}</span>
-                            <Badge variant="outline" className="shrink-0 text-[10px]">
+                            <Badge variant="secondary" className={cn('shrink-0 text-[10px]', BADGE_TONES.neutral)}>
                               {t(`ai.sandboxSync.kind.${change.kind}`)}
                             </Badge>
                             {change.conflict && (

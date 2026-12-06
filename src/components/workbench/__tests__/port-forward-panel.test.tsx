@@ -406,21 +406,32 @@ describe('PortForwardPanel', () => {
     expect(screen.getByRole('table', { name: 'workbench.portForwards.title' })).toBeInTheDocument();
   });
 
-  it('renders port-forward kind and start-mode attributes as borderless tinted badges', () => {
+  it('renders port-forward status, kind, and start-mode attributes as unified borderless badges', () => {
     render(<PortForwardPanel />);
 
+    const runningStatus = screen.getByText('portForward.status.running').closest('[data-slot="badge"]');
+    const failedStatus = screen.getByText('portForward.status.failed').closest('[data-slot="badge"]');
+    const idleStatus = screen.getByText('portForward.status.idle').closest('[data-slot="badge"]');
     const localBadge = screen.getAllByText('portForward.kind.local')[0].closest('[data-slot="badge"]');
     const dynamicBadge = screen.getByText('portForward.kind.dynamic').closest('[data-slot="badge"]');
     const autoBadge = screen.getByText('portForward.mode.auto').closest('[data-slot="badge"]');
     const manualBadge = screen.getAllByText('portForward.mode.manual')[0].closest('[data-slot="badge"]');
 
+    expect(runningStatus).toHaveAttribute('data-variant', 'secondary');
+    expect(runningStatus).toHaveClass('h-5', 'rounded-md', 'border-transparent', ...WORKBENCH_TAG_TONES.emerald.split(' '));
+    expect(runningStatus?.querySelector('.bg-app-success')).not.toBeNull();
+    expect(failedStatus).toHaveAttribute('data-variant', 'secondary');
+    expect(failedStatus).toHaveClass('h-5', 'rounded-md', 'border-transparent', 'text-destructive');
+    expect(idleStatus).toHaveAttribute('data-variant', 'secondary');
+    expect(idleStatus).toHaveClass('h-5', 'rounded-md', 'border-transparent', 'bg-muted/80', 'text-muted-foreground');
+
     expect(localBadge).toHaveAttribute('data-variant', 'secondary');
-    expect(localBadge).toHaveClass('border-transparent', ...WORKBENCH_TAG_TONES.sky.split(' '));
+    expect(localBadge).toHaveClass('h-5', 'rounded-md', 'text-[11px]', 'border-transparent', ...WORKBENCH_TAG_TONES.sky.split(' '));
     expect(dynamicBadge).toHaveAttribute('data-variant', 'secondary');
-    expect(dynamicBadge).toHaveClass('border-transparent', ...WORKBENCH_TAG_TONES.teal.split(' '));
+    expect(dynamicBadge).toHaveClass('h-5', 'rounded-md', 'text-[11px]', 'border-transparent', ...WORKBENCH_TAG_TONES.teal.split(' '));
     expect(autoBadge).toHaveAttribute('data-variant', 'secondary');
-    expect(autoBadge).toHaveClass('border-transparent', ...WORKBENCH_TAG_TONES.emerald.split(' '));
+    expect(autoBadge).toHaveClass('h-5', 'rounded-md', 'text-[11px]', 'border-transparent', ...WORKBENCH_TAG_TONES.emerald.split(' '));
     expect(manualBadge).toHaveAttribute('data-variant', 'secondary');
-    expect(manualBadge).toHaveClass('border-transparent', 'text-muted-foreground');
+    expect(manualBadge).toHaveClass('h-5', 'rounded-md', 'text-[11px]', 'border-transparent', 'bg-muted/80', 'text-muted-foreground');
   });
 });

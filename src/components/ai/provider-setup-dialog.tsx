@@ -8,7 +8,7 @@ import {
   InfoIcon,
   ServerIcon,
 } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { DEFAULT_RETRY_POLICY } from '@/lib/ai/retry-policy';
 import { Button } from '@/components/ui/button';
 import {
@@ -805,8 +805,11 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
                             <PresetIcon aria-hidden />
                             <span className="min-w-0 flex-1 truncate">{preset.name}</span>
                             <Badge
-                              variant={preset.kind === 'ollama' ? 'secondary' : 'outline'}
-                              className="ml-auto"
+                              variant="secondary"
+                              className={cn(
+                                'ml-auto',
+                                preset.kind === 'ollama' ? BADGE_TONES.teal : BADGE_TONES.sky,
+                              )}
                             >
                               {preset.kind === 'ollama' ? t('ai.local') : t('ai.cloud')}
                             </Badge>
@@ -839,7 +842,10 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
                       <span className="text-muted-foreground">{t('settings.ai.required')}</span>
                     </FieldLabel>
                     {provider && (
-                      <Badge variant={hasStoredApiKey ? 'secondary' : 'outline'}>
+                      <Badge
+                        variant="secondary"
+                        className={hasStoredApiKey ? BADGE_TONES.emerald : BADGE_TONES.amber}
+                      >
                         {t(hasStoredApiKey ? 'settings.ai.keyStored' : 'settings.ai.keyMissing')}
                       </Badge>
                     )}

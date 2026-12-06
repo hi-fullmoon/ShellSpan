@@ -9,7 +9,7 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -392,7 +392,7 @@ export function AiSkillProposalPanel({
             <Badge variant="secondary" className="font-mono text-xs">
               /{name.trim() || proposal.name}
             </Badge>
-            <Badge variant="outline" className="text-xs">
+            <Badge variant="secondary" className={cn('text-xs', BADGE_TONES.sky)}>
               {scopeBadgeLabel}
             </Badge>
           </CardTitle>

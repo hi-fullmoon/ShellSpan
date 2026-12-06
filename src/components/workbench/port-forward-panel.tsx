@@ -169,14 +169,16 @@ function latestRuntime(
   return matching.find(isPortForwardActive) ?? matching[0];
 }
 
-function statusVariant(
+function statusBadgeToneClass(
   status: ManagedPortForwardRuntime['status'] | undefined,
-): React.ComponentProps<typeof Badge>['variant'] {
-  if (status === 'running') return 'default';
-  if (status === 'failed') return 'destructive';
-  if (status === 'starting' || status === 'stopping') return 'secondary';
-  return 'outline';
+): string {
+  if (status === 'running') return WORKBENCH_TAG_TONES.emerald;
+  if (status === 'failed') return 'bg-destructive/10 text-destructive dark:bg-destructive/20';
+  if (status === 'starting' || status === 'stopping') return WORKBENCH_TAG_TONES.amber;
+  return 'bg-muted/80 text-muted-foreground';
 }
+
+const PORT_FORWARD_CARD_TAG_CLASS = 'h-5 rounded-md px-1.5 text-[11px] font-normal';
 
 const PORT_FORWARD_KIND_TONE: Record<PortForwardKind, string> = {
   local: WORKBENCH_TAG_TONES.sky,
@@ -904,7 +906,15 @@ export const PortForwardPanel: React.FC = () => {
                             text={rule.name}
                             className="flex-1 text-sm font-medium text-app-text"
                           />
-                          <Badge variant={statusVariant(runtime?.status)} size="sm" className="shrink-0">
+                          <Badge
+                            variant="secondary"
+                            className={cn(
+                              PORT_FORWARD_CARD_TAG_CLASS,
+                              'shrink-0 font-medium',
+                              statusBadgeToneClass(runtime?.status),
+                            )}
+                          >
+                            <span className={cn('size-1.5 shrink-0 rounded-full', statusDotClass(runtime?.status))} aria-hidden />
                             {t(`portForward.status.${runtime?.status ?? 'idle'}`)}
                           </Badge>
                         </div>
@@ -1027,14 +1037,19 @@ export const PortForwardPanel: React.FC = () => {
                     ) : null}
 
                     <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                      <div className="flex min-w-0 flex-wrap items-center gap-1">
-                        <Badge variant="secondary" size="sm" className={PORT_FORWARD_KIND_TONE[rule.kind]}>
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <Badge
+                          variant="secondary"
+                          className={cn(PORT_FORWARD_CARD_TAG_CLASS, PORT_FORWARD_KIND_TONE[rule.kind])}
+                        >
                           {t(`portForward.kind.${rule.kind}`)}
                         </Badge>
                         <Badge
                           variant="secondary"
-                          size="sm"
-                          className={rule.autoStart ? WORKBENCH_TAG_TONES.emerald : 'text-muted-foreground'}
+                          className={cn(
+                            PORT_FORWARD_CARD_TAG_CLASS,
+                            rule.autoStart ? WORKBENCH_TAG_TONES.emerald : 'bg-muted/80 text-muted-foreground',
+                          )}
                         >
                           {rule.autoStart ? t('portForward.mode.auto') : t('portForward.mode.manual')}
                         </Badge>

@@ -9,7 +9,8 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -315,13 +316,22 @@ export function AiSkillsDialog({
                     ) : (
                       <>
                         <span className="truncate font-mono">/{editor.item.name}</span>
-                        <Badge variant={editor.kind === 'edit' ? 'secondary' : 'outline'} className="shrink-0 text-xs font-normal">
+                        <Badge
+                          variant="secondary"
+                          className={cn(
+                            'shrink-0 text-xs font-normal',
+                            editor.kind === 'edit' ? BADGE_TONES.sky : BADGE_TONES.neutral,
+                          )}
+                        >
                           {editor.kind === 'edit'
                             ? t('ai.workspace.skills.origin.user')
                             : t('ai.workspace.skills.origin.builtin')}
                         </Badge>
                         {editor.kind === 'edit' && editor.item.overridesBuiltin && (
-                          <Badge variant="outline" className="hidden shrink-0 text-xs font-normal @min-[34rem]:inline-flex">
+                          <Badge
+                            variant="secondary"
+                            className={cn('hidden shrink-0 text-xs font-normal @min-[34rem]:inline-flex', BADGE_TONES.amber)}
+                          >
                             {t('settings.ai.skills.overridesBuiltin')}
                           </Badge>
                         )}
@@ -735,20 +745,20 @@ export function AiSkillsDialog({
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="font-mono text-sm font-medium text-foreground">/{item.name}</span>
                                 <Badge
-                                  variant={item.origin === 'user' ? 'secondary' : 'outline'}
-                                  className="text-xs"
+                                  variant="secondary"
+                                  className={cn('text-xs', item.origin === 'user' ? BADGE_TONES.sky : BADGE_TONES.neutral)}
                                 >
                                   {item.origin === 'user'
                                     ? t('ai.workspace.skills.origin.user')
                                     : t('ai.workspace.skills.origin.builtin')}
                                 </Badge>
                                 {item.overridesBuiltin && (
-                                  <Badge variant="outline" className="text-xs">
+                                  <Badge variant="secondary" className={cn('text-xs', BADGE_TONES.amber)}>
                                     {t('settings.ai.skills.overridesBuiltin')}
                                   </Badge>
                                 )}
                                 {item.disableModelInvocation && (
-                                  <Badge variant="outline" className="text-xs">
+                                  <Badge variant="secondary" className={cn('text-xs', BADGE_TONES.violet)}>
                                     {t('ai.workspace.skills.userOnly')}
                                   </Badge>
                                 )}

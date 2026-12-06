@@ -545,4 +545,40 @@ describe('TerminalSideTabBar', () => {
     collapsedTab.focus();
     expect(document.activeElement).toBe(collapsedTab);
   });
+
+  it('places the collapsed new-tab button immediately after the tab list inside the scroll area while keeping expanded header unchanged', () => {
+    const sessions = [makeSession('s1', 'prod-web'), makeSession('s2', 'staging-db')];
+    const onNewTabClick = vi.fn();
+
+    const { container } = render(
+      <TerminalSideTabBar
+        position="left"
+        sessions={sessions}
+        activeSessionId="s1"
+        groups={null}
+        onNewTabClick={onNewTabClick}
+        onTabActivate={vi.fn()}
+        onTabReorder={vi.fn()}
+      />,
+    );
+
+    const expandedHeader = container.querySelector<HTMLElement>('[data-terminal-side-tab-header]')!;
+    expect(within(expandedHeader).getByRole('button', { name: 'terminal.newSession.title' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'terminal.tab.collapseSidebar' }));
+
+    const collapsedHeader = container.querySelector<HTMLElement>('[data-terminal-side-tab-header]')!;
+    expect(within(collapsedHeader).queryByRole('button', { name: 'terminal.newSession.title' })).toBeNull();
+
+    const scrollViewport = container.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+    const newTabButton = within(scrollViewport).getByRole('button', { name: 'terminal.newSession.title' });
+    const lastTab = within(scrollViewport).getByRole('tab', { name: 'staging-db' });
+
+    expect(lastTab.compareDocumentPosition(newTabButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(newTabButton).toHaveClass('shrink-0');
+
+    fireEvent.click(newTabButton);
+    expect(onNewTabClick).toHaveBeenCalledTimes(1);
+    expect(onNewTabClick).toHaveBeenCalledWith();
+  });
 });

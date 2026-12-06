@@ -517,7 +517,9 @@ export const KeychainPanel: React.FC<{ onEditConnection?: (profile: ConnectionPr
                         <ManagementCardIcon>{key.kind === 'password' ? <Lock /> : <FileKey />}</ManagementCardIcon>
                         <div className="flex min-w-0 flex-1 flex-col gap-1">
                           <span className="truncate text-[13px] font-medium leading-tight text-app-text">{label}</span>
-                          <Badge variant="secondary" size="sm">{typeLabel(key)}</Badge>
+                          <Badge variant="secondary" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'bg-muted/80 text-foreground/85')}>
+                            {typeLabel(key)}
+                          </Badge>
                         </div>
                         {(!isProfilePassword || (onEditConnection && credentialProfiles(key, profiles).length > 0)) && (
                           <IconActionButton

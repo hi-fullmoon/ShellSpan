@@ -1205,28 +1205,6 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
               </TooltipContent>
             </Tooltip>
           </div>
-          <div className="flex shrink-0 flex-col items-center pt-1">
-            <Tooltip>
-              <TooltipTrigger
-                render={(
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label={t('terminal.newSession.title')}
-                    data-shortcut-action="newTerminalTab"
-                    data-shortcut-hint-placement="center"
-                    onClick={() => onNewTabClick()}
-                  />
-                )}
-              >
-                <PlusIcon aria-hidden="true" className="text-muted-foreground" />
-              </TooltipTrigger>
-              <TooltipContent side={position === 'left' ? 'right' : 'left'}>
-                {t('terminal.newSession.title')}
-              </TooltipContent>
-            </Tooltip>
-          </div>
           <DndContext
             sensors={sensors}
             collisionDetection={closestCenter}
@@ -1266,6 +1244,27 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
                       {renderCollapsedSessionList(sessions, null, null, activeSessionId, true)}
                     </div>
                   )}
+                  <Tooltip disabled={Boolean(effectiveDraggingSessionId)}>
+                    <TooltipTrigger
+                      render={(
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          className="shrink-0"
+                          aria-label={t('terminal.newSession.title')}
+                          data-shortcut-action="newTerminalTab"
+                          data-shortcut-hint-placement="center"
+                          onClick={() => onNewTabClick()}
+                        />
+                      )}
+                    >
+                      <PlusIcon aria-hidden="true" className="text-muted-foreground" />
+                    </TooltipTrigger>
+                    <TooltipContent side={position === 'left' ? 'right' : 'left'}>
+                      {t('terminal.newSession.title')}
+                    </TooltipContent>
+                  </Tooltip>
                 </div>
               </ScrollArea>
             </SortableContext>

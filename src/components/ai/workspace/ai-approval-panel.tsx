@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronDownIcon, ShieldAlertIcon } from 'lucide-react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -375,7 +375,12 @@ export function AiApprovalPanel({
           </div>
         </div>
         <CardAction className="col-start-1 row-span-1 row-start-auto justify-self-start pl-7 @min-[480px]/ai-workspace:col-start-2 @min-[480px]/ai-workspace:row-start-1 @min-[480px]/ai-workspace:pl-0">
-          <Badge variant={destructive ? 'destructive' : 'outline'}>{t(recoverableDeletion ? 'ai.workspace.approval.trashRecoveryLabel' : riskKeys.label)}</Badge>
+          <Badge
+            variant={destructive ? 'destructive' : 'secondary'}
+            className={!destructive ? (recoverableDeletion ? BADGE_TONES.sky : BADGE_TONES.amber) : undefined}
+          >
+            {t(recoverableDeletion ? 'ai.workspace.approval.trashRecoveryLabel' : riskKeys.label)}
+          </Badge>
         </CardAction>
       </CardHeader>
 

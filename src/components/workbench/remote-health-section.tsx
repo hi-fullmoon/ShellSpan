@@ -8,7 +8,7 @@ import {
   ShieldCheckIcon,
 } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -64,10 +64,10 @@ function snapshotResult(entry: RemoteHealthEntry): RemoteHealthSnapshotResult | 
   };
 }
 
-function statusBadgeVariant(status: HealthStatus): 'outline' | 'secondary' | 'destructive' {
-  if (status === 'error') return 'destructive';
-  if (status === 'warning') return 'secondary';
-  return 'outline';
+function statusBadgeTone(status: HealthStatus): string | undefined {
+  if (status === 'warning') return BADGE_TONES.amber;
+  if (status === 'ok') return BADGE_TONES.emerald;
+  return undefined;
 }
 
 function statusDotClass(status: HealthStatus): string {
@@ -79,7 +79,10 @@ function statusDotClass(status: HealthStatus): string {
 function RemoteHealthStatusBadge({ status }: { status: HealthStatus }): React.JSX.Element {
   const { t } = useI18n();
   return (
-    <Badge variant={statusBadgeVariant(status)}>
+    <Badge
+      variant={status === 'error' ? 'destructive' : 'secondary'}
+      className={statusBadgeTone(status)}
+    >
       <span
         aria-hidden
         data-slot="health-status-dot"
@@ -353,7 +356,7 @@ export function RemoteHealthSection(): React.JSX.Element {
               </ResponsiveCardGrid>
 
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <Badge variant="outline">
+                <Badge variant="secondary" className={BADGE_TONES.neutral}>
                   {remoteSnapshot.system.osFamily} {remoteSnapshot.system.osVersion ?? ''}
                 </Badge>
                 <span>{remoteSnapshot.system.hostname}</span>

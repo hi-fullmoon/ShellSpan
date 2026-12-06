@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { RocketIcon, TerminalIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { CompactDialogBody, CompactDialogContent, CompactDialogFooter, CompactDialogHeader } from '@/components/ui/compact-dialog';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
@@ -366,7 +366,18 @@ export function ConnectionSandboxDialog({ profileId }: { profileId: string }) {
                 {report.steps.map(([step, status]) => <li key={step} className="flex flex-wrap items-center gap-2 text-sm">
                   {t(`connection.sandbox.step.${step}`)}
                   {step === 'executorProtocol' && report.protocolVersion != null && <code>v{report.protocolVersion}</code>}
-                  <Badge variant={status === 'failed' ? 'destructive' : 'outline'}>{t(`connection.preflight.status.${status}`)}</Badge>
+                  <Badge
+                    variant={status === 'failed' ? 'destructive' : 'secondary'}
+                    className={status === 'passed'
+                      ? BADGE_TONES.emerald
+                      : status === 'warning'
+                        ? BADGE_TONES.amber
+                        : status === 'failed'
+                          ? undefined
+                          : BADGE_TONES.neutral}
+                  >
+                    {t(`connection.preflight.status.${status}`)}
+                  </Badge>
                 </li>)}
               </ol>
             </>}

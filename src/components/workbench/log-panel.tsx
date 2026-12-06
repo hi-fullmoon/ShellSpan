@@ -28,7 +28,7 @@ import { useLogStore } from '@/stores/logStore';
 import { createLogParser, type ParsedLogLine } from '@/lib/logs/parser';
 import type { LogSource } from '@/types';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -146,10 +146,10 @@ function buildActivityBuckets(entries: IndexedLogLine[], bucketCount = 36): Acti
 
 function getLevelClasses(level: string): string {
   switch (level) {
-    case 'ERROR': return 'border-app-error/20 bg-app-error/10 text-app-error';
-    case 'WARN': return 'border-app-warning/20 bg-app-warning/10 text-app-warning';
-    case 'DEBUG': return 'border-app-primary/20 bg-app-primary/10 text-app-primary';
-    default: return 'border-app-success/20 bg-app-success/10 text-app-success';
+    case 'ERROR': return 'bg-destructive/10 text-destructive dark:bg-destructive/20';
+    case 'WARN': return BADGE_TONES.amber;
+    case 'DEBUG': return BADGE_TONES.neutral;
+    default: return BADGE_TONES.emerald;
   }
 }
 
@@ -188,9 +188,9 @@ function renderHighlightedText(text: string, query: string): React.ReactNode {
 
 const LevelBadge: React.FC<{ level?: string }> = ({ level }) => (
   <Badge
-    variant="outline"
+    variant="secondary"
     className={cn(
-      'h-5 min-w-14 justify-center rounded-md px-1.5 font-mono text-[10px]',
+      'h-5 min-w-14 justify-center px-1.5 font-mono text-[10px]',
       getLevelClasses(level ?? 'INFO'),
     )}
   >
@@ -603,7 +603,11 @@ export const LogPanel: React.FC = () => {
           icon={FileTextIcon}
           title={t('workbench.logs.title')}
           titleMeta={(
-            <Badge variant="outline" size="sm" className="font-normal text-muted-foreground">
+            <Badge
+              variant="secondary"
+              size="sm"
+              className={cn('font-normal', isAtBottom ? BADGE_TONES.emerald : BADGE_TONES.amber)}
+            >
               <span className={cn('size-1.5 rounded-full', isAtBottom ? 'bg-app-success' : 'bg-app-warning')} />
               {t(isAtBottom ? 'workbench.logs.live' : 'workbench.logs.followPaused')}
             </Badge>

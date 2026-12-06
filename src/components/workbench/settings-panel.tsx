@@ -14,7 +14,7 @@ import { usePlatform } from '@/hooks/usePlatform';
 import { findShortcutConflict, getShortcutKeys, isLeaderShortcutAction, shortcutFromBareKeyEvent, shortcutFromKeyboardEvent } from '@/lib/shortcuts';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Kbd, KbdGroup } from '@/components/ui/kbd';
@@ -801,11 +801,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       aria-busy={testingPetdex || checkingPetdex || petdexConfiguring}
                     >
                       <Badge
-                        variant={petdexStatus === 'connected'
-                          ? 'default'
+                        variant={petdexStatus === 'connectionError' ? 'destructive' : 'secondary'}
+                        className={petdexStatus === 'connected'
+                          ? BADGE_TONES.emerald
                           : petdexStatus === 'connectionError'
-                            ? 'destructive'
-                            : 'outline'}
+                            ? undefined
+                            : BADGE_TONES.neutral}
                       >
                         {t(PETDEX_STATUS_LABEL_KEYS[petdexStatus])}
                       </Badge>

@@ -8,7 +8,7 @@ import {
   SquarePenIcon,
 } from 'lucide-react';
 
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
@@ -112,7 +112,7 @@ export function AiSessionHeader({
           <span className="ai-session-heading flex min-w-0 flex-1 flex-col">
             <span className="flex min-w-0 items-center gap-1">
               <h2 className="ai-session-title min-w-0 truncate text-sm font-medium leading-5 text-foreground">{title}</h2>
-              <Badge variant="outline" size="sm" className="shrink-0">
+              <Badge variant="secondary" size="sm" className={cn('shrink-0', BADGE_TONES.indigo)}>
                 {subagentNav.roleLabel}
               </Badge>
             </span>

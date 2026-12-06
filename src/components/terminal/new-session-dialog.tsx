@@ -11,7 +11,7 @@ import { usePlatform } from '@/hooks/usePlatform';
 import { useAppStore } from '@/stores/appStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useRecentProfilesStore } from '@/stores/recentProfilesStore';
-import { Badge } from '@/components/ui/badge';
+import { Badge, getBadgeToneClass } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -29,7 +29,6 @@ import {
 import { Kbd } from '@/components/ui/kbd';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
-import { getWorkbenchTagToneClass } from '@/components/workbench/workbench-view-mode';
 import { cn } from '@/lib/utils';
 import type { ConnectionProfile, LocalTerminalOptions, LocalTerminalProfile } from '@/types';
 
@@ -270,7 +269,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
               {tags[0] && (
                 <Badge
                   variant="secondary"
-                  className={cn('min-w-0 max-w-24 shrink', getWorkbenchTagToneClass(tags[0]))}
+                  className={cn('min-w-0 max-w-24 shrink', getBadgeToneClass(tags[0]))}
                 >
                   <span className="truncate">{tags[0]}</span>
                 </Badge>
@@ -280,7 +279,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
                   variant="secondary"
                   className={cn(
                     'hidden min-w-0 max-w-24 shrink sm:inline-flex',
-                    getWorkbenchTagToneClass(tags[1]),
+                    getBadgeToneClass(tags[1]),
                   )}
                 >
                   <span className="truncate">{tags[1]}</span>

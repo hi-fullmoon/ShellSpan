@@ -8,7 +8,7 @@ import {
   PinIcon,
   SearchIcon,
 } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -240,7 +240,7 @@ export const TerminalTabSwitcher: React.FC<TerminalTabSwitcherProps> = ({
                       <span className="flex min-w-0 items-center gap-1">
                         <span className="truncate text-sm font-medium">{session.title}</span>
                         {current && (
-                          <Badge variant="outline" size="sm">
+                          <Badge variant="secondary" size="sm" className={BADGE_TONES.sky}>
                             {t('terminal.tabSwitcher.current')}
                           </Badge>
                         )}

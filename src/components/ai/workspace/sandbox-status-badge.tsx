@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CheckIcon, CopyIcon, FolderOpenIcon, ShieldCheckIcon, TerminalIcon } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useI18n } from '@/hooks/useI18n';
@@ -198,8 +199,8 @@ export function SandboxStatusBadge({
           />
         }
       >
-        <Badge variant="outline" size="sm" className="shrink-0 gap-1">
-          <ShieldCheckIcon className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+        <Badge variant="secondary" size="sm" className={cn('shrink-0 gap-1', BADGE_TONES.emerald)}>
+          <ShieldCheckIcon className="size-3 shrink-0" />
           <span className="hidden truncate @min-[360px]/ai-workspace:inline">{t('ai.sandboxStatus.badge')}</span>
         </Badge>
       </PopoverTrigger>

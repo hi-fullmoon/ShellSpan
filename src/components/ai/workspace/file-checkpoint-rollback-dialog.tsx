@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangleIcon, FileDiffIcon } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -581,7 +581,11 @@ export function FileCheckpointRollbackDialog({
                           {t('ai.checkpointRollback.badgeConflict')}
                         </Badge>
                       )}
-                      <Badge variant="outline" size="sm" className="text-muted-foreground">
+                      <Badge
+                        variant="secondary"
+                        size="sm"
+                        className={activeCheckpoint.targetKind === 'remote' ? BADGE_TONES.violet : BADGE_TONES.teal}
+                      >
                         {t(activeCheckpoint.targetKind === 'remote'
                           ? 'ai.checkpointRollback.targetRemote'
                           : 'ai.checkpointRollback.targetLocal')}

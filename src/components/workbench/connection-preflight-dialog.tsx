@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '@/hooks/useI18n';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   CompactDialogBody,
@@ -51,12 +51,11 @@ function StepIcon({ status }: { status: ConnectionPreflightStepStatus }): React.
   return <BanIcon className="text-muted-foreground" />;
 }
 
-function stepBadgeVariant(
-  status: ConnectionPreflightStepStatus,
-): 'secondary' | 'outline' | 'destructive' {
-  if (status === 'failed') return 'destructive';
-  if (status === 'passed') return 'secondary';
-  return 'outline';
+function stepBadgeTone(status: ConnectionPreflightStepStatus): string | undefined {
+  if (status === 'passed') return BADGE_TONES.emerald;
+  if (status === 'warning') return BADGE_TONES.amber;
+  if (status === 'failed') return undefined;
+  return BADGE_TONES.neutral;
 }
 
 export function PreflightStepRow({
@@ -77,7 +76,10 @@ export function PreflightStepRow({
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-medium">{t(STEP_LABELS[step.id])}</span>
-          <Badge variant={stepBadgeVariant(step.status)}>
+          <Badge
+            variant={step.status === 'failed' ? 'destructive' : 'secondary'}
+            className={stepBadgeTone(step.status)}
+          >
             {t(`connection.preflight.status.${step.status}`)}
           </Badge>
         </div>

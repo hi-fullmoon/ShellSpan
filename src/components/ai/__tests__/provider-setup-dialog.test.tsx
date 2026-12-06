@@ -224,14 +224,16 @@ describe('ProviderSetupDialog', () => {
     const ollamaOption = await screen.findByRole('option', { name: /Ollama/ });
     expect(ollamaOption).toHaveClass('py-1.5', '[&>svg]:size-4!');
     expect(ollamaOption).not.toHaveClass('py-1');
-    expect(within(ollamaOption).getByText('ai.local')).toHaveClass('bg-secondary');
+    expect(within(ollamaOption).getByText('ai.local')).toHaveAttribute('data-variant', 'secondary');
+    expect(within(ollamaOption).getByText('ai.local')).toHaveClass('ml-auto', 'border-transparent', 'bg-teal-500/12');
     await user.type(providerInput, 'DeepSeek');
     const deepSeekOption = await screen.findByRole('option', { name: /DeepSeek/ });
     const providerPopup = document.querySelector('[data-slot="combobox-content"]');
     expect(providerPopup).toHaveClass('min-w-[calc(var(--anchor-width)+--spacing(7))]');
     expect(deepSeekOption).toHaveClass('pr-1.5');
     expect(deepSeekOption).not.toHaveClass('pr-8');
-    expect(within(deepSeekOption).getByText('ai.cloud')).toHaveClass('ml-auto', 'border-border');
+    expect(within(deepSeekOption).getByText('ai.cloud')).toHaveAttribute('data-variant', 'secondary');
+    expect(within(deepSeekOption).getByText('ai.cloud')).toHaveClass('ml-auto', 'border-transparent', 'bg-sky-500/12');
     await user.click(deepSeekOption);
 
     expect(useAiSettingsStore.getState().providers).toHaveLength(originalCount);

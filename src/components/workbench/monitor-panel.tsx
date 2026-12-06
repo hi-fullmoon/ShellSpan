@@ -21,7 +21,7 @@ import type { LocaleKey } from '@/locales';
 import { cn, formatBytes } from '@/lib/utils';
 import { formatClockTime, formatDiskHint, formatUptime } from '@/lib/host/monitor';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -128,7 +128,10 @@ const HealthBadge: React.FC<{ status: HealthStatus }> = ({ status }) => {
   }[status];
 
   return (
-    <Badge variant={status === 'error' ? 'destructive' : 'outline'}>
+    <Badge
+      variant={status === 'error' ? 'destructive' : 'secondary'}
+      className={status === 'ok' ? BADGE_TONES.emerald : status === 'warning' ? BADGE_TONES.amber : undefined}
+    >
       <span aria-hidden className={cn('size-1.5 rounded-full', toneDotClass(status))} />
       {label}
     </Badge>
@@ -300,7 +303,10 @@ const SftpPaneList: React.FC<{ panes: SftpRemotePane[] }> = ({ panes }) => {
             <div className="truncate font-mono text-xs text-foreground">{pane.title}</div>
             <div className="truncate font-mono text-[11px] text-muted-foreground">{pane.path}</div>
           </div>
-          <Badge variant={hasError ? 'destructive' : 'outline'}>
+          <Badge
+            variant={hasError ? 'destructive' : 'secondary'}
+            className={!hasError ? BADGE_TONES.emerald : undefined}
+          >
             {hasError ? t('workbench.monitor.sftpError') : t('workbench.monitor.sftpOk')}
           </Badge>
         </div>
@@ -483,7 +489,7 @@ export const MonitorPanel: React.FC = () => {
                       </CardDescription>
                       <CardAction className="flex items-center gap-1.5">
                         <HealthBadge status={status} />
-                        <Badge variant="outline">PID {snapshot.app.pid}</Badge>
+                        <Badge variant="secondary" className={BADGE_TONES.neutral}>PID {snapshot.app.pid}</Badge>
                       </CardAction>
                     </CardHeader>
                     <CardContent className="flex flex-col gap-2.5">
@@ -535,7 +541,7 @@ export const MonitorPanel: React.FC = () => {
                       </CardTitle>
                       <CardDescription>{t('workbench.monitor.systemDescription')}</CardDescription>
                       <CardAction>
-                        <Badge variant="outline">
+                        <Badge variant="secondary" className={BADGE_TONES.neutral}>
                           {snapshot.appInfo.platform} / {snapshot.appInfo.arch}
                         </Badge>
                       </CardAction>
@@ -653,7 +659,7 @@ export const MonitorPanel: React.FC = () => {
                               {t('workbench.monitor.sftpConnections')}
                             </h3>
                             <div className="flex shrink-0 items-center gap-1.5">
-                              <Badge variant="outline">
+                              <Badge variant="secondary" className={BADGE_TONES.neutral}>
                                 {sftpActiveCount} {t('workbench.monitor.active')}
                               </Badge>
                               {sftpErrorCount > 0 && (

@@ -1,7 +1,7 @@
 import { ChevronDownIcon, MonitorCogIcon, SquareTerminalIcon } from 'lucide-react';
 import { useState } from 'react';
 
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { AiControlTooltip } from './ai-control-tooltip';
 import {
@@ -206,9 +206,10 @@ export function AgentExecutionSurfaceSelector({
                       <span className="min-w-0 truncate">{t(option.label)}</span>
                       {statusCopy && (
                         <Badge
-                          variant={directFallback ? 'secondary' : 'outline'}
+                          variant="secondary"
                           size="sm"
                           aria-hidden="true"
+                          className={directFallback ? BADGE_TONES.amber : BADGE_TONES.neutral}
                         >
                           {t(statusCopy.label)}
                         </Badge>

@@ -10,7 +10,8 @@ import {
   SquareIcon,
 } from 'lucide-react';
 
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/hooks/useI18n';
 import type { AiSessionSummary } from '@/lib/ai/session-adapter';
@@ -144,7 +145,7 @@ export function AiSubagentTreeList({
               <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
                 <span className="flex w-full min-w-0 items-center gap-1">
                   <span className="ai-subagent-tree-row-title min-w-0 truncate font-medium leading-4">{entry.summary.title}</span>
-                  <Badge variant="outline" size="sm" className="shrink-0">{role}</Badge>
+                  <Badge variant="secondary" size="sm" className={cn('shrink-0', BADGE_TONES.indigo)}>{role}</Badge>
                 </span>
                 <span className="max-w-full truncate text-xs font-normal leading-4 text-muted-foreground">
                   {mode} · {status}

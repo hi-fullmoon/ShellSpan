@@ -4,7 +4,7 @@ import {
   ServerIcon,
   Trash2Icon,
 } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -350,10 +350,13 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <span className="truncate text-sm font-medium">{provider.name}</span>
-                    <Badge variant="outline">
+                    <Badge
+                      variant="secondary"
+                      className={provider.kind === 'ollama' ? BADGE_TONES.teal : BADGE_TONES.sky}
+                    >
                       {provider.kind === 'ollama' ? t('ai.local') : t('ai.cloud')}
                     </Badge>
-                    {isDefault && <Badge variant="secondary">{t('settings.ai.default')}</Badge>}
+                    {isDefault && <Badge variant="secondary" className={BADGE_TONES.emerald}>{t('settings.ai.default')}</Badge>}
                   </div>
                   <p className="truncate text-xs text-muted-foreground">
                     {(hasManyModels ? t('settings.ai.modelCount', { count: routeModels.length }) : route?.models

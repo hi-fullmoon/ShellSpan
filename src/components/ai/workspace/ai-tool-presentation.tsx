@@ -35,7 +35,7 @@ import {
 } from 'lucide-react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Collapsible,
@@ -693,7 +693,7 @@ function TerminalSurface({ node, showCopyActions, scrollable, showInput, headerA
   const terminalTitle = isBackground ? (
     <span className="inline-flex items-center gap-1.5">
       <span>{t('ai.workspace.tool.shell')}</span>
-      <Badge variant="outline" size="sm" data-ai-terminal-background="">
+      <Badge variant="secondary" size="sm" data-ai-terminal-background="" className={BADGE_TONES.sky}>
         {t('ai.workspace.tool.background')}
       </Badge>
     </span>

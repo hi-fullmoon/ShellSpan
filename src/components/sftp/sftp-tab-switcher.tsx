@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FolderIcon, FolderSyncIcon, SearchIcon } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import {
   Dialog,
   DialogContent,
@@ -167,7 +167,7 @@ export function SftpTabSwitcher() {
                       <span className="flex min-w-0 items-center gap-1">
                         <span className="truncate text-sm font-medium">{connection.title}</span>
                         {current && (
-                          <Badge variant="outline" size="sm">
+                          <Badge variant="secondary" size="sm" className={BADGE_TONES.sky}>
                             {t('sftp.tabSwitcher.current')}
                           </Badge>
                         )}

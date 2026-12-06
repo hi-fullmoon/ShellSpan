@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { EmptyState, Spinner } from '@/components/ui/empty-state';
@@ -457,7 +457,11 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({ target, co
                   {formattedSize}
                 </span>
               )}
-              {isPartial && <Badge variant="outline">{t('sftp.preview.partial')}</Badge>}
+              {isPartial && (
+                <Badge variant="secondary" data-preview-partial="true" className={BADGE_TONES.amber}>
+                  {t('sftp.preview.partial')}
+                </Badge>
+              )}
             </div>
           </div>
         </DialogHeader>

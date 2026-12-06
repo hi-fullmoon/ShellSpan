@@ -1,7 +1,7 @@
 import { useEffect, useId, useState, useSyncExternalStore } from 'react';
 import { RadioTowerIcon } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { CompactDialogBody, CompactDialogContent, CompactDialogFooter, CompactDialogHeader } from '@/components/ui/compact-dialog';
@@ -98,7 +98,7 @@ export function TerminalBroadcastControls({
                   <Badge
                     key={session.sessionId}
                     render={<button type="button" />}
-                    variant="outline"
+                    variant="secondary"
                     size="sm"
                     aria-current={isActive ? 'true' : undefined}
                     onClick={() => {
@@ -106,10 +106,10 @@ export function TerminalBroadcastControls({
                       else useTerminalStore.getState().setActiveSession(session.sessionId);
                     }}
                     className={cn(
-                      'h-5 max-w-36 rounded-md px-1.5 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+                      'h-5 max-w-36 px-1.5 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
                       isActive
-                        ? 'border-app-warning/50 bg-background font-medium text-foreground'
-                        : 'border-app-warning/25 bg-background/80 font-normal text-foreground/90 hover:border-app-warning/45 hover:bg-background',
+                        ? 'bg-background font-medium text-foreground'
+                        : 'bg-background/70 font-normal text-foreground/90 hover:bg-background',
                     )}
                   >
                     <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-app-warning" />
@@ -119,9 +119,9 @@ export function TerminalBroadcastControls({
               })}
               {admittedSessions.length > MAX_BANNER_TARGETS && (
                 <Badge
-                  variant="outline"
+                  variant="secondary"
                   size="sm"
-                  className="h-5 rounded-md border-app-warning/25 bg-background/80 px-1.5 text-[11px] font-normal text-muted-foreground tabular-nums"
+                  className="h-5 bg-background/70 px-1.5 text-[11px] font-normal text-muted-foreground tabular-nums"
                 >
                   +{admittedSessions.length - MAX_BANNER_TARGETS}
                 </Badge>
@@ -213,7 +213,9 @@ export function TerminalBroadcastControls({
                           </span>
                         )}
                         {!eligible && (
-                          <Badge variant="outline" size="sm" className="ml-auto shrink-0">{t('terminal.broadcast.protectedBadge')}</Badge>
+                          <Badge variant="secondary" size="sm" className={cn('ml-auto shrink-0', BADGE_TONES.amber)}>
+                            {t('terminal.broadcast.protectedBadge')}
+                          </Badge>
                         )}
                       </span>
                     </label>

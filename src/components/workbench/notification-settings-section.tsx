@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Badge } from '@/components/ui/badge';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
@@ -180,15 +180,16 @@ export const NotificationSettingsSection: React.FC = () => {
     : showInitialPermissionChecking
       ? t('settings.notifications.permission.checking')
       : t(PERMISSION_LABEL_KEYS[permissionState]);
-  const permissionBadgeVariant = !notificationsEnabled
-    ? 'outline'
-    : showInitialPermissionChecking
-      ? 'outline'
-      : permissionState === 'granted'
-        ? 'default'
-        : permissionState === 'denied'
-          ? 'destructive'
-          : 'outline';
+  const permissionBadgeVariant = notificationsEnabled && !showInitialPermissionChecking && permissionState === 'denied'
+    ? 'destructive'
+    : 'secondary';
+  const permissionBadgeTone = !notificationsEnabled || showInitialPermissionChecking
+    ? BADGE_TONES.neutral
+    : permissionState === 'granted'
+      ? BADGE_TONES.emerald
+      : permissionState === 'denied'
+        ? undefined
+        : BADGE_TONES.neutral;
 
   const permissionActionIdleLabel = status?.canRequestPermission
     ? t('settings.notifications.requestPermission')
@@ -253,7 +254,7 @@ export const NotificationSettingsSection: React.FC = () => {
             aria-atomic="true"
             aria-busy={checkingPermission}
           >
-            <Badge variant={permissionBadgeVariant} className="transition-colors">
+            <Badge variant={permissionBadgeVariant} className={permissionBadgeTone}>
               {permissionBadgeLabel}
             </Badge>
           </div>

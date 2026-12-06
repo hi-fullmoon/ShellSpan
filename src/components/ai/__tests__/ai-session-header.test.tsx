@@ -288,7 +288,8 @@ describe('AiSessionHeader', () => {
     const roleBadge = within(header).getByText('Explorer');
     const heading = within(header).getByRole('heading', { name: 'Inspect service logs' });
     expect(roleBadge).toBeVisible();
-    expect(roleBadge).toHaveAttribute('data-variant', 'outline');
+    expect(roleBadge).toHaveAttribute('data-variant', 'secondary');
+    expect(roleBadge).toHaveClass('border-transparent');
     expect(heading).toBeVisible();
     expect(Boolean(heading.compareDocumentPosition(roleBadge) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     expect(screen.queryByRole('button', { name: 'Conversation history' })).toBeNull();

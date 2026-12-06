@@ -54,8 +54,10 @@ describe('TerminalTabSwitcher', () => {
 
     expect(screen.getByText('API server')).toBeInTheDocument();
     expect(screen.getByText('Worker logs')).toBeInTheDocument();
+    expect(screen.getByText('terminal.tabSwitcher.current')).toHaveAttribute('data-variant', 'secondary');
     expect(screen.getByText('terminal.tabSwitcher.current')).toHaveClass(
-      'border-border',
+      'border-transparent',
+      'bg-sky-500/12',
       'text-[10px]',
     );
     expect(screen.getByText('⌘ ⇧ O')).toBeInTheDocument();

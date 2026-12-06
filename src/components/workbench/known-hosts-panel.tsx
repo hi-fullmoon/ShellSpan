@@ -427,7 +427,9 @@ export const KnownHostsPanel: React.FC<KnownHostsPanelProps> = ({
                       <FingerprintIcon className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1">
-                          <Badge variant="secondary" size="sm">{key.keyType}</Badge>
+                          <Badge variant="secondary" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'bg-muted/80 font-mono text-[10px] text-foreground/85')}>
+                            {key.keyType}
+                          </Badge>
                           <span className="text-[10px] text-muted-foreground">{t('workbench.knownHosts.fingerprint')}</span>
                         </div>
                         <div className="mt-0.5 break-all font-mono text-[11px] leading-relaxed text-app-text">

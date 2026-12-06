@@ -509,11 +509,11 @@ try {
           const metadata = dialog.locator('[data-slot="sftp-preview-metadata"]');
           assert.equal(await dialog.locator('pre').textContent(), file.content);
           if (file.truncated) {
-            const partial = metadata.locator('[data-slot="badge"][data-variant="outline"]');
+            const partial = metadata.locator('[data-slot="badge"][data-preview-partial="true"]');
             const badgeBounds = await partial.boundingBox();
             const metadataBounds = await metadata.boundingBox();
             assert.ok(badgeBounds.x >= metadataBounds.x && badgeBounds.x + badgeBounds.width <= metadataBounds.x + metadataBounds.width + 1, `Partial-preview status stays visible in ${engine.name()} ${locale}, badge width ${badgeBounds.width}px and metadata width ${metadataBounds.width}px`);
-            assert.equal(await metadata.locator('[data-slot="badge"][data-variant="secondary"]').getAttribute('title'), null, 'File type badges do not render native title tooltips');
+            assert.equal(await metadata.locator('[data-slot="badge"]:not([data-preview-partial="true"])').getAttribute('title'), null, 'File type badges do not render native title tooltips');
             await dialog.locator('code[data-highlighted="true"]').waitFor();
           } else {
             assert.equal(await metadata.getByText(locale === 'zh-CN' ? '文本' : 'Text', { exact: true }).count(), 1, 'Extensionless readable files have a readable type label');
