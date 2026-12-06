@@ -1,24 +1,41 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectionSudoPolicyDialog } from '../connection-sudo-policy-dialog';
 
-vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
+vi.mock('@/hooks/useI18n', () => ({
+  useI18n: () => ({
+    t: (key: string, params?: Record<string, string | number>) =>
+      params ? `${key}:${JSON.stringify(params)}` : key,
+  }),
+}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const tauriMocks = vi.hoisted(() => ({
+  getPolicy: vi.fn(),
+  savePolicy: vi.fn(),
+}));
+
 vi.mock('@/lib/ipc/tauri', async (original) => ({
   ...await original<typeof import('@/lib/ipc/tauri')>(),
-  invokeGetProfileSudoPolicy: vi.fn().mockResolvedValue({
-    profileBinding: 'binding',
-    host: '175.178.66.45',
-    port: 22,
-    username: 'ops',
-    revision: null,
-    runner: null,
-    operations: [],
-  }),
-  invokeSaveProfileSudoPolicy: vi.fn(),
+  invokeGetProfileSudoPolicy: tauriMocks.getPolicy,
+  invokeSaveProfileSudoPolicy: tauriMocks.savePolicy,
 }));
 
 describe('ConnectionSudoPolicyDialog', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    tauriMocks.getPolicy.mockResolvedValue({
+      profileBinding: 'binding',
+      host: '175.178.66.45',
+      port: 22,
+      username: 'ops',
+      revision: null,
+      runner: null,
+      operations: [],
+    });
+    tauriMocks.savePolicy.mockResolvedValue(undefined);
+  });
+
   it('renders localized placeholders for restricted runner and operation inputs', async () => {
     render(<ConnectionSudoPolicyDialog profileId="profile-1" />);
 
@@ -53,5 +70,168 @@ describe('ConnectionSudoPolicyDialog', () => {
       'placeholder',
       'connection.sudo.field.commandPlaceholder',
     );
+  });
+
+  it('inserts quick templates and shows draft notice until the restricted runner is enabled', async () => {
+    render(<ConnectionSudoPolicyDialog profileId="profile-1" />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'connection.sudo.manage' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'connection.sudo.preset.nginxTest' }));
+
+    expect(screen.getByLabelText('connection.sudo.field.label')).toHaveValue('connection.sudo.preset.nginxTest');
+    expect(screen.getByLabelText('connection.sudo.field.command')).toHaveValue('/usr/sbin/nginx -t');
+    expect(screen.getByLabelText('connection.sudo.field.id')).toHaveValue('check-nginx');
+    expect(screen.getByTestId('connection-sudo-runner-draft-notice')).toBeInTheDocument();
+  });
+
+  it('auto-generates operation IDs from label or command and shows inline validation errors', async () => {
+    render(<ConnectionSudoPolicyDialog profileId="profile-1" />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'connection.sudo.manage' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'connection.sudo.add' }));
+
+    const labelInput = screen.getByLabelText('connection.sudo.field.label');
+    const commandInput = screen.getByLabelText('connection.sudo.field.command');
+    const idInput = screen.getByLabelText('connection.sudo.field.id');
+
+    fireEvent.change(labelInput, { target: { value: 'Restart API Service' } });
+    expect(idInput).toHaveValue('restart-api-service');
+
+    fireEvent.change(commandInput, { target: { value: 'sudo /usr/bin/systemctl restart api' } });
+    expect(screen.getByText('connection.sudo.inline.commandAbsolute')).toBeInTheDocument();
+
+    fireEvent.change(commandInput, { target: { value: '/usr/bin/sudo /usr/bin/systemctl restart api' } });
+    expect(screen.getByText('connection.sudo.inline.commandNoSudo')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    expect(tauriMocks.savePolicy).not.toHaveBeenCalled();
+
+    fireEvent.change(commandInput, { target: { value: '/usr/bin/systemctl restart api' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+
+    await waitFor(() => {
+      expect(tauriMocks.savePolicy).toHaveBeenCalledWith(
+        'profile-1',
+        expect.objectContaining({
+          operations: [{
+            id: 'restart-api-service',
+            label: 'Restart API Service',
+            command: '/usr/bin/systemctl restart api',
+          }],
+        }),
+      );
+    });
+  });
+
+  it('explains why runner cannot be enabled on a root profile and disables the runner switch', async () => {
+    tauriMocks.getPolicy.mockResolvedValueOnce({
+      profileBinding: 'binding',
+      host: '175.178.66.45',
+      port: 22,
+      username: 'root',
+      revision: null,
+      runner: null,
+      operations: [],
+    });
+
+    render(<ConnectionSudoPolicyDialog profileId="profile-root" />);
+    fireEvent.click(screen.getByRole('button', { name: 'connection.sudo.manage' }));
+
+    expect(await screen.findByTestId('connection-sudo-root-notice')).toHaveTextContent(
+      'connection.sudo.rootProfileUnsupported',
+    );
+    expect(screen.getByRole('switch', { name: 'connection.sudo.runnerEnabled' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+  });
+
+  it('validates runner port, username, and SHA256 fingerprint inline before saving', async () => {
+    render(<ConnectionSudoPolicyDialog profileId="profile-1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'connection.sudo.manage' }));
+
+    const runnerSwitch = await screen.findByRole('switch', { name: 'connection.sudo.runnerEnabled' });
+    fireEvent.click(runnerSwitch);
+
+    fireEvent.change(screen.getByLabelText('connection.sudo.runnerPort'), { target: { value: '22' } });
+    expect(screen.getByText('connection.sudo.inline.runnerSamePort:{"port":22}')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('connection.sudo.runnerUser'), { target: { value: 'root' } });
+    expect(screen.getByText('connection.sudo.inline.runnerUserRoot')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('connection.sudo.runnerKey'), { target: { value: 'bad-key' } });
+    expect(screen.getByText('connection.sudo.inline.runnerKeyInvalid')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    expect(tauriMocks.savePolicy).not.toHaveBeenCalled();
+  });
+
+  it('loads saved operations collapsed with summary previews and supports per-item and bulk toggle', async () => {
+    tauriMocks.getPolicy.mockResolvedValueOnce({
+      profileBinding: 'binding',
+      host: '175.178.66.45',
+      port: 22,
+      username: 'ops',
+      revision: 3,
+      runner: null,
+      operations: [
+        { id: 'check-nginx', label: 'Test Nginx config', command: '/usr/sbin/nginx -t' },
+        { id: 'reload-nginx', label: 'Reload Nginx', command: '/usr/sbin/nginx -s reload' },
+        { id: 'check-service', label: 'Check service status', command: '/usr/bin/systemctl status nginx' },
+      ],
+    });
+
+    render(<ConnectionSudoPolicyDialog profileId="profile-1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'connection.sudo.manage' }));
+
+    await screen.findByTestId('connection-sudo-operations-list');
+
+    expect(screen.queryByLabelText('connection.sudo.field.label')).not.toBeInTheDocument();
+    expect(screen.getByText('Test Nginx config')).toBeInTheDocument();
+    expect(screen.getByText('check-nginx')).toBeInTheDocument();
+    expect(screen.getByText('/usr/sbin/nginx -t')).toBeInTheDocument();
+    expect(screen.getByText('Reload Nginx')).toBeInTheDocument();
+    expect(screen.getByText('/usr/sbin/nginx -s reload')).toBeInTheDocument();
+
+    const secondRow = screen.getByTestId('connection-sudo-operation-1');
+    const secondTrigger = secondRow.querySelector('[data-slot="collapsible-trigger"]') as HTMLButtonElement;
+    expect(secondTrigger).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(secondTrigger);
+    expect(secondTrigger).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getAllByLabelText('connection.sudo.field.label')).toHaveLength(1);
+    expect(screen.getByLabelText('connection.sudo.field.label')).toHaveValue('Reload Nginx');
+    expect(screen.getByLabelText('connection.sudo.field.command')).toHaveValue('/usr/sbin/nginx -s reload');
+
+    fireEvent.click(screen.getByRole('button', { name: 'connection.sudo.collapseAll' }));
+    expect(screen.queryByLabelText('connection.sudo.field.label')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'connection.sudo.expandAll' }));
+    expect(screen.getAllByLabelText('connection.sudo.field.label')).toHaveLength(3);
+  });
+
+  it('auto-expands and focuses an invalid collapsed operation on save and badges errors when collapsed', async () => {
+    render(<ConnectionSudoPolicyDialog profileId="profile-1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'connection.sudo.manage' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'connection.sudo.add' }));
+    fireEvent.change(screen.getByLabelText('connection.sudo.field.label'), { target: { value: 'Check DB' } });
+    fireEvent.change(screen.getByLabelText('connection.sudo.field.command'), { target: { value: 'sudo /usr/bin/pg_isready' } });
+
+    const firstRow = screen.getByTestId('connection-sudo-operation-0');
+    const firstTrigger = firstRow.querySelector('[data-slot="collapsible-trigger"]') as HTMLButtonElement;
+    fireEvent.click(firstTrigger);
+
+    expect(firstTrigger).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByText('connection.sudo.needsAttention')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    expect(tauriMocks.savePolicy).not.toHaveBeenCalled();
+
+    await waitFor(() => {
+      expect(firstTrigger).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByLabelText('connection.sudo.field.command')).toHaveFocus();
+    });
+    expect(screen.getByText('connection.sudo.inline.commandAbsolute')).toBeInTheDocument();
   });
 });

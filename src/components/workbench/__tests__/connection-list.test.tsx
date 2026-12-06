@@ -1174,4 +1174,35 @@ describe('ConnectionList', () => {
     expect(tablePopoverWork).toHaveAttribute('data-variant', 'secondary');
     expect(tablePopoverWork).toHaveClass('border-transparent', ...getWorkbenchTagToneClass('work').split(' '));
   });
+
+  it('exposes Agent Security in the connection actions menu and invokes onOpenAgentSecurity', async () => {
+    const profile = makeProfile({ id: 'p-sec', name: 'Prod API' });
+    const onOpenAgentSecurity = vi.fn();
+
+    render(
+      <ConnectionList
+        profiles={[profile]}
+        initialized
+        onAdd={() => {}}
+        onEdit={() => {}}
+        onDelete={() => {}}
+        onConnectTerminal={() => {}}
+        onConnectSftp={() => {}}
+        onOpenAgentSecurity={onOpenAgentSecurity}
+        onDuplicate={() => {}}
+        onToggleFavorite={() => {}}
+        onImport={() => {}}
+        onExport={() => {}}
+      />,
+    );
+
+    const moreButton = screen.getByRole('button', { name: 'workbench.connections.moreActions' });
+    fireEvent.click(moreButton);
+
+    const securityItem = await screen.findByRole('menuitem', { name: 'workbench.connections.agentSecurity' });
+    fireEvent.click(securityItem);
+
+    expect(onOpenAgentSecurity).toHaveBeenCalledTimes(1);
+    expect(onOpenAgentSecurity).toHaveBeenCalledWith(profile);
+  });
 });

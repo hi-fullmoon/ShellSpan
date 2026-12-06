@@ -1,7 +1,18 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { CheckCircle2Icon, InfoIcon, RocketIcon, TerminalIcon } from 'lucide-react';
+import {
+  AlertTriangleIcon,
+  BanIcon,
+  CheckCircle2Icon,
+  ChevronRightIcon,
+  CircleDashedIcon,
+  InfoIcon,
+  LoaderCircleIcon,
+  RocketIcon,
+  TerminalIcon,
+  XCircleIcon,
+} from 'lucide-react';
 import { toast } from 'sonner';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -25,6 +36,7 @@ import { createOperationId } from '@/lib/operation-id';
 import { cn } from '@/lib/utils';
 import { useProfileStore } from '@/stores/profileStore';
 import type {
+  ConnectionPreflightStepStatus,
   ProfileSandbox,
   RemoteSandboxNetworkMode,
   SandboxDeployResult,
@@ -32,7 +44,36 @@ import type {
   SandboxPolicy,
   SandboxTestResult,
 } from '@/types';
-import { PreflightStepRow } from './connection-preflight-dialog';
+
+const SSH_STEP_LABEL_KEYS = {
+  dns: 'connection.preflight.step.dns',
+  tcp: 'connection.preflight.step.tcp',
+  jumpHostKey: 'connection.preflight.step.jumpHostKey',
+  jumpAuthentication: 'connection.preflight.step.jumpAuthentication',
+  jumpTunnel: 'connection.preflight.step.jumpTunnel',
+  hostKey: 'connection.preflight.step.hostKey',
+  authentication: 'connection.preflight.step.authentication',
+} as const;
+
+function CompactStepIcon({ status }: { status: ConnectionPreflightStepStatus }) {
+  if (status === 'passed') {
+    return <CheckCircle2Icon aria-hidden="true" className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />;
+  }
+  if (status === 'warning') {
+    return <AlertTriangleIcon aria-hidden="true" className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />;
+  }
+  if (status === 'failed') {
+    return <XCircleIcon aria-hidden="true" className="size-3.5 shrink-0 text-destructive" />;
+  }
+  return <CircleDashedIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />;
+}
+
+function compactStatusBadgeClass(status: ConnectionPreflightStepStatus): string | undefined {
+  if (status === 'passed') return BADGE_TONES.emerald;
+  if (status === 'warning') return BADGE_TONES.amber;
+  if (status === 'failed') return undefined;
+  return BADGE_TONES.neutral;
+}
 
 type Mode = SandboxMode | 'off';
 type CardMode = 'clientReadOnly' | 'guardedOps' | 'workspaceWrite';
@@ -174,6 +215,7 @@ export function ConnectionSandboxDialog({
   const activeTest = useRef<string | null>(null);
   const activeDeploy = useRef<string | null>(null);
   const activeTrust = useRef<symbol | null>(null);
+  const reportAnchorRef = useRef<HTMLDivElement | null>(null);
   const workspaceAutoFilled = useRef(false);
   const id = useId();
 
@@ -243,6 +285,14 @@ export function ConnectionSandboxDialog({
       if (deployOp) void invokeCancelConnectionPreflight(deployOp).catch(() => {});
     };
   }, [open, profileId]);
+
+  useEffect(() => {
+    if (!testing && !deploying && !report && !testError) return;
+    const target = reportAnchorRef.current;
+    if (target && typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [testing, deploying, report, testError]);
 
   const clearReport = () => {
     setReport(undefined);
@@ -412,18 +462,14 @@ export function ConnectionSandboxDialog({
     }
   }
 
-  const headerDescriptionKey = mode === 'off'
-    ? 'connection.sandbox.descriptionOff'
-    : isClientReadOnly
-      ? 'connection.sandbox.descriptionClientReadOnly'
-      : isGuardedOps
-        ? 'connection.sandbox.descriptionGuardedOps'
-        : 'connection.sandbox.description';
-
   const sandboxStarted = report?.steps.find(([step]) => step === 'sandboxStart')?.[1];
+  const workspaceFailed = report?.steps.some(
+    ([step, status]) => (step === 'workspaceRead' || step === 'workspaceWrite') && status === 'failed',
+  );
   const reportKey = report?.cancelled ? 'cancelled' : report?.passed ? 'passed'
     : report?.packageMissing ? 'missing' : sandboxStarted === 'failed' ? 'startFailed'
-      : sandboxStarted === 'passed' ? 'policyFailed' : 'unavailable';
+      : workspaceFailed ? 'workspaceUnavailable'
+        : sandboxStarted === 'passed' ? 'policyFailed' : 'unavailable';
 
   return (
     <>
@@ -446,7 +492,7 @@ export function ConnectionSandboxDialog({
         <CompactDialogContent className="h-[min(640px,calc(100dvh-2rem))] max-w-lg" showCloseButton={false}>
           <CompactDialogHeader
             title={t('connection.sandbox.title')}
-            description={t(headerDescriptionKey)}
+            description={t('connection.sandbox.description')}
           />
           <CompactDialogBody className="flex-1" aria-busy={loading || testing || deploying || trusting}>
             {loading && <p role="status" className="text-sm text-muted-foreground">{t('connection.sandbox.loading')}</p>}
@@ -488,8 +534,13 @@ export function ConnectionSandboxDialog({
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="flex min-w-0 items-center gap-1 text-xs font-medium">
-                            {selected && (
+                            {selected ? (
                               <CheckCircle2Icon aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
+                            ) : (
+                              <span
+                                aria-hidden="true"
+                                className="size-3.5 shrink-0 rounded-full border border-muted-foreground/40"
+                              />
                             )}
                             <span className="truncate">{t(`connection.sandbox.mode.${option.value}`)}</span>
                           </span>
@@ -497,7 +548,7 @@ export function ConnectionSandboxDialog({
                             {t(`connection.sandbox.modeTag.${badgeKey}`)}
                           </Badge>
                         </div>
-                        <span className="text-[11px] leading-snug text-muted-foreground">
+                        <span className="pl-4.5 text-[11px] leading-snug text-muted-foreground">
                           {t(`connection.sandbox.modeDesc.${option.value}`)}
                         </span>
                       </button>
@@ -506,11 +557,26 @@ export function ConnectionSandboxDialog({
                 </div>
               </Field>
 
+              {mode === 'off' && saved.policy !== null && (
+                <p
+                  role="note"
+                  data-testid="connection-sandbox-pending-disable"
+                  className="flex items-start gap-1 text-xs leading-relaxed text-muted-foreground"
+                >
+                  <InfoIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                  <span>{t('connection.sandbox.pendingDisableHint')}</span>
+                </p>
+              )}
+
               {isGuardedOps && (
-                <Alert variant="info" size="sm" role="note" data-testid="connection-sandbox-guarded-ops-note">
-                  <InfoIcon aria-hidden="true" />
-                  <AlertDescription>{t('connection.sandbox.guardedOpsNote')}</AlertDescription>
-                </Alert>
+                <p
+                  role="note"
+                  data-testid="connection-sandbox-guarded-ops-note"
+                  className="flex items-start gap-1 text-xs leading-relaxed text-muted-foreground"
+                >
+                  <InfoIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                  <span>{t('connection.sandbox.guardedOpsNote')}</span>
+                </p>
               )}
 
               {(isClientReadOnly || isSandboxMode) && (
@@ -584,7 +650,7 @@ export function ConnectionSandboxDialog({
                     <div
                       role="radiogroup"
                       aria-label={t('connection.sandbox.networkLabel')}
-                      className="inline-flex rounded-md border border-border bg-muted/40 p-0.5"
+                      className="inline-flex items-center rounded-md border border-border bg-muted/60 p-0.5"
                     >
                       {(['blocked', 'allowlist'] as const).map((option) => {
                         const active = networkMode === option;
@@ -596,12 +662,15 @@ export function ConnectionSandboxDialog({
                             aria-checked={active}
                             disabled={!ready}
                             data-sandbox-network-option={option}
-                            onClick={() => setNetworkMode(option)}
+                            onClick={() => {
+                              setNetworkMode(option);
+                              clearReport();
+                            }}
                             className={cn(
-                              'rounded px-2.5 py-1 text-xs font-medium transition-colors',
+                              'rounded px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
                               active
-                                ? 'bg-background text-foreground shadow-xs'
-                                : 'text-muted-foreground hover:text-foreground',
+                                ? 'bg-primary text-primary-foreground shadow-xs'
+                                : 'bg-transparent text-muted-foreground hover:text-foreground',
                             )}
                           >
                             {t(option === 'blocked' ? 'connection.sandbox.networkBlocked' : 'connection.sandbox.networkAllowlist')}
@@ -617,7 +686,10 @@ export function ConnectionSandboxDialog({
                         <Checkbox
                           checked={includeDevRegistries}
                           disabled={!ready}
-                          onCheckedChange={(checked) => setIncludeDevRegistries(checked === true)}
+                          onCheckedChange={(checked) => {
+                            setIncludeDevRegistries(checked === true);
+                            clearReport();
+                          }}
                         />
                       </label>
                       <div className="flex flex-col gap-1">
@@ -630,7 +702,10 @@ export function ConnectionSandboxDialog({
                           disabled={!ready}
                           autoComplete="off"
                           className="font-mono text-xs"
-                          onChange={(event) => setCustomDomainsText(event.target.value)}
+                          onChange={(event) => {
+                            setCustomDomainsText(event.target.value);
+                            clearReport();
+                          }}
                         />
                         <p className="text-[11px] text-muted-foreground">
                           {t('connection.sandbox.networkCustomHint')}
@@ -650,11 +725,22 @@ export function ConnectionSandboxDialog({
                 <details
                   open={advancedOpen || Boolean(report) || Boolean(deployResult)}
                   onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
-                  className="rounded-lg border border-border bg-muted/20 px-3 py-2 text-xs"
+                  className="group rounded-lg border border-border bg-muted/20 px-3 py-2 text-xs"
                   data-testid="connection-sandbox-advanced"
                 >
-                  <summary className="cursor-pointer select-none font-medium text-muted-foreground hover:text-foreground">
-                    {t('connection.sandbox.advancedSummary')}
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2 select-none font-medium text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+                    <span className="flex min-w-0 items-center gap-1">
+                      <ChevronRightIcon
+                        aria-hidden="true"
+                        className="size-3.5 shrink-0 transition-transform group-open:rotate-90"
+                      />
+                      <span className="truncate">{t('connection.sandbox.advancedSummary')}</span>
+                    </span>
+                    {effectiveStrictL3 && (
+                      <Badge variant="secondary" size="sm" className={BADGE_TONES.sky}>
+                        {t('connection.sandbox.modeTag.l3')}
+                      </Badge>
+                    )}
                   </summary>
                   <div className="mt-2.5 flex flex-col gap-2.5">
                     <label className="flex cursor-pointer items-start gap-2 text-xs text-foreground">
@@ -666,31 +752,53 @@ export function ConnectionSandboxDialog({
                       />
                       <span className="leading-snug">{t('connection.sandbox.strictL3Label')}</span>
                     </label>
-                    {effectiveStrictL3 && !report && !testing && !deploying && (
-                      <Alert variant="info" size="sm" role="note" data-testid="connection-sandbox-l3-guide">
-                        <InfoIcon aria-hidden="true" />
-                        <AlertDescription>{t('connection.sandbox.l3SetupGuide')}</AlertDescription>
-                      </Alert>
-                    )}
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={!ready || !valid}
-                        onClick={() => void test()}
-                      >
-                        {t('connection.sandbox.test')}
-                      </Button>
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={!ready || !valid}
+                          onClick={() => void test()}
+                        >
+                          {t('connection.sandbox.test')}
+                        </Button>
+                      </div>
+                      {effectiveStrictL3 && !report && !testing && !deploying && (
+                        <p
+                          role="note"
+                          data-testid="connection-sandbox-l3-guide"
+                          className="text-[11px] leading-relaxed text-muted-foreground"
+                        >
+                          {t('connection.sandbox.l3SetupGuide')}
+                        </p>
+                      )}
                     </div>
                   </div>
                 </details>
               )}
             </FieldGroup>}
 
-            {testing && <p role="status" className="text-sm text-muted-foreground">{t('connection.sandbox.testing')}</p>}
-            {deploying && <p role="status" className="text-sm text-muted-foreground">{t('connection.sandbox.deploying')}</p>}
-            {testError && <Alert variant="destructive"><AlertDescription>{t('connection.sandbox.testFailed')}</AlertDescription></Alert>}
+            <div ref={reportAnchorRef} className="flex flex-col gap-3">
+              {testing && (
+                <div
+                  role="status"
+                  className="flex items-center gap-1 rounded-lg border border-border bg-muted/30 px-3 py-2.5 text-xs text-muted-foreground"
+                >
+                  <LoaderCircleIcon aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-primary" />
+                  <span>{t('connection.sandbox.testing')}</span>
+                </div>
+              )}
+              {deploying && (
+                <div
+                  role="status"
+                  className="flex items-center gap-1 rounded-lg border border-border bg-muted/30 px-3 py-2.5 text-xs text-muted-foreground"
+                >
+                  <LoaderCircleIcon aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-primary" />
+                  <span>{t('connection.sandbox.deploying')}</span>
+                </div>
+              )}
+              {testError && <Alert variant="destructive"><AlertDescription>{t('connection.sandbox.testFailed')}</AlertDescription></Alert>}
             {deployResult && (
               <Alert variant={deployResult.succeeded ? 'default' : 'destructive'} data-testid="connection-sandbox-deploy-result">
                 <AlertDescription className="flex flex-col gap-2">
@@ -720,88 +828,260 @@ export function ConnectionSandboxDialog({
                 </AlertDescription>
               </Alert>
             )}
-            {report && <>
-              <Alert variant={report.passed || report.cancelled ? 'default' : 'destructive'}>
-                <AlertTitle>{t(`connection.sandbox.report.${reportKey}`)}</AlertTitle>
-                {report.packageMissing && <AlertDescription className="flex flex-col gap-2">
-                  {report.installCommand ? <>
-                    <p>{t('connection.sandbox.installHint')}</p>
-                    <code className="break-all">{report.installCommand}</code>
-                    <CopyButton key={report.installCommand} text={report.installCommand} variant="outline" size="sm" className="self-start"
-                      label={t('connection.sandbox.copyInstall')} errorLabel={t('connection.sandbox.copyFailed')} />
-                  </> : <p>{t('connection.sandbox.unknownDistro')}</p>}
-                </AlertDescription>}
-                {report.deployScript && (
-                  <AlertDescription className="mt-2 flex flex-col gap-2">
-                    <p>{t('connection.sandbox.deployScriptHint')}</p>
-                    <details className="rounded border bg-muted/40 p-2">
-                      <summary className="cursor-pointer text-xs font-medium text-foreground">
-                        {t('connection.sandbox.deployScriptSummary')}
-                      </summary>
-                      <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-4 text-foreground">
-                        {report.deployScript}
-                      </pre>
-                    </details>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="default"
+            {report && (() => {
+              const sshSteps = report.ssh.steps;
+              const sshPassedCount = sshSteps.filter((step) => step.status === 'passed').length;
+              const sshAllPassed = sshSteps.length > 0 && sshPassedCount === sshSteps.length;
+              const sandboxPassedCount = report.steps.filter(([, status]) => status === 'passed').length;
+              const totalSteps = sshSteps.length + report.steps.length;
+              const totalPassed = sshPassedCount + sandboxPassedCount;
+              const hasRemediation = Boolean(report.packageMissing || report.deployScript);
+
+              return (
+                <div
+                  className="overflow-hidden rounded-lg border border-border bg-card"
+                  data-testid="connection-sandbox-report"
+                >
+                  {/* Unified status summary header */}
+                  <div
+                    role="status"
+                    className={cn(
+                      'flex items-center justify-between gap-2 px-3 py-2.5 text-xs font-medium',
+                      report.passed
+                        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                        : report.cancelled
+                          ? 'bg-muted/50 text-muted-foreground'
+                          : 'bg-destructive/10 text-destructive',
+                    )}
+                  >
+                    <span className="flex min-w-0 items-center gap-1">
+                      {report.passed ? (
+                        <CheckCircle2Icon aria-hidden="true" className="size-4 shrink-0" />
+                      ) : report.cancelled ? (
+                        <BanIcon aria-hidden="true" className="size-4 shrink-0" />
+                      ) : (
+                        <XCircleIcon aria-hidden="true" className="size-4 shrink-0" />
+                      )}
+                      <span className="truncate">{t(`connection.sandbox.report.${reportKey}`)}</span>
+                    </span>
+                    {totalSteps > 0 && (
+                      <Badge
+                        variant={report.passed ? 'secondary' : report.cancelled ? 'secondary' : 'destructive'}
                         size="sm"
-                        className="gap-1"
-                        disabled={!ready || !effectiveStrictL3 || !valid}
-                        data-testid="connection-sandbox-deploy-now"
-                        onClick={() => setDeployConfirmOpen(true)}
+                        className={cn(
+                          'shrink-0 tabular-nums',
+                          report.passed ? BADGE_TONES.emerald : report.cancelled ? BADGE_TONES.neutral : undefined,
+                        )}
                       >
-                        <RocketIcon aria-hidden="true" className="size-3.5" />
-                        <span>{t('connection.sandbox.deployNow')}</span>
-                      </Button>
-                      <CopyButton
-                        key={report.deployScript}
-                        text={report.deployScript}
-                        variant="outline"
-                        size="sm"
-                        label={t('connection.sandbox.copyDeployScript')}
-                        errorLabel={t('connection.sandbox.copyFailed')}
-                      />
-                      {profile && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="gap-1"
-                          onClick={() => {
-                            setOpen(false);
-                            void connect(profile);
-                          }}
+                        {t('connection.sandbox.reportProgress', { passed: totalPassed, total: totalSteps })}
+                      </Badge>
+                    )}
+                  </div>
+
+                  {/* Unified compact step checklist */}
+                  {(sshSteps.length > 0 || report.steps.length > 0) && (
+                    <div className="divide-y divide-border/60 border-t border-border">
+                      {sshAllPassed ? (
+                        <details className="group">
+                          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs transition-colors hover:bg-muted/30 [&::-webkit-details-marker]:hidden">
+                            <span className="flex min-w-0 items-center gap-1 text-foreground">
+                              <CheckCircle2Icon aria-hidden="true" className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                              <span className="truncate">
+                                {t('connection.sandbox.reportSshSummary', {
+                                  passed: sshPassedCount,
+                                  total: sshSteps.length,
+                                })}
+                              </span>
+                              <ChevronRightIcon
+                                aria-hidden="true"
+                                className="size-3 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
+                              />
+                            </span>
+                            <Badge variant="secondary" size="sm" className={BADGE_TONES.emerald}>
+                              {t('connection.preflight.status.passed')}
+                            </Badge>
+                          </summary>
+                          <ol className="divide-y divide-border/40 border-t border-border/50 bg-muted/20">
+                            {sshSteps.map((step) => (
+                              <li key={step.id} className="flex items-center justify-between gap-2 px-3 py-1.5 pl-7 text-[11px] text-muted-foreground">
+                                <span className="flex min-w-0 items-center gap-1">
+                                  <span className="shrink-0 font-medium text-foreground/80">
+                                    {t(SSH_STEP_LABEL_KEYS[step.id])}
+                                  </span>
+                                  {step.host && (
+                                    <span className="truncate font-mono opacity-80">
+                                      {step.host}:{step.port}
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="shrink-0 text-emerald-600 dark:text-emerald-400">
+                                  {t(`connection.preflight.status.${step.status}`)}
+                                </span>
+                              </li>
+                            ))}
+                          </ol>
+                        </details>
+                      ) : (
+                        sshSteps.map((step) => {
+                          const canTrust = step.trustable && step.host && step.port !== undefined;
+                          return (
+                            <div
+                              key={step.id}
+                              className={cn(
+                                'flex flex-col gap-1.5 px-3 py-2 text-xs',
+                                step.status === 'failed' && 'bg-destructive/5',
+                              )}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="flex min-w-0 items-center gap-1 font-medium text-foreground">
+                                  <CompactStepIcon status={step.status} />
+                                  <span className="truncate">{t(SSH_STEP_LABEL_KEYS[step.id])}</span>
+                                </span>
+                                <Badge
+                                  variant={step.status === 'failed' ? 'destructive' : 'secondary'}
+                                  size="sm"
+                                  className={compactStatusBadgeClass(step.status)}
+                                >
+                                  {t(`connection.preflight.status.${step.status}`)}
+                                </Badge>
+                              </div>
+                              {step.detail && (
+                                <p className="pl-4.5 text-[11px] text-muted-foreground">{step.detail}</p>
+                              )}
+                              {step.fingerprint && (
+                                <p className="break-all pl-4.5 font-mono text-[11px] text-muted-foreground">
+                                  {step.fingerprint}
+                                </p>
+                              )}
+                              {canTrust && (
+                                <div className="pl-4.5 pt-0.5">
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    variant="outline"
+                                    disabled={!ready}
+                                    onClick={() => void trust(step.host!, step.port!, step.fingerprint)}
+                                  >
+                                    {t('connection.preflight.trust')}
+                                  </Button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+
+                      {report.steps.map(([step, status]) => (
+                        <div
+                          key={step}
+                          className={cn(
+                            'flex items-center justify-between gap-2 px-3 py-2 text-xs',
+                            status === 'failed' && 'bg-destructive/5',
+                          )}
                         >
-                          <TerminalIcon aria-hidden="true" className="size-3.5" />
-                          <span>{t('connection.sandbox.openTerminal')}</span>
-                        </Button>
+                          <span className="flex min-w-0 items-center gap-1 text-foreground">
+                            <CompactStepIcon status={status} />
+                            <span className="truncate">{t(`connection.sandbox.step.${step}`)}</span>
+                            {step === 'executorProtocol' && report.protocolVersion != null && (
+                              <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground">
+                                v{report.protocolVersion}
+                              </code>
+                            )}
+                          </span>
+                          <Badge
+                            variant={status === 'failed' ? 'destructive' : 'secondary'}
+                            size="sm"
+                            className={compactStatusBadgeClass(status)}
+                          >
+                            {t(`connection.preflight.status.${status}`)}
+                          </Badge>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Remediation actions (install command / one-click L3 deploy) */}
+                  {hasRemediation && (
+                    <div className="flex flex-col gap-2.5 border-t border-border bg-muted/20 p-3 text-xs">
+                      {report.packageMissing && (
+                        <div className="flex flex-col gap-2">
+                          {report.installCommand ? (
+                            <>
+                              <p className="text-muted-foreground">{t('connection.sandbox.installHint')}</p>
+                              <code className="rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-[11px] break-all text-foreground">
+                                {report.installCommand}
+                              </code>
+                              <CopyButton
+                                key={report.installCommand}
+                                text={report.installCommand}
+                                variant="outline"
+                                size="sm"
+                                className="self-start"
+                                label={t('connection.sandbox.copyInstall')}
+                                errorLabel={t('connection.sandbox.copyFailed')}
+                              />
+                            </>
+                          ) : (
+                            <p className="text-muted-foreground">{t('connection.sandbox.unknownDistro')}</p>
+                          )}
+                        </div>
+                      )}
+                      {report.deployScript && (
+                        <div className="flex flex-col gap-2">
+                          <p className="text-muted-foreground">{t('connection.sandbox.deployScriptHint')}</p>
+                          <details className="rounded-md border border-border bg-background p-2">
+                            <summary className="cursor-pointer text-xs font-medium text-foreground">
+                              {t('connection.sandbox.deployScriptSummary')}
+                            </summary>
+                            <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-4 text-foreground">
+                              {report.deployScript}
+                            </pre>
+                          </details>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              type="button"
+                              variant="default"
+                              size="sm"
+                              className="gap-1"
+                              disabled={!ready || !effectiveStrictL3 || !valid}
+                              data-testid="connection-sandbox-deploy-now"
+                              onClick={() => setDeployConfirmOpen(true)}
+                            >
+                              <RocketIcon aria-hidden="true" className="size-3.5" />
+                              <span>{t('connection.sandbox.deployNow')}</span>
+                            </Button>
+                            <CopyButton
+                              key={report.deployScript}
+                              text={report.deployScript}
+                              variant="outline"
+                              size="sm"
+                              label={t('connection.sandbox.copyDeployScript')}
+                              errorLabel={t('connection.sandbox.copyFailed')}
+                            />
+                            {profile && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="gap-1"
+                                onClick={() => {
+                                  setOpen(false);
+                                  void connect(profile);
+                                }}
+                              >
+                                <TerminalIcon aria-hidden="true" className="size-3.5" />
+                                <span>{t('connection.sandbox.openTerminal')}</span>
+                              </Button>
+                            )}
+                          </div>
+                        </div>
                       )}
                     </div>
-                  </AlertDescription>
-                )}
-              </Alert>
-              <ol className="flex flex-col gap-2">
-                {report.ssh.steps.map((step) => <PreflightStepRow key={step.id} step={step} trustDisabled={!ready} onTrust={(host, port, fingerprint) => void trust(host, port, fingerprint)} />)}
-                {report.steps.map(([step, status]) => <li key={step} className="flex flex-wrap items-center gap-2 text-sm">
-                  {t(`connection.sandbox.step.${step}`)}
-                  {step === 'executorProtocol' && report.protocolVersion != null && <code>v{report.protocolVersion}</code>}
-                  <Badge
-                    variant={status === 'failed' ? 'destructive' : 'secondary'}
-                    className={status === 'passed'
-                      ? BADGE_TONES.emerald
-                      : status === 'warning'
-                        ? BADGE_TONES.amber
-                        : status === 'failed'
-                          ? undefined
-                          : BADGE_TONES.neutral}
-                  >
-                    {t(`connection.preflight.status.${status}`)}
-                  </Badge>
-                </li>)}
-              </ol>
-            </>}
+                  )}
+                </div>
+              );
+            })()}
+            </div>
           </CompactDialogBody>
           <CompactDialogFooter className="justify-between">
             <div>

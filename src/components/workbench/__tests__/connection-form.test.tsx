@@ -26,6 +26,16 @@ const tauriMocks = vi.hoisted(() => ({
   })),
   readTextFile: vi.fn(() => Promise.resolve('private-key-data')),
   trustHost: vi.fn(() => Promise.resolve()),
+  getProfileSandbox: vi.fn(() => Promise.resolve({ binding: 'sandbox-binding', policy: null })),
+  getProfileSudoPolicy: vi.fn(() => Promise.resolve({
+    profileBinding: 'sudo-binding',
+    host: '192.168.1.1',
+    port: 22,
+    username: 'root',
+    revision: null,
+    runner: null,
+    operations: [],
+  })),
 }));
 
 vi.mock('@/lib/ipc/tauri', () => ({
@@ -34,6 +44,8 @@ vi.mock('@/lib/ipc/tauri', () => ({
   invokePreflightConnection: tauriMocks.preflight,
   invokeReadTextFile: tauriMocks.readTextFile,
   invokeTrustHost: tauriMocks.trustHost,
+  invokeGetProfileSandbox: tauriMocks.getProfileSandbox,
+  invokeGetProfileSudoPolicy: tauriMocks.getProfileSudoPolicy,
   invokeListKeyCredentials: vi.fn(() => Promise.resolve([])),
 }));
 
@@ -483,5 +495,85 @@ describe('ConnectionFormDrawer', () => {
       'connection.form.auth.password',
       'connection.form.auth.key',
     ]);
+  });
+
+  it('hides Agent security tabs when creating a new connection and isolates them into a dedicated tab when editing', async () => {
+    const { rerender } = render(
+      <ConnectionFormDrawer open={true} onClose={noop} onSubmit={noop} onConnect={noop} />,
+    );
+
+    expect(screen.queryByRole('tab', { name: 'connection.form.tab.agentSecurity' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'connection.sandbox.manage' })).not.toBeInTheDocument();
+
+    rerender(
+      <ConnectionFormDrawer
+        open={true}
+        onClose={noop}
+        onSubmit={noop}
+        onConnect={noop}
+        initial={profile}
+      />,
+    );
+
+    // Default tab keeps SSH form clean without Agent security triggers inline
+    expect(screen.getByRole('tab', { name: 'connection.form.tab.general' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('button', { name: 'connection.sandbox.manage' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'connection.sudo.manage' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'connection.form.tab.agentSecurity' }));
+
+    expect(await screen.findByRole('button', { name: 'connection.sandbox.manage' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'connection.sudo.manage' })).toBeEnabled();
+    expect(screen.getByTestId('connection-security-root-hint')).toBeInTheDocument();
+  });
+
+  it('opens directly on the Agent Security tab when initialTab is agentSecurity', async () => {
+    render(
+      <ConnectionFormDrawer
+        open={true}
+        onClose={noop}
+        onSubmit={noop}
+        onConnect={noop}
+        initial={profile}
+        initialTab="agentSecurity"
+      />,
+    );
+
+    expect(screen.getByRole('tab', { name: 'connection.form.tab.agentSecurity' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByTestId('connection-security-sandbox-card')).toBeInTheDocument();
+    expect(screen.getByTestId('connection-security-sudo-card')).toBeInTheDocument();
+  });
+
+  it('guards Agent security actions when connection fields are unsaved and keeps drawer open on inline save', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const onClose = vi.fn();
+
+    render(
+      <ConnectionFormDrawer
+        open={true}
+        onClose={onClose}
+        onSubmit={onSubmit}
+        onConnect={noop}
+        initial={profile}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('common.host'), { target: { value: '10.10.10.20' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'connection.form.tab.agentSecurity' }));
+
+    expect(await screen.findByTestId('connection-security-unsaved-alert')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'connection.sandbox.manage' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'connection.sudo.manage' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'connection.security.saveConnectionFirst' }));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ host: '10.10.10.20' }));
+    });
+    expect(onClose).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(screen.queryByTestId('connection-security-unsaved-alert')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'connection.sandbox.manage' })).toBeEnabled();
+    });
   });
 });

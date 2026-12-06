@@ -72,7 +72,7 @@ describe('sandbox installation copy', () => {
     fireEvent.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
     const save = await screen.findByRole('button', { name: 'common.save' });
     await waitFor(() => expect(save).toBeEnabled());
-    expect(screen.getByText('connection.sandbox.descriptionClientReadOnly')).toBeInTheDocument();
+    expect(screen.getByText('connection.sandbox.description')).toBeInTheDocument();
     expect(screen.getByText('connection.sandbox.workspaceHintClientReadOnly')).toBeInTheDocument();
 
     const input = screen.getByLabelText('connection.sandbox.workspaceReadOnly');
@@ -167,7 +167,13 @@ describe('sandbox installation copy', () => {
     expect(screen.queryByTestId('connection-sandbox-l3-guide')).not.toBeInTheDocument();
 
     // Switch network to allowlist and enter comma-separated domains (EN + ZH commas, URL strip, dedupe)
-    await user.click(screen.getByRole('radio', { name: 'connection.sandbox.networkAllowlist' }));
+    const blockedRadio = screen.getByRole('radio', { name: 'connection.sandbox.networkBlocked' });
+    const allowlistRadio = screen.getByRole('radio', { name: 'connection.sandbox.networkAllowlist' });
+    expect(blockedRadio).toHaveClass('bg-primary', 'text-primary-foreground');
+    expect(allowlistRadio).not.toHaveClass('bg-primary');
+    await user.click(allowlistRadio);
+    expect(allowlistRadio).toHaveClass('bg-primary', 'text-primary-foreground');
+    expect(blockedRadio).not.toHaveClass('bg-primary');
     const domainsInput = screen.getByPlaceholderText('connection.sandbox.networkCustomPlaceholder');
     fireEvent.change(domainsInput, { target: { value: 'https://git.corp.internal, *.npmmirror.com，git.corp.internal' } });
     expect(screen.getByRole('button', { name: 'common.save' })).toBeEnabled();
@@ -213,8 +219,16 @@ describe('sandbox installation copy', () => {
     await waitFor(() => expect(guardedRadio).toBeEnabled());
 
     await user.click(guardedRadio);
+    expect(screen.getByText('connection.sandbox.description')).toBeInTheDocument();
     expect(screen.getByTestId('connection-sandbox-guarded-ops-note')).toBeInTheDocument();
     expect(screen.queryByLabelText('connection.sandbox.workspace')).not.toBeInTheDocument();
+
+    // Every radio card keeps a fixed-size leading indicator so titles never shift horizontally
+    const radios = screen.getAllByRole('radio');
+    expect(radios).toHaveLength(3);
+    for (const radio of radios) {
+      expect(radio.querySelector('[aria-hidden="true"]')).not.toBeNull();
+    }
 
     await user.click(screen.getByRole('button', { name: 'common.save' }));
     await waitFor(() => {
@@ -223,6 +237,30 @@ describe('sandbox installation copy', () => {
         'binding',
         { mode: 'guardedOps', workspace: '' },
       );
+    });
+  });
+
+  it('shows a clear pending-disable hint when turning off an active protection policy', async () => {
+    const user = userEvent.setup();
+    const tauri = await import('@/lib/ipc/tauri');
+    vi.mocked(tauri.invokeGetProfileSandbox).mockResolvedValueOnce({
+      binding: 'binding',
+      policy: { mode: 'guardedOps', workspace: '' },
+    });
+    vi.mocked(tauri.invokeSaveProfileSandbox).mockResolvedValueOnce(undefined);
+
+    render(<ConnectionSandboxDialog profileId="profile" />);
+    await user.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+    const disableBtn = await screen.findByTestId('connection-sandbox-disable-btn');
+    await waitFor(() => expect(disableBtn).toBeEnabled());
+
+    await user.click(disableBtn);
+    expect(screen.getByTestId('connection-sandbox-pending-disable')).toHaveTextContent(
+      'connection.sandbox.pendingDisableHint',
+    );
+    await user.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(tauri.invokeSaveProfileSandbox).toHaveBeenCalledWith('profile', 'binding', null);
     });
   });
 
@@ -251,5 +289,42 @@ describe('sandbox installation copy', () => {
       expect(onSaved).toHaveBeenCalledWith({ mode: 'readOnly', workspace: '/srv/shellspan-workspaces/example', strictL3: true });
       expect(onOpenChange).toHaveBeenCalledWith(false);
     });
+  });
+
+  it('collapses passing SSH preflight checks inside the unified diagnostic report card so failing sandbox steps are immediately visible', async () => {
+    const tauri = await import('@/lib/ipc/tauri');
+    vi.mocked(tauri.invokeTestProfileSandbox).mockResolvedValueOnce({
+      ssh: {
+        operationId: 'test',
+        status: 'passed',
+        checkedAt: 0,
+        steps: [
+          { id: 'dns', status: 'passed', detail: 'Resolved', host: '10.0.0.1', port: 22, trustable: false },
+          { id: 'tcp', status: 'passed', detail: 'Connected', host: '10.0.0.1', port: 22, trustable: false },
+        ],
+      },
+      steps: [
+        ['linux', 'passed'],
+        ['bubblewrap', 'passed'],
+        ['sandboxStart', 'passed'],
+        ['workspaceRead', 'failed'],
+      ],
+      protocolVersion: null,
+      passed: false,
+      cancelled: false,
+      packageMissing: false,
+      installCommand: null,
+    });
+
+    render(<ConnectionSandboxDialog profileId="profile" />);
+    fireEvent.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+    const testBtn = await screen.findByRole('button', { name: 'connection.sandbox.test' });
+    await waitFor(() => expect(testBtn).toBeEnabled());
+    fireEvent.click(testBtn);
+
+    const card = await screen.findByTestId('connection-sandbox-report');
+    expect(card).toHaveTextContent('connection.sandbox.report.workspaceUnavailable');
+    expect(card).toHaveTextContent('connection.sandbox.reportSshSummary');
+    expect(card).toHaveTextContent('connection.sandbox.step.workspaceRead');
   });
 });

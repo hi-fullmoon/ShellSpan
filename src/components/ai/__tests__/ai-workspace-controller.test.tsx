@@ -2638,4 +2638,48 @@ describe('Queue mutation controller', () => {
     expect(screen.getByText(t('ai.terminal.reconnectingContext', { target: 'ops@10.0.0.9:22' }))).toBeVisible();
     expect(screen.queryByText(t('agent.availability.terminalDisconnected'))).not.toBeInTheDocument();
   });
+
+  it('shows the remote host sandbox trigger in the AI composer toolbar for saved SSH profiles', async () => {
+    const { useProfileStore } = await import('@/stores/profileStore');
+    const prevProfiles = useProfileStore.getState().profiles;
+    try {
+      useProfileStore.setState({
+        profiles: [{
+          id: 'p-remote-1',
+          name: 'Prod Web',
+          host: '10.0.0.22',
+          port: 22,
+          username: 'ops',
+          authMethod: 'password',
+          sandboxMode: 'clientReadOnly',
+          createdAt: 1,
+          updatedAt: 1,
+        }],
+      });
+      useTerminalStore.setState({
+        activeSessionId: 'terminal-remote-1',
+        sessions: [{
+          sessionId: 'terminal-remote-1',
+          profileId: 'p-remote-1',
+          title: 'Prod Web',
+          host: '10.0.0.22',
+          port: 22,
+          username: 'ops',
+          status: 'connected',
+        }],
+      });
+      const agent = adapter();
+      render(<AiWorkspaceController scope="terminal" adapter={agent} />);
+
+      const trigger = await screen.findByRole('button', { name: t('connection.sandbox.badge.clientReadOnly') });
+      expect(trigger).toHaveAttribute('data-slot', 'ai-composer-remote-sandbox-trigger');
+
+      fireEvent.click(trigger);
+      expect(await screen.findByText('ops@10.0.0.22:22')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: t('connection.sandbox.manage') })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: t('connection.sudo.manage') })).toBeInTheDocument();
+    } finally {
+      useProfileStore.setState({ profiles: prevProfiles });
+    }
+  });
 });

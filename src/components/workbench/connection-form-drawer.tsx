@@ -27,10 +27,10 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle, DrawerFooter } from '@/components/ui/drawer';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { FieldDescription, FieldGroup } from '@/components/ui/field';
 import { FormRow } from './shared';
-import { ConnectionSudoPolicyDialog } from './connection-sudo-policy-dialog';
-import { ConnectionSandboxDialog } from './connection-sandbox-dialog';
+import { ConnectionAgentSecurityPanel } from './connection-agent-security-panel';
 import {
   invokeCancelConnectionPreflight,
   invokePickPrivateKeyFile,
@@ -61,6 +61,8 @@ export type ConnectionFormInitialValues = Partial<
   Pick<FormState, 'name' | 'host' | 'port' | 'username' | 'group' | 'tags' | 'notes'>
 >;
 
+export type ConnectionFormDrawerTab = 'general' | 'agentSecurity';
+
 export interface ConnectionFormDrawerProps {
   open: boolean;
   onClose: () => void;
@@ -72,6 +74,8 @@ export interface ConnectionFormDrawerProps {
   initial?: ConnectionProfile;
   /** Partial secret-free pre-fill values (e.g. from known-hosts or Agent proposals). */
   initialValues?: ConnectionFormInitialValues;
+  /** Initial tab when editing an existing connection profile. */
+  initialTab?: ConnectionFormDrawerTab;
 }
 
 interface FormState {
@@ -146,11 +150,49 @@ function keyLabelFromPath(path: string): string {
   return parts[parts.length - 1] || 'Imported key';
 }
 
-export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({ open, onClose, onSubmit, onConnect, initial, initialValues }) => {
+function hasConnectionBindingChanges(form: FormState, saved: FormState): boolean {
+  if (
+    form.host.trim() !== saved.host.trim()
+    || form.port.trim() !== saved.port.trim()
+    || form.username.trim() !== saved.username.trim()
+    || form.authMethod !== saved.authMethod
+    || form.password !== saved.password
+    || form.keychainKeyId.trim() !== saved.keychainKeyId.trim()
+    || form.privateKeyPath.trim() !== ''
+    || form.passphrase !== saved.passphrase
+    || form.useJumpHost !== saved.useJumpHost
+  ) {
+    return true;
+  }
+  if (!form.useJumpHost) return false;
+  return (
+    form.jumpHost.host.trim() !== saved.jumpHost.host.trim()
+    || Number(form.jumpHost.port) !== Number(saved.jumpHost.port)
+    || form.jumpHost.username.trim() !== saved.jumpHost.username.trim()
+    || form.jumpHost.authMethod !== saved.jumpHost.authMethod
+    || (form.jumpHost.password ?? '') !== (saved.jumpHost.password ?? '')
+    || (form.jumpHost.keychainKeyId ?? '').trim() !== (saved.jumpHost.keychainKeyId ?? '').trim()
+    || (form.jumpHost.privateKeyPath ?? '').trim() !== ''
+    || (form.jumpHost.passphrase ?? '') !== (saved.jumpHost.passphrase ?? '')
+  );
+}
+
+export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
+  open,
+  onClose,
+  onSubmit,
+  onConnect,
+  initial,
+  initialValues,
+  initialTab = 'general',
+}) => {
   const { t } = useI18n();
   const { error: showError } = useToast();
   const { keys, initialized, hydrate, addKey } = useKeychainStore();
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const [savedFormSnapshot, setSavedFormSnapshot] = useState<FormState | null>(null);
+  const [activeTab, setActiveTab] = useState<ConnectionFormDrawerTab>('general');
+  const [securityRefreshKey, setSecurityRefreshKey] = useState(0);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [preflightOpen, setPreflightOpen] = useState(false);
@@ -160,15 +202,23 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({ open
   const submissionInFlightRef = useRef(false);
   const preflightOperationIdRef = useRef<string | undefined>(undefined);
   const preflightRunRef = useRef(0);
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (open) {
       if (initial) {
-        setForm(profileToForm(initial));
+        const nextForm = profileToForm(initial);
+        setForm(nextForm);
+        setSavedFormSnapshot(nextForm);
+        setActiveTab(initialTab);
       } else if (initialValues) {
         setForm({ ...EMPTY_FORM, ...initialValues });
+        setSavedFormSnapshot(null);
+        setActiveTab('general');
       } else {
         setForm(EMPTY_FORM);
+        setSavedFormSnapshot(null);
+        setActiveTab('general');
       }
       setErrors({});
       setPreflightOpen(false);
@@ -178,7 +228,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({ open
       preflightOperationIdRef.current = undefined;
       preflightRunRef.current += 1;
     }
-  }, [initial, initialValues, open]);
+  }, [initial, initialTab, initialValues, open]);
 
   useEffect(() => {
     if (open && !initialized) {
@@ -276,6 +326,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({ open
     setErrors(nextErrors);
     const firstError = Object.keys(nextErrors)[0];
     if (firstError) {
+      setActiveTab('general');
       const controlIds: Record<string, string> = {
         name: 'connection-name',
         host: 'connection-host',
@@ -467,6 +518,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({ open
   const submit = async (
     action: ConnectionFormDrawerProps['onSubmit'] | ConnectionFormDrawerProps['onConnect'],
     connectAfterSave = false,
+    keepOpen = false,
   ): Promise<void> => {
     if (submissionInFlightRef.current || !validate()) return;
 
@@ -495,7 +547,28 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({ open
       } else {
         await action(values);
       }
-      if (!connectionAttemptId) onClose();
+      if (!connectionAttemptId) {
+        if (keepOpen) {
+          const nextSnapshot: FormState = {
+            ...form,
+            host: values.host,
+            port: String(values.port),
+            username: values.username,
+            authMethod: values.authMethod,
+            password: values.password ?? '',
+            keychainKeyId: values.keychainKeyId ?? '',
+            privateKeyPath: '',
+            passphrase: values.passphrase ?? '',
+            useJumpHost: Boolean(values.jumpHost),
+            jumpHost: values.jumpHost ? { ...values.jumpHost, privateKeyPath: '' } : EMPTY_FORM.jumpHost,
+          };
+          setForm(nextSnapshot);
+          setSavedFormSnapshot(nextSnapshot);
+          setSecurityRefreshKey((value) => value + 1);
+        } else {
+          onClose();
+        }
+      }
     } catch (error) {
       logger.error('failed to submit connection form', error);
       showError(t('connection.form.submitFailed'));
@@ -512,9 +585,19 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({ open
     void submit(onSubmit);
   };
 
+  const handleSaveAndStay = (): void => {
+    void submit(onSubmit, false, true);
+  };
+
   const handleConnect = (): void => {
     void submit(onConnect, true);
   };
+
+  const hasUnsavedConnectionChanges = useMemo(
+    () => Boolean(initial && savedFormSnapshot && hasConnectionBindingChanges(form, savedFormSnapshot)),
+    [form, initial, savedFormSnapshot],
+  );
+  const showingAgentSecurityTab = Boolean(initial && activeTab === 'agentSecurity');
 
   const handleHostBlur = (): void => {
     if (!initial && !form.name.trim() && form.host.trim()) {
@@ -547,17 +630,53 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({ open
         if (!open) onClose();
       }}
     >
-      <DrawerContent className="w-100 gap-0 p-0">
-        <DrawerHeader className="border-b border-app-border px-4 py-4">
+      <DrawerContent
+        className="w-100 gap-0 p-0"
+        initialFocus={initialTab === 'general' ? nameInputRef : undefined}
+      >
+        <DrawerHeader className={cn('shrink-0 px-4 pt-4', initial ? 'pb-3' : 'border-b border-app-border pb-4')}>
           <DrawerTitle>{initial ? t('connection.form.title.edit') : t('connection.form.title.new')}</DrawerTitle>
           <p className="text-xs text-muted-foreground">{t('connection.form.subtitle')}</p>
         </DrawerHeader>
 
+        {initial && (
+          <div className="shrink-0 border-b border-app-border px-4 pb-3">
+            <Tabs
+              value={activeTab}
+              onValueChange={(value) => {
+                if (value === 'general' || value === 'agentSecurity') {
+                  setActiveTab(value);
+                }
+              }}
+            >
+              <TabsList className="grid w-full grid-cols-2">
+                <TabsTrigger value="general">{t('connection.form.tab.general')}</TabsTrigger>
+                <TabsTrigger value="agentSecurity" className="gap-1">
+                  <ShieldCheckIcon aria-hidden="true" className="size-3.5" />
+                  <span>{t('connection.form.tab.agentSecurity')}</span>
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </div>
+        )}
+
         <ScrollArea className="min-h-0 flex-1">
           <div className="flex flex-col gap-5 px-4 py-4">
+            {showingAgentSecurityTab && initial ? (
+              <ConnectionAgentSecurityPanel
+                key={`${initial.id}-${securityRefreshKey}`}
+                profileId={initial.id}
+                username={savedFormSnapshot?.username ?? initial.username}
+                initialSandboxMode={initial.sandboxMode}
+                hasUnsavedConnectionChanges={hasUnsavedConnectionChanges}
+                savingConnection={isSubmitting}
+                onSaveConnection={handleSaveAndStay}
+              />
+            ) : (
+              <>
             <FormSection icon={Server} title={t('connection.form.section.general')}>
               <FormRow controlId="connection-name" label={t('common.name')} error={errors.name}>
-                <Input id="connection-name" aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? 'connection-name-error' : undefined} value={form.name} onChange={(e) => updateField('name', e.target.value)} placeholder="My Server" autoComplete="off" autoCapitalize="none" />
+                <Input ref={nameInputRef} id="connection-name" aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? 'connection-name-error' : undefined} value={form.name} onChange={(e) => updateField('name', e.target.value)} placeholder="My Server" autoComplete="off" autoCapitalize="none" />
               </FormRow>
               <div className="grid grid-cols-3 gap-2">
                 <FormRow controlId="connection-host" className="col-span-2" label={t('common.host')} error={errors.host}>
@@ -603,14 +722,6 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({ open
                 <FieldDescription>{t(`connection.form.auth.${form.authMethod}Hint`)}</FieldDescription>
               )}
             </FormSection>
-
-            {initial && <FormSection icon={KeyRound} title={t('connection.sudo.section')}>
-              <ConnectionSudoPolicyDialog key={initial.id} profileId={initial.id} />
-            </FormSection>}
-
-            {initial && <FormSection icon={ShieldCheckIcon} title={t('connection.sandbox.title')}>
-              <ConnectionSandboxDialog key={initial.id} profileId={initial.id} />
-            </FormSection>}
 
             <FormSection icon={TagsIcon} title={t('connection.form.section.organization')}>
               <div className="grid grid-cols-2 gap-2">
@@ -716,10 +827,29 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({ open
                 )}
               </div>
             </FormSection>
+              </>
+            )}
           </div>
         </ScrollArea>
 
-        <DrawerFooter className="grid grid-cols-3 gap-2 px-4 py-4">
+        {showingAgentSecurityTab ? (
+          <DrawerFooter className="shrink-0 flex-row items-center justify-between gap-2 px-4 py-4">
+            <span className="text-xs text-muted-foreground">
+              {t('connection.security.independentSaveHint')}
+            </span>
+            <div className="flex shrink-0 items-center gap-2">
+              {hasUnsavedConnectionChanges && (
+                <Button size="sm" onClick={handleSaveAndStay} disabled={isSubmitting}>
+                  {t('common.save')}
+                </Button>
+              )}
+              <Button variant="outline" size="sm" onClick={onClose} disabled={isSubmitting}>
+                {t('common.close')}
+              </Button>
+            </div>
+          </DrawerFooter>
+        ) : (
+        <DrawerFooter className="grid shrink-0 grid-cols-3 gap-2 px-4 py-4">
           <Button variant="outline" size="sm" onClick={() => void runPreflight()} disabled={isSubmitting || preflightChecking}>
             {t('connection.preflight.action')}
           </Button>
@@ -743,6 +873,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({ open
             </>
           )}
         </DrawerFooter>
+        )}
       </DrawerContent>
     </Drawer>
       <ConnectionPreflightDialog

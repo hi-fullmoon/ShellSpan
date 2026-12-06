@@ -53,19 +53,31 @@ async function verify() {
     const initial = await invokeGetProfileSandbox(id);
     await invokeSaveProfileSandbox(id, initial.binding, { workspace, mode: 'readOnly' });
     root.render(<TooltipProvider><ConnectionFormDrawer open initial={profile} onClose={() => {}} onSubmit={() => {}} onConnect={() => {}} /></TooltipProvider>);
-    const trigger = await until(() => button('connection.sandbox.manage'), 'sandbox entry in connection settings');
+    const securityTab = await until(
+      () => [...document.querySelectorAll<HTMLElement>('[role="tab"]')]
+        .find((item) => item.textContent?.trim() === t('connection.form.tab.agentSecurity')),
+      'agent security tab in connection settings',
+    );
+    securityTab.click();
+    const trigger = await until(
+      () => [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+        (item) => item.getAttribute('aria-label') === t('connection.sandbox.manage')
+          || item.textContent?.trim() === t('connection.sandbox.manage'),
+      ),
+      'sandbox entry in connection settings',
+    );
     trigger.click();
     const dialog = await until(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')]
       .find((node) => node.textContent?.includes(t('connection.sandbox.mode'))), 'sandbox settings dialog');
-    const select = dialog.querySelector<HTMLButtonElement>('[data-slot="select-trigger"]');
-    assert(select?.textContent?.trim() === t('connection.sandbox.mode.readOnly'), 'Selected mode exposes its localized label');
+    const selectedMode = dialog.querySelector<HTMLButtonElement>('[role="radio"][aria-checked="true"]');
+    assert(selectedMode?.textContent?.includes(t('connection.sandbox.mode.readOnly')), 'Selected mode exposes its localized label');
     const test = await until(() => { const node = button('connection.sandbox.test', dialog); return node && !node.disabled ? node : undefined; }, 'enabled test control');
     test.click();
     const trust = await until(() => button('connection.preflight.trust', dialog), 'SSH trust confirmation');
     const fingerprint = dialog.textContent?.match(/SHA256:[\w+/]+/)?.[0];
     assert(fingerprint, 'SSH fingerprint displayed');
     flushSync(() => trust.click());
-    assert(trust.disabled && select.disabled && dialog.querySelector<HTMLInputElement>('input[data-slot="input"]')?.disabled
+    assert(trust.disabled && selectedMode?.disabled && dialog.querySelector<HTMLInputElement>('input[data-slot="input"]')?.disabled
       && button('common.save', dialog)?.disabled, 'Trust and automatic retest keep the tested draft fixed');
     const expected = config.available ? 'connection.sandbox.report.passed' : 'connection.sandbox.report.missing';
     await until(() => dialog.textContent?.includes(t(expected)) ? true : undefined, expected);

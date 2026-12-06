@@ -109,6 +109,7 @@ export interface ConnectionListProps {
   onOpenHealth?: (profile: ConnectionProfile) => void;
   onOpenPortForward?: (profile: ConnectionProfile) => void;
   onOpenOverview?: (profile: ConnectionProfile) => void;
+  onOpenAgentSecurity?: (profile: ConnectionProfile) => void;
   onDuplicate: (profile: ConnectionProfile) => void;
   onToggleFavorite: (profile: ConnectionProfile) => void;
   onImport: () => void;
@@ -126,6 +127,7 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
   onOpenHealth = () => {},
   onOpenPortForward = () => {},
   onOpenOverview,
+  onOpenAgentSecurity,
   onDuplicate,
   onToggleFavorite,
   onImport,
@@ -378,6 +380,7 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
                 onToggleFavorite={onToggleFavorite}
                 onOverview={handleOverview}
                 onPortForward={onOpenPortForward}
+                onOpenAgentSecurity={onOpenAgentSecurity}
               />
             ) : (
               <ConnectionCardGrid>
@@ -394,6 +397,7 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
                     onToggleFavorite={onToggleFavorite}
                     onOverview={handleOverview}
                     onPortForward={onOpenPortForward}
+                    onOpenAgentSecurity={onOpenAgentSecurity}
                   />
                 ))}
               </ConnectionCardGrid>
@@ -419,6 +423,7 @@ interface ConnectionCardProps {
   onToggleFavorite: (profile: ConnectionProfile) => void;
   onOverview: (profile: ConnectionProfile) => void;
   onPortForward: (profile: ConnectionProfile) => void;
+  onOpenAgentSecurity?: (profile: ConnectionProfile) => void;
 }
 
 const ConnectionText: React.FC<{ text: string; className?: string; kind?: string }> = ({ text, className, kind = 'label' }) => {
@@ -476,6 +481,7 @@ const ConnectionActions = React.memo<ConnectionActionsProps>(
     onToggleFavorite,
     onOverview,
     onPortForward,
+    onOpenAgentSecurity,
   }) => {
     const { t } = useI18n();
     const handleConnectTerminal = useDebouncedCallback(() => onConnectTerminal(profile), CARD_ACTION_DEBOUNCE_MS);
@@ -487,6 +493,7 @@ const ConnectionActions = React.memo<ConnectionActionsProps>(
     const handleToggleFavorite = useDebouncedCallback(() => onToggleFavorite(profile), CARD_ACTION_DEBOUNCE_MS);
     const handleOverview = useDebouncedCallback(() => onOverview(profile), CARD_ACTION_DEBOUNCE_MS);
     const handlePortForward = useDebouncedCallback(() => onPortForward(profile), CARD_ACTION_DEBOUNCE_MS);
+    const handleOpenAgentSecurity = useDebouncedCallback(() => onOpenAgentSecurity?.(profile), CARD_ACTION_DEBOUNCE_MS);
     const actionButtonClass = compact ? WORKBENCH_TABLE_ICON_BUTTON_CLASS : 'size-8';
 
     return (
@@ -542,6 +549,12 @@ const ConnectionActions = React.memo<ConnectionActionsProps>(
                 <PencilIcon />
                 <span className="relative top-px">{t('common.edit')}</span>
               </DropdownMenuItem>
+              {onOpenAgentSecurity && (
+                <DropdownMenuItem className={CONNECTION_MENU_ITEM_CLASS} onClick={handleOpenAgentSecurity}>
+                  <ShieldCheckIcon />
+                  <span className="relative top-px">{t('workbench.connections.agentSecurity')}</span>
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem className={CONNECTION_MENU_ITEM_CLASS} onClick={handleDuplicate}>
                 <CopyIcon />
                 <span className="relative top-px">{t('common.duplicate')}</span>
@@ -588,6 +601,7 @@ const ConnectionCard = React.memo<ConnectionCardProps>(
     onToggleFavorite,
     onOverview,
     onPortForward,
+    onOpenAgentSecurity,
   }) => {
     const { t } = useI18n();
     const displayName = profile.name.trim() || profile.host;
@@ -691,6 +705,7 @@ const ConnectionCard = React.memo<ConnectionCardProps>(
             onToggleFavorite={onToggleFavorite}
             onOverview={onOverview}
             onPortForward={onPortForward}
+            onOpenAgentSecurity={onOpenAgentSecurity}
           />
         </div>
       </ManagementCard>
@@ -732,6 +747,7 @@ const ConnectionTableRow = React.memo<ConnectionTableRowProps>(
     onToggleFavorite,
     onOverview,
     onPortForward,
+    onOpenAgentSecurity,
   }) => {
     const { t } = useI18n();
     const displayName = profile.name.trim() || profile.host;
@@ -886,6 +902,7 @@ const ConnectionTableRow = React.memo<ConnectionTableRowProps>(
             onToggleFavorite={onToggleFavorite}
             onOverview={onOverview}
             onPortForward={onPortForward}
+            onOpenAgentSecurity={onOpenAgentSecurity}
           />
         </TableCell>
       </TableRow>
@@ -906,6 +923,7 @@ const ConnectionTable: React.FC<ConnectionTableProps> = ({
   onToggleFavorite,
   onOverview,
   onPortForward,
+  onOpenAgentSecurity,
 }) => {
   const { t } = useI18n();
   const {
@@ -970,6 +988,7 @@ const ConnectionTable: React.FC<ConnectionTableProps> = ({
               onToggleFavorite={onToggleFavorite}
               onOverview={onOverview}
               onPortForward={onPortForward}
+              onOpenAgentSecurity={onOpenAgentSecurity}
             />
           ))}
         </TableBody>

@@ -3,7 +3,11 @@ import { useI18n } from '@/hooks/useI18n';
 import { useToast } from '@/hooks/useToast';
 import { useProfileStore } from '@/stores/profileStore';
 import { useAppStore } from '@/stores/appStore';
-import { ConnectionFormDrawer, type ConnectionFormInitialValues } from './connection-form-drawer';
+import {
+  ConnectionFormDrawer,
+  type ConnectionFormDrawerTab,
+  type ConnectionFormInitialValues,
+} from './connection-form-drawer';
 import {
   OPEN_CONNECTION_DRAFT_EVENT,
   type ConnectionDraftEventDetail,
@@ -60,6 +64,7 @@ const Workbench: React.FC<WorkbenchProps> = ({
   const pendingWorkbenchAction = useAppStore((state) => state.pendingWorkbenchAction);
   const consumeWorkbenchAction = useAppStore((state) => state.consumeWorkbenchAction);
   const [formOpen, setFormOpen] = useState(false);
+  const [formInitialTab, setFormInitialTab] = useState<ConnectionFormDrawerTab>('general');
   const [editing, setEditing] = useState<ConnectionProfile | undefined>();
   const [deleting, setDeleting] = useState<ConnectionProfile | undefined>();
   const editRequestRef = useRef(0);
@@ -87,6 +92,7 @@ const Workbench: React.FC<WorkbenchProps> = ({
     editRequestRef.current += 1;
     setEditing(undefined);
     setInitialValues({ host, port: String(port) });
+    setFormInitialTab('general');
     setActiveTab('connections');
     setFormOpen(true);
   };
@@ -95,6 +101,7 @@ const Workbench: React.FC<WorkbenchProps> = ({
     editRequestRef.current += 1;
     setEditing(undefined);
     setInitialValues(undefined);
+    setFormInitialTab('general');
     setFormOpen(true);
   }, []);
 
@@ -105,10 +112,11 @@ const Workbench: React.FC<WorkbenchProps> = ({
     consumeWorkbenchAction('newConnection');
   }, [consumeWorkbenchAction, handleAdd, pendingWorkbenchAction, setActiveTab]);
 
-  const handleEdit = useCallback((profile: ConnectionProfile): void => {
+  const openEditDrawer = useCallback((profile: ConnectionProfile, tab: ConnectionFormDrawerTab): void => {
     const request = editRequestRef.current + 1;
     editRequestRef.current = request;
     setInitialValues(undefined);
+    setFormInitialTab(tab);
 
     void useProfileStore.getState().ensurePassword(profile).then((profileWithSecrets) => {
       if (editRequestRef.current !== request) return;
@@ -117,11 +125,20 @@ const Workbench: React.FC<WorkbenchProps> = ({
     });
   }, []);
 
+  const handleEdit = useCallback((profile: ConnectionProfile): void => {
+    openEditDrawer(profile, 'general');
+  }, [openEditDrawer]);
+
+  const handleOpenAgentSecurity = useCallback((profile: ConnectionProfile): void => {
+    openEditDrawer(profile, 'agentSecurity');
+  }, [openEditDrawer]);
+
   const handleSubmit = async (
     values: Omit<ConnectionProfile, 'id' | 'createdAt' | 'updatedAt'>,
   ): Promise<void> => {
     if (editing) {
       await updateProfile(editing.id, values);
+      setEditing((prev) => (prev && prev.id === editing.id ? { ...prev, ...values, updatedAt: Date.now() } : prev));
     } else {
       await addProfile(values);
     }
@@ -315,6 +332,7 @@ const Workbench: React.FC<WorkbenchProps> = ({
               onOpenHealth={openRemoteHealth}
               onOpenPortForward={openPortForward}
               onOpenOverview={openHostOverview}
+              onOpenAgentSecurity={handleOpenAgentSecurity}
               onDuplicate={handleDuplicate}
               onToggleFavorite={(profile) => void handleToggleFavorite(profile)}
               onImport={() => void handleOpenImport()}
@@ -340,6 +358,7 @@ const Workbench: React.FC<WorkbenchProps> = ({
         onConnect={handleSubmitAndConnect}
         initial={editing}
         initialValues={initialValues}
+        initialTab={formInitialTab}
       />
 
       <ConfirmDeleteDialog
