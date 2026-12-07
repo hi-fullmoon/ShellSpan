@@ -212,7 +212,7 @@ export function RemoteHealthSection(): React.JSX.Element {
   return (
     <section aria-labelledby="remote-health-heading" className="@container/remote-health">
       <Card size="sm" radius="compact">
-        <CardHeader className="flex flex-col gap-3 @min-[640px]/remote-health:flex-row @min-[640px]/remote-health:items-start @min-[640px]/remote-health:justify-between">
+        <CardHeader className="flex flex-col gap-3 @min-[640px]/remote-health:flex-row @min-[640px]/remote-health:items-center @min-[640px]/remote-health:justify-between">
           <div className="flex min-w-0 flex-col gap-1">
             <CardTitle id="remote-health-heading">
               {t('remoteHealth.title')}
@@ -221,7 +221,7 @@ export function RemoteHealthSection(): React.JSX.Element {
           </div>
           {selectedProfile && (
             <CardAction
-              className="shrink-0 self-start"
+              className="shrink-0 self-start @min-[640px]/remote-health:self-center"
             >
               <div
                 data-slot="remote-health-section-actions"
@@ -239,7 +239,7 @@ export function RemoteHealthSection(): React.JSX.Element {
                 >
                   <Button
                     size="sm"
-                    variant="outline"
+                    variant="secondary"
                     onClick={() => {
                       if (entry?.phase === 'collecting') {
                         void cancel(selectedProfile.id);

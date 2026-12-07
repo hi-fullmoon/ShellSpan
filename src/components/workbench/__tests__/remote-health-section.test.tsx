@@ -43,11 +43,17 @@ describe('RemoteHealthSection authorization', () => {
     expect(title.parentElement).toHaveClass('flex', 'flex-col', 'gap-1', 'min-w-0');
     expect(title.parentElement).toContainElement(screen.getByText('remoteHealth.description'));
     expect(title.closest('[data-slot="card-header"]')).toHaveClass(
-      'flex', 'flex-col', 'gap-3', '@min-[640px]/remote-health:flex-row',
+      'flex', 'flex-col', 'gap-3', '@min-[640px]/remote-health:flex-row', '@min-[640px]/remote-health:items-center',
     );
     const button = screen.getByRole('button', { name: 'remoteHealth.collect' });
-    expect(button).toHaveClass('h-8', 'border', 'border-input', 'gap-1');
-    expect(button.closest('[data-slot="card-action"]')).toHaveClass('shrink-0');
+    expect(button).toHaveAttribute('data-variant', 'secondary');
+    expect(button).toHaveClass('h-8', 'bg-secondary', 'gap-1');
+    expect(button).not.toHaveClass('border');
+    expect(button.closest('[data-slot="card-action"]')).toHaveClass(
+      'shrink-0',
+      'self-start',
+      '@min-[640px]/remote-health:self-center',
+    );
     expect(button.closest('[data-slot="card-action"]')).not.toHaveClass('max-w-[60%]');
   });
 
