@@ -53,6 +53,7 @@ export function sortConnectionsForTable(
   sort: ConnectionTableSort | null,
   locale: string,
   authLabel: (method: ConnectionProfile['authMethod']) => string,
+  groupLabel: (group: string | undefined) => string = (group) => group?.trim() ?? '',
 ): ConnectionProfile[] {
   if (!sort) return [...profiles];
   const collator = new Intl.Collator(locale, { numeric: true, sensitivity: 'base' });
@@ -75,8 +76,8 @@ export function sortConnectionsForTable(
       return direction * collator.compare(authLabel(left.authMethod), authLabel(right.authMethod));
     }
     // Always keep ungrouped connections at the bottom regardless of sort direction.
-    const leftGroup = left.group?.trim() ?? '';
-    const rightGroup = right.group?.trim() ?? '';
+    const leftGroup = groupLabel(left.group);
+    const rightGroup = groupLabel(right.group);
     if (!leftGroup && !rightGroup) return 0;
     if (!leftGroup) return 1;
     if (!rightGroup) return -1;

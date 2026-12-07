@@ -1,5 +1,4 @@
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Select as SelectPrimitive } from '@base-ui/react/select';
 import { useI18n } from '@/hooks/useI18n';
 import { useDebouncedCallback } from '@/hooks/useDebouncedCallback';
 import { Button } from '@/components/ui/button';
@@ -15,15 +14,21 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Select, SelectContent, SelectGroup, SelectItem, SelectValue } from '@/components/ui/select';
 import { IconActionButton } from './icon-action-button';
 import { ManagementCard, ManagementCardIcon } from './management-card';
 import { HostOverviewDialog } from './host-overview-dialog';
 import type { ConnectionProfile } from '@/types';
 import { useRecentProfilesStore } from '@/stores/recentProfilesStore';
+import {
+  OPENSSH_SYNC_GROUP,
+  formatConnectionGroupLabel,
+  isOpenSshSyncGroup,
+} from '@/lib/connections/connection-import';
 import {
   nextConnectionTableSort,
   sortConnectionsForTable,
@@ -62,6 +67,7 @@ import {
   MonitorIcon,
   PencilIcon,
   PlusIcon,
+  RefreshCwIcon,
   SearchXIcon,
   ServerIcon,
   Trash2Icon,
@@ -114,6 +120,8 @@ export interface ConnectionListProps {
   onToggleFavorite: (profile: ConnectionProfile) => void;
   onImport: () => void;
   onExport: () => void;
+  onSyncSshConfig?: () => void;
+  syncingSshConfig?: boolean;
 }
 
 export const ConnectionList: React.FC<ConnectionListProps> = ({
@@ -132,6 +140,8 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
   onToggleFavorite,
   onImport,
   onExport,
+  onSyncSshConfig,
+  syncingSshConfig = false,
 }) => {
   const { t, locale } = useI18n();
   const [query, setQuery] = useState('');
@@ -147,12 +157,24 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
     setTableSort((current) => nextConnectionTableSort(current, column));
   }, []);
 
+  const sshConfigGroupLabel = t('workbench.connections.sshConfigGroup');
+  const canonicalGroup = useCallback(
+    (group: string | undefined): string =>
+      isOpenSshSyncGroup(group) ? OPENSSH_SYNC_GROUP : (group?.trim() ?? ''),
+    [],
+  );
+  const formatGroup = useCallback(
+    (group: string | undefined): string =>
+      formatConnectionGroupLabel(group, sshConfigGroupLabel),
+    [sshConfigGroupLabel],
+  );
+
   const groups = useMemo(
     () =>
-      [...new Set(profiles.map((profile) => profile.group?.trim()).filter((group): group is string => Boolean(group)))].sort((left, right) =>
-        left.localeCompare(right),
+      [...new Set(profiles.map((profile) => canonicalGroup(profile.group)).filter(Boolean))].sort((left, right) =>
+        formatGroup(left).localeCompare(formatGroup(right)),
       ),
-    [profiles],
+    [canonicalGroup, formatGroup, profiles],
   );
 
   const normalizedQuery = query.trim().toLowerCase();
@@ -164,6 +186,7 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
   const activeTags = useMemo(() => selectedTags.filter(tag => tags.includes(tag)), [selectedTags, tags]);
   const filteredProfiles = useMemo(() => {
     return profiles.filter((profile) => {
+      const displayGroup = formatGroup(profile.group);
       const haystack = [
         profile.name,
         profile.host,
@@ -172,6 +195,7 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
         profile.jumpHost?.host,
         profile.jumpHost?.username,
         profile.group,
+        displayGroup,
         ...(profile.tags ?? []),
         profile.notes,
       ]
@@ -182,17 +206,23 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
       if (normalizedQuery && !haystack.includes(normalizedQuery)) return false;
       if (activityFilter === 'favorites' && !profile.favorite) return false;
       if (activityFilter === 'recent' && !recentIds.includes(profile.id)) return false;
-      if (groupFilter !== 'all' && profile.group !== groupFilter) return false;
+      if (groupFilter !== 'all' && canonicalGroup(profile.group) !== groupFilter) return false;
       if (activeTags.length > 0 && !profile.tags?.some(tag => activeTags.includes(tag.trim()))) return false;
       return true;
     });
-  }, [profiles, normalizedQuery, activityFilter, groupFilter, recentIds, activeTags]);
+  }, [profiles, normalizedQuery, activityFilter, groupFilter, recentIds, activeTags, canonicalGroup, formatGroup]);
 
   const tableProfiles = useMemo(
     () => (viewMode === 'table'
-      ? sortConnectionsForTable(filteredProfiles, tableSort, locale, (method) => t(`connection.form.auth.${method}`))
+      ? sortConnectionsForTable(
+        filteredProfiles,
+        tableSort,
+        locale,
+        (method) => t(`connection.form.auth.${method}`),
+        formatGroup,
+      )
       : filteredProfiles),
-    [filteredProfiles, locale, t, tableSort, viewMode],
+    [filteredProfiles, formatGroup, locale, t, tableSort, viewMode],
   );
 
   const handleOverview = useCallback((profile: ConnectionProfile): void => {
@@ -247,6 +277,21 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
                   <TooltipContent>{t('workbench.connections.actions')}</TooltipContent>
                 </Tooltip>
                 <DropdownMenuContent align="end" className="w-max min-w-0">
+                  {onSyncSshConfig && (
+                    <>
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem
+                          className={CONNECTION_TRANSFER_MENU_ITEM_CLASS}
+                          disabled={syncingSshConfig}
+                          onClick={onSyncSshConfig}
+                        >
+                          <RefreshCwIcon className={cn(syncingSshConfig && 'animate-spin')} />
+                          {t('workbench.connections.syncSshConfig')}
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                      <DropdownMenuSeparator inset className="my-1" />
+                    </>
+                  )}
                   <DropdownMenuGroup>
                     <DropdownMenuItem className={CONNECTION_TRANSFER_MENU_ITEM_CLASS} onClick={onImport}>
                       <DownloadIcon />
@@ -280,30 +325,36 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
               <Separator orientation="vertical" aria-hidden="true" className="mx-0.5 h-3 data-vertical:self-center" />
             )}
             {groups.length > 0 && (
-              <Select
-                items={[{ value: 'all', label: t('workbench.connections.allGroups') }, ...groups.map(group => ({ value: group, label: group }))]}
-                value={groupFilter} onValueChange={(value) => setGroupFilter(value ?? 'all')}>
-                <SelectPrimitive.Trigger
-                  render={<Button variant="ghost" size="xs" />}
-                  className={cn(
-                    'min-w-0 max-w-40 shrink focus-visible:bg-accent data-popup-open:bg-accent',
-                    groupFilter !== 'all' && 'bg-accent text-accent-foreground',
-                  )}
-                  aria-label={t('workbench.connections.groupFilter')}>
-                  <SelectValue />
-                  <SelectPrimitive.Icon><ChevronDownIcon aria-hidden data-icon="inline-end" /></SelectPrimitive.Icon>
-                </SelectPrimitive.Trigger>
-                <SelectContent align="start" alignItemWithTrigger={false}>
-                  <SelectGroup>
-                    <SelectItem value="all">{t('workbench.connections.allGroups')}</SelectItem>
+              <DropdownMenu>
+                <DropdownMenuTrigger render={
+                  <Button variant="ghost" size="xs"
+                    className={cn(
+                      'min-w-0 max-w-40 shrink focus-visible:bg-accent data-popup-open:bg-accent',
+                      groupFilter !== 'all' && 'bg-accent text-accent-foreground',
+                    )}
+                    aria-label={t('workbench.connections.groupFilter')} />
+                }>
+                  <span className="min-w-0 truncate">
+                    {groupFilter === 'all' ? t('workbench.connections.allGroups') : formatGroup(groupFilter)}
+                  </span>
+                  <ChevronDownIcon aria-hidden data-icon="inline-end" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-max max-w-[min(16rem,var(--available-width))]">
+                  <DropdownMenuRadioGroup
+                    value={groupFilter}
+                    onValueChange={(value) => setGroupFilter(typeof value === 'string' ? value : 'all')}>
+                    <DropdownMenuRadioItem value="all" closeOnClick>
+                      {t('workbench.connections.allGroups')}
+                    </DropdownMenuRadioItem>
+                    <DropdownMenuSeparator inset className="my-1" />
                     {groups.map((group) => (
-                      <SelectItem key={group} value={group}>
-                        {group}
-                      </SelectItem>
+                      <DropdownMenuRadioItem key={group} value={group} closeOnClick>
+                        <span className="min-w-0 truncate">{formatGroup(group)}</span>
+                      </DropdownMenuRadioItem>
                     ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
             {tags.length > 0 && (
               <DropdownMenu>
@@ -328,7 +379,7 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
                       {t('workbench.connections.allTags')}
                     </DropdownMenuCheckboxItem>
                   </DropdownMenuGroup>
-                  <DropdownMenuSeparator />
+                  <DropdownMenuSeparator inset className="my-1" />
                   <DropdownMenuGroup>
                     {tags.map(tag => (
                       <DropdownMenuCheckboxItem key={tag} checked={activeTags.includes(tag)} closeOnClick={false}
@@ -361,6 +412,17 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
                 title={t('workbench.connections.empty')}
                 description={t('workbench.connections.emptyDescription')}
                 icon={<MonitorIcon className="size-5" />}
+                action={onSyncSshConfig ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={onSyncSshConfig}
+                    disabled={syncingSshConfig}
+                  >
+                    <RefreshCwIcon data-icon="inline-start" className={cn(syncingSshConfig && 'animate-spin')} />
+                    {t('workbench.connections.syncSshConfig')}
+                  </Button>
+                ) : undefined}
               />
             ) : filteredProfiles.length === 0 ? (
               <PanelEmptyState
@@ -608,6 +670,7 @@ const ConnectionCard = React.memo<ConnectionCardProps>(
     const { t } = useI18n();
     const displayName = profile.name.trim() || profile.host;
     const tags = profile.tags ?? [];
+    const groupLabel = formatConnectionGroupLabel(profile.group, t('workbench.connections.sshConfigGroup'));
     const authLabel = t(`connection.form.auth.${profile.authMethod}`);
     const AuthIcon = AUTH_METHOD_ICONS[profile.authMethod];
 
@@ -639,9 +702,19 @@ const ConnectionCard = React.memo<ConnectionCardProps>(
             </Tooltip>
             {profile.jumpHost && <Badge variant="secondary" className={cn('min-w-0 max-w-24 shrink',
               WORKBENCH_TAG_TONES.indigo,
-              (profile.group || tags.length > 0) && 'hidden @min-[25rem]/connection-card:inline-flex',
+              (groupLabel || tags.length > 0) && 'hidden @min-[25rem]/connection-card:inline-flex',
             )}><span className="truncate">{t('connection.form.jumpHost')}</span></Badge>}
-            {profile.group && <Badge variant="secondary" className="min-w-0 max-w-[min(6rem,40%)] shrink-0"><ConnectionText text={profile.group} /></Badge>}
+            {groupLabel && (
+              <Badge
+                variant="secondary"
+                className={cn(
+                  'min-w-0 shrink-0',
+                  profile.jumpHost || tags.length > 0 ? 'max-w-[min(6rem,40%)]' : 'max-w-24',
+                )}
+              >
+                <ConnectionText text={groupLabel} />
+              </Badge>
+            )}
             {tags[0] && (
               <Badge variant="secondary" className={cn('min-w-0 max-w-24 shrink',
                 getWorkbenchTagToneClass(tags[0]),
@@ -823,13 +896,14 @@ const ConnectionTableRow = React.memo<ConnectionTableRowProps>(
               </span>
             </TableCell>
           );
-        case 'group':
+        case 'group': {
+          const groupLabel = formatConnectionGroupLabel(profile.group, t('workbench.connections.sshConfigGroup'));
           return (
             <TableCell key="group" className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[44rem]:table-cell')}>
-              {profile.group?.trim() ? (
+              {groupLabel ? (
                 <div className="flex min-w-0 flex-nowrap items-center">
                   <Badge variant="secondary" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'min-w-0 max-w-full bg-muted/80 text-foreground/85')}>
-                    <ConnectionText text={profile.group.trim()} />
+                    <ConnectionText text={groupLabel} />
                   </Badge>
                 </div>
               ) : (
@@ -837,6 +911,7 @@ const ConnectionTableRow = React.memo<ConnectionTableRowProps>(
               )}
             </TableCell>
           );
+        }
         case 'tags':
           return (
             <TableCell key="tags" className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[58rem]:table-cell')}>

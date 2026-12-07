@@ -30,6 +30,7 @@ import {
 import { Kbd } from '@/components/ui/kbd';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
+import { formatConnectionGroupLabel } from '@/lib/connections/connection-import';
 import { cn } from '@/lib/utils';
 import type { ConnectionProfile, LocalTerminalOptions, LocalTerminalProfile } from '@/types';
 
@@ -85,6 +86,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
 
   const profileCommands = useMemo<SessionCommand[]>(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase();
+    const sshConfigGroupLabel = t('workbench.connections.sshConfigGroup');
     const matches = (profile: ConnectionProfile): boolean => {
       if (!normalizedQuery) return true;
       return [
@@ -92,6 +94,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
         profile.host,
         profile.username,
         profile.group,
+        formatConnectionGroupLabel(profile.group, sshConfigGroupLabel),
         ...(profile.tags ?? []),
       ]
         .filter(Boolean)
@@ -221,7 +224,10 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   const renderProfileCommand = ({ command, index }: IndexedSessionCommand): React.ReactNode => {
     if (command.kind !== 'profile') return null;
     const isSelected = index === selectedIndex;
-    const group = command.profile.group?.trim();
+    const group = formatConnectionGroupLabel(
+      command.profile.group,
+      t('workbench.connections.sshConfigGroup'),
+    );
     const rawTags = [...new Set((command.profile.tags ?? []).map((tag) => tag.trim()).filter(Boolean))];
     const tags = normalizedQuery
       ? [...rawTags].sort((left, right) => {

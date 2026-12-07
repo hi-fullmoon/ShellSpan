@@ -27,10 +27,14 @@ import { useConnectSession } from '@/hooks/useConnectSession';
 import { useSftpConnectionOpener } from '@/hooks/useSftpConnectionOpener';
 import { ConnectionImportDialog } from './connection-import-dialog';
 import {
+  OPENSSH_CONFIG_PATH,
   buildConnectionImportPreview,
   exportConnections,
   importConnectionsTransactionally,
+  isOpenSshConfigNotFoundError,
   parseConnectionImport,
+  parseOpenSshConfig,
+  syncOpenSshConfigProfiles,
   type ConnectionImportPreview,
 } from '@/lib/connections/connection-import';
 import {
@@ -57,7 +61,7 @@ const Workbench: React.FC<WorkbenchProps> = ({
   onRequestExit = () => undefined,
 }) => {
   const { t } = useI18n();
-  const { error: showError, success: showSuccess } = useToast();
+  const { error: showError, info: showInfo, success: showSuccess } = useToast();
   const activeTab = useAppStore((state) => state.activeWorkbenchTab);
   const setActiveTab = useAppStore((state) => state.setActiveWorkbenchTab);
   const openSettings = useAppStore((state) => state.openSettings);
@@ -74,6 +78,8 @@ const Workbench: React.FC<WorkbenchProps> = ({
   const [importCandidates, setImportCandidates] = useState<ConnectionImportPreview[]>([]);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [syncingSshConfig, setSyncingSshConfig] = useState(false);
+  const syncingSshConfigRef = useRef(false);
   const { connect } = useConnectSession();
   const {
     open: openSftpConnection,
@@ -283,6 +289,78 @@ const Workbench: React.FC<WorkbenchProps> = ({
     }
   }, [showError, showSuccess, t]);
 
+  const handleSyncSshConfig = useCallback(async (): Promise<void> => {
+    if (syncingSshConfigRef.current) return;
+    syncingSshConfigRef.current = true;
+    setSyncingSshConfig(true);
+    try {
+      let content: string;
+      try {
+        content = await invokeReadTextFile(OPENSSH_CONFIG_PATH);
+      } catch (error) {
+        if (isOpenSshConfigNotFoundError(error)) {
+          showError(t('workbench.connections.syncSshConfigNotFound'));
+        } else {
+          logger.error('failed to read ~/.ssh/config', error);
+          showError(t('workbench.connections.syncSshConfigFailed'));
+        }
+        return;
+      }
+
+      const candidates = parseOpenSshConfig(content);
+      if (candidates.length === 0) {
+        showInfo(t('workbench.connections.syncSshConfigEmpty'));
+        return;
+      }
+
+      const keychainState = useKeychainStore.getState();
+      if (!keychainState.initialized) {
+        await keychainState.hydrate();
+      }
+
+      const result = await syncOpenSshConfigProfiles(candidates, {
+        existingProfiles: useProfileStore.getState().profiles,
+        existingKeys: useKeychainStore.getState().keys,
+        getKey: (id) => useKeychainStore.getState().getKey(id),
+        readTextFile: invokeReadTextFile,
+        addKey: (key) => useKeychainStore.getState().addKey(key),
+        removeKey: (id) => useKeychainStore.getState().removeKey(id),
+        addProfile: (profile) => useProfileStore.getState().addProfile(profile),
+        updateProfile: (id, updates) => useProfileStore.getState().updateProfile(id, updates),
+        removeProfile: (id) => useProfileStore.getState().removeProfile(id),
+        onIdentityFileError: (identityFile, error) => {
+          logger.warn(`skipped unreadable IdentityFile ${identityFile} during ~/.ssh/config sync`, error);
+        },
+        onRollbackError: (resource, id, error) => {
+          logger.error(`failed to roll back synced ${resource} ${id}`, error);
+        },
+      });
+
+      const added = result.addedIds.length;
+      const updated = result.updatedIds.length;
+      const skipped = result.skippedNames.length;
+      const unchanged = result.unchangedIds.length;
+
+      if (added > 0 && updated > 0) {
+        showSuccess(t('workbench.connections.syncSshConfigAddedAndUpdated', { added, updated }));
+      } else if (added > 0) {
+        showSuccess(t('workbench.connections.syncSshConfigAdded', { count: added }));
+      } else if (updated > 0) {
+        showSuccess(t('workbench.connections.syncSshConfigUpdated', { count: updated }));
+      } else if (skipped > 0 && unchanged === 0) {
+        showInfo(t('workbench.connections.syncSshConfigSkipped', { count: skipped }));
+      } else {
+        showSuccess(t('workbench.connections.syncSshConfigUpToDate'));
+      }
+    } catch (error) {
+      logger.error('failed to sync ~/.ssh/config', error);
+      showError(t('workbench.connections.syncSshConfigFailed'));
+    } finally {
+      syncingSshConfigRef.current = false;
+      setSyncingSshConfig(false);
+    }
+  }, [showError, showInfo, showSuccess, t]);
+
   const handleImportSelected = useCallback(async (ids: string[]): Promise<void> => {
     const selected = importCandidates.filter((candidate) => ids.includes(candidate.id));
     setImporting(true);
@@ -337,6 +415,8 @@ const Workbench: React.FC<WorkbenchProps> = ({
               onToggleFavorite={(profile) => void handleToggleFavorite(profile)}
               onImport={() => void handleOpenImport()}
               onExport={() => void handleExport()}
+              onSyncSshConfig={() => void handleSyncSshConfig()}
+              syncingSshConfig={syncingSshConfig}
             />
           )}
           {activeTab === 'portForwards' && <PortForwardPanel />}

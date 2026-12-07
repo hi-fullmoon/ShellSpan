@@ -112,7 +112,7 @@ describe('ConnectionList', () => {
     />);
     expect(screen.getByText('192.168.1.1')).toHaveClass('font-medium');
     expect(screen.getByLabelText('connection.form.auth.key').querySelector('svg')).toBeInTheDocument();
-    expect(screen.getByText('Work').closest('[data-slot="badge"]')).not.toBeNull();
+    expect(screen.getByText('Work').closest('[data-slot="badge"]')).toHaveClass('max-w-24');
     expect(screen.getByLabelText('connection.form.auth.key').parentElement).toHaveClass('min-w-0', 'flex-nowrap');
     expect(screen.getByLabelText('connection.form.auth.key').parentElement).not.toHaveClass('shrink-0');
   });
@@ -135,7 +135,7 @@ describe('ConnectionList', () => {
     const names = () => Array.from(container.querySelectorAll('[data-connection-text="name"]')).map(el => el.textContent);
     expect(screen.queryByRole('button', { name: 'workbench.connections.sortLabel' })).not.toBeInTheDocument();
     expect(names()).toEqual(['Zulu', 'Alpha', 'Beta']);
-    const groupTrigger = screen.getByRole('combobox', { name: 'workbench.connections.groupFilter' });
+    const groupTrigger = screen.getByRole('button', { name: 'workbench.connections.groupFilter' });
     expect(groupTrigger).toHaveClass('h-6', 'max-w-40', 'min-w-0', 'gap-1');
     const separator = groupTrigger.previousElementSibling;
     expect(separator).toHaveAttribute('data-slot', 'separator');
@@ -143,7 +143,7 @@ describe('ConnectionList', () => {
     expect(separator).toHaveClass('mx-0.5', 'h-3', 'data-vertical:self-center');
     expect(groupTrigger).not.toHaveClass('ml-auto', 'w-40', 'border', 'bg-accent');
     expect(groupTrigger).toHaveTextContent('workbench.connections.allGroups');
-    expect(groupTrigger.querySelector('[data-slot="select-value"]')).toHaveClass('truncate');
+    expect(within(groupTrigger).getByText('workbench.connections.allGroups')).toHaveClass('min-w-0', 'truncate');
     expect(groupTrigger.querySelector('[data-icon="inline-start"]')).not.toBeInTheDocument();
     expect(groupTrigger.querySelector('[data-icon="inline-end"]')).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: 'workbench.connections.connectTerminal' })[0]);
@@ -155,8 +155,15 @@ describe('ConnectionList', () => {
       expect(names()).toEqual(['Zulu', 'Alpha']);
     }
     fireEvent.click(screen.getByRole('button', { name: 'workbench.connections.filter.all' }));
-    await userEvent.click(screen.getByRole('combobox', { name: 'workbench.connections.groupFilter' }));
-    await userEvent.click(await screen.findByRole('option', { name: 'team' }));
+    await userEvent.click(groupTrigger);
+    const groupMenu = await screen.findByRole('menu');
+    expect(groupMenu).toHaveClass('w-max', 'max-w-[min(16rem,var(--available-width))]');
+    expect(groupMenu.querySelector('[data-slot="dropdown-menu-separator"]')).toHaveAttribute('data-inset', 'true');
+    expect(screen.getByRole('menuitemradio', { name: 'workbench.connections.allGroups' })).toBeChecked();
+    const teamGroupItem = screen.getByRole('menuitemradio', { name: 'team' });
+    expect(within(teamGroupItem).getByText('team')).toHaveClass('min-w-0', 'truncate');
+    await userEvent.click(teamGroupItem);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     expect(groupTrigger).toHaveTextContent('team');
     expect(groupTrigger).toHaveClass('bg-accent', 'text-accent-foreground');
     expect(names()).toEqual(['Zulu', 'Alpha']);
@@ -183,7 +190,9 @@ describe('ConnectionList', () => {
     expect(trigger).toHaveTextContent('workbench.connections.allTags');
     await userEvent.click(trigger);
     const productionTag = await screen.findByRole('menuitemcheckbox', { name: 'production' });
-    expect(screen.getByRole('menu')).toHaveClass('w-max', 'max-w-[min(16rem,var(--available-width))]');
+    const tagMenu = screen.getByRole('menu');
+    expect(tagMenu).toHaveClass('w-max', 'max-w-[min(16rem,var(--available-width))]');
+    expect(tagMenu.querySelector('[data-slot="dropdown-menu-separator"]')).toHaveAttribute('data-inset', 'true');
     expect(within(productionTag).getByText('production')).toHaveClass('min-w-0', 'truncate');
     expect(within(productionTag).getByText('production')).not.toHaveAttribute('title');
     await userEvent.click(productionTag);
@@ -197,8 +206,8 @@ describe('ConnectionList', () => {
     expect(names()).toEqual(['Alpha', 'Beta', 'Gamma']);
     await userEvent.keyboard('{Escape}');
     expect(trigger).toHaveFocus();
-    await userEvent.click(screen.getByRole('combobox', { name: 'workbench.connections.groupFilter' }));
-    await userEvent.click(await screen.findByRole('option', { name: 'Work' }));
+    await userEvent.click(screen.getByRole('button', { name: 'workbench.connections.groupFilter' }));
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Work' }));
     expect(names()).toEqual(['Alpha', 'Gamma']);
     await userEvent.click(screen.getByRole('button', { name: 'workbench.connections.filter.favorites' }));
     expect(names()).toEqual(['Alpha']);
@@ -1204,5 +1213,100 @@ describe('ConnectionList', () => {
 
     expect(onOpenAgentSecurity).toHaveBeenCalledTimes(1);
     expect(onOpenAgentSecurity).toHaveBeenCalledWith(profile);
+  });
+
+  it('exposes ~/.ssh/config sync in the more-actions menu and empty state', () => {
+    const onSyncSshConfig = vi.fn();
+    const { rerender } = render(
+      <ConnectionList
+        profiles={[]}
+        initialized
+        onAdd={() => {}}
+        onEdit={() => {}}
+        onDelete={() => {}}
+        onConnectTerminal={() => {}}
+        onConnectSftp={() => {}}
+        onDuplicate={() => {}}
+        onToggleFavorite={() => {}}
+        onImport={() => {}}
+        onExport={() => {}}
+        onSyncSshConfig={onSyncSshConfig}
+      />,
+    );
+
+    const more = screen.getByRole('button', { name: 'workbench.connections.actions' });
+    const headerActions = more.closest('[data-slot="workbench-page-header-actions"]') as HTMLElement;
+    expect(within(headerActions).queryByRole('button', { name: 'workbench.connections.syncSshConfig' })).not.toBeInTheDocument();
+
+    const emptySyncButton = screen.getByRole('button', { name: 'workbench.connections.syncSshConfig' });
+    expect(emptySyncButton).toHaveAttribute('data-variant', 'outline');
+    expect(emptySyncButton).toHaveClass('h-8', 'gap-1');
+    fireEvent.click(emptySyncButton);
+    expect(onSyncSshConfig).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(more);
+    const syncMenuItem = screen.getByRole('menuitem', { name: 'workbench.connections.syncSshConfig' });
+    expect(syncMenuItem).toBeInTheDocument();
+    fireEvent.click(syncMenuItem);
+    expect(onSyncSshConfig).toHaveBeenCalledTimes(2);
+
+    rerender(
+      <ConnectionList
+        profiles={[makeProfile()]}
+        initialized
+        onAdd={() => {}}
+        onEdit={() => {}}
+        onDelete={() => {}}
+        onConnectTerminal={() => {}}
+        onConnectSftp={() => {}}
+        onDuplicate={() => {}}
+        onToggleFavorite={() => {}}
+        onImport={() => {}}
+        onExport={() => {}}
+        onSyncSshConfig={onSyncSshConfig}
+        syncingSshConfig={true}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: 'workbench.connections.syncSshConfig' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'workbench.connections.actions' }));
+    const busyMenuItem = screen.getByRole('menuitem', { name: 'workbench.connections.syncSshConfig' });
+    expect(busyMenuItem).toHaveAttribute('aria-disabled', 'true');
+    expect(busyMenuItem.querySelector('svg')).toHaveClass('animate-spin');
+  });
+
+  it('displays the localized label for synced SSH Config groups in cards, filter menu, and search', async () => {
+    render(
+      <ConnectionList
+        profiles={[
+          makeProfile({ id: 'p-ssh', name: 'abu-server', group: 'SSH Config' }),
+          makeProfile({ id: 'p-work', name: 'work-box', group: 'Work' }),
+        ]}
+        initialized
+        onAdd={() => {}}
+        onEdit={() => {}}
+        onDelete={() => {}}
+        onConnectTerminal={() => {}}
+        onConnectSftp={() => {}}
+        onDuplicate={() => {}}
+        onToggleFavorite={() => {}}
+        onImport={() => {}}
+        onExport={() => {}}
+      />,
+    );
+
+    expect(screen.getByText('workbench.connections.sshConfigGroup')).toBeInTheDocument();
+    expect(screen.queryByText('SSH Config')).not.toBeInTheDocument();
+
+    const groupTrigger = screen.getByRole('button', { name: 'workbench.connections.groupFilter' });
+    fireEvent.click(groupTrigger);
+    const sshGroupOption = await screen.findByRole('menuitemradio', {
+      name: 'workbench.connections.sshConfigGroup',
+    });
+    fireEvent.click(sshGroupOption);
+
+    expect(screen.getByText('abu-server')).toBeInTheDocument();
+    expect(screen.queryByText('work-box')).not.toBeInTheDocument();
+    expect(groupTrigger).toHaveTextContent('workbench.connections.sshConfigGroup');
   });
 });
