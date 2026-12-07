@@ -115,8 +115,8 @@ describe('TerminalCommandBlockOverlay', () => {
     const diagnoseButton = screen.getByRole('button', { name: 'terminal.commandBlock.diagnose' });
     expect(copyButton).toHaveAttribute('data-variant', 'ghost');
     expect(diagnoseButton).toHaveAttribute('data-variant', 'soft');
-    expect(copyButton.querySelector('svg')).toHaveAttribute('data-icon', 'inline-start');
-    expect(diagnoseButton.querySelector('svg')).toHaveAttribute('data-icon', 'inline-start');
+    expect(copyButton.querySelector('svg')).toBeNull();
+    expect(diagnoseButton.querySelector('svg')).toBeNull();
     const failedTitle = screen.getByText('terminal.commandBlock.result:{"code":2,"seconds":"0.3"}').closest('[data-slot="popover-title"]');
     expect(failedTitle).toHaveClass('text-destructive', 'tabular-nums', 'gap-1');
     expect(failedTitle).not.toHaveClass('bg-destructive/10');
@@ -161,8 +161,8 @@ describe('TerminalCommandBlockOverlay', () => {
     const diagnoseButton = screen.getByRole('button', { name: 'terminal.commandBlock.diagnose' });
     expect(copyButton).toHaveAttribute('data-variant', 'ghost');
     expect(diagnoseButton).toHaveAttribute('data-variant', 'ghost');
-    expect(copyButton.querySelector('svg')).toHaveAttribute('data-icon', 'inline-start');
-    expect(diagnoseButton.querySelector('svg')).toHaveAttribute('data-icon', 'inline-start');
+    expect(copyButton.querySelector('svg')).toBeNull();
+    expect(diagnoseButton.querySelector('svg')).toBeNull();
 
     const title = screen.getByText('terminal.commandBlock.result:{"code":0,"seconds":"0.2"}').closest('[data-slot="popover-title"]');
     const content = title?.closest('[data-slot="popover-content"]');
@@ -209,5 +209,33 @@ describe('TerminalCommandBlockOverlay', () => {
     expect(content).toHaveClass('flex-col', 'items-start', 'w-fit');
     expect(content).not.toHaveClass('flex-row');
     expect(content?.querySelector('[data-slot="separator"]')).toBeNull();
+  });
+
+  it('positions the command dot clear of the 2px divider overhang and centered inside the 14px left gutter', async () => {
+    await new Promise<void>((resolve) => {
+      terminal.write('\u001b]133;A\u0007$ pwd\r\n\u001b]133;C;ShellSpan=5\u0007/srv\r\n\u001b]133;D;0;ShellSpan=5\u0007', resolve);
+    });
+    tracker.update({
+      sessionId: 's1',
+      terminalSessionId: 'ts1',
+      terminalGeneration: 1,
+      commandId: 5,
+      phase: 'completed',
+      startedAt: 1,
+      exitCode: 0,
+      durationMs: 100,
+      cwd: '/srv',
+    });
+
+    const { container } = render(<TerminalCommandBlockOverlay terminal={terminal} sessionId="s1" />);
+
+    const trigger = await screen.findByRole('button', {
+      name: 'terminal.commandBlock.result:{"code":0,"seconds":"0.1"}',
+    });
+    const overlay = container.querySelector<HTMLElement>('[data-terminal-command-overlay]');
+    expect(overlay).toHaveClass('left-0.5', 'w-2.5');
+    expect(overlay).not.toHaveClass('left-0', 'w-1.5');
+    expect(trigger).toHaveClass('w-2.5');
+    expect(trigger).not.toHaveClass('w-1.5');
   });
 });

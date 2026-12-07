@@ -1090,7 +1090,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           inputLocked={inputLocked}
         />
       )}
-      <div className="relative min-h-0 flex-1 pl-1.5"
+      <div className="relative min-h-0 flex-1 pl-2.5"
         style={{ backgroundColor: terminalSurfaceStyle.backgroundColor }}>
         {activeLease && !activeLease.waitingForUserAction && (
           <>

@@ -581,4 +581,40 @@ describe('TerminalSideTabBar', () => {
     expect(onNewTabClick).toHaveBeenCalledTimes(1);
     expect(onNewTabClick).toHaveBeenCalledWith();
   });
+
+  it('limits the resize divider overhang into the terminal pane to 2px on both left and right docks', () => {
+    const sessions = [makeSession('s1', 'prod-web')];
+
+    const { rerender } = render(
+      <TerminalSideTabBar
+        position="left"
+        sessions={sessions}
+        activeSessionId="s1"
+        groups={null}
+        onNewTabClick={vi.fn()}
+        onTabActivate={vi.fn()}
+        onTabReorder={vi.fn()}
+      />,
+    );
+
+    const leftDivider = screen.getByRole('separator', { name: 'terminal.tab.resizeSidebar' });
+    expect(leftDivider).toHaveClass('before:w-2', 'before:-right-0.5');
+    expect(leftDivider).not.toHaveClass('before:left-1/2', 'before:-translate-x-1/2', 'before:-left-0.5');
+
+    rerender(
+      <TerminalSideTabBar
+        position="right"
+        sessions={sessions}
+        activeSessionId="s1"
+        groups={null}
+        onNewTabClick={vi.fn()}
+        onTabActivate={vi.fn()}
+        onTabReorder={vi.fn()}
+      />,
+    );
+
+    const rightDivider = screen.getByRole('separator', { name: 'terminal.tab.resizeSidebar' });
+    expect(rightDivider).toHaveClass('before:w-2', 'before:-left-0.5');
+    expect(rightDivider).not.toHaveClass('before:left-1/2', 'before:-translate-x-1/2', 'before:-right-0.5');
+  });
 });

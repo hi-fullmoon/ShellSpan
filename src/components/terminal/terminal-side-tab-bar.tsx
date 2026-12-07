@@ -1327,7 +1327,8 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
       className={cn(
         RESIZABLE_HANDLE_CLASS_NAME,
         splitPaneDividerClassName('horizontal', 'default'),
-        'relative w-[0.5px] shrink-0 cursor-col-resize touch-none before:absolute before:inset-y-0 before:left-1/2 before:w-2 before:-translate-x-1/2',
+        'relative w-[0.5px] shrink-0 cursor-col-resize touch-none before:absolute before:inset-y-0 before:w-2',
+        position === 'left' ? 'before:-right-0.5' : 'before:-left-0.5',
       )}
       onPointerEnter={() => { if (!resizeDragRef.current) setSeparatorState('hover'); }}
       onPointerLeave={() => { if (!resizeDragRef.current) setSeparatorState(undefined); }}
