@@ -14,6 +14,7 @@ import { useAiDraftStore } from '@/stores/aiDraftStore';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAppStore } from '@/stores/appStore';
 import { useFocusStore } from '@/stores/focusStore';
+import { useTerminalStore } from '@/stores/terminalStore';
 import { resolveTerminalTheme } from './registry/terminal-registry';
 import { subscribeTerminalCommandTrackers, terminalCommandTracker } from './terminal-command-activity';
 
@@ -36,6 +37,7 @@ export function TerminalCommandBlockOverlay({ terminal, sessionId }: { terminal:
   const [visible, setVisible] = useState<Array<{ block: TerminalCommandBlock; top: number }>>([]);
   const [compact, setCompact] = useState(false);
   const [copiedBlockId, setCopiedBlockId] = useState<number | null>(null);
+  const [openBlockId, setOpenBlockId] = useState<number | null>(null);
 
   useEffect(() => () => {
     if (copyTimer.current !== undefined) clearTimeout(copyTimer.current);
@@ -129,7 +131,7 @@ export function TerminalCommandBlockOverlay({ terminal, sessionId }: { terminal:
     return contents;
   };
 
-  return <div ref={bounds} className="pointer-events-none absolute inset-y-0 left-0 w-2.5" data-terminal-command-overlay>
+  return <div ref={bounds} className="pointer-events-none absolute inset-y-0 left-0 w-1.5" data-terminal-command-overlay>
     {visible.map(({ block, top }) => {
       const lifecycle = block.lifecycle!;
       const running = lifecycle.phase === 'running';
@@ -139,8 +141,8 @@ export function TerminalCommandBlockOverlay({ terminal, sessionId }: { terminal:
       });
       const copied = copiedBlockId === block.id;
       return <div key={block.id} className="pointer-events-auto absolute left-0 -translate-y-1/2" style={{ top }}>
-        <Popover>
-          <PopoverTrigger openOnHover delay={300} aria-label={label} className="group/command-dot grid h-4 w-2.5 cursor-pointer place-items-center rounded-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring">
+        <Popover open={openBlockId === block.id} onOpenChange={(next) => setOpenBlockId(next ? block.id : (current) => (current === block.id ? null : current))}>
+          <PopoverTrigger openOnHover delay={300} aria-label={label} className="group/command-dot grid h-4 w-1.5 cursor-pointer place-items-center rounded-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring">
             <span aria-hidden="true"
               style={running ? { backgroundColor: runningDotColor } : undefined}
               className={cn('size-1.5 rounded-full ring-1 ring-black/15 transition-transform duration-150 group-hover/command-dot:scale-125 group-data-[popup-open]/command-dot:scale-125 dark:ring-white/20',
@@ -192,13 +194,20 @@ export function TerminalCommandBlockOverlay({ terminal, sessionId }: { terminal:
               <Button size="xs" variant={failed ? 'soft' : 'ghost'} disabled={!block.end} onClick={() => {
                 const output = read(block);
                 if (output === null) return;
-                const workspace = useFocusStore.getState().enabled ? 'focus' : 'terminal';
-                useAiDraftStore.getState().insertTerminalText(`${workspace}:${sessionId}`, [
+                setOpenBlockId(null);
+                const focusState = useFocusStore.getState();
+                const workspace = focusState.enabled ? 'focus' : 'terminal';
+                const ownerId = focusState.enabled ? (focusState.targetSessionId ?? sessionId) : sessionId;
+                useAiDraftStore.getState().insertTerminalText(`${workspace}:${ownerId}`, [
                   t('terminal.commandBlock.draft', { code: lifecycle.exitCode ?? 0, directory: lifecycle.cwd }),
                   output.slice(0, 16_000),
                   ...(output.length > 16_000 ? [t('terminal.commandBlock.truncated')] : []),
                 ].join('\n\n'));
-                useAiPanelStore.getState().setOpen(true, 'terminal');
+                if (!focusState.enabled) {
+                  useTerminalStore.getState().setActiveSession(sessionId);
+                  useAiPanelStore.getState().setOpen(true, 'terminal');
+                }
+                requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
               }}>
                 <SparklesIcon data-icon="inline-start" aria-hidden="true" className={cn(!failed && 'text-muted-foreground')} />
                 <span>{t('terminal.commandBlock.diagnose')}</span>

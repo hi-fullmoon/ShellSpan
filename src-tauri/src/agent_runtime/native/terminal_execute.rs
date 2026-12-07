@@ -440,6 +440,12 @@ impl TerminalExecuteRegistry {
                 .wait_until_terminal(INTERRUPT_SETTLEMENT_TIMEOUT)?
         };
         if !snapshot.phase.is_terminal() {
+            if registration.operation.is_started_foreground()? {
+                let _ = self
+                    .broker
+                    .mark_command_uncertain(session, &snapshot.command_id);
+                return Ok(());
+            }
             self.broker
                 .require_native_input_recovery(session, &registration.operation_id)?;
             return Err("TERMINAL_INPUT_RECOVERY_REQUIRED: native stop was not confirmed; no automatic replay".into());
@@ -1404,6 +1410,16 @@ impl TerminalExecuteRegistry {
             &registration,
             TerminalCommandRequestedSettlement::TakenOver,
         );
+        if result.is_ok() && registration.operation.is_started_foreground()? {
+            let handed_off = self.leases.release_for_uncertain_foreground_handoff(
+                session_id,
+                &registration.agent_session_id,
+                operation_id,
+            )?;
+            if handed_off {
+                return Ok(true);
+            }
+        }
         self.leases.release_after_takeover(
             session_id,
             &registration.agent_session_id,

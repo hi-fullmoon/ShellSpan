@@ -64,6 +64,7 @@ export interface TerminalTabIndicators {
   canUnpin: boolean;
   agentTarget: boolean;
   agentActiveInBackground: boolean;
+  agentWaitingForUser: boolean;
   broadcastTarget: boolean;
 }
 
@@ -91,6 +92,7 @@ export function useTerminalTabIndicators(
   );
   const broadcastLeased = inBroadcast && leaseState !== 'none';
   const agentActiveInBackground = !active && leaseState === 'active';
+  const agentWaitingForUser = !active && leaseState === 'handoff';
   const broadcastTarget = inBroadcast && !broadcastPreparing && !broadcastLeased && canReceiveTerminalBroadcast(session);
   return {
     canCancel,
@@ -98,6 +100,7 @@ export function useTerminalTabIndicators(
     canUnpin,
     agentTarget,
     agentActiveInBackground,
+    agentWaitingForUser,
     broadcastTarget,
   };
 }

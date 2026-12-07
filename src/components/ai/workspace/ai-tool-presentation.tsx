@@ -907,7 +907,7 @@ function TerminalSurface({ node, showCopyActions, scrollable, showInput, headerA
       data-background={isBackground || undefined}
     >
       <ToolSurfaceHeader className="ai-terminal-header" title={terminalTitle}>
-        {usingLive && liveOutput.truncated && !isAlternateScreen && (
+        {((usingLive && liveOutput.truncated) || (!usingLive && outputRecord?.truncated === true)) && !isAlternateScreen && (
           <span className="shrink-0 text-xs text-muted-foreground" data-ai-live-truncated="">
             {t('ai.workspace.tool.showingRecentOutput')}
           </span>
@@ -2750,6 +2750,16 @@ function StandardAiToolRow({
       ? readableSubagentTitle ?? subagentRoleLabel(subagentSummary.role, t)
       : toolDisplaySummary(node, t));
   const hasError = !node.recoveredByToolKey && (node.state === 'failed' || node.state === 'rejected');
+  const terminalNonZeroExitCode = variant === 'terminal' && !hasError && node.state === 'succeeded'
+    ? (() => {
+        const outputRec = asRecord(node.output);
+        const jobRec = asRecord(outputRec?.job);
+        const code = node.backgroundJob
+          ? node.backgroundJob.exitCode
+          : firstNumber(jobRec ?? outputRec, ['exitCode', 'exit_code', 'code']);
+        return code !== null && code !== 0 ? code : null;
+      })()
+    : null;
   const statusLabel = hasError ? t(stateKey) : null;
   const showStatusLabel = Boolean(statusLabel && summary !== statusLabel);
   const title = linkedJob
@@ -2844,11 +2854,16 @@ function StandardAiToolRow({
       >
         {summary}
       </span>
-      {(changeStat || showStatusLabel || node.durationMs !== null) && (
+      {(changeStat || showStatusLabel || terminalNonZeroExitCode !== null || node.durationMs !== null) && (
         <span className={cn('ai-tool-meta ml-2 inline-flex shrink-0 items-baseline gap-2 whitespace-nowrap', open && 'pt-0.5')}>
           {changeStat && <span className="ai-tool-diff-stat">{changeStat}</span>}
           {showStatusLabel && (
             <span className="ai-subagent-row-meta" data-state="failed">{statusLabel}</span>
+          )}
+          {terminalNonZeroExitCode !== null && (
+            <span className="ai-terminal-exit shrink-0" data-slot="ai-tool-row-exit-code">
+              {t('ai.workspace.tool.exitCode', { code: terminalNonZeroExitCode })}
+            </span>
           )}
           {node.durationMs !== null && (
             <span className="ai-tool-duration">{formatToolDuration(node.durationMs, t)}</span>

@@ -423,9 +423,19 @@ describe('TerminalPane', () => {
     expect(screen.getByTestId('agent-visible-terminal-aura')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'terminal.agentLease.takeover' }));
     expect(requestTakeover).toHaveBeenCalledOnce();
-    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
-    expect(terminal.getCustomKeyEventHandlers()[0](escape)).toBe(false);
-    expect(escape.defaultPrevented).toBe(true);
+    const firstEscape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    act(() => {
+      expect(terminal.getCustomKeyEventHandlers()[0](firstEscape)).toBe(false);
+    });
+    expect(firstEscape.defaultPrevented).toBe(true);
+    expect(requestTakeover).toHaveBeenCalledTimes(1);
+    expect(bar).toHaveTextContent('terminal.agentLease.pressEscAgainTakeover');
+
+    const secondEscape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    act(() => {
+      expect(terminal.getCustomKeyEventHandlers()[0](secondEscape)).toBe(false);
+    });
+    expect(secondEscape.defaultPrevented).toBe(true);
     expect(requestTakeover).toHaveBeenCalledTimes(2);
   });
 

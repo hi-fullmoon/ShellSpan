@@ -161,6 +161,10 @@ export function handleTerminalLeaderKeydown(event: KeyboardEvent): boolean {
   if (armed) {
     if (BARE_MODIFIER_KEYS.has(event.key)) return false;
     disarm();
+    // Pressing the leader key twice forwards a literal leader keystroke
+    // to the PTY (tmux send-prefix semantics) instead of triggering a
+    // bare sub-key that shares the same letter.
+    if (eventMatchesShortcut(event, shortcuts.terminalLeader)) return false;
     // Modifier combos belong to app shortcuts, not the leader namespace.
     if (event.altKey || event.metaKey) return false;
     const key = event.key === ' ' ? 'space' : event.key.toLowerCase();

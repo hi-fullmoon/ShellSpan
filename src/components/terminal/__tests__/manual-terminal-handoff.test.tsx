@@ -60,7 +60,7 @@ it('restores the terminal handoff after refresh without replaying the turn', () 
   expect(handoffBar).not.toHaveTextContent('输入锁定');
   expect(handoffBar).toHaveAttribute('data-layout', 'banner');
   expect(handoffBar.nextElementSibling?.querySelector('[data-terminal-measure-session]')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: '查看任务' })).toBeNull();
+  expect(screen.getByRole('button', { name: '查看任务' })).toBeVisible();
   expect(screen.queryByRole('button', { name: '停止并接管' })).toBeNull();
   expect(agentTerminalLeaseState.blocksUserInput(waiting.sessionId)).toBe(false);
   expect(agentTerminalLeaseState.get(waiting.sessionId)).toMatchObject({

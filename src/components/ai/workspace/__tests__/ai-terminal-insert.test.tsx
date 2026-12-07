@@ -4,6 +4,7 @@ import { agentTerminalLeaseState } from '@/components/terminal/agent-terminal-le
 import { terminalInputReadiness } from '@/components/terminal/terminal-input-readiness';
 import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { useAppStore } from '@/stores/appStore';
+import { useFocusStore } from '@/stores/focusStore';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import { insertCommandIntoTerminal, useTerminalInsertTarget } from '../ai-terminal-insert';
 
@@ -81,5 +82,27 @@ describe('ai-terminal-insert', () => {
     paste.mockClear();
     expect(insertCommandIntoTerminal('term-1', 'echo a\necho b')).toBe(false);
     expect(paste).not.toHaveBeenCalled();
+  });
+
+  it('reveals a collapsed Focus terminal on insert and blocks insertion when vim is attached', () => {
+    const focus = vi.fn();
+    const pasteUserText = vi.fn();
+    vi.spyOn(terminalRegistry, 'get').mockReturnValue({
+      terminal: { focus, paste: vi.fn() },
+      focus,
+      pasteUserText,
+      hasKnownCredentialPrompt: () => false,
+    } as unknown as ReturnType<typeof terminalRegistry.get>);
+
+    useFocusStore.setState({ enabled: true, terminalOpen: false, targetSessionId: 'term-1' });
+    expect(insertCommandIntoTerminal('term-1', 'ls -la')).toBe(true);
+    expect(useFocusStore.getState().terminalOpen).toBe(true);
+    expect(pasteUserText).toHaveBeenCalledWith('ls -la', false);
+
+    pasteUserText.mockClear();
+    useTerminalStore.setState({ sessions: [makeSession({ vimAttached: true })] });
+    expect(insertCommandIntoTerminal('term-1', 'ls -la')).toBe(false);
+    expect(pasteUserText).not.toHaveBeenCalled();
+    useFocusStore.setState({ enabled: false, terminalOpen: true, targetSessionId: null });
   });
 });

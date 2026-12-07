@@ -106,7 +106,8 @@ export function AgentPermissionSelector({
   const defaultMode = useAiSettingsStore((state) => state.agentPermissionMode);
   const terminalPreferredMode = useAgentPermissionStore((state) =>
     state.preferences[sessionId]?.mode);
-  const preferredMode = terminalPreferredMode ?? defaultMode;
+  const rawPreferredMode = terminalPreferredMode ?? defaultMode;
+  const preferredMode = rawPreferredMode === 'fullAccess' ? DEFAULT_AGENT_PERMISSION_MODE : rawPreferredMode;
   const setMode = useAgentPermissionStore((state) => state.setMode);
   const terminal = useTerminalStore((state) => state.sessions.find(
     (session) => session.sessionId === sessionId,
@@ -173,6 +174,8 @@ export function AgentPermissionSelector({
               variant={composer ? 'ghost' : 'outline'}
               size={composer ? 'xs' : 'sm'}
               className={cn(composer && 'ai-permission-trigger h-7 min-w-0 max-w-[154px] shrink-0 px-[7px]')}
+              data-permission-mode={visibleMode}
+              data-unsandboxed={String(!sandboxed)}
               disabled={disabled || !connected}
               aria-label={composer
                 ? t('agent.permission.composerAria', { mode: t(triggerLabel) })

@@ -138,7 +138,13 @@ export function AiQuestionSeat({ question, onAnswer, ...props }: Omit<AiQuestion
       const release = () => {
         clearTimeout(timer);
         if (feedbackTimerRef.current === timer) feedbackTimerRef.current = null;
+        const active = document.activeElement;
+        const shouldRestoreFocus = active instanceof Element
+          && Boolean(active.closest('[data-slot="ai-question-panel"]'));
         setSubmittingQuestion((current) => current === displayed ? null : current);
+        if (shouldRestoreFocus) {
+          requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
+        }
       };
       const feedback = new Promise<void>((resolve) => {
         timer = setTimeout(() => {

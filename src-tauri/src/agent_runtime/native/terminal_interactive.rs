@@ -629,17 +629,27 @@ fn contains_ascii_word(haystack: &str, word: &str) -> bool {
     false
 }
 
-fn screen_looks_credential_like(snapshot: &TerminalScreenSnapshot) -> bool {
-    let mut recent_nonempty = snapshot
-        .content
-        .iter()
-        .filter(|row| !row.trim().is_empty())
-        .rev()
-        .take(8)
-        .cloned()
-        .collect::<Vec<_>>();
-    recent_nonempty.push(snapshot.title.clone());
-    let visible = recent_nonempty.join(" ").to_ascii_lowercase();
+fn line_looks_like_credential_prompt(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let ends_like_prompt = trimmed.ends_with(':')
+        || trimmed.ends_with('：')
+        || trimmed.ends_with('?')
+        || trimmed.ends_with('？')
+        || trimmed.ends_with('>');
+    let has_prompt_phrase = lower.contains("[sudo]")
+        || lower.starts_with("enter ")
+        || lower.starts_with("input ")
+        || lower.contains("请输入")
+        || lower.contains("输入密码")
+        || lower.contains("输入口令")
+        || lower.contains("输入验证码");
+    if !ends_like_prompt && !has_prompt_phrase {
+        return false;
+    }
     [
         "password",
         "passphrase",
@@ -653,8 +663,18 @@ fn screen_looks_credential_like(snapshot: &TerminalScreenSnapshot) -> bool {
         "验证码",
     ]
     .iter()
-    .any(|marker| visible.contains(marker))
-        || contains_ascii_word(&visible, "otp")
+    .any(|marker| lower.contains(marker))
+        || contains_ascii_word(&lower, "otp")
+}
+
+fn screen_looks_credential_like(snapshot: &TerminalScreenSnapshot) -> bool {
+    snapshot
+        .content
+        .iter()
+        .filter(|row| !row.trim().is_empty())
+        .rev()
+        .take(3)
+        .any(|row| line_looks_like_credential_prompt(row))
 }
 
 fn sanitize_bracketed_paste(text: &str) -> String {

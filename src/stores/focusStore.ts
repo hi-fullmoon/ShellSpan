@@ -23,6 +23,7 @@ interface FocusState {
   leave: () => void;
   setTerminalOpen: (open: boolean) => void;
   setTarget: (sessionId: string) => boolean;
+  alignTargetForSession: (sessionId: string) => boolean;
   setBusy: (busy: boolean) => void;
   setConversation: (sessionId: string | null) => void;
   setSplit: (split: number) => void;
@@ -42,8 +43,19 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
     terminal.switchWorkspace('focus');
     const workspace = useTerminalStore.getState();
     const current = workspace.sessions.find(s => s.sessionId === workspace.activeSessionId && s.status === 'connected');
-    set(state => ({ enabled: true, hasOpened: true,
-      targetSessionId: state.hasOpened ? state.targetSessionId : current?.sessionId ?? null }));
+    set(state => {
+      const targetStillLive = Boolean(
+        state.targetSessionId
+        && workspace.sessions.some(s => s.sessionId === state.targetSessionId),
+      );
+      return {
+        enabled: true,
+        hasOpened: true,
+        targetSessionId: state.hasOpened && targetStillLive
+          ? state.targetSessionId
+          : current?.sessionId ?? null,
+      };
+    });
     useAppStore.getState().setActiveSection('terminal');
   },
   leave: () => {
@@ -55,6 +67,14 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
     const state = get();
     if (!state.enabled || state.busy
       || !useTerminalStore.getState().sessions.some(s => s.sessionId === sessionId && s.status === 'connected')) return false;
+    set({ targetSessionId: sessionId, terminalOpen: true });
+    useTerminalStore.getState().setActiveSession(sessionId);
+    return true;
+  },
+  alignTargetForSession: (sessionId) => {
+    const state = get();
+    if (!state.enabled
+      || !useTerminalStore.getState().sessions.some(s => s.sessionId === sessionId)) return false;
     set({ targetSessionId: sessionId, terminalOpen: true });
     useTerminalStore.getState().setActiveSession(sessionId);
     return true;

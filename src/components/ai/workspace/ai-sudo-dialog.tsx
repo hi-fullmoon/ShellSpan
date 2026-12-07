@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   CompactDialogBody,
@@ -18,6 +19,7 @@ import {
   respondToAgentSudoPrompt,
   type AgentSudoPromptEvent,
 } from '@/lib/ipc/tauri';
+import { cn } from '@/lib/utils';
 import { AI_CONTENT_CODE_CLASS } from './ai-style-classes';
 
 type SudoRequest = Extract<AgentSudoPromptEvent, { state: 'requested' }>;
@@ -40,11 +42,19 @@ export function AiSudoDialogHost() {
     };
   }, []);
   const request = requests[0];
-  return request ? <AiSudoDialog key={request.promptId} request={request} onRespond={respondToAgentSudoPrompt} /> : null;
+  return request ? (
+    <AiSudoDialog
+      key={request.promptId}
+      request={request}
+      queueCount={requests.length}
+      onRespond={respondToAgentSudoPrompt}
+    />
+  ) : null;
 }
 
-export function AiSudoDialog({ request, onRespond }: {
+export function AiSudoDialog({ request, queueCount = 1, onRespond }: {
   request: SudoRequest;
+  queueCount?: number;
   onRespond: (promptId: string, password: string | null) => Promise<void>;
 }) {
   const { t } = useI18n();
@@ -66,6 +76,7 @@ export function AiSudoDialog({ request, onRespond }: {
       submitting.current = false;
       setPending(false);
       toast.error(t('ai.workspace.sudo.submitFailed'));
+      requestAnimationFrame(() => input.current?.focus());
     }
   };
 
@@ -76,12 +87,28 @@ export function AiSudoDialog({ request, onRespond }: {
 
   return (
     <Dialog open disablePointerDismissal onOpenChange={(open) => { if (!open) void respond(null); }}>
-      <CompactDialogContent className="max-w-sm" showCloseButton={false} initialFocus={input}>
-        <CompactDialogHeader title={t('ai.workspace.sudo.title')} description={t('ai.workspace.sudo.description', {
-          account: `${request.username}@${host}:${request.port}`,
-        })} />
+      <CompactDialogContent className="max-w-md" showCloseButton={false} initialFocus={input}>
+        <CompactDialogHeader
+          title={queueCount > 1 ? (
+            <span className="inline-flex items-center gap-1.5">
+              <span>{t('ai.workspace.sudo.title')}</span>
+              <Badge variant="secondary" size="sm" className="tabular-nums">{`1 / ${queueCount}`}</Badge>
+            </span>
+          ) : t('ai.workspace.sudo.title')}
+          description={t('ai.workspace.sudo.description', {
+            account: `${request.username}@${host}:${request.port}`,
+          })}
+        />
         <CompactDialogBody>
-          <pre className={AI_CONTENT_CODE_CLASS}><code>{`sudo -- ${request.command}`}</code></pre>
+          <pre
+            className={cn(
+              AI_CONTENT_CODE_CLASS,
+              'max-h-48 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]',
+            )}
+            tabIndex={0}
+          >
+            <code>{`sudo -- ${request.command}`}</code>
+          </pre>
           <form id={formId} onSubmit={submit}>
             <FieldGroup>
               <Field>

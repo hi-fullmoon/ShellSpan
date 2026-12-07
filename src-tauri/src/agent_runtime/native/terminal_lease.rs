@@ -687,7 +687,7 @@ impl TerminalLeaseManager {
         operation: &Arc<crate::terminal_broker::TerminalCommandOperation>,
     ) -> Result<Option<crate::terminal_broker::TerminalCommandSnapshot>, String> {
         let (lease, snapshot) = {
-            let turn_guards = self
+            let mut turn_guards = self
                 .turn_guards
                 .lock()
                 .map_err(|_| TerminalLeaseError::Unavailable.to_string())?;
@@ -710,6 +710,9 @@ impl TerminalLeaseManager {
             };
             let lease = record.lease.clone();
             leases.remove(session_id);
+            if let Some(guard) = turn_guards.get_mut(session_id) {
+                guard.manual_input = true;
+            }
             (lease, snapshot)
         };
         let reason = TerminalLeaseReleaseReason::HandedOff;
@@ -726,7 +729,7 @@ impl TerminalLeaseManager {
         operation_id: &str,
     ) -> Result<bool, String> {
         let lease = {
-            let turn_guards = self
+            let mut turn_guards = self
                 .turn_guards
                 .lock()
                 .map_err(|_| TerminalLeaseError::Unavailable.to_string())?;
@@ -749,6 +752,9 @@ impl TerminalLeaseManager {
                 operation_id,
             )? {
                 return Ok(false);
+            }
+            if let Some(guard) = turn_guards.get_mut(session_id) {
+                guard.manual_input = true;
             }
             leases.remove(session_id).map(|record| record.lease)
         };

@@ -212,6 +212,11 @@ impl TerminalCommandOperation {
         Ok(self.lock()?.handed_off)
     }
 
+    pub(crate) fn is_started_foreground(&self) -> Result<bool, String> {
+        let data = self.lock()?;
+        Ok(data.lifecycle.started() && !data.lifecycle.ended())
+    }
+
     pub(crate) fn handed_off_and_ready(&self) -> Result<bool, String> {
         let data = self.lock()?;
         Ok(data.handed_off && data.lifecycle.ended() && data.native_editor_ready_confirmed)

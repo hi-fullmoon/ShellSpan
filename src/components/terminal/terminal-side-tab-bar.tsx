@@ -181,6 +181,7 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
     canUnpin,
     agentTarget,
     agentActiveInBackground,
+    agentWaitingForUser,
     broadcastTarget,
   } = useTerminalTabIndicators(session, active);
   const showTrailingIndicatorInActionSlot = !canUnpin && !canCancel
@@ -268,6 +269,14 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
         </span>
         {agentActiveInBackground && (session.pinned || session.pendingConnection) && (
           <TerminalAgentActiveIndicator label={t('terminal.agentLease.turnRunning')} />
+        )}
+        {agentWaitingForUser && (
+          <span
+            data-slot="terminal-agent-handoff-indicator"
+            role="img"
+            aria-label={t('terminal.agentLease.waitingForUserAction')}
+            className="size-2 shrink-0 rounded-full bg-app-warning motion-safe:animate-pulse"
+          />
         )}
         {session.readOnly && (
           <span data-terminal-input-lock className="inline-flex shrink-0 items-center text-muted-foreground">
@@ -470,6 +479,7 @@ const CollapsedSortableTab: React.FC<CollapsedSortableTabProps> = ({
   const {
     agentTarget,
     agentActiveInBackground,
+    agentWaitingForUser,
     broadcastTarget,
   } = useTerminalTabIndicators(session, active);
 
@@ -1012,8 +1022,16 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
   const draggingSession = draggingSessionId ? resolveTabSessionById(sessions, draggingSessionId) : null;
   const effectiveDraggingSessionId = draggingSession?.sessionId ?? draggingSessionId;
 
+  const confirmDialog = (
+    <TerminalTabCloseDialog
+      closingSession={closingSession}
+      onCancel={() => setClosingSessionId(null)}
+      onConfirm={confirmCloseSession}
+    />
+  );
+
   const shouldHide = !groups && !focusEnabled && sessions.length === 1 && terminalHideSingleTabBar && !sessions[0]?.pendingConnection;
-  if (shouldHide) return null;
+  if (shouldHide) return confirmDialog;
 
   const activeTab = sessions.find((session) => session.sessionId === activeSessionId);
   const canCloseCurrent = Boolean(activeTab && !activeTab.pendingConnection && !activeTab.reconnecting);
@@ -1096,14 +1114,6 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
 
   const ExpandIcon = position === 'right' ? ChevronsLeftIcon : ChevronsRightIcon;
   const CollapseIcon = position === 'right' ? ChevronsRightIcon : ChevronsLeftIcon;
-
-  const confirmDialog = (
-    <TerminalTabCloseDialog
-      closingSession={closingSession}
-      onCancel={() => setClosingSessionId(null)}
-      onConfirm={confirmCloseSession}
-    />
-  );
 
   const renderCollapsedSessionList = (
     listSessions: TerminalSession[],

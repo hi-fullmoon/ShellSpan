@@ -278,7 +278,7 @@ describe('AgentNotificationMonitor', () => {
     })).toBeNull();
   });
 
-  it('routes child subagent approvals to the root session and suppresses child completion notices', () => {
+  it('routes child subagent approvals directly to the child session and suppresses child completion notices', () => {
     const monitor = new AgentNotificationMonitor();
     monitor.observeSessionEvent({
       ...baseEvent({ seq: 1, sessionId: 'agent-parent' }),
@@ -303,9 +303,9 @@ describe('AgentNotificationMonitor', () => {
     });
     expect(childApproval).toMatchObject({
       kind: 'approval',
-      sessionId: 'agent-parent',
+      sessionId: 'agent-child',
       sessionTitle: 'Parent task',
-      target: { type: 'agentSession', agentSessionId: 'agent-parent' },
+      target: { type: 'agentSession', agentSessionId: 'agent-child' },
     });
 
     expect(monitor.observeSessionEvent({

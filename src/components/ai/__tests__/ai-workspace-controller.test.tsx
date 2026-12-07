@@ -320,9 +320,9 @@ it('uses remembered Agent controls for new sessions while historical sessions ke
   })));
 });
 
-it('displays and submits the persisted permission preference when a terminal predates preference subscription', async () => {
+it('displays and submits the persisted non-elevated permission preference without inheriting fullAccess globally', async () => {
   connectedTerminal();
-  useAiSettingsStore.setState({ agentPermissionMode: 'fullAccess' });
+  useAiSettingsStore.setState({ agentPermissionMode: 'requestApproval' });
   useAgentPermissionStore.setState({ preferences: {}, bindings: {} });
   const agent = adapter({
     submit: vi.fn(async (_sessionId, input) => ({
@@ -331,12 +331,12 @@ it('displays and submits the persisted permission preference when a terminal pre
   });
   const { result } = renderHook(() => useAiSessionController({ scope: 'terminal', adapter: agent }));
 
-  expect(result.current.selectedPermission).toBe('fullAccess');
+  expect(result.current.selectedPermission).toBe('requestApproval');
 
   act(() => { result.current.setDraft('Check the service'); result.current.submit('primary'); });
   await waitFor(() => expect(agent.submit).toHaveBeenCalledWith(null, expect.objectContaining({
     create: expect.objectContaining({ request: expect.objectContaining({
-      permissionMode: 'operator',
+      permissionMode: 'requestApproval',
     }) }),
   })));
 });
@@ -379,7 +379,7 @@ it('remembers permission changes made on a sandbox terminal bound to the active 
 
   expect(agent.setPermission).toHaveBeenCalledWith(base.summary.id, 'operator');
   expect(useAgentPermissionStore.getState().getMode('terminal-sandbox')).toBe('fullAccess');
-  expect(useAiSettingsStore.getState().agentPermissionMode).toBe('fullAccess');
+  expect(useAiSettingsStore.getState().agentPermissionMode).not.toBe('fullAccess');
 });
 
 it('keeps Ask session policy separate from remembered Agent controls', async () => {

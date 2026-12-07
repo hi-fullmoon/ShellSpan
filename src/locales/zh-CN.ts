@@ -1284,6 +1284,8 @@ export default {
   'terminal.agentLease.takeover': '停止并接管',
   'terminal.agentLease.takingOver': '正在接管…',
   'terminal.agentLease.takeoverFailed': '无法确认取消请求，请重试。',
+  'terminal.agentLease.pressEscAgainTakeover': '再按一次 Esc 停止并接管',
+  'terminal.agentLease.openTask': '查看任务',
   'terminal.acceptance.takeoverTitle': '终端接管验收',
   'terminal.acceptance.takeoverReady': '点击「开始验收」。接管按钮出现后，请按提示操作。',
   'terminal.acceptance.takeoverWaiting': '正在准备终端接管，请稍候。',

@@ -8,6 +8,7 @@ import {
   terminalSessionDisplayName,
 } from '@/lib/ai/terminal-insert';
 import { useAppStore } from '@/stores/appStore';
+import { useFocusStore } from '@/stores/focusStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 
 export interface TerminalInsertTarget {
@@ -32,12 +33,20 @@ export function insertCommandIntoTerminal(sessionId: string, code: string): bool
     preparing: terminalInputReadiness.isPreparing(sessionId),
     blockedByAgent: agentTerminalLeaseState.blocksUserInput(sessionId, session?.foregroundHandoffActive),
     hasTerminal: Boolean(controller?.terminal),
+    credentialPromptActive: typeof controller?.hasKnownCredentialPrompt === 'function'
+      ? controller.hasKnownCredentialPrompt()
+      : false,
   });
   if (!ready || !controller?.terminal) return false;
+  if (useFocusStore.getState().enabled && !useFocusStore.getState().terminalOpen) {
+    useFocusStore.getState().setTerminalOpen(true);
+  }
   useTerminalStore.getState().setActiveSession(sessionId);
   useAppStore.getState().setActiveSection('terminal');
-  controller.terminal.focus();
-  controller.terminal.paste(sanitized);
+  if (typeof controller.focus === 'function') controller.focus();
+  else controller.terminal.focus();
+  if (typeof controller.pasteUserText === 'function') controller.pasteUserText(sanitized, false);
+  else controller.terminal.paste(sanitized);
   return true;
 }
 
@@ -49,11 +58,16 @@ export async function activateVimBridgeInTerminal(sessionId: string): Promise<bo
     preparing: terminalInputReadiness.isPreparing(sessionId),
     blockedByAgent: agentTerminalLeaseState.blocksUserInput(sessionId, session?.foregroundHandoffActive),
     hasTerminal: Boolean(controller?.terminal),
+    allowVimAttached: true,
   });
   if (!ready || !controller?.terminal) return false;
+  if (useFocusStore.getState().enabled && !useFocusStore.getState().terminalOpen) {
+    useFocusStore.getState().setTerminalOpen(true);
+  }
   useTerminalStore.getState().setActiveSession(sessionId);
   useAppStore.getState().setActiveSection('terminal');
-  controller.terminal.focus();
+  if (typeof controller.focus === 'function') controller.focus();
+  else controller.terminal.focus();
   return controller.writeUserInput(`\x1b${VIM_BRIDGE_ACTIVATION_COMMAND}\r`, false);
 }
 

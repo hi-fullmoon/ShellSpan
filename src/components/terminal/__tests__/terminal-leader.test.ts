@@ -93,6 +93,17 @@ describe('terminal-leader', () => {
     document.removeEventListener('shellspan:close-terminal-tab', close);
   });
 
+  it('forwards a literal leader keypress when the leader is pressed twice (tmux send-prefix)', () => {
+    const broadcast = vi.fn();
+    document.addEventListener('shellspan:configure-terminal-broadcast', broadcast);
+
+    expect(handleTerminalLeaderKeydown(keydown({ key: 'b', ctrlKey: true }))).toBe(true);
+    expect(handleTerminalLeaderKeydown(keydown({ key: 'b', ctrlKey: true }))).toBe(false);
+    expect(broadcast).not.toHaveBeenCalled();
+
+    document.removeEventListener('shellspan:configure-terminal-broadcast', broadcast);
+  });
+
   it('dispatches broadcast and scroll-to-bottom leader commands', () => {
     const broadcast = vi.fn();
     const scrollBottom = vi.fn();

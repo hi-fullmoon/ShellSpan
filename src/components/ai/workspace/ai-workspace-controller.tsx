@@ -538,7 +538,7 @@ export function AiWorkspaceController({
             onReconnectTerminal={handleReconnectTerminal}
             onStopAndReconnect={handleStopAndReconnect}
             onSwitchDirect={focusMode || controller.selectedExecutionSurface === 'direct'
-              ? undefined : () => controller.selectExecutionSurface('direct')} />
+              ? undefined : () => controller.selectExecutionSurface('direct', { persistDefault: false })} />
         : undefined}
       </>}
       onDraftChange={controller.setDraft}

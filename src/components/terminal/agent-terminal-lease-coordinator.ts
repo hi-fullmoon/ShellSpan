@@ -17,6 +17,7 @@ import type { ClosedEvent } from '@/types';
 
 const logger = createLogger('agent-terminal-lease');
 export const TAKEOVER_CONFIRMATION_TIMEOUT_MS = 5_000;
+const INPUT_BLOCKED_DISMISS_MS = 2_500;
 
 function rootWorkspace(sessionId: string): TerminalWorkspace | undefined {
   if (sessionId.startsWith('focus-agent-')) return 'focus';
@@ -159,6 +160,16 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
     return true;
   };
 
+  const inputBlockedTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  const clearInputBlockedTimer = (sessionId: string): void => {
+    const timer = inputBlockedTimers.get(sessionId);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      inputBlockedTimers.delete(sessionId);
+    }
+  };
+
   const suppressTerminalInput = (
     agentSessionId: string,
     sessionId: string,
@@ -170,6 +181,18 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
         ...view,
         inputBlocked: true,
       }));
+      clearInputBlockedTimer(sessionId);
+      const operationId = current.operationId;
+      inputBlockedTimers.set(sessionId, setTimeout(() => {
+        inputBlockedTimers.delete(sessionId);
+        const latest = agentTerminalLeaseState.get(sessionId);
+        if (latest?.agentSessionId === agentSessionId && latest.operationId === operationId && latest.inputBlocked) {
+          agentTerminalLeaseState.update(sessionId, operationId, (view) => ({
+            ...view,
+            inputBlocked: false,
+          }));
+        }
+      }, INPUT_BLOCKED_DISMISS_MS));
     }
   }, () => !useTerminalStore.getState().sessions.find((session) => session.sessionId === sessionId)?.foregroundHandoffActive);
 
@@ -514,12 +537,23 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
       }
       if (lease.state === 'released' && lease.reason === 'handedOff') {
         markOperationReleased(lease.sessionId, lease.operationId);
+        clearInputBlockedTimer(lease.sessionId);
+        const pendingStop = pendingTurnStops.get(lease.agentSessionId);
         const active = activeLeases.get(lease.sessionId);
+        if (pendingStop) {
+          fencedTurns.set(lease.agentSessionId, currentTurns.get(lease.agentSessionId));
+        }
         if (active?.lease.operationId === lease.operationId) {
           cleanup(active, true);
           clearTurn(lease.agentSessionId);
         } else {
           clearTurn(lease.agentSessionId);
+        }
+        if (pendingStop) {
+          pendingStop.focusTerminal();
+          void invokeInterruptAgentRuntime({ sessionId: lease.agentSessionId }).catch((error) => {
+            logger.warn(`Failed to stop taken-over Agent turn ${lease.agentSessionId}`, error);
+          });
         }
         await refreshTerminalIntegrationState(lease.sessionId);
         return;
@@ -543,8 +577,21 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
         }
         return;
       }
+      if (lease.state === 'released' && lease.reason === 'takenOver') {
+        markOperationReleased(lease.sessionId, lease.operationId);
+        clearInputBlockedTimer(lease.sessionId);
+        const pendingStop = pendingTurnStops.get(lease.agentSessionId);
+        fencedTurns.set(lease.agentSessionId, currentTurns.get(lease.agentSessionId));
+        clearTurn(lease.agentSessionId);
+        pendingStop?.focusTerminal();
+        void invokeInterruptAgentRuntime({ sessionId: lease.agentSessionId }).catch((error) => {
+          logger.warn(`Failed to stop taken-over Agent turn ${lease.agentSessionId}`, error);
+        });
+        return;
+      }
       if (lease.state === 'released') {
         markOperationReleased(lease.sessionId, lease.operationId);
+        clearInputBlockedTimer(lease.sessionId);
         const active = activeLeases.get(lease.sessionId);
         if (active?.lease.operationId === lease.operationId) {
           // A command ending does not end the Agent turn. Keep the same input
@@ -713,14 +760,50 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
           if (useFocusStore.getState().enabled) useFocusStore.getState().setTerminalOpen(true);
         });
         // Switching sections can synchronously dispose or rebind a controller.
-        // Don't acknowledge a controller whose lease or identity changed.
+        // Reject explicitly instead of letting the backend stall for 5s.
         if (disposed || activeLeases.get(lease.sessionId) !== active
           || controller.sessionId !== lease.sessionId
-          || terminalRegistry.get(lease.sessionId) !== controller) return;
+          || terminalRegistry.get(lease.sessionId) !== controller) {
+          if (!disposed) {
+            try {
+              await invokeAgentTerminalLeaseReady({
+                sessionId: lease.sessionId,
+                agentSessionId: lease.agentSessionId,
+                operationId: lease.operationId,
+                terminalConnected: false,
+                outputListenerReady: false,
+                hasPendingUserInput: false,
+                hasUnverifiedUserSubmission: false,
+                hasCredentialPrompt: false,
+              });
+            } catch (error) {
+              logger.warn(`Failed to reject rebound Agent terminal lease ${lease.operationId}`, error);
+            }
+          }
+          return;
+        }
         controller.fit();
         if (disposed || activeLeases.get(lease.sessionId) !== active
           || controller.sessionId !== lease.sessionId
-          || terminalRegistry.get(lease.sessionId) !== controller) return;
+          || terminalRegistry.get(lease.sessionId) !== controller) {
+          if (!disposed) {
+            try {
+              await invokeAgentTerminalLeaseReady({
+                sessionId: lease.sessionId,
+                agentSessionId: lease.agentSessionId,
+                operationId: lease.operationId,
+                terminalConnected: false,
+                outputListenerReady: false,
+                hasPendingUserInput: false,
+                hasUnverifiedUserSubmission: false,
+                hasCredentialPrompt: false,
+              });
+            } catch (error) {
+              logger.warn(`Failed to reject rebound Agent terminal lease ${lease.operationId}`, error);
+            }
+          }
+          return;
+        }
       }
       const currentSession = useTerminalStore.getState().sessions.find(
         (session) => session.sessionId === lease.sessionId,
@@ -873,6 +956,8 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
       fencedTurns.clear();
       for (const pending of pendingTurnStops.values()) clearTimeout(pending.timer);
       pendingTurnStops.clear();
+      for (const timer of inputBlockedTimers.values()) clearTimeout(timer);
+      inputBlockedTimers.clear();
     },
   };
 }

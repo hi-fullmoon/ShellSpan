@@ -55,6 +55,9 @@ describe('AgentExecutionSurfaceSelector', () => {
       expect(trigger).toHaveAttribute('data-terminal-surface-state', state);
       expect(trigger).toHaveAttribute('data-real-terminal-state', state);
       expect(trigger).toHaveAttribute('aria-description', description);
+      const statusDot = trigger.querySelector('[data-slot="agent-execution-surface-status-dot"]');
+      if (state === 'busy' || state === 'unavailable') expect(statusDot).not.toBeNull();
+      else expect(statusDot).toBeNull();
 
       await userEvent.click(trigger);
       const option = await screen.findByRole('menuitemradio', { name: 'Visible command' });

@@ -162,12 +162,17 @@ describe('Agent permission selector', () => {
     expect(screen.getByRole('button', { name: 'agent.permission' })).toBeDisabled();
   });
 
-  it('displays the persisted permission preference when the terminal has no local preference snapshot yet', () => {
-    useAiSettingsStore.setState({ agentPermissionMode: 'fullAccess' });
+  it('displays the persisted non-elevated permission preference and blocks silent fullAccess inheritance', () => {
+    useAiSettingsStore.setState({ agentPermissionMode: 'requestApproval' });
     useAgentPermissionStore.setState({ preferences: {}, bindings: {} });
 
-    const { container } = render(<AgentPermissionSelector sessionId="session-1" variant="composer" />);
+    const { container, rerender } = render(<AgentPermissionSelector sessionId="session-1" variant="composer" />);
     expect(container.querySelector('[data-slot="agent-permission-trigger-content"]'))
-      .toHaveTextContent(/^完全访问$/);
+      .toHaveTextContent(/^请求批准$/);
+
+    useAiSettingsStore.setState({ agentPermissionMode: 'fullAccess' });
+    rerender(<AgentPermissionSelector sessionId="session-1" variant="composer" />);
+    expect(container.querySelector('[data-slot="agent-permission-trigger-content"]'))
+      .not.toHaveTextContent(/^完全访问$/);
   });
 });

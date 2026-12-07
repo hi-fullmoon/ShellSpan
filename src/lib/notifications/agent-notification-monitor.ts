@@ -87,15 +87,21 @@ export class AgentNotificationMonitor {
     meta.settledTurnIds.add(turnKey);
   }
 
-  private buildAgentTarget(sessionId: string): DesktopNotificationTarget {
+  private buildAgentTarget(sessionId: string, directSession = false): DesktopNotificationTarget {
     const rootSessionId = this.resolveRootSessionId(sessionId);
-    const terminalSessionId = this.sessions.get(rootSessionId)?.terminalSessionId
-      ?? this.sessions.get(sessionId)?.terminalSessionId;
+    const terminalSessionId = this.sessions.get(sessionId)?.terminalSessionId
+      ?? this.sessions.get(rootSessionId)?.terminalSessionId;
     return {
       type: 'agentSession',
-      agentSessionId: rootSessionId,
+      agentSessionId: directSession ? sessionId : rootSessionId,
       ...(terminalSessionId ? { terminalSessionId } : {}),
     };
+  }
+
+  private isMachinePrompt(value: string): boolean {
+    return value.length > 240
+      || value.includes('\n')
+      || /Session task|Native effect:|Sensitive paths:|Network destinations:|TTL:/i.test(value);
   }
 
   observeSessionEvent(event: AgentSessionEvent): AgentNotificationCandidate | null {
@@ -151,14 +157,20 @@ export class AgentNotificationMonitor {
         }
         const rootSessionId = this.resolveRootSessionId(event.sessionId);
         const sessionTitle = this.sessions.get(rootSessionId)?.title ?? meta.title;
-        const detail = event.data.prompt ?? event.data.reason;
+        const rawPrompt = event.data.prompt && !this.isMachinePrompt(event.data.prompt)
+          ? event.data.prompt
+          : undefined;
+        const rawReason = event.data.reason && !this.isMachinePrompt(event.data.reason)
+          ? event.data.reason
+          : undefined;
+        const detail = rawPrompt ?? rawReason;
         return {
           kind: 'approval',
           dedupeKey,
-          sessionId: rootSessionId,
+          sessionId: event.sessionId,
           sessionTitle,
           detail: detail ? sanitizeNotificationText(detail, 140) : undefined,
-          target: this.buildAgentTarget(event.sessionId),
+          target: this.buildAgentTarget(event.sessionId, true),
           urgency: 'critical',
         };
       }
@@ -175,10 +187,10 @@ export class AgentNotificationMonitor {
         return {
           kind: 'question',
           dedupeKey,
-          sessionId: rootSessionId,
+          sessionId: event.sessionId,
           sessionTitle,
           detail: detail ? sanitizeNotificationText(detail, 140) : undefined,
-          target: this.buildAgentTarget(event.sessionId),
+          target: this.buildAgentTarget(event.sessionId, true),
           urgency: 'critical',
         };
       }

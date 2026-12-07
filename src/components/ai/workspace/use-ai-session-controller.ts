@@ -151,7 +151,10 @@ export interface AiSessionController {
   readonly settingsBusy: boolean;
   readonly selectModel: (provider: AiProviderConfig) => Promise<void>;
   readonly selectPermission: (mode: AgentPermissionMode) => Promise<void>;
-  readonly selectExecutionSurface: (surface: AgentExecutionSurface) => void;
+  readonly selectExecutionSurface: (
+    surface: AgentExecutionSurface,
+    options?: { readonly persistDefault?: boolean },
+  ) => void;
   readonly imageDraft: ReturnType<typeof useImageDraft>;
   /** Changes on navigation/reset, but not when a submission creates its session. */
   readonly submissionContext?: object;
@@ -415,7 +418,10 @@ export function useAiSessionController({
   const defaultAgentPermission = useAiSettingsStore((state) => state.agentPermissionMode);
   const terminalAgentPermission = useAgentPermissionStore((state) =>
     state.preferences[activeTerminalId ?? '']?.mode);
-  const preferredAgentPermission = terminalAgentPermission ?? defaultAgentPermission;
+  const rawPreferredAgentPermission = terminalAgentPermission ?? defaultAgentPermission;
+  const preferredAgentPermission = rawPreferredAgentPermission === 'fullAccess'
+    ? 'autoApproveReadOnly'
+    : rawPreferredAgentPermission;
   const provider = useMemo(() => {
     if (routeSnapshot) {
       if (!routeSnapshot.defaultSelection) return undefined;
@@ -1353,6 +1359,9 @@ export function useAiSessionController({
       || (automaticRestore.current === restore && (established || restore.eligible)));
     const open = async (): Promise<void> => {
       let sessionId = openedSessionId;
+      if (!sessionId && !focusMode && scope === 'terminal' && activeTerminal?.ptyInfo?.sandboxBinding?.agentSessionId) {
+        sessionId = activeTerminal.ptyInfo.sandboxBinding.agentSessionId;
+      }
       if (!sessionId && !focusMode && ((scope === 'workbench' && canRestoreWorkbench) || activeTerminal)) {
         if (!canPublish()) return;
         let summaries = await listAllAiSessions(adapter, {
@@ -1856,6 +1865,18 @@ export function useAiSessionController({
 
   const openSession = useCallback((summary: AiSessionSummary): void => {
     if (!belongsToAiWorkspace(summary, scope, focusMode, sessionsRef.current)) return;
+    if (scope === 'terminal' && summary.targetId?.startsWith('terminal-')) {
+      const boundTerminalId = summary.targetId.slice('terminal-'.length);
+      const terminalStore = useTerminalStore.getState();
+      const boundLiveTerminal = terminalStore.sessions.find((item) => item.sessionId === boundTerminalId);
+      if (boundLiveTerminal && boundTerminalId !== activeTerminalId) {
+        if (focusMode) {
+          useFocusStore.getState().alignTargetForSession(boundTerminalId);
+        } else {
+          terminalStore.setActiveSession(boundTerminalId);
+        }
+      }
+    }
     claimWorkspace();
     setHistoricalContinuationError(null);
     const retainedView = viewRef.current?.summary.id === summary.id ? viewRef.current : null;
@@ -1874,7 +1895,7 @@ export function useAiSessionController({
       route: { kind: 'conversation', sessionId: summary.id },
       returnFocus: null,
     }));
-  }, [claimWorkspace, focusMode, resetComposer, scope]);
+  }, [activeTerminalId, claimWorkspace, focusMode, resetComposer, scope]);
 
   const newSession = useCallback((): void => {
     claimWorkspace();
@@ -2378,6 +2399,7 @@ export function useAiSessionController({
     if (!text) return;
     claimWorkspace();
     dispatch({ type: 'draft.changed', value: [composerRef.current.draft, text].filter(Boolean).join('\n\n') });
+    requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
   }, [activeTerminalId, claimWorkspace, dispatch, focusMode, scope, terminalInsertions, workspaceChanging]);
 
   const retrySync = async (): Promise<void> => {
@@ -2546,7 +2568,7 @@ export function useAiSessionController({
         useAgentPermissionStore.getState().setMode(terminalSessionId, mode);
       }
     }),
-    selectExecutionSurface: (surface) => {
+    selectExecutionSurface: (surface: AgentExecutionSurface, options?: { readonly persistDefault?: boolean }) => {
       if (scope !== 'terminal' || focusMode || !activeTerminalId || (surface === 'boundTerminal' && sandboxDirectOnly)) return;
       if (!canContinueHistoricalView && viewRef.current) {
         if (viewRef.current.summary.id !== activeConversationId) return;
@@ -2556,7 +2578,7 @@ export function useAiSessionController({
           const permissions = useAgentPermissionStore.getState();
           if (permissions.conversationSurfaces[activeTerminalId]?.agentSessionId === sessionId) {
             permissions.setConversationSurface(activeTerminalId, { agentSessionId: sessionId, surface });
-            if (viewRef.current?.summary.id === sessionId) permissions.setExecutionSurface(activeTerminalId, surface);
+            if (viewRef.current?.summary.id === sessionId) permissions.setExecutionSurface(activeTerminalId, surface, options);
           }
           if (
             surface === 'boundTerminal'
@@ -2573,7 +2595,7 @@ export function useAiSessionController({
       if (!canContinueHistoricalView && composerRef.current.sessionId) return;
       claimWorkspace();
       const permissions = useAgentPermissionStore.getState();
-      permissions.setExecutionSurface(activeTerminalId, surface);
+      permissions.setExecutionSurface(activeTerminalId, surface, options);
       if (canContinueHistoricalView) permissions.setConversationSurface(activeTerminalId);
     },
     providerLabel: routeSnapshot?.routes.find((route) => route.id === (

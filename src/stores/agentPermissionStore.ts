@@ -29,7 +29,7 @@ interface TerminalAgentPreference {
 interface AgentPermissionState {
   readonly preferences: Readonly<Partial<Record<string, TerminalAgentPreference>>>;
   getExecutionSurface: (sessionId: string) => AgentExecutionSurface;
-  setExecutionSurface: (sessionId: string, surface: AgentExecutionSurface) => void;
+  setExecutionSurface: (sessionId: string, surface: AgentExecutionSurface, options?: { readonly persistDefault?: boolean }) => void;
   readonly conversationSurfaces: Readonly<Partial<Record<string, TerminalConversationSurface>>>;
   setConversationSurface: (sessionId: string, selection?: TerminalConversationSurface) => void;
   readonly bindings: Readonly<Record<string, AgentPermissionBinding>>;
@@ -75,11 +75,12 @@ export const useAgentPermissionStore = create<AgentPermissionState>()((set, get)
   preferences: {},
   getExecutionSurface: (sessionId) => get().preferences[sessionId]?.surface
     ?? useAiSettingsStore.getState().agentExecutionSurface,
-  setExecutionSurface: (sessionId, surface) => {
+  setExecutionSurface: (sessionId, surface, options) => {
     const preference = get().preferences[sessionId];
     if (!preference && !findLiveSession(sessionId)) return;
+    const defaultMode = useAiSettingsStore.getState().agentPermissionMode;
     const base = preference ?? {
-      mode: useAiSettingsStore.getState().agentPermissionMode,
+      mode: defaultMode === 'fullAccess' ? 'autoApproveReadOnly' : defaultMode,
       surface,
     };
     set((state) => ({
@@ -88,7 +89,9 @@ export const useAgentPermissionStore = create<AgentPermissionState>()((set, get)
         [sessionId]: { ...base, surface, surfaceExplicit: true },
       },
     }));
-    useAiSettingsStore.getState().setAgentExecutionSurface(surface);
+    if (options?.persistDefault !== false) {
+      useAiSettingsStore.getState().setAgentExecutionSurface(surface);
+    }
   },
   conversationSurfaces: {},
   setConversationSurface: (sessionId, selection) => {
@@ -104,11 +107,14 @@ export const useAgentPermissionStore = create<AgentPermissionState>()((set, get)
   },
   bindings: {},
   getMode: (sessionId) => {
-    if (findLiveSession(sessionId)?.status !== 'connected') return 'autoApproveReadOnly';
+    const live = findLiveSession(sessionId);
+    if (live?.status !== 'connected') return 'autoApproveReadOnly';
     const binding = get().bindings[sessionId];
-    return binding?.mode === 'fullAccess' && sameTarget(binding.target, findLiveSession(sessionId))
-      ? 'fullAccess'
-      : get().preferences[sessionId]?.mode ?? useAiSettingsStore.getState().agentPermissionMode;
+    if (binding?.mode === 'fullAccess' && sameTarget(binding.target, live)) {
+      return 'fullAccess';
+    }
+    const fallback = get().preferences[sessionId]?.mode ?? useAiSettingsStore.getState().agentPermissionMode;
+    return fallback === 'fullAccess' ? 'autoApproveReadOnly' : fallback;
   },
   getBinding: (sessionId) => {
     const binding = get().bindings[sessionId];
@@ -141,7 +147,9 @@ export const useAgentPermissionStore = create<AgentPermissionState>()((set, get)
         [sessionId]: Object.freeze({ mode: mode as AgentPermissionMode, target }),
       },
     }));
-    useAiSettingsStore.getState().setAgentPermissionMode(mode as AgentPermissionMode);
+    if (mode !== 'fullAccess') {
+      useAiSettingsStore.getState().setAgentPermissionMode(mode as AgentPermissionMode);
+    }
     return true;
   },
   resetSession: (sessionId) => set((state) => {
@@ -178,7 +186,7 @@ const unsubscribeTerminalStore = useTerminalStore.subscribe((terminalState, prev
           ? 'direct' : previousPreference?.reconnectingSurface)
       : undefined;
     nextPreferences[session.sessionId] = {
-      mode: defaults.agentPermissionMode,
+      mode: defaults.agentPermissionMode === 'fullAccess' ? 'autoApproveReadOnly' : defaults.agentPermissionMode,
       surface: previousPreference?.surface ?? defaults.agentExecutionSurface,
       ...(previousPreference?.surfaceExplicit ? { surfaceExplicit: true } : {}),
       reconnectingSurface,

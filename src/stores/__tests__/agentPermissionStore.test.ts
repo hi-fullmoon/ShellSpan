@@ -31,11 +31,13 @@ describe('connection-instance Agent permissions', () => {
     useAgentPermissionStore.setState(initialPermissionState, true);
   });
 
-  it('restores both remembered choices for a new terminal after preferences reload', () => {
+  it('restores remembered non-fullAccess permission and surface choices while keeping fullAccess connection-scoped', () => {
     connectSession('session-before');
+    useAgentPermissionStore.getState().setMode('session-before', 'requestApproval');
     useAgentPermissionStore.getState().setMode('session-before', 'fullAccess');
     useAiSettingsStore.getState().setAgentExecutionSurface('boundTerminal');
     const settings = useAiSettingsStore.getState();
+    expect(settings.agentPermissionMode).toBe('requestApproval');
     const saved: [string, string][] = [
       ['ai.agentPermissionMode', JSON.stringify(settings.agentPermissionMode)],
       ['ai.agentExecutionSurface', JSON.stringify(settings.agentExecutionSurface)],
@@ -44,24 +46,41 @@ describe('connection-instance Agent permissions', () => {
     useAgentPermissionStore.setState(initialPermissionState, true);
     useAiSettingsStore.setState(parseAiPreferences(saved));
     connectSession('session-after');
-    expect(useAgentPermissionStore.getState().getMode('session-after')).toBe('fullAccess');
+    expect(useAgentPermissionStore.getState().getMode('session-after')).toBe('requestApproval');
     expect(useAgentPermissionStore.getState().getBinding('session-after')).toBeUndefined();
     expect(useAiSettingsStore.getState().agentExecutionSurface).toBe('boundTerminal');
   });
 
-  it('remembers full access only for newly connected terminals', () => {
+  it('never leaks fullAccess from one terminal to newly connected terminals or other hosts', () => {
     connectSession('session-a');
     expect(useAgentPermissionStore.getState().setMode('session-a', 'requestApproval')).toBe(true);
     connectSession('session-b');
     expect(useAgentPermissionStore.getState().getMode('session-b')).toBe('requestApproval');
     expect(useAgentPermissionStore.getState().setMode('session-a', 'fullAccess')).toBe(true);
-    expect(useAiSettingsStore.getState().agentPermissionMode).toBe('fullAccess');
+    expect(useAgentPermissionStore.getState().getMode('session-a')).toBe('fullAccess');
+    expect(useAiSettingsStore.getState().agentPermissionMode).toBe('requestApproval');
     expect(useAgentPermissionStore.getState().getMode('session-b')).toBe('requestApproval');
     connectSession('session-c', 'another.example.com');
-    expect(useAgentPermissionStore.getState().getMode('session-c')).toBe('fullAccess');
-    useAgentPermissionStore.getState().setMode('session-c', 'requestApproval');
+    expect(useAgentPermissionStore.getState().getMode('session-c')).toBe('requestApproval');
+    useAgentPermissionStore.getState().setMode('session-c', 'autoApproveReadOnly');
     connectSession('session-d');
-    expect(useAgentPermissionStore.getState().getMode('session-d')).toBe('requestApproval');
+    expect(useAgentPermissionStore.getState().getMode('session-d')).toBe('autoApproveReadOnly');
+  });
+
+  it('falls back to autoApproveReadOnly if a persisted default somehow contains fullAccess without a target binding', () => {
+    useAiSettingsStore.setState({ agentPermissionMode: 'fullAccess' });
+    connectSession('session-fresh', 'prod.example.com');
+    expect(useAgentPermissionStore.getState().getMode('session-fresh')).toBe('autoApproveReadOnly');
+    expect(useAgentPermissionStore.getState().getBinding('session-fresh')).toBeUndefined();
+  });
+
+  it('supports session-only execution surface switch without overwriting the global default', () => {
+    connectSession('session-a');
+    useAgentPermissionStore.getState().setExecutionSurface('session-a', 'boundTerminal');
+    expect(useAiSettingsStore.getState().agentExecutionSurface).toBe('boundTerminal');
+    useAgentPermissionStore.getState().setExecutionSurface('session-a', 'direct', { persistDefault: false });
+    expect(useAgentPermissionStore.getState().getExecutionSurface('session-a')).toBe('direct');
+    expect(useAiSettingsStore.getState().agentExecutionSurface).toBe('boundTerminal');
   });
 
   it('keeps existing terminal preferences when another terminal changes either setting', () => {
@@ -128,7 +147,7 @@ describe('connection-instance Agent permissions', () => {
     expect(useAgentPermissionStore.getState().bindings).not.toHaveProperty('session-b');
   });
 
-  it('uses the remembered preference after reconnect without reusing the old binding', () => {
+  it('drops fullAccess binding after reconnect and requires fresh elevation', () => {
     connectSession('session-old');
     useAgentPermissionStore.getState().setMode('session-old', 'fullAccess');
 
@@ -145,7 +164,7 @@ describe('connection-instance Agent permissions', () => {
     });
 
     expect(useAgentPermissionStore.getState().bindings).not.toHaveProperty('session-old');
-    expect(useAgentPermissionStore.getState().getMode('session-new')).toBe('fullAccess');
+    expect(useAgentPermissionStore.getState().getMode('session-new')).toBe('autoApproveReadOnly');
   });
 
   it('drops a binding if identity changes in place and rejects elevation while disconnected', () => {

@@ -7,6 +7,8 @@ import { StableContent } from '@/components/ui/stable-content';
 
 import { useI18n } from '@/hooks/useI18n';
 import { useAppStore } from '@/stores/appStore';
+import { useTerminalStore } from '@/stores/terminalStore';
+import { findManagedSandboxTerminal } from '@/lib/terminal/sandbox-terminal';
 import { aiErrorMessage } from '@/lib/ai/error-message';
 import { cn } from '@/lib/utils';
 import { terminalLoginLabel } from '@/lib/ai/terminal-login-scope';
@@ -483,9 +485,19 @@ export function AiWorkspaceRoot({
   useEffect(() => () => {
     if (vimCopyTimerRef.current !== null) window.clearTimeout(vimCopyTimerRef.current);
   }, []);
-  const terminalInsertTarget = useTerminalInsertTarget(
-    !readOnlySession && !historicalTargetUnavailable ? sessionTarget?.sessionId : null,
-  );
+  const managedSandboxTerminalId = useTerminalStore((state) => {
+    if (sessionTarget?.localSandboxRequired !== 'macNono' || !selectedSessionId) return null;
+    const match = state.sessions.find(
+      (candidate) => candidate.ptyInfo?.sandboxBinding?.agentSessionId === selectedSessionId
+        && candidate.status !== 'disconnected'
+        && candidate.status !== 'error',
+    );
+    return match?.sessionId ?? findManagedSandboxTerminal(selectedSessionId)?.sessionId ?? null;
+  });
+  const effectiveInsertSessionId = !readOnlySession && !historicalTargetUnavailable
+    ? (managedSandboxTerminalId ?? sessionTarget?.sessionId ?? null)
+    : null;
+  const terminalInsertTarget = useTerminalInsertTarget(effectiveInsertSessionId);
   const terminalInsertContext = useMemo(
     () => (terminalInsertTarget ? {
       targetName: terminalInsertTarget.targetName,
@@ -518,6 +530,20 @@ export function AiWorkspaceRoot({
     ? t(scope === 'terminal' ? 'section.terminal' : 'section.workbench')
     : surfaceMode === 'agent' ? terminalContext : t('ai.workbench.scopeDescription');
   const availabilityHintId = useId();
+  const unsettledReconnectRecovery = Boolean(
+    readOnlySession
+    && onContinueOnReconnectedTerminal
+    && (status === 'running' || status === 'waiting' || (view?.inbox?.length ?? 0) > 0),
+  );
+  const allowStop = !readOnlySession || unsettledReconnectRecovery;
+  const allowQueueControls = surfaceMode === 'agent' && (!readOnlySession || unsettledReconnectRecovery);
+  const canMutateQueue = Boolean(
+    view
+    && !terminalRecovery
+    && (!readOnlySession || unsettledReconnectRecovery)
+    && !view.summary.archived
+    && (!view.snapshot.value.ended || view.status === 'failed'),
+  );
   const historicalComposerEnabled = readOnlySession && historicalContinuationAvailable;
   const historicalComposerDisplay = readOnlySession
     && (historicalComposerEnabled || !onContinueOnReconnectedTerminal);
@@ -583,6 +609,25 @@ export function AiWorkspaceRoot({
       }];
     });
   }, [locale, onDraftChange, readOnlySession, submissionDisabled, surfaceMode, t]);
+  useEffect(() => {
+    const handleFocusComposer = (): void => {
+      if (rootRef.current?.closest('[hidden]')) return;
+      if (route.kind !== 'conversation') {
+        onBack?.();
+      }
+      requestAnimationFrame(() => {
+        const editor = composerEditorRef.current;
+        if (!editor) return;
+        editor.element?.focus({ preventScroll: true });
+        editor.focus();
+        const end = editor.value.length;
+        editor.setSelectionRange(end, end);
+      });
+    };
+    document.addEventListener('shellspan:focus-ai-composer', handleFocusComposer);
+    return () => document.removeEventListener('shellspan:focus-ai-composer', handleFocusComposer);
+  }, [onBack, route.kind]);
+
   const handleSelectHeroQuickAction = (action: AiEmptyHeroQuickAction): void => {
     if (!onDraftChange) return;
     const currentRaw = composerState?.draft ?? draft ?? '';
@@ -1207,7 +1252,7 @@ export function AiWorkspaceRoot({
           executionSurfaceNotice={surfaceMode === 'agent' && !subagent ? executionSurfaceNotice : undefined}
           composerState={activeComposerState}
           submissionDisabled={submissionDisabled}
-          inbox={surfaceMode === 'agent' && !readOnlySession ? view?.inbox : undefined}
+          inbox={allowQueueControls ? view?.inbox : undefined}
           taskSteps={surfaceMode === 'agent' && (!readOnlySession || subagent) ? taskSteps : undefined}
           taskPlanActive={terminalRecovery ? false : view?.taskPlanActive}
           taskStripOpen={expandedDockStrip === 'tasks'}
@@ -1226,9 +1271,9 @@ export function AiWorkspaceRoot({
                 />
               )
             : undefined}
-          queueMutation={surfaceMode === 'agent' && !readOnlySession ? queueMutation : undefined}
-          onRetryQueueMutation={surfaceMode === 'agent' && !readOnlySession ? onRetryQueueMutation : undefined}
-          queueMutable={Boolean(view && !terminalRecovery && !readOnlySession && !view.summary.archived && (!view.snapshot.value.ended || view.status === 'failed'))}
+          queueMutation={allowQueueControls ? queueMutation : undefined}
+          onRetryQueueMutation={allowQueueControls ? onRetryQueueMutation : undefined}
+          queueMutable={canMutateQueue}
           announcement={announcement}
           pendingApproval={canResolveApproval ? view.pendingApproval : undefined}
           pendingQuestion={readOnlySession ? undefined : view?.pendingQuestion}
@@ -1261,14 +1306,14 @@ export function AiWorkspaceRoot({
             firstSubmitTransition.prepare();
             onSubmitGesture(gesture, accelerated);
           } : undefined}
-          onStop={readOnlySession ? undefined : onStop}
-          onEditQueueItem={surfaceMode === 'agent' && !readOnlySession ? onEditQueueItem : undefined}
-          onUpdateQueueItem={surfaceMode === 'agent' && !readOnlySession ? onUpdateQueueItem : undefined}
+          onStop={allowStop ? onStop : undefined}
+          onEditQueueItem={allowQueueControls ? onEditQueueItem : undefined}
+          onUpdateQueueItem={allowQueueControls ? onUpdateQueueItem : undefined}
           onDiscardQueueEdit={onDiscardQueueEdit}
-          onRemoveQueueItem={surfaceMode === 'agent' && !readOnlySession ? onRemoveQueueItem : undefined}
-          onSteerQueueItem={surfaceMode === 'agent' && !readOnlySession ? onSteerQueueItem : undefined}
-          onResumeQueueItem={surfaceMode === 'agent' && !readOnlySession ? onResumeQueueItem : undefined}
-          onReorderQueueLane={surfaceMode === 'agent' && !readOnlySession ? onReorderQueueLane : undefined}
+          onRemoveQueueItem={allowQueueControls ? onRemoveQueueItem : undefined}
+          onSteerQueueItem={allowQueueControls ? onSteerQueueItem : undefined}
+          onResumeQueueItem={allowQueueControls ? onResumeQueueItem : undefined}
+          onReorderQueueLane={allowQueueControls ? onReorderQueueLane : undefined}
           onOpenModel={onOpenModel}
           onApprove={canResolveApproval ? onApprove : undefined}
           onReject={canResolveApproval ? onReject : undefined}

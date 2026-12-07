@@ -1284,6 +1284,8 @@ export default {
   'terminal.agentLease.takeover': 'Stop & take over',
   'terminal.agentLease.takingOver': 'Taking over…',
   'terminal.agentLease.takeoverFailed': 'The cancellation request could not be confirmed. Try again.',
+  'terminal.agentLease.pressEscAgainTakeover': 'Press Esc again to stop & take over',
+  'terminal.agentLease.openTask': 'Open task',
   'terminal.acceptance.takeoverTitle': 'Terminal takeover verification',
   'terminal.acceptance.takeoverReady': 'Start verification, then follow the instructions when the takeover button appears.',
   'terminal.acceptance.takeoverWaiting': 'Preparing the terminal for takeover.',

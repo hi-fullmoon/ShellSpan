@@ -566,7 +566,11 @@ impl NativeToolEngine {
     pub(crate) fn terminal_closed(&self, session_id: &str) -> Result<bool, String> {
         let interactive = self.terminal_interactive.terminal_closed(session_id)?;
         let visible = self.terminal_execute.terminal_closed(session_id)?;
-        Ok(interactive || visible)
+        let lease_released = self.terminal_leases.release_terminal(
+            session_id,
+            crate::agent_runtime::native::TerminalLeaseReleaseReason::TerminalClosed,
+        )?;
+        Ok(interactive || visible || lease_released)
     }
 
     pub(crate) fn reconcile_remote_visible_rollout(&self) -> Result<usize, String> {

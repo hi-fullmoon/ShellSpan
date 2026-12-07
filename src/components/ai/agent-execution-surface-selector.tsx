@@ -67,6 +67,7 @@ const DIRECT_FALLBACK_COPY = {
 
 export interface AgentExecutionSurfaceSelectorProps {
   readonly disabled?: boolean;
+  readonly disabledReason?: string;
   readonly surface: AgentExecutionSurface;
   readonly realTerminalState?: RealTerminalPresentationState;
   readonly nativeStartupTimedOut?: boolean;
@@ -82,6 +83,7 @@ export interface AgentExecutionSurfaceSelectorProps {
 /** Session-scoped execution choice; changes apply only after the Agent becomes idle. */
 export function AgentExecutionSurfaceSelector({
   disabled = false,
+  disabledReason,
   surface,
   realTerminalState = 'unavailable',
   nativeStartupTimedOut = false,
@@ -102,7 +104,7 @@ export function AgentExecutionSurfaceSelector({
   const options = SEMANTIC_EXECUTION_SURFACE_OPTIONS;
   const current = options.find((option) => option.surface === surface) ?? options[0];
   const CurrentIcon = current.icon;
-  const disabledHint = disabled ? t('agent.executionSurface.switchHint') : undefined;
+  const disabledHint = disabled ? (disabledReason ?? t('agent.executionSurface.switchHint')) : undefined;
   const realTerminalCopy = REAL_TERMINAL_STATE_COPY[presentation.realTerminalState];
   const visibleAvailable = !sandboxDirectOnly
     && (sandboxVisiblePty || presentation.realTerminalState === 'ready');
@@ -159,6 +161,14 @@ export function AgentExecutionSurfaceSelector({
         >
           <CurrentIcon data-icon="inline-start" strokeWidth={1.75} />
           <span className="ai-execution-surface-label max-w-24 truncate">{t(current.label)}</span>
+          {surface === 'boundTerminal'
+            && (presentation.state === 'busy' || presentation.state === 'unavailable') && (
+              <span
+                data-slot="agent-execution-surface-status-dot"
+                aria-hidden="true"
+                className="size-1.5 shrink-0 rounded-full bg-app-warning"
+              />
+            )}
           <ChevronDownIcon data-icon="inline-end" />
         </span>
       </DropdownMenuTrigger>

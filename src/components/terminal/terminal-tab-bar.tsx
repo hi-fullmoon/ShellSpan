@@ -177,6 +177,7 @@ const SessionTab: React.FC<SessionTabProps> = ({
     canUnpin,
     agentTarget,
     agentActiveInBackground,
+    agentWaitingForUser,
     broadcastTarget,
   } = useTerminalTabIndicators(session, active);
   const terminalTheme = colorScheme === 'app' ? colorOverrides : resolveTerminalTheme(colorScheme, colorOverrides);
@@ -261,6 +262,14 @@ const SessionTab: React.FC<SessionTabProps> = ({
         <span className="block flex-1 truncate text-left text-xs leading-none font-normal">{session.title}</span>
         {agentActiveInBackground && (session.pinned || session.pendingConnection) && (
           <TerminalAgentActiveIndicator label={t('terminal.agentLease.turnRunning')} />
+        )}
+        {agentWaitingForUser && (
+          <span
+            data-slot="terminal-agent-handoff-indicator"
+            role="img"
+            aria-label={t('terminal.agentLease.waitingForUserAction')}
+            className="size-2 shrink-0 rounded-full bg-app-warning motion-safe:animate-pulse"
+          />
         )}
         {session.readOnly && <span data-terminal-input-lock className="inline-flex shrink-0 items-center">
           <LockIcon aria-hidden="true" className="size-3" />

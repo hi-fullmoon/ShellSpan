@@ -41,14 +41,18 @@ export function terminalSessionDisplayName(
 }
 
 export function canInsertIntoTerminal(input: {
-  readonly session: Pick<TerminalSession, 'status' | 'readOnly'> | null | undefined;
+  readonly session: Pick<TerminalSession, 'status' | 'readOnly' | 'vimAttached'> | null | undefined;
   readonly preparing: boolean;
   readonly blockedByAgent: boolean;
   readonly hasTerminal?: boolean;
+  readonly allowVimAttached?: boolean;
+  readonly credentialPromptActive?: boolean;
 }): boolean {
   return Boolean(
     input.session?.status === 'connected'
     && !input.session.readOnly
+    && (input.allowVimAttached || !input.session.vimAttached)
+    && !input.credentialPromptActive
     && !input.preparing
     && !input.blockedByAgent
     && (input.hasTerminal ?? true),

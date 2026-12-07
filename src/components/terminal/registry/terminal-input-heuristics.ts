@@ -119,8 +119,14 @@ export function applyTrackedUserInput(state: TrackedUserInputState, data: string
     const character = data[index];
     if (character === '\u001b') {
       if (data[index + 1] === '[') {
+        const seqStart = index + 2;
         index += 2;
         while (index < data.length && !/[A-Za-z~]/.test(data[index])) index += 1;
+        // Delete key (\x1b[3~): approximate deleting a character so editing the
+        // line back to empty does not leave stale pending input.
+        if (data.slice(seqStart, index + 1) === '3~') {
+          state.pendingUserInputText = popTrailingCodePoint(state.pendingUserInputText);
+        }
       } else if (data[index + 1] === 'O') {
         index = Math.min(data.length - 1, index + 2);
       }
@@ -130,8 +136,17 @@ export function applyTrackedUserInput(state: TrackedUserInputState, data: string
       state.submittedContinuationText = '';
       state.pendingUserInputText = '';
       deferredSubmitted = false;
-    } else if (character === '\u0015') {
+    } else if (character === '\u0015' || character === '\u000b') {
+      // Ctrl+U (kill line backward) / Ctrl+K (kill to end of line).
       state.pendingUserInputText = '';
+    } else if (character === '\u0017') {
+      // Ctrl+W (delete previous word).
+      state.pendingUserInputText = state.pendingUserInputText.replace(/\S*\s*$/u, '');
+    } else if (character === '\u0004') {
+      // Ctrl+D (EOF / delete char).
+      state.pendingUserInputText = state.pendingUserInputText
+        ? popTrailingCodePoint(state.pendingUserInputText)
+        : '';
     } else if (character === '\u007f' || character === '\b') {
       state.pendingUserInputText = popTrailingCodePoint(state.pendingUserInputText);
     } else if (character === '\r' || character === '\n') {

@@ -150,11 +150,15 @@ export function TerminalContentMenu({ session, terminal, onPaste, onSearch, chil
   const transfer = (analyze: boolean): void => run(() => {
     if (!snapshot.selection || !sessionId) return;
     restoreFocus.current = false;
-    const focus = useFocusStore.getState().enabled;
+    const focusState = useFocusStore.getState();
+    const ownerId = focusState.enabled ? (focusState.targetSessionId ?? sessionId) : sessionId;
     const text = `${analyze ? `${t('terminal.menu.analysisPrompt')}\n\n` : ''}${t('terminal.menu.source', { target: session?.title ?? '' })}\n${snapshot.selection}`;
-    useAiDraftStore.getState().insertTerminalText(`${focus ? 'focus' : 'terminal'}:${sessionId}`, text);
-    if (!focus) useTerminalStore.getState().setActiveSession(sessionId);
-    useAiPanelStore.getState().setOpen(true, 'terminal');
+    useAiDraftStore.getState().insertTerminalText(`${focusState.enabled ? 'focus' : 'terminal'}:${ownerId}`, text);
+    if (!focusState.enabled) {
+      useTerminalStore.getState().setActiveSession(sessionId);
+      useAiPanelStore.getState().setOpen(true, 'terminal');
+    }
+    requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
   });
 
   return <>
@@ -225,7 +229,7 @@ export function TerminalContentMenu({ session, terminal, onPaste, onSearch, chil
           <ContextMenuItem disabled={!terminal || terminal.buffer.active.viewportY >= terminal.buffer.active.baseY} onClick={() => run(() => terminal?.scrollToBottom())}>{t('terminal.menu.scrollBottom')}</ContextMenuItem>
         </ContextMenuGroup>
         {snapshot.selection && <><ContextMenuSeparator /><ContextMenuGroup>
-          <ContextMenuItem onClick={() => transfer(false)}>{t('terminal.menu.sendAi')}</ContextMenuItem>
+          <ContextMenuItem onClick={() => transfer(false)}>{t('terminal.menu.sendAi')}{hint(getShortcutKeys(shortcuts.terminalSendToAi ?? DEFAULT_SHORTCUTS.terminalSendToAi, getPlatform()).join('+'))}</ContextMenuItem>
           <ContextMenuItem onClick={() => transfer(true)}>{t('terminal.menu.analyzeAi')}</ContextMenuItem>
         </ContextMenuGroup></>}
         <ContextMenuSeparator />

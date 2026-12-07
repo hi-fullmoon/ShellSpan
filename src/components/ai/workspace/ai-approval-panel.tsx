@@ -65,7 +65,15 @@ export function AiApprovalSeat({ approval, decision, error, argumentsLoading, ar
       setFeedback(null);
       return;
     }
-    const timeout = setTimeout(() => setFeedback(null), submissionFeedbackMs);
+    const timeout = setTimeout(() => {
+      const active = document.activeElement;
+      const shouldRestoreFocus = active instanceof Element
+        && Boolean(active.closest('[data-slot="ai-approval-overlay"]'));
+      setFeedback(null);
+      if (shouldRestoreFocus) {
+        requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
+      }
+    }, submissionFeedbackMs);
     return () => clearTimeout(timeout);
   }, [feedback, failed]);
 
@@ -248,9 +256,19 @@ export function AiApprovalPanel({
     ? argumentRecord.sudoOperation as Record<string, unknown> : null;
   const username = typeof runner?.runnerUsername === 'string' ? runner.runnerUsername : target?.username;
   const port = typeof runner?.runnerPort === 'number' ? runner.runnerPort : target?.port;
-  const targetDescription = elevated && username && target?.host
+  const remoteAddress = username && target?.host && target.host !== 'local'
     ? `${username}@${target.host.includes(':') ? `[${target.host}]` : target.host}:${port ?? 22}`
-    : targetLabel(approval);
+    : null;
+  const targetDescription = elevated && remoteAddress
+    ? remoteAddress
+    : remoteAddress && target?.label && !target.label.includes(target.host ?? '')
+      ? `${target.label} (${remoteAddress})`
+      : targetLabel(approval);
+  const workingDirectory = trimmedArgumentString(approval, 'cwd')
+    ?? target?.cwd
+    ?? target?.rootPath
+    ?? target?.localRoot
+    ?? null;
   const approveLabelKey = approval.toolName === 'trash_file'
     ? 'ai.workspace.approval.action.trashFile'
     : elevated ? 'ai.workspace.approval.approveAndRun' : 'ai.workspace.approval.approveOnce';
@@ -343,6 +361,10 @@ export function AiApprovalPanel({
   };
 
   useEffect(() => {
+    const active = document.activeElement;
+    // Never yank keyboard focus out of an active terminal session when an
+    // approval card appears in a side-by-side AI panel.
+    if (active instanceof Element && active.closest('.xterm')) return;
     headingRef.current?.focus({ preventScroll: true });
   }, [approval.approvalId]);
 
@@ -409,7 +431,14 @@ export function AiApprovalPanel({
             )}
 
             {exactValue && (command ? (
-              <ApprovalCommandPreview text={exactValue} label={t(exactValueLabel)} copyLabel={t('ai.workspace.tool.copyCommand')} />
+              <div className="flex min-w-0 flex-col gap-1.5">
+                {workingDirectory && (
+                  <p className="truncate font-mono text-[11px] text-muted-foreground" data-slot="ai-approval-cwd" title={workingDirectory}>
+                    {workingDirectory}
+                  </p>
+                )}
+                <ApprovalCommandPreview text={exactValue} label={t(exactValueLabel)} copyLabel={t('ai.workspace.tool.copyCommand')} />
+              </div>
             ) : (
               <div className="flex min-w-0 flex-col gap-1">
                 <p className="text-xs font-medium text-muted-foreground">{t(exactValueLabel)}</p>
@@ -487,6 +516,13 @@ export function AiApprovalPanel({
                     placeholder={t('ai.workspace.approval.rejectNotePlaceholder')}
                     onChange={(event) => setRejectNote(event.target.value)}
                     onKeyDown={(event) => {
+                      if (event.key === 'Escape') {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setRejectNoteOpen(false);
+                        requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
+                        return;
+                      }
                       if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                         event.preventDefault();
                         submitRejectWithNote();

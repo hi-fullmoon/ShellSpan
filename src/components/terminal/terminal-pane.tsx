@@ -37,12 +37,12 @@ import {
   useSessionSandboxDomainsStore,
 } from '@/lib/terminal/sandbox-terminal';
 import { SandboxSyncDialog } from '@/components/ai/workspace/sandbox-sync-dialog';
-import { eventMatchesShortcut } from '@/lib/shortcuts';
+import { eventMatchesShortcut, isLeaderShortcutAction, SHORTCUT_SCOPES } from '@/lib/shortcuts';
 import { terminalFontSizeAfterKey } from '@/lib/terminal/terminal-font';
 import { getTerminalBroadcastTargets } from '@/stores/terminalBroadcastStore';
 import { cn } from '@/lib/utils';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
-import type { ShortcutBindings } from '@/types';
+import type { ShortcutAction, ShortcutBindings } from '@/types';
 import {
   Tooltip,
   TooltipContent,
@@ -129,11 +129,15 @@ const AgentTerminalStatusBar: React.FC<{
   lease: AgentTerminalLeaseView;
   inputLocked: boolean;
   recoveryRequired?: boolean;
+  searchOpen?: boolean;
+  escapeConfirmPending?: boolean;
   offsetStorageRef?: React.MutableRefObject<FloatingBarOffset>;
 }> = ({
   lease,
   inputLocked,
   recoveryRequired = false,
+  searchOpen = false,
+  escapeConfirmPending = false,
   offsetStorageRef,
 }) => {
   const { t } = useI18n();
@@ -269,11 +273,13 @@ const AgentTerminalStatusBar: React.FC<{
     showError(t('terminal.agentLease.takeoverFailed'));
   }, [operationId, takeoverFailed, showError, t]);
   const feedback = lease.terminalOwned ? agentTerminalCommandFeedback(lease) : null;
-  const activityLabel = recoveryRequired
-    ? t('terminal.agentLease.inputRecoveryRequired')
-    : feedback
-      ? t(feedback.label)
-      : t(lease.waitingForUserAction ? 'terminal.agentLease.waitingForUserAction' : 'terminal.agentLease.turnRunning');
+  const activityLabel = escapeConfirmPending && !lease.takeoverRequested
+    ? t('terminal.agentLease.pressEscAgainTakeover')
+    : recoveryRequired
+      ? t('terminal.agentLease.inputRecoveryRequired')
+      : feedback
+        ? t(feedback.label)
+        : t(lease.waitingForUserAction ? 'terminal.agentLease.waitingForUserAction' : 'terminal.agentLease.turnRunning');
   const interactionHint = feedback
     ? t(lease.inputBlocked ? 'terminal.agentLease.inputBlockedAccessibleHint' : feedback.hint)
     : null;
@@ -306,7 +312,9 @@ const AgentTerminalStatusBar: React.FC<{
         >
           <TooltipTrigger render={identity} />
           <TooltipContent align="start" side="bottom">
-            {modeLabel} · {workspaceLabel} · {t('terminal.agentLease.agentIdentity', { id: lease.agentSessionId })}
+            {lease.commandDisplay
+              ? `${modeLabel} · ${workspaceLabel} · ${lease.commandDisplay}`
+              : `${modeLabel} · ${workspaceLabel}`}
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>
@@ -336,7 +344,7 @@ const AgentTerminalStatusBar: React.FC<{
         data-input-blocked={lease.inputBlocked || undefined}
       >
         {statusSummary}
-        {handoffControl && (
+        {handoffControl ? (
           <div className="flex shrink-0 items-center gap-1">
             <Button
               type="button"
@@ -363,6 +371,18 @@ const AgentTerminalStatusBar: React.FC<{
               {t(handoffControl.pending ? 'ai.workspace.question.submitting' : 'ai.workspace.question.actionComplete')}
             </Button>
           </div>
+        ) : (
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              className="agent-terminal-open-task max-w-full truncate"
+              onClick={() => openTerminalTask(lease)}
+            >
+              {t('terminal.agentLease.openTask')}
+            </Button>
+          </div>
         )}
         <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
           {[activityLabel, modeLabel, workspaceLabel, inputLabel, interactionHint].filter(Boolean).join(' · ')}
@@ -378,7 +398,10 @@ const AgentTerminalStatusBar: React.FC<{
   return (
     <div
       ref={barRef}
-      className="@container/terminal-lease pointer-events-none absolute inset-x-2 top-2 z-20 flex justify-center"
+      className={cn(
+        '@container/terminal-lease pointer-events-none absolute inset-x-2 z-20 flex justify-center',
+        searchOpen ? 'top-14' : 'top-2',
+      )}
       data-testid="agent-terminal-lease-bar"
       data-layout="floating"
       data-operation-id={lease.operationId}
@@ -402,6 +425,15 @@ const AgentTerminalStatusBar: React.FC<{
           className="flex shrink-0 cursor-default items-center gap-1"
           onPointerDown={(event) => event.stopPropagation()}
         >
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="agent-terminal-open-task max-w-full truncate @max-[280px]/terminal-lease:hidden"
+            onClick={() => openTerminalTask(lease)}
+          >
+            {t('terminal.agentLease.openTask')}
+          </Button>
           <Button
             type="button"
             variant="secondary"
@@ -737,11 +769,15 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       const selection = terminal.getSelection();
       if (!selection) return;
       const session = useTerminalStore.getState().sessions.find((item) => item.sessionId === activeSessionId);
-      const focus = useFocusStore.getState().enabled;
+      const focusState = useFocusStore.getState();
       const text = `${t('terminal.menu.source', { target: session?.title ?? '' })}\n${selection}`;
-      useAiDraftStore.getState().insertTerminalText(`${focus ? 'focus' : 'terminal'}:${activeSessionId}`, text);
-      if (!focus) useTerminalStore.getState().setActiveSession(activeSessionId);
-      useAiPanelStore.getState().setOpen(true, 'terminal');
+      const ownerId = focusState.enabled ? (focusState.targetSessionId ?? activeSessionId) : activeSessionId;
+      useAiDraftStore.getState().insertTerminalText(`${focusState.enabled ? 'focus' : 'terminal'}:${ownerId}`, text);
+      if (!focusState.enabled) {
+        useTerminalStore.getState().setActiveSession(activeSessionId);
+        useAiPanelStore.getState().setOpen(true, 'terminal');
+      }
+      requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
     };
     document.addEventListener('shellspan:find-terminal', handleOpenSearchRequest);
     document.addEventListener('shellspan:clear-terminal-screen', handleClearScreen);
@@ -755,10 +791,39 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     };
   }, [activeSessionId, handleOpenSearch, isActive, showError, t, terminal]);
 
+  const [escapeConfirmPending, setEscapeConfirmPending] = useState(false);
+  const escapeConfirmTimerRef = useRef<number | null>(null);
+  const clearEscapeConfirm = useCallback((): void => {
+    if (escapeConfirmTimerRef.current !== null) {
+      window.clearTimeout(escapeConfirmTimerRef.current);
+      escapeConfirmTimerRef.current = null;
+    }
+    setEscapeConfirmPending(false);
+  }, []);
+  const armEscapeConfirm = useCallback((): void => {
+    if (escapeConfirmTimerRef.current !== null) {
+      window.clearTimeout(escapeConfirmTimerRef.current);
+    }
+    setEscapeConfirmPending(true);
+    escapeConfirmTimerRef.current = window.setTimeout(() => {
+      escapeConfirmTimerRef.current = null;
+      setEscapeConfirmPending(false);
+    }, 2500);
+  }, []);
+  useEffect(() => {
+    if (!inputLocked || !activeLease || activeLease.takeoverRequested) {
+      clearEscapeConfirm();
+    }
+  }, [activeLease, clearEscapeConfirm, inputLocked]);
+  useEffect(() => () => clearEscapeConfirm(), [clearEscapeConfirm]);
+
   const keyPasteHandlersRef = useRef({
     activeLease,
     inputLocked,
     searchOpen,
+    escapeConfirmPending,
+    armEscapeConfirm,
+    clearEscapeConfirm,
     handleCloseSearch,
     showError,
     t,
@@ -769,6 +834,9 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     activeLease,
     inputLocked,
     searchOpen,
+    escapeConfirmPending,
+    armEscapeConfirm,
+    clearEscapeConfirm,
     handleCloseSearch,
     showError,
     t,
@@ -832,12 +900,13 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         return false;
       }
 
-      if (
-        eventMatchesShortcut(event, shortcuts.terminalClearScreen)
-        || eventMatchesShortcut(event, shortcuts.terminalSendToAi)
-        || eventMatchesShortcut(event, shortcuts.openShortcuts)
-        || eventMatchesShortcut(event, shortcuts.toggleFocusMode)
-      ) {
+      const matchesDocumentShortcut = (Object.keys(shortcuts) as ShortcutAction[]).some((candidate) => {
+        if (candidate === 'terminalLeader' || isLeaderShortcutAction(candidate)) return false;
+        const scope = SHORTCUT_SCOPES[candidate];
+        if (scope !== 'global' && scope !== 'terminal') return false;
+        return eventMatchesShortcut(event, shortcuts[candidate]);
+      });
+      if (matchesDocumentShortcut) {
         return false;
       }
 
@@ -854,15 +923,25 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       }
 
       if (event.key === 'Escape') {
-        if (latest.inputLocked && latest.activeLease) {
-          event.preventDefault();
-          event.stopPropagation();
-          latest.activeLease.requestTakeover();
-          return false;
-        }
         if (latest.searchOpen) {
           event.preventDefault();
           latest.handleCloseSearch();
+          return false;
+        }
+        if (terminal.hasSelection()) {
+          event.preventDefault();
+          terminal.clearSelection();
+          return false;
+        }
+        if (latest.inputLocked && latest.activeLease) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (latest.activeLease.takeoverRequested || latest.escapeConfirmPending) {
+            latest.clearEscapeConfirm();
+            latest.activeLease.requestTakeover();
+          } else {
+            latest.armEscapeConfirm();
+          }
           return false;
         }
       }
@@ -1023,6 +1102,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
             <AgentTerminalStatusBar
               lease={activeLease}
               inputLocked={inputLocked}
+              searchOpen={searchOpen}
+              escapeConfirmPending={escapeConfirmPending}
               recoveryRequired={Boolean(
                 activeSession?.status === 'connected'
                 && activeSession.nativeRecoveryRequired

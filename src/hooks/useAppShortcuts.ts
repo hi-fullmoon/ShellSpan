@@ -7,6 +7,7 @@ import {
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import type { ShortcutAction } from '@/types';
 import { useTerminalStore } from '@/stores/terminalStore';
+import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useFocusStore } from '@/stores/focusStore';
 import { useSftpStore } from '@/stores/sftpStore';
@@ -41,8 +42,7 @@ export function useAppShortcuts(): void {
       if (!action) return;
 
       if (
-        SHORTCUT_SCOPES[action] !== 'global'
-        && event.target instanceof Element
+        event.target instanceof Element
         && event.target.closest('[role="dialog"], [role="alertdialog"]')
       ) {
         event.preventDefault();
@@ -83,11 +83,33 @@ export function useAppShortcuts(): void {
         case 'toggleAiPanel':
           if (useFocusStore.getState().enabled) {
             const focus = useFocusStore.getState();
-            focus.setTerminalOpen(!focus.terminalOpen);
+            const nextTerminalOpen = !focus.terminalOpen;
+            focus.setTerminalOpen(nextTerminalOpen);
+            if (nextTerminalOpen) {
+              const targetId = focus.targetSessionId ?? useTerminalStore.getState().activeSessionId;
+              if (targetId) {
+                requestAnimationFrame(() => terminalRegistry.get(targetId)?.focus());
+              }
+            } else {
+              requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
+            }
             break;
           }
           if (activeSection === 'sftp') break;
-          useAiPanelStore.getState().toggleOpen(activeSection);
+          {
+            const wasOpen = useAiPanelStore.getState().panelOpenBySection[activeSection];
+            const focusInsideAiPanel = document.activeElement instanceof Element
+              && Boolean(document.activeElement.closest('[data-slot="ai-panel"]'));
+            useAiPanelStore.getState().toggleOpen(activeSection);
+            if (!wasOpen) {
+              requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
+            } else if (activeSection === 'terminal' && focusInsideAiPanel) {
+              const activeId = useTerminalStore.getState().activeSessionId;
+              if (activeId) {
+                requestAnimationFrame(() => terminalRegistry.get(activeId)?.focus());
+              }
+            }
+          }
           break;
         case 'toggleFocusMode': {
           if (!useAppStore.getState().showFocusMode) break;
