@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -654,5 +655,168 @@ describe('Question form', () => {
     expect(submissions[0].answers).toEqual([
       { id: 'choice', selected: [], custom: 'Option 1 custom' },
     ]);
+  });
+
+  it('auto-advances to the next unanswered question with wrap-around and keeps single-select choices on re-click', async () => {
+    const user = userEvent.setup();
+    const onAnswer = vi.fn().mockResolvedValue(undefined);
+    render(
+      <AiQuestionPanel
+        question={{
+          ...question,
+          questions: [
+            { ...question.questions[0], id: 'q1', header: 'Step one', question: 'First?' },
+            {
+              id: 'q2',
+              header: 'Step two',
+              question: 'Second?',
+              multi_select: false,
+              options: [{ label: 'Two-A' }, { label: 'Two-B' }],
+            },
+            {
+              id: 'q3',
+              header: 'Step three',
+              question: 'Third?',
+              multi_select: false,
+              options: [{ label: 'Three-A' }, { label: 'Three-B' }],
+            },
+          ],
+        }}
+        onAnswer={onAnswer}
+      />,
+    );
+
+    expect(screen.getByText('3 unanswered')).toBeVisible();
+
+    // Move to Q2 via Next button
+    await user.click(screen.getByRole('button', { name: 'Next question' }));
+    expect(screen.getAllByText('Second?')[0]).toBeVisible();
+
+    // Selecting Q2 advances forward to Q3
+    await user.click(screen.getByRole('button', { name: 'Two-A' }));
+    expect(screen.getAllByText('Third?')[0]).toBeVisible();
+    expect(screen.getByText('2 unanswered')).toBeVisible();
+
+    // Selecting Q3 wraps around to remaining unanswered Q1
+    await user.click(screen.getByRole('button', { name: 'Three-B' }));
+    expect(screen.getAllByText('First?')[0]).toBeVisible();
+
+    // Go back to Q2 and re-click the already selected option: keeps selection and jumps to unanswered Q1
+    await user.click(screen.getByRole('button', { name: 'Next question' }));
+    await user.click(screen.getByRole('button', { name: 'Two-A' }));
+    expect(screen.getAllByText('First?')[0]).toBeVisible();
+
+    // Answering final unanswered Q1 stays on Q1 and enables Submit
+    await user.click(screen.getByRole('button', { name: 'B' }));
+    expect(screen.getAllByText('First?')[0]).toBeVisible();
+    expect(screen.getByRole('button', { name: 'B' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled();
+
+    // Revising an answered question when all are answered stays in place
+    await user.click(screen.getByRole('button', { name: 'A (Recommended)' }));
+    expect(screen.getAllByText('First?')[0]).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(onAnswer.mock.calls[0][0].answers).toEqual([
+      { id: 'q1', selected: ['A (Recommended)'] },
+      { id: 'q2', selected: ['Two-A'] },
+      { id: 'q3', selected: ['Three-B'] },
+    ]);
+  });
+
+  it('shows multi-select badge, Continue CTA, and hides single-question pagination chrome', async () => {
+    const user = userEvent.setup();
+    const single = render(<AiQuestionPanel question={question} onAnswer={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: 'Previous question' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Next question' })).not.toBeInTheDocument();
+    single.unmount();
+
+    const submissions: AnswerQuestionInput[] = [];
+    render(
+      <AiQuestionPanel
+        question={{
+          ...question,
+          questions: [
+            {
+              ...question.questions[0],
+              id: 'multi',
+              multi_select: true,
+              question: 'Pick tools',
+            },
+            {
+              id: 'second',
+              question: 'Final note?',
+              multi_select: false,
+            },
+          ],
+        }}
+        onAnswer={async (input) => { submissions.push(input); }}
+      />,
+    );
+
+    expect(screen.getByText('Multi-select')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
+    expect(screen.getByRole('textbox')).toHaveAttribute('placeholder', 'Add notes or another answer…');
+
+    // Selecting an option switches primary button to text-only Continue
+    await user.click(screen.getByRole('button', { name: 'B' }));
+    const continueButton = screen.getByRole('button', { name: 'Continue' });
+    expect(continueButton).toBeEnabled();
+    expect(continueButton.querySelector('svg')).toBeNull();
+
+    // Cmd/Ctrl+Enter continues when more questions remain
+    const panel = document.querySelector<HTMLElement>('[data-slot="ai-question-panel"]')!;
+    fireEvent.keyDown(panel, { key: 'Enter', metaKey: true });
+    expect(screen.getAllByText('Final note?')[0]).toBeVisible();
+    expect(screen.getByRole('textbox')).toHaveAttribute('placeholder', 'Enter your answer');
+
+    // Typing custom answer highlights input and enables Submit
+    await user.type(screen.getByRole('textbox'), 'Ship it');
+    expect(document.querySelector('.ai-question-custom-input')).toHaveAttribute('data-answered', 'true');
+    await user.click(screen.getByRole('button', { name: 'Submit' }));
+    await waitFor(() => expect(submissions).toHaveLength(1));
+    expect(submissions[0].answers).toEqual([
+      { id: 'multi', selected: ['B'] },
+      { id: 'second', selected: [], custom: 'Ship it' },
+    ]);
+  });
+
+  it('moves focus seamlessly between last option and custom input with ArrowDown/ArrowUp and Alt+Arrow navigation', async () => {
+    render(
+      <AiQuestionPanel
+        question={{
+          ...question,
+          questions: [
+            question.questions[0],
+            {
+              id: 'second',
+              question: 'Second question?',
+              multi_select: false,
+              options: [{ label: 'X' }, { label: 'Y' }],
+            },
+          ],
+        }}
+        onAnswer={vi.fn()}
+      />,
+    );
+
+    const lastOption = screen.getByRole('button', { name: 'B' });
+    const textbox = screen.getByRole('textbox');
+    act(() => {
+      lastOption.focus();
+    });
+    fireEvent.keyDown(lastOption, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(textbox);
+
+    act(() => {
+      fireEvent.keyDown(textbox, { key: 'ArrowUp' });
+    });
+    expect(document.activeElement).toBe(lastOption);
+
+    // Alt+ArrowRight / Alt+ArrowLeft switches questions
+    const panel = document.querySelector<HTMLElement>('[data-slot="ai-question-panel"]')!;
+    fireEvent.keyDown(panel, { key: 'ArrowRight', altKey: true });
+    expect(screen.getAllByText('Second question?')[0]).toBeVisible();
+    fireEvent.keyDown(panel, { key: 'ArrowLeft', altKey: true });
+    expect(screen.getAllByText('Which approach?')[0]).toBeVisible();
   });
 });

@@ -82,6 +82,23 @@ function isAnswerInvalid(answer: QuestionAnswer): boolean {
     new TextEncoder().encode(answer.custom ?? '').length > 8192;
 }
 
+function findNextUnansweredIndex(
+  answers: readonly QuestionAnswer[],
+  fromIndex: number,
+): number {
+  for (let i = fromIndex + 1; i < answers.length; i += 1) {
+    if (isAnswerInvalid(answers[i])) return i;
+  }
+  for (let i = 0; i < fromIndex; i += 1) {
+    if (isAnswerInvalid(answers[i])) return i;
+  }
+  return -1;
+}
+
+function isDeclinedAnswer(answer: QuestionAnswer, declinedText: string): boolean {
+  return answer.selected.length === 0 && answer.custom === declinedText;
+}
+
 function isStandaloneUserAction(question: AgentQuestionView): boolean {
   return question.questions.length === 1
     && Boolean(question.questions[0]?.user_action)
@@ -181,23 +198,29 @@ export function AiQuestionPanel({
   ) & { readonly issue: QuestionSubmissionIssue | null } | null>(null);
   const busy = useRef(false);
   const content = useRef<HTMLDivElement>(null);
+  const customInputRef = useRef<HTMLTextAreaElement>(null);
   const actionNoteInputRef = useRef<HTMLTextAreaElement>(null);
   const focusNextQuestion = useRef(false);
   const pending = operation !== null;
   const submitting = operation?.kind === 'submit' ? operation.action : null;
   const showRecovery = submitting === 'retry' || (draft?.submission && !submitting);
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [transitionDirection, setTransitionDirection] = useState<'forward' | 'backward' | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [changePlanOpen, setChangePlanOpen] = useState(false);
   const [actionNote, setActionNote] = useState('');
   const actionNoteTooLong = new TextEncoder().encode(actionNote).length > 2048;
   useEffect(() => {
+    if (content.current) content.current.scrollTop = 0;
     if (!focusNextQuestion.current) return;
     focusNextQuestion.current = false;
     // Base UI registers its replacement items after their first commit.
     const frame = requestAnimationFrame(() => {
       const body = content.current;
-      if (!body || document.activeElement !== document.body) return;
+      if (!body) return;
+      const panel = body.closest('[data-slot="ai-question-panel"]');
+      const active = document.activeElement;
+      if (active !== document.body && (!panel || !(active instanceof Node) || !panel.contains(active))) return;
       body.scrollTop = 0;
       body.querySelector<HTMLElement>('[data-slot="toggle-group-item"]:not(:disabled), textarea:not(:disabled)')
         ?.focus({ preventScroll: true });
@@ -223,9 +246,24 @@ export function AiQuestionPanel({
   if (!currentQuestion) return null;
   const currentAnswer = answers.find((answer) => answer.id === currentQuestion.id) ?? { id: currentQuestion.id, selected: [] };
   const inputId = `${question.identity.questionRequestId}-${safeIndex}`;
+  const declinedAnswerText = t('ai.workspace.question.declinedAnswer');
   const tooLong =
     new TextEncoder().encode(currentAnswer.custom ?? '').length > 8192;
   const invalid = answers.some(isAnswerInvalid);
+  const currentValid = !isAnswerInvalid(currentAnswer);
+  const nextUnanswered = findNextUnansweredIndex(answers, safeIndex);
+  const unansweredCount = answers.reduce((count, item) => count + (isAnswerInvalid(item) ? 1 : 0), 0);
+  const showContinue = invalid && currentValid && nextUnanswered >= 0;
+  const hasCustomAnswer = Boolean(currentAnswer.custom?.trim()) && !tooLong && !isDeclinedAnswer(currentAnswer, declinedAnswerText);
+  const goToQuestion = (nextIndex: number, options?: { readonly focusContent?: boolean }): void => {
+    const clamped = Math.min(Math.max(0, nextIndex), question.questions.length - 1);
+    if (clamped === safeIndex) return;
+    setTransitionDirection(clamped > safeIndex ? 'forward' : 'backward');
+    if (options?.focusContent) {
+      focusNextQuestion.current = true;
+    }
+    setCurrentIndex(clamped);
+  };
   const update = (answer: QuestionAnswer): void => {
     if (pending || useAgentQuestionStore.getState().drafts[key]?.submission) return;
     useAgentQuestionStore
@@ -236,20 +274,28 @@ export function AiQuestionPanel({
   };
   const updateSelection = (selected: string[]): void => {
     if (pending || useAgentQuestionStore.getState().drafts[key]?.submission) return;
-    update({
+    // Treat single-select as radio-like: re-clicking the selected option keeps it chosen
+    // and still advances if another question remains unanswered.
+    if (!currentQuestion.multi_select && selected.length === 0 && currentAnswer.selected.length > 0) {
+      if (nextUnanswered >= 0) {
+        goToQuestion(nextUnanswered, { focusContent: true });
+      }
+      return;
+    }
+    const nextAnswer: QuestionAnswer = {
       id: currentQuestion.id,
       selected,
       ...(currentQuestion.multi_select && currentAnswer.custom
         ? { custom: currentAnswer.custom }
         : {}),
-    });
-    if (
-      !currentQuestion.multi_select &&
-      selected.length > 0 &&
-      currentIndex < question.questions.length - 1
-    ) {
-      focusNextQuestion.current = true;
-      setCurrentIndex((index) => index + 1);
+    };
+    const nextAnswers = answers.map((a) => (a.id === nextAnswer.id ? nextAnswer : a));
+    update(nextAnswer);
+    if (!currentQuestion.multi_select && selected.length > 0) {
+      const nextIndex = findNextUnansweredIndex(nextAnswers, safeIndex);
+      if (nextIndex >= 0) {
+        goToQuestion(nextIndex, { focusContent: true });
+      }
     }
   };
   const submit = async (trigger: SubmitAction, nextAnswers = answers, note?: string): Promise<void> => {
@@ -340,14 +386,14 @@ export function AiQuestionPanel({
   const decline = (): void => {
     if (pending || !onAnswer || useAgentQuestionStore.getState().drafts[key]?.submission) return;
     const nextAnswers = answers.map((answer) => answer.id === currentQuestion.id
-      ? { id: answer.id, selected: [], custom: t('ai.workspace.question.declinedAnswer') }
+      ? { id: answer.id, selected: [], custom: declinedAnswerText }
       : answer);
-    const nextIndex = nextAnswers.findIndex(isAnswerInvalid);
+    const nextIndex = findNextUnansweredIndex(nextAnswers, safeIndex);
     if (nextIndex < 0) {
       void submit('decline', nextAnswers);
     } else {
       useAgentQuestionStore.getState().setDraft(key, { answers: nextAnswers });
-      setCurrentIndex(nextIndex);
+      goToQuestion(nextIndex, { focusContent: true });
     }
   };
   const handlePanelKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
@@ -358,8 +404,23 @@ export function AiQuestionPanel({
       if (!invalid && onAnswer) {
         event.preventDefault();
         void submit('answer');
+      } else if (showContinue) {
+        event.preventDefault();
+        goToQuestion(nextUnanswered, { focusContent: true });
       }
       return;
+    }
+    if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && question.questions.length > 1) {
+      if (event.key === 'ArrowLeft' && safeIndex > 0) {
+        event.preventDefault();
+        goToQuestion(safeIndex - 1, { focusContent: true });
+        return;
+      }
+      if (event.key === 'ArrowRight' && safeIndex < question.questions.length - 1) {
+        event.preventDefault();
+        goToQuestion(safeIndex + 1, { focusContent: true });
+        return;
+      }
     }
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     const target = event.target;
@@ -398,8 +459,13 @@ export function AiQuestionPanel({
       onKeyDown={handlePanelKeyDown}
     >
       <CardHeader className="ai-question-panel-header min-h-[70px] shrink-0 gap-[3px] px-[18px] pt-[11px] pb-2 @max-[421px]/ai-workspace:min-h-[66px] @max-[421px]/ai-workspace:px-3 @max-[421px]/ai-workspace:pt-2.5 @max-[421px]/ai-workspace:pb-[7px]">
-        <CardDescription>
+        <CardDescription className="flex min-w-0 items-center gap-1.5">
           <AiContentTitle>{userAction ? t('ai.workspace.question.actionTitle') : currentQuestion.header ?? t('ai.workspace.question.title')}</AiContentTitle>
+          {!userAction && currentQuestion.multi_select && (
+            <Badge variant="secondary" size="sm" className="shrink-0">
+              {t('ai.workspace.question.multiSelect')}
+            </Badge>
+          )}
         </CardDescription>
         <CardTitle className="ai-question-panel-title">
           <AiContentTitle key={currentQuestion.id}>
@@ -428,7 +494,7 @@ export function AiQuestionPanel({
           <CardContent
             ref={content}
             className={cn(
-              'ai-question-panel-content min-h-0 overflow-x-hidden overflow-y-auto px-4 pt-px pb-1.5 @max-[421px]/ai-workspace:px-2.5 @max-[421px]/ai-workspace:pt-0',
+              'ai-question-panel-content min-h-0 overflow-x-hidden overflow-y-auto px-4 pt-1 pb-1.5 @max-[421px]/ai-workspace:px-2.5 @max-[421px]/ai-workspace:pt-1',
               userAction ? 'max-h-none' : 'max-h-65',
             )}
           >
@@ -503,6 +569,7 @@ export function AiQuestionPanel({
               <FieldSet
                 key={currentQuestion.id}
                 className="ai-question-item gap-[5px] p-0"
+                data-transition={transitionDirection ?? undefined}
                 disabled={editingLocked}
               >
                 <FieldLegend className="sr-only">
@@ -527,6 +594,19 @@ export function AiQuestionPanel({
                           disabled={editingLocked}
                           aria-label={option.label}
                           aria-description={option.description}
+                          onKeyDown={(event) => {
+                            if (
+                              event.key === 'ArrowDown'
+                              && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
+                              && optionIndex === (currentQuestion.options?.length ?? 0) - 1
+                            ) {
+                              const input = customInputRef.current;
+                              if (input && !input.disabled) {
+                                event.preventDefault();
+                                input.focus();
+                              }
+                            }
+                          }}
                         >
                           <Badge
                             className="ai-question-option-index size-6 min-w-6 shrink-0 p-0"
@@ -574,8 +654,12 @@ export function AiQuestionPanel({
                         : 'ai.workspace.question.answer',
                     )}
                   </FieldLabel>
-                  <InputGroup className="ai-question-custom-input min-h-8 min-w-[min(240px,100%)]">
+                  <InputGroup
+                    className="ai-question-custom-input min-h-8 min-w-[min(240px,100%)]"
+                    data-answered={hasCustomAnswer || undefined}
+                  >
                     <InputGroupTextarea
+                      ref={customInputRef}
                       className="ai-question-textarea mr-0 min-h-8 min-w-0 w-full flex-1 py-1.5 pr-[7px] pl-0 [field-sizing:content]"
                       id={inputId}
                       rows={1}
@@ -583,21 +667,44 @@ export function AiQuestionPanel({
                       disabled={editingLocked}
                       aria-invalid={tooLong || undefined}
                       maxLength={8192}
-                      placeholder={t('ai.workspace.question.answerPlaceholder')}
+                      placeholder={t(
+                        currentQuestion.options?.length
+                          ? currentQuestion.multi_select
+                            ? 'ai.workspace.question.customMultiPlaceholder'
+                            : 'ai.workspace.question.customPlaceholder'
+                          : 'ai.workspace.question.answerPlaceholder',
+                      )}
                       onKeyDown={(event) => {
+                        if (
+                          event.key === 'ArrowUp'
+                          && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey
+                          && !event.nativeEvent.isComposing
+                          && currentQuestion.options?.length
+                        ) {
+                          const target = event.currentTarget;
+                          const atFirstLine = target.selectionStart === target.selectionEnd
+                            && !target.value.slice(0, target.selectionStart).includes('\n');
+                          if (atFirstLine) {
+                            const optionButtons = content.current?.querySelectorAll<HTMLElement>(
+                              '[data-slot="toggle-group-item"]:not(:disabled)',
+                            );
+                            const lastOption = optionButtons?.item(optionButtons.length - 1);
+                            if (lastOption) {
+                              event.preventDefault();
+                              lastOption.focus();
+                              return;
+                            }
+                          }
+                        }
                         if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
                         event.preventDefault();
-                        if (editingLocked || tooLong || !onAnswer) return;
-                        if (!invalid) {
+                        if (editingLocked || tooLong) return;
+                        if (!invalid && onAnswer) {
                           void submit('answer');
                           return;
                         }
-                        if (!isAnswerInvalid(currentAnswer)) {
-                          const nextIndex = answers.findIndex(isAnswerInvalid);
-                          if (nextIndex >= 0 && nextIndex !== currentIndex) {
-                            focusNextQuestion.current = true;
-                            setCurrentIndex(nextIndex);
-                          }
+                        if (currentValid && nextUnanswered >= 0) {
+                          goToQuestion(nextUnanswered, { focusContent: true });
                         }
                       }}
                       onChange={(event) =>
@@ -615,6 +722,11 @@ export function AiQuestionPanel({
                     <InputGroupAddon className="mt-1.5 mr-[7px] mb-1.5 ml-[5px] size-6 min-w-5 shrink-0 self-start p-0" align="inline-start">
                       <PenLineIcon aria-hidden="true" />
                     </InputGroupAddon>
+                    {hasCustomAnswer && (
+                      <InputGroupAddon className="ai-question-custom-check-addon mt-1.5 mr-1.5 mb-1.5 ml-0 size-5 min-w-5 shrink-0 self-start p-0" align="inline-end">
+                        <CheckIcon className="ai-question-custom-check size-3.5" aria-hidden="true" />
+                      </InputGroupAddon>
+                    )}
                   </InputGroup>
                   {tooLong && (
                     <FieldError>
@@ -632,32 +744,38 @@ export function AiQuestionPanel({
             </FieldError>}
           </CardContent>
           <CardFooter className="ai-question-panel-footer min-h-12 shrink-0 justify-between gap-2.5 px-3.5 pt-1.5 pb-[7px] @max-[421px]/ai-workspace:flex-wrap @max-[421px]/ai-workspace:px-2.5">
-            {!userAction && <div className="ai-question-pagination flex shrink-0 items-center gap-0.5">
+            {!userAction && question.questions.length > 1 && <div className="ai-question-pagination flex shrink-0 items-center gap-0.5">
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-sm"
                 aria-label={t('ai.workspace.question.previous')}
-                disabled={pending || currentIndex === 0}
-                onClick={() => setCurrentIndex((index) => index - 1)}
+                disabled={pending || safeIndex === 0}
+                onClick={() => goToQuestion(safeIndex - 1)}
               >
                 <ChevronLeftIcon aria-hidden="true" />
               </Button>
               <span className="min-w-[38px] text-center" aria-live="polite">
-                {currentIndex + 1}/{question.questions.length}
+                {safeIndex + 1}/{question.questions.length}
               </span>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-sm"
                 aria-label={t('ai.workspace.question.next')}
-                disabled={pending || currentIndex === question.questions.length - 1}
-                onClick={() => setCurrentIndex((index) => index + 1)}
+                disabled={pending || safeIndex === question.questions.length - 1}
+                onClick={() => goToQuestion(safeIndex + 1)}
               >
                 <ChevronRightIcon aria-hidden="true" />
               </Button>
             </div>}
-            <div className="ai-question-footer-message min-w-0 flex-1" />
+            <div className="ai-question-footer-message flex min-w-0 flex-1 items-center">
+              {!userAction && !showRecovery && question.questions.length > 1 && unansweredCount > 0 && (
+                <span className="truncate text-xs text-muted-foreground @max-[480px]/ai-workspace:hidden">
+                  {t('ai.workspace.question.remainingUnanswered', { count: unansweredCount })}
+                </span>
+              )}
+            </div>
             <div className={cn('ai-question-footer-actions flex shrink-0 items-center gap-1.5', userAction && 'min-w-0 max-w-full flex-wrap justify-end')}>
               {showRecovery ? <>
                 {onRefresh && <Button type="button" variant={submissionIssue && !submissionIssue.retry && !submissionIssue.editable ? 'default' : 'outline'} size="sm" disabled={pending} onClick={() => void refresh()}>
@@ -704,15 +822,27 @@ export function AiQuestionPanel({
               >
                 <SubmitButtonLabel label={t('ai.workspace.question.decline')} busy={submitting === 'decline'} />
               </Button>
-              <Button
-                className="min-w-[68px] @max-[421px]/ai-workspace:min-w-auto"
-                type="button"
-                size="sm"
-                disabled={pending || invalid || !onAnswer}
-                onClick={() => void submit('answer')}
-              >
-                <SubmitButtonLabel label={t('ai.workspace.question.submit')} busy={submitting === 'answer'} />
-              </Button>
+              {showContinue ? (
+                <Button
+                  className="min-w-[68px] @max-[421px]/ai-workspace:min-w-auto"
+                  type="button"
+                  size="sm"
+                  disabled={editingLocked}
+                  onClick={() => goToQuestion(nextUnanswered, { focusContent: true })}
+                >
+                  {t('ai.workspace.question.continue')}
+                </Button>
+              ) : (
+                <Button
+                  className="min-w-[68px] @max-[421px]/ai-workspace:min-w-auto"
+                  type="button"
+                  size="sm"
+                  disabled={pending || invalid || !onAnswer}
+                  onClick={() => void submit('answer')}
+                >
+                  <SubmitButtonLabel label={t('ai.workspace.question.submit')} busy={submitting === 'answer'} />
+                </Button>
+              )}
               </>}
             </div>
           </CardFooter>
