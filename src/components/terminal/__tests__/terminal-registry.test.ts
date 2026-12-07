@@ -81,6 +81,7 @@ describe('terminalRegistry', () => {
     document.documentElement.style.setProperty('--app-surface', '#ffffff');
     document.documentElement.style.setProperty('--app-text', '#0f172a');
     document.documentElement.style.setProperty('--app-primary', '#1e293b');
+    document.documentElement.style.setProperty('--app-primary-text', '#ffffff');
     document.documentElement.style.setProperty('--app-terminal-selection', 'rgba(15, 23, 42, 0.22)');
     document.documentElement.style.setProperty('--app-terminal-selection-inactive', 'rgba(15, 23, 42, 0.12)');
     terminalRegistry.disposeAll();
@@ -459,13 +460,22 @@ describe('terminalRegistry', () => {
   });
 
   it.each([
-    ['dracula', '#282a36', '#ff5555', '#e5e5df'],
-    ['nord', '#2e3440', '#bf616a', '#d8dee9'],
-    ['gruvboxDark', '#282828', '#cc241d', '#ebdbb2'],
-    ['tokyoNight', '#1a1b26', '#f7768e', '#c0caf5'],
-    ['catppuccinMocha', '#1e1e2e', '#f38ba8', '#cdd6f4'],
-  ] as const)('resolves the %s theme', (scheme, background, red, foreground) => {
-    expect(resolveTerminalTheme(scheme)).toMatchObject({ background, foreground, red, overviewRulerBorder: '#00000000' });
+    ['oneDark', '#282c34', '#e06c75', '#abb2bf', '#21252b'],
+    ['solarizedDark', '#002b36', '#dc322f', '#839496', '#002b36'],
+    ['dracula', '#282a36', '#ff5555', '#e5e5df', '#282a36'],
+    ['nord', '#2e3440', '#bf616a', '#d8dee9', '#2e3440'],
+    ['gruvboxDark', '#282828', '#cc241d', '#ebdbb2', '#282828'],
+    ['tokyoNight', '#1a1b26', '#f7768e', '#c0caf5', '#1a1b26'],
+    ['catppuccinMocha', '#1e1e2e', '#f38ba8', '#cdd6f4', '#1e1e2e'],
+    ['light', '#ffffff', '#cf222e', '#1f2328', '#ffffff'],
+  ] as const)('resolves the %s theme with contrasting cursorAccent', (scheme, background, red, foreground, cursorAccent) => {
+    expect(resolveTerminalTheme(scheme)).toMatchObject({
+      background,
+      foreground,
+      cursorAccent,
+      red,
+      overviewRulerBorder: '#00000000',
+    });
   });
 
   it('resolves app CSS variables and refreshes them after an app theme change', () => {
@@ -476,6 +486,7 @@ describe('terminalRegistry', () => {
       background: '#ffffff',
       foreground: '#0f172a',
       cursor: '#1e293b',
+      cursorAccent: '#ffffff',
       selectionBackground: 'rgba(15, 23, 42, 0.22)',
       selectionInactiveBackground: 'rgba(15, 23, 42, 0.12)',
       blue: '#0969da',
@@ -488,6 +499,7 @@ describe('terminalRegistry', () => {
     document.documentElement.style.setProperty('--app-surface', '#0f172a');
     document.documentElement.style.setProperty('--app-text', '#f8fafc');
     document.documentElement.style.setProperty('--app-primary', '#22d3ee');
+    document.documentElement.style.setProperty('--app-primary-text', '#083344');
     document.documentElement.style.setProperty('--app-terminal-selection', 'rgba(34, 211, 238, 0.3)');
     document.documentElement.style.setProperty('--app-terminal-selection-inactive', 'rgba(34, 211, 238, 0.18)');
     terminalRegistry.refreshTheme();
@@ -496,6 +508,7 @@ describe('terminalRegistry', () => {
       background: '#0f172a',
       foreground: '#f8fafc',
       cursor: '#22d3ee',
+      cursorAccent: '#083344',
       selectionBackground: 'rgba(34, 211, 238, 0.3)',
       selectionInactiveBackground: 'rgba(34, 211, 238, 0.18)',
     });
@@ -557,6 +570,7 @@ describe('terminalRegistry', () => {
     const root = document.documentElement;
     const colors = [
       ['cursor', '--app-primary'],
+      ['cursorAccent', '--app-primary-text'],
       ['selectionBackground', '--app-terminal-selection'],
       ['selectionInactiveBackground', '--app-terminal-selection-inactive'],
     ] as const;

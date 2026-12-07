@@ -80,4 +80,15 @@ describe('terminal custom colors', () => {
     }
     expect(LIGHT_TERMINAL_ANSI_COLORS.brightYellow).toBe('#9a6700');
   });
+
+  it('derives a contrasting cursorAccent when cursor is overridden without cursorAccent', () => {
+    const lightPreset = { background: '#ffffff', foreground: '#14171c', cursor: '#18181b', cursorAccent: '#ffffff' };
+    const darkPreset = { background: '#282a36', foreground: '#e5e5df', cursor: '#e5e5df', cursorAccent: '#282a36' };
+
+    expect(applyTerminalColorOverrides(lightPreset, { cursor: '#e5c07b' }).cursorAccent).toBe('#000000');
+    expect(applyTerminalColorOverrides(darkPreset, { cursor: '#18181b' }).cursorAccent).toBe('#ffffff');
+    expect(applyTerminalColorOverrides(darkPreset, { background: '#f6f8fa', cursor: '#18181b' }).cursorAccent).toBe('#f6f8fa');
+    expect(applyTerminalColorOverrides(lightPreset, { cursor: '#1f2328' }).cursorAccent).toBe('#ffffff');
+    expect(applyTerminalColorOverrides(lightPreset, { cursor: '#18181b', cursorAccent: '#333333' }).cursorAccent).toBe('#333333');
+  });
 });

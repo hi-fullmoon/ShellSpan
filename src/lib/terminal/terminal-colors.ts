@@ -56,13 +56,68 @@ export function normalizeTerminalColorOverrides(value: unknown): TerminalColorOv
   return result;
 }
 
+type Rgb = [number, number, number];
+
+function parseHexRgba(value: string | undefined): [number, number, number, number] | null {
+  if (!value || !isTerminalColor(value)) return null;
+  const r = parseInt(value.slice(1, 3), 16);
+  const g = parseInt(value.slice(3, 5), 16);
+  const b = parseInt(value.slice(5, 7), 16);
+  const a = value.length === 9 ? parseInt(value.slice(7, 9), 16) / 255 : 1;
+  return [r, g, b, a];
+}
+
+function compositeRgb(foreground: [number, number, number, number], background: Rgb): Rgb {
+  const [fr, fg, fb, alpha] = foreground;
+  if (alpha >= 1) return [fr, fg, fb];
+  return [
+    Math.round(background[0] + (fr - background[0]) * alpha),
+    Math.round(background[1] + (fg - background[1]) * alpha),
+    Math.round(background[2] + (fb - background[2]) * alpha),
+  ];
+}
+
+function relativeLuminance([r, g, b]: Rgb): number {
+  const channel = (value: number) => {
+    const srgb = value / 255;
+    return srgb <= 0.03928 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+}
+
+function contrastRatio(first: Rgb, second: Rgb): number {
+  const l1 = relativeLuminance(first);
+  const l2 = relativeLuminance(second);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+function resolveContrastingCursorAccent(cursor: string, existingAccent: string | undefined, background: string | undefined): string | undefined {
+  const parsedCursor = parseHexRgba(cursor);
+  if (!parsedCursor) return existingAccent;
+  const parsedBackground = parseHexRgba(background);
+  const backgroundRgb: Rgb = parsedBackground ? [parsedBackground[0], parsedBackground[1], parsedBackground[2]] : [0, 0, 0];
+  const cursorRgb = compositeRgb(parsedCursor, backgroundRgb);
+  const parsedAccent = parseHexRgba(existingAccent);
+  if (parsedAccent && contrastRatio(cursorRgb, compositeRgb(parsedAccent, backgroundRgb)) >= DEFAULT_TERMINAL_MINIMUM_CONTRAST_RATIO) {
+    return existingAccent;
+  }
+  if (parsedBackground && parsedBackground[3] >= 1 && contrastRatio(cursorRgb, backgroundRgb) >= DEFAULT_TERMINAL_MINIMUM_CONTRAST_RATIO) {
+    return background;
+  }
+  return contrastRatio(cursorRgb, [255, 255, 255]) >= contrastRatio(cursorRgb, [0, 0, 0]) ? '#ffffff' : '#000000';
+}
+
 export function applyTerminalColorOverrides(theme: ITheme, overrides: TerminalColorOverrides): ITheme {
   const colors: ITheme = {};
   const normalized = normalizeTerminalColorOverrides(overrides);
   for (const key of [...TERMINAL_BASIC_COLOR_KEYS, ...TERMINAL_ANSI_COLOR_KEYS]) {
     if (normalized[key]) colors[key] = normalized[key];
   }
-  return { ...theme, ...colors };
+  const merged = { ...theme, ...colors };
+  if (normalized.cursor && !normalized.cursorAccent) {
+    merged.cursorAccent = resolveContrastingCursorAccent(normalized.cursor, merged.cursorAccent, merged.background);
+  }
+  return merged;
 }
 
 function searchBackground(color: string | undefined, background: string | undefined): string | undefined {
