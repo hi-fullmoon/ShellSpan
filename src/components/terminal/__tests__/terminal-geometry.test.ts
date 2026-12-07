@@ -2,7 +2,7 @@ import { describe, expect, it, beforeAll, vi } from 'vitest';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { enableRealCanvas } from '@/tests/real-canvas';
-import { StableFitAddon, stabilizeTerminalDimensions } from '../registry/terminal-geometry';
+import { StableFitAddon, stabilizeTerminalDimensions, TERMINAL_CONTAINER_CLASS } from '../registry/terminal-geometry';
 
 describe('stabilizeTerminalDimensions', () => {
   it('eliminates Windows 125% DPI DomRenderer row oscillation at resonant heights (including 1056px maximized 2560x1440)', () => {
@@ -157,5 +157,9 @@ describe('StableFitAddon', () => {
       host.remove();
       if (originalDpr) Object.defineProperty(window, 'devicePixelRatio', originalDpr);
     }
+  });
+
+  it('keeps the full 14px left gutter inside .terminal.xterm so alternate-screen edge fills cover it', () => {
+    expect(TERMINAL_CONTAINER_CLASS).toContain('[&>.terminal.xterm]:p-[4px_0_4px_14px]');
   });
 });

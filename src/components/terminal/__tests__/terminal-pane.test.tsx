@@ -1303,4 +1303,16 @@ describe('TerminalPane', () => {
     expect(screen.queryByRole('button', { name: 'terminal.notice.takeoverInput' })).toBeNull();
     handoffSpy.mockRestore();
   });
+
+  it('does not add outer left padding outside the xterm host so alternate-screen edge backgrounds reach the left edge', () => {
+    const session = makeSession({ status: 'connected', currentDirectory: '/srv' });
+    useTerminalStore.setState({ sessions: [session] });
+    const { container } = render(<TerminalPane activeSession={session} />);
+
+    const measureHost = container.querySelector<HTMLElement>('[data-terminal-measure-session="s1"]');
+    expect(measureHost).toBeInTheDocument();
+    const surfaceWrapper = measureHost?.parentElement;
+    expect(surfaceWrapper).toBeInTheDocument();
+    expect(surfaceWrapper?.className).not.toMatch(/\bpl-\S+/);
+  });
 });

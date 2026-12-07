@@ -159,10 +159,16 @@ try {
         const outer = terminal.element.getBoundingClientRect();
         const top = edge('top').getBoundingClientRect();
         const bottom = edge('bottom').getBoundingClientRect();
+        const left = edge('left').getBoundingClientRect();
         const right = edge('right').getBoundingClientRect();
         result.geometry = Math.abs(top.bottom - screen.top) < 0.1
           && Math.abs(bottom.top - screen.bottom) < 0.1
           && Math.abs(bottom.bottom - outer.bottom) < 0.1
+          && Math.abs(left.left - outer.left) < 0.1
+          && Math.abs(left.right - screen.left) < 0.1
+          && Math.abs(left.width - 14) < 0.1
+          && Math.abs(left.top - outer.top) < 0.1
+          && Math.abs(left.bottom - outer.bottom) < 0.1
           && Math.abs(right.left - screen.right) < 0.1
           && Math.abs(right.right - outer.right) < 0.1;
         result.pointerPassthrough = getComputedStyle(edge('left')).pointerEvents === 'none';
@@ -250,15 +256,14 @@ try {
       assert.ok(result.gap >= 0 && result.gap < 20 + result.cellWidth, JSON.stringify(result));
       if (width === 1982) assert.ok(result.dimensions.cols > 120);
       const resizeResult = await page.evaluate(async ({ fontSize }) => {
-        const { createTerminalResizeHandler, installTerminalScrollbarVisibility, TERMINAL_CONTAINER_CLASS } = await import('/src/components/terminal/registry/terminal-geometry.ts');
+        const { createTerminalResizeHandler, installTerminalScrollbarVisibility, StableFitAddon, TERMINAL_CONTAINER_CLASS } = await import('/src/components/terminal/registry/terminal-geometry.ts');
         const { Terminal } = await import('/node_modules/@xterm/xterm/lib/xterm.mjs');
-        const { FitAddon } = await import('/node_modules/@xterm/addon-fit/lib/addon-fit.mjs');
         const pane = document.getElementById('pane');
         const container = document.createElement('div');
         container.className = TERMINAL_CONTAINER_CLASS;
         pane.appendChild(container);
         const terminal = new Terminal({ fontSize, lineHeight: 1.2, overviewRuler: { width: 10 } });
-        const fit = new FitAddon();
+        const fit = new StableFitAddon();
         terminal.loadAddon(fit);
         terminal.open(container);
         const visibility = installTerminalScrollbarVisibility(terminal);
