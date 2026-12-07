@@ -109,11 +109,11 @@ export const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
               </>
             ) : (
               <StableContent
-                className={cn('justify-items-center', confirmPendingSizingLabel !== undefined && 'tabular-nums')}
+                className={cn('place-items-center', confirmPendingSizingLabel !== undefined && 'tabular-nums')}
                 active={confirmPending ? 1 : 0}
                 variants={[confirmLabel,
                   textOnlyActions ? confirmPendingLabel : (
-                    <span className="inline-flex items-center gap-1">
+                    <span className="flex items-center gap-1">
                       <Spinner className={confirmPending ? undefined : 'animate-none'} data-icon="inline-start" aria-hidden="true" />
                       {confirmPendingLabel}
                     </span>

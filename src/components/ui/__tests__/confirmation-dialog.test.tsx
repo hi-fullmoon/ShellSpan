@@ -123,4 +123,27 @@ describe('ConfirmationDialog', () => {
     fireEvent.click(confirmButton);
     expect(onConfirm).not.toHaveBeenCalled();
   });
+
+  it('centers idle and pending labels inside stable confirmation actions', () => {
+    render(
+      <ConfirmationDialog
+        open
+        onOpenChange={vi.fn()}
+        title="Authorize"
+        description="Review the requested scope."
+        confirmLabel="Allow once"
+        confirmPendingLabel="Preparing"
+        confirmPending={false}
+        onConfirm={vi.fn()}
+      />,
+    );
+
+    const confirmButton = screen.getByRole('button', { name: 'Allow once' });
+    const stableGrid = confirmButton.firstElementChild;
+    const pendingContent = confirmButton.querySelector('[data-slot="spinner"]')?.parentElement;
+
+    expect(stableGrid).toHaveClass('grid', 'place-items-center');
+    expect(pendingContent).toHaveClass('flex', 'items-center', 'gap-1');
+    expect(pendingContent).not.toHaveClass('inline-flex');
+  });
 });
