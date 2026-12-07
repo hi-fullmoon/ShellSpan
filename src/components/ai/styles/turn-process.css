@@ -113,7 +113,7 @@
 }
 
 .ai-disclosure-row[aria-expanded]:is(:hover, :focus-visible) > .ai-disclosure-leading,
-.ai-tool-row[aria-expanded]:is(:hover, :focus-visible) > .ai-disclosure-leading,
+.ai-tool-row[aria-expanded]:is(:hover, :focus-visible) .ai-disclosure-leading,
 .ai-disclosure-row[aria-expanded]:is(:hover, :focus-visible) .ai-disclosure-title,
 .ai-tool-row[aria-expanded]:is(:hover, :focus-visible) .ai-disclosure-title {
   color: var(--ai-text);

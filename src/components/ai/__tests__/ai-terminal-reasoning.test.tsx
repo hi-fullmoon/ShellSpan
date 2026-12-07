@@ -65,7 +65,8 @@ describe('terminal reasoning display', () => {
     expect(view.container.querySelector('.ai-reasoning-body p')).toHaveTextContent('We need');
     view.rerender(<AiConversationNodeList nodes={[{ ...node, content, lastSeq: 3 }]} renderers={renderers} />);
     const body = view.container.querySelector('.ai-reasoning-body')!;
-    expect(body).toHaveClass('whitespace-normal', 'min-w-0');
+    expect(body).toHaveClass('whitespace-normal', 'min-w-0', 'pl-1');
+    expect(body).not.toHaveClass('pl-[22px]');
     expect(body.querySelector('p')).toHaveTextContent('We need continue , gather macOS compatible ps .');
     expect(body.querySelector('p')!.querySelector('br')).toBeNull();
     expect(body.querySelectorAll('ul > li')).toHaveLength(2);

@@ -51,4 +51,11 @@ describe('AI panel shell divider contract', () => {
     const toolResultsCss = readFileSync('src/components/ai/styles/tool-results.css', 'utf8');
     expect(toolResultsCss).toMatch(/:root:not\(\[data-theme='dark'\]\)\s+\.ai-diff-block\s*\{\s*--ai-code-block:\s*var\(--ai-surface\);\s*\}/);
   });
+
+  it('restores Markdown list markers after Tailwind preflight while keeping task lists unbulleted', () => {
+    const transcriptCss = readFileSync('src/components/ai/styles/transcript.css', 'utf8');
+    expect(transcriptCss).toMatch(/\.ai-assistant-markdown\s+ul\s*\{\s*list-style-type:\s*disc;\s*\}/);
+    expect(transcriptCss).toMatch(/\.ai-assistant-markdown\s+ol\s*\{[^}]*list-style-type:\s*decimal;/);
+    expect(transcriptCss).toMatch(/\.ai-assistant-markdown\s+ul\.contains-task-list\s*\{[^}]*list-style-type:\s*none;/);
+  });
 });

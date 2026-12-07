@@ -126,7 +126,7 @@ function SemanticNoteDisclosure({
           <Separator className="ai-semantic-note-separator" />
           {content ?? (
             <div className={cn(
-              'ai-semantic-note-body relative mt-1 ml-[22px] box-border max-h-65 w-[calc(100%-22px)] overflow-auto px-3 pt-2.5 pb-3 whitespace-pre-wrap [overflow-wrap:anywhere]',
+              'ai-semantic-note-body relative mt-1 ml-1 box-border max-h-65 w-[calc(100%-4px)] overflow-auto px-3 pt-2.5 pb-3 whitespace-pre-wrap [overflow-wrap:anywhere]',
               bodyClassName,
             )}>
               {body}
@@ -319,7 +319,7 @@ function ReasoningContent({ children, streaming }: { readonly children: string; 
     <MessageScrollerProvider autoScroll={streaming} defaultScrollPosition={defaultScrollPosition}>
       <ContentScroller className="ai-reasoning-scroll h-auto max-h-65 w-full">
         <MessageScrollerViewport className="ai-reasoning-viewport h-auto" aria-label={t('ai.workspace.reasoning')}>
-          <MessageScrollerContent className="ai-reasoning-body min-h-0 min-w-0 gap-0 py-1 pl-[22px] whitespace-normal [overflow-wrap:anywhere]">
+          <MessageScrollerContent className="ai-reasoning-body min-h-0 min-w-0 gap-0 py-1 pl-1 whitespace-normal [overflow-wrap:anywhere]">
             {chunks.map((chunk, index) => {
               // A completed look-ahead line can move already visible text into a new
               // chunk. Seed its reveal baseline instead of replaying its entrance.
@@ -705,7 +705,7 @@ function ErrorNodeView({ node }: { readonly node: AiConversationNodeOf<'error'> 
         </div>
       </div>
       <CollapsibleContent>
-        <div className="pt-1 pl-5">
+        <div className="pt-1 pl-1">
           <div
             data-ai-error-details-body=""
             className="ai-turn-error-details flex flex-col gap-1.5 px-3 py-2.5 [overflow-wrap:anywhere]"

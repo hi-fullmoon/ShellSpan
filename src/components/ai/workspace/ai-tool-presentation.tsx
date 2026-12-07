@@ -2560,7 +2560,7 @@ export function AiToolGroupRow({
           )}
         </CollapsibleTrigger>
         <CollapsibleContent>
-          <div className="ai-tool-group-body ml-[22px] flex min-w-0 max-w-[calc(100%-22px)] flex-col gap-1 border-l pt-1 pb-0.5 pl-2.5">
+          <div className="ai-tool-group-body ml-2 flex min-w-0 max-w-[calc(100%-8px)] flex-col gap-1 border-l pt-1 pb-0.5 pl-2.5">
             {tools.map((tool) => (
               <AiToolRow key={tool.key} node={tool} onOpenStoredOutput={onOpenStoredOutput} />
             ))}
@@ -2834,25 +2834,33 @@ function StandardAiToolRow({
         />
       )}
     >
-      <span className={cn(AI_DISCLOSURE_LEADING_CLASS, open && 'mt-1')} aria-hidden="true">
-        {node.state === 'uncertain' ? <CircleHelpIcon /> : hasError
-          ? <span className={AI_STATE_DOT_CLASS} data-state="failed" />
-          : node.state === 'approval'
-            ? <ShieldAlertIcon />
-            : <Icon />}
-        <ChevronDownIcon className="ai-disclosure-chevron" />
-      </span>
-      <span className={AI_DISCLOSURE_TITLE_CLASS}>{title}</span>
-      <span className={cn(AI_DISCLOSURE_SEPARATOR_CLASS, open && 'mt-[11px]')} aria-hidden="true" />
       <span
-        ref={summaryRef}
         className={open
-          ? 'ai-disclosure-summary min-w-0 flex-auto whitespace-normal [overflow-wrap:anywhere]'
-          : AI_DISCLOSURE_SUMMARY_CLASS}
-        data-error={hasError || undefined}
-        data-summary-expanded={open || undefined}
+          ? 'ai-tool-row-main block min-w-0 flex-1 leading-6 [overflow-wrap:anywhere]'
+          : 'ai-tool-row-main flex min-w-0 flex-1 items-center'}
       >
-        {summary}
+        <span className="inline-flex h-6 shrink-0 items-center align-top whitespace-nowrap">
+          <span className={AI_DISCLOSURE_LEADING_CLASS} aria-hidden="true">
+            {node.state === 'uncertain' ? <CircleHelpIcon /> : hasError
+              ? <span className={AI_STATE_DOT_CLASS} data-state="failed" />
+              : node.state === 'approval'
+                ? <ShieldAlertIcon />
+                : <Icon />}
+            <ChevronDownIcon className="ai-disclosure-chevron" />
+          </span>
+          <span className={AI_DISCLOSURE_TITLE_CLASS}>{title}</span>
+          <span className={AI_DISCLOSURE_SEPARATOR_CLASS} aria-hidden="true" />
+        </span>
+        <span
+          ref={summaryRef}
+          className={open
+            ? 'ai-disclosure-summary inline whitespace-normal [overflow-wrap:anywhere]'
+            : AI_DISCLOSURE_SUMMARY_CLASS}
+          data-error={hasError || undefined}
+          data-summary-expanded={open || undefined}
+        >
+          {summary}
+        </span>
       </span>
       {(changeStat || showStatusLabel || terminalNonZeroExitCode !== null || node.durationMs !== null) && (
         <span className={cn('ai-tool-meta ml-2 inline-flex shrink-0 items-baseline gap-2 whitespace-nowrap', open && 'pt-0.5')}>

@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { hostname } from 'node:os';
 
-import { AiToolExpandedContent, AiToolRow, classifyAiTool } from '@/components/ai/workspace/ai-tool-presentation';
+import { AiToolExpandedContent, AiToolGroupRow, AiToolRow, classifyAiTool } from '@/components/ai/workspace/ai-tool-presentation';
 import type { AiConversationNodeOf } from '@/lib/ai/conversation-node';
 import { initI18n } from '@/locales';
 import { useAppStore } from '@/stores/appStore';
@@ -810,6 +810,20 @@ describe('AI tool presentation', () => {
       output: null,
     }} />);
     expect(container.querySelector('[data-ai-read-empty]')).toHaveTextContent(locale === 'zh-CN' ? '正在读取…' : 'Reading…');
+  });
+
+  it('aligns expanded tool group rail under the leading icon instead of a 22px offset', async () => {
+    await initI18n('en-US');
+    const user = userEvent.setup();
+    const tools: AiConversationNodeOf<'tool'>[] = [
+      { ...node, key: 'tool:read-1', callId: 'read-1', name: 'read_file', input: { path: '/etc/nginx/nginx.conf' }, output: { content: 'a' } },
+      { ...node, key: 'tool:read-2', callId: 'read-2', name: 'read_file', input: { path: '/etc/nginx/site.conf' }, output: { content: 'b' } },
+    ];
+    const { container } = render(<AiToolGroupRow tools={tools} />);
+    await user.click(container.querySelector('.ai-tool-row')!);
+    const groupBody = container.querySelector('.ai-tool-group-body');
+    expect(groupBody).toHaveClass('ml-2', 'max-w-[calc(100%-8px)]');
+    expect(groupBody).not.toHaveClass('ml-[22px]', 'max-w-[calc(100%-22px)]');
   });
 });
 

@@ -227,6 +227,28 @@
   padding-left: 18px;
 }
 
+.ai-assistant-markdown ul {
+  list-style-type: disc;
+}
+
+.ai-assistant-markdown ul ul {
+  list-style-type: circle;
+}
+
+.ai-assistant-markdown ul ul ul {
+  list-style-type: square;
+}
+
+.ai-assistant-markdown ol {
+  padding-left: 22px;
+  list-style-type: decimal;
+}
+
+.ai-assistant-markdown ul.contains-task-list {
+  padding-left: 0;
+  list-style-type: none;
+}
+
 .ai-assistant-markdown li:not(:first-child) {
   margin-top: 6px;
 }

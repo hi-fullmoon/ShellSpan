@@ -439,7 +439,9 @@ describe('App control tool presentation', () => {
     );
 
     const trigger = container.querySelector('button.ai-tool-row') as HTMLButtonElement;
+    const mainEl = container.querySelector('.ai-tool-row-main') as HTMLSpanElement;
     const summaryEl = container.querySelector('.ai-disclosure-summary') as HTMLSpanElement;
+    expect(mainEl).toHaveClass('flex', 'items-center');
     expect(summaryEl).toHaveClass('truncate');
 
     Object.defineProperty(summaryEl, 'clientWidth', { configurable: true, value: 120 });
@@ -454,8 +456,10 @@ describe('App control tool presentation', () => {
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
     expect(trigger).toHaveClass('items-start');
+    expect(mainEl).toHaveClass('block');
+    expect(mainEl).not.toHaveClass('flex');
     expect(summaryEl).not.toHaveClass('truncate');
-    expect(summaryEl).toHaveClass('whitespace-normal');
+    expect(summaryEl).toHaveClass('inline', 'whitespace-normal');
     await waitFor(() => {
       expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
     });

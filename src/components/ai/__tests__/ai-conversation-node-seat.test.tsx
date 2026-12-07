@@ -226,6 +226,8 @@ describe('AiConversationNodeList', () => {
     const hint = container.querySelector<HTMLElement>('[data-ai-recovery-hint]');
     const raw = container.querySelector<HTMLElement>('.ai-turn-error-raw');
     expect(detailsBody).toBeVisible();
+    expect(detailsBody?.parentElement).toHaveClass('pt-1', 'pl-1');
+    expect(detailsBody?.parentElement).not.toHaveClass('pl-5');
     expect(hint).toBeVisible();
     expect(raw).toBeVisible();
     expect(hint!.compareDocumentPosition(raw!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -1089,5 +1091,34 @@ describe('AiConversationNodeList', () => {
     expect(container.querySelector('.ai-semantic-note-body')).toBeNull();
     const copy = within(card).getByRole('button', { name: locale === 'zh-CN' ? '复制' : 'Copy' });
     expect(copy.closest('[data-ai-copy-region]')).toContainElement(viewport);
+  });
+
+  it('aligns expanded system prompt notes to the shared 4px disclosure card inset', async () => {
+    await initI18n('en-US');
+    const user = userEvent.setup();
+    const promptNode: AiConversationNodeOf<'systemPrompt'> = {
+      kind: 'systemPrompt',
+      key: 'system-prompt:indent',
+      sourceKind: 'agent',
+      sessionId: 'session-1',
+      turnId: null,
+      stepId: null,
+      firstSeq: 1,
+      lastSeq: 1,
+      timestamp: '2026-12-07T00:00:00.000Z',
+      requestId: 'req-1',
+      requestIds: ['req-1'],
+      providerId: 'openai',
+      model: 'gpt-5',
+      reasoningEffort: null,
+      seriesId: 'series-1',
+      content: 'System instructions for diagnostics.',
+      toolSchemas: [],
+    };
+    const { container } = render(<AiConversationNodeList nodes={[promptNode]} />);
+    await user.click(screen.getByRole('button', { name: 'System prompt' }));
+    const noteBody = container.querySelector('.ai-semantic-note-body');
+    expect(noteBody).toHaveClass('ml-1', 'w-[calc(100%-4px)]');
+    expect(noteBody).not.toHaveClass('ml-[22px]', 'w-[calc(100%-22px)]');
   });
 });
