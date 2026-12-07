@@ -280,6 +280,7 @@ pub(crate) fn isolated_ssh_connection() -> RemoteConnectionRequest {
         keychain_key_id: None,
         private_key_data: None,
         passphrase: None,
+        identity_files: None,
         jump_host: None,
     }
 }
@@ -317,6 +318,7 @@ fn profile_for_connection(profile_id: &str, connection: &RemoteConnectionRequest
         port: connection.port,
         username: connection.username.clone(),
         auth_method: match connection.auth_method {
+            AuthMethod::Auto => ProfileAuthMethod::Auto,
             AuthMethod::Password => ProfileAuthMethod::Password,
             AuthMethod::Key => ProfileAuthMethod::Key,
             AuthMethod::Agent => ProfileAuthMethod::Agent,
@@ -485,6 +487,7 @@ impl ReviewedExecutionFixture {
             keychain_key_id: None,
             private_key_data: None,
             passphrase: None,
+            identity_files: None,
             jump_host: Some(JumpHostConfig {
                 host: jump_host,
                 port: jump_port,
@@ -958,6 +961,7 @@ fn frozen_profile_drift_never_opens_target_or_jump_tcp_connection() {
             keychain_key_id: None,
             private_key_data: None,
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         };
         if variant == "jump" {

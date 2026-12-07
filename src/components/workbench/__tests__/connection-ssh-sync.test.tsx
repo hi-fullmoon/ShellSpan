@@ -3,11 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Workbench from '../index';
 import { useAppStore } from '@/stores/appStore';
 import { useProfileStore } from '@/stores/profileStore';
-import { useKeychainStore } from '@/stores/keychainStore';
-import { OPENSSH_CONFIG_PATH, OPENSSH_SYNC_GROUP } from '@/lib/connections/connection-import';
-import type { ConnectionProfile } from '@/types';
+import { OPENSSH_SYNC_GROUP } from '@/lib/connections/connection-import';
+import type { ConnectionProfile, OpenSshConfigSnapshot } from '@/types';
 
-const mockReadTextFile = vi.fn<(path: string) => Promise<string>>();
+const mockReadOpenSshConfig = vi.fn<() => Promise<OpenSshConfigSnapshot>>();
 const mockShowSuccess = vi.fn();
 const mockShowError = vi.fn();
 const mockShowInfo = vi.fn();
@@ -54,7 +53,7 @@ vi.mock('@/lib/ipc/tauri', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/ipc/tauri')>();
   return {
     ...actual,
-    invokeReadTextFile: (path: string) => mockReadTextFile(path),
+    invokeReadOpenSshConfig: () => mockReadOpenSshConfig(),
   };
 });
 
@@ -68,14 +67,12 @@ vi.mock('../connection-import-dialog', () => ({ ConnectionImportDialog: () => nu
 
 const initialAppState = useAppStore.getState();
 const initialProfileState = useProfileStore.getState();
-const initialKeychainState = useKeychainStore.getState();
 
 describe('Workbench ~/.ssh/config sync', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useAppStore.setState({ ...initialAppState, activeWorkbenchTab: 'connections' }, true);
     useProfileStore.setState({ ...initialProfileState, profiles: [], initialized: true }, true);
-    useKeychainStore.setState({ ...initialKeychainState, keys: [], initialized: true }, true);
   });
 
   const triggerSyncFromMenu = (): void => {
@@ -83,12 +80,18 @@ describe('Workbench ~/.ssh/config sync', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'workbench.connections.syncSshConfig' }));
   };
 
-  it('syncs hosts from ~/.ssh/config into the ~/.ssh/config group and shows added toast', async () => {
-    mockReadTextFile.mockImplementation(async (path) => {
-      if (path === OPENSSH_CONFIG_PATH) {
-        return 'Host abu-server\n  HostName 47.120.76.178\n  User root\n';
-      }
-      throw new Error(`unexpected read: ${path}`);
+  it('syncs hosts from ~/.ssh/config with auto auth and syncSource metadata', async () => {
+    mockReadOpenSshConfig.mockResolvedValue({
+      found: true,
+      defaultUsername: 'alice',
+      hosts: [
+        {
+          alias: 'abu-server',
+          host: '47.120.76.178',
+          port: 22,
+          username: 'root',
+        },
+      ],
     });
     const addProfile = vi.fn(async (profile) => ({
       ...profile,
@@ -106,27 +109,39 @@ describe('Workbench ~/.ssh/config sync', () => {
         'workbench.connections.syncSshConfigAdded:{"count":1}',
       );
     });
-    expect(mockReadTextFile).toHaveBeenCalledWith(OPENSSH_CONFIG_PATH);
+    expect(mockReadOpenSshConfig).toHaveBeenCalledOnce();
     expect(addProfile).toHaveBeenCalledWith(expect.objectContaining({
       name: 'abu-server',
       host: '47.120.76.178',
       port: 22,
       username: 'root',
-      authMethod: 'password',
+      authMethod: 'auto',
       group: OPENSSH_SYNC_GROUP,
+      syncSource: { kind: 'sshConfig', alias: 'abu-server' },
     }));
   });
 
   it('reports up-to-date when synced profiles already match ~/.ssh/config', async () => {
-    mockReadTextFile.mockResolvedValue('Host abu-server\n  HostName 47.120.76.178\n  User root\n');
+    mockReadOpenSshConfig.mockResolvedValue({
+      found: true,
+      hosts: [
+        {
+          alias: 'abu-server',
+          host: '47.120.76.178',
+          port: 22,
+          username: 'root',
+        },
+      ],
+    });
     const existing: ConnectionProfile = {
       id: 'profile-abu',
       name: 'abu-server',
       host: '47.120.76.178',
       port: 22,
       username: 'root',
-      authMethod: 'password',
+      authMethod: 'auto',
       group: OPENSSH_SYNC_GROUP,
+      syncSource: { kind: 'sshConfig', alias: 'abu-server' },
       createdAt: 1,
       updatedAt: 1,
     };
@@ -143,9 +158,10 @@ describe('Workbench ~/.ssh/config sync', () => {
   });
 
   it('shows a dedicated error toast when ~/.ssh/config does not exist', async () => {
-    mockReadTextFile.mockRejectedValue(
-      new Error('failed to read file /Users/test/.ssh/config: No such file or directory (os error 2)'),
-    );
+    mockReadOpenSshConfig.mockResolvedValue({
+      found: false,
+      hosts: [],
+    });
 
     render(<Workbench />);
     triggerSyncFromMenu();
@@ -156,7 +172,10 @@ describe('Workbench ~/.ssh/config sync', () => {
   });
 
   it('shows an info toast when ~/.ssh/config contains no syncable hosts', async () => {
-    mockReadTextFile.mockResolvedValue('Host *\n  ServerAliveInterval 60\n');
+    mockReadOpenSshConfig.mockResolvedValue({
+      found: true,
+      hosts: [],
+    });
 
     render(<Workbench />);
     triggerSyncFromMenu();

@@ -176,7 +176,7 @@ fn create_ssh_session_with_abort(
 ) -> Result<(Session, Option<Session>), ConnectionError> {
     ensure_sftp_connect_not_aborted(abort_flag)?;
     if let Some(ref jump) = request.jump_host {
-        let (jump_session, target_session) = connect_through_jump_host(
+        let (jump_session, target_session) = connect_through_jump_host_with_identity_files(
             jump,
             &request.host,
             request.port,
@@ -185,6 +185,7 @@ fn create_ssh_session_with_abort(
             request.password.as_deref(),
             request.private_key_data.as_deref(),
             request.passphrase.as_deref(),
+            request.identity_files.as_deref(),
             known_hosts_path,
         )?;
         ensure_sftp_connect_not_aborted(abort_flag)?;
@@ -193,13 +194,14 @@ fn create_ssh_session_with_abort(
         let tcp = connect_tcp_stream(&request.host, request.port)
             .map_err(|message| ConnectionError::Other { message })?;
         ensure_sftp_connect_not_aborted(abort_flag)?;
-        let session = open_authenticated_session(
+        let session = open_authenticated_session_with_identity_files(
             tcp,
             &request.username,
             request.auth_method,
             request.password.as_deref(),
             request.private_key_data.as_deref(),
             request.passphrase.as_deref(),
+            request.identity_files.as_deref(),
             &request.host,
             request.port,
             known_hosts_path,
@@ -519,6 +521,7 @@ fn configure_tcp_stream(tcp: &TcpStream) -> std::io::Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn open_authenticated_session(
     tcp: TcpStream,
     username: &str,
@@ -526,6 +529,33 @@ pub(crate) fn open_authenticated_session(
     password: Option<&str>,
     private_key_data: Option<&str>,
     passphrase: Option<&str>,
+    host: &str,
+    port: u16,
+    known_hosts_path: Option<&Path>,
+) -> Result<Session, ConnectionError> {
+    open_authenticated_session_with_identity_files(
+        tcp,
+        username,
+        auth_method,
+        password,
+        private_key_data,
+        passphrase,
+        None,
+        host,
+        port,
+        known_hosts_path,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn open_authenticated_session_with_identity_files(
+    tcp: TcpStream,
+    username: &str,
+    auth_method: AuthMethod,
+    password: Option<&str>,
+    private_key_data: Option<&str>,
+    passphrase: Option<&str>,
+    identity_files: Option<&[String]>,
     host: &str,
     port: u16,
     known_hosts_path: Option<&Path>,
@@ -544,13 +574,14 @@ pub(crate) fn open_authenticated_session(
     authenticate(
         &mut session,
         host,
+        port,
         username,
         auth_method,
         password,
         private_key_data,
         passphrase,
-    )
-    .map_err(|message| ConnectionError::Other { message })?;
+        identity_files,
+    )?;
 
     debug!(
         "SSH authentication succeeded username={} auth_method={}",
@@ -657,7 +688,8 @@ pub(crate) fn trusted_known_hosts_fixture(
     (temp, path)
 }
 
-pub(crate) fn connect_through_jump_host(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn connect_through_jump_host_with_identity_files(
     jump: &JumpHostConfig,
     target_host: &str,
     target_port: u16,
@@ -666,6 +698,7 @@ pub(crate) fn connect_through_jump_host(
     target_password: Option<&str>,
     target_private_key_data: Option<&str>,
     target_passphrase: Option<&str>,
+    target_identity_files: Option<&[String]>,
     known_hosts_path: Option<&Path>,
 ) -> Result<(Session, Session), ConnectionError> {
     debug!(
@@ -677,13 +710,14 @@ pub(crate) fn connect_through_jump_host(
         connect_jump_tcp_stream(jump, target_host, target_port, known_hosts_path)?;
 
     // Open authenticated session on the client side of the bridge.
-    let target_session = open_authenticated_session(
+    let target_session = open_authenticated_session_with_identity_files(
         client_stream,
         target_username,
         target_auth_method,
         target_password,
         target_private_key_data,
         target_passphrase,
+        target_identity_files,
         target_host,
         target_port,
         known_hosts_path,
@@ -941,19 +975,198 @@ fn is_bridge_retryable(error: &std::io::Error) -> bool {
     )
 }
 
+const DEFAULT_OPENSSH_IDENTITY_FILES: [&str; 4] = ["id_ed25519", "id_ecdsa", "id_rsa", "id_dsa"];
+const MAX_IDENTITY_FILE_BYTES: u64 = 65_536;
+const MAX_EXPLICIT_IDENTITY_FILES: usize = 16;
+
+fn resolve_home_dir() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    let keys = ["USERPROFILE", "HOME"];
+    #[cfg(not(windows))]
+    let keys = ["HOME"];
+
+    for key in keys {
+        if let Some(value) = std::env::var_os(key) {
+            if !value.is_empty() {
+                return Some(std::path::PathBuf::from(value));
+            }
+        }
+    }
+    None
+}
+
+fn try_identity_file_auth(
+    session: &mut Session,
+    username: &str,
+    path: &Path,
+    passphrase: Option<&str>,
+) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_IDENTITY_FILE_BYTES {
+        return false;
+    }
+    let Ok(key_data) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    session
+        .userauth_pubkey_memory(username, None, &key_data, passphrase)
+        .is_ok()
+        && session.authenticated()
+}
+
+fn try_agent_auth(session: &mut Session, username: &str) -> Result<bool, String> {
+    let Ok(mut agent) = session.agent() else {
+        return Ok(false);
+    };
+    if agent.connect().is_err() || agent.list_identities().is_err() {
+        return Ok(false);
+    }
+    let Ok(identities) = agent.identities() else {
+        return Ok(false);
+    };
+    for identity in identities {
+        if let Some(reason) = terminal_deadline::failure_reason() {
+            return Err(reason);
+        }
+        if agent.userauth(username, &identity).is_ok() && session.authenticated() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn authenticate(
     session: &mut Session,
     host: &str,
+    port: u16,
     username: &str,
     auth_method: AuthMethod,
     password: Option<&str>,
     private_key_data: Option<&str>,
     passphrase: Option<&str>,
-) -> Result<(), String> {
+    identity_files: Option<&[String]>,
+) -> Result<(), ConnectionError> {
     match auth_method {
+        AuthMethod::Auto => {
+            let server_methods = session
+                .auth_methods(username)
+                .ok()
+                .map(|methods| methods.to_string());
+            if session.authenticated() {
+                return Ok(());
+            }
+            let supports_pubkey = server_methods.as_deref().map_or(true, |methods| {
+                methods.split(',').any(|item| item.trim() == "publickey")
+            });
+            let supports_password = server_methods.as_deref().map_or(true, |methods| {
+                methods.split(',').any(|item| item.trim() == "password")
+            });
+            let supports_kbdint = server_methods.as_deref().map_or(false, |methods| {
+                methods
+                    .split(',')
+                    .any(|item| item.trim() == "keyboard-interactive")
+            });
+
+            if supports_pubkey {
+                if let Some(key_data) = private_key_data {
+                    if session
+                        .userauth_pubkey_memory(username, None, key_data, passphrase)
+                        .is_ok()
+                        && session.authenticated()
+                    {
+                        return Ok(());
+                    }
+                }
+
+                let home_dir = resolve_home_dir();
+                let mut attempted_paths = std::collections::HashSet::new();
+
+                if let Some(files) = identity_files {
+                    for raw in files.iter().take(MAX_EXPLICIT_IDENTITY_FILES) {
+                        if let Some(reason) = terminal_deadline::failure_reason() {
+                            return Err(ConnectionError::Other { message: reason });
+                        }
+                        let resolved = match &home_dir {
+                            Some(home) => {
+                                crate::openssh_config::resolve_identity_file_path(raw, home)
+                            }
+                            None => std::path::PathBuf::from(raw),
+                        };
+                        let dedup_key =
+                            std::fs::canonicalize(&resolved).unwrap_or_else(|_| resolved.clone());
+                        if !attempted_paths.insert(dedup_key) {
+                            continue;
+                        }
+                        if try_identity_file_auth(session, username, &resolved, passphrase) {
+                            return Ok(());
+                        }
+                    }
+                }
+
+                match try_agent_auth(session, username) {
+                    Ok(true) => return Ok(()),
+                    Ok(false) => {}
+                    Err(message) => return Err(ConnectionError::Other { message }),
+                }
+
+                if let Some(home) = home_dir {
+                    let ssh_dir = home.join(".ssh");
+                    for filename in DEFAULT_OPENSSH_IDENTITY_FILES {
+                        if let Some(reason) = terminal_deadline::failure_reason() {
+                            return Err(ConnectionError::Other { message: reason });
+                        }
+                        let candidate = ssh_dir.join(filename);
+                        if !candidate.is_file() {
+                            continue;
+                        }
+                        let dedup_key =
+                            std::fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
+                        if !attempted_paths.insert(dedup_key) {
+                            continue;
+                        }
+                        if try_identity_file_auth(session, username, &candidate, None) {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+
+            if let Some(password) = password.filter(|value| !value.is_empty()) {
+                session
+                    .userauth_password(username, password)
+                    .map_err(|error| {
+                        warn!(
+                            "SSH authentication failed username={} method={}: {error}",
+                            username,
+                            auth_method.as_str()
+                        );
+                        ConnectionError::Other {
+                            message: format!("password auth failed: {error}"),
+                        }
+                    })?;
+            } else if supports_password {
+                return Err(ConnectionError::PasswordRequired {
+                    host: host.to_string(),
+                    port,
+                    username: username.to_string(),
+                });
+            } else if supports_kbdint {
+                interactive_auth::authenticate(session, host, username)
+                    .map_err(|message| ConnectionError::Other { message })?;
+            } else {
+                return Err(ConnectionError::Other {
+                    message: "SSH authentication failed: no accepted keys or agent identities"
+                        .into(),
+                });
+            }
+        }
         AuthMethod::Password => {
-            let password = password
-                .ok_or_else(|| "password auth selected, but no password provided".to_string())?;
+            let password = password.ok_or_else(|| ConnectionError::Other {
+                message: "password auth selected, but no password provided".to_string(),
+            })?;
             session
                 .userauth_password(username, password)
                 .map_err(|error| {
@@ -962,12 +1175,15 @@ fn authenticate(
                         username,
                         auth_method.as_str()
                     );
-                    format!("password auth failed: {error}")
+                    ConnectionError::Other {
+                        message: format!("password auth failed: {error}"),
+                    }
                 })?;
         }
         AuthMethod::Key => {
-            let key_data = private_key_data
-                .ok_or_else(|| "private key auth selected, but no key data provided".to_string())?;
+            let key_data = private_key_data.ok_or_else(|| ConnectionError::Other {
+                message: "private key auth selected, but no key data provided".to_string(),
+            })?;
             session
                 .userauth_pubkey_memory(username, None, key_data, passphrase)
                 .map_err(|error| {
@@ -976,39 +1192,49 @@ fn authenticate(
                         username,
                         auth_method.as_str()
                     );
-                    format!("private key auth failed: {error}")
+                    ConnectionError::Other {
+                        message: format!("private key auth failed: {error}"),
+                    }
                 })?;
         }
         AuthMethod::Agent => {
-            let mut agent = session
-                .agent()
-                .map_err(|error| format!("SSH agent unavailable: {error}"))?;
-            agent
-                .connect()
-                .map_err(|error| format!("SSH agent connection failed: {error}"))?;
+            let mut agent = session.agent().map_err(|error| ConnectionError::Other {
+                message: format!("SSH agent unavailable: {error}"),
+            })?;
+            agent.connect().map_err(|error| ConnectionError::Other {
+                message: format!("SSH agent connection failed: {error}"),
+            })?;
             agent
                 .list_identities()
-                .map_err(|error| format!("SSH agent could not list identities: {error}"))?;
-            for identity in agent
-                .identities()
-                .map_err(|error| format!("SSH agent identities unavailable: {error}"))?
-            {
+                .map_err(|error| ConnectionError::Other {
+                    message: format!("SSH agent could not list identities: {error}"),
+                })?;
+            for identity in agent.identities().map_err(|error| ConnectionError::Other {
+                message: format!("SSH agent identities unavailable: {error}"),
+            })? {
                 if let Some(reason) = terminal_deadline::failure_reason() {
-                    return Err(reason);
+                    return Err(ConnectionError::Other { message: reason });
                 }
                 if agent.userauth(username, &identity).is_ok() && session.authenticated() {
                     return Ok(());
                 }
             }
-            return Err("SSH agent authentication failed: no accepted identities".into());
+            return Err(ConnectionError::Other {
+                message: "SSH agent authentication failed: no accepted identities".into(),
+            });
         }
-        AuthMethod::KeyboardInteractive => interactive_auth::authenticate(session, host, username)?,
+        AuthMethod::KeyboardInteractive => {
+            interactive_auth::authenticate(session, host, username)
+                .map_err(|message| ConnectionError::Other { message })?;
+        }
     }
 
     if session.authenticated() {
         Ok(())
     } else {
-        Err("ssh authentication failed".to_string())
+        Err(ConnectionError::Other {
+            message: "ssh authentication failed".to_string(),
+        })
     }
 }
 
@@ -1320,15 +1546,18 @@ pub(crate) fn preflight_connection(
             return cancelled_preflight(recorder);
         }
         let mut jump_session = endpoint_session;
-        if let Err(message) = authenticate(
+        if let Err(error) = authenticate(
             &mut jump_session,
             &jump.host,
+            jump.port,
             &jump.username,
             jump.auth_method,
             jump.password.as_deref(),
             jump.private_key_data.as_deref(),
             jump.passphrase.as_deref(),
+            None,
         ) {
+            let message = error.message();
             if cancel_flag.load(AtomicOrdering::SeqCst) || message == interactive_auth::CANCELLED {
                 return cancelled_preflight(recorder);
             }
@@ -1415,15 +1644,18 @@ pub(crate) fn preflight_connection(
                 "Authentication was not attempted because the target key is not trusted.",
             );
         }
-        if let Err(message) = authenticate(
+        if let Err(error) = authenticate(
             &mut target_session,
             &request.host,
+            request.port,
             &request.username,
             request.auth_method,
             request.password.as_deref(),
             request.private_key_data.as_deref(),
             request.passphrase.as_deref(),
+            request.identity_files.as_deref(),
         ) {
+            let message = error.message();
             if cancel_flag.load(AtomicOrdering::SeqCst) || message == interactive_auth::CANCELLED {
                 return cancelled_preflight(recorder);
             }
@@ -1455,15 +1687,18 @@ pub(crate) fn preflight_connection(
                 "Authentication was not attempted because the host key is not trusted.",
             );
         }
-        if let Err(message) = authenticate(
+        if let Err(error) = authenticate(
             &mut target_session,
             &request.host,
+            request.port,
             &request.username,
             request.auth_method,
             request.password.as_deref(),
             request.private_key_data.as_deref(),
             request.passphrase.as_deref(),
+            request.identity_files.as_deref(),
         ) {
+            let message = error.message();
             if cancel_flag.load(AtomicOrdering::SeqCst) || message == interactive_auth::CANCELLED {
                 return cancelled_preflight(recorder);
             }

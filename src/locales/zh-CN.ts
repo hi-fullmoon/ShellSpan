@@ -983,6 +983,8 @@ export default {
   'connection.form.saveAndConnect': '保存并连接',
   'connection.form.submitFailed': '保存连接失败',
   'connection.form.jumpHostHint': '通过跳板机连接目标服务器',
+  'connection.form.auth.auto': '自动',
+  'connection.form.auth.autoHint': '按 OpenSSH 顺序自动尝试配置的密钥、SSH Agent、本机默认私钥，必要时再提示输入密码。',
   'connection.form.auth.password': '密码',
   'connection.form.auth.key': '密钥',
   'connection.form.selectKeychainKey': '选择密钥',

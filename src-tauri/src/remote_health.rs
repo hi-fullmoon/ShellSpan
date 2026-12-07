@@ -1,6 +1,4 @@
-use crate::connection::{
-    connect_tcp_stream, connect_through_jump_host, open_authenticated_session,
-};
+use crate::connection::connect_tcp_stream;
 use crate::models::{RemoteConnectionRequest, RemoteHealthCancellationRegistry};
 use serde::{Deserialize, Serialize};
 use ssh2::Session;
@@ -210,7 +208,7 @@ fn open_health_session(
     known_hosts_path: &Path,
 ) -> Result<HealthSshSession, String> {
     if let Some(jump) = &request.jump_host {
-        let (jump, target) = connect_through_jump_host(
+        let (jump, target) = crate::connection::connect_through_jump_host_with_identity_files(
             jump,
             &request.host,
             request.port,
@@ -219,6 +217,7 @@ fn open_health_session(
             request.password.as_deref(),
             request.private_key_data.as_deref(),
             request.passphrase.as_deref(),
+            request.identity_files.as_deref(),
             Some(known_hosts_path),
         )
         .map_err(|error| error.message())?;
@@ -229,13 +228,14 @@ fn open_health_session(
     }
 
     let tcp = connect_tcp_stream(&request.host, request.port)?;
-    let target = open_authenticated_session(
+    let target = crate::connection::open_authenticated_session_with_identity_files(
         tcp,
         &request.username,
         request.auth_method,
         request.password.as_deref(),
         request.private_key_data.as_deref(),
         request.passphrase.as_deref(),
+        request.identity_files.as_deref(),
         &request.host,
         request.port,
         Some(known_hosts_path),
@@ -721,6 +721,7 @@ mod tests {
                 keychain_key_id: None,
                 private_key_data: None,
                 passphrase: None,
+                identity_files: None,
                 jump_host: None,
             },
         }
@@ -919,6 +920,7 @@ TB_DISK=1000000 250000 750000 25% /\n";
             keychain_key_id: None,
             private_key_data: None,
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         };
         let (_known_hosts_temp, known_hosts_path) =

@@ -983,6 +983,8 @@ export default {
   'connection.form.saveAndConnect': 'Save & Connect',
   'connection.form.submitFailed': 'Failed to save the connection',
   'connection.form.jumpHostHint': 'Connect through an intermediate server',
+  'connection.form.auth.auto': 'Auto',
+  'connection.form.auth.autoHint': 'Tries configured keys, SSH Agent, and default local keys in OpenSSH order before prompting for a password.',
   'connection.form.auth.password': 'Password',
   'connection.form.auth.key': 'SSH Key',
   'connection.form.selectKeychainKey': 'Select a key',

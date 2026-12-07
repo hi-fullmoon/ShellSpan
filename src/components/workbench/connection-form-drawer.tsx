@@ -406,7 +406,12 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
       port: Number(form.port),
       username: form.username.trim(),
       authMethod: form.authMethod,
-      password: form.authMethod === 'password' ? form.password.trim() || undefined : undefined,
+      password:
+        form.authMethod === 'password'
+          ? form.password.trim() || undefined
+          : form.authMethod === 'auto'
+            ? initial?.password
+            : undefined,
       keychainKeyId,
       passphrase: form.authMethod === 'key' ? form.passphrase.trim() || undefined : undefined,
       jumpHost,
@@ -414,6 +419,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
       tags: [...new Set(form.tags.split(',').map((tag) => tag.trim()).filter(Boolean))],
       favorite: form.favorite,
       notes: form.notes.trim() || undefined,
+      ...(initial?.syncSource ? { syncSource: initial.syncSource } : {}),
     };
   };
 
@@ -452,6 +458,9 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
         : undefined,
       privateKeyData,
       passphrase: form.authMethod === 'key' ? form.passphrase.trim() || undefined : undefined,
+      ...(initial?.syncSource?.identityFiles?.length
+        ? { identityFiles: [...initial.syncSource.identityFiles] }
+        : {}),
       jumpHost,
     };
   };
@@ -724,7 +733,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
                   </FormRow>
                 </>
               )}
-              {(form.authMethod === 'agent' || form.authMethod === 'keyboardInteractive') && (
+              {(form.authMethod === 'auto' || form.authMethod === 'agent' || form.authMethod === 'keyboardInteractive') && (
                 <FieldDescription>{t(`connection.form.auth.${form.authMethod}Hint`)}</FieldDescription>
               )}
             </FormSection>
@@ -826,7 +835,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
                         </FormRow>
                       </>
                     )}
-                    {(form.jumpHost.authMethod === 'agent' || form.jumpHost.authMethod === 'keyboardInteractive') && (
+                    {(form.jumpHost.authMethod === 'auto' || form.jumpHost.authMethod === 'agent' || form.jumpHost.authMethod === 'keyboardInteractive') && (
                       <FieldDescription>{t(`connection.form.auth.${form.jumpHost.authMethod}Hint`)}</FieldDescription>
                     )}
                   </div>
@@ -978,10 +987,13 @@ const AuthMethodToggle: React.FC<AuthMethodToggleProps> = ({ value, onChange }) 
         const selected = next[0] as AuthMethod | undefined;
         if (selected) onChange(selected);
       }}
-      className="grid w-full grid-cols-2 gap-1.5"
+      className="grid w-full grid-cols-3 gap-1.5"
       variant="segmented"
       aria-label={t('common.authMethod')}
     >
+      <ToggleGroupItem value="auto" className="w-full">
+        {t('connection.form.auth.auto')}
+      </ToggleGroupItem>
       <ToggleGroupItem value="password" className="w-full">
         {t('connection.form.auth.password')}
       </ToggleGroupItem>

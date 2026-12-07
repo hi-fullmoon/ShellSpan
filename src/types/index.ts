@@ -123,7 +123,7 @@ export type ShortcutAction =
   | 'terminalScrollToBottom'
   | 'terminalClosePane';
 export type ShortcutBindings = Record<ShortcutAction, string>;
-export type AuthMethod = 'password' | 'key' | 'agent' | 'keyboardInteractive';
+export type AuthMethod = 'auto' | 'password' | 'key' | 'agent' | 'keyboardInteractive';
 export type KeychainKeyKind = 'password' | 'keyFile';
 /** Per-profile secrets stored in the OS keychain besides the main password. */
 export type ProfileSecretKind = 'passphrase' | 'jump-password' | 'jump-passphrase';
@@ -195,6 +195,35 @@ export interface PortForwardRuntime {
   errorCategory?: PortForwardErrorCategory;
 }
 
+export interface ProfileSyncSource {
+  kind: 'sshConfig';
+  alias: string;
+  identityFiles?: string[];
+}
+
+export interface OpenSshConfigJumpHost {
+  host: string;
+  port: number;
+  username: string;
+  authMethod: AuthMethod;
+}
+
+export interface OpenSshConfigHost {
+  alias: string;
+  host: string;
+  port: number;
+  username: string;
+  identityFiles?: string[];
+  jumpHost?: OpenSshConfigJumpHost;
+  warnings?: string[];
+}
+
+export interface OpenSshConfigSnapshot {
+  found: boolean;
+  defaultUsername?: string;
+  hosts: OpenSshConfigHost[];
+}
+
 export interface ConnectionProfile {
   id: string;
   name: string;
@@ -212,6 +241,7 @@ export interface ConnectionProfile {
   favorite?: boolean;
   notes?: string;
   portForwards?: PortForwardRule[];
+  syncSource?: ProfileSyncSource;
   sandboxMode?: SandboxMode;
   createdAt: number;
   updatedAt: number;
@@ -301,6 +331,7 @@ export interface SessionCreateRequest {
   keychainKeyId?: string;
   privateKeyData?: string;
   passphrase?: string;
+  identityFiles?: string[];
   terminalCols: number;
   terminalRows: number;
   jumpHost?: JumpHostConfig;
@@ -564,6 +595,7 @@ export interface RemoteConnectionRequest {
   keychainKeyId?: string;
   privateKeyData?: string;
   passphrase?: string;
+  identityFiles?: string[];
   jumpHost?: JumpHostConfig;
 }
 

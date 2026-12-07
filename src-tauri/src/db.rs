@@ -2,7 +2,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-const CURRENT_SCHEMA_VERSION: i32 = 7;
+const CURRENT_SCHEMA_VERSION: i32 = 8;
 const MAX_SFTP_ORPHANS_PER_HOST: i64 = 200;
 const MAX_SFTP_ORPHANS_GLOBAL: i64 = 1000;
 pub(crate) const DATABASE_FILE_NAME: &str = "shellspan-main.db";
@@ -234,6 +234,49 @@ CREATE INDEX idx_sftp_remote_orphans_host
 INSERT INTO schema_version (version) VALUES (7);
 ";
 
+const SCHEMA_AUTO_AUTH_METHOD: &str = "
+CREATE TABLE profiles_v8 (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    host TEXT NOT NULL,
+    port INTEGER NOT NULL DEFAULT 22,
+    username TEXT NOT NULL,
+    auth_method TEXT NOT NULL CHECK(auth_method IN ('auto', 'password', 'key', 'agent', 'keyboardInteractive')),
+    keychain_key_id TEXT,
+    jump_host_config TEXT,
+    organization_json TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+INSERT INTO profiles_v8
+    SELECT id, name, host, port, username, auth_method, keychain_key_id,
+           jump_host_config, organization_json, created_at, updated_at FROM profiles;
+DROP TABLE profiles;
+ALTER TABLE profiles_v8 RENAME TO profiles;
+
+CREATE TRIGGER revoke_sudo_policy_on_profile_identity_change
+AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config ON profiles
+WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port
+  OR OLD.username IS NOT NEW.username OR OLD.auth_method IS NOT NEW.auth_method
+  OR OLD.keychain_key_id IS NOT NEW.keychain_key_id OR OLD.jump_host_config IS NOT NEW.jump_host_config
+BEGIN
+    DELETE FROM profile_sudo_policy WHERE profile_id = NEW.id;
+END;
+
+CREATE TRIGGER revise_sandbox_on_identity_change
+AFTER UPDATE OF host, port, username, auth_method, keychain_key_id, jump_host_config ON profiles
+WHEN OLD.host IS NOT NEW.host OR OLD.port IS NOT NEW.port OR OLD.username IS NOT NEW.username
+  OR OLD.auth_method IS NOT NEW.auth_method OR OLD.keychain_key_id IS NOT NEW.keychain_key_id
+  OR OLD.jump_host_config IS NOT NEW.jump_host_config
+BEGIN
+    INSERT INTO profile_sandbox (profile_id, revision, policy_json)
+    VALUES (NEW.id, lower(hex(randomblob(16))), 'null')
+    ON CONFLICT(profile_id) DO UPDATE SET revision=excluded.revision;
+END;
+
+INSERT INTO schema_version (version) VALUES (8);
+";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SftpRemoteOrphanKind {
     File,
@@ -314,6 +357,29 @@ fn upgrade_sftp_remote_orphans(conn: &mut Connection) -> Result<(), String> {
     }
     tx.commit()
         .map_err(|error| format!("failed to commit sftp orphans migration: {error}"))
+}
+
+fn upgrade_auto_auth_method(conn: &mut Connection) -> Result<(), String> {
+    conn.pragma_update(None, "foreign_keys", false)
+        .map_err(|error| error.to_string())?;
+    let migration = (|| -> Result<(), rusqlite::Error> {
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let version: i32 = tx.query_row("SELECT MAX(version) FROM schema_version", [], |row| {
+            row.get(0)
+        })?;
+        if version == 7 {
+            tx.execute_batch(SCHEMA_AUTO_AUTH_METHOD)?;
+        }
+        let has_violation = tx.prepare("PRAGMA foreign_key_check")?.exists([])?;
+        if has_violation {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        tx.commit()
+    })();
+    let restored = conn.pragma_update(None, "foreign_keys", true);
+    migration
+        .and(restored)
+        .map_err(|error| format!("failed to migrate auto auth method: {error}"))
 }
 
 #[derive(Clone)]
@@ -415,7 +481,8 @@ impl Database {
             tx.commit()
                 .map_err(|e| format!("failed to commit database initialization: {e}"))?;
             upgrade_terminal_capabilities(&mut conn)?;
-            return upgrade_sftp_remote_orphans(&mut conn);
+            upgrade_sftp_remote_orphans(&mut conn)?;
+            return upgrade_auto_auth_method(&mut conn);
         }
 
         let versions = conn
@@ -451,16 +518,22 @@ impl Database {
                 .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
             upgrade_terminal_capabilities(&mut conn)?;
-            return upgrade_sftp_remote_orphans(&mut conn);
+            upgrade_sftp_remote_orphans(&mut conn)?;
+            return upgrade_auto_auth_method(&mut conn);
         }
         if versions == [1, 2, 3, 4, 5] {
             upgrade_terminal_capabilities(&mut conn)?;
-            return upgrade_sftp_remote_orphans(&mut conn);
+            upgrade_sftp_remote_orphans(&mut conn)?;
+            return upgrade_auto_auth_method(&mut conn);
         }
         if versions == [1, 2, 3, 4, 5, 6] {
-            return upgrade_sftp_remote_orphans(&mut conn);
+            upgrade_sftp_remote_orphans(&mut conn)?;
+            return upgrade_auto_auth_method(&mut conn);
         }
-        if versions != [1, 2, 3, 4, 5, 6, CURRENT_SCHEMA_VERSION] {
+        if versions == [1, 2, 3, 4, 5, 6, 7] {
+            return upgrade_auto_auth_method(&mut conn);
+        }
+        if versions != [1, 2, 3, 4, 5, 6, 7, CURRENT_SCHEMA_VERSION] {
             return Err(format!(
                 "invalid database schema version: expected version {CURRENT_SCHEMA_VERSION}"
             ));
@@ -838,6 +911,7 @@ impl Database {
                     auth_method: {
                         let s: String = row.get(5)?;
                         match s.as_str() {
+                            "auto" => crate::models::ProfileAuthMethod::Auto,
                             "password" => crate::models::ProfileAuthMethod::Password,
                             "key" => crate::models::ProfileAuthMethod::Key,
                             "agent" => crate::models::ProfileAuthMethod::Agent,
@@ -892,6 +966,7 @@ impl Database {
                         auth_method: {
                             let s: String = row.get(5)?;
                             match s.as_str() {
+                                "auto" => crate::models::ProfileAuthMethod::Auto,
                                 "password" => crate::models::ProfileAuthMethod::Password,
                                 "key" => crate::models::ProfileAuthMethod::Key,
                                 "agent" => crate::models::ProfileAuthMethod::Agent,

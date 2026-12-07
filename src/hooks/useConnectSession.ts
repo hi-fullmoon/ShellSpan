@@ -10,7 +10,12 @@ import {
 } from '@/lib/ipc/tauri';
 import { useToastStore } from '@/stores/toastStore';
 import { createLogger } from '@/lib/logger';
-import { promptForMissingPassword, persistPromptedPassword } from '@/lib/connections/password-prompt';
+import {
+  isPasswordRequiredError,
+  persistPromptedPassword,
+  promptForMissingPassword,
+  promptForPasswordFallback,
+} from '@/lib/connections/password-prompt';
 import { getErrorMessage, getToastErrorMessage } from '@/lib/error';
 import {
   ensureKeychainKeyForProfile,
@@ -94,13 +99,16 @@ export function useConnectSession(): {
 
     try {
       let currentProfile = profile;
+      let initialProfileWithSavedSecrets: ConnectionProfile | undefined;
       let keyPromptShown = false;
+      let passwordFallbackShown = false;
 
       while (true) {
         if (attempt?.signal.aborted) return;
         const profileWithSavedSecrets = await useProfileStore
           .getState()
           .ensurePassword(currentProfile);
+        initialProfileWithSavedSecrets ??= profileWithSavedSecrets;
         const profileWithPassword = await promptForMissingPassword(profileWithSavedSecrets);
         if (!profileWithPassword) {
           cancelled = true;
@@ -140,7 +148,7 @@ export function useConnectSession(): {
           );
           if (!summary) return;
           resolveConnectionAttempt(connectionAttemptId, summary, profile.id);
-          await persistPromptedPassword(profileWithSavedSecrets, preparedProfile);
+          await persistPromptedPassword(initialProfileWithSavedSecrets, preparedProfile);
           void usePortForwardStore
             .getState()
             .startAutoForOwner(preparedProfile, `terminal:${summary.sessionId}`);
@@ -152,6 +160,21 @@ export function useConnectSession(): {
           if (message === 'SSH interactive authentication cancelled') {
             cancelled = true;
             return;
+          }
+          if (
+            !passwordFallbackShown &&
+            preparedProfile.authMethod === 'auto' &&
+            isPasswordRequiredError(error)
+          ) {
+            const recovered = await promptForPasswordFallback(preparedProfile);
+            if (!recovered) {
+              cancelled = true;
+              logger.info('Connection cancelled by user (fallback password prompt dismissed)');
+              return;
+            }
+            passwordFallbackShown = true;
+            currentProfile = recovered;
+            continue;
           }
           const missingKeyTarget = getMissingKeychainKeyTarget(preparedProfile, message);
           if (

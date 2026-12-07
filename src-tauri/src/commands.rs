@@ -4077,6 +4077,17 @@ pub(crate) fn read_text_file(app: AppHandle, path: String) -> Result<String, Str
 }
 
 #[tauri::command]
+pub(crate) fn read_openssh_config(
+    app: AppHandle,
+) -> Result<crate::models::OpenSshConfigSnapshot, String> {
+    let home = app
+        .path()
+        .home_dir()
+        .map_err(|error| format!("failed to resolve home directory: {error}"))?;
+    crate::openssh_config::read_openssh_config_snapshot(&home)
+}
+
+#[tauri::command]
 pub(crate) fn store_profile_password(
     credentials: State<'_, crate::keychain::CredentialManager>,
     database: State<'_, Database>,
@@ -4880,6 +4891,7 @@ fn remote_connection_request_from_session(
         keychain_key_id: request.keychain_key_id.clone(),
         private_key_data: request.private_key_data.clone(),
         passphrase: request.passphrase.clone(),
+        identity_files: request.identity_files.clone(),
         jump_host: request.jump_host.clone(),
     }
 }

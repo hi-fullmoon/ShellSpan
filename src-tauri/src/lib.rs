@@ -25,6 +25,7 @@ mod log_reader;
 mod menu;
 mod models;
 mod notifications;
+mod openssh_config;
 mod path_utils;
 mod petdex;
 mod port_forward;
@@ -761,6 +762,7 @@ pub fn run() {
             commands::delete_profile_secrets,
             commands::delete_profile_secret,
             commands::read_text_file,
+            commands::read_openssh_config,
             commands::start_port_forward,
             commands::stop_port_forward,
             commands::stop_all_port_forwards,

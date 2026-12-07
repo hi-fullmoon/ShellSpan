@@ -12,9 +12,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tokio_util::sync::CancellationToken;
 
-use crate::connection::{
-    connect_tcp_stream, connect_through_jump_host, open_authenticated_session, validate_host,
-};
+use crate::connection::{connect_tcp_stream, validate_host};
 use crate::models::{
     AuthMethod, JumpHostConfig, PortForwardConfig, PortForwardKind, PortForwardStartMode,
     PortForwardStartRequest, RemoteConnectionRequest,
@@ -583,6 +581,7 @@ pub(crate) fn open_scoped_loopback_connection(
                     worker_connection.password.as_deref(),
                     worker_connection.private_key_data.as_deref(),
                     worker_connection.passphrase.as_deref(),
+                    worker_connection.identity_files.as_deref(),
                     worker_connection.jump_host.as_ref(),
                     &worker_known_hosts_path,
                 )?;
@@ -851,35 +850,39 @@ fn open_forward_session(
     password: Option<&str>,
     private_key_data: Option<&str>,
     passphrase: Option<&str>,
+    identity_files: Option<&[String]>,
     jump_host: Option<&JumpHostConfig>,
     known_hosts_path: &Path,
 ) -> Result<ForwardSession, String> {
     if let Some(jump) = jump_host {
-        let (jump_session, target) = connect_through_jump_host(
-            jump,
-            host,
-            port,
-            username,
-            auth_method,
-            password,
-            private_key_data,
-            passphrase,
-            Some(known_hosts_path),
-        )
-        .map_err(|error| error.message())?;
+        let (jump_session, target) =
+            crate::connection::connect_through_jump_host_with_identity_files(
+                jump,
+                host,
+                port,
+                username,
+                auth_method,
+                password,
+                private_key_data,
+                passphrase,
+                identity_files,
+                Some(known_hosts_path),
+            )
+            .map_err(|error| error.message())?;
         Ok(ForwardSession {
             target,
             _jump: Some(jump_session),
         })
     } else {
         let tcp = connect_tcp_stream(host, port)?;
-        let session = open_authenticated_session(
+        let session = crate::connection::open_authenticated_session_with_identity_files(
             tcp,
             username,
             auth_method,
             password,
             private_key_data,
             passphrase,
+            identity_files,
             host,
             port,
             Some(known_hosts_path),
@@ -917,6 +920,7 @@ fn local_forward_loop(
         connection.password.as_deref(),
         connection.private_key_data.as_deref(),
         connection.passphrase.as_deref(),
+        connection.identity_files.as_deref(),
         connection.jump_host.as_ref(),
         known_hosts_path,
     )?;
@@ -1014,6 +1018,7 @@ fn remote_forward_loop(
         connection.password.as_deref(),
         connection.private_key_data.as_deref(),
         connection.passphrase.as_deref(),
+        connection.identity_files.as_deref(),
         connection.jump_host.as_ref(),
         known_hosts_path,
     )?;

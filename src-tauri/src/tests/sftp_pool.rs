@@ -11,6 +11,7 @@
             keychain_key_id: None,
             private_key_data: None,
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         }
     }
@@ -57,6 +58,7 @@
             private_key_data: None,
 
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         };
 
@@ -509,6 +511,7 @@
             private_key_data: None,
 
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         };
 
@@ -527,6 +530,7 @@
             private_key_data: None,
 
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         };
         let mut other = base.clone();
@@ -547,6 +551,7 @@
             private_key_data: None,
 
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         };
         let with_none = RemoteConnectionRequest {
@@ -573,6 +578,7 @@
             private_key_data: None,
 
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         };
         let with_none_password = RemoteConnectionRequest {
@@ -599,6 +605,7 @@
             keychain_key_id: None,
             private_key_data: Some(host_key_data.to_string()),
             passphrase: Some(host_phrase.to_string()),
+            identity_files: None,
             jump_host: None,
         };
 
@@ -632,6 +639,7 @@
             keychain_key_id: None,
             private_key_data: None,
             passphrase: None,
+            identity_files: None,
             jump_host: Some(JumpHostConfig {
                 host: "jump.example.com".to_string(),
                 port: 22,
@@ -672,6 +680,7 @@
             keychain_key_id: None,
             private_key_data: Some("key-data".to_string()),
             passphrase: Some("phrase".to_string()),
+            identity_files: None,
             jump_host: Some(JumpHostConfig {
                 host: "jump.example.com".to_string(),
                 port: 22,
@@ -702,6 +711,7 @@
             private_key_data: None,
 
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         };
         let second = RemoteConnectionRequest {
@@ -714,6 +724,7 @@
             private_key_data: None,
 
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         };
 
@@ -729,6 +740,7 @@
             private_key_data: None,
 
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         };
         let fourth = RemoteConnectionRequest {
@@ -741,6 +753,7 @@
             private_key_data: None,
 
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         };
 
@@ -762,6 +775,7 @@
             private_key_data: None,
 
             passphrase: None,
+            identity_files: None,
             jump_host: Some(JumpHostConfig {
                 host: "a".to_string(),
                 port: 1,
@@ -784,6 +798,7 @@
             private_key_data: None,
 
             passphrase: None,
+            identity_files: None,
             jump_host: Some(JumpHostConfig {
                 host: "a:1".to_string(),
                 port: 1,

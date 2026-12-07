@@ -6,6 +6,7 @@ import type {
   PortForwardRule,
   ProfileRow,
   ProfileSecretKind,
+  ProfileSyncSource,
   SandboxMode,
 } from '@/types';
 import {
@@ -131,7 +132,10 @@ async function syncProfileSecrets(
   const after = profileSecrets(next);
   const mutations: ProfileSecretMutation[] = [];
 
-  if (previous.authMethod === 'password' && next.authMethod !== 'password') {
+  const supportsPassword = (method: ConnectionProfile['authMethod']): boolean =>
+    method === 'password' || method === 'auto';
+
+  if (supportsPassword(previous.authMethod) && !supportsPassword(next.authMethod)) {
     mutations.push({
       description: 'password',
       desiredValue: undefined,
@@ -140,7 +144,7 @@ async function syncProfileSecrets(
       store: (value) => invokeStoreProfilePassword(next.id, value),
       remove: () => invokeDeleteProfilePassword(next.id),
     });
-  } else if (next.authMethod === 'password' && passwordChanged) {
+  } else if (supportsPassword(next.authMethod) && passwordChanged) {
     mutations.push({
       description: 'password',
       desiredValue: next.password,
@@ -283,15 +287,37 @@ function profileToRow(profile: ConnectionProfile): ProfileRow {
       favorite: Boolean(profile.favorite),
       notes: profile.notes?.trim() || undefined,
       portForwards: sanitizePortForwardRules(profile.portForwards),
+      syncSource: sanitizeSyncSource(profile.syncSource),
     }),
     createdAt: profile.createdAt,
     updatedAt: profile.updatedAt,
   };
 }
 
+function sanitizeSyncSource(value: unknown): ProfileSyncSource | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const candidate = value as Record<string, unknown>;
+  if (candidate.kind !== 'sshConfig') return undefined;
+  const alias = typeof candidate.alias === 'string' ? candidate.alias.trim() : '';
+  if (!alias) return undefined;
+  const identityFiles = Array.isArray(candidate.identityFiles)
+    ? [...new Set(
+        candidate.identityFiles
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => item.trim())
+          .filter(Boolean),
+      )]
+    : [];
+  return {
+    kind: 'sshConfig',
+    alias,
+    ...(identityFiles.length > 0 ? { identityFiles } : {}),
+  };
+}
+
 function parseOrganizationMetadata(value: string | undefined): Pick<
   ConnectionProfile,
-  'group' | 'tags' | 'favorite' | 'notes' | 'portForwards'
+  'group' | 'tags' | 'favorite' | 'notes' | 'portForwards' | 'syncSource'
 > {
   if (!value) return { tags: [], favorite: false, portForwards: [] };
   try {
@@ -309,6 +335,7 @@ function parseOrganizationMetadata(value: string | undefined): Pick<
         ? parsed.notes.trim()
         : undefined,
       portForwards: sanitizePortForwardRules(parsed.portForwards),
+      syncSource: sanitizeSyncSource(parsed.syncSource),
     };
   } catch (error) {
     logger.error('ignored invalid profile organization metadata', error);
@@ -361,7 +388,7 @@ function sanitizePortForwardRules(value: unknown): PortForwardRule[] {
 }
 
 async function retrieveProfilePassword(profile: ConnectionProfile): Promise<ConnectionProfile> {
-  if (profile.authMethod !== 'password' || profile.password) {
+  if ((profile.authMethod !== 'password' && profile.authMethod !== 'auto') || profile.password) {
     return profile;
   }
   try {
@@ -488,9 +515,18 @@ export const useProfileStore = create<ProfileState>()((set, get) => ({
       id: current.id,
       createdAt: current.createdAt,
       updatedAt: Date.now(),
-      password: nextAuthMethod === 'password' ? updates.password ?? current.password : undefined,
+      password:
+        nextAuthMethod === 'password' || nextAuthMethod === 'auto'
+          ? updates.password ?? current.password
+          : undefined,
       keychainKeyId:
-        nextAuthMethod === 'key' ? updates.keychainKeyId ?? current.keychainKeyId : undefined,
+        nextAuthMethod === 'key'
+          ? updates.keychainKeyId ?? current.keychainKeyId
+          : nextAuthMethod === 'auto' && 'keychainKeyId' in updates
+            ? updates.keychainKeyId
+            : nextAuthMethod === 'auto'
+              ? current.keychainKeyId
+              : undefined,
     };
 
     await invokeUpdateProfile(id, profileToRow(updated));

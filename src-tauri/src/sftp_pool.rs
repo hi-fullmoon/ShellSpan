@@ -179,6 +179,7 @@ pub(crate) struct ConnectionKey {
     password_hash: String,
     private_key_data_hash: String,
     passphrase_hash: String,
+    identity_files: Option<Vec<String>>,
     jump_host: Option<JumpHostKey>,
 }
 
@@ -728,6 +729,7 @@ pub(crate) fn connection_key(request: &RemoteConnectionRequest) -> ConnectionKey
         password_hash: hash_secret(request.password.as_deref()),
         private_key_data_hash: hash_secret(request.private_key_data.as_deref()),
         passphrase_hash: hash_secret(request.passphrase.as_deref()),
+        identity_files: request.identity_files.clone(),
         jump_host: ConnectionKey::jump_host_key(request.jump_host.as_ref()),
     }
 }

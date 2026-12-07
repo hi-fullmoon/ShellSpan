@@ -25,10 +25,12 @@ use std::os::fd::AsRawFd;
 #[cfg(windows)]
 use std::os::windows::io::AsRawSocket;
 
+#[cfg(test)]
+use crate::connection::open_authenticated_session;
+
 use crate::{
     connection::{
-        connect_tcp_stream, connect_through_jump_host, open_authenticated_session,
-        summarize_session_request,
+        connect_tcp_stream, summarize_session_request,
         terminal_deadline::{self, PlainSshRetryReason, TerminalStartupMode},
         SSH_SESSION_KEEPALIVE_INTERVAL_SECS,
     },
@@ -953,7 +955,7 @@ pub(crate) fn run_ssh_session<C: FnOnce() -> Result<(), String> + Send>(
         || false,
         || {
             if let Some(ref jump) = request.jump_host {
-                connect_through_jump_host(
+                crate::connection::connect_through_jump_host_with_identity_files(
                     jump,
                     &request.host,
                     request.port,
@@ -962,6 +964,7 @@ pub(crate) fn run_ssh_session<C: FnOnce() -> Result<(), String> + Send>(
                     request.password.as_deref(),
                     request.private_key_data.as_deref(),
                     request.passphrase.as_deref(),
+                    request.identity_files.as_deref(),
                     known_hosts_ref,
                 )
                 .map(|(jump_session, target_session)| {
@@ -972,13 +975,14 @@ pub(crate) fn run_ssh_session<C: FnOnce() -> Result<(), String> + Send>(
                 connect_tcp_stream(&request.host, request.port)
                     .map_err(|message| ConnectionError::Other { message })
                     .and_then(|tcp| {
-                        open_authenticated_session(
+                        crate::connection::open_authenticated_session_with_identity_files(
                             tcp,
                             &request.username,
                             request.auth_method,
                             request.password.as_deref(),
                             request.private_key_data.as_deref(),
                             request.passphrase.as_deref(),
+                            request.identity_files.as_deref(),
                             &request.host,
                             request.port,
                             known_hosts_ref,
@@ -1022,7 +1026,7 @@ pub(crate) fn run_ssh_session<C: FnOnce() -> Result<(), String> + Send>(
                         },
                     );
                 }
-                ConnectionError::Other { .. } => {}
+                ConnectionError::PasswordRequired { .. } | ConnectionError::Other { .. } => {}
             }
             return Err(connection_error);
         }

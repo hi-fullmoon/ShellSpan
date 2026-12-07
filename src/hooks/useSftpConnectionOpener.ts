@@ -11,7 +11,12 @@ import { useRecentProfilesStore } from '@/stores/recentProfilesStore';
 import { useSftpStore, type SftpLocationRequest, type SftpSide } from '@/stores/sftpStore';
 import { useToastStore } from '@/stores/toastStore';
 import type { ConnectionProfile, RemoteConnectionRequest } from '@/types';
-import { promptForMissingPassword, persistPromptedPassword } from '@/lib/connections/password-prompt';
+import {
+  isPasswordRequiredError,
+  persistPromptedPassword,
+  promptForMissingPassword,
+  promptForPasswordFallback,
+} from '@/lib/connections/password-prompt';
 import { getToastErrorMessage } from '@/lib/error';
 import {
   ensureKeychainKeyForProfile,
@@ -184,16 +189,17 @@ export function useSftpConnectionOpener(): {
           return;
         }
 
-        const preparedProfile = profileWithKey;
+        let preparedProfile = profileWithKey;
         if (typeof initialDirectory === 'object' && initialDirectory.routeKey !== sshRouteKey(preparedProfile)) {
           useToastStore.getState().addToast(t('ai.path.sftpRouteUnavailable'), 'error');
           return;
         }
         connectionAttemptId = beginAttempt(preparedProfile);
         setActiveSection('sftp');
-        const connection = buildRemoteConnectionRequest(preparedProfile);
+        let passwordFallbackShown = false;
 
         const attemptSftpConnection = async (attemptId: string): Promise<void> => {
+          const connection = buildRemoteConnectionRequest(preparedProfile);
           try {
             // Let the real pooled connection perform host-key verification,
             // authentication, and SFTP initialization on the same SSH session.
@@ -209,6 +215,20 @@ export function useSftpConnectionOpener(): {
               void persistPromptedPassword(profileWithSavedSecrets, preparedProfile);
             }
           } catch (error) {
+            if (
+              !passwordFallbackShown &&
+              preparedProfile.authMethod === 'auto' &&
+              isPasswordRequiredError(error)
+            ) {
+              const recovered = await promptForPasswordFallback(preparedProfile);
+              if (!recovered) {
+                return;
+              }
+              passwordFallbackShown = true;
+              preparedProfile = recovered;
+              await attemptSftpConnection(attemptId);
+              return;
+            }
             showHostKeyError(error, connection, async () => {
               const retryAttemptId = beginAttempt(preparedProfile);
               setActiveSection('sftp');

@@ -16,7 +16,12 @@ import {
   remoteHealthResultMatchesProfile,
   REMOTE_HEALTH_TIMEOUT_MS,
 } from '@/lib/host/remote-health';
-import { promptForMissingPassword, persistPromptedPassword } from '@/lib/connections/password-prompt';
+import {
+  isPasswordRequiredError,
+  persistPromptedPassword,
+  promptForMissingPassword,
+  promptForPasswordFallback,
+} from '@/lib/connections/password-prompt';
 import { ensureKeychainKeyForProfile } from '@/lib/connections/keychain-key-prompt';
 import { useProfileStore } from '@/stores/profileStore';
 import { createLogger } from '@/lib/logger';
@@ -141,7 +146,7 @@ export const useRemoteHealthStore = create<RemoteHealthState>()((set, get) => ({
         }));
         return result;
       }
-      const preparedProfile = await ensureKeychainKeyForProfile(withPassword);
+      let preparedProfile = await ensureKeychainKeyForProfile(withPassword);
       if (!preparedProfile) {
         const result = localResult(
           profile,
@@ -159,13 +164,43 @@ export const useRemoteHealthStore = create<RemoteHealthState>()((set, get) => ({
       }
 
       updateIfCurrent(set, profile.id, operationId, (entry) => ({ ...entry, phase: 'collecting' }));
-      const result = await invokeCollectRemoteHealthSnapshot({
+      let result = await invokeCollectRemoteHealthSnapshot({
         operationId,
         profileId: profile.id,
         authorized: true,
         timeoutMs: REMOTE_HEALTH_TIMEOUT_MS,
         connection: buildRemoteConnectionRequest(preparedProfile),
       });
+      if (
+        result.status === 'failed'
+        && preparedProfile.authMethod === 'auto'
+        && isPasswordRequiredError(result.error)
+      ) {
+        const recovered = await promptForPasswordFallback(preparedProfile);
+        if (!recovered) {
+          const cancelled = localResult(
+            profile,
+            operationId,
+            'cancelled',
+            'credential prompt was cancelled',
+          );
+          updateIfCurrent(set, profile.id, operationId, (entry) => ({
+            ...entry,
+            phase: 'idle',
+            operationId: undefined,
+            lastResult: cancelled,
+          }));
+          return cancelled;
+        }
+        preparedProfile = recovered;
+        result = await invokeCollectRemoteHealthSnapshot({
+          operationId,
+          profileId: profile.id,
+          authorized: true,
+          timeoutMs: REMOTE_HEALTH_TIMEOUT_MS,
+          connection: buildRemoteConnectionRequest(preparedProfile),
+        });
+      }
       if (
         result.operationId !== operationId
         || !remoteHealthResultMatchesProfile(profile, result)

@@ -7,9 +7,7 @@ use super::redaction::redact_known_secrets;
 use super::request::{ExecutionOutputPolicy, ReviewedSshExecutionRequest};
 use super::result::{ExecutionErrorCategory, ExecutionStatus, ReviewedSshExecutionResult};
 use super::target::revalidate_frozen_target;
-use crate::connection::{
-    connect_tcp_stream, connect_through_jump_host, open_authenticated_session,
-};
+use crate::connection::connect_tcp_stream;
 use crate::db::Database;
 use crate::keychain::CredentialManager;
 use crate::models::{ConnectionError, RemoteConnectionRequest};
@@ -84,7 +82,7 @@ pub(crate) fn open_ssh_execution_session(
 ) -> Result<SshExecutionSession, SshExecutionFailure> {
     validate_ssh_connection_fields(request)?;
     if let Some(jump) = &request.jump_host {
-        let (jump, target) = connect_through_jump_host(
+        let (jump, target) = crate::connection::connect_through_jump_host_with_identity_files(
             jump,
             &request.host,
             request.port,
@@ -93,6 +91,7 @@ pub(crate) fn open_ssh_execution_session(
             request.password.as_deref(),
             request.private_key_data.as_deref(),
             request.passphrase.as_deref(),
+            request.identity_files.as_deref(),
             Some(known_hosts_path),
         )
         .map_err(classify_connection_error)?;
@@ -107,13 +106,14 @@ pub(crate) fn open_ssh_execution_session(
             category: ExecutionErrorCategory::ConnectionFailed,
             message,
         })?;
-    let target = open_authenticated_session(
+    let target = crate::connection::open_authenticated_session_with_identity_files(
         tcp,
         &request.username,
         request.auth_method,
         request.password.as_deref(),
         request.private_key_data.as_deref(),
         request.passphrase.as_deref(),
+        request.identity_files.as_deref(),
         &request.host,
         request.port,
         Some(known_hosts_path),
@@ -150,7 +150,9 @@ fn classify_connection_error(error: ConnectionError) -> SshExecutionFailure {
         ConnectionError::HostKeyUnknown { .. } | ConnectionError::HostKeyMismatch { .. } => {
             ExecutionErrorCategory::HostKeyRejected
         }
-        ConnectionError::Other { .. } => ExecutionErrorCategory::ConnectionFailed,
+        ConnectionError::PasswordRequired { .. } | ConnectionError::Other { .. } => {
+            ExecutionErrorCategory::ConnectionFailed
+        }
     };
     SshExecutionFailure {
         category,

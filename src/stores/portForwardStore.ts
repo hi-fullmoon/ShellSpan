@@ -15,7 +15,12 @@ import {
 } from '@/lib/ipc/tauri';
 import { createOperationId } from '@/lib/operation-id';
 import { getErrorMessage } from '@/lib/error';
-import { promptForMissingPassword } from '@/lib/connections/password-prompt';
+import {
+  isPasswordRequiredError,
+  persistPromptedPassword,
+  promptForMissingPassword,
+  promptForPasswordFallback,
+} from '@/lib/connections/password-prompt';
 import { ensureKeychainKeyForProfile } from '@/lib/connections/keychain-key-prompt';
 import { useProfileStore } from '@/stores/profileStore';
 import { useToastStore } from '@/stores/toastStore';
@@ -201,6 +206,23 @@ export const usePortForwardStore = create<PortForwardState>()((set, get) => ({
       }
       return get().runtimes.find((item) => item.operationId === operationId);
     } catch (error) {
+      if (
+        mode === 'manual'
+        && !credentialsPrepared
+        && preparedProfile.authMethod === 'auto'
+        && isPasswordRequiredError(error)
+      ) {
+        set((state) => ({
+          runtimes: state.runtimes.filter((runtime) => runtime.operationId !== operationId),
+        }));
+        const recovered = await promptForPasswordFallback(preparedProfile);
+        if (!recovered) return undefined;
+        const retried = await get().startRule(recovered, rule, mode, ownerId, true);
+        if (retried && retried.status === 'running') {
+          await persistPromptedPassword(preparedProfile, recovered);
+        }
+        return retried;
+      }
       const message = getErrorMessage(error);
       if (message.toLowerCase().includes('already active')) {
         set((state) => ({

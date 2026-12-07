@@ -5,7 +5,6 @@ import {
   exportConnections,
   formatConnectionGroupLabel,
   importConnectionsTransactionally,
-  isOpenSshConfigNotFoundError,
   parseConnectionExport,
   parseOpenSshConfig,
   syncOpenSshConfigProfiles,
@@ -88,41 +87,53 @@ describe('OpenSSH config sync', () => {
     host: '47.120.76.178',
     port: 22,
     username: 'root',
-    authMethod: 'password',
+    authMethod: 'auto',
     createdAt: 1,
     updatedAt: 1,
     ...overrides,
   });
 
-  it('adds new hosts into ~/.ssh/config group, updates synced hosts, skips manual conflicts, and reuses existing keys', async () => {
-    const candidates = parseOpenSshConfig(`
-      Host synced-updated
-        HostName 10.0.0.2
-        User ops
-        Port 2200
-        IdentityFile ~/.ssh/id_rsa
-      Host synced-unchanged
-        HostName 10.0.0.3
-        User root
-        IdentityFile ~/.ssh/id_rsa
-      Host manual-conflict
-        HostName 10.0.0.4
-        User root
-      Host fresh-host
-        HostName 10.0.0.5
-        User deploy
-        IdentityFile ~/.ssh/id_rsa
-    `);
+  it('adds new hosts with auto auth and syncSource, updates regrouped synced hosts, and skips manual conflicts', async () => {
+    const hosts = [
+      {
+        alias: 'synced-regrouped',
+        host: '10.0.0.2',
+        port: 2200,
+        username: 'ops',
+        identityFiles: ['~/.ssh/id_rsa'],
+      },
+      {
+        alias: 'synced-unchanged',
+        host: '10.0.0.3',
+        port: 22,
+        username: 'root',
+        identityFiles: ['~/.ssh/id_ed25519'],
+      },
+      {
+        alias: 'manual-conflict',
+        host: '10.0.0.4',
+        port: 22,
+        username: 'root',
+      },
+      {
+        alias: 'fresh-host',
+        host: '10.0.0.5',
+        port: 22,
+        username: 'deploy',
+        identityFiles: ['~/.ssh/id_rsa'],
+      },
+    ];
 
     const existingProfiles: ConnectionProfile[] = [
       makeProfile({
-        id: 'p-synced-updated',
-        name: 'synced-updated',
+        id: 'p-synced-regrouped',
+        name: 'Custom Display Name',
         host: '10.0.0.1',
         port: 22,
         username: 'root',
-        authMethod: 'password',
-        group: OPENSSH_SYNC_GROUP,
+        authMethod: 'auto',
+        group: 'Production',
+        syncSource: { kind: 'sshConfig', alias: 'synced-regrouped' },
       }),
       makeProfile({
         id: 'p-synced-unchanged',
@@ -130,9 +141,19 @@ describe('OpenSSH config sync', () => {
         host: '10.0.0.3',
         port: 22,
         username: 'root',
-        authMethod: 'key',
-        keychainKeyId: 'key-existing',
+        authMethod: 'auto',
         group: OPENSSH_SYNC_GROUP,
+        syncSource: { kind: 'sshConfig', alias: 'synced-unchanged', identityFiles: ['~/.ssh/id_ed25519'] },
+      }),
+      makeProfile({
+        id: 'p-removed',
+        name: 'removed-box',
+        host: '10.0.0.8',
+        port: 22,
+        username: 'root',
+        authMethod: 'auto',
+        group: OPENSSH_SYNC_GROUP,
+        syncSource: { kind: 'sshConfig', alias: 'removed-box' },
       }),
       makeProfile({
         id: 'p-manual',
@@ -145,117 +166,97 @@ describe('OpenSSH config sync', () => {
       }),
     ];
 
-    const addKey = vi.fn(async () => ({ id: 'key-new' }));
     const addProfile = vi.fn(async (profile) => ({ id: `added-${profile.name}` }));
     const updateProfile = vi.fn(async () => undefined);
+    const removeProfile = vi.fn(async () => undefined);
 
-    const result = await syncOpenSshConfigProfiles(candidates, {
+    const result = await syncOpenSshConfigProfiles(hosts, {
       existingProfiles,
-      existingKeys: [{ id: 'key-existing', label: 'id_rsa', kind: 'keyFile' }],
-      getKey: vi.fn(async (id) => (id === 'key-existing' ? { id, privateKey: 'RSA KEY' } : undefined)),
-      readTextFile: vi.fn(async () => 'RSA KEY'),
-      addKey,
-      removeKey: vi.fn(),
       addProfile,
       updateProfile,
-      removeProfile: vi.fn(),
+      removeProfile,
     });
 
     expect(result).toEqual({
       addedIds: ['added-fresh-host'],
-      updatedIds: ['p-synced-updated'],
+      updatedIds: ['p-synced-regrouped'],
       unchangedIds: ['p-synced-unchanged'],
       skippedNames: ['manual-conflict'],
-      keyIds: [],
-      missingIdentityFiles: [],
+      removedAliases: ['removed-box'],
     });
-    expect(addKey).not.toHaveBeenCalled();
-    expect(updateProfile).toHaveBeenCalledWith('p-synced-updated', {
+    expect(removeProfile).not.toHaveBeenCalled();
+    expect(updateProfile).toHaveBeenCalledWith('p-synced-regrouped', {
       host: '10.0.0.2',
       port: 2200,
       username: 'ops',
-      authMethod: 'key',
-      keychainKeyId: 'key-existing',
+      syncSource: { kind: 'sshConfig', alias: 'synced-regrouped', identityFiles: ['~/.ssh/id_rsa'] },
     });
     expect(addProfile).toHaveBeenCalledWith(expect.objectContaining({
       name: 'fresh-host',
       host: '10.0.0.5',
       port: 22,
       username: 'deploy',
-      authMethod: 'key',
-      keychainKeyId: 'key-existing',
+      authMethod: 'auto',
       group: OPENSSH_SYNC_GROUP,
+      syncSource: { kind: 'sshConfig', alias: 'fresh-host', identityFiles: ['~/.ssh/id_rsa'] },
     }));
   });
 
-  it('continues syncing hosts when an IdentityFile cannot be read', async () => {
-    const candidates = parseOpenSshConfig(`
-      Host missing-key-host
-        HostName 10.0.0.9
-        User root
-        IdentityFile ~/.ssh/deleted_key
-    `);
-    const addProfile = vi.fn(async () => ({ id: 'added-missing-key-host' }));
-    const onIdentityFileError = vi.fn();
+  it('migrates legacy ~/.ssh/config password profiles to auto auth, SSH Config group, and syncSource', async () => {
+    const hosts = [{
+      alias: 'legacy',
+      host: '10.0.0.12',
+      port: 22,
+      username: 'root',
+    }];
+    const existing = makeProfile({
+      id: 'p-legacy',
+      name: 'legacy',
+      host: '10.0.0.12',
+      port: 22,
+      username: 'root',
+      authMethod: 'password',
+      group: '~/.ssh/config',
+    });
+    const updateProfile = vi.fn(async () => undefined);
 
-    const result = await syncOpenSshConfigProfiles(candidates, {
-      existingProfiles: [],
-      existingKeys: [],
-      getKey: vi.fn(async () => undefined),
-      readTextFile: vi.fn(async () => { throw new Error('No such file or directory'); }),
-      addKey: vi.fn(async () => ({ id: 'key-1' })),
-      removeKey: vi.fn(),
-      addProfile,
-      updateProfile: vi.fn(async () => undefined),
+    const result = await syncOpenSshConfigProfiles(hosts, {
+      existingProfiles: [existing],
+      addProfile: vi.fn(),
+      updateProfile,
       removeProfile: vi.fn(),
-      onIdentityFileError,
     });
 
-    expect(result.addedIds).toEqual(['added-missing-key-host']);
-    expect(result.missingIdentityFiles).toEqual(['~/.ssh/deleted_key']);
-    expect(onIdentityFileError).toHaveBeenCalledTimes(1);
-    expect(addProfile).toHaveBeenCalledWith(expect.objectContaining({
-      name: 'missing-key-host',
-      authMethod: 'key',
-      keychainKeyId: undefined,
+    expect(result.updatedIds).toEqual(['p-legacy']);
+    expect(updateProfile).toHaveBeenCalledWith('p-legacy', {
       group: OPENSSH_SYNC_GROUP,
-    }));
+      authMethod: 'auto',
+      syncSource: { kind: 'sshConfig', alias: 'legacy' },
+    });
   });
 
-  it('rolls back updates, added profiles, and created keys when a later write fails', async () => {
-    const candidates = parseOpenSshConfig(`
-      Host existing-synced
-        HostName 10.0.0.20
-        User root
-      Host added-first
-        HostName 10.0.0.21
-        User root
-        IdentityFile ~/.ssh/new_key
-      Host fails-here
-        HostName 10.0.0.22
-        User root
-    `);
+  it('rolls back updates and added profiles when a later write fails', async () => {
+    const hosts = [
+      { alias: 'existing-synced', host: '10.0.0.20', port: 22, username: 'root' },
+      { alias: 'added-first', host: '10.0.0.21', port: 22, username: 'root', identityFiles: ['~/.ssh/new_key'] },
+      { alias: 'fails-here', host: '10.0.0.22', port: 22, username: 'root' },
+    ];
 
     const existing = makeProfile({
       id: 'p-existing',
       name: 'existing-synced',
       host: '10.0.0.10',
       group: OPENSSH_SYNC_GROUP,
+      syncSource: { kind: 'sshConfig', alias: 'existing-synced' },
     });
     const updateProfile = vi.fn(async () => undefined);
     const removeProfile = vi.fn(async () => undefined);
-    const removeKey = vi.fn(async () => undefined);
     const addProfile = vi.fn()
       .mockResolvedValueOnce({ id: 'p-added-first' })
       .mockRejectedValueOnce(new Error('db failure'));
 
-    await expect(syncOpenSshConfigProfiles(candidates, {
+    await expect(syncOpenSshConfigProfiles(hosts, {
       existingProfiles: [existing],
-      existingKeys: [],
-      getKey: vi.fn(async () => undefined),
-      readTextFile: vi.fn(async () => 'NEW KEY'),
-      addKey: vi.fn(async () => ({ id: 'key-new' })),
-      removeKey,
       addProfile,
       updateProfile,
       removeProfile,
@@ -264,35 +265,6 @@ describe('OpenSSH config sync', () => {
     expect(updateProfile).toHaveBeenNthCalledWith(1, 'p-existing', { host: '10.0.0.20' });
     expect(updateProfile).toHaveBeenNthCalledWith(2, 'p-existing', { host: '10.0.0.10' });
     expect(removeProfile).toHaveBeenCalledWith('p-added-first');
-    expect(removeKey).toHaveBeenCalledWith('key-new');
-  });
-
-  it('migrates legacy ~/.ssh/config group profiles to SSH Config on re-sync', async () => {
-    const candidates = parseOpenSshConfig('Host legacy\n  HostName 10.0.0.12\n  User root\n');
-    const existing = makeProfile({
-      id: 'p-legacy',
-      name: 'legacy',
-      host: '10.0.0.12',
-      port: 22,
-      username: 'root',
-      group: '~/.ssh/config',
-    });
-    const updateProfile = vi.fn(async () => undefined);
-
-    const result = await syncOpenSshConfigProfiles(candidates, {
-      existingProfiles: [existing],
-      existingKeys: [],
-      getKey: vi.fn(async () => undefined),
-      readTextFile: vi.fn(),
-      addKey: vi.fn(),
-      removeKey: vi.fn(),
-      addProfile: vi.fn(),
-      updateProfile,
-      removeProfile: vi.fn(),
-    });
-
-    expect(result.updatedIds).toEqual(['p-legacy']);
-    expect(updateProfile).toHaveBeenCalledWith('p-legacy', { group: OPENSSH_SYNC_GROUP });
   });
 
   it('formats canonical and legacy OpenSSH sync groups with the localized label', () => {
@@ -300,12 +272,6 @@ describe('OpenSSH config sync', () => {
     expect(formatConnectionGroupLabel('~/.ssh/config', 'SSH 配置')).toBe('SSH 配置');
     expect(formatConnectionGroupLabel('Production', 'SSH 配置')).toBe('Production');
     expect(formatConnectionGroupLabel('   ', 'SSH 配置')).toBe('');
-  });
-
-  it('detects file-not-found errors across POSIX and Windows messages', () => {
-    expect(isOpenSshConfigNotFoundError(new Error('failed to read file /Users/a/.ssh/config: No such file or directory (os error 2)'))).toBe(true);
-    expect(isOpenSshConfigNotFoundError('The system cannot find the file specified. (os error 2)')).toBe(true);
-    expect(isOpenSshConfigNotFoundError(new Error('permission denied'))).toBe(false);
   });
 });
 

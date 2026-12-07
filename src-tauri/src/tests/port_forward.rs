@@ -14,6 +14,7 @@ fn request(operation_id: &str, config_id: &str) -> PortForwardStartRequest {
             keychain_key_id: None,
             private_key_data: None,
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         },
         forward: PortForwardConfig {
@@ -230,6 +231,7 @@ fn assert_isolated_local_port_forward(kind: PortForwardKind) {
         keychain_key_id: None,
         private_key_data: None,
         passphrase: None,
+        identity_files: None,
         jump_host: None,
     };
     let (_known_hosts_temp, known_hosts_path) =
@@ -349,6 +351,7 @@ fn isolated_ssh_sftp_end_to_end_remote_port_forward() {
         keychain_key_id: None,
         private_key_data: None,
         passphrase: None,
+        identity_files: None,
         jump_host: None,
     };
     let (_known_hosts_temp, known_hosts_path) =
@@ -410,6 +413,7 @@ fn isolated_ssh_sftp_end_to_end_remote_port_forward() {
         None,
         None,
         None,
+        None,
         &known_hosts_path,
     )
     .expect("connect test client to isolated SSH service");
@@ -451,6 +455,7 @@ fn isolated_ssh_sftp_end_to_end_remote_port_forward() {
         &username,
         AuthMethod::Password,
         Some(&password),
+        None,
         None,
         None,
         None,

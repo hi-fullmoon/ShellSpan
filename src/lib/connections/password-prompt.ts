@@ -47,6 +47,45 @@ export async function promptForMissingPassword(
   return { ...profile, password: result.password };
 }
 
+export function isPasswordRequiredError(error: unknown): boolean {
+  if (
+    typeof error === 'object'
+    && error !== null
+    && 'type' in error
+    && (error as { type?: unknown }).type === 'PasswordRequired'
+  ) {
+    return true;
+  }
+  const message = error instanceof Error
+    ? error.message
+    : typeof error === 'string'
+      ? error
+      : typeof error === 'object' && error !== null && 'payload' in error
+        ? String((error as { payload?: { message?: unknown } }).payload?.message ?? '')
+        : '';
+  return message.toLowerCase().startsWith('password authentication required for ');
+}
+
+export async function promptForPasswordFallback(
+  profile: ConnectionProfile,
+): Promise<ConnectionProfile | null> {
+  logger.info(`Prompting for fallback password for ${profile.host}:${profile.port}`);
+  const result = await usePasswordPromptStore
+    .getState()
+    .requestPassword({
+      profileId: profile.id,
+      host: profile.host,
+      username: profile.username,
+    });
+
+  if (!result) {
+    logger.info('Fallback password prompt cancelled by user');
+    return null;
+  }
+
+  return { ...profile, password: result.password };
+}
+
 /**
  * Persists a password that was entered via the connection-time prompt.
  *
@@ -60,7 +99,7 @@ export async function persistPromptedPassword(
   connected: ConnectionProfile,
 ): Promise<void> {
   if (
-    connected.authMethod !== 'password' ||
+    (connected.authMethod !== 'password' && connected.authMethod !== 'auto') ||
     !connected.password ||
     connected.password === original.password
   ) {

@@ -11,6 +11,7 @@
             keychain_key_id: None,
             private_key_data: Some("target-private-key".to_string()),
             passphrase: Some("target-passphrase".to_string()),
+            identity_files: None,
             jump_host: Some(JumpHostConfig {
                 host: "jump.example.test".to_string(),
                 port: 2222,

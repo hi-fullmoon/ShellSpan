@@ -82,11 +82,13 @@ import {
   FingerprintIcon,
   ShieldCheckIcon,
   ShieldQuestionMarkIcon,
+  SparklesIcon,
 } from 'lucide-react';
 import { WorkbenchPage, WorkbenchPageContent, WorkbenchPageHeader, WorkbenchPageScrollArea, WorkbenchSearchInput, WorkbenchPageToolbar } from './workbench-page';
 
 const CARD_ACTION_DEBOUNCE_MS = 500;
 const AUTH_METHOD_ICONS: Record<ConnectionProfile['authMethod'], React.ElementType> = {
+  auto: SparklesIcon,
   password: LockKeyholeIcon,
   key: KeyRoundIcon,
   agent: FingerprintIcon,

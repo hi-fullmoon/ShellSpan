@@ -197,6 +197,8 @@ pub(crate) struct SessionCreateRequest {
     #[serde(default)]
     pub(crate) private_key_data: Option<String>,
     pub(crate) passphrase: Option<String>,
+    #[serde(default)]
+    pub(crate) identity_files: Option<Vec<String>>,
     pub(crate) terminal_cols: u32,
     pub(crate) terminal_rows: u32,
     pub(crate) jump_host: Option<JumpHostConfig>,
@@ -218,6 +220,8 @@ pub(crate) struct RemoteConnectionRequest {
     #[serde(default)]
     pub(crate) private_key_data: Option<String>,
     pub(crate) passphrase: Option<String>,
+    #[serde(default)]
+    pub(crate) identity_files: Option<Vec<String>>,
     pub(crate) jump_host: Option<JumpHostConfig>,
 }
 
@@ -293,6 +297,7 @@ impl fmt::Debug for RemoteConnectionRequest {
             .field("keychain_key_id", &self.keychain_key_id)
             .field("private_key_data", &redact_secret(&self.private_key_data))
             .field("passphrase", &redact_secret(&self.passphrase))
+            .field("identity_files", &self.identity_files)
             .field("jump_host", &self.jump_host)
             .finish()
     }
@@ -537,6 +542,11 @@ pub(crate) enum CreateSessionError {
         #[serde(skip_serializing_if = "Option::is_none")]
         fingerprint: Option<String>,
     },
+    PasswordRequired {
+        host: String,
+        port: u16,
+        username: String,
+    },
     Other {
         message: String,
     },
@@ -574,6 +584,11 @@ pub(crate) enum ConnectionError {
         port: u16,
         fingerprint: Option<String>,
     },
+    PasswordRequired {
+        host: String,
+        port: u16,
+        username: String,
+    },
     Other {
         message: String,
     },
@@ -589,6 +604,13 @@ impl ConnectionError {
             }
             ConnectionError::HostKeyMismatch { host, port, .. } => {
                 format!("host key for {host}:{port} does not match the known key — possible man-in-the-middle attack")
+            }
+            ConnectionError::PasswordRequired {
+                host,
+                port,
+                username,
+            } => {
+                format!("password authentication required for {username}@{host}:{port}")
             }
             ConnectionError::Other { message } => message.clone(),
         }
@@ -616,6 +638,15 @@ impl ConnectionError {
                 port: *port,
                 fingerprint: fingerprint.clone(),
             },
+            ConnectionError::PasswordRequired {
+                host,
+                port,
+                username,
+            } => CreateSessionError::PasswordRequired {
+                host: host.clone(),
+                port: *port,
+                username: username.clone(),
+            },
             ConnectionError::Other { message } => CreateSessionError::Other {
                 message: message.clone(),
             },
@@ -638,6 +669,11 @@ pub(crate) enum RemoteFsError {
         port: u16,
         #[serde(skip_serializing_if = "Option::is_none")]
         fingerprint: Option<String>,
+    },
+    PasswordRequired {
+        host: String,
+        port: u16,
+        username: String,
     },
     Other {
         message: String,
@@ -664,6 +700,15 @@ impl RemoteFsError {
                 host,
                 port,
                 fingerprint,
+            },
+            ConnectionError::PasswordRequired {
+                host,
+                port,
+                username,
+            } => RemoteFsError::PasswordRequired {
+                host,
+                port,
+                username,
             },
             ConnectionError::Other { message } => RemoteFsError::Other { message },
         }
@@ -712,6 +757,19 @@ mod create_session_error_tests {
             r#"{"type":"HostKeyMismatch","payload":{"host":"example.com","port":22,"fingerprint":"ED25519 SHA256:changed"}}"#
         );
     }
+
+    #[test]
+    fn password_required_serializes_with_pascal_case_type_tag() {
+        let error = CreateSessionError::PasswordRequired {
+            host: "example.com".to_string(),
+            port: 22,
+            username: "root".to_string(),
+        };
+        assert_eq!(
+            serde_json::to_string(&error).unwrap(),
+            r#"{"type":"PasswordRequired","payload":{"host":"example.com","port":22,"username":"root"}}"#
+        );
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -726,6 +784,7 @@ pub(crate) struct TrustHostRequest {
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum AuthMethod {
+    Auto,
     Password,
     Key,
     Agent,
@@ -735,6 +794,7 @@ pub(crate) enum AuthMethod {
 impl AuthMethod {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
+            AuthMethod::Auto => "auto",
             AuthMethod::Password => "password",
             AuthMethod::Key => "key",
             AuthMethod::Agent => "agent",
@@ -746,6 +806,7 @@ impl AuthMethod {
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ProfileAuthMethod {
+    Auto,
     Password,
     Key,
     Agent,
@@ -755,12 +816,46 @@ pub(crate) enum ProfileAuthMethod {
 impl ProfileAuthMethod {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
+            ProfileAuthMethod::Auto => "auto",
             ProfileAuthMethod::Password => "password",
             ProfileAuthMethod::Key => "key",
             ProfileAuthMethod::Agent => "agent",
             ProfileAuthMethod::KeyboardInteractive => "keyboardInteractive",
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OpenSshConfigJumpHost {
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) username: String,
+    pub(crate) auth_method: AuthMethod,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OpenSshConfigHost {
+    pub(crate) alias: String,
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) username: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) identity_files: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) jump_host: Option<OpenSshConfigJumpHost>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OpenSshConfigSnapshot {
+    pub(crate) found: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) default_username: Option<String>,
+    pub(crate) hosts: Vec<OpenSshConfigHost>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -2760,6 +2855,7 @@ mod tests {
             keychain_key_id: None,
             private_key_data: Some("private-key-body".to_string()),
             passphrase: Some("secret-passphrase".to_string()),
+            identity_files: None,
             jump_host: Some(JumpHostConfig {
                 host: "jump.example.com".to_string(),
                 port: 22,

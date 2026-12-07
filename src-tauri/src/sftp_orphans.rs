@@ -484,6 +484,7 @@ mod tests {
             private_key_data: None,
             keychain_key_id: None,
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         };
         assert!(supports_background_orphan_reconnect(&base));

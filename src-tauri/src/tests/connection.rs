@@ -26,6 +26,7 @@ fn isolated_ssh_preflight_authenticates_with_the_local_agent() {
             keychain_key_id: None,
             private_key_data: None,
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         },
         "ssh-agent-preflight".into(),
@@ -50,6 +51,7 @@ fn session_request_summary_redacts_secret_values() {
         keychain_key_id: None,
         private_key_data: None,
         passphrase: Some("keep-me-out-of-logs".to_string()),
+        identity_files: None,
         terminal_cols: 120,
         terminal_rows: 32,
         jump_host: None,
@@ -227,6 +229,7 @@ fn cancelled_preflight_marks_every_unstarted_step_blocked() {
         keychain_key_id: None,
         private_key_data: None,
         passphrase: None,
+        identity_files: None,
         jump_host: None,
     };
     let cancelled = AtomicBool::new(true);
@@ -292,6 +295,7 @@ fn isolated_ssh_sftp_end_to_end() {
         keychain_key_id: None,
         private_key_data: None,
         passphrase: None,
+        identity_files: None,
         jump_host: None,
     };
 

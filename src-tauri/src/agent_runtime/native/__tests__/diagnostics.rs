@@ -234,6 +234,7 @@ fn diagnostic_ssh_handshake_obeys_total_deadline_and_cancellation() {
             keychain_key_id: None,
             private_key_data: None,
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         };
         let mut call = call(

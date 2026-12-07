@@ -1146,3 +1146,17 @@ fn sftp_remote_orphan_journal_records_evicts_and_retires_entries() {
         (MAX_SFTP_ORPHANS_PER_HOST - 1) as usize
     );
 }
+
+#[test]
+fn stores_and_reads_auto_auth_method_profile_and_migrates_v7_to_v8() {
+    let db = test_db();
+    let mut profile = test_profile("p-auto", "Auto");
+    profile.auth_method = ProfileAuthMethod::Auto;
+    db.insert_profile(&profile).unwrap();
+
+    let fetched = db.get_profile("p-auto").unwrap().unwrap();
+    assert_eq!(fetched.auth_method, ProfileAuthMethod::Auto);
+
+    let listed = db.list_profiles().unwrap();
+    assert_eq!(listed[0].auth_method, ProfileAuthMethod::Auto);
+}

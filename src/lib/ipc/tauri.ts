@@ -65,6 +65,7 @@ export function invokeRespondToSshInteractiveAuth(
 
 import type {
   AuthMethod,
+  OpenSshConfigSnapshot,
   ClosedEvent,
   ConnectionPreflightRequest,
   ConnectionPreflightResult,
@@ -1229,9 +1230,14 @@ export async function invokeReadTextFile(path: string): Promise<string> {
   return invokeLogged<string>('read_text_file', { path });
 }
 
+export async function invokeReadOpenSshConfig(): Promise<OpenSshConfigSnapshot> {
+  return invokeLogged<OpenSshConfigSnapshot>('read_openssh_config');
+}
+
 export function buildRemoteConnectionRequest(
   profile: ConnectionProfile,
 ): RemoteConnectionRequest {
+  const identityFiles = profile.syncSource?.identityFiles?.filter((item) => item.trim().length > 0);
   return {
     profileId: profile.id,
     host: profile.host,
@@ -1239,9 +1245,13 @@ export function buildRemoteConnectionRequest(
     username: profile.username,
     authMethod: profile.authMethod,
     password: profile.password,
-    keychainKeyId: profile.authMethod === 'key' ? profile.keychainKeyId : undefined,
+    keychainKeyId:
+      profile.authMethod === 'key' || (profile.authMethod === 'auto' && profile.keychainKeyId)
+        ? profile.keychainKeyId
+        : undefined,
     privateKeyData: profile.privateKeyData,
     passphrase: profile.passphrase,
+    ...(identityFiles && identityFiles.length > 0 ? { identityFiles } : {}),
     jumpHost: profile.jumpHost ? mapJumpHostAuthMethod(profile.jumpHost) : undefined,
   };
 }
@@ -1253,6 +1263,7 @@ export function buildSessionCreateRequest(
   replacesSessionId?: string,
   initialDirectory?: string,
 ): SessionCreateRequest {
+  const identityFiles = profile.syncSource?.identityFiles?.filter((item) => item.trim().length > 0);
   return {
     operationId: createOperationId('ssh-connect'),
     profileId: profile.id,
@@ -1262,9 +1273,13 @@ export function buildSessionCreateRequest(
     username: profile.username,
     authMethod: profile.authMethod,
     password: profile.password,
-    keychainKeyId: profile.authMethod === 'key' ? profile.keychainKeyId : undefined,
+    keychainKeyId:
+      profile.authMethod === 'key' || (profile.authMethod === 'auto' && profile.keychainKeyId)
+        ? profile.keychainKeyId
+        : undefined,
     privateKeyData: profile.privateKeyData,
     passphrase: profile.passphrase,
+    ...(identityFiles && identityFiles.length > 0 ? { identityFiles } : {}),
     terminalCols: cols,
     terminalRows: rows,
     jumpHost: profile.jumpHost ? mapJumpHostAuthMethod(profile.jumpHost) : undefined,

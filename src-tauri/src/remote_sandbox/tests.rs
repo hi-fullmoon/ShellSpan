@@ -283,6 +283,7 @@ fn linux_ssh_bubblewrap_acceptance() {
         keychain_key_id: None,
         private_key_data: None,
         passphrase: None,
+        identity_files: None,
         jump_host: None,
     };
     let (_trust, known_hosts) =

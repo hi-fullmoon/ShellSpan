@@ -482,19 +482,26 @@ describe('ConnectionFormDrawer', () => {
     expect(onConnect).not.toHaveBeenCalled();
   });
 
-  it('only renders password and key options in the auth method toggle', () => {
+  it('renders auto, password, and key options in the auth method toggle', () => {
     render(<ConnectionFormDrawer open={true} onClose={noop} onSubmit={noop} onConnect={noop} />);
 
     const authGroup = document.body.querySelector('[data-slot="toggle-group"]');
-    expect(authGroup).toHaveClass('grid', 'grid-cols-2');
+    expect(authGroup).toHaveClass('grid', 'grid-cols-3');
 
     const labels = Array.from(
       document.body.querySelectorAll('[data-slot="toggle-group-item"]'),
     ).map((item) => item.textContent);
     expect(labels).toEqual([
+      'connection.form.auth.auto',
       'connection.form.auth.password',
       'connection.form.auth.key',
     ]);
+
+    const autoButton = Array.from(
+      document.body.querySelectorAll('[data-slot="toggle-group-item"]'),
+    ).find((item) => item.textContent === 'connection.form.auth.auto') as HTMLElement;
+    fireEvent.click(autoButton);
+    expect(screen.getByText('connection.form.auth.autoHint')).toBeInTheDocument();
   });
 
   it('hides Agent security tabs when creating a new connection and isolates them into a dedicated tab when editing', async () => {

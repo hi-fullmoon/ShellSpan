@@ -53,6 +53,7 @@ vi.mock('@/lib/connections/password-prompt', async (importActual) => {
   return {
     ...actual,
     promptForMissingPassword: vi.fn((p: ConnectionProfile) => Promise.resolve(p)),
+    promptForPasswordFallback: vi.fn((p: ConnectionProfile) => Promise.resolve(p)),
   };
 });
 
@@ -71,7 +72,10 @@ import {
   invokeStoreProfilePassword,
   invokeWriteSession,
 } from '@/lib/ipc/tauri';
-import { promptForMissingPassword } from '@/lib/connections/password-prompt';
+import {
+  promptForMissingPassword,
+  promptForPasswordFallback,
+} from '@/lib/connections/password-prompt';
 import {
   ensureKeychainKeyForProfile,
   getMissingKeychainKeyTarget,
@@ -594,5 +598,41 @@ describe('useConnectSession', () => {
     expect(invokeStoreProfilePassword).toHaveBeenCalledWith('p1', 'entered-secret');
     expect(useTerminalStore.getState().sessions).toHaveLength(1);
     expect(useAppStore.getState().activeSection).toBe('terminal');
+  });
+
+  it('connects auto-auth profiles without upfront password prompt and falls back only on PasswordRequired', async () => {
+    const autoProfile: ConnectionProfile = {
+      ...profile,
+      authMethod: 'auto',
+      syncSource: { kind: 'sshConfig', alias: 'abu-server' },
+    };
+    vi.mocked(invokeCreateSession)
+      .mockRejectedValueOnce({
+        type: 'PasswordRequired',
+        payload: { host: 'h', port: 22, username: 'u' },
+      })
+      .mockResolvedValueOnce(SUMMARY);
+    vi.mocked(promptForPasswordFallback).mockResolvedValueOnce({
+      ...autoProfile,
+      password: 'fallback-password',
+    });
+
+    const { result } = renderHook(() => useConnectSession());
+
+    await act(async () => {
+      await result.current.connect(autoProfile);
+    });
+
+    expect(invokeCreateSession).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      authMethod: 'auto',
+      password: undefined,
+    }), undefined, expect.any(Function));
+    expect(promptForPasswordFallback).toHaveBeenCalledOnce();
+    expect(invokeCreateSession).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      authMethod: 'auto',
+      password: 'fallback-password',
+    }), undefined, expect.any(Function));
+    expect(invokeStoreProfilePassword).toHaveBeenCalledWith('p1', 'fallback-password');
+    expect(useTerminalStore.getState().sessions).toHaveLength(1);
   });
 });

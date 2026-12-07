@@ -89,6 +89,7 @@ fn real_ssh_bash_startup_fallback_preserves_predecessor_until_attachment() {
             keychain_key_id: None,
             private_key_data: None,
             passphrase: None,
+            identity_files: None,
             terminal_cols: 100,
             terminal_rows: 30,
             jump_host: None,

@@ -2083,11 +2083,29 @@ pub(crate) fn connection_for_saved_profile(
         return Err("Remote execution profile identity drifted".into());
     }
     let auth_method = match profile.auth_method {
+        ProfileAuthMethod::Auto => AuthMethod::Auto,
         ProfileAuthMethod::Password => AuthMethod::Password,
         ProfileAuthMethod::Key => AuthMethod::Key,
         ProfileAuthMethod::Agent => AuthMethod::Agent,
         ProfileAuthMethod::KeyboardInteractive => AuthMethod::KeyboardInteractive,
     };
+    let identity_files = profile
+        .organization_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .and_then(|value| {
+            value
+                .get("syncSource")?
+                .get("identityFiles")?
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect::<Vec<_>>()
+                })
+        })
+        .filter(|items| !items.is_empty());
     let jump_host =
         resolve_profile_jump_host(profile_id, profile.jump_host_config.as_deref(), credentials)?;
     let mut connection = RemoteConnectionRequest {
@@ -2095,18 +2113,19 @@ pub(crate) fn connection_for_saved_profile(
         port: profile.port,
         username: profile.username,
         auth_method,
-        password: if auth_method == AuthMethod::Password {
+        password: if matches!(auth_method, AuthMethod::Password | AuthMethod::Auto) {
             credentials.retrieve_profile_password(profile_id)?
         } else {
             None
         },
         keychain_key_id: profile.keychain_key_id,
         private_key_data: None,
-        passphrase: if auth_method == AuthMethod::Key {
+        passphrase: if matches!(auth_method, AuthMethod::Key | AuthMethod::Auto) {
             credentials.retrieve_profile_secret(profile_id, ProfileSecretKind::Passphrase)?
         } else {
             None
         },
+        identity_files,
         jump_host,
     };
     if auth_method == AuthMethod::Password && connection.password.is_none() {
@@ -2138,6 +2157,12 @@ fn resolve_profile_jump_host(
             );
         }
         AuthMethod::Key => {
+            jump.passphrase = credentials
+                .retrieve_profile_secret(profile_id, ProfileSecretKind::JumpPassphrase)?;
+        }
+        AuthMethod::Auto => {
+            jump.password =
+                credentials.retrieve_profile_secret(profile_id, ProfileSecretKind::JumpPassword)?;
             jump.passphrase = credentials
                 .retrieve_profile_secret(profile_id, ProfileSecretKind::JumpPassphrase)?;
         }

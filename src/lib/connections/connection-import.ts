@@ -2,7 +2,9 @@ import type {
   AuthMethod,
   ConnectionProfile,
   JumpHostConfig,
+  OpenSshConfigHost,
   PortForwardRule,
+  ProfileSyncSource,
 } from '@/types';
 import { redactTerminalSecrets } from '@/lib/terminal/terminal-output-buffer';
 
@@ -43,7 +45,6 @@ interface ConnectionImportDependencies {
   onRollbackError?: (resource: 'profile' | 'key', id: string, error: unknown) => void;
 }
 
-export const OPENSSH_CONFIG_PATH = '~/.ssh/config';
 export const OPENSSH_SYNC_GROUP = 'SSH Config';
 const LEGACY_OPENSSH_SYNC_GROUP = '~/.ssh/config';
 
@@ -63,15 +64,6 @@ export function formatConnectionGroupLabel(
 
 export interface OpenSshSyncDependencies {
   existingProfiles: ConnectionProfile[];
-  existingKeys: Array<{ id: string; label: string; kind: string }>;
-  getKey: (id: string) => Promise<{ id: string; privateKey?: string } | undefined>;
-  readTextFile: (path: string) => Promise<string>;
-  addKey: (key: {
-    label: string;
-    kind: 'keyFile';
-    privateKey: string;
-  }) => Promise<{ id: string }>;
-  removeKey: (id: string) => Promise<unknown>;
   addProfile: (
     profile: Omit<ConnectionProfile, 'id' | 'createdAt' | 'updatedAt'>,
   ) => Promise<{ id: string }>;
@@ -80,7 +72,6 @@ export interface OpenSshSyncDependencies {
     updates: Partial<Omit<ConnectionProfile, 'id' | 'createdAt' | 'updatedAt'>>,
   ) => Promise<void>;
   removeProfile: (id: string) => Promise<unknown>;
-  onIdentityFileError?: (identityFile: string, error: unknown) => void;
   onRollbackError?: (resource: 'profile' | 'key', id: string, error: unknown) => void;
 }
 
@@ -89,8 +80,7 @@ export interface OpenSshSyncResult {
   updatedIds: string[];
   unchangedIds: string[];
   skippedNames: string[];
-  keyIds: string[];
-  missingIdentityFiles: string[];
+  removedAliases: string[];
 }
 
 export interface ConnectionImportResult {
@@ -305,7 +295,13 @@ function sanitizeExportedJumpHost(value: unknown): ConnectionImportCandidate['ju
 }
 
 function isAuthMethod(value: unknown): value is AuthMethod {
-  return value === 'password' || value === 'key' || value === 'agent' || value === 'keyboardInteractive';
+  return (
+    value === 'auto'
+    || value === 'password'
+    || value === 'key'
+    || value === 'agent'
+    || value === 'keyboardInteractive'
+  );
 }
 
 function sanitizePortForwardRules(value: unknown): PortForwardRule[] {
@@ -525,18 +521,6 @@ export async function importConnectionsTransactionally(
   }
 }
 
-export function isOpenSshConfigNotFoundError(error: unknown): boolean {
-  const message = (error instanceof Error ? error.message : String(error)).toLowerCase();
-  return (
-    message.includes('no such file or directory')
-    || message.includes('os error 2')
-    || message.includes('os error 3')
-    || message.includes('cannot find the file')
-    || message.includes('cannot find the path')
-    || message.includes('enoent')
-  );
-}
-
 function sameJumpHostEndpoint(
   left: ConnectionProfile['jumpHost'],
   right: ConnectionImportCandidate['jumpHost'],
@@ -550,104 +534,78 @@ function sameJumpHostEndpoint(
   );
 }
 
+function normalizeIdentityFiles(files: readonly string[] | undefined): string[] {
+  if (!files || files.length === 0) return [];
+  return [...new Set(files.map((item) => item.trim()).filter(Boolean))];
+}
+
+function sameSyncSource(
+  left: ProfileSyncSource | undefined,
+  right: ProfileSyncSource,
+): boolean {
+  if (!left || left.kind !== right.kind || left.alias !== right.alias) return false;
+  const leftFiles = normalizeIdentityFiles(left.identityFiles);
+  const rightFiles = normalizeIdentityFiles(right.identityFiles);
+  if (leftFiles.length !== rightFiles.length) return false;
+  return leftFiles.every((value, index) => value === rightFiles[index]);
+}
+
+function isSyncedOpenSshProfile(profile: ConnectionProfile): boolean {
+  return profile.syncSource?.kind === 'sshConfig' || isOpenSshSyncGroup(profile.group);
+}
+
 /**
- * Syncs OpenSSH config candidates into ShellSpan profiles:
- * - Adds new hosts under the `~/.ssh/config` group.
- * - Updates existing profiles in the `~/.ssh/config` group when host fields change.
- * - Skips conflicts with manually created profiles outside `~/.ssh/config`.
- * - Reuses matching keychain keys instead of creating duplicates on repeat syncs.
+ * Syncs OpenSSH config hosts into ShellSpan profiles:
+ * - Adds new hosts using `authMethod: 'auto'` with structured `syncSource` metadata
+ *   and default group `SSH Config`, without duplicating local private keys into Keychain.
+ * - Matches existing synced hosts via `syncSource.alias` (or legacy group fallback),
+ *   so users can freely rename or regroup synced connections without losing sync tracking.
+ * - Preserves manually created profiles outside OpenSSH sync on name/endpoint conflicts
+ *   and never deletes local profiles when hosts are removed from `~/.ssh/config`.
  */
 export async function syncOpenSshConfigProfiles(
-  candidates: ConnectionImportCandidate[],
+  hosts: OpenSshConfigHost[],
   dependencies: OpenSshSyncDependencies,
 ): Promise<OpenSshSyncResult> {
   const addedIds: string[] = [];
   const updatedIds: string[] = [];
   const unchangedIds: string[] = [];
   const skippedNames: string[] = [];
-  const createdKeyIds: string[] = [];
-  const missingIdentityFiles: string[] = [];
 
   const updatedSnapshots: Array<{
     id: string;
     snapshot: Partial<Omit<ConnectionProfile, 'id' | 'createdAt' | 'updatedAt'>>;
   }> = [];
-  const keyByPath = new Map<string, string | null>();
-  const keyContentById = new Map<string, string | undefined>();
   const handledAliases = new Set<string>();
 
-  const readStoredPrivateKey = async (keyId: string): Promise<string | undefined> => {
-    if (keyContentById.has(keyId)) return keyContentById.get(keyId);
-    const stored = await dependencies.getKey(keyId);
-    const privateKey = stored?.privateKey;
-    keyContentById.set(keyId, privateKey);
-    return privateKey;
-  };
-
-  const resolveIdentityKey = async (
-    identityFile: string,
-    fallbackLabel: string,
-    preferredKeyId?: string,
-  ): Promise<string | undefined> => {
-    if (keyByPath.has(identityFile)) {
-      return keyByPath.get(identityFile) ?? undefined;
-    }
-
-    let privateKey: string;
-    try {
-      privateKey = await dependencies.readTextFile(identityFile);
-    } catch (error) {
-      if (!missingIdentityFiles.includes(identityFile)) {
-        missingIdentityFiles.push(identityFile);
-      }
-      dependencies.onIdentityFileError?.(identityFile, error);
-      keyByPath.set(identityFile, null);
-      return undefined;
-    }
-
-    const label = identityFile.split(/[\\/]/).pop() || fallbackLabel;
-    if (preferredKeyId && await readStoredPrivateKey(preferredKeyId) === privateKey) {
-      keyByPath.set(identityFile, preferredKeyId);
-      return preferredKeyId;
-    }
-
-    for (const existingKey of dependencies.existingKeys) {
-      if (existingKey.kind !== 'keyFile' || existingKey.label !== label || existingKey.id === preferredKeyId) {
-        continue;
-      }
-      if (await readStoredPrivateKey(existingKey.id) === privateKey) {
-        keyByPath.set(identityFile, existingKey.id);
-        return existingKey.id;
-      }
-    }
-
-    const created = await dependencies.addKey({
-      label,
-      kind: 'keyFile',
-      privateKey,
-    });
-    createdKeyIds.push(created.id);
-    keyContentById.set(created.id, privateKey);
-    keyByPath.set(identityFile, created.id);
-    return created.id;
-  };
-
   try {
-    for (const candidate of candidates) {
-      const normalizedAlias = candidate.name.toLocaleLowerCase();
+    for (const candidate of hosts) {
+      const normalizedAlias = candidate.alias.toLocaleLowerCase();
       if (handledAliases.has(normalizedAlias)) continue;
       handledAliases.add(normalizedAlias);
 
+      const identityFiles = normalizeIdentityFiles(candidate.identityFiles);
+      const nextSyncSource: ProfileSyncSource = {
+        kind: 'sshConfig',
+        alias: candidate.alias,
+        ...(identityFiles.length > 0 ? { identityFiles } : {}),
+      };
+
       const existingSynced = dependencies.existingProfiles.find(
         (profile) =>
-          isOpenSshSyncGroup(profile.group)
+          profile.syncSource?.kind === 'sshConfig'
+          && profile.syncSource.alias.toLocaleLowerCase() === normalizedAlias,
+      ) ?? dependencies.existingProfiles.find(
+        (profile) =>
+          !profile.syncSource
+          && isOpenSshSyncGroup(profile.group)
           && profile.name.toLocaleLowerCase() === normalizedAlias,
       );
 
       if (!existingSynced) {
         const manualConflict = dependencies.existingProfiles.some(
           (profile) =>
-            !isOpenSshSyncGroup(profile.group)
+            !isSyncedOpenSshProfile(profile)
             && (
               profile.name.toLocaleLowerCase() === normalizedAlias
               || (
@@ -658,23 +616,15 @@ export async function syncOpenSshConfigProfiles(
             ),
         );
         if (manualConflict) {
-          skippedNames.push(candidate.name);
+          skippedNames.push(candidate.alias);
           continue;
         }
       }
-
-      const keychainKeyId = candidate.identityFile
-        ? await resolveIdentityKey(candidate.identityFile, candidate.name, existingSynced?.keychainKeyId)
-        : undefined;
 
       if (existingSynced) {
         const updates: Partial<Omit<ConnectionProfile, 'id' | 'createdAt' | 'updatedAt'>> = {};
         const snapshot: Partial<Omit<ConnectionProfile, 'id' | 'createdAt' | 'updatedAt'>> = {};
 
-        if (existingSynced.name !== candidate.name) {
-          updates.name = candidate.name;
-          snapshot.name = existingSynced.name;
-        }
         if (existingSynced.host !== candidate.host) {
           updates.host = candidate.host;
           snapshot.host = existingSynced.host;
@@ -687,18 +637,20 @@ export async function syncOpenSshConfigProfiles(
           updates.username = candidate.username;
           snapshot.username = existingSynced.username;
         }
-        if (existingSynced.group !== OPENSSH_SYNC_GROUP) {
-          updates.group = OPENSSH_SYNC_GROUP;
-          snapshot.group = existingSynced.group;
+        if (!sameSyncSource(existingSynced.syncSource, nextSyncSource)) {
+          updates.syncSource = nextSyncSource;
+          snapshot.syncSource = existingSynced.syncSource;
         }
-        if (candidate.identityFile) {
-          if (existingSynced.authMethod !== 'key') {
-            updates.authMethod = 'key';
-            snapshot.authMethod = existingSynced.authMethod;
+        // Migrate legacy synced profiles (created before syncSource & AuthMethod::Auto)
+        // from legacy group/password defaults to canonical SSH Config + auto auth.
+        if (!existingSynced.syncSource) {
+          if (existingSynced.group === LEGACY_OPENSSH_SYNC_GROUP) {
+            updates.group = OPENSSH_SYNC_GROUP;
+            snapshot.group = existingSynced.group;
           }
-          if (keychainKeyId && existingSynced.keychainKeyId !== keychainKeyId) {
-            updates.keychainKeyId = keychainKeyId;
-            snapshot.keychainKeyId = existingSynced.keychainKeyId;
+          if (existingSynced.authMethod === 'password') {
+            updates.authMethod = 'auto';
+            snapshot.authMethod = existingSynced.authMethod;
           }
         }
         if (candidate.jumpHost && !sameJumpHostEndpoint(existingSynced.jumpHost, candidate.jumpHost)) {
@@ -715,26 +667,33 @@ export async function syncOpenSshConfigProfiles(
         }
       } else {
         const created = await dependencies.addProfile({
-          name: candidate.name,
+          name: candidate.alias,
           host: candidate.host,
           port: candidate.port,
           username: candidate.username,
-          authMethod: candidate.authMethod,
-          keychainKeyId,
+          authMethod: 'auto',
           jumpHost: candidate.jumpHost,
           group: OPENSSH_SYNC_GROUP,
+          syncSource: nextSyncSource,
         });
         addedIds.push(created.id);
       }
     }
+
+    const removedAliases = dependencies.existingProfiles
+      .filter(
+        (profile) =>
+          profile.syncSource?.kind === 'sshConfig'
+          && !handledAliases.has(profile.syncSource.alias.toLocaleLowerCase()),
+      )
+      .map((profile) => profile.syncSource!.alias);
 
     return {
       addedIds,
       updatedIds,
       unchangedIds,
       skippedNames,
-      keyIds: createdKeyIds,
-      missingIdentityFiles,
+      removedAliases,
     };
   } catch (error) {
     for (const { id, snapshot } of [...updatedSnapshots].reverse()) {
@@ -749,13 +708,6 @@ export async function syncOpenSshConfigProfiles(
         await dependencies.removeProfile(profileId);
       } catch (rollbackError) {
         dependencies.onRollbackError?.('profile', profileId, rollbackError);
-      }
-    }
-    for (const keyId of [...createdKeyIds].reverse()) {
-      try {
-        await dependencies.removeKey(keyId);
-      } catch (rollbackError) {
-        dependencies.onRollbackError?.('key', keyId, rollbackError);
       }
     }
     throw error;

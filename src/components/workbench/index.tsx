@@ -27,19 +27,17 @@ import { useConnectSession } from '@/hooks/useConnectSession';
 import { useSftpConnectionOpener } from '@/hooks/useSftpConnectionOpener';
 import { ConnectionImportDialog } from './connection-import-dialog';
 import {
-  OPENSSH_CONFIG_PATH,
   buildConnectionImportPreview,
   exportConnections,
   importConnectionsTransactionally,
-  isOpenSshConfigNotFoundError,
   parseConnectionImport,
-  parseOpenSshConfig,
   syncOpenSshConfigProfiles,
   type ConnectionImportPreview,
 } from '@/lib/connections/connection-import';
 import {
   invokeExportLogFile,
   invokePickLocalFiles,
+  invokeReadOpenSshConfig,
   invokeReadTextFile,
 } from '@/lib/ipc/tauri';
 import { useKeychainStore } from '@/stores/keychainStore';
@@ -294,43 +292,22 @@ const Workbench: React.FC<WorkbenchProps> = ({
     syncingSshConfigRef.current = true;
     setSyncingSshConfig(true);
     try {
-      let content: string;
-      try {
-        content = await invokeReadTextFile(OPENSSH_CONFIG_PATH);
-      } catch (error) {
-        if (isOpenSshConfigNotFoundError(error)) {
-          showError(t('workbench.connections.syncSshConfigNotFound'));
-        } else {
-          logger.error('failed to read ~/.ssh/config', error);
-          showError(t('workbench.connections.syncSshConfigFailed'));
-        }
+      const snapshot = await invokeReadOpenSshConfig();
+      if (!snapshot.found) {
+        showError(t('workbench.connections.syncSshConfigNotFound'));
         return;
       }
 
-      const candidates = parseOpenSshConfig(content);
-      if (candidates.length === 0) {
+      if (snapshot.hosts.length === 0) {
         showInfo(t('workbench.connections.syncSshConfigEmpty'));
         return;
       }
 
-      const keychainState = useKeychainStore.getState();
-      if (!keychainState.initialized) {
-        await keychainState.hydrate();
-      }
-
-      const result = await syncOpenSshConfigProfiles(candidates, {
+      const result = await syncOpenSshConfigProfiles(snapshot.hosts, {
         existingProfiles: useProfileStore.getState().profiles,
-        existingKeys: useKeychainStore.getState().keys,
-        getKey: (id) => useKeychainStore.getState().getKey(id),
-        readTextFile: invokeReadTextFile,
-        addKey: (key) => useKeychainStore.getState().addKey(key),
-        removeKey: (id) => useKeychainStore.getState().removeKey(id),
         addProfile: (profile) => useProfileStore.getState().addProfile(profile),
         updateProfile: (id, updates) => useProfileStore.getState().updateProfile(id, updates),
         removeProfile: (id) => useProfileStore.getState().removeProfile(id),
-        onIdentityFileError: (identityFile, error) => {
-          logger.warn(`skipped unreadable IdentityFile ${identityFile} during ~/.ssh/config sync`, error);
-        },
         onRollbackError: (resource, id, error) => {
           logger.error(`failed to roll back synced ${resource} ${id}`, error);
         },

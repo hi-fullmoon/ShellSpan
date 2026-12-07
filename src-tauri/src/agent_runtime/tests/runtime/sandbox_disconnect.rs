@@ -80,6 +80,7 @@ async fn linux_bubblewrap_disconnect_reaches_session_recovery() {
             keychain_key_id: None,
             private_key_data: None,
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         },
         &direct_known_hosts,

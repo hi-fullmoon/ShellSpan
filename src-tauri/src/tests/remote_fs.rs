@@ -1537,6 +1537,7 @@
             keychain_key_id: None,
             private_key_data: None,
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         }
     }
@@ -1764,6 +1765,7 @@
             keychain_key_id: None,
             private_key_data: None,
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         };
         let (_known_hosts_temp, known_hosts) =
@@ -1904,6 +1906,7 @@
             keychain_key_id: None,
             private_key_data: None,
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         };
         let alias = RemoteConnectionRequest {
@@ -2208,6 +2211,7 @@
             keychain_key_id: None,
             private_key_data: None,
             passphrase: None,
+            identity_files: None,
             jump_host: None,
         };
         let (_known_hosts_temp, known_hosts) =

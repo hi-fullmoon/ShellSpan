@@ -9,7 +9,12 @@ import {
 } from '@/lib/ipc/tauri';
 import { createLogger } from '@/lib/logger';
 import { terminalRegistry, type RebindSessionOptions } from '@/components/terminal/registry/terminal-registry';
-import { promptForMissingPassword, persistPromptedPassword } from '@/lib/connections/password-prompt';
+import {
+  isPasswordRequiredError,
+  persistPromptedPassword,
+  promptForMissingPassword,
+  promptForPasswordFallback,
+} from '@/lib/connections/password-prompt';
 import { getErrorMessage, getToastErrorMessage } from '@/lib/error';
 import {
   ensureKeychainKeyForProfile,
@@ -265,6 +270,7 @@ export function useReconnectSession(): (
 
       const limit = automatic ? AUTO_RECONNECT_DELAYS_MS.length : 1;
       let keyRecoveryUsed = false;
+      let passwordFallbackUsed = false;
       for (let attempt = 0; attempt < limit; attempt += 1) {
         if (attempt > 0) {
           const delayMs = AUTO_RECONNECT_DELAYS_MS[attempt];
@@ -286,6 +292,29 @@ export function useReconnectSession(): (
         } catch (failure) {
           if (connection.signal.aborted) return;
           let error: unknown = failure;
+          if (
+            !automatic &&
+            !passwordFallbackUsed &&
+            activeProfile.authMethod === 'auto' &&
+            isPasswordRequiredError(error)
+          ) {
+            passwordFallbackUsed = true;
+            const recoveredProfile = await promptForPasswordFallback(activeProfile);
+            if (!recoveredProfile) {
+              logger.info(`Reconnect cancelled by user for session ${sessionId}`);
+              updateReconnectStatus('disconnected', t('terminal.notice.pressEnterReconnect'));
+              return;
+            }
+            activeProfile = recoveredProfile;
+            try {
+              const summary = await connection.connect(createRequest(activeProfile));
+              if (!summary) return;
+              await replaceSession(summary);
+              return;
+            } catch (retryError) {
+              error = retryError;
+            }
+          }
           const missingKeyTarget = !automatic && !keyRecoveryUsed
             ? getMissingKeychainKeyTarget(activeProfile, getErrorMessage(error)) : null;
           if (missingKeyTarget) {
