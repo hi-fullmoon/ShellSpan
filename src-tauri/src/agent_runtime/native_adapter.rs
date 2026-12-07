@@ -2623,14 +2623,21 @@ fn check_systemctl_pager(
         return None;
     }
     let subcommand = args.iter().find(|arg| !arg.text.starts_with('-'));
-    let pages = match subcommand.map(|word| word.text.as_str()) {
-        None => true,
-        Some(
-            "status" | "cat" | "show" | "list-units" | "list-unit-files" | "list-sockets"
-            | "list-timers" | "list-jobs" | "list-dependencies" | "list-machines",
-        ) => true,
-        _ => false,
-    };
+    let pages = matches!(
+        subcommand.map(|word| word.text.as_str()),
+        None | Some(
+            "status"
+                | "cat"
+                | "show"
+                | "list-units"
+                | "list-unit-files"
+                | "list-sockets"
+                | "list-timers"
+                | "list-jobs"
+                | "list-dependencies"
+                | "list-machines",
+        )
+    );
     pages.then_some(PagerCommandMatch {
         command: "systemctl",
         guidance:
