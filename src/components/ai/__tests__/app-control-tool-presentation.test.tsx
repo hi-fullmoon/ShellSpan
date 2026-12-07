@@ -456,8 +456,9 @@ describe('App control tool presentation', () => {
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
     expect(trigger).toHaveClass('items-start');
-    expect(mainEl).toHaveClass('block');
+    expect(mainEl).toHaveClass('block', 'pl-1', '-indent-1');
     expect(mainEl).not.toHaveClass('flex');
+    expect(mainEl.firstElementChild).toHaveClass('indent-0');
     expect(summaryEl).not.toHaveClass('truncate');
     expect(summaryEl).toHaveClass('inline', 'whitespace-normal');
     await waitFor(() => {

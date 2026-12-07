@@ -2836,10 +2836,10 @@ function StandardAiToolRow({
     >
       <span
         className={open
-          ? 'ai-tool-row-main block min-w-0 flex-1 leading-6 [overflow-wrap:anywhere]'
+          ? 'ai-tool-row-main block min-w-0 flex-1 pl-1 -indent-1 leading-6 [overflow-wrap:anywhere]'
           : 'ai-tool-row-main flex min-w-0 flex-1 items-center'}
       >
-        <span className="inline-flex h-6 shrink-0 items-center align-top whitespace-nowrap">
+        <span className="inline-flex h-6 shrink-0 items-center align-top indent-0 whitespace-nowrap">
           <span className={AI_DISCLOSURE_LEADING_CLASS} aria-hidden="true">
             {node.state === 'uncertain' ? <CircleHelpIcon /> : hasError
               ? <span className={AI_STATE_DOT_CLASS} data-state="failed" />

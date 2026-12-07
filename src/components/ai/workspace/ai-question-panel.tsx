@@ -790,7 +790,7 @@ export function AiQuestionHistory({
         <CollapsibleContent>
           <Card
             data-slot="ai-question-history"
-            className="ai-question-history-card mt-0.5 h-fit shrink-0 gap-0 py-1.5"
+            className="ai-question-history-card mt-0.5 ml-1 h-fit max-w-[calc(100%-4px)] shrink-0 gap-0 py-1.5"
             variant="outline"
           >
             <CardHeader className="sr-only">
