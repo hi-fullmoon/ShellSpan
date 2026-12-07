@@ -7,6 +7,7 @@ import { useI18n } from '@/hooks/useI18n';
 import { useDisableContextMenu } from '@/hooks/useDisableContextMenu';
 import { Spinner } from '@/components/ui/empty-state';
 import { Toaster } from '@/components/ui/sonner';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import type { AppSection } from '@/types';
 
@@ -309,7 +310,8 @@ export const App: React.FC = () => {
   }
 
   return (
-    <AppShell>
+    <TooltipProvider>
+      <AppShell>
       <div className="relative flex min-h-0 flex-1">
         <FocusLayout><MainContent>
           <AppSections
@@ -376,5 +378,6 @@ export const App: React.FC = () => {
 
       <Toaster />
     </AppShell>
+    </TooltipProvider>
   );
 };

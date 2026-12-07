@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import { Separator } from '@/components/ui/separator';
 import { useContextMenuNavigation } from '@/hooks/useContextMenuNavigation';
+import { useViewportConstrainedPosition } from '@/hooks/useViewportConstrainedPosition';
 import { useI18n } from '@/hooks/useI18n';
 import { usePlatform } from '@/hooks/usePlatform';
 import { getShortcutKeys } from '@/lib/shortcuts';
@@ -13,25 +14,24 @@ import type { ConnectionProfile } from '@/types';
 import { useProfileStore } from '@/stores/profileStore';
 import { countActiveTransfersForOwners, useTransferStore } from '@/stores/transferStore';
 
-const MENU_WIDTH = 256;
-const MENU_HEIGHT = 320;
-
 interface MenuItemProps {
   onClick: () => void;
   disabled?: boolean;
+  shortcut?: string;
   children: React.ReactNode;
 }
 
-const MenuItem: React.FC<MenuItemProps> = ({ onClick, disabled, children }) => (
+const MenuItem: React.FC<MenuItemProps> = ({ onClick, disabled, shortcut, children }) => (
   <button
     type="button"
     role="menuitem"
     tabIndex={-1}
     onClick={onClick}
     disabled={disabled}
-    className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-xs text-app-text transition-colors focus:bg-accent focus:text-app-primary focus-visible:outline-hidden! disabled:pointer-events-none disabled:opacity-40"
+    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-popover-foreground transition-colors focus:bg-accent focus:text-accent-foreground focus-visible:outline-hidden! disabled:pointer-events-none disabled:opacity-40"
   >
     <span className="leading-4">{children}</span>
+    {shortcut && <span className="ml-auto pl-3 text-muted-foreground">{shortcut}</span>}
   </button>
 );
 
@@ -72,7 +72,7 @@ export const SftpTabContextMenu: React.FC<SftpTabContextMenuProps> = ({
   const [closeConfirm, setCloseConfirm] = useState(false);
   const [closeOthersConfirm, setCloseOthersConfirm] = useState(false);
   const [closeToRightConfirm, setCloseToRightConfirm] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const { menuRef, position } = useViewportConstrainedPosition<HTMLDivElement>(open && connection !== null, x, y);
   const navigation = useContextMenuNavigation(menuRef, open && connection !== null, connection?.id);
 
   useEffect(() => {
@@ -90,9 +90,6 @@ export const SftpTabContextMenu: React.FC<SftpTabContextMenuProps> = ({
 
   const target = connection ?? renameTarget ?? confirmationTarget;
   if (!target) return null;
-
-  const left = Math.max(0, Math.min(x, window.innerWidth - MENU_WIDTH));
-  const top = Math.max(0, Math.min(y, window.innerHeight - MENU_HEIGHT));
 
   const closeOthersCount = connections.filter(
     (c) => c.id !== target.id && !c.pinned,
@@ -229,8 +226,8 @@ export const SftpTabContextMenu: React.FC<SftpTabContextMenuProps> = ({
             ref={menuRef}
             role="menu"
             aria-label={target.title}
-            className="fixed z-[1700] w-fit min-w-52 overflow-hidden rounded-lg border border-app-border bg-app-surface p-1 shadow-[var(--shadow-dialog)]"
-            style={{ left, top }}
+            className="fixed z-[1700] max-h-[calc(100vh-1rem)] w-fit min-w-52 max-w-[calc(100vw-1rem)] overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10"
+            style={position}
             {...navigation}
           >
         <MenuItem onClick={handleTogglePin}>
@@ -249,16 +246,16 @@ export const SftpTabContextMenu: React.FC<SftpTabContextMenuProps> = ({
           {t('common.duplicate')}
         </MenuItem>
         <Separator className="my-0.5" />
-        <MenuItem onClick={handleClose}>
+        <MenuItem
+          onClick={handleClose}
+          shortcut={target.id === activeConnectionId && closeBinding ? getShortcutKeys(closeBinding, platform).join('+') : undefined}
+        >
           {t('common.close')}
-          {target.id === activeConnectionId && closeBinding && (
-            <span className="ml-3 text-app-text-soft">{getShortcutKeys(closeBinding, platform).join('+')}</span>
-          )}
         </MenuItem>
-        <MenuItem onClick={handleCloseOthers}>
+        <MenuItem onClick={handleCloseOthers} disabled={closeOthersCount === 0}>
           {t('sftp.tab.closeOthers')}
         </MenuItem>
-        <MenuItem onClick={handleCloseToRight}>
+        <MenuItem onClick={handleCloseToRight} disabled={closeToRightCount === 0}>
           {t('sftp.tab.closeToRight')}
         </MenuItem>
           </div>

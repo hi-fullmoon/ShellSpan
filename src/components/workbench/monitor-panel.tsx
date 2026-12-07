@@ -167,7 +167,7 @@ const ProcessTrend: React.FC<{
   <div className="flex min-h-28 min-w-0 flex-col gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-3 py-2.5">
     <div className="flex items-start justify-between gap-3">
       <div className="flex min-w-0 items-center gap-1 text-xs font-medium text-muted-foreground">
-        <Icon aria-hidden />
+        <Icon aria-hidden className="size-3.5 shrink-0" />
         <span className="truncate">{label}</span>
       </div>
       <span className="font-mono text-xl font-semibold tracking-tight text-foreground tabular-nums">
@@ -204,7 +204,7 @@ const ResourceRow: React.FC<{
   <div className="flex flex-col gap-2 rounded-lg border border-border/70 bg-muted/30 p-3">
     <div className="flex min-w-0 items-center justify-between gap-3">
       <div className="flex min-w-0 items-center gap-1 text-sm font-medium text-foreground">
-        <Icon aria-hidden />
+        <Icon aria-hidden className="size-4 shrink-0" />
         <span className="truncate">{label}</span>
       </div>
       <span className={cn('font-mono text-sm font-semibold tabular-nums', toneTextClass(tone))}>
@@ -280,11 +280,11 @@ const DisconnectList: React.FC<{ events: DisconnectEvent[] }> = ({ events }) => 
   ));
 
   return events.length > 3 ? (
-    <ScrollArea className="h-40 pr-3">
-      {rows}
+    <ScrollArea className="h-40">
+      <div className="px-3">{rows}</div>
     </ScrollArea>
   ) : (
-    <div>{rows}</div>
+    <div className="px-3">{rows}</div>
   );
 };
 
@@ -297,7 +297,7 @@ const SftpPaneList: React.FC<{ panes: SftpRemotePane[] }> = ({ panes }) => {
         {index > 0 && <Separator />}
         <div className="flex items-center gap-3 py-2.5">
           <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-            <ServerIcon aria-hidden />
+            <ServerIcon aria-hidden className="size-4" />
           </div>
           <div className="min-w-0 flex-1">
             <div className="truncate font-mono text-xs text-foreground">{pane.title}</div>
@@ -315,11 +315,11 @@ const SftpPaneList: React.FC<{ panes: SftpRemotePane[] }> = ({ panes }) => {
   });
 
   return panes.length > 3 ? (
-    <ScrollArea className="h-44 pr-3">
-      {rows}
+    <ScrollArea className="h-44">
+      <div className="px-3">{rows}</div>
     </ScrollArea>
   ) : (
-    <div>{rows}</div>
+    <div className="px-3">{rows}</div>
   );
 };
 
@@ -466,7 +466,7 @@ export const MonitorPanel: React.FC = () => {
               {!snapshot && !loading && !error && (
                 <PanelEmptyState
                   className="min-h-32"
-                  icon={<ActivityIcon />}
+                  icon={<ActivityIcon className="size-5" />}
                   title={t('workbench.monitor.noData')}
                   description={t('workbench.monitor.noDataDescription')}
                 />
@@ -652,9 +652,9 @@ export const MonitorPanel: React.FC = () => {
                       {sftpRemotePanes.length > 0 && (
                         <section
                           aria-labelledby="sftp-health-heading"
-                          className="min-w-0 rounded-lg border border-border/70 px-3"
+                          className="min-w-0 rounded-lg border border-border/70"
                         >
-                          <div className="flex min-h-11 items-center justify-between gap-3 border-b border-border/60">
+                          <div className="flex min-h-11 items-center justify-between gap-3 border-b border-border/60 px-3">
                             <h3 id="sftp-health-heading" className="min-w-0 truncate text-sm font-medium">
                               {t('workbench.monitor.sftpConnections')}
                             </h3>
@@ -676,9 +676,9 @@ export const MonitorPanel: React.FC = () => {
                       {recentDisconnects.length > 0 && (
                         <section
                           aria-labelledby="recent-disconnects-heading"
-                          className="min-w-0 rounded-lg border border-border/70 px-3"
+                          className="min-w-0 rounded-lg border border-border/70"
                         >
-                          <div className="flex min-h-11 items-center justify-between gap-3 border-b border-border/60">
+                          <div className="flex min-h-11 items-center justify-between gap-3 border-b border-border/60 px-3">
                             <h3 id="recent-disconnects-heading" className="min-w-0 truncate text-sm font-medium">
                               {t('workbench.monitor.recentDisconnects')}
                             </h3>

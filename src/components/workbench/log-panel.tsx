@@ -627,13 +627,13 @@ export const LogPanel: React.FC = () => {
                 value={[activeSource]}
                 onValueChange={(value) => handleSourceChange(value[0] as LogSource | undefined)}
                 variant="outline"
-                size="sm"
+                size="default"
                 spacing={0}
                 className="@max-[360px]:max-w-full"
                 aria-label={t('workbench.logs.source')}
               >
-                <ToggleGroupItem value="frontend" className="@max-[360px]:h-8 @max-[360px]:shrink @max-[360px]:leading-tight @max-[360px]:whitespace-normal">{t('workbench.logs.frontend')}</ToggleGroupItem>
-                <ToggleGroupItem value="backend" className="@max-[360px]:h-8 @max-[360px]:shrink @max-[360px]:leading-tight @max-[360px]:whitespace-normal">{t('workbench.logs.backend')}</ToggleGroupItem>
+                <ToggleGroupItem value="frontend" className="@max-[360px]:shrink @max-[360px]:leading-tight @max-[360px]:whitespace-normal">{t('workbench.logs.frontend')}</ToggleGroupItem>
+                <ToggleGroupItem value="backend" className="@max-[360px]:shrink @max-[360px]:leading-tight @max-[360px]:whitespace-normal">{t('workbench.logs.backend')}</ToggleGroupItem>
               </ToggleGroup>
               <div className="flex shrink-0 items-center gap-2">
                 <Button variant="outline" size="sm" onClick={handleRefresh}>
@@ -728,7 +728,7 @@ export const LogPanel: React.FC = () => {
                 <ToggleGroupItem value="all">{t('workbench.logs.all')}</ToggleGroupItem>
                 {LOG_LEVELS.map((level) => (
                   <ToggleGroupItem key={level} value={level}>
-                    {level}<span aria-hidden="true" className="ml-1 opacity-50 group-aria-pressed/toggle:opacity-100">{levelCounts[level] ?? 0}</span>
+                    {level}<span aria-hidden="true" className="opacity-50 group-aria-pressed/toggle:opacity-100">{levelCounts[level] ?? 0}</span>
                   </ToggleGroupItem>
                 ))}
               </ToggleGroup>

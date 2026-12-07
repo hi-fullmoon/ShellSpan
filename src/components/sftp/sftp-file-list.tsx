@@ -414,7 +414,7 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
         />
       </div>
       <ScrollArea
-        className="relative flex-1"
+        className="relative min-h-0 flex-1"
         viewportRef={parentRef}
         viewportRender={
           <div

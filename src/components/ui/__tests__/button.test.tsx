@@ -99,11 +99,18 @@ describe('Button', () => {
     expect(destructiveSoft).toHaveClass('h-8', 'rounded-lg', 'bg-destructive/10', 'text-destructive');
   });
 
-  it('renders destructive outline actions without a filled background', () => {
+  it('uses high-contrast destructive fills in dark mode', () => {
+    render(<Button variant="destructive">Delete</Button>);
+
+    const button = screen.getByRole('button', { name: 'Delete' });
+    expect(button).toHaveClass('bg-destructive', 'text-destructive-foreground', 'dark:bg-destructive-solid');
+  });
+
+  it('renders destructive outline actions with subtle hover feedback and without a solid fill', () => {
     render(<Button variant="destructiveOutline">Delete</Button>);
 
     const button = screen.getByRole('button', { name: 'Delete' });
-    expect(button).toHaveClass('border-destructive', 'bg-transparent', 'text-destructive', 'hover:bg-transparent');
+    expect(button).toHaveClass('border-destructive', 'bg-transparent', 'text-destructive', 'hover:bg-destructive/10');
     expect(button).not.toHaveClass('bg-destructive');
   });
 
@@ -115,7 +122,8 @@ describe('Button', () => {
       </Button>,
     );
 
-    const spinner = container.querySelector('svg.animate-spin');
+    const spinner = container.querySelector('svg[data-slot="spinner"]');
+    expect(spinner).not.toBeNull();
     expect(spinner).not.toHaveClass('text-muted-foreground');
     expect(spinner).toHaveAttribute('data-icon', 'inline-start');
   });

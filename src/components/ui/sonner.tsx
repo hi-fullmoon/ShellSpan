@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react"
 import { useTheme } from "@/hooks/useTheme"
 import { Toaster as Sonner, type ToasterProps, toast } from "sonner"
-import { CircleCheckIcon, InfoIcon, CircleAlertIcon, CircleXIcon, Loader2Icon } from "lucide-react"
+import { CircleCheckIcon, InfoIcon, CircleAlertIcon, CircleXIcon } from "lucide-react"
+import { Spinner } from "@/components/ui/spinner"
 import { useToastStore } from "@/stores/toastStore"
 
 const Toaster = ({ ...props }: ToasterProps) => {
@@ -47,7 +48,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
           break
         case "info":
         default:
-          toast(t.message, options)
+          toast.info(t.message, options)
           break
       }
     }
@@ -59,25 +60,26 @@ const Toaster = ({ ...props }: ToasterProps) => {
         theme={resolvedTheme as ToasterProps["theme"]}
         className="toaster group"
         position="top-center"
+        duration={3000}
         gap={8}
         visibleToasts={3}
         offset={{ top: 52 }}
         mobileOffset={{ top: 52, right: 12, left: 12 }}
         icons={{
           success: (
-            <CircleCheckIcon className="toast-icon-filled size-4 text-[#52c41a]" />
+            <CircleCheckIcon className="toast-icon-filled size-4 text-app-success" />
           ),
           info: (
-            <InfoIcon className="toast-icon-filled size-4 text-[#1677ff]" />
+            <InfoIcon className="toast-icon-filled size-4 text-ring" />
           ),
           warning: (
-            <CircleAlertIcon className="toast-icon-filled size-4 text-[#faad14]" />
+            <CircleAlertIcon className="toast-icon-filled size-4 text-app-warning" />
           ),
           error: (
-            <CircleXIcon className="toast-icon-filled size-4 text-[#ff4d4f]" />
+            <CircleXIcon className="toast-icon-filled size-4 text-destructive" />
           ),
           loading: (
-            <Loader2Icon className="size-4 animate-spin text-[#1677ff]" />
+            <Spinner className="size-4 text-ring" />
           ),
         }}
         style={

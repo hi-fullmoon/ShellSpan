@@ -189,6 +189,8 @@ export const KnownHostsPanel: React.FC<KnownHostsPanelProps> = ({
               <WorkbenchSearchInput
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
+                onClear={() => setQuery('')}
+                clearLabel={t('common.clear')}
                 placeholder={t('workbench.knownHosts.searchPlaceholder')}
                 aria-label={t('workbench.knownHosts.searchPlaceholder')}
               />
@@ -379,7 +381,7 @@ export const KnownHostsPanel: React.FC<KnownHostsPanelProps> = ({
           <ResponsiveCardGrid
             columns={1}
             minColumnWidth={MANAGEMENT_CARD_MIN_WIDTH}
-            gap="0.5rem"
+            gap="0.75rem"
           >
             {groupedHostList.map((host) => (
               <ManagementCard key={`${host.host}:${host.port}`}>
@@ -397,7 +399,6 @@ export const KnownHostsPanel: React.FC<KnownHostsPanelProps> = ({
                       onClick={() => onCreateConnection(host.host, host.port)}
                       aria-label={t('workbench.knownHosts.createConnection')}
                       tooltip={t('workbench.knownHosts.createConnection')}
-                      className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
                     >
                       <PlusIcon
                         data-icon="inline-start"
@@ -409,7 +410,6 @@ export const KnownHostsPanel: React.FC<KnownHostsPanelProps> = ({
                     onClick={() => confirmRemove(host.host, host.port)}
                     aria-label={t('common.delete')}
                     tooltip={t('common.delete')}
-                    className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
                   >
                     <Trash2Icon
                       data-icon="inline-start"
@@ -442,7 +442,7 @@ export const KnownHostsPanel: React.FC<KnownHostsPanelProps> = ({
                         errorLabel={t('workbench.knownHosts.copyFailed')}
                         iconOnly
                         size="icon-xs"
-                        className="absolute right-1 top-1 size-6! text-muted-foreground opacity-0 group-hover/fingerprint:opacity-100 focus-visible:opacity-100"
+                        className="absolute right-1 top-1 size-6! text-muted-foreground"
                       />
                     </div>
                   );

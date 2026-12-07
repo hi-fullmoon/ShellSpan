@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { EmptyState, PanelEmptyState, PanelLoadingState } from '../empty-state';
+import { EmptyState, PanelEmptyState, PanelLoadingState, Spinner } from '../empty-state';
 
 describe('PanelEmptyState', () => {
   it('grows into the available panel height so its content is vertically centered', () => {
@@ -55,5 +55,14 @@ describe('PanelLoadingState', () => {
     const panel = container.querySelector('[data-slot="panel-loading-state"]');
     expect(panel).toHaveClass('flex', 'flex-1', 'min-h-32');
     expect(panel).not.toHaveClass('min-h-0', 'h-full');
+  });
+
+  it('re-exports the unified Spinner primitive with optional numeric size support', () => {
+    const { container } = render(<Spinner size={24} />);
+
+    const spinner = container.querySelector('svg[data-slot="spinner"]');
+    expect(spinner).not.toBeNull();
+    expect(spinner).toHaveClass('animate-spinner', 'motion-reduce:animate-none');
+    expect(spinner).toHaveStyle({ width: '24px', height: '24px' });
   });
 });

@@ -40,8 +40,10 @@ describe('TitleBar', () => {
   it('keeps the Windows controls flush with the right edge', () => {
     const { container } = render(<TitleBar />);
     const actions = container.querySelector('[data-slot="titlebar-actions"]');
-    const controls = screen.getByRole('button', { name: 'close' }).parentElement;
+    const closeButton = screen.getByRole('button', { name: 'window.close' });
+    const controls = closeButton.parentElement;
 
+    expect(closeButton).toHaveClass('hover:bg-destructive-solid', 'hover:text-destructive-foreground');
     expect(actions).not.toHaveClass('pr-2');
     expect(actions?.lastElementChild).toBe(controls);
   });
@@ -52,6 +54,6 @@ describe('TitleBar', () => {
     const { container } = render(<TitleBar />);
 
     expect(container.querySelector('[data-slot="titlebar-actions"]')).toHaveClass('pr-2');
-    expect(screen.queryByRole('button', { name: 'close' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'window.close' })).not.toBeInTheDocument();
   });
 });

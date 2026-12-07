@@ -369,7 +369,7 @@ describe('PortForwardPanel', () => {
     useProfileStore.setState({ profiles: [], initialized: false, updateProfile });
     const { container } = render(<PortForwardPanel />);
 
-    expect(container.querySelector('svg.animate-spin')).toBeInTheDocument();
+    expect(container.querySelector('svg[data-slot="spinner"]')).toBeInTheDocument();
     expect(container.querySelector('[data-slot="panel-empty-state"]')).toBeNull();
     expect(screen.queryByText('portForward.noProfilesTitle')).not.toBeInTheDocument();
   });

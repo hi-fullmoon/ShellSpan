@@ -45,10 +45,10 @@ const STEP_LABELS = {
 } as const;
 
 function StepIcon({ status }: { status: ConnectionPreflightStepStatus }): React.JSX.Element {
-  if (status === 'passed') return <CheckCircle2Icon className="text-emerald-600" />;
-  if (status === 'warning') return <AlertTriangleIcon className="text-amber-600" />;
-  if (status === 'failed') return <XCircleIcon className="text-destructive" />;
-  return <BanIcon className="text-muted-foreground" />;
+  if (status === 'passed') return <CheckCircle2Icon aria-hidden className="size-3.5 shrink-0 text-app-success" />;
+  if (status === 'warning') return <AlertTriangleIcon aria-hidden className="size-3.5 shrink-0 text-app-warning" />;
+  if (status === 'failed') return <XCircleIcon aria-hidden className="size-3.5 shrink-0 text-destructive" />;
+  return <BanIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />;
 }
 
 function stepBadgeTone(status: ConnectionPreflightStepStatus): string | undefined {

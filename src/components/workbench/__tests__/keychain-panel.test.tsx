@@ -95,7 +95,7 @@ describe('KeychainPanel', () => {
     const { container } = render(<KeychainPanel />);
 
     const grid = container.querySelector('.grid') as HTMLElement;
-    expect(grid).toHaveStyle({ gap: '0.5rem' });
+    expect(grid).toHaveStyle({ gap: '0.75rem' });
   });
 
   it('renders the header refresh action as a text button', () => {

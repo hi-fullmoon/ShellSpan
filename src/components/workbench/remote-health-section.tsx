@@ -271,7 +271,7 @@ export function RemoteHealthSection(): React.JSX.Element {
         <CardContent className="flex flex-col gap-3">
           {profiles.length > 0 ? (
             <FieldGroup>
-              <Field className="sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+              <Field className="@min-[640px]/remote-health:flex-row @min-[640px]/remote-health:items-center @min-[640px]/remote-health:justify-between @min-[640px]/remote-health:gap-3">
                 <FieldLabel htmlFor="remote-health-profile">{t('remoteHealth.profile')}</FieldLabel>
                 <Select
                   items={profileItems}
@@ -279,7 +279,7 @@ export function RemoteHealthSection(): React.JSX.Element {
                   onValueChange={(value) => value && selectProfile(value)}
                   disabled={busy}
                 >
-                  <SelectTrigger id="remote-health-profile" className="w-full sm:w-72">
+                  <SelectTrigger id="remote-health-profile" className="w-full @min-[640px]/remote-health:w-72">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

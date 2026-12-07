@@ -135,6 +135,16 @@ describe('Toaster', () => {
     expect(useToastStore.getState().toasts).toHaveLength(1);
   });
 
+  it('renders semantic status icons including info toasts', async () => {
+    const id = useToastStore.getState().addToast('Info notice', 'info', 3000);
+    render(<Toaster />);
+
+    const toastEl = await screen.findByTestId(id);
+    const iconSvg = toastEl.querySelector('[data-icon] svg');
+    expect(iconSvg).not.toBeNull();
+    expect(iconSvg).toHaveClass('text-ring');
+  });
+
   it('generates unique ids for each toast', () => {
     const id1 = useToastStore.getState().addToast('One', 'info', 1000);
     const id2 = useToastStore.getState().addToast('Two', 'info', 1000);

@@ -1,6 +1,6 @@
 .focus-layout { container-type: inline-size; }
 .focus-frame[data-focus] {
-  grid-template-columns: minmax(0, var(--focus-agent-width)) 1px minmax(0, 1fr);
+  grid-template-columns: minmax(min(320px, 100%), var(--focus-agent-width)) 1px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
 .focus-frame[data-focus] > [data-slot='focus-agent'] { grid-column: 1; grid-row: 1; }

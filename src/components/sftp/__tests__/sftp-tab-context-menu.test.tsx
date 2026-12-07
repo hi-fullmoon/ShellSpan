@@ -57,6 +57,12 @@ describe('SftpTabContextMenu', () => {
   ])(
     'shows the confirmation for %s after the parent closes the context menu',
     (menuItem, dialogTitle) => {
+      useSftpStore.setState({
+        connections: [
+          connection,
+          { ...connection, id: 'sftp-2', title: 'SFTP Tab 2', pinned: false },
+        ],
+      });
       const onClose = vi.fn();
       const { rerender } = render(
         <SftpTabContextMenu
@@ -83,6 +89,22 @@ describe('SftpTabContextMenu', () => {
       expect(onClose).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('disables closeOthers and closeToRight when no closable tabs exist', () => {
+    useSftpStore.setState({ connections: [connection] });
+    render(
+      <SftpTabContextMenu
+        open
+        x={10}
+        y={10}
+        connection={connection}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('menuitem', { name: 'sftp.tab.closeOthers' })).toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: 'sftp.tab.closeToRight' })).toBeDisabled();
+  });
 
   it('clears the rename dialog state before the context menu is reopened', () => {
     const onClose = vi.fn();

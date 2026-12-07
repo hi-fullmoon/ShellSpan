@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { SftpNewConnectionMenu } from '../sftp-new-connection-menu';
 import { useAppStore } from '@/stores/appStore';
 import { useProfileStore } from '@/stores/profileStore';
@@ -230,5 +230,35 @@ describe('SftpNewConnectionMenu', () => {
     expect(profileRow).toHaveAttribute('data-variant', 'ghost');
     expect(profileRow).toHaveClass('bg-accent', 'text-accent-foreground');
     expect(localRow).not.toHaveClass('bg-accent');
+  });
+
+  it('separates recent and saved connections and displays the configured shortcut', () => {
+    const savedProfile: ConnectionProfile = {
+      ...profile,
+      id: 'p2',
+      name: 'Beta',
+      host: 'host2.io',
+    };
+    useProfileStore.setState({ profiles: [profile, savedProfile] });
+    useRecentProfilesStore.setState({ recentIds: ['p1'] });
+    useAppStore.setState((state) => ({
+      shortcuts: { ...state.shortcuts, newSftpConnection: 'Mod+Shift+N' },
+    }));
+
+    render(
+      <SftpNewConnectionMenu
+        open
+        onClose={vi.fn()}
+        onConnect={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    const recentSection = screen.getByRole('region', { name: 'terminal.newTabMenu.recentConnections' });
+    const savedSection = screen.getByRole('region', { name: 'terminal.newTabMenu.savedConnections' });
+    expect(within(recentSection).getByRole('button', { name: 'Alpha' })).toBeInTheDocument();
+    expect(within(recentSection).queryByRole('button', { name: 'Beta' })).not.toBeInTheDocument();
+    expect(within(savedSection).getByRole('button', { name: 'Beta' })).toBeInTheDocument();
+    expect(screen.queryByText('⌘ K')).not.toBeInTheDocument();
+    expect(screen.queryByText('Ctrl K')).not.toBeInTheDocument();
   });
 });

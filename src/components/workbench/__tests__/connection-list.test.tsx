@@ -327,7 +327,7 @@ describe('ConnectionList', () => {
     ).not.toBeInTheDocument();
 
     const grid = container.querySelector('.grid');
-    expect(grid).toHaveClass('w-full', 'grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))]', 'gap-2');
+    expect(grid).toHaveClass('w-full', 'grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))]', 'gap-3');
     expect(grid).not.toHaveAttribute('style');
     expect(grid).not.toHaveClass('items-start');
   });

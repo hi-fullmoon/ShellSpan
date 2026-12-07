@@ -75,7 +75,7 @@ describe('ResponsiveCardGrid', () => {
 
     resizeContainerTo(1200);
     expect(grid).toHaveStyle({
-      gap: '2rem',
+      gap: '0.75rem',
       gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
     });
   });

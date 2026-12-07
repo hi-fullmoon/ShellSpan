@@ -10,8 +10,8 @@ const buttonVariants = cva(
       variant: {
         default: 'bg-app-button text-app-button-text hover:bg-app-button/90',
         warning: 'bg-app-warning text-app-primary-text hover:bg-app-warning/90',
-        destructive: 'bg-destructive text-white hover:bg-destructive/90',
-        destructiveOutline: 'border border-destructive bg-transparent text-destructive hover:bg-transparent hover:text-destructive',
+        destructive: 'bg-destructive text-destructive-foreground hover:bg-destructive/90 dark:bg-destructive-solid dark:hover:bg-destructive-solid/90',
+        destructiveOutline: 'border border-destructive bg-transparent text-destructive hover:bg-destructive/10 hover:text-destructive',
         destructiveSoft: 'bg-destructive/10 text-destructive hover:bg-destructive/15 active:bg-destructive/20',
         outline: 'border border-input bg-transparent hover:bg-accent hover:text-accent-foreground',
         soft: 'bg-foreground/[0.06] text-foreground hover:bg-foreground/[0.11] active:bg-foreground/[0.14]',

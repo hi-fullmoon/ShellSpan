@@ -291,7 +291,7 @@ const AgentTerminalStatusBar: React.FC<{
   const identity = (
     <span className={cn(
       'grid size-5 shrink-0 place-items-center rounded-md',
-      recoveryRequired ? 'bg-warning/15 text-warning' : 'bg-app-surface-muted/60 text-app-primary/80',
+      recoveryRequired ? 'bg-app-warning/15 text-app-warning' : 'bg-app-surface-muted/60 text-app-primary/80',
     )}
       data-testid="agent-terminal-lease-identity">
       {recoveryRequired
@@ -1008,7 +1008,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         >
           <span className="flex min-w-0 items-center gap-1">
             {sandboxDisabled || sandboxPolicyDrifted ? (
-              <TriangleAlertIcon aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+              <TriangleAlertIcon aria-hidden="true" className="size-3.5 shrink-0 text-app-warning" />
             ) : (
               <ShieldCheckIcon aria-hidden="true" className="size-3.5 shrink-0 text-app-success" />
             )}
@@ -1056,7 +1056,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         )
       ) && (
         <div role="status" data-terminal-recovery-bar className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-app-border/50 bg-app-surface px-2.5 py-1 text-xs text-app-text">
-          <span className="flex items-center gap-1"><TriangleAlertIcon aria-hidden="true" className="size-3.5 shrink-0 text-warning" />{t('terminal.notice.inputRecoveryRequired')}</span>
+          <span className="flex items-center gap-1"><TriangleAlertIcon aria-hidden="true" className="size-3.5 shrink-0 text-app-warning" />{t('terminal.notice.inputRecoveryRequired')}</span>
           <Button type="button" size="xs" variant="ghost" onClick={() => {
             void reconnectSession(activeSession.sessionId);
           }}>{t('terminal.menu.reconnect')}</Button>
@@ -1070,7 +1070,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         && activeSession.integrationState === 'ready'
         && activeSession.uncertainCommand?.startObserved && (
         <div role="status" data-terminal-recovery-bar className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-app-border/50 bg-app-surface px-2.5 py-1 text-xs text-app-text">
-          <span className="flex items-center gap-1"><TriangleAlertIcon aria-hidden="true" className="size-3.5 shrink-0 text-warning" />{t('terminal.notice.foregroundProgramTakeoverRequired')}</span>
+          <span className="flex items-center gap-1"><TriangleAlertIcon aria-hidden="true" className="size-3.5 shrink-0 text-app-warning" />{t('terminal.notice.foregroundProgramTakeoverRequired')}</span>
           <Button
             type="button"
             size="xs"

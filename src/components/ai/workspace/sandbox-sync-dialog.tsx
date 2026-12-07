@@ -268,7 +268,7 @@ export function SandboxSyncDialog({
         <TooltipContent>{triggerLabel}</TooltipContent>
       </Tooltip>
       <Dialog open={open} onOpenChange={handleOpenChange}>
-        <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-3xl">
+        <DialogContent className="flex h-[min(680px,85dvh)] flex-col overflow-hidden sm:max-w-3xl">
           <DialogHeader className="shrink-0">
             <DialogTitle>{t('ai.sandboxSync.title')}</DialogTitle>
             <DialogDescription>
@@ -313,7 +313,7 @@ export function SandboxSyncDialog({
               </Alert>
             )}
 
-            <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,240px)_minmax(0,1fr)]">
+            <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-3 sm:grid-cols-[minmax(0,240px)_minmax(0,1fr)] sm:grid-rows-1">
               <div className="flex min-h-0 flex-col rounded-md border">
                 {report && report.changes.length > 0 && (
                   <div className="flex shrink-0 items-center justify-between gap-2 border-b px-2.5 py-1.5 text-xs text-muted-foreground">
@@ -377,7 +377,7 @@ export function SandboxSyncDialog({
                 </ScrollArea>
               </div>
 
-              <ScrollArea className="min-h-0 rounded-md border bg-muted/20">
+              <ScrollArea className="min-h-0 flex-1 rounded-md border bg-muted/20">
                 <div className="p-2 font-mono text-[11px] leading-5">
                   {previewLoading ? (
                     <p className="py-6 text-center font-sans text-xs text-muted-foreground">
@@ -401,7 +401,7 @@ export function SandboxSyncDialog({
                       <pre className="whitespace-pre-wrap break-all">
                         {preview.unifiedDiff.split('\n').map((line, idx) => {
                           const tone = line.startsWith('+') && !line.startsWith('+++')
-                            ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                            ? 'bg-app-success/10 text-app-success'
                             : line.startsWith('-') && !line.startsWith('---')
                               ? 'bg-destructive/10 text-destructive'
                               : line.startsWith('@@')

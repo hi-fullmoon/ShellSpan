@@ -20,6 +20,7 @@ import { AiConversation } from './workspace/ai-conversation';
 import { AiArtifactDetails } from './workspace/ai-artifact-details';
 import { AiSessionRecordsList } from './ai-session-records-list';
 import { AiSessionRecordsDeleteAll } from './ai-session-records-delete-all';
+import './styles/styles.css';
 
 type RecordFilter = 'all' | 'terminal' | 'workbench' | 'archived';
 type RecordDetail =

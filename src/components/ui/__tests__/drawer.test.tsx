@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/react';
-import { Drawer, DrawerContent } from '../drawer';
+import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from '../drawer';
 
 vi.mock('@/hooks/useI18n', () => ({
   useI18n: () => ({
@@ -76,5 +76,20 @@ describe('Drawer', () => {
     expect(alignedCloseButton).toHaveClass('absolute', 'top-2', 'right-3');
     expect(alignedCloseButton).toHaveClass('size-8');
     expect(alignedCloseButton).not.toHaveClass('top-4', 'right-4', 'h-9', 'w-9');
+  });
+
+  it('reserves right clearance on DrawerHeader so titles do not collide with the close button', () => {
+    render(
+      <Drawer open={true}>
+        <DrawerContent>
+          <DrawerHeader>
+            <DrawerTitle>Drawer heading</DrawerTitle>
+          </DrawerHeader>
+        </DrawerContent>
+      </Drawer>,
+    );
+
+    const header = document.body.querySelector('[data-slot="drawer-header"]');
+    expect(header).toHaveClass('pr-12');
   });
 });

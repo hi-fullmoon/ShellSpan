@@ -257,6 +257,16 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
     });
   };
 
+  const defaultModelItems = useMemo(
+    () => models
+      .filter((model) => model.id.trim())
+      .map((model) => ({
+        value: model.id,
+        label: model.displayName?.trim() || model.id,
+      })),
+    [models],
+  );
+
   return (
     <section className="flex flex-col gap-3" aria-label={t('settings.ai.modelCatalog')}>
       <div className="@container/catalog-header flex flex-col gap-1">
@@ -306,19 +316,19 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
 
       <Field>
         <FieldLabel htmlFor="ai-provider-default-model">{t('settings.ai.defaultModel')}</FieldLabel>
-        <Select value={defaultModelId || null} onValueChange={(value) => value && onDefaultChange(value)}>
+        <Select items={defaultModelItems} value={defaultModelId || null} onValueChange={(value) => value && onDefaultChange(value)}>
           <SelectTrigger
             id="ai-provider-default-model"
             size="sm"
             className="h-8!"
-            disabled={disabled || models.length === 0}
+            disabled={disabled || defaultModelItems.length === 0}
           >
             <SelectValue placeholder={t('settings.ai.chooseDefaultModel')} />
           </SelectTrigger>
           <SelectContent align="start" alignItemWithTrigger={false}>
             <SelectGroup>
-              {models.filter((model) => model.id.trim()).map((model) => (
-                <SelectItem key={model.id} value={model.id}>{model.id}</SelectItem>
+              {defaultModelItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>
               ))}
             </SelectGroup>
           </SelectContent>
@@ -379,13 +389,13 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
                     })}
                   />
                 </Field>
-                <div className="flex items-center gap-1 pb-0.5">
+                <div className="flex items-center gap-1">
                 <CollapsibleTrigger
                   render={(
                     <Button
                       type="button"
                       variant="ghost"
-                      size="icon-xs"
+                      size="icon-sm"
                       aria-label={t('settings.ai.modelAdvancedNumber', { number: index + 1 })}
                     />
                   )}
@@ -395,7 +405,7 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-xs"
+                  size="icon-sm"
                   aria-label={t('settings.ai.removeModelNumber', { number: index + 1 })}
                   disabled={disabled}
                   onClick={() => removeModel(index)}

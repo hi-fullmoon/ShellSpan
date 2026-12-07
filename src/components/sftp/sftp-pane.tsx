@@ -584,7 +584,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
               disabled={connecting}
               aria-label={t('sftp.source.switch')}
               aria-description={accountLabel}
-              className="min-w-0 max-w-[70%] justify-start px-1 h-8"
+              className="h-7 min-w-0 max-w-[70%] justify-start px-1"
             >
               <span className="truncate text-sm font-semibold">{paneTitle}</span>
               {account}
@@ -604,7 +604,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
               className={cn(
                 'relative h-7 min-w-7 overflow-clip rounded-lg transition-[width,background-color,box-shadow] duration-200 ease-out',
                 showSearch
-                  ? 'w-44 bg-app-surface-muted/85 hover:bg-app-surface-muted focus-within:bg-app-surface dark:bg-app-surface-muted/80 dark:hover:bg-app-surface-muted dark:focus-within:bg-app-surface-muted after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:inset-ring-1 after:inset-ring-app-border/75 dark:after:inset-ring-app-border focus-within:after:inset-ring-ring dark:focus-within:after:inset-ring-ring'
+                  ? 'w-44 max-w-[45%] min-w-24 bg-app-surface-muted/85 hover:bg-app-surface-muted focus-within:bg-app-surface dark:bg-app-surface-muted/80 dark:hover:bg-app-surface-muted dark:focus-within:bg-app-surface-muted after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:inset-ring-1 after:inset-ring-app-border/75 dark:after:inset-ring-app-border focus-within:after:inset-ring-ring dark:focus-within:after:inset-ring-ring'
                   : 'w-7 bg-transparent',
               )}
             >
@@ -689,7 +689,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                 variant="ghost"
                 size="icon"
                 onClick={handleBookmarkButtonClick}
-                className="size-7 shrink-0 rounded text-app-text-soft hover:text-app-primary [&_svg]:size-3.5"
+                className="size-7 shrink-0 rounded text-app-text-soft hover:text-app-primary"
                 aria-label={t('sftp.contextMenu.bookmark.add')}
               >
                 <BookmarkIcon />
@@ -706,11 +706,11 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
           className="flex h-9 shrink-0 items-center gap-2 border-b border-app-border/50 bg-app-bg px-1"
         >
           <div className="flex items-center">
-            <Button variant="ghost" size="icon" onClick={goBack} disabled={!canGoBack} className="h-6 w-6">
-              <ChevronLeftIcon className={cn('h-4 w-4', !canGoBack && 'opacity-30')} />
+            <Button variant="ghost" size="icon-sm" onClick={goBack} disabled={!canGoBack}>
+              <ChevronLeftIcon className={cn('size-4', !canGoBack && 'opacity-30')} />
             </Button>
-            <Button variant="ghost" size="icon" onClick={goForward} disabled={!canGoForward} className="h-6 w-6">
-              <ChevronRightIcon className={cn('h-4 w-4', !canGoForward && 'opacity-30')} />
+            <Button variant="ghost" size="icon-sm" onClick={goForward} disabled={!canGoForward}>
+              <ChevronRightIcon className={cn('size-4', !canGoForward && 'opacity-30')} />
             </Button>
           </div>
 

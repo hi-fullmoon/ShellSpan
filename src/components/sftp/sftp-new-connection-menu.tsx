@@ -2,8 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ServerIcon, LayoutGridIcon, SearchIcon, FolderIcon } from 'lucide-react';
 import { usePlatform } from '@/hooks/usePlatform';
 import { useI18n } from '@/hooks/useI18n';
+import { getShortcutKeys } from '@/lib/shortcuts';
 import { useProfileStore } from '@/stores/profileStore';
-import { useAppStore } from '@/stores/appStore';
+import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { useRecentProfilesStore } from '@/stores/recentProfilesStore';
 import { Button } from '@/components/ui/button';
 import type { ConnectionProfile } from '@/types';
@@ -48,6 +49,10 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
   const profiles = useProfileStore((state) => state.profiles);
   const recentIds = useRecentProfilesStore((state) => state.recentIds);
   const setActiveSection = useAppStore((state) => state.setActiveSection);
+  const newConnectionBinding = useAppStore(
+    (state) => state.shortcuts.newSftpConnection ?? DEFAULT_SHORTCUTS.newSftpConnection,
+  );
+  const shortcutLabel = newConnectionBinding ? getShortcutKeys(newConnectionBinding, platform).join(' ') : '';
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -165,14 +170,26 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
     });
   };
 
-  const renderSectionLabel = (): string | null => {
-    if (!hasResults) return null;
-    if (query.trim()) return t('terminal.newTabMenu.searchResults');
-    if (filteredItems.some((item) => item.isRecent)) {
-      return t('terminal.newTabMenu.recentConnections');
+  const profileSections = useMemo(() => {
+    const indexed = filteredItems.map((item, index) => ({
+      ...item,
+      commandIndex: index + (showLocal ? 1 : 0),
+    }));
+    if (indexed.length === 0) return [];
+    if (query.trim()) {
+      return [{ id: 'search', label: t('terminal.newTabMenu.searchResults'), items: indexed }];
     }
-    return t('terminal.newTabMenu.savedConnections');
-  };
+    const recent = indexed.filter((item) => item.isRecent);
+    const saved = indexed.filter((item) => !item.isRecent);
+    return [
+      ...(recent.length > 0
+        ? [{ id: 'recent', label: t('terminal.newTabMenu.recentConnections'), items: recent }]
+        : []),
+      ...(saved.length > 0
+        ? [{ id: 'saved', label: t('terminal.newTabMenu.savedConnections'), items: saved }]
+        : []),
+    ];
+  }, [filteredItems, query, showLocal, t]);
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) onClose(); }}>
@@ -193,9 +210,11 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
               autoFocus
             />
             <InputGroupAddon align="inline-start"><SearchIcon /></InputGroupAddon>
-            <InputGroupAddon align="inline-end">
-              <Kbd>{platform === 'macos' ? '⌘ K' : 'Ctrl K'}</Kbd>
-            </InputGroupAddon>
+            {shortcutLabel && (
+              <InputGroupAddon align="inline-end">
+                <Kbd>{shortcutLabel}</Kbd>
+              </InputGroupAddon>
+            )}
           </InputGroup>
         </div>
 
@@ -232,17 +251,17 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
                     </span>
                   </Button>
                 )}
-                {filteredItems.length > 0 && (
+                {profileSections.map((section) => (
                   <section
+                    key={section.id}
                     className="flex flex-col gap-1"
-                    aria-label={renderSectionLabel() ?? undefined}
+                    aria-label={section.label}
                   >
                     <h3 className="px-3 py-1.5 text-xs font-medium text-muted-foreground">
-                      {renderSectionLabel()}
+                      {section.label}
                     </h3>
                     <ul className="flex flex-col gap-1">
-                      {filteredItems.map(({ profile }, index) => {
-                        const commandIndex = index + (showLocal ? 1 : 0);
+                      {section.items.map(({ profile, commandIndex }) => {
                         const isSelected = commandIndex === selectedIndex;
                         return (
                           <li key={profile.id}>
@@ -278,7 +297,7 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
                       })}
                     </ul>
                   </section>
-                )}
+                ))}
               </>
             ) : (
               <div className="flex min-h-32 flex-col items-center justify-center gap-1 p-6 text-center">

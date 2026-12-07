@@ -419,6 +419,8 @@
   --muted-foreground: var(--app-text-soft);
   --accent-foreground: var(--app-text);
   --destructive: var(--app-error);
+  --destructive-solid: #dc2626;
+  --destructive-foreground: #ffffff;
   --border: var(--app-border);
   --input: rgba(15, 23, 42, 0.16);
   --input-surface: transparent;
@@ -451,7 +453,7 @@
   --app-resize-divider: var(--app-border);
   --app-resize-divider-active: #b3b3b8;
   --app-primary-text: #191a1b;
-  --app-button: #353638;
+  --app-button: #3f4145;
   --app-button-text: #f4f4f5;
   --app-terminal-selection: rgba(244, 244, 245, 0.22);
   --app-terminal-selection-inactive: rgba(244, 244, 245, 0.12);
@@ -485,6 +487,8 @@
   --muted-foreground: var(--app-text-soft);
   --accent-foreground: var(--app-text);
   --destructive: var(--app-error);
+  --destructive-solid: #dc2626;
+  --destructive-foreground: #ffffff;
   --border: var(--app-border);
   --input: var(--app-border);
   --input-surface: var(--background);
@@ -800,6 +804,8 @@ textarea,
   --color-input-surface: var(--input-surface);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
+  --color-destructive-solid: var(--destructive-solid);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
@@ -879,7 +885,8 @@ textarea,
 }
 
 [data-slot='resizable-handle']:focus-visible,
-[data-slot='split-pane-divider']:focus-visible {
+[data-slot='split-pane-divider']:focus-visible,
+[data-slot='focus-divider']:focus-visible {
   outline-offset: 0;
 }
 

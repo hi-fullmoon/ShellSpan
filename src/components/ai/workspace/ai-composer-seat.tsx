@@ -23,7 +23,6 @@ import {
   InputGroupAddon,
   InputGroupButton,
 } from '@/components/ui/input-group';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
 import { cn } from '@/lib/utils';
 import { formatFileMention } from '@/lib/ai/file-reference-grammar';
@@ -843,29 +842,11 @@ export function AiComposerSeat({
                   </AiControlTooltip>
                 ))}
                 <AiContextMeter usage={contextUsage} />
-                <Tooltip disabled={submitDisabled}>
-                  <TooltipTrigger
-                    render={(
-                      <InputGroupButton
-                        variant="default"
-                        size="icon-sm"
-                        className="ai-composer-primary size-7 shrink-0"
-                        onClick={() => submit('primary')}
-                        disabled={submitDisabled}
-                        aria-label={primaryLabel}
-                        aria-busy={submitting || undefined}
-                        aria-describedby={!stopPrimary ? composerDescribedBy : (unavailableReason ? availabilityHintId : undefined)}
-                      />
-                    )}
-                  >
-                    {submitting
-                      ? <Spinner aria-hidden="true" />
-                      : stopPrimary
-                      ? <SquareIcon className="ai-composer-stop-icon" fill="currentColor" />
-                      : <ArrowUpIcon />}
-                  </TooltipTrigger>
-                  <TooltipContent role="tooltip">
-                    {stopPrimary
+                <AiControlTooltip
+                  menuOpen={submitDisabled && !waitingApproval && !unavailableReason && !terminal}
+                  controlDisabled={submitDisabled}
+                  label={
+                    stopPrimary
                       ? t('ai.workspace.stopTooltip')
                       : waitingApproval
                       ? t('ai.workspace.approvalWaiting')
@@ -877,9 +858,26 @@ export function AiComposerSeat({
                         ? (busyPreference === 'queue'
                           ? t('ai.workspace.queue.tooltip')
                           : t('ai.workspace.steer.tooltip'))
-                        : primaryLabel}
-                  </TooltipContent>
-                </Tooltip>
+                        : primaryLabel
+                  }
+                >
+                  <InputGroupButton
+                    variant="default"
+                    size="icon-sm"
+                    className="ai-composer-primary size-7 shrink-0"
+                    onClick={() => submit('primary')}
+                    disabled={submitDisabled}
+                    aria-label={primaryLabel}
+                    aria-busy={submitting || undefined}
+                    aria-describedby={!stopPrimary ? composerDescribedBy : (unavailableReason ? availabilityHintId : undefined)}
+                  >
+                    {submitting
+                      ? <Spinner aria-hidden="true" />
+                      : stopPrimary
+                      ? <SquareIcon className="ai-composer-stop-icon" fill="currentColor" />
+                      : <ArrowUpIcon />}
+                  </InputGroupButton>
+                </AiControlTooltip>
               </div>
             </InputGroupAddon>
           </InputGroup>

@@ -57,6 +57,9 @@ describe('ConfirmationDialog', () => {
       'text-destructive',
       'ring-destructive/20',
     );
+    const description = dialog.querySelector('[data-slot="alert-dialog-description"]');
+    expect(description).toHaveClass('wrap-anywhere');
+    expect(description).not.toHaveClass('break-all');
 
     fireEvent.click(confirmButton);
     expect(onConfirm).toHaveBeenCalledOnce();

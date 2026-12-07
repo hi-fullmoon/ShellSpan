@@ -426,17 +426,6 @@ export function ConnectionSandboxDialog({
       if (result.report) {
         setReport(result.report);
       }
-      if (result.cancelled) {
-        toast.info(t('connection.sandbox.deployCancelled'));
-      } else if (result.succeeded) {
-        toast.success(t('connection.sandbox.deploySuccess'));
-      } else if (result.rootRequired) {
-        toast.error(t('connection.sandbox.deployRootRequired'));
-      } else if (result.exitCode === 0) {
-        toast.info(t('connection.sandbox.deployFinishedCheckSteps'));
-      } else {
-        toast.error(t('connection.sandbox.deployFailed'));
-      }
     } catch (error) {
       if (activeDeploy.current === operation) {
         toast.error(t(String(error).includes('SANDBOX_POLICY_CHANGED') ? 'connection.sandbox.changed' : 'connection.sandbox.deployFailed'));

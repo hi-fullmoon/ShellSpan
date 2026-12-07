@@ -48,7 +48,7 @@ const MenuItem: React.FC<MenuItemProps> = ({ onClick, disabled, children }) => (
     tabIndex={-1}
     onClick={onClick}
     disabled={disabled}
-    className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-xs text-app-text transition-colors focus:bg-accent focus:text-app-primary focus-visible:outline-hidden! disabled:pointer-events-none disabled:opacity-40"
+    className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-xs text-popover-foreground transition-colors focus:bg-accent focus:text-accent-foreground focus-visible:outline-hidden! disabled:pointer-events-none disabled:opacity-40"
   >
     <span className="leading-4">{children}</span>
   </button>
@@ -309,7 +309,7 @@ export const TerminalContextMenu: React.FC<TerminalContextMenuProps> = ({
             ref={menuRef}
             role="menu"
             aria-label={target.title}
-            className="fixed z-[1700] max-h-[calc(100vh-1rem)] w-fit min-w-52 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg border border-app-border bg-app-surface p-1 shadow-[var(--shadow-dialog)]"
+            className="fixed z-[1700] max-h-[calc(100vh-1rem)] w-fit min-w-52 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10"
             style={position}
             {...navigation}
           >

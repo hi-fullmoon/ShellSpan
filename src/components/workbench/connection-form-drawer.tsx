@@ -633,7 +633,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
         className="w-100 gap-0 p-0"
         initialFocus={initialTab === 'general' ? nameInputRef : undefined}
       >
-        <DrawerHeader className={cn('shrink-0 px-4 pt-4', initial ? 'pb-3' : 'border-b border-app-border pb-4')}>
+        <DrawerHeader className={cn('shrink-0 pt-4 pr-12 pl-4', initial ? 'pb-3' : 'border-b border-app-border pb-4')}>
           <DrawerTitle>{initial ? t('connection.form.title.edit') : t('connection.form.title.new')}</DrawerTitle>
           <p className="text-xs text-muted-foreground">{t('connection.form.subtitle')}</p>
         </DrawerHeader>
@@ -1018,6 +1018,7 @@ const KeyAuthInput: React.FC<KeyAuthInputProps> = ({
 }) => {
   const { t } = useI18n();
   const isKeyMissing = keychainKeyId !== '' && !keys.some((k) => k.id === keychainKeyId);
+  const keyItems = keys.map((key) => ({ value: key.id, label: key.label }));
   const displayError = isKeyMissing ? t('connection.form.validation.keyNotFound') : errors.keychainKeyId;
   const keyControlId = `${idPrefix}-keychain-key`;
   const pathControlId = `${idPrefix}-private-key`;
@@ -1030,17 +1031,15 @@ const KeyAuthInput: React.FC<KeyAuthInputProps> = ({
             <span>{t('connection.form.noKeychainKeys')}</span>
           </div>
         ) : (
-          <Select value={(!isKeyMissing && keychainKeyId) || undefined} onValueChange={(next) => onKeychainKeyIdChange(next ?? '')}>
+          <Select items={keyItems} value={(!isKeyMissing && keychainKeyId) || null} onValueChange={(next) => onKeychainKeyIdChange(next ?? '')}>
             <SelectTrigger id={keyControlId} aria-invalid={Boolean(displayError)} aria-describedby={displayError ? `${keyControlId}-error` : undefined}>
-              <SelectValue placeholder={isKeyMissing ? t('connection.form.validation.keyNotFound') : t('connection.form.selectKeychainKey')}>
-                {(!isKeyMissing && keys.find((key) => key.id === keychainKeyId)?.label) || undefined}
-              </SelectValue>
+              <SelectValue placeholder={isKeyMissing ? t('connection.form.validation.keyNotFound') : t('connection.form.selectKeychainKey')} />
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
-                {keys.map((key) => (
-                  <SelectItem key={key.id} value={key.id}>
-                    {key.label}
+                {keyItems.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
                   </SelectItem>
                 ))}
               </SelectGroup>

@@ -368,6 +368,10 @@ export default {
   'app.name': 'ShellSpan',
   'app.tagline': 'A clean and elegant SSH workbench',
   'app.primaryNavigation': 'Primary sections',
+  'window.minimize': 'Minimize',
+  'window.maximize': 'Maximize',
+  'window.restore': 'Restore',
+  'window.close': 'Close window',
 
   'section.workbench': 'Workbench',
   'section.terminal': 'Terminal',

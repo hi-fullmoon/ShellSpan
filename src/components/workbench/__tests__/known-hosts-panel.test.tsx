@@ -70,7 +70,8 @@ describe('KnownHostsPanel', () => {
     const { container } = render(<KnownHostsPanel />);
 
     const grid = container.querySelector('.grid') as HTMLElement;
-    expect(grid).toHaveStyle({ gap: '0.5rem' });
+    expect(grid).toHaveStyle({ gap: '0.75rem' });
+    expect(screen.getByRole('button', { name: 'common.delete' })).not.toHaveClass('opacity-0');
   });
 
   it('uses the compact file-manager delete confirmation style', () => {

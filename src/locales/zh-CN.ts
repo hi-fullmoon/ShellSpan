@@ -368,6 +368,10 @@ export default {
   'app.name': 'ShellSpan',
   'app.tagline': '简洁优雅的 SSH 工作台',
   'app.primaryNavigation': '主要板块',
+  'window.minimize': '最小化',
+  'window.maximize': '最大化',
+  'window.restore': '还原',
+  'window.close': '关闭窗口',
 
   'section.workbench': '工作台',
   'section.terminal': '终端',

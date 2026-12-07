@@ -15,6 +15,7 @@ export const KeychainKeyPromptDialog: React.FC = () => {
   const resolveKey = useKeychainKeyPromptStore((state) => state.resolveKey);
   const { keys: allKeys, initialized, hydrate } = useKeychainStore();
   const keys = allKeys.filter((k) => k.kind === 'keyFile');
+  const keyItems = keys.map((key) => ({ value: key.id, label: key.label }));
   const [selectedKeyId, setSelectedKeyId] = useState('');
   const displayPending = useLastValue(pending);
 
@@ -66,16 +67,14 @@ export const KeychainKeyPromptDialog: React.FC = () => {
                   {t('connection.form.noKeychainKeys')}
                 </div>
               ) : (
-                <Select value={selectedKeyId} onValueChange={(next) => setSelectedKeyId(next ?? '')}>
+                <Select items={keyItems} value={selectedKeyId || null} onValueChange={(next) => setSelectedKeyId(next ?? '')}>
                   <SelectTrigger id="keychain-key-select">
-                    <SelectValue placeholder={t('connection.form.selectKeychainKey')}>
-                      {keys.find((key) => key.id === selectedKeyId)?.label}
-                    </SelectValue>
+                    <SelectValue placeholder={t('connection.form.selectKeychainKey')} />
                   </SelectTrigger>
                   <SelectContent>
-                    {keys.map((key) => (
-                      <SelectItem key={key.id} value={key.id}>
-                        {key.label}
+                    {keyItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
                       </SelectItem>
                     ))}
                   </SelectContent>

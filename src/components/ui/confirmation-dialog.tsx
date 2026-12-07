@@ -86,7 +86,7 @@ export const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
           </CompactAlertDialogTitle>
         </CompactAlertDialogHeader>
         <CompactAlertDialogBody>
-          <CompactAlertDialogDescription className="block min-w-0 max-w-full break-all text-app-text">
+          <CompactAlertDialogDescription className="block min-w-0 max-w-full wrap-anywhere text-app-text">
             {description}
           </CompactAlertDialogDescription>
           {children}

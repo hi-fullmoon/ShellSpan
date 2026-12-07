@@ -43,7 +43,7 @@ export const ResponsiveCardGrid: React.FC<ResponsiveCardGridProps> = ({
   minColumnWidth,
   columns = 3,
   breakpoints = DEFAULT_BREAKPOINTS,
-  gap = '2rem',
+  gap = '0.75rem',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerWidth, setContainerWidth] = useState(0);

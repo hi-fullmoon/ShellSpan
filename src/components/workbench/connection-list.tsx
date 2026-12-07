@@ -90,7 +90,7 @@ const CONNECTION_TRANSFER_MENU_ITEM_CLASS =
   "[&_svg:not([class*='size-'])]:size-3.5 [&>svg]:translate-y-px [&>svg]:text-muted-foreground";
 // Keep column changes in the same layout pass as AI-panel resizing while scaling columns on wide screens.
 export const ConnectionCardGrid = ({ children }: { children: React.ReactNode }) => (
-  <div className="grid w-full grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] gap-2">
+  <div className="grid w-full grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] gap-3">
     {children}
   </div>
 );
@@ -221,6 +221,8 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
                     data-slot="input-group-control"
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
+                    onClear={() => setQuery('')}
+                    clearLabel={t('common.clear')}
                     placeholder={t('workbench.connections.searchPlaceholder')}
                     aria-label={t('workbench.connections.searchPlaceholder')}
                   />

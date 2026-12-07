@@ -50,7 +50,7 @@ function MetricCard({
     <Card size="sm">
       <CardHeader>
         <CardDescription className="flex items-center gap-1">
-          <Icon />
+          <Icon aria-hidden className="size-3.5 shrink-0" />
           {label}
         </CardDescription>
         <CardTitle className="text-xl">{value}</CardTitle>

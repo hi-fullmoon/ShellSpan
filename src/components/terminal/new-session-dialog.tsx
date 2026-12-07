@@ -8,7 +8,8 @@ import {
 } from 'lucide-react';
 import { useI18n } from '@/hooks/useI18n';
 import { usePlatform } from '@/hooks/usePlatform';
-import { useAppStore } from '@/stores/appStore';
+import { getShortcutKeys } from '@/lib/shortcuts';
+import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useRecentProfilesStore } from '@/stores/recentProfilesStore';
 import { Badge, getBadgeToneClass } from '@/components/ui/badge';
@@ -72,6 +73,10 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   const setActiveSection = useAppStore((state) => state.setActiveSection);
   const setActiveWorkbenchTab = useAppStore((state) => state.setActiveWorkbenchTab);
   const requestNewConnection = useAppStore((state) => state.requestNewConnection);
+  const newSessionBinding = useAppStore(
+    (state) => state.shortcuts.newTerminalTab ?? DEFAULT_SHORTCUTS.newTerminalTab,
+  );
+  const shortcutLabel = newSessionBinding ? getShortcutKeys(newSessionBinding, platform).join(' ') : '';
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -355,9 +360,11 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
               autoFocus
             />
             <InputGroupAddon align="inline-start"><SearchIcon /></InputGroupAddon>
-            <InputGroupAddon align="inline-end">
-              <Kbd>{platform === 'macos' ? '⌘ K' : 'Ctrl K'}</Kbd>
-            </InputGroupAddon>
+            {shortcutLabel && (
+              <InputGroupAddon align="inline-end">
+                <Kbd>{shortcutLabel}</Kbd>
+              </InputGroupAddon>
+            )}
           </InputGroup>
         </div>
 

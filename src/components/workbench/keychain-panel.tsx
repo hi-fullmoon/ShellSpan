@@ -334,6 +334,8 @@ export const KeychainPanel: React.FC<{ onEditConnection?: (profile: ConnectionPr
               <WorkbenchSearchInput
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
+                onClear={() => setQuery('')}
+                clearLabel={t('common.clear')}
                 placeholder={t('workbench.keychain.searchPlaceholder')}
                 aria-label={t('workbench.keychain.searchPlaceholder')}
               />
@@ -506,7 +508,7 @@ export const KeychainPanel: React.FC<{ onEditConnection?: (profile: ConnectionPr
               </WorkbenchTableFrame>
             )}
             {filteredKeys.length > 0 && viewMode === 'card' && (
-              <ResponsiveCardGrid columns={1} minColumnWidth={MANAGEMENT_CARD_MIN_WIDTH} gap="0.5rem">
+              <ResponsiveCardGrid columns={1} minColumnWidth={MANAGEMENT_CARD_MIN_WIDTH} gap="0.75rem">
                 {filteredKeys.map((key) => {
                   const isProfilePassword = key.service === 'com.shellspan.profile-password';
                   const linkedProfiles = credentialProfiles(key, profiles);
@@ -526,7 +528,6 @@ export const KeychainPanel: React.FC<{ onEditConnection?: (profile: ConnectionPr
                             onClick={() => isProfilePassword ? onEditConnection?.(credentialProfiles(key, profiles)[0]) : openEdit(key)}
                             aria-label={t(isProfilePassword ? 'workbench.keychain.editConnection' : 'common.edit')}
                             tooltip={t(isProfilePassword ? 'workbench.keychain.editConnection' : 'common.edit')}
-                            className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                           >
                             <PencilIcon data-icon="inline-start" className="text-app-primary" />
                           </IconActionButton>
@@ -535,7 +536,6 @@ export const KeychainPanel: React.FC<{ onEditConnection?: (profile: ConnectionPr
                           onClick={() => setDeleting(key)}
                           aria-label={t(isProfilePassword ? 'workbench.keychain.forgetPassword' : 'common.delete')}
                           tooltip={t(isProfilePassword ? 'workbench.keychain.forgetPassword' : 'common.delete')}
-                          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                         >
                           <Trash2Icon data-icon="inline-start" className="text-destructive" />
                         </IconActionButton>
@@ -578,7 +578,7 @@ export const KeychainPanel: React.FC<{ onEditConnection?: (profile: ConnectionPr
         }}
       >
         <DrawerContent className="min-h-0 w-100 gap-0 p-0">
-          <DrawerHeader className="shrink-0 px-4 py-4">
+          <DrawerHeader className="shrink-0 py-4 pr-12 pl-4">
             <DrawerTitle>{editing ? t('workbench.keychain.edit') : t('workbench.keychain.new')}</DrawerTitle>
             <p className="text-xs text-muted-foreground">{editing ? t('workbench.keychain.editSubtitle') : t('workbench.keychain.newSubtitle')}</p>
           </DrawerHeader>

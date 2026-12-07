@@ -183,7 +183,7 @@ describe('SftpFileContextMenu', () => {
 
     fireEvent.click(screen.getByText('common.delete'));
 
-    expect(screen.getByText('sftp.deleteConfirm.single')).toHaveClass('break-all');
+    expect(screen.getByText('sftp.deleteConfirm.single')).toHaveClass('wrap-anywhere');
   });
 
   it('hides remote-only items for local side', () => {

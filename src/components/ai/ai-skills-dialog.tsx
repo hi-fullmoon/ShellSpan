@@ -366,7 +366,7 @@ export function AiSkillsDialog({
                     </p>
                   </div>
                   <ScrollArea className="min-h-0 flex-1">
-                    <div className="ai-workspace-root ai-assistant-markdown mx-auto w-full max-w-3xl px-6 py-5 text-sm">
+                    <div className="ai-panel-shell ai-workspace-root ai-assistant-markdown mx-auto w-full max-w-3xl px-6 py-5 text-sm">
                       <MarkdownContent
                         copyLabel={t('common.copy')}
                         copiedLabel={t('common.copied')}
@@ -556,7 +556,7 @@ export function AiSkillsDialog({
                         </div>
                       ) : (
                         <ScrollArea className="min-h-0 flex-1">
-                          <div className="ai-workspace-root ai-assistant-markdown px-6 py-5 text-sm">
+                          <div className="ai-panel-shell ai-workspace-root ai-assistant-markdown px-6 py-5 text-sm">
                             <MarkdownContent
                               copyLabel={t('common.copy')}
                               copiedLabel={t('common.copied')}

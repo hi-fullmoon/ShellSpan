@@ -537,7 +537,7 @@ describe('TerminalPane', () => {
     expect(overlay).not.toBeNull();
     expect(overlay).toHaveStyle({ backgroundColor: 'var(--app-surface)', color: 'var(--app-text)' });
     expect(overlay?.querySelector('span')?.textContent ?? '').toMatch(/\.\.\.$/);
-    expect(overlay?.querySelector('svg.animate-spin')).not.toBeNull();
+    expect(overlay?.querySelector('svg[data-slot="spinner"]')).not.toBeNull();
   });
 
   it('hides the connecting overlay when status is not connecting', () => {

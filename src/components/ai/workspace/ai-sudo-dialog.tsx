@@ -19,8 +19,6 @@ import {
   respondToAgentSudoPrompt,
   type AgentSudoPromptEvent,
 } from '@/lib/ipc/tauri';
-import { cn } from '@/lib/utils';
-import { AI_CONTENT_CODE_CLASS } from './ai-style-classes';
 
 type SudoRequest = Extract<AgentSudoPromptEvent, { state: 'requested' }>;
 
@@ -101,10 +99,7 @@ export function AiSudoDialog({ request, queueCount = 1, onRespond }: {
         />
         <CompactDialogBody>
           <pre
-            className={cn(
-              AI_CONTENT_CODE_CLASS,
-              'max-h-48 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]',
-            )}
+            className="m-0 max-h-48 min-w-0 max-w-full overflow-auto rounded-md bg-muted/60 px-3.5 py-2 font-mono text-xs leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]"
             tabIndex={0}
           >
             <code>{`sudo -- ${request.command}`}</code>

@@ -546,6 +546,8 @@ export const PortForwardPanel: React.FC = () => {
                 data-slot="input-group-control"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
+                onClear={() => setQuery('')}
+                clearLabel={t('common.clear')}
                 placeholder={t('portForward.searchPlaceholder')}
                 aria-label={t('portForward.searchPlaceholder')}
               />
@@ -893,7 +895,7 @@ export const PortForwardPanel: React.FC = () => {
                 </Table>
               </WorkbenchTableFrame>
             ) : (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] gap-2">
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] gap-3">
                 {filteredEntries.map(({ profile, rule, runtime, active }) => (
                   <ManagementCard key={`${profile.id}:${rule.id}`} className="gap-2">
                     <div className="flex items-center gap-2">

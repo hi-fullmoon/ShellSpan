@@ -60,14 +60,14 @@ const MenuItem: React.FC<MenuItemProps> = ({ onClick, disabled, icon, children }
     className={cn(
       'flex w-full items-center gap-1 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors',
       disabled
-        ? 'pointer-events-none text-app-text-soft opacity-40'
-        : 'text-app-text focus:bg-accent focus:text-app-primary focus-visible:outline-hidden!',
+        ? 'pointer-events-none text-muted-foreground opacity-40'
+        : 'text-popover-foreground focus:bg-accent focus:text-accent-foreground focus-visible:outline-hidden!',
     )}
   >
     <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
       {icon}
     </span>
-    <span className="relative top-px leading-4">{children}</span>
+    <span className="leading-4">{children}</span>
   </button>
 );
 
@@ -124,7 +124,7 @@ export const SftpBlankContextMenu: React.FC<SftpBlankContextMenuProps> = ({
     <div
       ref={menuRef}
       role="menu"
-      className="fixed z-[1700] max-h-[calc(100vh-1rem)] w-56 max-w-[calc(100vw-1rem)] overflow-x-hidden overflow-y-auto rounded-lg border border-app-border bg-app-surface p-1 shadow-[var(--shadow-dialog)]"
+      className="fixed z-[1700] max-h-[calc(100vh-1rem)] w-56 max-w-[calc(100vw-1rem)] overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10"
       style={position}
       {...navigation}
     >
