@@ -2,7 +2,7 @@ import '@xterm/xterm/css/xterm.css';
 import { Terminal, type ITerminalOptions } from '@xterm/xterm';
 import { FitAddon, type ITerminalDimensions } from '@xterm/addon-fit';
 
-export const TERMINAL_CONTAINER_CLASS = 'h-full w-full [&_.xterm-viewport]:opacity-0 [&>.terminal.xterm]:h-full [&>.terminal.xterm]:p-[4px_0_4px_14px]';
+export const TERMINAL_CONTAINER_CLASS = 'h-full w-full [&_.xterm-viewport]:opacity-0 [&>.terminal.xterm]:h-full [&>.terminal.xterm]:p-[4px_0_4px_12px]';
 
 // xterm's DomRenderer derives css.cell.height from Math.round(rows * deviceCellH / dpr) / rows,
 // making css.cell.height wobble with rows under fractional DPI (e.g. Windows 125%/150%).

@@ -211,7 +211,7 @@ describe('TerminalCommandBlockOverlay', () => {
     expect(content?.querySelector('[data-slot="separator"]')).toBeNull();
   });
 
-  it('positions the command dot clear of the 2px divider overhang and centered inside the 14px left gutter', async () => {
+  it('positions the command dot clear of the 2px divider overhang and centered inside the 12px left gutter', async () => {
     await new Promise<void>((resolve) => {
       terminal.write('\u001b]133;A\u0007$ pwd\r\n\u001b]133;C;ShellSpan=5\u0007/srv\r\n\u001b]133;D;0;ShellSpan=5\u0007', resolve);
     });
@@ -233,9 +233,9 @@ describe('TerminalCommandBlockOverlay', () => {
       name: 'terminal.commandBlock.result:{"code":0,"seconds":"0.1"}',
     });
     const overlay = container.querySelector<HTMLElement>('[data-terminal-command-overlay]');
-    expect(overlay).toHaveClass('left-0.5', 'w-2.5');
+    expect(overlay).toHaveClass('left-0.5', 'w-2');
     expect(overlay).not.toHaveClass('left-0', 'w-1.5');
-    expect(trigger).toHaveClass('w-2.5');
+    expect(trigger).toHaveClass('w-2');
     expect(trigger).not.toHaveClass('w-1.5');
   });
 });

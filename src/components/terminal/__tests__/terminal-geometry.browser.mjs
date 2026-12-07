@@ -166,7 +166,7 @@ try {
           && Math.abs(bottom.bottom - outer.bottom) < 0.1
           && Math.abs(left.left - outer.left) < 0.1
           && Math.abs(left.right - screen.left) < 0.1
-          && Math.abs(left.width - 14) < 0.1
+          && Math.abs(left.width - 12) < 0.1
           && Math.abs(left.top - outer.top) < 0.1
           && Math.abs(left.bottom - outer.bottom) < 0.1
           && Math.abs(right.left - screen.right) < 0.1

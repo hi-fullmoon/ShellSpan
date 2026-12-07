@@ -159,7 +159,7 @@ describe('StableFitAddon', () => {
     }
   });
 
-  it('keeps the full 14px left gutter inside .terminal.xterm so alternate-screen edge fills cover it', () => {
-    expect(TERMINAL_CONTAINER_CLASS).toContain('[&>.terminal.xterm]:p-[4px_0_4px_14px]');
+  it('keeps the full 12px left gutter inside .terminal.xterm so alternate-screen edge fills cover it', () => {
+    expect(TERMINAL_CONTAINER_CLASS).toContain('[&>.terminal.xterm]:p-[4px_0_4px_12px]');
   });
 });

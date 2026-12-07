@@ -130,7 +130,7 @@ export function TerminalCommandBlockOverlay({ terminal, sessionId }: { terminal:
     return contents;
   };
 
-  return <div ref={bounds} className="pointer-events-none absolute inset-y-0 left-0.5 w-2.5" data-terminal-command-overlay>
+  return <div ref={bounds} className="pointer-events-none absolute inset-y-0 left-0.5 w-2" data-terminal-command-overlay>
     {visible.map(({ block, top }) => {
       const lifecycle = block.lifecycle!;
       const running = lifecycle.phase === 'running';
@@ -141,7 +141,7 @@ export function TerminalCommandBlockOverlay({ terminal, sessionId }: { terminal:
       const copied = copiedBlockId === block.id;
       return <div key={block.id} className="pointer-events-auto absolute left-0 -translate-y-1/2" style={{ top }}>
         <Popover open={openBlockId === block.id} onOpenChange={(next) => setOpenBlockId(next ? block.id : (current) => (current === block.id ? null : current))}>
-          <PopoverTrigger openOnHover delay={300} aria-label={label} className="group/command-dot grid h-4 w-2.5 cursor-pointer place-items-center rounded-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring">
+          <PopoverTrigger openOnHover delay={300} aria-label={label} className="group/command-dot grid h-4 w-2 cursor-pointer place-items-center rounded-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring">
             <span aria-hidden="true"
               style={running ? { backgroundColor: runningDotColor } : undefined}
               className={cn('size-1.5 rounded-full ring-1 ring-black/15 transition-transform duration-150 group-hover/command-dot:scale-125 group-data-[popup-open]/command-dot:scale-125 dark:ring-white/20',
