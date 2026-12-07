@@ -175,6 +175,11 @@ pub(super) async fn run_step(
                     ctx.config.max_steps_per_turn,
                     ctx.step_index,
                 );
+                let skip_completion_check =
+                    final_wrap_up
+                        || attempt_data.request.tools.iter().all(|tool| {
+                            crate::agent_runtime::prompt::is_pure_session_tool(&tool.name)
+                        });
                 return commit_response(
                     ctx.sessions,
                     ctx.entry,
@@ -182,7 +187,7 @@ pub(super) async fn run_step(
                     ctx.turn_id,
                     ctx.step_id,
                     &attempt_data.request_id,
-                    final_wrap_up,
+                    skip_completion_check,
                     response,
                 )
                 .await;

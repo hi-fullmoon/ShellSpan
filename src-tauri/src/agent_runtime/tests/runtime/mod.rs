@@ -2236,6 +2236,126 @@ async fn update_plan_commits_in_primary_session_pipeline_and_checks_unfinished_w
 }
 
 #[tokio::test]
+async fn blocked_managed_sudo_target_skips_completion_check_loop() {
+    struct LockedSudoNativeRuntime;
+
+    impl NativeToolRuntime for LockedSudoNativeRuntime {
+        fn managed_sudo_state(
+            &self,
+            _target: &AgentSessionTarget,
+        ) -> crate::agent_runtime::tool_pipeline::ManagedSudoRuntimeState {
+            crate::agent_runtime::tool_pipeline::ManagedSudoRuntimeState::Blocked(
+                crate::agent_runtime::tool_pipeline::ManagedSudoBlockReason::RootAccountPolicy,
+            )
+        }
+
+        fn prepare(&self, _call: NativeToolRequest) -> Result<NativeToolPreparation, String> {
+            Err("native tools disabled".into())
+        }
+
+        fn execute(
+            &self,
+            _token: &str,
+            _approved: bool,
+            _cancellation: tokio_util::sync::CancellationToken,
+        ) -> Result<NativeToolResult, String> {
+            Err("native tools disabled".into())
+        }
+
+        fn abandon(&self, _token: &str) {}
+    }
+
+    let mut plan_response = response("");
+    plan_response.finish_reason = ModelFinishReason::ToolCalls;
+    set_tool_calls(
+        &mut plan_response,
+        vec![ModelToolCall {
+            call_id: "call-plan-locked".into(),
+            provider_call_id: Some("provider-plan-locked".into()),
+            name: "update_plan".into(),
+            arguments: json!({
+                "explanation": "Record steps before noticing policy lock",
+                "steps": [
+                    {
+                        "id": "inspect",
+                        "title": "Inspect logs",
+                        "status": "inProgress"
+                    },
+                    {
+                        "id": "correlate",
+                        "title": "Correlate timeline",
+                        "status": "pending"
+                    }
+                ]
+            }),
+        }],
+    );
+    let adapter = FakeAdapter::new(vec![
+        FakeScript::Reply {
+            chunks: Vec::new(),
+            response: plan_response,
+        },
+        reply("Execution is locked by a saved root elevation policy.", &[]),
+    ]);
+    let (_root, runtime) = configured_with_native(
+        adapter.clone(),
+        AgentDriverConfig::default(),
+        Arc::new(LockedSudoNativeRuntime),
+    );
+    runtime
+        .create_session(CreateAgentSessionRequest {
+            session_id: "session-sudo-locked".into(),
+            task_id: "task-sudo-locked".into(),
+            goal: "triage logs".into(),
+            parent_session_id: None,
+            continued_from_session_id: None,
+            target: Some(AgentSessionTarget {
+                kind: "remote".into(),
+                target_id: "target-remote".into(),
+                session_id: "terminal-remote".into(),
+                label: Some("root@175.178.66.45:22".into()),
+                profile_id: Some("profile-root".into()),
+                host: Some("175.178.66.45".into()),
+                port: Some(22),
+                username: Some("root".into()),
+                cwd: None,
+                root_path: None,
+                local_root: None,
+                remote_sandbox_required: None,
+                local_sandbox_required: None,
+            }),
+            permission_mode: Some(AgentSessionPermissionMode::Operator),
+            execution_surface: crate::agent_runtime::AgentExecutionSurface::Direct,
+            success_criteria: vec![],
+            capability_scope: None,
+            subagent: None,
+        })
+        .unwrap();
+    runtime
+        .followup(
+            "session-sudo-locked",
+            "message-locked".into(),
+            "/log-triage".into(),
+        )
+        .unwrap();
+    runtime
+        .start("session-sudo-locked", provider(), None)
+        .unwrap();
+    runtime.await_idle("session-sudo-locked").await.unwrap();
+
+    let events = all_events(&runtime, "session-sudo-locked");
+    assert_eq!(adapter.request_count(), 2);
+    assert!(!events.iter().any(|event| matches!(
+        &event.payload,
+        AgentSessionEventPayload::StepEnd { reason } if reason == "completionCheck"
+    )));
+    assert!(events.iter().any(|event| matches!(
+        &event.payload,
+        AgentSessionEventPayload::TurnEnd { reason } if reason == "incomplete"
+    )));
+}
+
+#[tokio::test]
 async fn repeated_update_plan_without_version_uses_next_version() {
     let plan_reply = |call_id: &str, status: &str| {
         let mut result = response("");

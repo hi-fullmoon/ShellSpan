@@ -326,7 +326,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "update_plan".into(),
-            description: "Replace the complete task plan. Use for multi-step work; send all steps, keep one inProgress, and mark a step completed as soon as it is done. Every step needs id and status. New steps also require title; omitting title for an id in the current committed plan preserves its title. Other omitted fields are not inherited. ShellSpan assigns the next version automatically. evidenceRefs must name committed evidence. Records a Session event; never enters the native kernel.".into(),
+            description: "Replace the complete task plan. Use for multi-step work; send all steps, keep one inProgress while actively executing, and mark a step completed as soon as it is done. When work is blocked by policy, missing capabilities, or a required user action, mark affected steps blocked with a concrete detail instead of keeping them inProgress. Every step needs id and status. New steps also require title; omitting title for an id in the current committed plan preserves its title. Other omitted fields are not inherited. ShellSpan assigns the next version automatically. evidenceRefs must name committed evidence. Records a Session event; never enters the native kernel.".into(),
             input_schema: object_schema(
                 &["steps"],
                 json!({

@@ -17,7 +17,11 @@ import { useAppStore } from '@/stores/appStore';
 import { useLlmRoutesStore } from '@/stores/llmRoutesStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useTerminalStore } from '@/stores/terminalStore';
-import { RemoteHostSecurityPopover } from './remote-host-security-popover';
+import {
+  RemoteHostSecurityNotice,
+  RemoteHostSecurityPopover,
+  useRemoteHostSecurity,
+} from './remote-host-security-popover';
 import { useI18n } from '@/hooks/useI18n';
 import { useToast } from '@/hooks/useToast';
 import { useReconnectSession } from '@/hooks/useReconnectSession';
@@ -91,9 +95,12 @@ export function AiWorkspaceController({
     && !(activeTerminal.host === 'local' && activeTerminal.port === 0)
     ? activeTerminal.profileId
     : undefined;
-  const remoteProfile = useProfileStore((state) =>
-    remoteProfileId ? state.profiles.find((candidate) => candidate.id === remoteProfileId) : undefined,
+  const profiles = useProfileStore((state) => state.profiles);
+  const remoteProfile = useMemo(
+    () => (remoteProfileId ? profiles.find((candidate) => candidate.id === remoteProfileId) : undefined),
+    [profiles, remoteProfileId],
   );
+  const remoteHostSecurity = useRemoteHostSecurity(remoteProfile, { profiles });
   const activeTerminalTargetIds = useMemo(() => {
     if (scope !== 'terminal' || focusMode) return undefined;
     if (!activeTerminal) return [];
@@ -494,10 +501,21 @@ export function AiWorkspaceController({
               <RemoteHostSecurityPopover
                 profile={remoteProfile}
                 disabled={executionSurfaceLocked}
+                security={remoteHostSecurity}
               />
             )
           : undefined}
       executionSurfaceNotice={session?.header.subagent ? undefined : <>
+        {scope === 'terminal' && activeTerminalStatus === 'connected'
+          && (!controller.readOnlySession || (focusMode && controller.historicalContinuationAvailable))
+          ? (
+              <RemoteHostSecurityNotice
+                security={remoteHostSecurity}
+                disabled={executionSurfaceLocked}
+                onOpenAiSettings={openAiSettings}
+              />
+            )
+          : undefined}
         {focusMode && activeTerminalStatus !== 'connected' ? <FocusNoTarget /> : scope === 'terminal' && activeTerminalStatus === 'connected' && noticeState !== null
         && !(controller.sandboxVisiblePty && !activeSandboxAgentId)
         && !(terminalNeedsRecovery && terminalRecovery)

@@ -6,7 +6,11 @@ import { initI18n, t } from '@/locales';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { useAppStore } from '@/stores/appStore';
 import type { ConnectionProfile, ProfileSandbox, ProfileSudoPolicy } from '@/types';
-import { RemoteHostSecurityPopover } from '../remote-host-security-popover';
+import {
+  RemoteHostSecurityNotice,
+  RemoteHostSecurityPopover,
+  useRemoteHostSecurity,
+} from '../remote-host-security-popover';
 
 vi.mock('@/components/workbench/connection-sandbox-dialog', () => ({
   ConnectionSandboxDialog: ({ open, profileId }: { open?: boolean; profileId: string }) =>
@@ -14,8 +18,26 @@ vi.mock('@/components/workbench/connection-sandbox-dialog', () => ({
 }));
 
 vi.mock('@/components/workbench/connection-sudo-policy-dialog', () => ({
-  ConnectionSudoPolicyDialog: ({ open, profileId }: { open?: boolean; profileId: string }) =>
-    open ? <div data-testid="mock-sudo-dialog">sudo:{profileId}</div> : null,
+  ConnectionSudoPolicyDialog: ({
+    open,
+    profileId,
+    onSaved,
+  }: {
+    open?: boolean;
+    profileId: string;
+    onSaved?: (summary: { operationCount: number; runnerEnabled: boolean; managedByOtherProfile?: string | null }) => void;
+  }) =>
+    open ? (
+      <div data-testid="mock-sudo-dialog">
+        <span>sudo:{profileId}</span>
+        <button
+          type="button"
+          onClick={() => onSaved?.({ operationCount: 0, runnerEnabled: false, managedByOtherProfile: null })}
+        >
+          clear-mock-sudo
+        </button>
+      </div>
+    ) : null,
 }));
 
 function makeProfile(overrides: Partial<ConnectionProfile> = {}): ConnectionProfile {
@@ -267,5 +289,150 @@ describe('RemoteHostSecurityPopover', () => {
     });
     await user.click(globalOffTrigger);
     expect(await screen.findByText(t('connection.security.sandboxGlobalDisabledHint'))).toBeInTheDocument();
+  });
+
+  it('renders a pre-emptive composer notice for locked sudo policy and syncs state after clearing', async () => {
+    useAppStore.setState({ locale: 'zh-CN' });
+    await initI18n('zh-CN');
+
+    vi.spyOn(tauri, 'invokeGetProfileSandbox').mockResolvedValue({
+      binding: 'profile-root',
+      policy: null,
+    });
+    vi.spyOn(tauri, 'invokeGetProfileSudoPolicy').mockResolvedValue({
+      profileBinding: 'profile-root',
+      host: '175.178.66.45',
+      port: 22,
+      username: 'root',
+      revision: 'rev-root',
+      runner: null,
+      operations: [
+        {
+          id: 'check-nginx',
+          label: 'Check nginx',
+          command: '/usr/sbin/nginx -t',
+        },
+      ],
+    });
+
+    const profile = makeProfile({
+      id: 'profile-root',
+      username: 'root',
+      sandboxMode: undefined,
+    });
+
+    function Harness() {
+      const security = useRemoteHostSecurity(profile, { profiles: [profile] });
+      return (
+        <>
+          <RemoteHostSecurityNotice security={security} />
+          <RemoteHostSecurityPopover profile={profile} disabled={false} security={security} />
+        </>
+      );
+    }
+
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    const notice = await screen.findByRole('status');
+    expect(notice).toHaveAttribute('data-slot', 'remote-security-blocked-notice');
+    expect(notice).toHaveTextContent(t('connection.security.sudoRootBlockingHint'));
+
+    await user.click(screen.getByRole('button', { name: t('connection.sudo.manage') }));
+    expect(await screen.findByTestId('mock-sudo-dialog')).toHaveTextContent('sudo:profile-root');
+
+    await user.click(screen.getByRole('button', { name: 'clear-mock-sudo' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    });
+    expect(
+      screen.getByRole('button', { name: t('ai.composer.remoteSandbox.off') }),
+    ).toBeInTheDocument();
+  });
+
+  it('targets the managing profile dialog when locked by another profile and opens AI settings when global sandbox is off', async () => {
+    useAppStore.setState({ locale: 'en-US' });
+    await initI18n('en-US');
+
+    const currentProfile = makeProfile({
+      id: 'profile-current',
+      name: 'Current Host',
+      host: '10.0.0.8',
+      username: 'ops',
+      sandboxMode: undefined,
+    });
+    const managingProfile = makeProfile({
+      id: 'profile-managing',
+      name: 'Prod Elevated',
+      host: '10.0.0.8',
+      username: 'ops',
+      sandboxMode: undefined,
+    });
+
+    vi.spyOn(tauri, 'invokeGetProfileSandbox').mockResolvedValue({
+      binding: 'profile-current',
+      policy: null,
+    });
+    vi.spyOn(tauri, 'invokeGetProfileSudoPolicy').mockResolvedValue({
+      profileBinding: 'profile-current',
+      host: '10.0.0.8',
+      port: 22,
+      username: 'ops',
+      revision: null,
+      runner: null,
+      operations: [],
+      managedByOtherProfile: 'Prod Elevated',
+    });
+
+    function ManagedHarness() {
+      const security = useRemoteHostSecurity(currentProfile, {
+        profiles: [currentProfile, managingProfile],
+      });
+      return (
+        <>
+          <RemoteHostSecurityNotice security={security} />
+          <RemoteHostSecurityPopover profile={currentProfile} disabled={false} security={security} />
+        </>
+      );
+    }
+
+    const user = userEvent.setup();
+    const first = render(<ManagedHarness />);
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      t('connection.security.sudoOtherProfileHint', { profile: 'Prod Elevated' }),
+    );
+    await user.click(screen.getByRole('button', { name: t('connection.sudo.manage') }));
+    expect(await screen.findByTestId('mock-sudo-dialog')).toHaveTextContent('sudo:profile-managing');
+    first.unmount();
+
+    useAiSettingsStore.setState({ initialized: true, agentSandboxEnabled: false });
+    const sandboxedProfile = makeProfile({
+      id: 'profile-sandboxed',
+      host: '10.0.0.9',
+      username: 'ops',
+      sandboxMode: 'guardedOps',
+    });
+    vi.spyOn(tauri, 'invokeGetProfileSudoPolicy').mockResolvedValue({
+      profileBinding: 'profile-sandboxed',
+      host: '10.0.0.9',
+      port: 22,
+      username: 'ops',
+      revision: null,
+      runner: null,
+      operations: [],
+    });
+    const openAiSettings = vi.fn();
+
+    function SandboxHarness() {
+      const security = useRemoteHostSecurity(sandboxedProfile);
+      return <RemoteHostSecurityNotice security={security} onOpenAiSettings={openAiSettings} />;
+    }
+
+    render(<SandboxHarness />);
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      t('connection.security.sandboxGlobalDisabledHint'),
+    );
+    await user.click(screen.getByRole('button', { name: t('ai.workspace.status.openSettings') }));
+    expect(openAiSettings).toHaveBeenCalledTimes(1);
   });
 });

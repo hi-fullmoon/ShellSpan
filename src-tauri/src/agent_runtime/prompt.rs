@@ -700,7 +700,7 @@ pub(crate) fn apply_sudo_operations(
     tool.description.push_str(&json!(names).to_string());
 }
 
-fn is_pure_session_tool(name: &str) -> bool {
+pub(crate) fn is_pure_session_tool(name: &str) -> bool {
     matches!(
         name,
         "update_plan"
@@ -734,28 +734,60 @@ pub(crate) fn strip_user_action_from_questions(tools: &mut [AgentRequestToolSche
     }
 }
 
+const HARD_BLOCKED_RESPONSE_GUIDANCE: &str = "Do not create a new multi-step task plan, do not inspect workspace terminals or saved connections just to recheck this lock, and do not attempt to work around this runtime policy. If a task plan already exists in this turn, mark blocked steps blocked with a short detail instead of keeping them inProgress. Explain the blocker and the shortest recovery step concisely in plain language in the user's language without exposing internal error codes or tool names, and do not attribute this runtime policy to a user request.";
+
 pub(crate) fn apply_managed_sudo_policy(
     assembly: &mut ModelInputAssembly,
-    managed_sudo: bool,
-    operations: &[crate::sudo_policy::SudoOperation],
+    state: &super::tool_pipeline::ManagedSudoRuntimeState,
 ) {
-    if !managed_sudo && operations.is_empty() {
-        return;
-    }
-    let has_configured_operations = !operations.is_empty();
-    if has_configured_operations {
-        apply_sudo_operations(&mut assembly.tools, operations);
-    }
+    use super::tool_pipeline::{ManagedSudoBlockReason, ManagedSudoRuntimeState};
+    let (has_configured_operations, content) = match state {
+        ManagedSudoRuntimeState::None => return,
+        ManagedSudoRuntimeState::Active(operations) => {
+            apply_sudo_operations(&mut assembly.tools, operations);
+            (
+                true,
+                "This SSH connection is managed by a restricted elevation policy. Ordinary Agent shell, file, diagnostic, interactive terminal, manual-verification, and child-agent tools are disabled and have been removed from this request. Only the administrator-configured operations listed on run_terminal_command (via sudoOperationId) may be requested with human approval. If the user's request falls outside those configured operations, explain the limitation concisely in plain language in the user's language without exposing internal error codes or tool names.".to_string(),
+            )
+        }
+        ManagedSudoRuntimeState::Blocked(reason) => {
+            let reason_guidance = match reason {
+                ManagedSudoBlockReason::RootAccountPolicy => {
+                    "This root SSH connection still has a leftover restricted elevation policy saved on it, with no executable elevation operations available. Root accounts do not support the restricted elevation runner. To restore Agent execution, the user only needs to clear and save the elevation policy for this connection (from the warning notice above the composer, the security shield button in the composer toolbar, or the connection's Agent Security settings). Do not suggest configuring a restricted elevation runner on this root account."
+                        .to_string()
+                }
+                ManagedSudoBlockReason::ManagedByOtherProfile(profile_name) => {
+                    let safe_name = profile_name.trim().replace(['\r', '\n'], " ");
+                    format!(
+                        "Another saved SSH connection ('{safe_name}') for the same host and account holds a restricted elevation policy, leaving no executable elevation operations available on this connection. To restore Agent execution here, the user must manage or clear the elevation policy on '{safe_name}' in Agent Security settings."
+                    )
+                }
+                ManagedSudoBlockReason::RunnerNotEnabled => {
+                    "This SSH connection has saved elevation operations, but the restricted elevation runner is not enabled yet, so no executable elevation operations are available. To restore Agent execution, the user must either enable and configure the restricted elevation runner (on a non-root account) or clear the saved elevation operations from the warning notice above the composer, the security shield button in the composer toolbar, or the connection's Agent Security settings."
+                        .to_string()
+                }
+                ManagedSudoBlockReason::NoConfiguredOperations => {
+                    "This SSH connection has the restricted elevation runner enabled, but no allowed operations are configured yet, so no executable elevation operations are available. To restore Agent execution, the user must either add allowed operations or disable the restricted elevation runner from the warning notice above the composer, the security shield button in the composer toolbar, or the connection's Agent Security settings."
+                        .to_string()
+                }
+                ManagedSudoBlockReason::Unavailable => {
+                    "This SSH connection is currently locked by a restricted elevation policy with no executable elevation operations available. To restore Agent execution, the user must either finish configuring the restricted elevation runner and operations (on a non-root SSH account) or clear the saved elevation policy from the security shield button in the composer toolbar or the connection's Agent Security settings."
+                        .to_string()
+                }
+            };
+            (
+                false,
+                format!(
+                    "{reason_guidance} All ordinary Agent shell, file, diagnostic, interactive terminal, manual-verification, and child-agent tools are disabled and have been removed from this request. {HARD_BLOCKED_RESPONSE_GUIDANCE}"
+                ),
+            )
+        }
+    };
     assembly.tools.retain(|tool| {
         is_pure_session_tool(&tool.name)
             || (has_configured_operations && tool.name == "run_terminal_command")
     });
     strip_user_action_from_questions(&mut assembly.tools);
-    let content = if has_configured_operations {
-        "This SSH connection is managed by a restricted elevation policy. Ordinary Agent shell, file, diagnostic, interactive terminal, manual-verification, and child-agent tools are disabled and have been removed from this request. Only the administrator-configured operations listed on run_terminal_command (via sudoOperationId) may be requested with human approval. If the user's request falls outside those configured operations, explain the limitation in plain language in the user's language without exposing internal error codes or tool names.".to_string()
-    } else {
-        "This SSH connection is currently locked by a restricted elevation policy with no executable elevation operations available (either the restricted elevation runner is not enabled, no operations are configured, or another saved connection for the same host and account holds the elevation policy). All ordinary Agent shell, file, diagnostic, interactive terminal, manual-verification, and child-agent tools are disabled and have been removed from this request. To restore Agent execution, the user must either finish configuring the restricted elevation runner and operations (on a non-root SSH account) or clear the saved elevation policy in Agent Security settings. Explain this clearly in plain language in the user's language without exposing internal error codes or tool names, and do not try to work around the restriction.".to_string()
-    };
     assembly.context.push(ModelContextInjection {
         content,
         source: AgentMessageSource::runtime("managed-sudo-policy".into()),
@@ -773,7 +805,9 @@ pub(crate) fn apply_remote_sandbox_policy(
             .retain(|tool| is_pure_session_tool(&tool.name));
         strip_user_action_from_questions(&mut assembly.tools);
         assembly.context.push(ModelContextInjection {
-            content: "This SSH connection requires remote Agent sandbox isolation, but the global Agent sandbox setting is currently turned off in AI Settings. All remote execution, file, diagnostic, manual-verification, and child-agent tools are disabled and have been removed from this request until the user either enables Agent sandbox in AI Settings or turns off remote sandbox protection for this connection. Explain this clearly in plain language in the user's language without exposing internal error codes or tool names.".into(),
+            content: format!(
+                "This SSH connection requires remote Agent sandbox isolation, but the global Agent sandbox setting is currently turned off in AI Settings. All remote execution, file, diagnostic, manual-verification, and child-agent tools are disabled and have been removed from this request until the user either enables Agent sandbox in AI Settings or turns off remote sandbox protection for this connection. {HARD_BLOCKED_RESPONSE_GUIDANCE}"
+            ),
             source: AgentMessageSource::runtime("remote-sandbox-disabled".into()),
         });
         return;
@@ -862,7 +896,9 @@ pub(crate) fn apply_remote_sandbox_policy_changed(assembly: &mut ModelInputAssem
         .retain(|tool| is_pure_session_tool(&tool.name));
     strip_user_action_from_questions(&mut assembly.tools);
     assembly.context.push(ModelContextInjection {
-        content: "The remote sandbox requirement for this SSH connection changed after this session was created. All remote execution, file, diagnostic, manual-verification, and child-agent tools are blocked in this session and have been removed from this request. Ask the user in plain language in their language to start a new Agent session or restore the connection's previous sandbox setting, without exposing internal error codes or tool names.".into(),
+        content: format!(
+            "The remote sandbox requirement for this SSH connection changed after this session was created. All remote execution, file, diagnostic, manual-verification, and child-agent tools are blocked in this session and have been removed from this request. Ask the user to start a new Agent session or restore the connection's previous sandbox setting. {HARD_BLOCKED_RESPONSE_GUIDANCE}"
+        ),
         source: AgentMessageSource::runtime("remote-sandbox-policy-changed".into()),
     });
 }
@@ -873,7 +909,9 @@ pub(crate) fn apply_local_sandbox_disabled_policy(assembly: &mut ModelInputAssem
         .retain(|tool| is_pure_session_tool(&tool.name));
     strip_user_action_from_questions(&mut assembly.tools);
     assembly.context.push(ModelContextInjection {
-        content: "This local session requires Agent sandbox isolation, but the global Agent sandbox setting is currently turned off in AI Settings. All local execution, file, manual-verification, and child-agent tools are disabled and have been removed from this request until the user enables Agent sandbox in AI Settings or starts a new non-sandboxed session. Explain this clearly in plain language in the user's language without exposing internal error codes or tool names.".into(),
+        content: format!(
+            "This local session requires Agent sandbox isolation, but the global Agent sandbox setting is currently turned off in AI Settings. All local execution, file, manual-verification, and child-agent tools are disabled and have been removed from this request until the user enables Agent sandbox in AI Settings or starts a new non-sandboxed session. {HARD_BLOCKED_RESPONSE_GUIDANCE}"
+        ),
         source: AgentMessageSource::runtime("local-sandbox-disabled".into()),
     });
 }
@@ -947,7 +985,12 @@ fn managed_sudo_policy_prunes_blocked_tools_and_injects_context() {
     };
 
     let mut locked_without_runner = make_assembly();
-    apply_managed_sudo_policy(&mut locked_without_runner, true, &[]);
+    apply_managed_sudo_policy(
+        &mut locked_without_runner,
+        &super::tool_pipeline::ManagedSudoRuntimeState::Blocked(
+            super::tool_pipeline::ManagedSudoBlockReason::RunnerNotEnabled,
+        ),
+    );
     let names: Vec<_> = locked_without_runner
         .tools
         .iter()
@@ -964,17 +1007,54 @@ fn managed_sudo_policy_prunes_blocked_tools_and_injects_context() {
     assert_eq!(locked_without_runner.context.len(), 1);
     assert!(locked_without_runner.context[0]
         .content
-        .contains("no executable elevation operations available"));
+        .contains("restricted elevation runner is not enabled"));
+    assert!(locked_without_runner.context[0]
+        .content
+        .contains("Do not create a new multi-step task plan"));
+
+    let mut root_blocked = make_assembly();
+    apply_managed_sudo_policy(
+        &mut root_blocked,
+        &super::tool_pipeline::ManagedSudoRuntimeState::Blocked(
+            super::tool_pipeline::ManagedSudoBlockReason::RootAccountPolicy,
+        ),
+    );
+    assert!(root_blocked.context[0]
+        .content
+        .contains("Do not suggest configuring a restricted elevation runner on this root account"));
+
+    let mut other_profile_blocked = make_assembly();
+    apply_managed_sudo_policy(
+        &mut other_profile_blocked,
+        &super::tool_pipeline::ManagedSudoRuntimeState::Blocked(
+            super::tool_pipeline::ManagedSudoBlockReason::ManagedByOtherProfile("Prod Ops".into()),
+        ),
+    );
+    assert!(other_profile_blocked.context[0]
+        .content
+        .contains("'Prod Ops'"));
+
+    let mut empty_runner_blocked = make_assembly();
+    apply_managed_sudo_policy(
+        &mut empty_runner_blocked,
+        &super::tool_pipeline::ManagedSudoRuntimeState::Blocked(
+            super::tool_pipeline::ManagedSudoBlockReason::NoConfiguredOperations,
+        ),
+    );
+    assert!(empty_runner_blocked.context[0]
+        .content
+        .contains("no allowed operations are configured"));
 
     let mut active_runner = make_assembly();
     apply_managed_sudo_policy(
         &mut active_runner,
-        true,
-        &[crate::sudo_policy::SudoOperation {
-            id: "check-nginx".into(),
-            label: "Check nginx".into(),
-            command: "/usr/sbin/nginx -t".into(),
-        }],
+        &super::tool_pipeline::ManagedSudoRuntimeState::Active(vec![
+            crate::sudo_policy::SudoOperation {
+                id: "check-nginx".into(),
+                label: "Check nginx".into(),
+                command: "/usr/sbin/nginx -t".into(),
+            },
+        ]),
     );
     let active_names: Vec<_> = active_runner
         .tools

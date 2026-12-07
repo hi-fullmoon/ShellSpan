@@ -215,6 +215,22 @@ pub(crate) struct NativeToolResult {
     pub(crate) artifacts: Vec<NativeToolArtifact>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ManagedSudoBlockReason {
+    RootAccountPolicy,
+    ManagedByOtherProfile(String),
+    RunnerNotEnabled,
+    NoConfiguredOperations,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ManagedSudoRuntimeState {
+    None,
+    Active(Vec<crate::sudo_policy::SudoOperation>),
+    Blocked(ManagedSudoBlockReason),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RemoteSandboxRuntimeState {
     None,
@@ -232,6 +248,17 @@ pub(crate) trait NativeToolRuntime: Send + Sync {
 
     fn is_managed_sudo_target(&self, _target: &AgentSessionTarget) -> bool {
         false
+    }
+
+    fn managed_sudo_state(&self, target: &AgentSessionTarget) -> ManagedSudoRuntimeState {
+        let operations = self.configured_sudo_operations(target);
+        if !operations.is_empty() {
+            ManagedSudoRuntimeState::Active(operations)
+        } else if self.is_managed_sudo_target(target) {
+            ManagedSudoRuntimeState::Blocked(ManagedSudoBlockReason::Unavailable)
+        } else {
+            ManagedSudoRuntimeState::None
+        }
     }
 
     fn remote_sandbox_state(&self, _target: &AgentSessionTarget) -> RemoteSandboxRuntimeState {
@@ -547,6 +574,12 @@ impl NativeToolRuntime for NativeToolRuntimeSlot {
     fn is_managed_sudo_target(&self, target: &AgentSessionTarget) -> bool {
         self.runtime()
             .is_ok_and(|runtime| runtime.is_managed_sudo_target(target))
+    }
+
+    fn managed_sudo_state(&self, target: &AgentSessionTarget) -> ManagedSudoRuntimeState {
+        self.runtime()
+            .map(|runtime| runtime.managed_sudo_state(target))
+            .unwrap_or(ManagedSudoRuntimeState::None)
     }
 
     fn remote_sandbox_state(&self, target: &AgentSessionTarget) -> RemoteSandboxRuntimeState {
@@ -988,9 +1021,9 @@ impl AgentToolPipeline {
         let mut managed_sudo = false;
         let mut sandbox_blocked = false;
         if let Some(target) = &header.target {
-            let operations = self.native.configured_sudo_operations(target);
-            managed_sudo = self.native.is_managed_sudo_target(target) || !operations.is_empty();
-            super::prompt::apply_managed_sudo_policy(assembly, managed_sudo, &operations);
+            let sudo_state = self.native.managed_sudo_state(target);
+            managed_sudo = !matches!(sudo_state, ManagedSudoRuntimeState::None);
+            super::prompt::apply_managed_sudo_policy(assembly, &sudo_state);
             if !managed_sudo {
                 if target.local_sandbox_required.is_some() && !self.native.agent_sandbox_enabled() {
                     sandbox_blocked = true;

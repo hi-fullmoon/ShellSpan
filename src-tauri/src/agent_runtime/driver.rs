@@ -1864,7 +1864,7 @@ async fn commit_response(
     turn_id: &str,
     step_id: &str,
     request_id: &str,
-    final_step_wrap_up: bool,
+    skip_completion_check: bool,
     response: ModelResponse,
 ) -> Result<StepSettlement, String> {
     if entry.cancellation().is_cancelled() {
@@ -2015,7 +2015,12 @@ async fn commit_response(
             child_budget_requires_handoff(entry.subagent.as_ref(), events, turn_id, now)
         })?;
         let completion = sessions.read_turn_events(&entry.session_id, |events| {
-            text_response_completion_for_step(events, turn_id, budget_handoff, final_step_wrap_up)
+            text_response_completion_for_step(
+                events,
+                turn_id,
+                budget_handoff,
+                skip_completion_check,
+            )
         })?;
         if completion == TextResponseCompletion::CheckPlan {
             payloads.push(AgentScopedPayload {
@@ -2088,12 +2093,12 @@ pub(super) fn text_response_completion_for_step(
     events: &[super::AgentSessionEvent],
     turn_id: &str,
     budget_handoff: bool,
-    final_step_wrap_up: bool,
+    skip_completion_check: bool,
 ) -> TextResponseCompletion {
     if budget_handoff {
         return TextResponseCompletion::Incomplete;
     }
-    let checked = final_step_wrap_up
+    let checked = skip_completion_check
         || events.iter().any(|event| {
             event.turn_id.as_deref() == Some(turn_id)
                 && matches!(&event.payload, AgentSessionEventPayload::StepEnd { reason } if reason == "completionCheck")

@@ -2149,7 +2149,7 @@ export default {
   'ai.composer.remoteSandbox.offTooltip': 'Remote Agent sandbox is off for this host. Click to configure read-only inspection or Bubblewrap isolation.',
   'ai.composer.remoteSandbox.activeTooltip': 'Remote Agent sandbox isolation is active for this host. Click to review or edit settings.',
   'ai.composer.remoteSecurity.sudoBlocked': 'Agent locked',
-  'ai.composer.remoteSecurity.sudoBlockedTooltip': 'Saved elevated operations without an enabled runner disable ordinary Agent tools on this host. Click to manage or clear elevation settings.',
+  'ai.composer.remoteSecurity.sudoBlockedTooltip': 'Restricted elevation settings on this connection leave no executable operations, so ordinary Agent tools are disabled. Click to manage or clear elevation settings.',
   'ai.composer.remoteSecurity.runnerOnly': 'Restricted runner',
   'ai.composer.remoteSecurity.runnerOnlyTooltip': 'Restricted elevation runner is active for this host. Ordinary Agent tools are disabled; only configured operations are allowed. Click to review settings.',
   'ai.composer.remoteSecurity.sandboxGlobalOff': 'Sandbox off globally',

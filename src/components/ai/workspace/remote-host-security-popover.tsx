@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { ChevronRightIcon, KeyRound, ShieldAlertIcon, ShieldCheckIcon, ShieldOffIcon } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { ChevronRightIcon, KeyRound, ShieldAlertIcon, ShieldCheckIcon, ShieldOffIcon, TriangleAlertIcon } from 'lucide-react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -12,6 +13,8 @@ import {
 } from '@/components/ui/popover';
 import { Separator } from '@/components/ui/separator';
 import { AiControlTooltip } from '../ai-control-tooltip';
+import { AiNoticeAction } from './ai-notice-action';
+import { AI_NOTICE_ACTION_ROW_CLASS, AI_NOTICE_COPY_CLASS, AI_NOTICE_COPY_WITH_ACTION_CLASS } from './ai-style-classes';
 import { ConnectionSandboxDialog } from '@/components/workbench/connection-sandbox-dialog';
 import {
   ConnectionSudoPolicyDialog,
@@ -23,35 +26,57 @@ import { cn } from '@/lib/utils';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import type { ConnectionProfile, SandboxPolicy } from '@/types';
 
-export interface RemoteHostSecurityPopoverProps {
+export interface RemoteHostSecurityState {
   readonly profile: ConnectionProfile;
-  readonly disabled: boolean;
+  readonly sandboxPolicy: SandboxPolicy | null;
+  readonly sudoSummary: SudoPolicySummary | null;
+  readonly loading: boolean;
+  readonly sandboxOpen: boolean;
+  readonly setSandboxOpen: (open: boolean) => void;
+  readonly sudoOpen: boolean;
+  readonly setSudoOpen: (open: boolean) => void;
+  readonly sudoDialogProfileId: string;
+  readonly isRootUser: boolean;
+  readonly activeMode: ConnectionProfile['sandboxMode'];
+  readonly isSudoRunnerActive: boolean;
+  readonly isSudoBlocked: boolean;
+  readonly isSandboxGloballyBlocked: boolean;
+  readonly sudoBlockedHint: string;
+  readonly refresh: () => void;
+  readonly openSandboxDialog: () => void;
+  readonly openSudoDialog: () => void;
+  readonly handleSandboxSaved: (policy: SandboxPolicy | null) => void;
+  readonly handleSudoSaved: (summary: SudoPolicySummary) => void;
 }
 
-export function RemoteHostSecurityPopover({
-  profile,
-  disabled,
-}: RemoteHostSecurityPopoverProps) {
+export function useRemoteHostSecurity(
+  profile: ConnectionProfile | null | undefined,
+  options?: { readonly profiles?: readonly ConnectionProfile[] },
+): RemoteHostSecurityState | null {
   const { t } = useI18n();
-  const [popoverOpen, setPopoverOpen] = useState(false);
   const [sandboxOpen, setSandboxOpen] = useState(false);
   const [sudoOpen, setSudoOpen] = useState(false);
   const [sandboxPolicy, setSandboxPolicy] = useState<SandboxPolicy | null>(() =>
-    profile.sandboxMode ? { mode: profile.sandboxMode, workspace: '' } : null,
+    profile?.sandboxMode ? { mode: profile.sandboxMode, workspace: '' } : null,
   );
   const [sudoSummary, setSudoSummary] = useState<SudoPolicySummary | null>(null);
   const [loading, setLoading] = useState(false);
+  const [refreshRequest, setRefreshRequest] = useState<{ profileId: string; tick: number } | null>(null);
   const aiSettingsInitialized = useAiSettingsStore((state) => state.initialized);
   const globalSandboxEnabled = useAiSettingsStore((state) => state.agentSandboxEnabled);
 
+  const profileId = profile?.id ?? null;
+  const profileSandboxMode = profile?.sandboxMode;
+
   useEffect(() => {
-    setPopoverOpen(false);
     setSandboxOpen(false);
     setSudoOpen(false);
-    setSandboxPolicy(profile.sandboxMode ? { mode: profile.sandboxMode, workspace: '' } : null);
+    setRefreshRequest(null);
+    setSandboxPolicy(profileSandboxMode ? { mode: profileSandboxMode, workspace: '' } : null);
     setSudoSummary(null);
+    if (!profileId) return;
     let active = true;
-    void invokeGetProfileSudoPolicy(profile.id).then((value) => {
+    void invokeGetProfileSudoPolicy(profileId).then((value) => {
       if (!active || !value) return;
       setSudoSummary({
         operationCount: value.operations?.length ?? 0,
@@ -65,27 +90,31 @@ export function RemoteHostSecurityPopover({
     return () => {
       active = false;
     };
-  }, [profile.id]);
+  }, [profileId]);
 
   useEffect(() => {
-    if (!profile.sandboxMode) {
+    if (!profileId) {
+      setSandboxPolicy(null);
+      return;
+    }
+    if (!profileSandboxMode) {
       setSandboxPolicy(null);
     } else {
       setSandboxPolicy((prev) =>
-        prev && prev.mode === profile.sandboxMode
+        prev && prev.mode === profileSandboxMode
           ? prev
-          : { mode: profile.sandboxMode!, workspace: '' },
+          : { mode: profileSandboxMode, workspace: '' },
       );
     }
-  }, [profile.sandboxMode]);
+  }, [profileId, profileSandboxMode]);
 
   useEffect(() => {
-    if (!popoverOpen) return;
+    if (!profileId || !refreshRequest || refreshRequest.profileId !== profileId) return;
     let active = true;
     setLoading(true);
     void Promise.allSettled([
-      invokeGetProfileSandbox(profile.id),
-      invokeGetProfileSudoPolicy(profile.id),
+      invokeGetProfileSandbox(profileId),
+      invokeGetProfileSudoPolicy(profileId),
     ]).then(([sandboxResult, sudoResult]) => {
       if (!active) return;
       if (sandboxResult.status === 'fulfilled' && sandboxResult.value) {
@@ -103,16 +132,194 @@ export function RemoteHostSecurityPopover({
     return () => {
       active = false;
     };
-  }, [popoverOpen, profile.id]);
+  }, [profileId, refreshRequest]);
 
-  const isRootUser = profile.username.trim().toLowerCase() === 'root';
-  const activeMode = sandboxPolicy?.mode ?? profile.sandboxMode;
+  const refresh = useCallback(() => {
+    if (!profileId) return;
+    setRefreshRequest((prev) => ({
+      profileId,
+      tick: (prev && prev.profileId === profileId ? prev.tick : 0) + 1,
+    }));
+  }, [profileId]);
+
+  const openSandboxDialog = useCallback(() => {
+    setSandboxOpen(true);
+  }, []);
+
+  const openSudoDialog = useCallback(() => {
+    setSudoOpen(true);
+  }, []);
+
+  const handleSandboxSaved = useCallback((policy: SandboxPolicy | null) => {
+    setSandboxPolicy(policy);
+  }, []);
+
   const isSudoDraftLock = Boolean(sudoSummary && sudoSummary.operationCount > 0 && !sudoSummary.runnerEnabled);
   const isSudoRunnerEmpty = Boolean(sudoSummary && sudoSummary.runnerEnabled && sudoSummary.operationCount === 0);
   const isSudoRunnerActive = Boolean(sudoSummary && sudoSummary.runnerEnabled && sudoSummary.operationCount > 0);
   const managedByOtherProfile = sudoSummary?.managedByOtherProfile ?? null;
-  const isSudoBlocked = isSudoDraftLock || isSudoRunnerEmpty || (!isSudoRunnerActive && Boolean(managedByOtherProfile));
+  const lockedOnlyByOtherProfile = !isSudoDraftLock && !isSudoRunnerEmpty && !isSudoRunnerActive && Boolean(managedByOtherProfile);
+  const managingProfile = profile && lockedOnlyByOtherProfile && options?.profiles
+    ? options.profiles.find((candidate) =>
+        candidate.id !== profile.id
+        && candidate.name === managedByOtherProfile
+        && candidate.host.toLowerCase() === profile.host.toLowerCase(),
+      )
+    : undefined;
+  const sudoDialogProfileId = managingProfile?.id ?? profile?.id ?? '';
+
+  const handleSudoSaved = useCallback((summary: SudoPolicySummary) => {
+    if (profileId && sudoDialogProfileId === profileId) {
+      setSudoSummary(summary);
+    } else if (profileId) {
+      setRefreshRequest((prev) => ({
+        profileId,
+        tick: (prev && prev.profileId === profileId ? prev.tick : 0) + 1,
+      }));
+    }
+  }, [profileId, sudoDialogProfileId]);
+
+  if (!profile) return null;
+
+  const isRootUser = profile.username.trim().toLowerCase() === 'root';
+  const activeMode = sandboxPolicy?.mode ?? profile.sandboxMode;
+  const isSudoBlocked = isSudoDraftLock || isSudoRunnerEmpty || lockedOnlyByOtherProfile;
   const isSandboxGloballyBlocked = Boolean(activeMode && aiSettingsInitialized && !globalSandboxEnabled);
+  const sudoBlockedHint = lockedOnlyByOtherProfile && managedByOtherProfile
+    ? t('connection.security.sudoOtherProfileHint', { profile: managedByOtherProfile })
+    : isSudoRunnerEmpty
+      ? t('connection.security.sudoRunnerEmptyHint')
+      : isRootUser
+        ? t('connection.security.sudoRootBlockingHint')
+        : t('connection.security.sudoDraftBlockingHint');
+
+  return {
+    profile,
+    sandboxPolicy,
+    sudoSummary,
+    loading,
+    sandboxOpen,
+    setSandboxOpen,
+    sudoOpen,
+    setSudoOpen,
+    sudoDialogProfileId,
+    isRootUser,
+    activeMode,
+    isSudoRunnerActive,
+    isSudoBlocked,
+    isSandboxGloballyBlocked,
+    sudoBlockedHint,
+    refresh,
+    openSandboxDialog,
+    openSudoDialog,
+    handleSandboxSaved,
+    handleSudoSaved,
+  };
+}
+
+export interface RemoteHostSecurityNoticeProps {
+  readonly security: RemoteHostSecurityState | null;
+  readonly disabled?: boolean;
+  readonly onOpenAiSettings?: () => void;
+}
+
+export function RemoteHostSecurityNotice({
+  security,
+  disabled = false,
+  onOpenAiSettings,
+}: RemoteHostSecurityNoticeProps): React.ReactNode {
+  const { t } = useI18n();
+  if (!security || (!security.isSudoBlocked && !security.isSandboxGloballyBlocked)) {
+    return null;
+  }
+
+  const message = security.isSudoBlocked
+    ? security.sudoBlockedHint
+    : t('connection.security.sandboxGlobalDisabledHint');
+  const action = security.isSudoBlocked
+    ? {
+        label: t('connection.sudo.manage'),
+        disabled,
+        onClick: security.openSudoDialog,
+      }
+    : onOpenAiSettings
+      ? {
+          label: t('ai.workspace.status.openSettings'),
+          disabled: false,
+          onClick: onOpenAiSettings,
+        }
+      : {
+          label: t('connection.sandbox.manage'),
+          disabled,
+          onClick: security.openSandboxDialog,
+        };
+
+  return (
+    <Alert
+      variant="warning"
+      size="sm"
+      role="status"
+      data-slot="remote-security-blocked-notice"
+      className="[--alert-icon-inset:--spacing(1)]"
+    >
+      <TriangleAlertIcon aria-hidden="true" />
+      <AlertDescription className={AI_NOTICE_ACTION_ROW_CLASS}>
+        <span className={cn(AI_NOTICE_COPY_CLASS, AI_NOTICE_COPY_WITH_ACTION_CLASS)}>{message}</span>
+        <AiNoticeAction disabled={action.disabled} onClick={action.onClick}>
+          {action.label}
+        </AiNoticeAction>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+export interface RemoteHostSecurityPopoverProps {
+  readonly profile: ConnectionProfile;
+  readonly disabled: boolean;
+  readonly security?: RemoteHostSecurityState | null;
+}
+
+export function RemoteHostSecurityPopover({
+  profile,
+  disabled,
+  security: controlledSecurity,
+}: RemoteHostSecurityPopoverProps) {
+  const { t } = useI18n();
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const internalSecurity = useRemoteHostSecurity(controlledSecurity === undefined ? profile : null);
+  const security = controlledSecurity ?? internalSecurity;
+
+  useEffect(() => {
+    setPopoverOpen(false);
+  }, [profile.id]);
+
+  const refresh = security?.refresh;
+  useEffect(() => {
+    if (!popoverOpen || !refresh) return;
+    refresh();
+  }, [popoverOpen, refresh]);
+
+  if (!security) return null;
+
+  const {
+    sandboxPolicy,
+    sudoSummary,
+    loading,
+    sandboxOpen,
+    setSandboxOpen,
+    sudoOpen,
+    setSudoOpen,
+    sudoDialogProfileId,
+    isRootUser,
+    activeMode,
+    isSudoRunnerActive,
+    isSudoBlocked,
+    isSandboxGloballyBlocked,
+    sudoBlockedHint,
+    handleSandboxSaved,
+    handleSudoSaved,
+  } = security;
+
   const triggerLabel = isSudoBlocked
     ? t('ai.composer.remoteSecurity.sudoBlocked')
     : isSandboxGloballyBlocked
@@ -123,7 +330,7 @@ export function RemoteHostSecurityPopover({
           ? t(`connection.sandbox.badge.${activeMode}`)
           : t('ai.composer.remoteSandbox.off');
   const triggerTooltip = isSudoBlocked
-    ? t('ai.composer.remoteSecurity.sudoBlockedTooltip')
+    ? sudoBlockedHint
     : isSandboxGloballyBlocked
       ? t('ai.composer.remoteSecurity.sandboxGlobalOffTooltip')
       : isSudoRunnerActive
@@ -133,13 +340,6 @@ export function RemoteHostSecurityPopover({
             ? 'ai.composer.remoteSandbox.activeTooltip'
             : 'ai.composer.remoteSandbox.offTooltip',
         );
-  const sudoBlockedHint = managedByOtherProfile
-    ? t('connection.security.sudoOtherProfileHint', { profile: managedByOtherProfile })
-    : isSudoRunnerEmpty
-      ? t('connection.security.sudoRunnerEmptyHint')
-      : isRootUser
-        ? t('connection.security.sudoRootBlockingHint')
-        : t('connection.security.sudoDraftBlockingHint');
   const hostDisplay = profile.host.includes(':') ? `[${profile.host}]` : profile.host;
 
   return (
@@ -357,16 +557,16 @@ export function RemoteHostSecurityPopover({
         open={sandboxOpen}
         onOpenChange={setSandboxOpen}
         renderTrigger={false}
-        onSaved={(policy) => setSandboxPolicy(policy)}
+        onSaved={handleSandboxSaved}
       />
 
       <ConnectionSudoPolicyDialog
-        key={`sudo-${profile.id}`}
-        profileId={profile.id}
+        key={`sudo-${sudoDialogProfileId}`}
+        profileId={sudoDialogProfileId}
         open={sudoOpen}
         onOpenChange={setSudoOpen}
         renderTrigger={false}
-        onSaved={(summary) => setSudoSummary(summary)}
+        onSaved={handleSudoSaved}
       />
     </>
   );

@@ -187,6 +187,114 @@
     }
 
     #[test]
+    fn resolve_managed_sudo_state_classifies_block_reasons_accurately() {
+        use crate::agent_runtime::tool_pipeline::{
+            ManagedSudoBlockReason, ManagedSudoRuntimeState,
+        };
+        use crate::models::{ProfileAuthMethod, ProfileRow};
+        use crate::sudo_policy::{SaveProfileSudoPolicy, SudoOperation, SudoRunner};
+
+        let temp = tempfile::tempdir().unwrap();
+        let database = Database::open(&temp.path().join("db")).unwrap();
+        let profile = ProfileRow {
+            id: "profile-remote".into(),
+            name: "Primary Remote".into(),
+            host: "fixture.example".into(),
+            port: 22,
+            username: "tester".into(),
+            auth_method: ProfileAuthMethod::Password,
+            keychain_key_id: None,
+            jump_host_config: None,
+            organization_json: None,
+            created_at: 1,
+            updated_at: 1,
+        };
+        let sibling = ProfileRow {
+            id: "profile-sibling".into(),
+            name: "Sibling Remote".into(),
+            ..profile.clone()
+        };
+        database.insert_profile(&profile).unwrap();
+        database.insert_profile(&sibling).unwrap();
+
+        let primary_target = remote_target();
+        let mut sibling_target = remote_target();
+        sibling_target.profile_id = Some(sibling.id.clone());
+
+        assert_eq!(
+            resolve_managed_sudo_state(&database, &primary_target),
+            ManagedSudoRuntimeState::None
+        );
+
+        let initial = database.profile_sudo_policy(&profile.id).unwrap();
+        let op = SudoOperation {
+            id: "check-nginx".into(),
+            label: "Check nginx".into(),
+            command: "/usr/sbin/nginx -t".into(),
+        };
+        database
+            .save_profile_sudo_policy(
+                &profile.id,
+                SaveProfileSudoPolicy {
+                    profile_binding: initial.profile_binding,
+                    revision: initial.revision,
+                    runner: None,
+                    operations: vec![op.clone()],
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            resolve_managed_sudo_state(&database, &primary_target),
+            ManagedSudoRuntimeState::Blocked(ManagedSudoBlockReason::RunnerNotEnabled)
+        );
+        assert_eq!(
+            resolve_managed_sudo_state(&database, &sibling_target),
+            ManagedSudoRuntimeState::Blocked(ManagedSudoBlockReason::ManagedByOtherProfile(
+                "Primary Remote".into()
+            ))
+        );
+
+        let with_ops = database.profile_sudo_policy(&profile.id).unwrap();
+        let runner = SudoRunner {
+            port: 2223,
+            username: "shellspan-runner".into(),
+            host_key_sha256: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
+        };
+        database
+            .save_profile_sudo_policy(
+                &profile.id,
+                SaveProfileSudoPolicy {
+                    profile_binding: with_ops.profile_binding,
+                    revision: with_ops.revision,
+                    runner: Some(runner.clone()),
+                    operations: vec![],
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            resolve_managed_sudo_state(&database, &primary_target),
+            ManagedSudoRuntimeState::Blocked(ManagedSudoBlockReason::NoConfiguredOperations)
+        );
+
+        let with_runner = database.profile_sudo_policy(&profile.id).unwrap();
+        database
+            .save_profile_sudo_policy(
+                &profile.id,
+                SaveProfileSudoPolicy {
+                    profile_binding: with_runner.profile_binding,
+                    revision: with_runner.revision,
+                    runner: Some(runner),
+                    operations: vec![op.clone()],
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            resolve_managed_sudo_state(&database, &primary_target),
+            ManagedSudoRuntimeState::Active(vec![op])
+        );
+    }
+
+    #[test]
     fn terminal_alias_is_strict_and_cannot_supply_effect_or_execution_policy() {
         let target = target_native(&local_target()).unwrap();
         let (name, arguments) = normalize_arguments(

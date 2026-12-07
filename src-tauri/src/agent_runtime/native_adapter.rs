@@ -178,6 +178,55 @@ struct McpCallArguments {
     arguments: Value,
 }
 
+fn resolve_managed_sudo_state(
+    database: &Database,
+    target: &AgentSessionTarget,
+) -> super::tool_pipeline::ManagedSudoRuntimeState {
+    use super::tool_pipeline::{ManagedSudoBlockReason, ManagedSudoRuntimeState};
+    let Ok(native) = target_native(target) else {
+        return ManagedSudoRuntimeState::None;
+    };
+    let AgentToolTargetNative::Remote {
+        host,
+        port,
+        username,
+        ..
+    } = &native
+    else {
+        return ManagedSudoRuntimeState::None;
+    };
+    if let Ok(policy) = crate::sudo_policy::policy_for_target(database, &native) {
+        let is_root = policy.username.trim().eq_ignore_ascii_case("root");
+        if !is_root && policy.runner.is_some() && !policy.operations.is_empty() {
+            return ManagedSudoRuntimeState::Active(policy.operations);
+        }
+        if is_root && (policy.runner.is_some() || !policy.operations.is_empty()) {
+            return ManagedSudoRuntimeState::Blocked(ManagedSudoBlockReason::RootAccountPolicy);
+        }
+        if policy.runner.is_some() && policy.operations.is_empty() {
+            return ManagedSudoRuntimeState::Blocked(
+                ManagedSudoBlockReason::NoConfiguredOperations,
+            );
+        }
+        if policy.runner.is_none() && !policy.operations.is_empty() {
+            return ManagedSudoRuntimeState::Blocked(ManagedSudoBlockReason::RunnerNotEnabled);
+        }
+        if let Some(other_profile) = policy.managed_by_other_profile {
+            return ManagedSudoRuntimeState::Blocked(
+                ManagedSudoBlockReason::ManagedByOtherProfile(other_profile),
+            );
+        }
+    }
+    if database
+        .is_managed_sudo_account(host, *port, username)
+        .unwrap_or(false)
+    {
+        ManagedSudoRuntimeState::Blocked(ManagedSudoBlockReason::Unavailable)
+    } else {
+        ManagedSudoRuntimeState::None
+    }
+}
+
 impl NativeToolRuntime for NativeToolAdapter {
     fn configured_sudo_operations(
         &self,
@@ -212,6 +261,13 @@ impl NativeToolRuntime for NativeToolAdapter {
                 _ => Ok(false),
             })
             .unwrap_or(false)
+    }
+
+    fn managed_sudo_state(
+        &self,
+        target: &AgentSessionTarget,
+    ) -> super::tool_pipeline::ManagedSudoRuntimeState {
+        resolve_managed_sudo_state(&self.services.database, target)
     }
 
     fn remote_sandbox_state(

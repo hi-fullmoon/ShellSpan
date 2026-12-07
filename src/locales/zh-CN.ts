@@ -2147,7 +2147,7 @@ export default {
   'ai.composer.remoteSandbox.offTooltip': '当前远端主机尚未启用 Agent 沙箱，点击配置只读排障或 Bubblewrap 隔离。',
   'ai.composer.remoteSandbox.activeTooltip': '当前远端主机已启用 Agent 沙箱隔离，点击查看或修改配置。',
   'ai.composer.remoteSecurity.sudoBlocked': '受管锁定',
-  'ai.composer.remoteSecurity.sudoBlockedTooltip': '当前主机存在未启用执行器的提权操作名单，普通 Agent 工具已停用。点击管理或清空提权配置。',
+  'ai.composer.remoteSecurity.sudoBlockedTooltip': '当前连接的受限提权策略没有可用操作，普通 Agent 工具已停用。点击管理或清空提权配置。',
   'ai.composer.remoteSecurity.runnerOnly': '受限提权',
   'ai.composer.remoteSecurity.runnerOnlyTooltip': '当前主机处于受限提权模式，普通 Agent 工具已停用，仅允许执行已配置的提权操作。点击查看配置。',
   'ai.composer.remoteSecurity.sandboxGlobalOff': '沙箱总开关已关',
