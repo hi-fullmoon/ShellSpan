@@ -7,6 +7,7 @@ import {
   aiConversationNodeRenderers,
   type AiConversationNodeRendererMap,
 } from '@/components/ai/workspace/ai-conversation-node-seat';
+import { AiFailureRecoveryContext } from '@/components/ai/workspace/ai-failure-recovery';
 import { AiToolRow, classifyAiTool } from '@/components/ai/workspace/ai-tool-presentation';
 import { projectAgentChatNodes } from '@/lib/ai/conversation-projection';
 import type { AiConversationNodeOf } from '@/lib/ai/conversation-node';
@@ -172,10 +173,12 @@ describe('AiConversationNodeList', () => {
       'The model still reached its output limit after reducing the step size. Saved changes were kept; unfinished tool calls were not executed. Check the model output limit in provider settings before continuing.',
     )).toBeVisible();
     expect(screen.queryByText(/maxAttempts/)).not.toBeInTheDocument();
-    expect(container.querySelector('.ai-turn-error')).toHaveClass('grid-cols-[16px_minmax(0,1fr)_auto]', 'gap-1');
-    expect(container.querySelector('.ai-turn-error strong')).toBeNull();
+    const alert = container.querySelector<HTMLElement>('.ai-turn-error');
+    expect(alert).toHaveAttribute('role', 'alert');
+    expect(alert?.querySelector('.ai-turn-error-title')).toHaveTextContent('Request failed');
     const details = screen.getByRole('button', { name: 'View error details' });
     expect(details).toHaveAttribute('aria-expanded', 'false');
+    expect(details).toHaveClass('ai-disclosure-row');
     fireEvent.click(details);
     expect(details).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByText(message)).toBeVisible();
@@ -186,6 +189,62 @@ describe('AiConversationNodeList', () => {
     expect(getComputedStyle(panel!).transitionProperty).toBe('height, opacity');
     fireEvent.click(details);
     expect(details).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('keeps errors collapsed to a single disclosure row with inline recovery actions and expands full details on click', () => {
+    const error: AiConversationNodeOf<'error'> = {
+      kind: 'error',
+      key: 'error:layout-order',
+      sourceKind: 'agent',
+      sessionId: 'session-layout',
+      turnId: 'turn-layout',
+      stepId: 'step-layout',
+      firstSeq: 1,
+      lastSeq: 1,
+      timestamp: '2026-09-18T00:00:00.000Z',
+      scope: 'session',
+      message: 'terminal target unavailable',
+      code: 'TERMINAL_DISCONNECTED',
+      state: 'failed',
+    };
+
+    const { container, rerender } = render(
+      <AiFailureRecoveryContext.Provider value={{
+        recovery: { turnId: 'turn-layout', kind: 'input' },
+        busy: false,
+      }}>
+        <AiConversationNodeList nodes={[error]} />
+      </AiFailureRecoveryContext.Provider>,
+    );
+
+    const detailsButton = screen.getByRole('button', { name: 'View error details' });
+    expect(detailsButton).toHaveAttribute('aria-expanded', 'false');
+    expect(container.querySelector('[data-ai-recovery-hint]')).toBeNull();
+    fireEvent.click(detailsButton);
+    expect(detailsButton).toHaveAttribute('aria-expanded', 'true');
+    const detailsBody = container.querySelector<HTMLElement>('[data-ai-error-details-body]');
+    const hint = container.querySelector<HTMLElement>('[data-ai-recovery-hint]');
+    const raw = container.querySelector<HTMLElement>('.ai-turn-error-raw');
+    expect(detailsBody).toBeVisible();
+    expect(hint).toBeVisible();
+    expect(raw).toBeVisible();
+    expect(hint!.compareDocumentPosition(raw!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    rerender(
+      <AiFailureRecoveryContext.Provider value={{
+        recovery: { turnId: 'turn-layout', kind: 'verify', uncertainEffects: true },
+        busy: false,
+        inspectReadOnlyRemote: true,
+        onInspectReadOnly: () => {},
+      }}>
+        <AiConversationNodeList nodes={[error]} />
+      </AiFailureRecoveryContext.Provider>,
+    );
+
+    const inspectButton = screen.getByRole('button', { name: 'Inspect remote state (read-only)' });
+    const actions = container.querySelector<HTMLElement>('[data-ai-error-actions]');
+    expect(inspectButton).toBeVisible();
+    expect(actions).toContainElement(inspectButton);
   });
 
   it('renders a localized step-limit message without falling back to generic configuration guidance', () => {

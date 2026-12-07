@@ -42,7 +42,7 @@ import { AiTurnFooter } from './ai-turn-footer';
 import { AiProcessingStatus } from './ai-processing-status';
 import { AiCompactionStatus } from './ai-compaction-status';
 import { AiQuestionHistory } from './ai-question-panel';
-import { AiFailureRecoveryAction } from './ai-failure-recovery';
+import { AiFailureRecoveryButtons, AiFailureRecoveryHint } from './ai-failure-recovery';
 import { AiNoticeAction } from './ai-notice-action';
 import { AiFailedDraftRecovery, AiFailedDraftRecoveryContext, failedDraftForMessage } from './ai-failed-draft-recovery';
 import { isReadingProcess, processDisclosureKey, processFoldsOnCompletion, setProcessPanelHeightTiming, storeProcessDisclosure, useProcessDisclosure } from './ai-process-disclosure';
@@ -656,6 +656,7 @@ function errorNodeMessage(
 
 function ErrorNodeView({ node }: { readonly node: AiConversationNodeOf<'error'> }) {
   const { t } = useI18n();
+  const [open, setOpen] = useState(false);
   if (node.state === 'cancelled') {
     return (
       <div className="ai-transcript-notice flex h-6 min-w-0 items-center gap-0" data-variant="cancelled" role="status">
@@ -666,26 +667,61 @@ function ErrorNodeView({ node }: { readonly node: AiConversationNodeOf<'error'> 
       </div>
     );
   }
+  const summary = errorNodeMessage(node, t);
+  const showRawDetails = node.message !== summary || Boolean(node.code);
   return (
-    <div className="ai-turn-error grid min-w-0 grid-cols-[16px_minmax(0,1fr)_auto] items-start gap-1 py-0.5" role="alert">
-      <CircleAlertIcon aria-hidden="true" />
-      <div className="ai-turn-error-copy block min-w-0 translate-y-px [overflow-wrap:anywhere]">
-        <span className="ai-turn-error-title mr-1.5">{t('ai.requestFailed')}</span>
-        <span>{errorNodeMessage(node, t)}</span>
-        <Collapsible className="ai-error-details">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-            <CollapsibleTrigger render={<AiNoticeAction className="text-xs text-muted-foreground" />}>{t('ai.error.details')}</CollapsibleTrigger>
-            <AiFailureRecoveryAction turnId={node.turnId} />
-          </div>
-          <CollapsibleContent>
-            <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-              {node.message}
-              {node.code && <code className="block">{node.code}</code>}
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
+    <Collapsible
+      open={open}
+      onOpenChange={setOpen}
+      className="ai-turn-error ai-error-details min-w-0 max-w-full"
+      role="alert"
+      data-expanded={open || undefined}
+    >
+      <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+        <CollapsibleTrigger
+          render={
+            <Button
+              type="button"
+              variant="plain"
+              size="sm"
+              className={cn(AI_DISCLOSURE_ROW_CLASS, 'w-auto min-w-[min(140px,100%)] flex-1')}
+              aria-label={t('ai.error.details')}
+              aria-expanded={open}
+            />
+          }
+        >
+          <span className={AI_DISCLOSURE_LEADING_CLASS} aria-hidden="true">
+            <CircleAlertIcon />
+            <ChevronDownIcon className="ai-disclosure-chevron" />
+          </span>
+          <span className={cn(AI_DISCLOSURE_TITLE_CLASS, 'ai-turn-error-title ai-turn-error-copy')}>
+            {t('ai.requestFailed')}
+          </span>
+          <span className={AI_DISCLOSURE_SEPARATOR_CLASS} aria-hidden="true" />
+          <span className={AI_DISCLOSURE_SUMMARY_CLASS}>{summary}</span>
+        </CollapsibleTrigger>
+        <div data-ai-error-actions="" className="flex shrink-0 items-center gap-2.5 empty:hidden">
+          <AiFailureRecoveryButtons turnId={node.turnId} />
+        </div>
       </div>
-    </div>
+      <CollapsibleContent>
+        <div className="pt-1 pl-5">
+          <div
+            data-ai-error-details-body=""
+            className="ai-turn-error-details flex flex-col gap-1.5 px-3 py-2.5 [overflow-wrap:anywhere]"
+          >
+            <div className="ai-turn-error-message text-xs leading-[18px]">{summary}</div>
+            <AiFailureRecoveryHint turnId={node.turnId} />
+            {showRawDetails && (
+              <div className="ai-turn-error-raw max-h-48 overflow-y-auto border-t pt-1.5 whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
+                {node.message}
+                {node.code && <code className="mt-1 block">{node.code}</code>}
+              </div>
+            )}
+          </div>
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 

@@ -12,9 +12,8 @@ export const AiFailureRecoveryContext = createContext<{
   inspectReadOnlyRemote?: boolean;
 } | null>(null);
 
-export function AiFailureRecoveryAction({ turnId }: { readonly turnId: string | null }): React.ReactNode {
+function useFailureRecoveryState(turnId: string | null, trackCooldown = false) {
   const context = useContext(AiFailureRecoveryContext);
-  const { t } = useI18n();
   const [now, setNow] = useState(Date.now);
   const recovery = context?.recovery?.turnId === turnId ? context.recovery : null;
   const isRetry = recovery?.kind === 'retry';
@@ -34,6 +33,7 @@ export function AiFailureRecoveryAction({ turnId }: { readonly turnId: string | 
     };
   }, [isRetry]);
   useEffect(() => {
+    if (!trackCooldown) return;
     setNow(Date.now());
     if (retryAt === undefined || retryAt <= Date.now()) return;
     const timer = setInterval(() => {
@@ -42,42 +42,64 @@ export function AiFailureRecoveryAction({ turnId }: { readonly turnId: string | 
       if (time >= retryAt) clearInterval(timer);
     }, 1000);
     return () => clearInterval(timer);
-  }, [retryAt]);
+  }, [retryAt, trackCooldown]);
+  return { context, recovery, now, retryAt, offline };
+}
+
+export function AiFailureRecoveryHint({ turnId }: { readonly turnId: string | null }): React.ReactNode {
+  const { t } = useI18n();
+  const { context, recovery, offline } = useFailureRecoveryState(turnId);
   if (!context || !recovery) return null;
   if (recovery.kind === 'verify' || recovery.kind === 'input') {
-    const showInspect = recovery.kind === 'verify'
-      && Boolean(recovery.uncertainEffects)
-      && Boolean(context.onInspectReadOnly);
     return (
-      <>
-        {showInspect && (
-          <AiNoticeAction
-            data-ai-inspect-readonly=""
-            className="text-xs"
-            disabled={context.busy}
-            aria-busy={context.busy || undefined}
-            onClick={context.onInspectReadOnly}
-          >
-            {t(context.inspectReadOnlyRemote === false
-              ? 'ai.error.recovery.inspectReadOnlyLocal'
-              : 'ai.error.recovery.inspectReadOnly')}
-          </AiNoticeAction>
-        )}
-        <span className="block basis-full text-muted-foreground">
-          {t(recovery.kind === 'verify' ? 'ai.error.recovery.verify' : 'ai.error.recovery.input')}
-        </span>
-      </>
+      <div data-ai-recovery-hint="" className="text-xs leading-[18px] text-muted-foreground">
+        {t(recovery.kind === 'verify' ? 'ai.error.recovery.verify' : 'ai.error.recovery.input')}
+      </div>
     );
   }
+  if (recovery.kind === 'retry' && context.onRetry && offline) {
+    return (
+      <div data-ai-offline-hint="" data-ai-recovery-hint="" className="text-xs leading-[18px] text-muted-foreground">
+        {t('ai.error.recovery.offline')}
+      </div>
+    );
+  }
+  return null;
+}
+
+export function AiFailureRecoveryButtons({ turnId }: { readonly turnId: string | null }): React.ReactNode {
+  const { t } = useI18n();
+  const { context, recovery, now, retryAt, offline } = useFailureRecoveryState(turnId, true);
+  if (!context || !recovery) return null;
+  if (recovery.kind === 'verify') {
+    const showInspect = Boolean(recovery.uncertainEffects) && Boolean(context.onInspectReadOnly);
+    if (!showInspect) return null;
+    return (
+      <AiNoticeAction
+        data-ai-inspect-readonly=""
+        className="text-xs text-foreground"
+        disabled={context.busy}
+        aria-busy={context.busy || undefined}
+        onClick={context.onInspectReadOnly}
+      >
+        {t(context.inspectReadOnlyRemote === false
+          ? 'ai.error.recovery.inspectReadOnlyLocal'
+          : 'ai.error.recovery.inspectReadOnly')}
+      </AiNoticeAction>
+    );
+  }
+  if (recovery.kind === 'input') return null;
   if (recovery.kind === 'settings') {
-    return context.onSettings && <AiNoticeAction className="text-xs" disabled={context.busy} onClick={context.onSettings}>
-      {t('ai.error.recovery.settings')}
-    </AiNoticeAction>;
+    return context.onSettings && (
+      <AiNoticeAction className="text-xs text-foreground" disabled={context.busy} onClick={context.onSettings}>
+        {t('ai.error.recovery.settings')}
+      </AiNoticeAction>
+    );
   }
   if (!context.onRetry) return null;
   const seconds = Math.max(0, Math.ceil(((retryAt ?? 0) - now) / 1000));
   const retryButton = (
-    <AiNoticeAction className="text-xs" disabled={context.busy || seconds > 0}
+    <AiNoticeAction className="text-xs text-foreground" disabled={context.busy || seconds > 0}
       aria-busy={context.busy || undefined} onClick={() => context.onRetry?.(recovery.turnId)}>
       {context.busy
         ? t('ai.error.recovery.retrying')
@@ -87,25 +109,27 @@ export function AiFailureRecoveryAction({ turnId }: { readonly turnId: string | 
     </AiNoticeAction>
   );
   const showSettingsHint = Boolean(recovery.networkFailure && context.onSettings && !offline);
-  if (!offline && !showSettingsHint) return retryButton;
+  if (!showSettingsHint) return retryButton;
   return (
     <>
       {retryButton}
-      {showSettingsHint && (
-        <AiNoticeAction
-          data-ai-check-model=""
-          className="text-xs text-muted-foreground hover:text-foreground"
-          disabled={context.busy}
-          onClick={context.onSettings}
-        >
-          {t('ai.error.recovery.checkModelOrProxy')}
-        </AiNoticeAction>
-      )}
-      {offline && (
-        <span data-ai-offline-hint="" className="block basis-full text-muted-foreground">
-          {t('ai.error.recovery.offline')}
-        </span>
-      )}
+      <AiNoticeAction
+        data-ai-check-model=""
+        className="text-xs text-muted-foreground hover:text-foreground"
+        disabled={context.busy}
+        onClick={context.onSettings}
+      >
+        {t('ai.error.recovery.checkModelOrProxy')}
+      </AiNoticeAction>
+    </>
+  );
+}
+
+export function AiFailureRecoveryAction({ turnId }: { readonly turnId: string | null }): React.ReactNode {
+  return (
+    <>
+      <AiFailureRecoveryButtons turnId={turnId} />
+      <AiFailureRecoveryHint turnId={turnId} />
     </>
   );
 }

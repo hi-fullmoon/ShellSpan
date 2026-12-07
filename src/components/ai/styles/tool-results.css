@@ -390,29 +390,43 @@
   color: var(--ai-text-muted);
 }
 
-.ai-turn-error {
+.ai-turn-error[data-ai-failed-draft] {
   font-size: 13px;
   line-height: 20px;
 }
 
-.ai-turn-error > svg {
-  /* The adjacent copy is shifted down by 1px. */
-  margin-top: 4px;
+.ai-turn-error[data-ai-failed-draft] > svg {
+  margin-top: 0;
   justify-self: end;
   color: var(--ai-error);
 }
 
-.ai-turn-error[data-ai-failed-draft] > svg {
-  margin-top: 0;
-}
-
-.ai-turn-error-copy .ai-turn-error-title {
+.ai-turn-error .ai-disclosure-leading,
+.ai-turn-error .ai-disclosure-row[aria-expanded]:is(:hover, :focus-visible) > .ai-disclosure-leading,
+.ai-turn-error .ai-turn-error-title,
+.ai-turn-error .ai-disclosure-row[aria-expanded]:is(:hover, :focus-visible) .ai-turn-error-title {
   color: var(--ai-error);
-  font-weight: 400;
 }
 
-.ai-turn-error-copy span {
+.ai-turn-error .ai-disclosure-row[aria-expanded]:is(:hover, :focus-visible) .ai-disclosure-summary {
   color: var(--ai-text-secondary);
+}
+
+.ai-turn-error-details {
+  border: 1px solid var(--ai-border-soft);
+  border-radius: var(--ai-content-radius);
+  background: var(--ai-code-block);
+  color: var(--ai-text-muted);
+}
+
+.ai-turn-error-message {
+  color: var(--ai-text-secondary);
+}
+
+.ai-turn-error-raw {
+  border-color: var(--ai-border-soft);
+  color: var(--ai-text-muted);
+  font: var(--ai-font-markdown-code-block-small);
 }
 
 .ai-turn-error code {
