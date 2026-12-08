@@ -674,3 +674,46 @@
         assert!(result.is_err());
         assert_eq!(fs::read_to_string(&outside).unwrap(), "original-outside");
     }
+
+    #[test]
+    fn creates_local_file_and_directory_and_rejects_invalid_names() {
+        let temp = TempDir::new().unwrap();
+        let dir = temp.path().to_string_lossy().to_string();
+
+        let created_file = create_local_entry_blocking(
+            dir.clone(),
+            "notes.md".to_string(),
+            CreateRemoteEntryKind::File,
+        )
+        .unwrap();
+        assert!(Path::new(&created_file).is_file());
+
+        let created_dir = create_local_entry_blocking(
+            dir.clone(),
+            "assets".to_string(),
+            CreateRemoteEntryKind::Directory,
+        )
+        .unwrap();
+        assert!(Path::new(&created_dir).is_dir());
+
+        assert!(create_local_entry_blocking(
+            dir.clone(),
+            "notes.md".to_string(),
+            CreateRemoteEntryKind::File
+        )
+        .is_err());
+        for invalid in ["", "  ", ".", "..", "a/b", "a\\b"] {
+            assert!(create_local_entry_blocking(
+                dir.clone(),
+                invalid.to_string(),
+                CreateRemoteEntryKind::File
+            )
+            .is_err());
+        }
+        assert!(create_local_entry_blocking(
+            temp.path().join("missing").to_string_lossy().to_string(),
+            "ok.txt".to_string(),
+            CreateRemoteEntryKind::File
+        )
+        .is_err());
+    }

@@ -75,8 +75,8 @@ pub(crate) use connection::{
 };
 pub(crate) use identity_cache::RemoteIdentityCache;
 pub(crate) use local_fs::{
-    copy_local_paths_blocking, paste_local_paths_blocking, read_local_file_blocking,
-    rename_local_path_blocking, trash_local_paths_blocking,
+    copy_local_paths_blocking, create_local_entry_blocking, paste_local_paths_blocking,
+    read_local_file_blocking, rename_local_path_blocking, trash_local_paths_blocking,
 };
 pub(crate) use path_utils::{portable_local_path, posix_join, shellspan_data_dir};
 pub(crate) use remote_fs::{
@@ -707,6 +707,7 @@ pub fn run() {
             commands::cancel_remote_copy,
             commands::upload_local_paths,
             commands::copy_local_paths,
+            commands::create_local_entry,
             commands::rename_local_path,
             commands::paste_local_paths,
             commands::trash_local_paths,

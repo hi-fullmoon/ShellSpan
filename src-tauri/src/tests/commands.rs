@@ -1,8 +1,9 @@
     #[cfg(target_os = "macos")]
     use super::configure_local_terminal_home;
     use super::{
-        collect_local_output_batch, configure_local_terminal_environment, detect_key_type,
-        expand_home_path, process_profile_avatar, remove_failed_session_registration,
+        collect_local_output_batch, configure_local_terminal_cwd,
+        configure_local_terminal_environment, detect_key_type, expand_home_path,
+        process_profile_avatar, remove_failed_session_registration,
         should_prepare_remote_integration, should_release_local_startup_output,
         visible_command_integration_presentation, wait_for_local_worker_activity,
         LocalWorkerActivity, LOCAL_OUTPUT_DRAIN_BUDGET, LOCAL_OUTPUT_QUEUE_CAPACITY,
@@ -141,6 +142,23 @@
         assert!(super::reveal_path(missing)
             .unwrap_err()
             .contains("path does not exist"));
+    }
+
+    #[test]
+    fn configure_local_terminal_cwd_validates_and_applies_directory() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut command = CommandBuilder::new("sh");
+
+        configure_local_terminal_cwd(&mut command, None).unwrap();
+        configure_local_terminal_cwd(&mut command, Some("   ")).unwrap();
+        assert!(command.get_cwd().is_none());
+
+        assert!(configure_local_terminal_cwd(&mut command, Some("relative/dir")).is_err());
+        let missing = temp.path().join("missing");
+        assert!(configure_local_terminal_cwd(&mut command, missing.to_str()).is_err());
+
+        configure_local_terminal_cwd(&mut command, temp.path().to_str()).unwrap();
+        assert!(command.get_cwd().is_some());
     }
 
     #[cfg(target_os = "windows")]

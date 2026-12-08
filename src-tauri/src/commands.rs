@@ -7,7 +7,7 @@ use crate::directory_request_registry::{
 use crate::models::{
     AuthMethod, ClosedReasonKind, ConnectionError, ConnectionPreflightRequest,
     ConnectionPreflightResult, CopyLocalPathsRequest, CopyRemotePathRequest,
-    CopyRemoteToRemoteRequest, CreateRemoteEntryRequest, CreateSessionError,
+    CopyRemoteToRemoteRequest, CreateRemoteEntryKind, CreateRemoteEntryRequest, CreateSessionError,
     DeleteRemotePathRequest, DownloadRemotePathsRequest, HostKeyCheckRequest, HostKeyCheckResult,
     JumpHostConfig, KeyCredentialSummary, KnownHostEntry, LocalDirectoryListing, LocalFileEntry,
     LocalTerminalProfile, LogFileInfo, ManagedSession, OpenRemoteFileRequest,
@@ -845,6 +845,7 @@ pub(crate) async fn create_local_session(
     replaces_session_id: Option<String>,
     native_input_protocol: Option<String>,
     local_profile: Option<LocalTerminalProfile>,
+    working_directory: Option<String>,
 ) -> Result<SessionSummary, String> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -856,6 +857,7 @@ pub(crate) async fn create_local_session(
             replaces_session_id,
             native_input_protocol,
             local_profile,
+            working_directory,
             None,
         )
     })
@@ -907,6 +909,7 @@ pub(crate) async fn open_local_sandbox_terminal(
                 replaces_session_id,
                 Some(crate::terminal_command::protocol::PROTOCOL.to_string()),
                 None,
+                None,
                 Some(agent_session_id),
             )
         })
@@ -934,6 +937,7 @@ fn create_local_session_blocking(
     replaces_session_id: Option<String>,
     native_input_protocol: Option<String>,
     local_profile: Option<LocalTerminalProfile>,
+    working_directory: Option<String>,
     sandbox_agent_session_id: Option<String>,
 ) -> Result<SessionSummary, String> {
     #[cfg(windows)]
@@ -1206,6 +1210,7 @@ fn create_local_session_blocking(
             home
         };
         configure_local_terminal_home(&mut cmd, home.as_deref())?;
+        configure_local_terminal_cwd(&mut cmd, working_directory.as_deref())?;
         if let Some(native) = prepared_native.as_ref() {
             native.configure(&mut cmd)?;
         }
@@ -1228,6 +1233,7 @@ fn create_local_session_blocking(
         }
         let home = std::env::var_os("SHELLSPAN_LOCAL_HOME");
         configure_local_terminal_home(&mut command, home.as_deref())?;
+        configure_local_terminal_cwd(&mut command, working_directory.as_deref())?;
         #[cfg(any(unix, windows))]
         if let Some(native) = prepared_native.as_ref() {
             native.configure(&mut command)?;
@@ -3207,6 +3213,24 @@ pub(crate) async fn copy_local_paths(request: CopyLocalPathsRequest) -> Result<(
 }
 
 #[tauri::command]
+pub(crate) async fn create_local_entry(
+    directory: String,
+    name: String,
+    kind: CreateRemoteEntryKind,
+) -> Result<String, String> {
+    info!("Creating local entry directory={directory} name={name} kind={kind:?}");
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        crate::create_local_entry_blocking(directory, name, kind)
+    })
+    .await
+    .map_err(|error| format!("failed to join create local entry task: {error}"))?;
+    if let Err(error) = &result {
+        warn!("Create local entry failed: {error}");
+    }
+    result
+}
+
+#[tauri::command]
 pub(crate) async fn rename_local_path(path: String, new_name: String) -> Result<(), String> {
     info!("Renaming local path path={path} new_name={new_name}");
     let result = tauri::async_runtime::spawn_blocking(move || {
@@ -4520,68 +4544,7 @@ pub(crate) fn list_known_hosts(app: AppHandle) -> Result<Vec<KnownHostEntry>, St
         warn!("Failed to parse known hosts file: {error}");
     }
 
-    let mut entries = Vec::new();
-    for line in content.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() < 3 {
-            continue;
-        }
-
-        let host_port = parts[0];
-        let key_type_name = parts[1];
-        let key_b64 = parts[2];
-
-        let (host, port) = if let Some(stripped) = host_port.strip_prefix('[') {
-            if let Some((host, port)) = stripped.split_once("]:") {
-                let port = port.parse::<u16>().unwrap_or(22);
-                (host.to_string(), port)
-            } else {
-                continue;
-            }
-        } else {
-            (host_port.to_string(), 22)
-        };
-
-        let key = match base64::engine::general_purpose::STANDARD.decode(key_b64) {
-            Ok(key) => key,
-            Err(_) => continue,
-        };
-
-        let key_type = match key_type_name {
-            "ssh-rsa" => ssh2::HostKeyType::Rsa,
-            "ssh-dss" => ssh2::HostKeyType::Dss,
-            "ecdsa-sha2-nistp256" => ssh2::HostKeyType::Ecdsa256,
-            "ecdsa-sha2-nistp384" => ssh2::HostKeyType::Ecdsa384,
-            "ecdsa-sha2-nistp521" => ssh2::HostKeyType::Ecdsa521,
-            "ssh-ed25519" => ssh2::HostKeyType::Ed25519,
-            _ => ssh2::HostKeyType::Unknown,
-        };
-
-        let fingerprint = crate::known_hosts::compute_fingerprint(&key, key_type);
-        let type_prefix = match key_type {
-            ssh2::HostKeyType::Rsa => "RSA",
-            ssh2::HostKeyType::Dss => "DSA",
-            ssh2::HostKeyType::Ecdsa256
-            | ssh2::HostKeyType::Ecdsa384
-            | ssh2::HostKeyType::Ecdsa521 => "ECDSA",
-            ssh2::HostKeyType::Ed25519 => "ED25519",
-            ssh2::HostKeyType::Unknown => "UNKNOWN",
-        };
-
-        entries.push(KnownHostEntry {
-            host,
-            port,
-            fingerprint,
-            key_type: type_prefix.to_string(),
-        });
-    }
-
-    Ok(entries)
+    Ok(crate::known_hosts::parse_known_hosts_content(&content))
 }
 
 #[tauri::command]
@@ -4861,6 +4824,21 @@ fn configure_local_terminal_home(
         command.env("HOME", home);
         command.cwd(path);
     }
+    Ok(())
+}
+
+fn configure_local_terminal_cwd(
+    command: &mut CommandBuilder,
+    working_directory: Option<&str>,
+) -> Result<(), String> {
+    let Some(raw) = working_directory.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(());
+    };
+    let path = crate::local_fs::normalize_local_os_path(raw);
+    if !path.is_absolute() || !path.is_dir() {
+        return Err("working directory must be an existing absolute directory".into());
+    }
+    command.cwd(path);
     Ok(())
 }
 

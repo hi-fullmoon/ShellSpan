@@ -1,4 +1,6 @@
-use crate::models::{CopyLocalPathsRequest, ReadRemoteFileResponse, UploadConflictPolicy};
+use crate::models::{
+    CopyLocalPathsRequest, CreateRemoteEntryKind, ReadRemoteFileResponse, UploadConflictPolicy,
+};
 use crate::path_utils::portable_local_path;
 use crate::remote_fs::{
     decode_file_preview_text, preview_extension_requires_complete_file,
@@ -17,7 +19,7 @@ const MAX_LOCAL_RECURSION_DEPTH: u32 = 512;
 /// into path separators (which would turn a literal filename like `..\victim`
 /// into a directory traversal). On Windows, portable slash paths are accepted
 /// natively after stripping verbatim prefixes.
-fn normalize_local_os_path(path: &str) -> PathBuf {
+pub(crate) fn normalize_local_os_path(path: &str) -> PathBuf {
     #[cfg(windows)]
     {
         PathBuf::from(portable_local_path(Path::new(path)))
@@ -178,6 +180,46 @@ pub(crate) fn copy_local_paths_blocking(request: CopyLocalPathsRequest) -> Resul
     }
 
     Ok(())
+}
+
+pub(crate) fn create_local_entry_blocking(
+    directory: String,
+    name: String,
+    kind: CreateRemoteEntryKind,
+) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("name must not be empty".to_string());
+    }
+    if trimmed == "." || trimmed == ".." {
+        return Err("'.' and '..' are not valid file names".to_string());
+    }
+    if trimmed.contains('/') || trimmed.contains('\\') {
+        return Err("name must not contain path separators".to_string());
+    }
+    let dir = normalize_local_os_path(&directory);
+    if !dir.is_dir() {
+        return Err(format!("destination is not a directory: {}", dir.display()));
+    }
+    let target = dir.join(trimmed);
+    if fs::symlink_metadata(&target).is_ok() {
+        return Err(format!("an entry named {trimmed} already exists"));
+    }
+    match kind {
+        CreateRemoteEntryKind::Directory => {
+            fs::create_dir(&target).map_err(|error| {
+                format!("failed to create directory {}: {error}", target.display())
+            })?;
+        }
+        CreateRemoteEntryKind::File => {
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&target)
+                .map_err(|error| format!("failed to create file {}: {error}", target.display()))?;
+        }
+    }
+    Ok(portable_local_path(&target))
 }
 
 pub(crate) fn rename_local_path_blocking(path: String, new_name: String) -> Result<(), String> {
