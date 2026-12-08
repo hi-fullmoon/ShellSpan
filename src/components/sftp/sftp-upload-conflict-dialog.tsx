@@ -122,7 +122,7 @@ export const SftpUploadConflictDialog: React.FC<SftpUploadConflictDialogProps> =
           </DialogDescription>
         </DialogHeader>
 
-        <SftpDialogBody className="gap-3.5 px-5 py-3">
+        <SftpDialogBody className="gap-3.5 px-5 pt-3">
           <dl
             data-slot="conflict-details"
             className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 overflow-hidden"

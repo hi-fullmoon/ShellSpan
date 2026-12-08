@@ -440,7 +440,7 @@ export function FileCheckpointRollbackDialog({
             title={t('ai.checkpointRollback.title')}
             description={t('ai.checkpointRollback.description')}
           />
-          <div className="flex min-h-0 flex-1 flex-col px-4 pt-3 pb-2">
+          <div className="flex min-h-0 flex-1 flex-col px-4 pt-3 pb-1">
             <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(150px,38%)_minmax(0,1fr)] divide-y divide-app-border/70 overflow-hidden rounded-lg border border-app-border/80 bg-background sm:grid-cols-[276px_minmax(0,1fr)] sm:grid-rows-1 sm:divide-x sm:divide-y-0">
               <div className="flex min-h-0 min-w-0 flex-col bg-muted/15">
                 <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-app-border/60 bg-muted/30 px-3">
