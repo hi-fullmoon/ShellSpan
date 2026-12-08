@@ -246,12 +246,19 @@ export function useSftpPaneActions(
     remoteConnection.jumpHost?.passphrase,
   ]);
 
+  const showHiddenFiles = useAppStore((state) => state.sftpShowHiddenFiles);
   const selectedPaths = pane.selectedPaths;
   const selectedEntries = useMemo(() => {
     if (selectedPaths.length === 0) return [];
     const selectedSet = new Set(selectedPaths);
-    return entries.filter((entry) => selectedSet.has(entry.path));
-  }, [entries, selectedPaths]);
+    const revealPath = pane.revealRequest && selectedSet.has(pane.revealRequest.path)
+      ? pane.revealRequest.path
+      : undefined;
+    return entries.filter((entry) =>
+      selectedSet.has(entry.path)
+      && (showHiddenFiles || !entry.name.startsWith('.') || entry.path === revealPath),
+    );
+  }, [entries, pane.revealRequest, selectedPaths, showHiddenFiles]);
 
   const runAfterPathsIdle = useCallback(
     <T,>(
@@ -380,12 +387,13 @@ export function useSftpPaneActions(
     setPendingDangerousOpen(undefined);
   }, [cancelRemoteFilePreview]);
 
-  const showHiddenFiles = useAppStore((state) => state.sftpShowHiddenFiles);
   const previewableEntries = useMemo(
-    () =>
-      entries.filter(
-        (entry) => entry.kind === 'file' && (showHiddenFiles || !entry.name.startsWith('.')),
-      ),
+    () => {
+      const collator = typeof Intl !== 'undefined' ? new Intl.Collator(undefined) : null;
+      return entries
+        .filter((entry) => entry.kind === 'file' && (showHiddenFiles || !entry.name.startsWith('.')))
+        .sort((left, right) => (collator ? collator.compare(left.name, right.name) : left.name.localeCompare(right.name)));
+    },
     [entries, showHiddenFiles],
   );
   const previewNavigation = useMemo<SftpPreviewNavigation | undefined>(() => {

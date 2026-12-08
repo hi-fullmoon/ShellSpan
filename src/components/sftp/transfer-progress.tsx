@@ -167,8 +167,10 @@ export const TransferProgress: React.FC = () => {
   const retryableQueuedOps = otherOperations.filter((op) => op.status === 'failed' && Boolean(op.retry));
   const cancellableQueuedOps = otherOperations.filter((op) =>
     (op.cancel || op.status === 'pending')
+    && op.status !== 'failed'
     && op.status !== 'cancelling'
     && op.status !== 'cancelled'
+    && op.phase !== 'finalizing'
     && !isTransferComplete(op),
   );
   const finishedQueuedOps = otherOperations.filter((op) =>

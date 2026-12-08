@@ -147,6 +147,30 @@ describe('SftpNewConnectionMenu', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps arrow navigation working when focus moves inside the dialog outside the search input', () => {
+    const secondProfile: ConnectionProfile = {
+      ...profile,
+      id: 'p2',
+      name: 'Beta',
+      host: 'host2.io',
+    };
+    useProfileStore.setState({ profiles: [profile, secondProfile] });
+
+    render(
+      <SftpNewConnectionMenu
+        open
+        onClose={vi.fn()}
+        onConnect={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    const alphaRow = screen.getByRole('button', { name: 'Alpha' });
+    const betaRow = screen.getByRole('button', { name: 'Beta' });
+    alphaRow.focus();
+    fireEvent.keyDown(alphaRow, { key: 'ArrowDown' });
+    expect(betaRow).toHaveClass('bg-accent');
+  });
+
   it('renders the local folder icon with the same tinted background as profile icons', () => {
     useProfileStore.setState({ profiles: [profile] });
 

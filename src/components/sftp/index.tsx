@@ -218,6 +218,7 @@ interface UploadQueue {
   sourceSide?: SftpSide;
   sourceLocal: boolean;
   sourceMetadata?: Record<string, { kind?: RemoteFileKind; size?: number; modifiedAt?: number }>;
+  localParentCache?: Map<string, Awaited<ReturnType<typeof invokeListLocalDirectory>>['entries']>;
   // Id of the pending transfer row created while the batch waited in the
   // chain. The real operation reuses it (addOperation merges by id) so the
   // row keeps its list position when the batch starts.
@@ -346,6 +347,12 @@ export const SftpContent: React.FC<SftpContentProps> = ({
   const [sourceTargetSide, setSourceTargetSide] = useState<SftpSide | null>(null);
   const [activePaneSide, setActivePaneSide] = useState<SftpSide>('local');
 
+  useEffect(() => {
+    if (!newConnectionMenuOpen) {
+      setSourceTargetSide(null);
+    }
+  }, [newConnectionMenuOpen]);
+
   const releaseUploadBatch = useCallback((): void => {
     if (uploadQueueRef.current) {
       uploadQueueRef.current.cancelled = true;
@@ -374,17 +381,26 @@ export const SftpContent: React.FC<SftpContentProps> = ({
     return normalized.split('/').filter(Boolean).pop() ?? path;
   };
 
-  const localPathsEqual = (left: string, right: string): boolean => {
-    const normalize = (value: string): string => {
-      let normalized = normalizePortablePath(value);
-      while (normalized.length > 1 && normalized.endsWith('/')) {
-        normalized = normalized.slice(0, -1);
-      }
-      return /^[A-Za-z]:/.test(normalized) || normalized.startsWith('//')
-        ? normalized.toLowerCase()
-        : normalized;
-    };
-    return normalize(left) === normalize(right);
+  const normalizeComparableLocalPath = (value: string): string => {
+    let normalized = normalizePortablePath(value);
+    while (normalized.length > 1 && normalized.endsWith('/')) {
+      normalized = normalized.slice(0, -1);
+    }
+    return /^[A-Za-z]:/.test(normalized) || normalized.startsWith('//')
+      ? normalized.toLowerCase()
+      : normalized;
+  };
+
+  const localPathsEqual = (left: string, right: string): boolean =>
+    normalizeComparableLocalPath(left) === normalizeComparableLocalPath(right);
+
+  const isLocalSameOrDescendant = (ancestor: string, target: string): boolean => {
+    const normalizedAncestor = normalizeComparableLocalPath(ancestor);
+    const normalizedTarget = normalizeComparableLocalPath(target);
+    return (
+      normalizedTarget === normalizedAncestor
+      || normalizedTarget.startsWith(normalizedAncestor === '/' ? '/' : `${normalizedAncestor}/`)
+    );
   };
 
   const remoteDestinationPath = (directory: string, sourcePath: string): string => {
@@ -404,7 +420,10 @@ export const SftpContent: React.FC<SftpContentProps> = ({
     }
 
     let detachedListing: Awaited<ReturnType<typeof invokeListLocalDirectory>> | Awaited<ReturnType<typeof invokeListRemoteDirectory>> | undefined;
-    const localParentCache = new Map<string, Awaited<ReturnType<typeof invokeListLocalDirectory>>['entries']>();
+    if (!queue.localParentCache) {
+      queue.localParentCache = new Map();
+    }
+    const localParentCache = queue.localParentCache;
     while (queue.index < queue.paths.length) {
       // Read the latest entries on every conflict check: a refresh landing
       // while the queue waits on a conflict dialog must not be judged against
@@ -446,7 +465,8 @@ export const SftpContent: React.FC<SftpContentProps> = ({
       if (
         targetLocal &&
         queue.sourceLocal &&
-        localPathsEqual(parentPortablePath(path), queue.destination)
+        (localPathsEqual(parentPortablePath(path), queue.destination)
+          || isLocalSameOrDescendant(path, queue.destination))
       ) {
         queue.index += 1;
         continue;

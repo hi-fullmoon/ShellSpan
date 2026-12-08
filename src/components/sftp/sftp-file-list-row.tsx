@@ -376,13 +376,13 @@ export const SftpFileListRow = React.memo(function SftpFileListRow({
         </div>
       )}
 
-      {layout.showOwnerGroup && remote && (
+      {layout.showOwnerGroup && (
         <>
           <div data-sftp-file-cell className={cn('flex h-full items-center truncate pr-2 font-mono', cellStateClass, mutedTextClass)}>
-            {formatOwner(entry)}
+            {remote ? formatOwner(entry) : '--'}
           </div>
           <div data-sftp-file-cell className={cn('flex h-full items-center truncate -mr-2 pr-2 font-mono', cellStateClass, mutedTextClass)}>
-            {formatGroup(entry)}
+            {remote ? formatGroup(entry) : '--'}
           </div>
         </>
       )}

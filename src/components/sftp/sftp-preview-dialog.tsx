@@ -93,19 +93,21 @@ const ImagePreview: React.FC<{ dataUrl: string; name: string; active: boolean }>
   }, [dataUrl]);
 
   useEffect(() => {
+    if (failed) return undefined;
     const viewport = viewportRef.current;
     const image = imageRef.current;
     if (!viewport || !image || typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(() => fitImageToViewport(image));
     observer.observe(viewport);
     return () => observer.disconnect();
-  }, [dataUrl, fitImageToViewport]);
+  }, [dataUrl, failed, fitImageToViewport]);
 
   useEffect(() => {
+    if (failed) return undefined;
     const viewport = viewportRef.current;
     if (!viewport) return undefined;
     const handleWheel = (event: WheelEvent): void => {
-      if (!event.ctrlKey && !event.metaKey) return;
+      if ((!event.ctrlKey && !event.metaKey) || event.deltaY === 0) return;
       event.preventDefault();
       setZoom((value) => {
         const next = event.deltaY < 0 ? value + 0.25 : value - 0.25;
@@ -114,7 +116,7 @@ const ImagePreview: React.FC<{ dataUrl: string; name: string; active: boolean }>
     };
     viewport.addEventListener('wheel', handleWheel, { passive: false });
     return () => viewport.removeEventListener('wheel', handleWheel);
-  }, [dataUrl]);
+  }, [dataUrl, failed]);
 
   useEffect(() => {
     if (!active) return undefined;
@@ -387,9 +389,9 @@ const PreviewRenderer: React.FC<PreviewRendererProps> = ({ content, descriptor, 
       />
     );
   }
-  if (descriptor.kind === 'text') return <PlainTextPreview content={content.content} fileName={content.name} />;
-  if (descriptor.kind === 'markdown') return <MarkdownPreview content={content.content} fileName={content.name} />;
-  if (descriptor.kind === 'data') return <StructuredDataPreview content={content.content} extension={descriptor.extension} fileName={content.name} />;
+  if (descriptor.kind === 'text') return <PlainTextPreview content={content.content} fileName={content.name} active={active} />;
+  if (descriptor.kind === 'markdown') return <MarkdownPreview content={content.content} fileName={content.name} active={active} />;
+  if (descriptor.kind === 'data') return <StructuredDataPreview content={content.content} extension={descriptor.extension} fileName={content.name} active={active} />;
   if (descriptor.kind === 'image') {
     return mediaFailed ? <MediaUnavailable /> : <ImagePreview dataUrl={dataUrl} name={content.name} active={active} />;
   }
@@ -424,6 +426,7 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({ target, co
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       if (isEditableOrInteractiveTarget(event.target)) return;
+      if (document.querySelector('[role="alertdialog"]')) return;
       if (event.key === 'ArrowLeft' && navigation.hasPrevious) {
         event.preventDefault();
         navigation.onPrevious();
@@ -601,7 +604,7 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({ target, co
               </div>
             </SftpPreviewScrollArea>
           ) : resolvedContent && descriptor && (
-            <PreviewRenderer content={resolvedContent} descriptor={descriptor} active={open} />
+            <PreviewRenderer key={resolvedContent.path} content={resolvedContent} descriptor={descriptor} active={open} />
           )}
         </SftpDialogBody>
       </SftpDialogContent>

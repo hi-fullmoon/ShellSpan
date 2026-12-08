@@ -57,15 +57,16 @@ function TextPreviewLineCount({ content }: { content: string }) {
   return <span className="min-w-0 truncate">{t('sftp.preview.lineCount', { count: lineCount })}</span>;
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function countTextMatches(content: string, query: string): number {
-  const normalized = query.trim().toLowerCase();
-  if (!normalized) return 0;
-  const haystack = content.toLowerCase();
+  if (!query) return 0;
+  const pattern = new RegExp(escapeRegExp(query), 'gi');
   let count = 0;
-  let index = haystack.indexOf(normalized);
-  while (index !== -1) {
+  while (pattern.exec(content) !== null) {
     count += 1;
-    index = haystack.indexOf(normalized, index + normalized.length);
   }
   return count;
 }
@@ -75,14 +76,15 @@ function renderHighlightedMatches(
   query: string,
   activeMatchIndex: number,
 ): React.ReactNode {
-  const normalized = query.trim().toLowerCase();
-  if (!normalized) return content;
-  const haystack = content.toLowerCase();
+  if (!query) return content;
+  const pattern = new RegExp(escapeRegExp(query), 'gi');
   const nodes: React.ReactNode[] = [];
   let cursor = 0;
   let matchIndex = 0;
-  let found = haystack.indexOf(normalized, cursor);
-  while (found !== -1) {
+  let match = pattern.exec(content);
+  while (match !== null) {
+    const found = match.index;
+    const matchedText = match[0];
     if (found > cursor) {
       nodes.push(content.slice(cursor, found));
     }
@@ -96,12 +98,12 @@ function renderHighlightedMatches(
           isActive ? 'bg-app-warning/75 ring-1 ring-app-warning' : 'bg-app-warning/30',
         )}
       >
-        {content.slice(found, found + normalized.length)}
+        {matchedText}
       </mark>,
     );
-    cursor = found + normalized.length;
+    cursor = found + matchedText.length;
     matchIndex += 1;
-    found = haystack.indexOf(normalized, cursor);
+    match = pattern.exec(content);
   }
   if (cursor < content.length) {
     nodes.push(content.slice(cursor));
@@ -191,7 +193,7 @@ function TextPreviewFindBar({
   onClose: () => void;
 }) {
   const { t } = useI18n();
-  const trimmed = query.trim();
+  const hasQuery = query.length > 0;
 
   return (
     <div
@@ -216,10 +218,10 @@ function TextPreviewFindBar({
             else onNext();
           }
         }}
-        className="h-7 max-w-xs text-xs"
+        className="h-8 max-w-xs text-xs"
         autoFocus
       />
-      {trimmed && (
+      {hasQuery && (
         <span data-slot="sftp-preview-find-count" className="shrink-0 text-xs text-muted-foreground tabular-nums">
           {matchCount > 0 ? `${activeMatchIndex + 1}/${matchCount}` : t('sftp.preview.noMatches')}
         </span>
@@ -228,7 +230,7 @@ function TextPreviewFindBar({
         <Button
           type="button"
           variant="ghost"
-          size="icon-xs"
+          size="icon-sm"
           disabled={matchCount === 0}
           onClick={onPrevious}
           aria-label={t('sftp.preview.previousMatch')}
@@ -238,7 +240,7 @@ function TextPreviewFindBar({
         <Button
           type="button"
           variant="ghost"
-          size="icon-xs"
+          size="icon-sm"
           disabled={matchCount === 0}
           onClick={onNext}
           aria-label={t('sftp.preview.nextMatch')}
@@ -248,7 +250,7 @@ function TextPreviewFindBar({
         <Button
           type="button"
           variant="ghost"
-          size="icon-xs"
+          size="icon-sm"
           onClick={onClose}
           aria-label={t('common.close')}
         >
@@ -278,7 +280,7 @@ function TextPreviewBody({
   const [highlighted, setHighlighted] = useState<{ content: string; fileName?: string; html: string | null }>();
   const containerRef = useRef<HTMLDivElement>(null);
   const language = getSftpCodeLanguage(fileName);
-  const hasFindQuery = findQuery.trim().length > 0;
+  const hasFindQuery = findQuery.length > 0;
   const highlightedHtml = !hasFindQuery && highlighted?.content === content && highlighted.fileName === fileName ? highlighted.html : null;
   const lineCount = useMemo(() => {
     if (!content) return 0;
@@ -357,10 +359,7 @@ function useTextPreviewControls(content: string, enabled = true) {
   }, [content]);
 
   const matchCount = useMemo(() => countTextMatches(content, findQuery), [content, findQuery]);
-
-  useEffect(() => {
-    setActiveMatchIndex(0);
-  }, [findQuery]);
+  const safeActiveMatchIndex = matchCount > 0 ? Math.min(activeMatchIndex, matchCount - 1) : 0;
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -383,17 +382,20 @@ function useTextPreviewControls(content: string, enabled = true) {
     showFind,
     setShowFind,
     findQuery,
-    setFindQuery,
+    setFindQuery: (next: string) => {
+      setFindQuery(next);
+      setActiveMatchIndex(0);
+    },
     matchCount,
-    activeMatchIndex,
+    activeMatchIndex: safeActiveMatchIndex,
     findInputRef,
     goPreviousMatch: () => {
       if (matchCount === 0) return;
-      setActiveMatchIndex((index) => (index - 1 + matchCount) % matchCount);
+      setActiveMatchIndex((index) => (Math.min(index, matchCount - 1) - 1 + matchCount) % matchCount);
     },
     goNextMatch: () => {
       if (matchCount === 0) return;
-      setActiveMatchIndex((index) => (index + 1) % matchCount);
+      setActiveMatchIndex((index) => (Math.min(index, matchCount - 1) + 1) % matchCount);
     },
     closeFind: () => {
       setShowFind(false);
@@ -403,8 +405,12 @@ function useTextPreviewControls(content: string, enabled = true) {
   };
 }
 
-export const PlainTextPreview: React.FC<{ content: string; fileName?: string }> = ({ content, fileName }) => {
-  const controls = useTextPreviewControls(content, true);
+export const PlainTextPreview: React.FC<{ content: string; fileName?: string; active?: boolean }> = ({
+  content,
+  fileName,
+  active = true,
+}) => {
+  const controls = useTextPreviewControls(content, active);
   return (
     <>
       <SftpPreviewToolbar size="sm">
@@ -451,10 +457,11 @@ const PreviewTabs: React.FC<{
   source: string;
   sourceFileName?: string;
   summary?: React.ReactNode;
-}> = ({ preview, source, sourceFileName, summary }) => {
+  active?: boolean;
+}> = ({ preview, source, sourceFileName, summary, active = true }) => {
   const { t } = useI18n();
   const [showSource, setShowSource] = useState(false);
-  const controls = useTextPreviewControls(source, showSource);
+  const controls = useTextPreviewControls(source, showSource && active);
   return (
     <Tabs
       defaultValue="preview"
@@ -515,7 +522,11 @@ const PreviewTabs: React.FC<{
   );
 };
 
-export const MarkdownPreview: React.FC<{ content: string; fileName?: string }> = ({ content, fileName }) => {
+export const MarkdownPreview: React.FC<{ content: string; fileName?: string; active?: boolean }> = ({
+  content,
+  fileName,
+  active = true,
+}) => {
   const { t } = useI18n();
   const rendered = (
     <SftpPreviewScrollArea>
@@ -546,7 +557,7 @@ export const MarkdownPreview: React.FC<{ content: string; fileName?: string }> =
       </SftpPreviewPage>
     </SftpPreviewScrollArea>
   );
-  return <PreviewTabs preview={rendered} source={content} sourceFileName={fileName} />;
+  return <PreviewTabs preview={rendered} source={content} sourceFileName={fileName} active={active} />;
 };
 
 const DataTable: React.FC<{ data: TabularPreview }> = ({ data }) => {
@@ -578,20 +589,26 @@ const DataTable: React.FC<{ data: TabularPreview }> = ({ data }) => {
   );
 };
 
-export const StructuredDataPreview: React.FC<{ content: string; extension: string; fileName?: string }> = ({ content, extension, fileName }) => {
+export const StructuredDataPreview: React.FC<{ content: string; extension: string; fileName?: string; active?: boolean }> = ({
+  content,
+  extension,
+  fileName,
+  active = true,
+}) => {
   const { t } = useI18n();
   const data = useMemo(() => {
     if (extension === 'csv') return parseDelimitedTable(content, ',');
     if (extension === 'tsv') return parseDelimitedTable(content, '\t');
     return undefined;
   }, [content, extension]);
-  if (!data) return <PlainTextPreview content={content} fileName={fileName} />;
+  if (!data) return <PlainTextPreview content={content} fileName={fileName} active={active} />;
   return (
     <PreviewTabs
       preview={<DataTable data={data} />}
       source={content}
       sourceFileName={fileName}
       summary={t('sftp.preview.table.summary', { rows: data.rows.length, columns: data.columns.length })}
+      active={active}
     />
   );
 };

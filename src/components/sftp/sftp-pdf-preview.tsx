@@ -23,6 +23,7 @@ interface PdfPageCanvasProps {
 const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({ document, pageNumber, zoom }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const renderChainRef = useRef<Promise<void>>(Promise.resolve());
   const [shouldRender, setShouldRender] = useState(
     () => pageNumber <= EAGER_RENDERED_PDF_PAGES || typeof IntersectionObserver === 'undefined',
   );
@@ -53,7 +54,9 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({ document, pageNumber, zoo
     let cancelled = false;
     let renderTask: { cancel: () => void; promise: Promise<void> } | undefined;
 
-    void document.getPage(pageNumber).then((page) => {
+    const run = renderChainRef.current.then(async () => {
+      if (cancelled) return;
+      const page = await document.getPage(pageNumber);
       if (cancelled) {
         page.cleanup();
         return;
@@ -88,12 +91,16 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({ document, pageNumber, zoo
         canvasContext: context,
         viewport: renderViewport,
       });
-      return renderTask.promise
-        .catch(() => undefined)
-        .finally(() => {
-          page.cleanup();
-        });
+      try {
+        await renderTask.promise;
+      } catch {
+        // Ignore cancellation errors from pdf.js when zoom or page changes.
+      } finally {
+        page.cleanup();
+      }
     }).catch(() => undefined);
+
+    renderChainRef.current = run;
 
     return () => {
       cancelled = true;
@@ -167,7 +174,7 @@ export const SftpPdfPreview: React.FC<{ content: string; name: string; active?: 
       return undefined;
     }
 
-    let active = true;
+    let mounted = true;
     setState({ status: 'loading' });
 
     let port: Worker | undefined;
@@ -190,12 +197,12 @@ export const SftpPdfPreview: React.FC<{ content: string; name: string; active?: 
       });
 
       port.onerror = () => {
-        if (active) setState({ status: 'error' });
+        if (mounted) setState({ status: 'error' });
       };
 
       void loadingTask.promise
         .then((pdfDocument) => {
-          if (!active) return;
+          if (!mounted) return;
           documentRevisionRef.current += 1;
           setState({
             status: 'ready',
@@ -205,7 +212,7 @@ export const SftpPdfPreview: React.FC<{ content: string; name: string; active?: 
           });
         })
         .catch(() => {
-          if (active) setState({ status: 'error' });
+          if (mounted) setState({ status: 'error' });
         });
     } catch {
       worker?.destroy();
@@ -215,7 +222,7 @@ export const SftpPdfPreview: React.FC<{ content: string; name: string; active?: 
     }
 
     return () => {
-      active = false;
+      mounted = false;
       void loadingTask?.destroy().catch(() => undefined);
       worker?.destroy();
       port?.terminate();
@@ -226,7 +233,7 @@ export const SftpPdfPreview: React.FC<{ content: string; name: string; active?: 
     const viewport = viewportRef.current;
     if (!viewport || state.status !== 'ready') return undefined;
     const handleWheel = (event: WheelEvent): void => {
-      if (!event.ctrlKey && !event.metaKey) return;
+      if ((!event.ctrlKey && !event.metaKey) || event.deltaY === 0) return;
       event.preventDefault();
       setZoom((value) => {
         const next = event.deltaY < 0 ? value + 0.25 : value - 0.25;

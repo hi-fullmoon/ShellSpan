@@ -45,6 +45,22 @@ export const SftpBookmarkMenu: React.FC<SftpBookmarkMenuProps> = ({
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [open, onClose]);
 
+  const handleRemoveBookmark = (path: string, index: number): void => {
+    if (!onRemoveBookmark) return;
+    onRemoveBookmark(path);
+    requestAnimationFrame(() => {
+      const menu = menuRef.current;
+      if (!menu) return;
+      const items = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])'));
+      if (items.length === 0) {
+        menu.focus();
+        return;
+      }
+      const nextTarget = items[Math.min(index, items.length - 1)] ?? items[0];
+      nextTarget?.focus();
+    });
+  };
+
   if (!open) return null;
 
   return createPortal(
@@ -61,6 +77,7 @@ export const SftpBookmarkMenu: React.FC<SftpBookmarkMenuProps> = ({
       <div
         ref={menuRef}
         role="menu"
+        tabIndex={-1}
         aria-label={t('sftp.bookmarks')}
         className="fixed z-[1700] max-h-[min(320px,calc(100vh-1rem))] w-56 max-w-[calc(100vw-1rem)] overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10"
         style={position}
@@ -96,7 +113,7 @@ export const SftpBookmarkMenu: React.FC<SftpBookmarkMenuProps> = ({
           </div>
         ) : (
           <div className="flex flex-col gap-0">
-            {bookmarks.map((path) => (
+            {bookmarks.map((path, index) => (
               <div key={path} className="group/bookmark relative flex items-center">
                 <button
                   type="button"
@@ -105,6 +122,13 @@ export const SftpBookmarkMenu: React.FC<SftpBookmarkMenuProps> = ({
                   onClick={() => {
                     onNavigate(path);
                     onClose();
+                  }}
+                  onKeyDown={(event) => {
+                    if (onRemoveBookmark && (event.key === 'Delete' || event.key === 'Backspace')) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      handleRemoveBookmark(path, index + (onToggleCurrentBookmark && currentPath ? 1 : 0));
+                    }
                   }}
                   className={cn(
                     'flex w-full items-center gap-1 rounded-md px-2.5 py-1.5 text-left text-xs text-popover-foreground transition-colors focus:bg-accent focus:text-accent-foreground focus-visible:outline-hidden!',
@@ -121,7 +145,7 @@ export const SftpBookmarkMenu: React.FC<SftpBookmarkMenuProps> = ({
                     aria-label={t('sftp.bookmark.remove', { path })}
                     onClick={(event) => {
                       event.stopPropagation();
-                      onRemoveBookmark(path);
+                      handleRemoveBookmark(path, index + (onToggleCurrentBookmark && currentPath ? 1 : 0));
                     }}
                     className="absolute right-1 flex size-5 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 group-hover/bookmark:opacity-100 group-focus-within/bookmark:opacity-100"
                   >

@@ -117,8 +117,21 @@ describe('PermissionsDialog', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('sftp.permissions.invalidOctal');
   });
 
-  it('selects only the filename stem on focus when PromptDialog renames a file', () => {
-    render(
+  it('selects only the filename stem once when PromptDialog opens and preserves edits on re-focus', () => {
+    const { rerender } = render(
+      <PromptDialog
+        open={false}
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+        title="common.rename"
+        label="common.rename"
+        confirmText="common.save"
+        defaultValue=""
+        selectStemOnFocus
+      />,
+    );
+
+    rerender(
       <PromptDialog
         open
         onClose={vi.fn()}
@@ -132,8 +145,14 @@ describe('PermissionsDialog', () => {
     );
 
     const input = screen.getByRole('textbox') as HTMLInputElement;
-    fireEvent.focus(input);
+    expect(input).toHaveValue('archive.tar.gz');
     expect(input.selectionStart).toBe(0);
     expect(input.selectionEnd).toBe('archive.tar'.length);
+
+    input.setSelectionRange(3, 3);
+    fireEvent.blur(input);
+    fireEvent.focus(input);
+    expect(input.selectionStart).toBe(3);
+    expect(input.selectionEnd).toBe(3);
   });
 });

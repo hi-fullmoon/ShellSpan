@@ -604,4 +604,46 @@ describe('TransferProgress', () => {
       vi.useRealTimers();
     }
   });
+
+  it('excludes failed and finalizing queued operations from Cancel all', () => {
+    const cancelFailedOne = vi.fn().mockResolvedValue(undefined);
+    const cancelFailedTwo = vi.fn().mockResolvedValue(undefined);
+    const cancelFinalizing = vi.fn().mockResolvedValue(undefined);
+    useTransferStore.setState({
+      operations: [
+        {
+          ...failedUpload,
+          operationId: 'active-1',
+          status: 'running',
+          error: undefined,
+          retry: undefined,
+        },
+        {
+          ...failedUpload,
+          operationId: 'failed-1',
+          status: 'failed',
+          cancel: cancelFailedOne,
+        },
+        {
+          ...failedUpload,
+          operationId: 'failed-2',
+          status: 'failed',
+          cancel: cancelFailedTwo,
+        },
+        {
+          ...failedUpload,
+          operationId: 'finalizing-1',
+          status: 'running',
+          phase: 'finalizing',
+          error: undefined,
+          retry: undefined,
+          cancel: cancelFinalizing,
+        },
+      ],
+    });
+    render(<TransferProgress />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'sftp.transfer.expandQueue' }));
+    expect(screen.queryByRole('button', { name: 'sftp.transfer.cancelAll' })).not.toBeInTheDocument();
+  });
 });

@@ -731,7 +731,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
             {!isLocal && (
               <DropdownMenu>
                 <DropdownMenuTrigger
-                  disabled={connecting || restorePending}
+                  disabled={connecting || restorePending || !path || Boolean(error)}
                   render={
                     <Button
                       variant="ghost"
@@ -1066,7 +1066,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
           currentPath={path}
           isCurrentPathBookmarked={isCurrentPathBookmarked}
           onToggleCurrentBookmark={() => actions.onToggleBookmark(path)}
-          onRemoveBookmark={(bookmarkPath) => actions.onToggleBookmark(bookmarkPath)}
+          onRemoveBookmark={(bookmarkPath) => useSftpStore.getState().removeRemoteBookmark(connectionId, side, bookmarkPath)}
           onNavigate={handleBookmarkNavigate}
           onClose={() => setBookmarkMenu(null)}
         />

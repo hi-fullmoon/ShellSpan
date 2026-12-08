@@ -545,8 +545,16 @@ describe('SftpPreviewDialog', () => {
 
     expect(document.querySelector('[data-slot="sftp-preview-find-count"]')).toHaveTextContent('1/2');
     expect(document.querySelectorAll('mark[data-preview-match]')).toHaveLength(2);
-    expect(screen.getByRole('button', { name: 'sftp.preview.previousMatch' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'sftp.preview.nextMatch' })).toBeInTheDocument();
+    const prevButton = screen.getByRole('button', { name: 'sftp.preview.previousMatch' });
+    const nextButton = screen.getByRole('button', { name: 'sftp.preview.nextMatch' });
+    expect(searchInput).toHaveClass('h-8');
+    expect(prevButton).toHaveClass('size-8');
+    expect(nextButton).toHaveClass('size-8');
+
+    fireEvent.click(nextButton);
+    expect(document.querySelector('[data-slot="sftp-preview-find-count"]')).toHaveTextContent('2/2');
+    fireEvent.change(searchInput, { target: { value: 'beta alpha' } });
+    expect(document.querySelector('[data-slot="sftp-preview-find-count"]')).toHaveTextContent('1/1');
 
     fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.toggleWrap' }));
     expect(document.querySelector('[data-slot="sftp-preview-line-numbers"]')).toBeNull();

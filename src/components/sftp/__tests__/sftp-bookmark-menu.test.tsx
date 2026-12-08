@@ -59,6 +59,11 @@ describe('SftpBookmarkMenu', () => {
     expect(onRemoveBookmark).toHaveBeenCalledWith('/var/log');
     expect(onClose).not.toHaveBeenCalled();
 
+    const secondBookmark = screen.getByRole('menuitem', { name: '/etc/nginx' });
+    secondBookmark.focus();
+    fireEvent.keyDown(secondBookmark, { key: 'Delete' });
+    expect(onRemoveBookmark).toHaveBeenCalledWith('/etc/nginx');
+
     fireEvent.click(screen.getByRole('menuitem', { name: 'sftp.contextMenu.bookmark.add' }));
     expect(onToggleCurrentBookmark).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);

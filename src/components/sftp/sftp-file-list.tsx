@@ -126,10 +126,10 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
   selectedPathsRef.current = selectedPaths;
 
   // Shift-range selection is anchored to an index into the current listing;
-  // drop the anchor whenever the directory or filter reshapes that listing.
+  // drop the anchor whenever the directory, filter, or sort order reshapes that listing.
   useEffect(() => {
     lastSelectedIndexRef.current = undefined;
-  }, [currentPath, filterQuery]);
+  }, [currentPath, filterQuery, sortColumn, sortDirection]);
 
   // Start keyboard navigation afresh when the user changes the listing.
   useEffect(() => {
@@ -160,6 +160,10 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
     estimateSize: () => columnLayout.rowHeight,
     overscan: 8,
   });
+
+  useEffect(() => {
+    virtualizer.measure?.();
+  }, [columnLayout.rowHeight, virtualizer]);
 
   const contentHeight = displayCount === 0 ? 0 : virtualizer.getTotalSize() + (batchMode ? 56 : 0);
 
@@ -375,6 +379,14 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
         }
         return;
       }
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'a') {
+        if (e.target !== e.currentTarget) return;
+        e.preventDefault();
+        if (sortedEntries.length > 0) {
+          onSelect(new Set(sortedEntries.map((entry) => entry.path)));
+        }
+        return;
+      }
       if (displayCount === 0) return;
       const parentOffset = showParent ? 1 : 0;
       const moveFocusTo = (next: number, shiftKey: boolean): void => {
@@ -388,15 +400,6 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
           if (entryIndex >= 0) extendSelectionToIndex(entryIndex);
         }
       };
-
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'a') {
-        if (e.target !== e.currentTarget) return;
-        e.preventDefault();
-        if (sortedEntries.length > 0) {
-          onSelect(new Set(sortedEntries.map((entry) => entry.path)));
-        }
-        return;
-      }
 
       switch (e.key) {
         case 'ArrowDown':
@@ -459,7 +462,11 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
         }
         case 'F2': {
           if (e.target !== e.currentTarget) break;
-          const target = selectedEntries.length === 1 ? selectedEntries[0] : focusedEntry?.entry;
+          const target = selectedEntries.length === 1
+            ? selectedEntries[0]
+            : selectedEntries.length === 0
+              ? focusedEntry?.entry
+              : undefined;
           if (target && onRenameEntry) {
             e.preventDefault();
             onRenameEntry(target);
@@ -521,7 +528,7 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
       data-slot="sftp-empty-state"
       className={cn(
         'flex flex-col items-center justify-center gap-2 text-xs text-app-text-soft',
-        showParent && 'h-full pt-9',
+        showParent && (columnLayout.rowHeight >= 40 ? 'h-full pt-10' : 'h-full pt-9'),
       )}
     >
       <span>{hasFilterQuery ? t('sftp.filteredEmpty') : t('sftp.emptyFolder')}</span>

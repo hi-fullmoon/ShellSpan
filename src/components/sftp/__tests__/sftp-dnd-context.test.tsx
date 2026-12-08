@@ -2,7 +2,11 @@ import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useDndContext, useDraggable, useDroppable } from '@dnd-kit/core';
-import { SftpDndContext, type SftpDndPayload } from '../sftp-dnd-context';
+import {
+  SftpDndContext,
+  prioritizeDirectoryDropCollision,
+  type SftpDndPayload,
+} from '../sftp-dnd-context';
 import type { FileEntry } from '../utils';
 
 const sampleEntry: FileEntry = {
@@ -114,5 +118,44 @@ describe('SftpDndContext', () => {
     });
 
     expect(screen.getByTestId('drag-state')).toHaveAttribute('data-active-id', '');
+  });
+
+  it('ignores overscanned directory drop targets outside the listbox viewport and does not fall back to rectIntersection', () => {
+    const listbox = document.createElement('div');
+    listbox.setAttribute('role', 'listbox');
+    listbox.getBoundingClientRect = () => ({
+      left: 300, right: 600, top: 100, bottom: 400, width: 300, height: 300, x: 300, y: 100, toJSON: () => ({}),
+    });
+    const hiddenRow = document.createElement('div');
+    listbox.appendChild(hiddenRow);
+
+    const droppableRects = new Map([
+      ['pane-remote', { left: 300, right: 600, top: 40, bottom: 400, width: 300, height: 360 }],
+      ['dir-overscan', { left: 300, right: 600, top: 60, bottom: 96, width: 300, height: 36 }],
+    ]);
+    const droppableContainers = [
+      { id: 'pane-remote', data: { current: { side: 'remote' } }, node: { current: document.createElement('div') } },
+      { id: 'dir-overscan', data: { current: { side: 'remote', targetPath: '/srv/sub' } }, node: { current: hiddenRow } },
+    ];
+    const baseArgs = {
+      active: { id: 'local-1', data: { current: { side: 'local', entries: [sampleEntry] } } },
+      collisionRect: { left: 290, right: 500, top: 50, bottom: 90, width: 210, height: 40 },
+      droppableRects,
+      droppableContainers,
+    } as unknown as Parameters<typeof prioritizeDirectoryDropCollision>[0];
+
+    // Pointer on pane header (y=75, above listbox top=100): hidden overscan dir is ignored, pane wins.
+    const headerHits = prioritizeDirectoryDropCollision({
+      ...baseArgs,
+      pointerCoordinates: { x: 400, y: 75 },
+    });
+    expect(headerHits.map((hit) => hit.id)).toEqual(['pane-remote']);
+
+    // Pointer outside all droppables (tab bar y=10): returns [] instead of falling back to rectIntersection.
+    const abortHits = prioritizeDirectoryDropCollision({
+      ...baseArgs,
+      pointerCoordinates: { x: 400, y: 10 },
+    });
+    expect(abortHits).toEqual([]);
   });
 });

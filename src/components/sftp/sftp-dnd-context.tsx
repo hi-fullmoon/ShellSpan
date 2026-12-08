@@ -33,9 +33,30 @@ export interface SftpDndContextProps {
   onDragEnd: (source: SftpDndPayload, targetSide: 'local' | 'remote', targetPath?: string) => void;
 }
 
-const prioritizeDirectoryDropCollision: CollisionDetection = (args) => {
-  const pointerCollisions = pointerWithin(args);
-  const hits = pointerCollisions.length > 0 ? pointerCollisions : rectIntersection(args);
+const isPointerInsideListViewport = (
+  node: HTMLElement | null | undefined,
+  pointerCoordinates: { x: number; y: number } | null | undefined,
+): boolean => {
+  if (!node || !pointerCoordinates) return true;
+  const listbox = node.closest('[role="listbox"]');
+  if (!listbox) return true;
+  const rect = listbox.getBoundingClientRect();
+  return (
+    pointerCoordinates.x >= rect.left
+    && pointerCoordinates.x <= rect.right
+    && pointerCoordinates.y >= rect.top
+    && pointerCoordinates.y <= rect.bottom
+  );
+};
+
+export const prioritizeDirectoryDropCollision: CollisionDetection = (args) => {
+  const rawHits = args.pointerCoordinates ? pointerWithin(args) : rectIntersection(args);
+  const hits = rawHits.filter((hit) => {
+    const droppable = args.droppableContainers.find((container) => container.id === hit.id);
+    const data = droppable?.data.current as SftpDndDropData | undefined;
+    if (!data?.targetPath) return true;
+    return isPointerInsideListViewport(droppable?.node.current, args.pointerCoordinates);
+  });
   if (hits.length <= 1) return hits;
   const activePayload = args.active.data.current as SftpDndPayload | undefined;
   const directoryHit = hits.find((hit) => {

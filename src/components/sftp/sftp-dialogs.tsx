@@ -46,12 +46,43 @@ export const PromptDialog: React.FC<PromptDialogProps> = ({
   const { t } = useI18n();
   const [value, setValue] = React.useState(defaultValue);
   const inputRef = React.useRef<HTMLInputElement>(null);
+  const pendingStemSelectRef = React.useRef(false);
+
+  const applyInitialStemSelection = React.useCallback(
+    (input: HTMLInputElement | null, currentValue: string) => {
+      if (!input || !pendingStemSelectRef.current || !currentValue || currentValue !== defaultValue) {
+        return;
+      }
+      pendingStemSelectRef.current = false;
+      const end = getFileNameStemSelectionEnd(currentValue);
+      input.setSelectionRange(0, end);
+    },
+    [defaultValue],
+  );
+
+  const handleInputRef = React.useCallback(
+    (node: HTMLInputElement | null) => {
+      inputRef.current = node;
+      if (node && open) {
+        applyInitialStemSelection(node, node.value);
+      }
+    },
+    [open, applyInitialStemSelection],
+  );
 
   React.useEffect(() => {
     if (open) {
       setValue(defaultValue);
+      pendingStemSelectRef.current = selectStemOnFocus;
+    } else {
+      pendingStemSelectRef.current = false;
     }
-  }, [open, defaultValue]);
+  }, [open, defaultValue, selectStemOnFocus]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    applyInitialStemSelection(inputRef.current, value);
+  }, [open, value, applyInitialStemSelection]);
 
   const handleConfirm = (): void => {
     if (!value.trim()) return;
@@ -69,15 +100,10 @@ export const PromptDialog: React.FC<PromptDialogProps> = ({
               {label}
             </Label>
             <Input
-              ref={inputRef}
+              ref={handleInputRef}
               id="sftp-prompt-input"
               value={value}
               onChange={(event) => setValue(event.target.value)}
-              onFocus={(event) => {
-                if (!selectStemOnFocus || !event.currentTarget.value) return;
-                const end = getFileNameStemSelectionEnd(event.currentTarget.value);
-                event.currentTarget.setSelectionRange(0, end);
-              }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') handleConfirm();
               }}

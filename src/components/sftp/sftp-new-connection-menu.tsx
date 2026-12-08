@@ -144,7 +144,7 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
     }
   }, [open]);
 
-  const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
+  const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
     if (!open || !hasResults || event.nativeEvent.isComposing || event.keyCode === 229) return;
 
     const key = event.key.toLocaleLowerCase();
@@ -158,6 +158,8 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
       event.preventDefault();
       setSelectedIndex((prev) => (prev - 1 + itemCount) % itemCount);
     } else if (event.key === 'Enter') {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('button, a, [role="button"]')) return;
       event.preventDefault();
       if (showLocal && selectedIndex === 0) {
         activateOnce(() => onOpenLocal?.());
@@ -206,7 +208,10 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) onClose(); }}>
-      <DialogContent className="top-[12vh] flex h-[76vh] max-h-[76vh] w-[calc(100%-2rem)] max-w-2xl translate-y-0 flex-col gap-0 overflow-hidden p-0">
+      <DialogContent
+        onKeyDown={handleDialogKeyDown}
+        className="top-[12vh] flex h-[76vh] max-h-[76vh] w-[calc(100%-2rem)] max-w-2xl translate-y-0 flex-col gap-0 overflow-hidden p-0"
+      >
         <DialogHeader className="shrink-0 px-4 pb-3 pt-4 pr-12">
           <DialogTitle>{t(isSwitchSource ? 'sftp.source.switchTitle' : 'sftp.newConnectionMenu.title')}</DialogTitle>
           <DialogDescription>{t(isSwitchSource ? 'sftp.source.switchDescription' : 'sftp.newConnectionMenu.description')}</DialogDescription>
@@ -219,7 +224,6 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
               aria-label={t('sftp.newConnectionMenu.searchPlaceholder')}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={handleSearchKeyDown}
               placeholder={t('sftp.newConnectionMenu.searchPlaceholder')}
               autoFocus
             />
@@ -253,12 +257,12 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
                       <FolderIcon data-icon="inline-start" />
                     </span>
                     <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
-                      <span className="flex min-w-0 items-center gap-1">
+                      <span className="flex w-full min-w-0 items-center gap-1">
                         <span className="truncate text-sm font-medium">
                           {localLabel}
                         </span>
                         {isCurrentLocal && (
-                          <Badge variant="secondary" size="sm" className={BADGE_TONES.sky}>
+                          <Badge variant="secondary" size="sm" className={cn('shrink-0', BADGE_TONES.sky)}>
                             {t('sftp.source.current')}
                           </Badge>
                         )}
