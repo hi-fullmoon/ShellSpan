@@ -292,6 +292,7 @@ export async function invokeCreateLocalSession(
   replacesSessionId?: string,
   nativeInputProtocol: 'shellspan.native-input' | null = 'shellspan.native-input',
   localProfile?: LocalTerminalProfile,
+  workingDirectory?: string,
 ): Promise<SessionSummary> {
   return invokeLogged<SessionSummary>('create_local_session', {
     cols,
@@ -299,6 +300,7 @@ export async function invokeCreateLocalSession(
     ...(nativeInputProtocol ? { nativeInputProtocol } : {}),
     ...(replacesSessionId ? { replacesSessionId } : {}),
     ...(localProfile ? { localProfile } : {}),
+    ...(workingDirectory ? { workingDirectory } : {}),
   });
 }
 
@@ -924,6 +926,14 @@ export async function invokeCopyLocalPaths(
   return invokeLogged('copy_local_paths', { request });
 }
 
+export async function invokeCreateLocalEntry(
+  directory: string,
+  name: string,
+  kind: 'file' | 'directory',
+): Promise<string> {
+  return invokeLogged('create_local_entry', { directory, name, kind });
+}
+
 export async function invokeRenameLocalPath(path: string, newName: string): Promise<void> {
   return invokeLogged('rename_local_path', { path, newName });
 }
@@ -1164,8 +1174,8 @@ export async function invokeStoreKeyCredential(
   });
 }
 
-export async function invokeListKeyCredentials(): Promise<{ id: string; label: string; keyType: string; kind: KeychainKeyKind; service: string; publicKey?: string | null; fingerprint?: string | null }[]> {
-  const credentials = await invokeLogged<Array<{ id: string; label: string; keyType: string; kind: string; service: string; publicKey?: string | null; fingerprint?: string | null }>>('list_key_credentials');
+export async function invokeListKeyCredentials(): Promise<{ id: string; label: string; keyType: string; kind: KeychainKeyKind; service: string; publicKey?: string | null; fingerprint?: string | null; updatedAt?: number }[]> {
+  const credentials = await invokeLogged<Array<{ id: string; label: string; keyType: string; kind: string; service: string; publicKey?: string | null; fingerprint?: string | null; updatedAt?: number }>>('list_key_credentials');
   return credentials.map((credential) => ({
     ...credential,
     kind: fromBackendKeychainKind(credential.kind),

@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useSftpPaneActions } from '@/hooks/useSftpPaneActions';
 import { useSftpStore, type SftpConnection } from '@/stores/sftpStore';
-import { invokeCopyRemoteToRemote, invokePasteLocalPaths, invokePickLocalFiles, invokePickLocalFolder, invokeRenameLocalPath, invokeTrashLocalPaths } from '@/lib/ipc/tauri';
+import { invokeCopyRemoteToRemote, invokePasteLocalPaths, invokePickLocalFiles, invokePickLocalFolder, invokeRenameLocalPath, invokeRevealPath, invokeTrashLocalPaths } from '@/lib/ipc/tauri';
 import { useTransferStore } from '@/stores/transferStore';
 import type { ReadRemoteFileResponse } from '@/types';
 
@@ -18,6 +18,7 @@ const connectionMocks = vi.hoisted(() => ({
 }));
 
 const localDirectoryMocks = vi.hoisted(() => ({
+  createLocalEntry: vi.fn().mockResolvedValue(undefined),
   openLocalPath: vi.fn().mockResolvedValue(undefined),
   previewLocalFile: vi.fn(),
 }));
@@ -49,6 +50,7 @@ vi.mock('@/hooks/useSftpConnection', () => ({
 vi.mock('@/hooks/useLocalDirectory', () => ({
   useLocalDirectory: () => ({
     loadLocalDirectory: vi.fn().mockResolvedValue(undefined),
+    createLocalEntry: localDirectoryMocks.createLocalEntry,
     openLocalPath: localDirectoryMocks.openLocalPath,
     previewLocalFile: localDirectoryMocks.previewLocalFile,
   }),
@@ -74,6 +76,9 @@ vi.mock('@/lib/ipc/tauri', () => ({
   invokePickLocalFiles: vi.fn().mockResolvedValue([]),
   invokePickLocalFolder: vi.fn().mockResolvedValue([]),
   invokeRenameLocalPath: vi.fn().mockResolvedValue(undefined),
+  invokeRevealPath: vi.fn().mockResolvedValue(undefined),
+  invokeAddSftpBookmark: vi.fn().mockResolvedValue(undefined),
+  invokeRemoveSftpBookmark: vi.fn().mockResolvedValue(undefined),
   invokeTrashLocalPaths: vi.fn().mockResolvedValue(undefined),
   invokePasteLocalPaths: vi.fn().mockResolvedValue([]),
 }));
@@ -979,6 +984,25 @@ describe('useSftpPaneActions', () => {
     expect(vi.mocked(invokeTrashLocalPaths)).toHaveBeenCalledWith(['/local/a.txt', '/local/b.txt']);
   });
 
+  it('creates local files and folders, toggles local bookmarks, and reveals local paths', async () => {
+    const connection = addConnection();
+    const { result } = renderHook(() => useSftpPaneActions(connection, 'local', true));
+
+    act(() => result.current.onNewFolder());
+    expect(result.current.createMode).toBe('folder');
+    await act(() => result.current.handleCreate('notes', 'directory'));
+    expect(localDirectoryMocks.createLocalEntry).toHaveBeenCalledWith('/local', 'notes', 'directory');
+    expect(result.current.createMode).toBeNull();
+
+    act(() => result.current.onToggleBookmark());
+    expect(useSftpStore.getState().localBookmarks).toEqual(['/local']);
+    act(() => result.current.onToggleBookmark('/local'));
+    expect(useSftpStore.getState().localBookmarks).toEqual([]);
+
+    await act(() => result.current.onRevealInFileManager?.('/local/notes'));
+    expect(vi.mocked(invokeRevealPath)).toHaveBeenCalledWith('/local/notes');
+  });
+
   it('keeps the preview dialog open with an inline error and retry when reading a file fails', async () => {
     const connection = addConnection();
     const first = { path: '/home/a.txt', name: 'a.txt', kind: 'file' as const, size: 10 };
@@ -1029,5 +1053,106 @@ describe('useSftpPaneActions', () => {
     });
     expect(result.current.previewTarget?.path).toBe('/home/c.txt');
     expect(result.current.previewNavigation?.index).toBe(1);
+  });
+
+  it('reuses cached preview content when navigating back and forth in the same session', async () => {
+    const connection = addConnection();
+    const fileA = { path: '/home/a.ts', name: 'a.ts', kind: 'file' as const, size: 10, modifiedAt: 100 };
+    const fileB = { path: '/home/b.ts', name: 'b.ts', kind: 'file' as const, size: 20, modifiedAt: 200 };
+    connection.remoteEntries = [fileA, fileB];
+    connectionMocks.previewRemoteFile
+      .mockResolvedValueOnce(responseFor('/home/a.ts'))
+      .mockResolvedValueOnce(responseFor('/home/b.ts'));
+
+    const { result } = renderHook(() => useSftpPaneActions(connection, 'remote'));
+    await act(() => result.current.onPreview(fileA));
+    expect(result.current.previewContent?.path).toBe('/home/a.ts');
+
+    await act(async () => {
+      result.current.previewNavigation?.onNext();
+    });
+    expect(result.current.previewContent?.path).toBe('/home/b.ts');
+    expect(connectionMocks.previewRemoteFile).toHaveBeenCalledTimes(2);
+
+    // Switching back to A and then forward to B should hit the session cache synchronously without reloading.
+    act(() => {
+      result.current.previewNavigation?.onPrevious();
+    });
+    expect(result.current.previewTarget?.path).toBe('/home/a.ts');
+    expect(result.current.previewContent?.path).toBe('/home/a.ts');
+    expect(connectionMocks.previewRemoteFile).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      result.current.previewNavigation?.onNext();
+    });
+    expect(result.current.previewTarget?.path).toBe('/home/b.ts');
+    expect(result.current.previewContent?.path).toBe('/home/b.ts');
+    expect(connectionMocks.previewRemoteFile).toHaveBeenCalledTimes(2);
+
+    // Closing the preview clears the session cache so reopening fetches fresh content.
+    act(() => {
+      result.current.closePreview();
+    });
+    connectionMocks.previewRemoteFile.mockResolvedValueOnce({
+      ...responseFor('/home/a.ts'),
+      content: 'updated a',
+    });
+    await act(() => result.current.onPreview(fileA));
+    expect(connectionMocks.previewRemoteFile).toHaveBeenCalledTimes(3);
+    expect(result.current.previewContent?.content).toBe('updated a');
+  });
+
+  it('cancels an in-flight preview when navigating back to a cached file and bypasses cache on retry or metadata change', async () => {
+    const connection = addConnection();
+    const fileA = { path: '/home/a.ts', name: 'a.ts', kind: 'file' as const, size: 10, modifiedAt: 100 };
+    const fileB = { path: '/home/b.ts', name: 'b.ts', kind: 'file' as const, size: 20, modifiedAt: 200 };
+    connection.remoteEntries = [fileA, fileB];
+    let resolveB!: (value: ReadRemoteFileResponse) => void;
+    connectionMocks.previewRemoteFile
+      .mockResolvedValueOnce(responseFor('/home/a.ts'))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveB = resolve; }));
+
+    const { result } = renderHook(() => useSftpPaneActions(connection, 'remote'));
+    await act(() => result.current.onPreview(fileA));
+
+    let pendingB!: Promise<void>;
+    act(() => {
+      pendingB = result.current.onPreview(fileB);
+    });
+    expect(result.current.previewTarget?.path).toBe('/home/b.ts');
+    expect(result.current.previewContent).toBeUndefined();
+
+    // Returning to cached A cancels in-flight B and restores A immediately.
+    act(() => {
+      result.current.previewNavigation?.onPrevious();
+    });
+    expect(connectionMocks.cancelRemoteFilePreview).toHaveBeenCalledTimes(1);
+    expect(result.current.previewContent?.path).toBe('/home/a.ts');
+
+    // Late completion from B must neither repaint nor pollute the dialog.
+    await act(async () => {
+      resolveB(responseFor('/home/b.ts'));
+      await pendingB;
+    });
+    expect(result.current.previewContent?.path).toBe('/home/a.ts');
+
+    // Retry bypasses the cache and reads fresh content.
+    connectionMocks.previewRemoteFile.mockResolvedValueOnce({
+      ...responseFor('/home/a.ts'),
+      content: 'retried a',
+    });
+    await act(async () => {
+      await result.current.onRetryPreview?.();
+    });
+    expect(result.current.previewContent?.content).toBe('retried a');
+
+    // Updated file metadata invalidates the cached entry.
+    const modifiedA = { ...fileA, modifiedAt: 999 };
+    connectionMocks.previewRemoteFile.mockResolvedValueOnce({
+      ...responseFor('/home/a.ts'),
+      content: 'modified a',
+    });
+    await act(() => result.current.onPreview(modifiedA));
+    expect(result.current.previewContent?.content).toBe('modified a');
   });
 });

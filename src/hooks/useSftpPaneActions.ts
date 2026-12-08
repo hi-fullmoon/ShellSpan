@@ -44,6 +44,15 @@ import { copyRemoteTransferBatch } from '@/lib/sftp/transfer-resume';
 import { isDangerousRemoteOpenFileName } from '@/lib/sftp/sftp-preview';
 
 const logger = createLogger('sftp');
+const MAX_PREVIEW_CACHE_ENTRIES = 20;
+const MAX_PREVIEW_CACHE_BYTES = 16 * 1024 * 1024;
+
+interface PreviewCacheEntry {
+  content: ReadRemoteFileResponse;
+  bytes: number;
+  size?: number;
+  modifiedAt?: number;
+}
 
 export type UploadConflictAction = 'overwrite' | 'replace' | 'skip' | 'cancel';
 
@@ -104,6 +113,7 @@ export interface UseSftpPaneActionsResult {
   hasLocalClipboard: boolean;
   onOpen: (entry: FileEntry) => void;
   onOpenWithDefaultEditor: (entry?: Pick<FileEntry, 'path' | 'kind'>) => Promise<void>;
+  onRevealInFileManager?: (targetPath?: string) => Promise<void>;
   onPreview: (entry?: FileEntry) => Promise<void>;
   onDownload: (entry?: FileEntry) => Promise<void>;
   onBatchDownload: () => Promise<void>;
@@ -161,7 +171,7 @@ export function useSftpPaneActions(
   const remoteConnection = getSftpPaneConnection(connection, side);
   const remoteConnectionKey = getSftpPaneConnectionKey(connection, side);
 
-  const { loadLocalDirectory, openLocalPath, previewLocalFile } = useLocalDirectory(connection, side);
+  const { loadLocalDirectory, createLocalEntry, openLocalPath, previewLocalFile } = useLocalDirectory(connection, side);
   const {
     loadRemoteDirectory,
     createRemoteEntry,
@@ -200,6 +210,9 @@ export function useSftpPaneActions(
   const setRemoteClipboard = useSftpStore((state) => state.setRemoteClipboard);
   const addRemoteBookmark = useSftpStore((state) => state.addRemoteBookmark);
   const removeRemoteBookmark = useSftpStore((state) => state.removeRemoteBookmark);
+  const localBookmarks = useSftpStore((state) => state.localBookmarks);
+  const addLocalBookmark = useSftpStore((state) => state.addLocalBookmark);
+  const removeLocalBookmark = useSftpStore((state) => state.removeLocalBookmark);
   // App-global local clipboard: copy in one local pane, paste in any other.
   const localClipboard = useSftpStore((state) => state.localClipboard);
   const setLocalClipboard = useSftpStore((state) => state.setLocalClipboard);
@@ -215,6 +228,51 @@ export function useSftpPaneActions(
   const [pendingDangerousOpen, setPendingDangerousOpen] = useState<PendingDangerousOpen | undefined>(undefined);
   const previewRequestIdRef = useRef(0);
   const lastPreviewEntryRef = useRef<FileEntry | undefined>(undefined);
+  const previewCacheRef = useRef<Map<string, PreviewCacheEntry>>(new Map());
+  const previewCacheBytesRef = useRef(0);
+
+  const clearPreviewCache = useCallback(() => {
+    previewCacheRef.current.clear();
+    previewCacheBytesRef.current = 0;
+  }, []);
+
+  const readCachedPreview = useCallback((target: FileEntry): ReadRemoteFileResponse | undefined => {
+    const cache = previewCacheRef.current;
+    const entry = cache.get(target.path);
+    if (!entry) return undefined;
+    if (entry.size !== target.size || entry.modifiedAt !== target.modifiedAt) {
+      previewCacheBytesRef.current -= entry.bytes;
+      cache.delete(target.path);
+      return undefined;
+    }
+    cache.delete(target.path);
+    cache.set(target.path, entry);
+    return entry.content;
+  }, []);
+
+  const cachePreviewContent = useCallback((target: FileEntry, content: ReadRemoteFileResponse) => {
+    const bytes = content.content.length * 2;
+    if (bytes > MAX_PREVIEW_CACHE_BYTES) return;
+    const cache = previewCacheRef.current;
+    const existing = cache.get(target.path);
+    if (existing) {
+      previewCacheBytesRef.current -= existing.bytes;
+      cache.delete(target.path);
+    }
+    cache.set(target.path, {
+      content,
+      bytes,
+      size: target.size,
+      modifiedAt: target.modifiedAt,
+    });
+    previewCacheBytesRef.current += bytes;
+    while (cache.size > MAX_PREVIEW_CACHE_ENTRIES || previewCacheBytesRef.current > MAX_PREVIEW_CACHE_BYTES) {
+      const oldest = cache.entries().next().value;
+      if (!oldest) break;
+      cache.delete(oldest[0]);
+      previewCacheBytesRef.current -= oldest[1].bytes;
+    }
+  }, []);
 
   // Pending remote reads belong to the pane source and exact authentication
   // generation that started them. Cancel both open and preview work before a
@@ -224,6 +282,7 @@ export function useSftpPaneActions(
     previewRequestIdRef.current += 1;
     cancelRemoteFileOpen();
     cancelRemoteFilePreview();
+    clearPreviewCache();
     setPreviewTarget(undefined);
     setPreviewContent(undefined);
     setPreviewError(undefined);
@@ -233,6 +292,7 @@ export function useSftpPaneActions(
   }, [
     cancelRemoteFileOpen,
     cancelRemoteFilePreview,
+    clearPreviewCache,
     connection.id,
     side,
     isLocal,
@@ -255,7 +315,8 @@ export function useSftpPaneActions(
     remoteConnection.jumpHost?.passphrase,
   ]);
 
-  const showHiddenFiles = useAppStore((state) => state.sftpShowHiddenFiles);
+  const defaultShowHiddenFiles = useAppStore((state) => state.sftpShowHiddenFiles);
+  const showHiddenFiles = pane.showHiddenFiles ?? defaultShowHiddenFiles;
   const selectedPaths = pane.selectedPaths;
   const selectedEntries = useMemo(() => {
     if (selectedPaths.length === 0) return [];
@@ -362,10 +423,28 @@ export function useSftpPaneActions(
     setPendingDangerousOpen(undefined);
   }, []);
 
-  const onPreview = useCallback(
-    async (entry?: FileEntry) => {
+  const loadPreview = useCallback(
+    async (entry?: FileEntry, options?: { bypassCache?: boolean }) => {
       const target = entry ?? selectedEntries[0];
       if (!target || target.kind === 'directory') return;
+      if (options?.bypassCache) {
+        const existing = previewCacheRef.current.get(target.path);
+        if (existing) {
+          previewCacheBytesRef.current -= existing.bytes;
+          previewCacheRef.current.delete(target.path);
+        }
+      } else {
+        const cached = readCachedPreview(target);
+        if (cached) {
+          previewRequestIdRef.current += 1;
+          if (!isLocal) cancelRemoteFilePreview();
+          lastPreviewEntryRef.current = target;
+          setPreviewTarget({ path: cached.path, name: cached.name, size: cached.size });
+          setPreviewContent(cached);
+          setPreviewError(undefined);
+          return;
+        }
+      }
       const requestId = ++previewRequestIdRef.current;
       lastPreviewEntryRef.current = target;
       setPreviewTarget({ path: target.path, name: target.name, size: target.size });
@@ -376,6 +455,7 @@ export function useSftpPaneActions(
           ? await previewLocalFile(target.path)
           : await previewRemoteFile(target.path);
         if (previewRequestIdRef.current === requestId) {
+          cachePreviewContent(target, content);
           setPreviewTarget({ path: content.path, name: content.name, size: content.size });
           setPreviewContent(content);
           setPreviewError(undefined);
@@ -387,26 +467,32 @@ export function useSftpPaneActions(
         logger.warn(`Failed to preview ${isLocal ? 'local' : 'remote'} file: ${target.path}`, err);
       }
     },
-    [isLocal, previewLocalFile, previewRemoteFile, selectedEntries],
+    [cachePreviewContent, cancelRemoteFilePreview, isLocal, previewLocalFile, previewRemoteFile, readCachedPreview, selectedEntries],
+  );
+
+  const onPreview = useCallback(
+    (entry?: FileEntry) => loadPreview(entry),
+    [loadPreview],
   );
 
   const onRetryPreview = useCallback(async () => {
     const target = lastPreviewEntryRef.current
       ?? (previewTarget ? { path: previewTarget.path, name: previewTarget.name, kind: 'file' as const, size: previewTarget.size } : undefined);
     if (target) {
-      await onPreview(target);
+      await loadPreview(target, { bypassCache: true });
     }
-  }, [onPreview, previewTarget]);
+  }, [loadPreview, previewTarget]);
 
   const closePreview = useCallback(() => {
     previewRequestIdRef.current += 1;
     cancelRemoteFilePreview();
+    clearPreviewCache();
     setPreviewTarget(undefined);
     setPreviewContent(undefined);
     setPreviewError(undefined);
     lastPreviewEntryRef.current = undefined;
     setPendingDangerousOpen(undefined);
-  }, [cancelRemoteFilePreview]);
+  }, [cancelRemoteFilePreview, clearPreviewCache]);
 
   const onVisibleFilesChange = useCallback((files: FileEntry[]) => {
     setOrderedPreviewFiles((prev) => {
@@ -423,7 +509,8 @@ export function useSftpPaneActions(
 
   useEffect(() => {
     setOrderedPreviewFiles(null);
-  }, [path]);
+    clearPreviewCache();
+  }, [clearPreviewCache, path]);
 
   const defaultPreviewableEntries = useMemo(
     () => {
@@ -730,20 +817,21 @@ export function useSftpPaneActions(
   }, [path, error, t]);
 
   const onNewFile = useCallback(() => {
-    if (isLocal) return;
     setCreateMode('file');
-  }, [isLocal]);
+  }, []);
 
   const onNewFolder = useCallback(() => {
-    if (isLocal) return;
     setCreateMode('folder');
-  }, [isLocal]);
+  }, []);
 
   const handleCreate = useCallback(
     async (name: string, kind: 'file' | 'directory') => {
-      if (isLocal) return;
       try {
-        await createRemoteEntry(path, name, kind);
+        if (isLocal) {
+          await createLocalEntry(path, name, kind);
+        } else {
+          await createRemoteEntry(path, name, kind);
+        }
         clearSelection();
       } catch (err) {
         logger.warn(`Failed to create ${kind}: ${name}`, err);
@@ -752,7 +840,7 @@ export function useSftpPaneActions(
         setCreateMode(null);
       }
     },
-    [clearSelection, createRemoteEntry, isLocal, path, error],
+    [clearSelection, createLocalEntry, createRemoteEntry, isLocal, path, error],
   );
 
   const onRename = useCallback(
@@ -970,18 +1058,51 @@ export function useSftpPaneActions(
     [selectedEntries],
   );
 
+  const onRevealInFileManager = useCallback(
+    async (targetPath?: string) => {
+      if (!isLocal) return;
+      const resolved = targetPath ?? selectedEntries[0]?.path ?? path;
+      if (!resolved) return;
+      try {
+        await invokeRevealPath(resolved);
+      } catch (err) {
+        logger.warn(`Failed to reveal local path: ${resolved}`, err);
+        error(getToastErrorMessage(err));
+      }
+    },
+    [error, isLocal, path, selectedEntries],
+  );
+
   const onToggleBookmark = useCallback(
     (bookmarkPath?: string) => {
-      if (isLocal) return;
       const targetPath = bookmarkPath ?? path;
       if (!targetPath) return;
+      if (isLocal) {
+        if (localBookmarks.includes(targetPath)) {
+          removeLocalBookmark(targetPath);
+        } else {
+          addLocalBookmark(targetPath);
+        }
+        return;
+      }
       if (remoteBookmarks.includes(targetPath)) {
         removeRemoteBookmark(connection.id, side, targetPath);
       } else {
         addRemoteBookmark(connection.id, side, targetPath);
       }
     },
-    [addRemoteBookmark, connection.id, isLocal, path, remoteBookmarks, removeRemoteBookmark, side],
+    [
+      addLocalBookmark,
+      addRemoteBookmark,
+      connection.id,
+      isLocal,
+      localBookmarks,
+      path,
+      remoteBookmarks,
+      removeLocalBookmark,
+      removeRemoteBookmark,
+      side,
+    ],
   );
 
   const onRefresh = useCallback(async () => {
@@ -1019,6 +1140,7 @@ export function useSftpPaneActions(
     hasLocalClipboard: localClipboard.length > 0,
     onOpen,
     onOpenWithDefaultEditor,
+    onRevealInFileManager,
     onPreview,
     onDownload,
     onBatchDownload,

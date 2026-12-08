@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import {
   FilePlusIcon,
+  FolderOpenIcon,
   FolderPlusIcon,
   UploadIcon,
   FolderUpIcon,
@@ -12,6 +13,7 @@ import {
   BookmarkIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { getPlatform } from '@/lib/platform';
 import { Separator } from '@/components/ui/separator';
 import { useContextMenuNavigation } from '@/hooks/useContextMenuNavigation';
 import { useI18n } from '@/hooks/useI18n';
@@ -25,6 +27,7 @@ export type SftpBlankContextMenuAction =
   | 'uploadFolder'
   | 'paste'
   | 'copyCurrentDirectoryPath'
+  | 'revealInFileManager'
   | 'batchMode'
   | 'refresh'
   | 'bookmark';
@@ -114,6 +117,12 @@ export const SftpBlankContextMenu: React.FC<SftpBlankContextMenuProps> = ({
   if (!open) return null;
 
   const isLocal = local ?? side === 'local';
+  const platform = getPlatform();
+  const revealLabelKey = platform === 'macos'
+    ? 'ai.path.revealFinder'
+    : platform === 'windows'
+      ? 'ai.path.revealExplorer'
+      : 'ai.path.revealFileManager';
 
   const handleAction = (action: SftpBlankContextMenuAction): void => {
     onAction(action);
@@ -128,20 +137,20 @@ export const SftpBlankContextMenu: React.FC<SftpBlankContextMenuProps> = ({
       style={position}
       {...navigation}
     >
+        <MenuItem
+          onClick={() => handleAction('newFile')}
+          icon={<FilePlusIcon className="h-3.5 w-3.5" />}
+        >
+          {t('sftp.contextMenu.newFile')}
+        </MenuItem>
+        <MenuItem
+          onClick={() => handleAction('newFolder')}
+          icon={<FolderPlusIcon className="h-3.5 w-3.5" />}
+        >
+          {t('common.newFolder')}
+        </MenuItem>
         {!isLocal && (
           <>
-            <MenuItem
-              onClick={() => handleAction('newFile')}
-              icon={<FilePlusIcon className="h-3.5 w-3.5" />}
-            >
-              {t('sftp.contextMenu.newFile')}
-            </MenuItem>
-            <MenuItem
-              onClick={() => handleAction('newFolder')}
-              icon={<FolderPlusIcon className="h-3.5 w-3.5" />}
-            >
-              {t('common.newFolder')}
-            </MenuItem>
             <MenuItem
               onClick={() => handleAction('uploadFile')}
               icon={<UploadIcon className="h-3.5 w-3.5" />}
@@ -154,9 +163,9 @@ export const SftpBlankContextMenu: React.FC<SftpBlankContextMenuProps> = ({
             >
               {t('sftp.contextMenu.uploadFolder')}
             </MenuItem>
-            <Separator className="my-0.5" />
           </>
         )}
+        <Separator className="my-0.5" />
         <MenuItem
           onClick={() => handleAction('paste')}
           disabled={!hasClipboard}
@@ -171,6 +180,15 @@ export const SftpBlankContextMenu: React.FC<SftpBlankContextMenuProps> = ({
         >
           {t('sftp.contextMenu.copyCurrentDirectoryPath')}
         </MenuItem>
+        {isLocal && (
+          <MenuItem
+            onClick={() => handleAction('revealInFileManager')}
+            disabled={!currentPath}
+            icon={<FolderOpenIcon className="size-3.5" />}
+          >
+            {t(revealLabelKey)}
+          </MenuItem>
+        )}
         <Separator className="my-0.5" />
 
         <MenuItem
@@ -185,17 +203,15 @@ export const SftpBlankContextMenu: React.FC<SftpBlankContextMenuProps> = ({
         >
           {t('common.refresh')}
         </MenuItem>
-        {!isLocal && (
-          <MenuItem
-            onClick={() => handleAction('bookmark')}
-            disabled={!currentPath}
-            icon={<BookmarkIcon className="h-3.5 w-3.5" />}
-          >
-            {isBookmarked
-              ? t('sftp.contextMenu.bookmark.remove')
-              : t('sftp.contextMenu.bookmark.add')}
-          </MenuItem>
-        )}
+        <MenuItem
+          onClick={() => handleAction('bookmark')}
+          disabled={!currentPath}
+          icon={<BookmarkIcon className="h-3.5 w-3.5" />}
+        >
+          {isBookmarked
+            ? t('sftp.contextMenu.bookmark.remove')
+            : t('sftp.contextMenu.bookmark.add')}
+        </MenuItem>
     </div>,
     document.body,
   );

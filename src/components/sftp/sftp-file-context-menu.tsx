@@ -17,11 +17,13 @@ import {
   TextIcon,
   LinkIcon,
   FolderIcon,
+  FolderOpenIcon,
   RefreshCwIcon,
   InfoIcon,
   BookmarkIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { getPlatform } from '@/lib/platform';
 import { Separator } from '@/components/ui/separator';
 import { ConfirmDeleteDialog } from '@/components/ui/confirm-delete-dialog';
 import { useContextMenuNavigation } from '@/hooks/useContextMenuNavigation';
@@ -33,6 +35,7 @@ import type { FileEntry } from './utils';
 export type SftpFileContextMenuAction =
   | 'open'
   | 'openWithDefaultEditor'
+  | 'revealInFileManager'
   | 'preview'
   | 'download'
   | 'batchMode'
@@ -137,7 +140,8 @@ export const SftpFileContextMenu: React.FC<SftpFileContextMenuProps> = ({
   const singleSelection = selectedEntries.length === 1 ? selectedEntries[0] : undefined;
   const hasSelection = selectedEntries.length > 0;
   const canOpen = singleSelection?.kind === 'directory' || singleSelection?.kind === 'symlink';
-  const canOpenWithDefaultEditor = !isLocal && singleSelection?.kind === 'file';
+  const canOpenWithDefaultEditor = singleSelection?.kind === 'file';
+  const canRevealInFileManager = isLocal && singleSelection !== undefined;
   const canPreview = singleSelection?.kind === 'file';
   const canDownload = !isLocal && hasSelection && !selectionBusy;
   const canRename = singleSelection !== undefined && !selectionBusy;
@@ -145,7 +149,13 @@ export const SftpFileContextMenu: React.FC<SftpFileContextMenuProps> = ({
   const canDelete = hasSelection && !selectionBusy;
   const canEditPermissions = !isLocal && singleSelection !== undefined;
   const canProperties = singleSelection !== undefined;
-  const canBookmark = !isLocal && singleSelection?.kind === 'directory';
+  const canBookmark = singleSelection?.kind === 'directory';
+  const platform = getPlatform();
+  const revealLabelKey = platform === 'macos'
+    ? 'ai.path.revealFinder'
+    : platform === 'windows'
+      ? 'ai.path.revealExplorer'
+      : 'ai.path.revealFileManager';
   const canCopyName = singleSelection !== undefined;
   const canCopyPath = singleSelection !== undefined;
   const canCopyContainingDirectory = singleSelection !== undefined;
@@ -181,51 +191,37 @@ export const SftpFileContextMenu: React.FC<SftpFileContextMenuProps> = ({
         style={position}
         {...navigation}
       >
-      {!isLocal && (
-        <>
-          <MenuItem onClick={() => handleAction('newFile')} icon={<FilePlusIcon className="h-3.5 w-3.5" />}>
-            {t('sftp.contextMenu.newFile')}
-          </MenuItem>
-          <MenuItem onClick={() => handleAction('newFolder')} icon={<FolderPlusIcon className="h-3.5 w-3.5" />}>
-            {t('common.newFolder')}
-          </MenuItem>
-          <MenuItem onClick={() => handleAction('uploadFile')} icon={<UploadIcon className="h-3.5 w-3.5" />}>
-            {t('sftp.contextMenu.uploadFile')}
-          </MenuItem>
-          <MenuItem onClick={() => handleAction('uploadFolder')} icon={<FolderUpIcon className="h-3.5 w-3.5" />}>
-            {t('sftp.contextMenu.uploadFolder')}
-          </MenuItem>
-          <Separator className="my-0.5" />
-        </>
-      )}
-
       <MenuItem onClick={() => handleAction('open')} disabled={!canOpen} icon={<ExternalLinkIcon className="h-3.5 w-3.5" />}>
         {t('sftp.contextMenu.open')}
       </MenuItem>
+
+      <MenuItem onClick={() => handleAction('preview')} disabled={!canPreview} icon={<EyeIcon className="h-3.5 w-3.5" />}>
+        {t('sftp.contextMenu.preview')}
+      </MenuItem>
+
+      <MenuItem
+        onClick={() => handleAction('openWithDefaultEditor')}
+        disabled={!canOpenWithDefaultEditor}
+        icon={<FileTextIcon className="h-3.5 w-3.5" />}
+      >
+        {t('sftp.contextMenu.openWithDefaultEditor')}
+      </MenuItem>
+
+      {isLocal && (
+        <MenuItem
+          onClick={() => handleAction('revealInFileManager')}
+          disabled={!canRevealInFileManager}
+          icon={<FolderOpenIcon className="h-3.5 w-3.5" />}
+        >
+          {t(revealLabelKey)}
+        </MenuItem>
+      )}
 
       {!isLocal && (
         <MenuItem onClick={() => handleAction('download')} disabled={!canDownload} icon={<DownloadIcon className="h-3.5 w-3.5" />}>
           {t('common.download')}
         </MenuItem>
       )}
-
-      {!isLocal && (
-        <MenuItem
-          onClick={() => handleAction('openWithDefaultEditor')}
-          disabled={!canOpenWithDefaultEditor}
-          icon={<FileTextIcon className="h-3.5 w-3.5" />}
-        >
-          {t('sftp.contextMenu.openWithDefaultEditor')}
-        </MenuItem>
-      )}
-
-      <MenuItem onClick={() => handleAction('preview')} disabled={!canPreview} icon={<EyeIcon className="h-3.5 w-3.5" />}>
-        {t('sftp.contextMenu.preview')}
-      </MenuItem>
-
-      <MenuItem onClick={() => handleAction('batchMode')} icon={<Grid3X3Icon className="h-3.5 w-3.5" />}>
-        {batchMode ? t('sftp.contextMenu.batch.exit') : t('sftp.contextMenu.batch.enter')}
-      </MenuItem>
 
       <Separator className="my-0.5" />
 
@@ -261,20 +257,42 @@ export const SftpFileContextMenu: React.FC<SftpFileContextMenuProps> = ({
 
       <Separator className="my-0.5" />
 
+      <MenuItem onClick={() => handleAction('newFile')} icon={<FilePlusIcon className="h-3.5 w-3.5" />}>
+        {t('sftp.contextMenu.newFile')}
+      </MenuItem>
+      <MenuItem onClick={() => handleAction('newFolder')} icon={<FolderPlusIcon className="h-3.5 w-3.5" />}>
+        {t('common.newFolder')}
+      </MenuItem>
+      {!isLocal && (
+        <>
+          <MenuItem onClick={() => handleAction('uploadFile')} icon={<UploadIcon className="h-3.5 w-3.5" />}>
+            {t('sftp.contextMenu.uploadFile')}
+          </MenuItem>
+          <MenuItem onClick={() => handleAction('uploadFolder')} icon={<FolderUpIcon className="h-3.5 w-3.5" />}>
+            {t('sftp.contextMenu.uploadFolder')}
+          </MenuItem>
+        </>
+      )}
+      <Separator className="my-0.5" />
+
+      <MenuItem onClick={() => handleAction('batchMode')} icon={<Grid3X3Icon className="h-3.5 w-3.5" />}>
+        {batchMode ? t('sftp.contextMenu.batch.exit') : t('sftp.contextMenu.batch.enter')}
+      </MenuItem>
+
       <MenuItem onClick={() => handleAction('refresh')} icon={<RefreshCwIcon className="h-3.5 w-3.5" />}>
         {t('common.refresh')}
       </MenuItem>
 
-      {!isLocal && (
-        <>
-          <MenuItem onClick={() => handleAction('editPermissions')} disabled={!canEditPermissions} icon={<LockIcon className="h-3.5 w-3.5" />}>
-            {t('sftp.contextMenu.editPermissions')}
-          </MenuItem>
+      <Separator className="my-0.5" />
 
-          <MenuItem onClick={() => handleAction('bookmark')} disabled={!canBookmark} icon={<BookmarkIcon className="h-3.5 w-3.5" />}>
-            {isBookmarked ? t('sftp.contextMenu.bookmark.remove') : t('sftp.contextMenu.bookmark.add')}
-          </MenuItem>
-        </>
+      <MenuItem onClick={() => handleAction('bookmark')} disabled={!canBookmark} icon={<BookmarkIcon className="h-3.5 w-3.5" />}>
+        {isBookmarked ? t('sftp.contextMenu.bookmark.remove') : t('sftp.contextMenu.bookmark.add')}
+      </MenuItem>
+
+      {!isLocal && (
+        <MenuItem onClick={() => handleAction('editPermissions')} disabled={!canEditPermissions} icon={<LockIcon className="h-3.5 w-3.5" />}>
+          {t('sftp.contextMenu.editPermissions')}
+        </MenuItem>
       )}
 
       <MenuItem onClick={() => handleAction('properties')} disabled={!canProperties} icon={<InfoIcon className="h-3.5 w-3.5" />}>
