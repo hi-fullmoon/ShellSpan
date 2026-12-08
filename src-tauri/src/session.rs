@@ -25,7 +25,7 @@ use std::os::fd::AsRawFd;
 #[cfg(windows)]
 use std::os::windows::io::AsRawSocket;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use crate::connection::open_authenticated_session;
 
 use crate::{

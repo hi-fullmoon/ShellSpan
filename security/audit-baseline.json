@@ -25,6 +25,13 @@
         "severity": "high",
         "path": ".>mammoth>argparse>lodash",
         "reason": "Tracked transitive dependency of mammoth (docx extraction). Any new high/critical advisory outside this baseline fails CI."
+      },
+      {
+        "id": "GHSA-2756-j7rr-9464",
+        "package": "unzipper",
+        "severity": "high",
+        "path": ".>exceljs>unzipper",
+        "reason": "Tracked transitive dependency of exceljs (xlsx extraction). ShellSpan only loads in-memory ArrayBuffers in the frontend after fflate metadata validation and does not invoke unzipper filesystem extraction."
       }
     ]
   },
