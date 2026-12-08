@@ -224,6 +224,24 @@ describe('useConnectSession', () => {
     expect(useTerminalStore.getState().sessions[0]?.pendingConnection).toBeUndefined();
   });
 
+  it('passes initialDirectory as workingDirectory when opening a local terminal', async () => {
+    vi.mocked(invokeCreateLocalSession).mockResolvedValueOnce(SUMMARY);
+    const { result } = renderHook(() => useConnectSession());
+
+    await act(async () => {
+      await result.current.openLocal(undefined, { initialDirectory: '/Users/dev/project' });
+    });
+
+    expect(invokeCreateLocalSession).toHaveBeenCalledWith(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      '/Users/dev/project',
+    );
+  });
+
   it('passes the initial directory to shell startup without injecting terminal input', async () => {
     vi.mocked(invokeCreateSession).mockResolvedValueOnce(SUMMARY);
     const { result } = renderHook(() => useConnectSession());

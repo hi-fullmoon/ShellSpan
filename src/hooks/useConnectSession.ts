@@ -38,7 +38,7 @@ export interface ConnectSessionOptions {
   onAttemptStarted?: (attemptId: string) => void;
 }
 
-type LocalSessionOptions = Pick<ConnectSessionOptions, 'insertAfterId' | 'onAttemptStarted'>;
+type LocalSessionOptions = Pick<ConnectSessionOptions, 'insertAfterId' | 'onAttemptStarted' | 'initialDirectory'>;
 
 const logger = createLogger('connect');
 
@@ -244,8 +244,15 @@ export function useConnectSession(): {
       options?.onAttemptStarted?.(connectionAttemptId);
       const dimensions = await terminalRegistry.measureInitialDimensions(connectionAttemptId);
       if (!useTerminalStore.getState().sessions.some((session) => session.sessionId === connectionAttemptId)) return;
-      const summary = localProfile
-        ? await invokeCreateLocalSession(dimensions?.cols, dimensions?.rows, undefined, undefined, localProfile)
+      const summary = localProfile || options?.initialDirectory
+        ? await invokeCreateLocalSession(
+            dimensions?.cols,
+            dimensions?.rows,
+            undefined,
+            undefined,
+            localProfile,
+            options?.initialDirectory,
+          )
         : await invokeCreateLocalSession(dimensions?.cols, dimensions?.rows);
       if (!useTerminalStore.getState().sessions.some((session) => session.sessionId === connectionAttemptId)) {
         void invokeCloseSession(summary.sessionId).catch(() => {});
