@@ -55,6 +55,7 @@ export const SftpPropertiesDialog: React.FC<SftpPropertiesDialogProps> = ({
   onEditPermissions,
 }) => {
   const { t, locale } = useI18n();
+  const dialogRef = React.useRef<HTMLDivElement>(null);
   const displayEntry = useLastValue(entry);
 
   // Only guard the initial mount: once a payload has been seen, the snapshot
@@ -68,7 +69,7 @@ export const SftpPropertiesDialog: React.FC<SftpPropertiesDialogProps> = ({
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
-      <SftpDialogContent className="max-w-sm">
+      <SftpDialogContent ref={dialogRef} initialFocus={dialogRef} className="max-w-sm">
         <SftpDialogHeader title={t('sftp.properties.title')} />
         <SftpDialogBody>
           <div
