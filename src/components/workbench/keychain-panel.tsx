@@ -21,7 +21,7 @@ import { Drawer, DrawerContent, DrawerHeader, DrawerTitle, DrawerFooter } from '
 import { FieldGroup } from '@/components/ui/field';
 import { IconActionButton } from './icon-action-button';
 import { ManagementCard, ManagementCardIcon, ManagementCardText } from './management-card';
-import { FormRow, MANAGEMENT_CARD_MIN_WIDTH } from './shared';
+import { FormRow, formatWorkbenchTimestamp, MANAGEMENT_CARD_MIN_WIDTH } from './shared';
 import type { ConnectionProfile, KeychainKeyKind } from '@/types';
 import { WorkbenchPage, WorkbenchPageContent, WorkbenchPageHeader, WorkbenchPageScrollArea, WorkbenchPageToolbar, WorkbenchSearchInput } from './workbench-page';
 import {
@@ -47,13 +47,14 @@ import {
   type WorkbenchTableColumnDef,
 } from './workbench-table-columns';
 
-type KeychainSortColumn = 'name' | 'type';
-type KeychainTableColumnId = 'name' | 'type' | 'connections';
+type KeychainSortColumn = 'name' | 'type' | 'updatedAt';
+type KeychainTableColumnId = 'name' | 'type' | 'connections' | 'updatedAt';
 
 const KEYCHAIN_TABLE_COLUMNS: readonly WorkbenchTableColumnDef<KeychainTableColumnId>[] = [
-  { id: 'name', defaultWeight: 44, minWidth: 120 },
-  { id: 'type', defaultWeight: 22, minWidth: 96, responsiveClassName: 'hidden @min-[36rem]:table-cell' },
-  { id: 'connections', defaultWeight: 34, minWidth: 120, responsiveClassName: 'hidden @min-[44rem]:table-cell' },
+  { id: 'name', defaultWeight: 32, minWidth: 120 },
+  { id: 'type', defaultWeight: 18, minWidth: 96, responsiveClassName: 'hidden @min-[36rem]:table-cell' },
+  { id: 'connections', defaultWeight: 30, minWidth: 120, responsiveClassName: 'hidden @min-[44rem]:table-cell' },
+  { id: 'updatedAt', defaultWeight: 20, minWidth: 120, responsiveClassName: 'hidden @min-[54rem]:table-cell' },
 ];
 
 interface KeyFormState {
@@ -131,6 +132,8 @@ export const KeychainPanel: React.FC<{ onEditConnection?: (profile: ConnectionPr
             return { ...column, label: t('workbench.keychain.table.type'), sortColumn: 'type' };
           case 'connections':
             return { ...column, label: t('workbench.keychain.table.connections') };
+          case 'updatedAt':
+            return { ...column, label: t('workbench.keychain.table.updatedAt'), sortColumn: 'updatedAt' };
         }
       }),
     [orderedTableColumns, t],
@@ -182,6 +185,15 @@ export const KeychainPanel: React.FC<{ onEditConnection?: (profile: ConnectionPr
     const direction = tableSort.direction === 'asc' ? 1 : -1;
     return [...filteredKeys].sort((left, right) => {
       if (tableSort.column === 'name') {
+        return direction * collator.compare(credentialLabel(left, profiles), credentialLabel(right, profiles));
+      }
+      if (tableSort.column === 'updatedAt') {
+        const leftHas = typeof left.updatedAt === 'number' && left.updatedAt > 0;
+        const rightHas = typeof right.updatedAt === 'number' && right.updatedAt > 0;
+        if (leftHas !== rightHas) return leftHas ? -1 : 1;
+        if (leftHas && rightHas && left.updatedAt !== right.updatedAt) {
+          return direction * ((left.updatedAt as number) - (right.updatedAt as number));
+        }
         return direction * collator.compare(credentialLabel(left, profiles), credentialLabel(right, profiles));
       }
       return direction * collator.compare(typeLabel(left), typeLabel(right));
@@ -476,6 +488,15 @@ export const KeychainPanel: React.FC<{ onEditConnection?: (profile: ConnectionPr
                                     )}
                                   </TableCell>
                                 );
+                              case 'updatedAt':
+                                return (
+                                  <TableCell key="updatedAt" className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[54rem]:table-cell')}>
+                                    <ManagementCardText
+                                      text={formatWorkbenchTimestamp(key.updatedAt, locale) ?? '—'}
+                                      className="text-xs tabular-nums text-muted-foreground"
+                                    />
+                                  </TableCell>
+                                );
                             }
                           })}
                           <TableCell className={WORKBENCH_TABLE_COMPACT_ACTION_CELL_CLASS}>
@@ -513,55 +534,91 @@ export const KeychainPanel: React.FC<{ onEditConnection?: (profile: ConnectionPr
                   const isProfilePassword = key.service === 'com.shellspan.profile-password';
                   const linkedProfiles = credentialProfiles(key, profiles);
                   const label = credentialLabel(key, profiles);
+                  const updatedAtLabel = formatWorkbenchTimestamp(key.updatedAt, locale);
                   return (
-                    <ManagementCard key={key.id}>
-                      <div className="flex items-center gap-1">
-                        <ManagementCardIcon>{key.kind === 'password' ? <Lock /> : <FileKey />}</ManagementCardIcon>
-                        <div className="flex min-w-0 flex-1 flex-col gap-1">
-                          <span className="truncate text-[13px] font-medium leading-tight text-app-text">{label}</span>
-                          <Badge variant="secondary" className={cn(WORKBENCH_TABLE_TAG_CLASS, 'bg-muted/80 text-foreground/85')}>
-                            {typeLabel(key)}
-                          </Badge>
+                    <ManagementCard key={key.id} className="gap-2">
+                      <div data-slot="keychain-card-header" className="flex items-center gap-2">
+                        <ManagementCardIcon>
+                          {key.kind === 'password' ? <Lock aria-hidden /> : <FileKey aria-hidden />}
+                        </ManagementCardIcon>
+                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <div className="flex min-w-0 items-center justify-between gap-2">
+                            <ManagementCardText
+                              text={label}
+                              className="flex-1 text-sm font-medium leading-tight text-app-text"
+                            />
+                            <Badge
+                              variant="secondary"
+                              className={cn(WORKBENCH_TABLE_TAG_CLASS, 'shrink-0 bg-muted/80 text-foreground/85')}
+                            >
+                              {typeLabel(key)}
+                            </Badge>
+                          </div>
+                          {linkedProfiles.length > 1 ? (
+                            <Popover>
+                              <PopoverTrigger
+                                render={
+                                  <Button
+                                    variant="link"
+                                    size="xs"
+                                    className="h-auto w-fit max-w-full justify-start px-0 text-xs font-normal leading-snug"
+                                  />
+                                }
+                              >
+                                <span className="truncate">
+                                  {t('workbench.keychain.linkedCount', { count: linkedProfiles.length })}
+                                </span>
+                              </PopoverTrigger>
+                              <PopoverContent>
+                                <PopoverTitle>{t('workbench.keychain.linkedConnections')}</PopoverTitle>
+                                <ScrollArea className="max-h-64 [&_[data-slot=scroll-area-viewport]]:max-h-64">
+                                  <ul className="flex flex-col gap-2">
+                                    {linkedProfiles.map((profile) => (
+                                      <li key={profile.id} className="min-w-0 text-xs">
+                                        <p className="truncate">{profile.name}</p>
+                                        <p className="break-all text-muted-foreground">{credentialEndpoint(profile)}</p>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </ScrollArea>
+                              </PopoverContent>
+                            </Popover>
+                          ) : (
+                            <ManagementCardText
+                              text={associations(key)}
+                              className="text-xs leading-snug text-muted-foreground"
+                            />
+                          )}
                         </div>
-                        {(!isProfilePassword || (onEditConnection && credentialProfiles(key, profiles).length > 0)) && (
-                          <IconActionButton
-                            onClick={() => isProfilePassword ? onEditConnection?.(credentialProfiles(key, profiles)[0]) : openEdit(key)}
-                            aria-label={t(isProfilePassword ? 'workbench.keychain.editConnection' : 'common.edit')}
-                            tooltip={t(isProfilePassword ? 'workbench.keychain.editConnection' : 'common.edit')}
-                          >
-                            <PencilIcon data-icon="inline-start" className="text-app-primary" />
-                          </IconActionButton>
-                        )}
-                        <IconActionButton
-                          onClick={() => setDeleting(key)}
-                          aria-label={t(isProfilePassword ? 'workbench.keychain.forgetPassword' : 'common.delete')}
-                          tooltip={t(isProfilePassword ? 'workbench.keychain.forgetPassword' : 'common.delete')}
-                        >
-                          <Trash2Icon data-icon="inline-start" className="text-destructive" />
-                        </IconActionButton>
                       </div>
-                      {linkedProfiles.length > 1 ? (
-                        <Popover>
-                          <PopoverTrigger render={<Button variant="link" size="sm" className="max-w-full justify-start" />}>
-                            {t('workbench.keychain.linkedCount', { count: linkedProfiles.length })}
-                          </PopoverTrigger>
-                          <PopoverContent>
-                            <PopoverTitle>{t('workbench.keychain.linkedConnections')}</PopoverTitle>
-                            <ScrollArea className="max-h-64 [&_[data-slot=scroll-area-viewport]]:max-h-64">
-                              <ul className="flex flex-col gap-2">
-                                {linkedProfiles.map((profile) => (
-                                  <li key={profile.id} className="min-w-0 text-xs">
-                                    <p className="truncate">{profile.name}</p>
-                                    <p className="break-all text-muted-foreground">{credentialEndpoint(profile)}</p>
-                                  </li>
-                                ))}
-                              </ul>
-                            </ScrollArea>
-                          </PopoverContent>
-                        </Popover>
-                      ) : (
-                        <p className="truncate text-xs text-muted-foreground">{associations(key)}</p>
-                      )}
+                      <div data-slot="keychain-card-footer" className="mt-auto flex items-center justify-between gap-2 pt-0.5">
+                        <div className="min-w-0 flex-1">
+                          {updatedAtLabel && (
+                            <ManagementCardText
+                              text={t('workbench.keychain.updatedAt', { time: updatedAtLabel })}
+                              className="text-[11px] tabular-nums text-muted-foreground"
+                            />
+                          )}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {(!isProfilePassword || (onEditConnection && linkedProfiles.length > 0)) && (
+                            <IconActionButton
+                              onClick={() => isProfilePassword ? onEditConnection?.(linkedProfiles[0]) : openEdit(key)}
+                              aria-label={t(isProfilePassword ? 'workbench.keychain.editConnection' : 'common.edit')}
+                              tooltip={t(isProfilePassword ? 'workbench.keychain.editConnection' : 'common.edit')}
+                            >
+                              <PencilIcon data-icon="inline-start" className="text-app-primary" />
+                            </IconActionButton>
+                          )}
+                          <IconActionButton
+                            onClick={() => setDeleting(key)}
+                            aria-label={t(isProfilePassword ? 'workbench.keychain.forgetPassword' : 'common.delete')}
+                            tooltip={t(isProfilePassword ? 'workbench.keychain.forgetPassword' : 'common.delete')}
+                          >
+                            <Trash2Icon data-icon="inline-start" className="text-destructive" />
+                          </IconActionButton>
+                        </div>
+                      </div>
                     </ManagementCard>
                   );
                 })}

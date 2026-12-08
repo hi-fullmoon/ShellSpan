@@ -15,10 +15,11 @@ use crate::connection::{
     validate_connection_fields, validate_host,
 };
 use crate::models::{
-    HostKeyCheckRequest, HostKeyCheckResult, HostKeyCheckStatus, TrustHostRequest,
+    HostKeyCheckRequest, HostKeyCheckResult, HostKeyCheckStatus, KnownHostEntry, TrustHostRequest,
 };
 
 const KNOWN_HOSTS_FILENAME: &str = "known_hosts";
+const KNOWN_HOST_TRUSTED_AT_PREFIX: &str = "trusted_at=";
 
 /// Serializes writes to the known_hosts file to prevent corruption when multiple
 /// operations trust or remove hosts concurrently.
@@ -270,8 +271,9 @@ fn trust_host_at_path(request: &TrustHostRequest, known_hosts_path: &Path) -> Re
         HostKeyType::Unknown => KnownHostKeyFormat::Unknown,
     };
 
+    let comment = format_known_host_comment(crate::db::current_timestamp_ms());
     known_hosts
-        .add(&host_with_port, key, &host_with_port, key_format)
+        .add(&host_with_port, key, &comment, key_format)
         .map_err(|error| format!("failed to add host to known hosts: {error}"))?;
 
     known_hosts
@@ -404,6 +406,84 @@ fn known_host_pattern_matches_endpoint(pattern: &str, endpoint: &str) -> Result<
         .map_err(|error| format!("invalid hashed known-host salt: {error}"))?;
     mac.update(endpoint.as_bytes());
     Ok(mac.verify_slice(&expected).is_ok())
+}
+
+fn format_known_host_comment(trusted_at_ms: i64) -> String {
+    format!("{KNOWN_HOST_TRUSTED_AT_PREFIX}{trusted_at_ms}")
+}
+
+fn parse_known_host_trusted_at(comment_tokens: &[&str]) -> Option<i64> {
+    comment_tokens.iter().find_map(|token| {
+        token
+            .strip_prefix(KNOWN_HOST_TRUSTED_AT_PREFIX)
+            .and_then(|value| value.parse::<i64>().ok())
+            .filter(|&timestamp| timestamp > 0)
+    })
+}
+
+pub(crate) fn parse_known_hosts_content(content: &str) -> Vec<KnownHostEntry> {
+    let mut entries = Vec::new();
+    for line in content.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() < 3 {
+            continue;
+        }
+
+        let host_port = parts[0];
+        let key_type_name = parts[1];
+        let key_b64 = parts[2];
+
+        let (host, port) = if let Some(stripped) = host_port.strip_prefix('[') {
+            if let Some((host, port)) = stripped.split_once("]:") {
+                let port = port.parse::<u16>().unwrap_or(22);
+                (host.to_string(), port)
+            } else {
+                continue;
+            }
+        } else {
+            (host_port.to_string(), 22)
+        };
+
+        let key = match STANDARD.decode(key_b64) {
+            Ok(key) => key,
+            Err(_) => continue,
+        };
+
+        let key_type = match key_type_name {
+            "ssh-rsa" => HostKeyType::Rsa,
+            "ssh-dss" => HostKeyType::Dss,
+            "ecdsa-sha2-nistp256" => HostKeyType::Ecdsa256,
+            "ecdsa-sha2-nistp384" => HostKeyType::Ecdsa384,
+            "ecdsa-sha2-nistp521" => HostKeyType::Ecdsa521,
+            "ssh-ed25519" => HostKeyType::Ed25519,
+            _ => HostKeyType::Unknown,
+        };
+
+        let fingerprint = compute_fingerprint(&key, key_type);
+        let type_prefix = match key_type {
+            HostKeyType::Rsa => "RSA",
+            HostKeyType::Dss => "DSA",
+            HostKeyType::Ecdsa256 | HostKeyType::Ecdsa384 | HostKeyType::Ecdsa521 => "ECDSA",
+            HostKeyType::Ed25519 => "ED25519",
+            HostKeyType::Unknown => "UNKNOWN",
+        };
+        let trusted_at = parse_known_host_trusted_at(&parts[3..]);
+
+        entries.push(KnownHostEntry {
+            host,
+            port,
+            fingerprint,
+            key_type: type_prefix.to_string(),
+            trusted_at,
+        });
+    }
+
+    entries
 }
 
 #[cfg(test)]
@@ -601,5 +681,74 @@ mod tests {
             check_host_key_exact_endpoint(&known_hosts, "example.com", 2222, b"alternate-port-key"),
             CheckResult::Match
         ));
+    }
+
+    #[test]
+    fn known_hosts_comment_persists_and_parses_trusted_at_timestamp() {
+        let session = Session::new().expect("session should initialize");
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("known_hosts");
+
+        let mut known_hosts = session.known_hosts().unwrap();
+        let first_trusted_at = 1_733_656_000_000_i64;
+        let first_comment = format_known_host_comment(first_trusted_at);
+        known_hosts
+            .add(
+                "first.example.com",
+                b"first-host-key",
+                &first_comment,
+                KnownHostKeyFormat::Ed25519,
+            )
+            .unwrap();
+        known_hosts
+            .add(
+                "legacy.example.com",
+                b"legacy-host-key",
+                "legacy.example.com",
+                KnownHostKeyFormat::Ed25519,
+            )
+            .unwrap();
+        known_hosts
+            .write_file(&path, KnownHostFileKind::OpenSSH)
+            .unwrap();
+
+        let mut reloaded = session.known_hosts().unwrap();
+        read_known_hosts_excluding_endpoint(&mut reloaded, &path, "[second.example.com]:2222")
+            .unwrap();
+        let second_trusted_at = 1_733_656_123_456_i64;
+        let second_comment = format_known_host_comment(second_trusted_at);
+        reloaded
+            .add(
+                "[second.example.com]:2222",
+                b"second-host-key",
+                &second_comment,
+                KnownHostKeyFormat::Ecdsa256,
+            )
+            .unwrap();
+        reloaded
+            .write_file(&path, KnownHostFileKind::OpenSSH)
+            .unwrap();
+
+        let content = std::fs::read_to_string(&path).unwrap();
+        let entries = parse_known_hosts_content(&content);
+        assert_eq!(entries.len(), 3);
+
+        let first = entries
+            .iter()
+            .find(|entry| entry.host == "first.example.com" && entry.port == 22)
+            .expect("first host should be parsed");
+        assert_eq!(first.trusted_at, Some(first_trusted_at));
+
+        let legacy = entries
+            .iter()
+            .find(|entry| entry.host == "legacy.example.com" && entry.port == 22)
+            .expect("legacy host should be parsed");
+        assert_eq!(legacy.trusted_at, None);
+
+        let second = entries
+            .iter()
+            .find(|entry| entry.host == "second.example.com" && entry.port == 2222)
+            .expect("second host should be parsed");
+        assert_eq!(second.trusted_at, Some(second_trusted_at));
     }
 }

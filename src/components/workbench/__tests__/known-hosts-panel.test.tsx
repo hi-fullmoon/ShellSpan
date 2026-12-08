@@ -1,34 +1,44 @@
 import { fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { useToastStore } from '@/stores/toastStore';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { KnownHostEntry } from '@/types';
 import { KnownHostsPanel } from '../known-hosts-panel';
+import { formatWorkbenchTimestamp } from '../shared';
 import {
   WORKBENCH_VIEW_STORAGE_KEYS,
   readWorkbenchViewMode,
   saveWorkbenchViewMode,
 } from '../workbench-view-mode';
 
-const { loadHosts, removeHost } = vi.hoisted(() => ({
+const DEFAULT_HOSTS: KnownHostEntry[] = [
+  {
+    host: 'prod.example.com',
+    port: 22,
+    keyType: 'ED25519',
+    fingerprint: 'SHA256:fingerprint',
+  },
+];
+
+const { loadHosts, removeHost, storeState } = vi.hoisted(() => ({
   loadHosts: vi.fn().mockResolvedValue(undefined),
   removeHost: vi.fn().mockResolvedValue(undefined),
+  storeState: {
+    hosts: [] as KnownHostEntry[],
+  },
 }));
 
 vi.mock('@/hooks/useI18n', () => ({
   useI18n: () => ({
-    t: (key: string) => key,
+    locale: 'en-US',
+    t: (key: string, vars?: Record<string, string | number>) => (
+      key === 'workbench.knownHosts.trustedAt' && vars?.time ? `${key}:${vars.time}` : key
+    ),
   }),
 }));
 
 vi.mock('@/stores/knownHostsStore', () => ({
   useKnownHostsStore: () => ({
-    hosts: [
-      {
-        host: 'prod.example.com',
-        port: 22,
-        keyType: 'ED25519',
-        fingerprint: 'SHA256:fingerprint',
-      },
-    ],
+    hosts: storeState.hosts,
     loading: false,
     error: undefined,
     loadHosts,
@@ -38,6 +48,7 @@ vi.mock('@/stores/knownHostsStore', () => ({
 
 describe('KnownHostsPanel', () => {
   beforeEach(() => {
+    storeState.hosts = [...DEFAULT_HOSTS];
     saveWorkbenchViewMode(WORKBENCH_VIEW_STORAGE_KEYS.knownHosts, 'card');
   });
 
@@ -119,5 +130,60 @@ describe('KnownHostsPanel', () => {
       expect(fingerprint).toHaveClass('min-w-0', 'truncate');
       expect(fingerprint).not.toHaveClass('flex-1');
     }
+  });
+
+  it('displays trustedAt timestamps in table and card views and sorts missing timestamps last', () => {
+    const older = Date.UTC(2026, 0, 10, 8, 30);
+    const newer = Date.UTC(2026, 5, 15, 14, 45);
+    storeState.hosts = [
+      {
+        host: 'legacy.example.com',
+        port: 22,
+        keyType: 'ED25519',
+        fingerprint: 'SHA256:legacy',
+      },
+      {
+        host: 'newer.example.com',
+        port: 22,
+        keyType: 'ECDSA',
+        fingerprint: 'SHA256:newer',
+        trustedAt: newer,
+      },
+      {
+        host: 'older.example.com',
+        port: 2222,
+        keyType: 'RSA',
+        fingerprint: 'SHA256:older',
+        trustedAt: older,
+      },
+    ];
+
+    const expectedOlder = formatWorkbenchTimestamp(older, 'en-US')!;
+    const expectedNewer = formatWorkbenchTimestamp(newer, 'en-US')!;
+
+    render(<KnownHostsPanel />);
+    expect(screen.getByText(`workbench.knownHosts.trustedAt:${expectedOlder}`)).toBeInTheDocument();
+    expect(screen.getByText(`workbench.knownHosts.trustedAt:${expectedNewer}`)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'workbench.connections.view.table' }));
+    const table = screen.getByRole('table', { name: 'workbench.knownHosts.title' });
+    expect(within(table).getByText('workbench.knownHosts.table.trustedAt')).toBeInTheDocument();
+    expect(within(table).getByText(expectedOlder)).toBeInTheDocument();
+    expect(within(table).getByText(expectedNewer)).toBeInTheDocument();
+    expect(within(table).getByText('—')).toBeInTheDocument();
+
+    const sortButtons = within(table).getAllByRole('button', { name: 'workbench.connections.table.sortBy' });
+    const trustedAtSortButton = sortButtons[1];
+    const rows = () => within(table).getAllByRole('row').slice(1).map((row) => row.textContent ?? '');
+
+    fireEvent.click(trustedAtSortButton);
+    expect(rows()[0]).toContain('older.example.com:2222');
+    expect(rows()[1]).toContain('newer.example.com:22');
+    expect(rows()[2]).toContain('legacy.example.com:22');
+
+    fireEvent.click(trustedAtSortButton);
+    expect(rows()[0]).toContain('newer.example.com:22');
+    expect(rows()[1]).toContain('older.example.com:2222');
+    expect(rows()[2]).toContain('legacy.example.com:22');
   });
 });

@@ -26,7 +26,7 @@ import {
 import { cn } from '@/lib/utils';
 import { IconActionButton } from './icon-action-button';
 import { ManagementCard, ManagementCardIcon, ManagementCardText } from './management-card';
-import { MANAGEMENT_CARD_MIN_WIDTH } from './shared';
+import { formatWorkbenchTimestamp, MANAGEMENT_CARD_MIN_WIDTH } from './shared';
 import {
   WorkbenchPage,
   WorkbenchPageContent,
@@ -58,12 +58,13 @@ import {
   type WorkbenchTableColumnDef,
 } from './workbench-table-columns';
 
-type KnownHostSortColumn = 'host';
-type KnownHostTableColumnId = 'host' | 'keys';
+type KnownHostSortColumn = 'host' | 'trustedAt';
+type KnownHostTableColumnId = 'host' | 'keys' | 'trustedAt';
 
 const KNOWN_HOST_TABLE_COLUMNS: readonly WorkbenchTableColumnDef<KnownHostTableColumnId>[] = [
-  { id: 'host', defaultWeight: 28, minWidth: 120 },
-  { id: 'keys', defaultWeight: 72, minWidth: 160, responsiveClassName: 'hidden @min-[40rem]:table-cell' },
+  { id: 'host', defaultWeight: 24, minWidth: 120 },
+  { id: 'keys', defaultWeight: 54, minWidth: 160, responsiveClassName: 'hidden @min-[40rem]:table-cell' },
+  { id: 'trustedAt', defaultWeight: 22, minWidth: 120, responsiveClassName: 'hidden @min-[52rem]:table-cell' },
 ];
 
 export interface KnownHostsPanelProps {
@@ -102,6 +103,8 @@ export const KnownHostsPanel: React.FC<KnownHostsPanelProps> = ({
             return { ...column, label: t('workbench.knownHosts.table.host'), sortColumn: 'host' };
           case 'keys':
             return { ...column, label: t('workbench.knownHosts.table.keys') };
+          case 'trustedAt':
+            return { ...column, label: t('workbench.knownHosts.table.trustedAt'), sortColumn: 'trustedAt' };
         }
       }),
     [orderedTableColumns, t],
@@ -133,12 +136,19 @@ export const KnownHostsPanel: React.FC<KnownHostsPanelProps> = ({
       .toLowerCase()
       .includes(normalizedQuery);
   });
-  const groupedHosts = new Map<string, { host: string; port: number; keys: KnownHostEntry[] }>();
+  const groupedHosts = new Map<string, { host: string; port: number; keys: KnownHostEntry[]; trustedAt?: number }>();
   for (const host of filteredHosts) {
     const id = JSON.stringify([host.host, host.port]);
+    const validTrustedAt = typeof host.trustedAt === 'number' && host.trustedAt > 0 ? host.trustedAt : undefined;
     const group = groupedHosts.get(id);
-    if (group) group.keys.push(host);
-    else groupedHosts.set(id, { host: host.host, port: host.port, keys: [host] });
+    if (group) {
+      group.keys.push(host);
+      if (validTrustedAt !== undefined) {
+        group.trustedAt = group.trustedAt !== undefined ? Math.max(group.trustedAt, validTrustedAt) : validTrustedAt;
+      }
+    } else {
+      groupedHosts.set(id, { host: host.host, port: host.port, keys: [host], trustedAt: validTrustedAt });
+    }
   }
   const groupedHostList = Array.from(groupedHosts.values());
   const tableHosts = useMemo(() => {
@@ -146,6 +156,14 @@ export const KnownHostsPanel: React.FC<KnownHostsPanelProps> = ({
     const collator = new Intl.Collator(locale || 'en-US', { numeric: true, sensitivity: 'base' });
     const direction = tableSort.direction === 'asc' ? 1 : -1;
     return [...groupedHostList].sort((left, right) => {
+      if (tableSort.column === 'trustedAt') {
+        const leftHas = left.trustedAt !== undefined;
+        const rightHas = right.trustedAt !== undefined;
+        if (leftHas !== rightHas) return leftHas ? -1 : 1;
+        if (leftHas && rightHas && left.trustedAt !== right.trustedAt) {
+          return direction * ((left.trustedAt as number) - (right.trustedAt as number));
+        }
+      }
       const hostCompare = collator.compare(left.host, right.host);
       if (hostCompare !== 0) return direction * hostCompare;
       return direction * (left.port - right.port);
@@ -347,6 +365,15 @@ export const KnownHostsPanel: React.FC<KnownHostsPanelProps> = ({
                               </div>
                             </TableCell>
                           );
+                        case 'trustedAt':
+                          return (
+                            <TableCell key="trustedAt" className={cn(WORKBENCH_TABLE_CELL_CLASS, 'hidden @min-[52rem]:table-cell')}>
+                              <ManagementCardText
+                                text={formatWorkbenchTimestamp(host.trustedAt, locale) ?? '—'}
+                                className="text-xs tabular-nums text-muted-foreground"
+                              />
+                            </TableCell>
+                          );
                       }
                     })}
                     <TableCell className={cn(WORKBENCH_TABLE_COMPACT_ACTION_CELL_CLASS, 'align-top')}>
@@ -383,16 +410,23 @@ export const KnownHostsPanel: React.FC<KnownHostsPanelProps> = ({
             minColumnWidth={MANAGEMENT_CARD_MIN_WIDTH}
             gap="0.75rem"
           >
-            {groupedHostList.map((host) => (
+            {groupedHostList.map((host) => {
+              const trustedAtLabel = formatWorkbenchTimestamp(host.trustedAt, locale);
+              return (
               <ManagementCard key={`${host.host}:${host.port}`}>
                 <div className="flex items-center gap-2.5">
                   <ManagementCardIcon>
                     <ShieldCheckIcon />
                   </ManagementCardIcon>
-                  <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="truncate text-[13px] font-medium leading-tight text-app-text">
                       {host.host}:{host.port}
                     </span>
+                    {trustedAtLabel && (
+                      <span className="truncate text-[11px] tabular-nums text-muted-foreground">
+                        {t('workbench.knownHosts.trustedAt', { time: trustedAtLabel })}
+                      </span>
+                    )}
                   </div>
                   {onCreateConnection && (
                     <IconActionButton
@@ -448,7 +482,8 @@ export const KnownHostsPanel: React.FC<KnownHostsPanelProps> = ({
                   );
                 })}
               </ManagementCard>
-            ))}
+              );
+            })}
           </ResponsiveCardGrid>
         )}
           </WorkbenchPageContent>

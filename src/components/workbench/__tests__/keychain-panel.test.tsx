@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { KeychainPanel } from '../keychain-panel';
+import { formatWorkbenchTimestamp } from '../shared';
 import {
   WORKBENCH_VIEW_STORAGE_KEYS,
   readWorkbenchViewMode,
@@ -12,7 +13,9 @@ import type { ConnectionProfile } from '@/types';
 
 vi.mock('@/hooks/useI18n', () => ({
   useI18n: () => ({
-    t: (key: string) => key,
+    t: (key: string, vars?: Record<string, string | number>) => (
+      key === 'workbench.keychain.updatedAt' && vars?.time ? `${key}:${vars.time}` : key
+    ),
     ready: true,
     locale: 'en-US',
     setLocale: () => {},
@@ -266,5 +269,102 @@ describe('KeychainPanel', () => {
     unmount();
     render(<KeychainPanel />);
     expect(screen.getByRole('table', { name: 'workbench.keychain.title' })).toBeInTheDocument();
+  });
+
+  it('displays updatedAt timestamps in table and card views and sorts missing timestamps last', () => {
+    const older = Date.UTC(2026, 1, 2, 9, 15);
+    const newer = Date.UTC(2026, 6, 20, 18, 30);
+    useKeychainStore.setState({
+      keys: [
+        { id: 'no-time', label: 'Legacy key', keyType: 'rsa', kind: 'keyFile', service: 'com.shellspan.key' },
+        { id: 'newer-key', label: 'Newer key', keyType: 'ed25519', kind: 'keyFile', service: 'com.shellspan.key', updatedAt: newer },
+        { id: 'older-key', label: 'Older key', keyType: 'rsa', kind: 'keyFile', service: 'com.shellspan.key', updatedAt: older },
+      ],
+      initialized: true,
+    });
+
+    const expectedOlder = formatWorkbenchTimestamp(older, 'en-US')!;
+    const expectedNewer = formatWorkbenchTimestamp(newer, 'en-US')!;
+
+    render(<KeychainPanel />);
+    expect(screen.getByText(`workbench.keychain.updatedAt:${expectedOlder}`)).toBeInTheDocument();
+    expect(screen.getByText(`workbench.keychain.updatedAt:${expectedNewer}`)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'workbench.connections.view.table' }));
+    const table = screen.getByRole('table', { name: 'workbench.keychain.title' });
+    expect(within(table).getByText('workbench.keychain.table.updatedAt')).toBeInTheDocument();
+    expect(within(table).getByText(expectedOlder)).toBeInTheDocument();
+    expect(within(table).getByText(expectedNewer)).toBeInTheDocument();
+    expect(within(table).getByText('—')).toBeInTheDocument();
+
+    const sortButtons = within(table).getAllByRole('button', { name: 'workbench.connections.table.sortBy' });
+    const updatedAtSortButton = sortButtons[2];
+    const rows = () => within(table).getAllByRole('row').slice(1).map((row) => row.textContent ?? '');
+
+    fireEvent.click(updatedAtSortButton);
+    expect(rows()[0]).toContain('Older key');
+    expect(rows()[1]).toContain('Newer key');
+    expect(rows()[2]).toContain('Legacy key');
+
+    fireEvent.click(updatedAtSortButton);
+    expect(rows()[0]).toContain('Newer key');
+    expect(rows()[1]).toContain('Older key');
+    expect(rows()[2]).toContain('Legacy key');
+  });
+
+  it('places title, type badge, and association in the card header and timestamp with actions in the card footer', () => {
+    const updatedAt = Date.UTC(2026, 10, 12, 12, 38);
+    const makeProfile = (id: string, host: string): ConnectionProfile => ({
+      id,
+      name: id,
+      host,
+      port: 22,
+      username: 'root',
+      authMethod: 'key',
+      keychainKeyId: 'multi-key',
+      createdAt: 0,
+      updatedAt: 0,
+    });
+    useProfileStore.setState({
+      profiles: [
+        makeProfile('p1', '10.0.0.1'),
+        makeProfile('p2', '10.0.0.2'),
+      ],
+    });
+    useKeychainStore.setState({
+      keys: [
+        {
+          id: 'multi-key',
+          label: 'Prod Bastion',
+          keyType: 'ed25519',
+          kind: 'keyFile',
+          service: 'com.shellspan.key',
+          updatedAt,
+        },
+      ],
+      initialized: true,
+    });
+
+    const { container } = render(<KeychainPanel />);
+    const card = container.querySelector('[data-slot="management-card"]') as HTMLElement;
+    expect(card).toBeInTheDocument();
+
+    const header = card.querySelector('[data-slot="keychain-card-header"]') as HTMLElement;
+    const footer = card.querySelector('[data-slot="keychain-card-footer"]') as HTMLElement;
+    expect(header).toBeInTheDocument();
+    expect(footer).toBeInTheDocument();
+    expect(footer).toHaveClass('mt-auto');
+
+    expect(within(header).getByText('Prod Bastion')).toBeInTheDocument();
+    expect(within(header).getByText('workbench.keychain.sshKey · Ed25519')).toBeInTheDocument();
+    const linkedTrigger = within(header).getByRole('button', { name: 'workbench.keychain.linkedCount' });
+    expect(linkedTrigger).toHaveClass('px-0', 'h-auto');
+
+    const expectedTime = formatWorkbenchTimestamp(updatedAt, 'en-US')!;
+    expect(within(footer).getByText(`workbench.keychain.updatedAt:${expectedTime}`)).toBeInTheDocument();
+    expect(within(footer).getByRole('button', { name: 'common.edit' })).toBeInTheDocument();
+    expect(within(footer).getByRole('button', { name: 'common.delete' })).toBeInTheDocument();
+    expect(within(header).queryByRole('button', { name: 'common.edit' })).not.toBeInTheDocument();
+    expect(within(header).queryByRole('button', { name: 'common.delete' })).not.toBeInTheDocument();
   });
 });

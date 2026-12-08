@@ -1033,6 +1033,7 @@ pub(crate) struct KeyCredentialSummary {
     pub(crate) service: String,
     pub(crate) public_key: Option<String>,
     pub(crate) fingerprint: Option<String>,
+    pub(crate) updated_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1042,6 +1043,8 @@ pub(crate) struct KnownHostEntry {
     pub(crate) port: u16,
     pub(crate) fingerprint: String,
     pub(crate) key_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) trusted_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]

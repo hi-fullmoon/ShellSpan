@@ -138,6 +138,7 @@ export interface KeychainKeySummary {
   service: string;
   publicKey?: string | null;
   fingerprint?: string | null;
+  updatedAt?: number;
 }
 
 interface KeychainState {

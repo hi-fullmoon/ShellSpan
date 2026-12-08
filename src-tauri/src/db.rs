@@ -1079,7 +1079,7 @@ impl Database {
             .map_err(|e| format!("database lock poisoned: {e}"))?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, label, COALESCE(key_type, 'unknown'), kind, service, public_key FROM key_credentials ORDER BY label",
+                "SELECT id, label, COALESCE(key_type, 'unknown'), kind, service, public_key, updated_at FROM key_credentials ORDER BY label",
             )
             .map_err(|e| format!("failed to prepare list_key_credentials: {e}"))?;
         let rows = stmt
@@ -1101,6 +1101,7 @@ impl Database {
                     service: row.get(4)?,
                     public_key,
                     fingerprint,
+                    updated_at: row.get(6)?,
                 })
             })
             .map_err(|e| format!("failed to query key_credentials: {e}"))?;

@@ -340,6 +340,31 @@ describe('WorkbenchSidebar', () => {
     expect(onCheckForUpdates).not.toHaveBeenCalled();
   });
 
+  it('keeps update status rows single-line with enough popup width', () => {
+    useUpdateStore.setState({ phase: 'checking' });
+    render(
+      <WorkbenchSidebar
+        activeTab="connections"
+        onTabChange={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onCheckForUpdates={vi.fn()}
+        onOpenAbout={vi.fn()}
+        onRequestExit={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open user menu' }));
+    const menu = screen.getByRole('menu');
+    expect(menu).toHaveClass(
+      'w-[max(var(--anchor-width),13rem)]',
+      '[&_[data-slot=menu-item-label]]:min-w-0',
+      '[&_[data-slot=menu-item-label]]:truncate',
+    );
+    expect(menu).not.toHaveClass('w-(--anchor-width)');
+    const checkingLabel = within(menu).getByText('Checking for updates…');
+    expect(checkingLabel).toHaveAttribute('data-slot', 'menu-item-label');
+  });
+
   it('switches to a loading download label when an update is found', () => {
     useUpdateStore.setState({ phase: 'downloading' });
     render(

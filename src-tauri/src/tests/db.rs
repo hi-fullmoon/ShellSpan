@@ -964,6 +964,7 @@ fn profile_password_is_listed_with_password_kind_and_profile_key_type() {
         crate::models::KeyCredentialKind::Password
     );
     assert_eq!(summaries[0].service, "com.shellspan.profile-password");
+    assert_eq!(summaries[0].updated_at, 1000);
 }
 
 #[test]
