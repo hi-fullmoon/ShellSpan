@@ -186,13 +186,20 @@ describe('SftpFileContextMenu', () => {
     expect(screen.getByText('sftp.deleteConfirm.single')).toHaveClass('wrap-anywhere');
   });
 
-  it('hides remote-only items for local side', () => {
-    renderMenu({ side: 'local', selectedEntries: [createRemoteFileEntry('local.txt')] });
-    expect(screen.queryByText('sftp.contextMenu.newFile')).not.toBeInTheDocument();
+  it('hides remote-only items and exposes local create, default editor, reveal, and bookmark items', () => {
+    const { onAction } = renderMenu({ side: 'local', selectedEntries: [createRemoteFileEntry('local.txt')] });
     expect(screen.queryByText('sftp.contextMenu.uploadFile')).not.toBeInTheDocument();
+    expect(screen.queryByText('sftp.contextMenu.uploadFolder')).not.toBeInTheDocument();
     expect(screen.queryByText('common.download')).not.toBeInTheDocument();
-    expect(screen.queryByText('sftp.contextMenu.openWithDefaultEditor')).not.toBeInTheDocument();
+    expect(screen.queryByText('sftp.contextMenu.editPermissions')).not.toBeInTheDocument();
+    expect(screen.getByText('sftp.contextMenu.newFile')).toBeInTheDocument();
+    expect(screen.getByText('common.newFolder')).toBeInTheDocument();
+    expect(screen.getByText('sftp.contextMenu.openWithDefaultEditor').closest('button')).not.toBeDisabled();
     expect(screen.getByText('sftp.contextMenu.preview').closest('button')).not.toBeDisabled();
+    expect(screen.getByText('sftp.contextMenu.bookmark.add').closest('button')).toBeDisabled();
+
+    fireEvent.click(screen.getByText(/ai\.path\.reveal/));
+    expect(onAction).toHaveBeenCalledWith('revealInFileManager');
   });
 
   it('enables rename, copy, and delete for the local side', () => {
@@ -243,5 +250,72 @@ describe('SftpFileContextMenu', () => {
     const { onClose } = renderMenu();
     fireEvent.pointerDown(screen.getByText('sftp.contextMenu.preview'));
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('orders remote menu items from primary selection actions down to properties with clean separators', () => {
+    renderMenu();
+    const menu = screen.getByRole('menu');
+    const structure = Array.from(menu.children).map((child) =>
+      child.getAttribute('data-slot') === 'separator' ? '---' : child.textContent,
+    );
+
+    expect(structure).toEqual([
+      'sftp.contextMenu.open',
+      'sftp.contextMenu.preview',
+      'sftp.contextMenu.openWithDefaultEditor',
+      'common.download',
+      '---',
+      'common.rename',
+      'sftp.contextMenu.copy',
+      'common.delete',
+      '---',
+      'sftp.contextMenu.copyName',
+      'sftp.contextMenu.copyPath',
+      'sftp.contextMenu.copyContainingDirectory',
+      '---',
+      'sftp.contextMenu.newFile',
+      'common.newFolder',
+      'sftp.contextMenu.uploadFile',
+      'sftp.contextMenu.uploadFolder',
+      '---',
+      'sftp.contextMenu.batch.enter',
+      'common.refresh',
+      '---',
+      'sftp.contextMenu.bookmark.add',
+      'sftp.contextMenu.editPermissions',
+      'common.properties',
+    ]);
+  });
+
+  it('orders local menu items without dangling or consecutive separators', () => {
+    renderMenu({ side: 'local', selectedEntries: [createRemoteFileEntry('local.txt')] });
+    const menu = screen.getByRole('menu');
+    const structure = Array.from(menu.children).map((child) =>
+      child.getAttribute('data-slot') === 'separator' ? '---' : child.textContent,
+    );
+
+    expect(structure).toEqual([
+      'sftp.contextMenu.open',
+      'sftp.contextMenu.preview',
+      'sftp.contextMenu.openWithDefaultEditor',
+      'ai.path.revealFileManager',
+      '---',
+      'common.rename',
+      'sftp.contextMenu.copy',
+      'common.delete',
+      '---',
+      'sftp.contextMenu.copyName',
+      'sftp.contextMenu.copyPath',
+      'sftp.contextMenu.copyContainingDirectory',
+      '---',
+      'sftp.contextMenu.newFile',
+      'common.newFolder',
+      '---',
+      'sftp.contextMenu.batch.enter',
+      'common.refresh',
+      '---',
+      'sftp.contextMenu.bookmark.add',
+      'common.properties',
+    ]);
   });
 });

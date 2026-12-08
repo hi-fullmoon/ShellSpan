@@ -212,4 +212,26 @@ describe('SFTP shortcuts', () => {
     const pathBar = rightPane.querySelector('[data-slot="sftp-path-bar"]') as HTMLElement;
     expect(within(pathBar).getByRole('textbox')).toHaveFocus();
   });
+
+  it('toggles hidden files only for the focused pane with mod+shift+.', async () => {
+    useAppStore.setState({ sftpShowHiddenFiles: true });
+    render(<DualPaneWorkspace />);
+    const listboxes = screen.getAllByRole('listbox');
+    const moreButtons = screen.getAllByRole('button', { name: t('common.more') });
+
+    act(() => listboxes[1].focus());
+    press('>', true);
+
+    const updated = useSftpStore.getState().connections[0]!;
+    expect(updated.remotePane.showHiddenFiles).toBe(false);
+    expect(updated.localPane.showHiddenFiles).toBeUndefined();
+    expect(useAppStore.getState().sftpShowHiddenFiles).toBe(true);
+
+    fireEvent.click(moreButtons[1]);
+    expect(await screen.findByRole('menuitem', { name: t('sftp.showHiddenFiles') })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    fireEvent.click(moreButtons[0]);
+    expect(await screen.findByRole('menuitem', { name: t('sftp.hideHiddenFiles') })).toBeInTheDocument();
+  });
 });

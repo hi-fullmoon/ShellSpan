@@ -46,6 +46,7 @@ vi.mock('../sftp-file-list', () => ({
 }));
 
 vi.mock('@/lib/ipc/tauri', () => ({
+  invokeCreateLocalEntry: vi.fn().mockResolvedValue('/home/new.txt'),
   invokeListLocalDirectory: vi.fn().mockResolvedValue({
     path: '/home',
     entries: [],
@@ -54,6 +55,9 @@ vi.mock('@/lib/ipc/tauri', () => ({
     path: '/remote',
     entries: [],
   }),
+  invokeListSftpBookmarks: vi.fn().mockResolvedValue([]),
+  invokeAddSftpBookmark: vi.fn().mockResolvedValue(undefined),
+  invokeRemoveSftpBookmark: vi.fn().mockResolvedValue(undefined),
   invokeSupersedeRemoteDirectoryRequest: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -238,7 +242,7 @@ describe('SftpPane', () => {
     });
   });
 
-  it('offers a remote terminal jump only for a remote pane', () => {
+  it('offers terminal jump inside the more menu when onOpenTerminal is provided for both remote and local panes', async () => {
     const connection = createConnection();
     const onOpenTerminal = vi.fn();
     const { rerender } = render(
@@ -252,7 +256,9 @@ describe('SftpPane', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'sftp.openTerminalHere' }));
+    expect(screen.queryByRole('button', { name: 'sftp.openTerminalHere' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'common.more' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'sftp.openTerminalHere' }));
     expect(onOpenTerminal).toHaveBeenCalledTimes(1);
 
     rerender(
@@ -266,7 +272,66 @@ describe('SftpPane', () => {
         onSelectedPathsChange={vi.fn()}
       />,
     );
-    expect(screen.queryByRole('button', { name: 'sftp.openTerminalHere' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'common.more' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'sftp.openTerminalHere' }));
+    expect(onOpenTerminal).toHaveBeenCalledTimes(2);
+
+    rerender(
+      <SftpPane
+        connection={connection}
+        side="remote"
+        localMode
+        actions={createMockActions()}
+        selectedPaths={new Set()}
+        onSelectedPathsChange={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'common.more' }));
+    await screen.findByRole('menuitem', { name: 'sftp.hideHiddenFiles' });
+    expect(screen.queryByRole('menuitem', { name: 'sftp.openTerminalHere' })).not.toBeInTheDocument();
+  });
+
+  it('exposes local creation, reveal, terminal, and local bookmarks in local pane menus', async () => {
+    const connection = createConnection();
+    connection.localPath = '/Users/dev/project';
+    useSftpStore.setState({ localBookmarks: ['/Users/dev/docs'], localBookmarksHydrated: true });
+    const actions = {
+      ...createMockActions(),
+      onRevealInFileManager: vi.fn().mockResolvedValue(undefined),
+    };
+    const onOpenTerminal = vi.fn();
+
+    render(
+      <SftpPane
+        connection={connection}
+        side="local"
+        onOpenTerminal={onOpenTerminal}
+        actions={actions}
+        selectedPaths={new Set()}
+        onSelectedPathsChange={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'sftp.actions' }));
+    expect(await screen.findByRole('menuitem', { name: 'sftp.contextMenu.newFile' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'common.newFolder' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'sftp.contextMenu.uploadFile' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'common.newFolder' }));
+    expect(actions.onNewFolder).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.more' }));
+    const revealItem = await screen.findByRole('menuitem', { name: /ai\.path\.reveal/ });
+    fireEvent.click(revealItem);
+    expect(actions.onRevealInFileManager).toHaveBeenCalledWith('/Users/dev/project');
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.more' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'sftp.bookmarks' }));
+    const localBookmarkItem = await screen.findByRole('menuitem', { name: '/Users/dev/docs' });
+    vi.mocked(invokeListLocalDirectory).mockClear();
+    fireEvent.click(localBookmarkItem);
+    await waitFor(() => {
+      expect(invokeListLocalDirectory).toHaveBeenCalledWith('/Users/dev/docs');
+    });
   });
 
   it('uses matching button and icon sizes for remote pane toolbar actions', () => {
@@ -282,14 +347,16 @@ describe('SftpPane', () => {
       />,
     );
 
-    const terminalButton = screen.getByRole('button', { name: 'sftp.openTerminalHere' });
     const searchButton = screen.getByRole('button', { name: 'sftp.showFilter' });
+    const actionsButton = screen.getByRole('button', { name: 'sftp.actions' });
+    const moreButton = screen.getByRole('button', { name: 'common.more' });
 
-    expect(terminalButton).toHaveClass('size-7');
-    expect(searchButton).toHaveClass('size-7');
-    expect(terminalButton.className).toContain('[&_svg]:size-4');
-    expect(searchButton.className).toContain('[&_svg]:size-4');
-    expect(searchButton.compareDocumentPosition(terminalButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    for (const button of [searchButton, actionsButton, moreButton]) {
+      expect(button).toHaveClass('size-7');
+      expect(button.className).toContain('[&_svg]:size-4');
+    }
+    expect(searchButton.compareDocumentPosition(actionsButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(actionsButton.compareDocumentPosition(moreButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     fireEvent.click(searchButton);
     expect(screen.getByRole('textbox', { name: 'sftp.filter' })).toHaveFocus();
@@ -308,7 +375,7 @@ describe('SftpPane', () => {
     );
     expect(filterFrame).not.toHaveClass('max-w-[45%]');
     expect(screen.getByRole('button', { name: 'sftp.hideFilter' })
-      .compareDocumentPosition(terminalButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      .compareDocumentPosition(moreButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('renders the right pane as local with a source switch action', () => {
@@ -968,15 +1035,16 @@ describe('SftpPane', () => {
     expect(actions.onDelete).toHaveBeenCalledWith([entry]);
   });
 
-  it('shows accessible labels for navigation and bookmarks and filter match count', () => {
+  it('shows accessible labels for navigation, bookmarks submenu, compact menus, and filter match count', async () => {
     const connection = createConnection();
+    connection.remotePath = '/remote';
     connection.remoteEntries = [
       { path: '/remote/alpha.log', name: 'alpha.log', kind: 'file', size: 10 },
       { path: '/remote/beta.txt', name: 'beta.txt', kind: 'file', size: 20 },
     ];
     connection.remoteBookmarks.remote = ['/remote/logs'];
 
-    render(
+    const { container } = render(
       <SftpPane
         connection={connection}
         side="remote"
@@ -986,9 +1054,33 @@ describe('SftpPane', () => {
       />,
     );
 
+    const pathBar = container.querySelector('[data-slot="sftp-path-bar"]');
     expect(screen.getByRole('button', { name: 'sftp.nav.back' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'sftp.nav.forward' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'sftp.bookmarks' })).toBeInTheDocument();
+    for (const name of ['sftp.nav.back', 'sftp.nav.forward', 'common.refresh']) {
+      const button = screen.getByRole('button', { name });
+      expect(button).toHaveClass('size-6');
+      expect(pathBar).toContainElement(button);
+    }
+    expect(screen.queryByRole('button', { name: 'sftp.bookmarks' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.more' }));
+    const moreContent = (await screen.findByRole('menuitem', { name: 'sftp.bookmarks' }))
+      .closest('[data-slot="dropdown-menu-content"]');
+    expect(moreContent).toHaveClass('w-auto', 'min-w-32');
+
+    const bookmarksTrigger = screen.getByRole('menuitem', { name: 'sftp.bookmarks' });
+    fireEvent.click(bookmarksTrigger);
+    const bookmarkItem = await screen.findByRole('menuitem', { name: '/remote/logs' });
+    expect(bookmarkItem.closest('[data-slot="dropdown-menu-sub-content"]')).toHaveClass('w-auto', 'min-w-36', 'max-w-52');
+
+    vi.mocked(invokeListRemoteDirectory).mockClear();
+    fireEvent.click(bookmarkItem);
+    await waitFor(() => {
+      expect(invokeListRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({
+        path: '/remote/logs',
+      }));
+    });
 
     fireEvent.click(screen.getByRole('button', { name: 'sftp.showFilter' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'sftp.filter' }), { target: { value: 'alpha' } });
@@ -1015,7 +1107,7 @@ describe('SftpPane', () => {
     expect(screen.getByText('/var/www/app')).toBeInTheDocument();
   });
 
-  it('exposes active indicator, toolbar refresh/hidden-files toggles, always-visible bookmark button, and error back action', () => {
+  it('exposes active indicator, toolbar refresh/more menu hidden-files and bookmarks entries, and error back action', async () => {
     const connection = createConnection();
     connection.remotePath = '/var/restricted';
     connection.remoteError = 'Permission denied';
@@ -1037,18 +1129,79 @@ describe('SftpPane', () => {
 
     const paneEl = container.querySelector('[data-sftp-pane="remote"]');
     expect(paneEl).toHaveAttribute('data-active', 'true');
-    expect(screen.getByRole('button', { name: 'sftp.bookmarks' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'sftp.bookmarks' })).not.toBeInTheDocument();
 
     const refreshButton = screen.getByRole('button', { name: 'common.refresh' });
     expect(refreshButton.querySelector('svg')).toHaveClass('animate-spin');
     fireEvent.click(refreshButton);
     expect(actions.onRefresh).toHaveBeenCalledTimes(1);
 
-    const hiddenToggle = screen.getByRole('button', { name: /sftp\.(show|hide)HiddenFiles/ });
-    fireEvent.pointerDown(hiddenToggle);
-    fireEvent.click(hiddenToggle);
+    const moreButton = screen.getByRole('button', { name: 'common.more' });
+    fireEvent.pointerDown(moreButton);
+    fireEvent.click(moreButton);
     expect(onActivate).toHaveBeenCalled();
 
+    expect(await screen.findByRole('menuitem', { name: 'sftp.bookmarks' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'sftp.hideHiddenFiles' }));
+    const updated = useSftpStore.getState().connections[0]!;
+    expect(updated.remotePane.showHiddenFiles).toBe(false);
+    expect(updated.localPane.showHiddenFiles).toBeUndefined();
+    expect(useAppStore.getState().sftpShowHiddenFiles).toBe(true);
+
     expect(screen.getByRole('button', { name: 'sftp.parentDirectory' })).toBeInTheDocument();
+  });
+
+  it('toggles hidden files independently per pane without affecting the other pane', async () => {
+    const connection = createConnection();
+    vi.mocked(invokeListLocalDirectory).mockResolvedValueOnce({
+      path: '/local',
+      entries: [
+        { path: '/local/visible.txt', name: 'visible.txt', kind: 'file' },
+        { path: '/local/.env', name: '.env', kind: 'file' },
+      ],
+    });
+    vi.mocked(invokeListRemoteDirectory).mockResolvedValueOnce({
+      path: '/remote',
+      entries: [
+        { path: '/remote/visible.txt', name: 'visible.txt', kind: 'file', size: 1 },
+        { path: '/remote/.bashrc', name: '.bashrc', kind: 'file', size: 1 },
+      ],
+    });
+
+    function DualPane() {
+      const current = useSftpStore((state) => state.connections[0]!);
+      return (
+        <>
+          <SftpPane
+            connection={current}
+            side="local"
+            actions={createMockActions()}
+            selectedPaths={new Set()}
+            onSelectedPathsChange={vi.fn()}
+          />
+          <SftpPane
+            connection={current}
+            side="remote"
+            actions={createMockActions()}
+            selectedPaths={new Set()}
+            onSelectedPathsChange={vi.fn()}
+          />
+        </>
+      );
+    }
+
+    render(<DualPane />);
+    expect(await screen.findByTestId('entry-.env')).toBeInTheDocument();
+    expect(await screen.findByTestId('entry-.bashrc')).toBeInTheDocument();
+
+    const moreButtons = screen.getAllByRole('button', { name: 'common.more' });
+    fireEvent.click(moreButtons[0]);
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'sftp.hideHiddenFiles' }));
+
+    expect(screen.queryByTestId('entry-.env')).not.toBeInTheDocument();
+    expect(screen.getByTestId('entry-.bashrc')).toBeInTheDocument();
+    expect(useSftpStore.getState().connections[0]!.localPane.showHiddenFiles).toBe(false);
+    expect(useSftpStore.getState().connections[0]!.remotePane.showHiddenFiles).toBeUndefined();
+    expect(useAppStore.getState().sftpShowHiddenFiles).toBe(true);
   });
 });

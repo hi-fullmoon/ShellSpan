@@ -117,6 +117,15 @@ describe('PermissionsDialog', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('sftp.permissions.invalidOctal');
   });
 
+  it('uses compact 12px body-to-footer spacing without stacking vertical padding', () => {
+    renderDialog();
+
+    const body = document.querySelector('[data-slot="compact-dialog-body"]');
+    const footer = document.querySelector('[data-slot="dialog-footer"]');
+    expect(body).toHaveClass('px-4', 'py-3', 'has-[+[data-slot=dialog-footer]]:pb-1');
+    expect(footer).toHaveClass('px-4', 'pb-4', 'pt-2');
+  });
+
   it('selects only the filename stem once when PromptDialog opens and preserves edits on re-focus', () => {
     const { rerender } = render(
       <PromptDialog

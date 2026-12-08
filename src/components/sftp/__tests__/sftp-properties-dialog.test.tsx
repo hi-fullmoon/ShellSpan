@@ -53,7 +53,9 @@ describe('SftpPropertiesDialog', () => {
       />,
     );
 
-    expect(screen.getByRole('button', { name: 'sftp.contextMenu.copyPath' })).toBeInTheDocument();
+    const copyPathButton = screen.getByRole('button', { name: 'sftp.contextMenu.copyPath' });
+    expect(copyPathButton).toBeInTheDocument();
+    expect(copyPathButton).not.toHaveFocus();
     fireEvent.click(screen.getByRole('button', { name: 'sftp.contextMenu.editPermissions' }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onEditPermissions).toHaveBeenCalledWith(entry);

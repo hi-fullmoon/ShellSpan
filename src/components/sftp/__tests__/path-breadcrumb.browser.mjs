@@ -81,6 +81,28 @@ try {
       await page.keyboard.press('Escape');
       await tooltip.waitFor({ state: 'hidden' });
       assert.ok(await longSegment.evaluate(button => button === document.activeElement));
+
+      await page.setViewportSize({ width: 960, height: 360 });
+      const breadcrumbBox = await page.locator('#root > div').boundingBox();
+      assert.ok(breadcrumbBox, 'Breadcrumb container must have a bounding box');
+      await page.mouse.click(breadcrumbBox.x + breadcrumbBox.width - 8, breadcrumbBox.y + breadcrumbBox.height / 2);
+      const pathInput = page.getByRole('textbox');
+      await pathInput.waitFor({ state: 'visible', timeout: 3000 });
+      const focusStyles = await pathInput.evaluate((input) => {
+        const style = getComputedStyle(input);
+        return {
+          focused: input === document.activeElement,
+          outlineStyle: style.outlineStyle,
+          hasVisibleBoxShadow:
+            style.boxShadow !== 'none'
+            && style.boxShadow.split(/,(?![^(]*\))/).some((layer) => !layer.trim().startsWith('rgba(0, 0, 0, 0)')),
+        };
+      });
+      assert.deepEqual(focusStyles, {
+        focused: true,
+        outlineStyle: 'none',
+        hasVisibleBoxShadow: false,
+      });
       assert.deepEqual(pageErrors, []);
     } finally {
       await browser.close();

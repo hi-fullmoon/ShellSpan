@@ -139,6 +139,16 @@ describe('PathBreadcrumb', () => {
     expect(screen.getByRole('textbox')).toHaveClass('leading-none');
   });
 
+  it('removes the focus outline from the inline path input while editing', () => {
+    const { container } = render(
+      <PathBreadcrumb path="/home/tester" onNavigate={vi.fn()} />,
+    );
+
+    fireEvent.doubleClick(container.firstChild as HTMLElement);
+
+    expect(screen.getByRole('textbox')).toHaveClass('outline-none!', 'focus-visible:outline-none!');
+  });
+
   it('limits each segment width to 200px', () => {
     render(<PathBreadcrumb path="/very/long/segment/name" onNavigate={vi.fn()} />);
     const spans = screen.getAllByText(/very|long|segment|name/);

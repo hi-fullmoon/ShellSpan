@@ -30,6 +30,7 @@ import { useSftpPaneActions, type PendingUploadConflict, type UploadConflictActi
 import { useLocalDirectory } from '@/hooks/useLocalDirectory';
 import { useSftpConnection } from '@/hooks/useSftpConnection';
 import { useSftpConnectionOpener } from '@/hooks/useSftpConnectionOpener';
+import { useConnectSession } from '@/hooks/useConnectSession';
 import { useSystemFileDrop } from '@/hooks/useSystemFileDrop';
 import { useToast } from '@/hooks/useToast';
 import { getBackendDirectoryListRequestKey, nextDirectoryListRequestId } from '@/hooks/utils';
@@ -303,14 +304,20 @@ export const SftpContent: React.FC<SftpContentProps> = ({
     void openSftpConnection(profile, connection.id, side);
   }, [connection.id, connection.leftProfileId, connection.profileId, openSftpConnection]);
 
+  const { openLocal } = useConnectSession();
   const openTerminalForPane = useCallback((side: SftpSide): void => {
-    const profileId = side === 'local' ? connection.leftProfileId : connection.profileId;
     const path = side === 'local' ? connection.localPath : connection.remotePath;
-    if (!profileId || !path) return;
+    if (!path) return;
+    if (getSftpPaneSource(connection, side) === 'local') {
+      void openLocal(undefined, { initialDirectory: path });
+      return;
+    }
+    const profileId = side === 'local' ? connection.leftProfileId : connection.profileId;
+    if (!profileId) return;
     document.dispatchEvent(new CustomEvent('shellspan:connect-profile', {
       detail: { profileId, target: 'terminal', initialDirectory: path },
     }));
-  }, [connection.leftProfileId, connection.localPath, connection.profileId, connection.remotePath]);
+  }, [connection, openLocal]);
 
   const selectedRemotePaths = useMemo(
     () => new Set(connection.remotePane.selectedPaths),
@@ -1038,7 +1045,7 @@ export const SftpContent: React.FC<SftpContentProps> = ({
                 localMode={leftIsLocal}
                 active={activePaneSide === 'local'}
                 onActivate={() => setActivePaneSide('local')}
-                onOpenTerminal={!leftIsLocal && connection.leftProfileId
+                onOpenTerminal={(leftIsLocal ? Boolean(connection.localPath) : Boolean(connection.leftProfileId))
                   ? () => openTerminalForPane('local')
                   : undefined}
                 onTitleClick={() => {
@@ -1092,7 +1099,7 @@ export const SftpContent: React.FC<SftpContentProps> = ({
                 localMode={rightIsLocal}
                 active={activePaneSide === 'remote'}
                 onActivate={() => setActivePaneSide('remote')}
-                onOpenTerminal={!rightIsLocal && connection.profileId
+                onOpenTerminal={(rightIsLocal ? Boolean(connection.remotePath) : Boolean(connection.profileId))
                   ? () => openTerminalForPane('remote')
                   : undefined}
                 onTitleClick={() => {

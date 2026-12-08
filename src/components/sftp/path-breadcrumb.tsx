@@ -222,7 +222,7 @@ export const PathBreadcrumb = React.forwardRef<PathBreadcrumbHandle, PathBreadcr
           onBlur={handleBlur}
           autoFocus
           onFocus={(e) => e.target.select()}
-          className="h-6 w-full rounded-none border-0 bg-transparent px-0 py-0 text-xs leading-none shadow-none"
+          className="h-6 w-full rounded-none border-0 bg-transparent px-0 py-0 text-xs leading-none shadow-none outline-none! focus-visible:outline-none!"
         />
       ) : (
         <>

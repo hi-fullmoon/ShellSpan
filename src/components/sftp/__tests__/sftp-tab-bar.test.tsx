@@ -417,14 +417,30 @@ describe('SftpTabBar', () => {
     expect(tabs[0].querySelector('[data-active-tab-indicator]')).toBeNull();
   });
 
-  it('renders a visible new-tab button when onNewTabClick is provided', async () => {
+  it('renders a visible new-tab button immediately after the tabs when onNewTabClick is provided', async () => {
     addConnection('Conn A');
     const onNewTabClick = vi.fn();
-    render(<SftpTabBar onNewTabClick={onNewTabClick} />);
+    const { container } = render(<SftpTabBar onNewTabClick={onNewTabClick} />);
 
+    const scrollArea = container.querySelector<HTMLElement>('[data-slot="scroll-area"]')!;
+    const actions = container.querySelector<HTMLElement>('[data-sftp-tab-actions]')!;
     const newTabButton = screen.getByRole('button', { name: 'settings.shortcuts.newSftpConnection' });
+
+    expect(scrollArea).toHaveClass('flex-initial', 'min-w-0');
+    expect(scrollArea).not.toHaveClass('flex-1');
+    expect(actions).toHaveClass('grow', 'shrink-0');
+    expect(scrollArea.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
     await userEvent.click(newTabButton);
     expect(onNewTabClick).toHaveBeenCalledTimes(1);
+
+    // Double-clicking the empty trailing region inside actions opens a new tab.
+    fireEvent.doubleClick(actions);
+    expect(onNewTabClick).toHaveBeenCalledTimes(2);
+
+    // Double-clicking the button itself does not trigger the bar's empty-space handler.
+    fireEvent.doubleClick(newTabButton);
+    expect(onNewTabClick).toHaveBeenCalledTimes(2);
   });
 
   it('does not draw a border on inactive tabs', () => {

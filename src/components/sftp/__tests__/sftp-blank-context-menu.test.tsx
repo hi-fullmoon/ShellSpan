@@ -86,10 +86,16 @@ describe('SftpBlankContextMenu', () => {
     expect(screen.getByText('sftp.contextMenu.batch.exit')).toBeInTheDocument();
   });
 
-  it('hides remote-only items for local side', () => {
-    renderMenu({ side: 'local' });
-    expect(screen.queryByText('sftp.contextMenu.newFile')).not.toBeInTheDocument();
-    expect(screen.queryByText('sftp.contextMenu.bookmark.add')).not.toBeInTheDocument();
+  it('hides upload items and shows local creation, reveal, and bookmark items for local side', () => {
+    const { onAction } = renderMenu({ side: 'local' });
+    expect(screen.queryByText('sftp.contextMenu.uploadFile')).not.toBeInTheDocument();
+    expect(screen.queryByText('sftp.contextMenu.uploadFolder')).not.toBeInTheDocument();
+    expect(screen.getByText('sftp.contextMenu.newFile')).toBeInTheDocument();
+    expect(screen.getByText('common.newFolder')).toBeInTheDocument();
+    expect(screen.getByText('sftp.contextMenu.bookmark.add')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText(/ai\.path\.reveal/));
+    expect(onAction).toHaveBeenCalledWith('revealInFileManager');
   });
 
   it('shows paste for the local side when the local clipboard has data', () => {
