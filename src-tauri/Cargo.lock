@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "ShellSpan"
-version = "3.2.0"
+version = "3.3.0"
 dependencies = [
  "apple-native-keyring-store",
  "async-trait",
