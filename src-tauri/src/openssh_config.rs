@@ -188,14 +188,11 @@ fn tokenize(line: &str) -> Vec<String> {
             }
         } else if ch == '"' || ch == '\'' {
             quote = Some(ch);
-        } else if ch == '='
-            && ((tokens.is_empty() && !current.is_empty())
-                || (tokens.len() == 1 && current.is_empty()))
+        } else if ch.is_whitespace()
+            || (ch == '='
+                && ((tokens.is_empty() && !current.is_empty())
+                    || (tokens.len() == 1 && current.is_empty())))
         {
-            if !current.is_empty() {
-                tokens.push(std::mem::take(&mut current));
-            }
-        } else if ch.is_whitespace() {
             if !current.is_empty() {
                 tokens.push(std::mem::take(&mut current));
             }

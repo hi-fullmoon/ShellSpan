@@ -1058,13 +1058,13 @@ fn authenticate(
             if session.authenticated() {
                 return Ok(());
             }
-            let supports_pubkey = server_methods.as_deref().map_or(true, |methods| {
-                methods.split(',').any(|item| item.trim() == "publickey")
-            });
-            let supports_password = server_methods.as_deref().map_or(true, |methods| {
-                methods.split(',').any(|item| item.trim() == "password")
-            });
-            let supports_kbdint = server_methods.as_deref().map_or(false, |methods| {
+            let supports_pubkey = server_methods
+                .as_deref()
+                .is_none_or(|methods| methods.split(',').any(|item| item.trim() == "publickey"));
+            let supports_password = server_methods
+                .as_deref()
+                .is_none_or(|methods| methods.split(',').any(|item| item.trim() == "password"));
+            let supports_kbdint = server_methods.as_deref().is_some_and(|methods| {
                 methods
                     .split(',')
                     .any(|item| item.trim() == "keyboard-interactive")
