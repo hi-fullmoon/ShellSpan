@@ -76,6 +76,15 @@ function remember(key: string, html: string): void {
   }
 }
 
+export function getCachedSftpCodeHighlight(
+  content: string,
+  fileName?: string,
+): string | null {
+  const language = getSftpCodeLanguage(fileName);
+  if (!language || !content) return null;
+  return cache.get(`${language}\0${content}`)?.html ?? null;
+}
+
 export function highlightSftpCode(
   content: string,
   fileName?: string,

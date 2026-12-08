@@ -31,6 +31,7 @@ import { useI18n } from '@/hooks/useI18n';
 import { usePlatform } from '@/hooks/usePlatform';
 import { formatSize } from '@/lib/sftp/sftp-utils';
 import {
+  getCachedSftpCodeHighlight,
   getSftpCodeLanguage,
   getSftpCodeLanguageLabel,
   highlightSftpCode,
@@ -389,15 +390,18 @@ function TextPreviewBody({
   const containerRef = useRef<HTMLDivElement>(null);
   const language = getSftpCodeLanguage(fileName);
   const hasFindQuery = findQuery.length > 0;
-  const baseHighlightedHtml = highlighted?.content === content && highlighted.fileName === fileName ? highlighted.html : null;
+  const cachedHighlightedHtml = getCachedSftpCodeHighlight(content, fileName);
+  const baseHighlightedHtml = cachedHighlightedHtml
+    ?? (highlighted?.content === content && highlighted.fileName === fileName ? highlighted.html : null);
 
   useEffect(() => {
+    if (cachedHighlightedHtml !== null) return undefined;
     const controller = new AbortController();
     void highlightSftpCode(content, fileName, controller.signal).then((html) => {
       if (!controller.signal.aborted) setHighlighted({ content, fileName, html });
     });
     return () => controller.abort();
-  }, [content, fileName]);
+  }, [cachedHighlightedHtml, content, fileName]);
 
   const highlightedHtml = useMemo(() => {
     if (baseHighlightedHtml === null) return null;
@@ -828,18 +832,20 @@ const MarkdownCodeBlock: React.FC<{ children?: React.ReactNode }> = ({ children 
       ? codeElement.props.children.join('').replace(/\n$/, '')
       : '';
   const syntheticFileName = rawLang ? `snippet.${rawLang}` : undefined;
+  const cachedHighlightedHtml = getCachedSftpCodeHighlight(rawText, syntheticFileName);
   const [highlighted, setHighlighted] = useState<{ text: string; lang?: string; html: string | null }>();
 
   useEffect(() => {
-    if (!syntheticFileName || !rawText) return undefined;
+    if (!syntheticFileName || !rawText || cachedHighlightedHtml !== null) return undefined;
     const controller = new AbortController();
     void highlightSftpCode(rawText, syntheticFileName, controller.signal).then((html) => {
       if (!controller.signal.aborted) setHighlighted({ text: rawText, lang: rawLang, html });
     });
     return () => controller.abort();
-  }, [rawLang, rawText, syntheticFileName]);
+  }, [cachedHighlightedHtml, rawLang, rawText, syntheticFileName]);
 
-  const highlightedHtml = highlighted?.text === rawText && highlighted.lang === rawLang ? highlighted.html : null;
+  const highlightedHtml = cachedHighlightedHtml
+    ?? (highlighted?.text === rawText && highlighted.lang === rawLang ? highlighted.html : null);
 
   return (
     <div className="group/md-code relative">

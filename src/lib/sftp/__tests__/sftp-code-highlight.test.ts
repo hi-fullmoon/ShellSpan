@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { highlightSftpSource } from '../sftp-code-highlight-core';
-import { getSftpCodeLanguage, highlightSftpCode } from '../sftp-code-highlight';
+import { getCachedSftpCodeHighlight, getSftpCodeLanguage, highlightSftpCode } from '../sftp-code-highlight';
 
 const readSource = (path: string): string => readFileSync(resolve(process.cwd(), path), 'utf8');
 
@@ -73,5 +73,32 @@ describe('SFTP source highlighting', () => {
     const controller = new AbortController();
     controller.abort();
     expect(await highlightSftpCode(readSource('src/lib/ai/retry-policy.json'), 'config.json', controller.signal)).toBeNull();
+  });
+
+  it('serves cached syntax highlight synchronously after the first highlight finishes', async () => {
+    const originalWorker = globalThis.Worker;
+    class MockHighlightWorker {
+      onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+      onerror: ((event: Event) => void) | null = null;
+      onmessageerror: (() => void) | null = null;
+      postMessage(payload: { content: string; language: string }) {
+        queueMicrotask(() => {
+          this.onmessage?.({
+            data: highlightSftpSource(payload.content, payload.language),
+          } as MessageEvent<unknown>);
+        });
+      }
+      terminate() {}
+    }
+    vi.stubGlobal('Worker', MockHighlightWorker);
+    try {
+      const sample = 'export const cachedPreviewSample = 42;';
+      expect(getCachedSftpCodeHighlight(sample, 'cli.ts')).toBeNull();
+      const html = await highlightSftpCode(sample, 'cli.ts');
+      expect(html).not.toBeNull();
+      expect(getCachedSftpCodeHighlight(sample, 'cli.ts')).toBe(html);
+    } finally {
+      vi.stubGlobal('Worker', originalWorker);
+    }
   });
 });
