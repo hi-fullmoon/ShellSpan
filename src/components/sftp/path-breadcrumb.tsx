@@ -182,8 +182,14 @@ export const PathBreadcrumb = React.forwardRef<PathBreadcrumbHandle, PathBreadcr
       ref={containerRef}
       className={cn(
         'relative flex h-8 min-w-0 items-center gap-1 overflow-hidden rounded-md border border-app-border bg-app-surface px-2 text-xs',
+        !isEditing && 'cursor-text',
         className,
       )}
+      onClick={(event) => {
+        if (!isEditing && event.target === event.currentTarget) {
+          startEditing();
+        }
+      }}
       onDoubleClick={startEditing}
     >
       <div

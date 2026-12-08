@@ -1,9 +1,12 @@
 import React from 'react';
 import {
   DndContext,
+  type CollisionDetection,
   type DragEndEvent,
   DragOverlay,
   type Modifier,
+  pointerWithin,
+  rectIntersection,
   useDndContext,
   useSensor,
   useSensors,
@@ -20,10 +23,28 @@ export interface SftpDndPayload {
   entries: FileEntry[];
 }
 
+export interface SftpDndDropData {
+  side: 'local' | 'remote';
+  targetPath?: string;
+}
+
 export interface SftpDndContextProps {
   children: React.ReactNode;
-  onDragEnd: (source: SftpDndPayload, targetSide: 'local' | 'remote') => void;
+  onDragEnd: (source: SftpDndPayload, targetSide: 'local' | 'remote', targetPath?: string) => void;
 }
+
+const prioritizeDirectoryDropCollision: CollisionDetection = (args) => {
+  const pointerCollisions = pointerWithin(args);
+  const hits = pointerCollisions.length > 0 ? pointerCollisions : rectIntersection(args);
+  if (hits.length <= 1) return hits;
+  const activePayload = args.active.data.current as SftpDndPayload | undefined;
+  const directoryHit = hits.find((hit) => {
+    const droppable = args.droppableContainers.find((container) => container.id === hit.id);
+    const data = droppable?.data.current as SftpDndDropData | undefined;
+    return Boolean(data?.targetPath && activePayload && data.side !== activePayload.side);
+  });
+  return directoryHit ? [directoryHit] : hits;
+};
 
 const DRAG_PREVIEW_CURSOR_OFFSET = 12;
 
@@ -143,19 +164,19 @@ export const SftpDndContext: React.FC<SftpDndContextProps> = ({
 
   const handleDragEnd = (event: DragEndEvent): void => {
     const payload = event.active.data.current as SftpDndPayload | undefined;
-    const targetSide = (event.over?.data.current as { side: 'local' | 'remote' } | undefined)?.side;
-    if (payload && targetSide && payload.side !== targetSide) {
-      onDragEnd(payload, targetSide);
+    const targetData = event.over?.data.current as SftpDndDropData | undefined;
+    if (payload && targetData?.side && payload.side !== targetData.side) {
+      onDragEnd(payload, targetData.side, targetData.targetPath);
     }
   };
 
   return (
     <DndContext
       sensors={sensors}
+      collisionDetection={prioritizeDirectoryDropCollision}
       // Cross-pane drags carry the pointer over the source list's edge, which
       // would make autoScroll scroll the source list horizontally as a side
-      // effect. Drops target whole panes, not individual rows, so autoScroll
-      // has no purpose here — keep lists still while dragging.
+      // effect. Keep lists still while dragging.
       autoScroll={false}
       onDragEnd={handleDragEnd}
     >

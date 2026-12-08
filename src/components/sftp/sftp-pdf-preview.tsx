@@ -133,9 +133,10 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({ document, pageNumber, zoo
   );
 };
 
-export const SftpPdfPreview: React.FC<{ content: string; name: string }> = ({ content, name }) => {
+export const SftpPdfPreview: React.FC<{ content: string; name: string; active?: boolean }> = ({ content, name, active = true }) => {
   const { t } = useI18n();
   const [zoom, setZoom] = useState(1);
+  const viewportRef = useRef<HTMLDivElement>(null);
   const documentRevisionRef = useRef(0);
   const [state, setState] = useState<
     | { status: 'loading' }
@@ -221,6 +222,49 @@ export const SftpPdfPreview: React.FC<{ content: string; name: string }> = ({ co
     };
   }, [decoded]);
 
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport || state.status !== 'ready') return undefined;
+    const handleWheel = (event: WheelEvent): void => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      setZoom((value) => {
+        const next = event.deltaY < 0 ? value + 0.25 : value - 0.25;
+        return Math.min(2.5, Math.max(0.5, Number(next.toFixed(2))));
+      });
+    };
+    viewport.addEventListener('wheel', handleWheel, { passive: false });
+    return () => viewport.removeEventListener('wheel', handleWheel);
+  }, [state.status]);
+
+  useEffect(() => {
+    if (!active || state.status !== 'ready') return undefined;
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (
+        event.target instanceof HTMLElement
+        && (event.target.isContentEditable
+          || event.target instanceof HTMLInputElement
+          || event.target instanceof HTMLTextAreaElement
+          || event.target instanceof HTMLSelectElement)
+      ) {
+        return;
+      }
+      if (event.key === '+' || event.key === '=') {
+        event.preventDefault();
+        setZoom((value) => Math.min(2.5, Number((value + 0.25).toFixed(2))));
+      } else if (event.key === '-') {
+        event.preventDefault();
+        setZoom((value) => Math.max(0.5, Number((value - 0.25).toFixed(2))));
+      } else if (event.key === '0') {
+        event.preventDefault();
+        setZoom(1);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [active, state.status]);
+
   if (!decoded.ok || state.status === 'error') {
     return (
       <SftpPreviewNotice
@@ -291,7 +335,7 @@ export const SftpPdfPreview: React.FC<{ content: string; name: string }> = ({ co
           </Tooltip>
         </div>
       </SftpPreviewToolbar>
-      <SftpPreviewScrollArea horizontal>
+      <SftpPreviewScrollArea viewportRef={viewportRef} horizontal>
         {state.status === 'loading' ? (
           <div className="flex min-h-full items-center justify-center p-6 text-xs text-muted-foreground" role="status">
             <span className="flex items-center gap-1">

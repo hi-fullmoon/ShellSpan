@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { SftpPropertiesDialog } from '@/components/sftp/sftp-properties-dialog';
 
 vi.mock('@/hooks/useI18n', () => ({
@@ -27,6 +27,35 @@ describe('SftpPropertiesDialog', () => {
 
     expect(
       document.querySelector('[data-slot="properties-content"]'),
-    ).toHaveClass('rounded-md');
+    ).toHaveClass('rounded-md', 'divide-y');
+  });
+
+  it('offers path copy and quick permission editing for remote entries', () => {
+    const onClose = vi.fn();
+    const onEditPermissions = vi.fn();
+    const entry = {
+      name: 'nginx.conf',
+      path: '/etc/nginx/nginx.conf',
+      kind: 'file' as const,
+      size: 512,
+      modifiedAt: 0,
+      permissions: 0o644,
+      ownerUid: 0,
+      groupGid: 0,
+    };
+
+    render(
+      <SftpPropertiesDialog
+        entry={entry}
+        open
+        onClose={onClose}
+        onEditPermissions={onEditPermissions}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'sftp.contextMenu.copyPath' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'sftp.contextMenu.editPermissions' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onEditPermissions).toHaveBeenCalledWith(entry);
   });
 });

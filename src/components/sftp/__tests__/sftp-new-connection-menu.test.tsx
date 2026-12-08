@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { SftpNewConnectionMenu } from '../sftp-new-connection-menu';
+import { getBadgeToneClass } from '@/components/ui/badge';
 import { useAppStore } from '@/stores/appStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useRecentProfilesStore } from '@/stores/recentProfilesStore';
@@ -111,11 +112,38 @@ describe('SftpNewConnectionMenu', () => {
       />,
     );
 
-    fireEvent.keyDown(document, { key: 'ArrowDown' });
-    fireEvent.keyDown(document, { key: 'Enter' });
+    const search = screen.getByRole('searchbox');
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    fireEvent.keyDown(search, { key: 'Enter' });
 
     expect(onConnect).toHaveBeenCalledTimes(1);
     expect(onConnect).toHaveBeenCalledWith(secondProfile);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not connect the selected profile when Enter is pressed on the workbench button', () => {
+    useProfileStore.setState({ profiles: [profile] });
+    const onConnect = vi.fn().mockResolvedValue(undefined);
+    const onClose = vi.fn();
+
+    render(
+      <SftpNewConnectionMenu
+        open
+        onClose={onClose}
+        onConnect={onConnect}
+      />,
+    );
+
+    const workbenchButton = screen.getByRole('button', {
+      name: 'terminal.newTabMenu.openWorkbench',
+    });
+    workbenchButton.focus();
+
+    fireEvent.keyDown(workbenchButton, { key: 'Enter' });
+    fireEvent.click(workbenchButton);
+
+    expect(onConnect).not.toHaveBeenCalled();
+    expect(useAppStore.getState().activeSection).toBe('workbench');
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -195,13 +223,14 @@ describe('SftpNewConnectionMenu', () => {
       />,
     );
 
+    const search = screen.getByRole('searchbox');
     const localRow = screen.getByRole('button', { name: /sftp\.newConnectionMenu\.openLocal/ });
     const profileRow = screen.getByRole('button', { name: 'Alpha' });
 
     expect(localRow).toHaveClass('bg-accent');
-    fireEvent.keyDown(document, { key: 'j', ctrlKey: true });
+    fireEvent.keyDown(search, { key: 'j', ctrlKey: true });
     expect(profileRow).toHaveClass('bg-accent');
-    fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+    fireEvent.keyDown(search, { key: 'k', ctrlKey: true });
     expect(localRow).toHaveClass('bg-accent');
   });
 
@@ -260,5 +289,132 @@ describe('SftpNewConnectionMenu', () => {
     expect(within(savedSection).getByRole('button', { name: 'Beta' })).toBeInTheDocument();
     expect(screen.queryByText('⌘ K')).not.toBeInTheDocument();
     expect(screen.queryByText('Ctrl K')).not.toBeInTheDocument();
+  });
+
+  it('renders group and tag badges on profile rows and connects when clicking a badge', () => {
+    const withMetadata: ConnectionProfile = {
+      ...profile,
+      id: 'p1',
+      name: 'Alpha',
+      group: '  Production  ',
+      tags: ['web', ' cn-shanghai ', 'web', ''],
+    };
+    const withoutMetadata: ConnectionProfile = {
+      ...profile,
+      id: 'p2',
+      name: 'Beta',
+      host: 'host2.io',
+      group: '   ',
+      tags: [' '],
+    };
+    useProfileStore.setState({ profiles: [withMetadata, withoutMetadata] });
+    const onConnect = vi.fn().mockResolvedValue(undefined);
+    const onClose = vi.fn();
+
+    render(
+      <SftpNewConnectionMenu
+        open
+        onClose={onClose}
+        onConnect={onConnect}
+      />,
+    );
+
+    const alphaRow = screen.getByRole('button', { name: 'Alpha' });
+    const betaRow = screen.getByRole('button', { name: 'Beta' });
+
+    expect(alphaRow.querySelector('[data-slot="profile-metadata"]')).not.toBeNull();
+    expect(betaRow.querySelector('[data-slot="profile-metadata"]')).toBeNull();
+
+    const groupBadge = screen.getByText('Production').closest('[data-slot="badge"]');
+    expect(groupBadge).toHaveAttribute('data-variant', 'secondary');
+    expect(groupBadge).toHaveClass('bg-background');
+
+    const firstTagBadge = screen.getByText('web').closest('[data-slot="badge"]');
+    const secondTagBadge = screen.getByText('cn-shanghai').closest('[data-slot="badge"]');
+    const overflowBadge = screen.getByText('+1').closest('[data-slot="badge"]');
+    expect(firstTagBadge).toHaveAttribute('data-variant', 'secondary');
+    expect(firstTagBadge).toHaveClass('border-transparent', ...getBadgeToneClass('web').split(' '));
+    expect(secondTagBadge).toHaveAttribute('data-variant', 'secondary');
+    expect(secondTagBadge).toHaveClass('hidden', 'sm:inline-flex', 'border-transparent', ...getBadgeToneClass('cn-shanghai').split(' '));
+    expect(overflowBadge).toHaveAttribute('data-variant', 'secondary');
+    expect(overflowBadge).toHaveClass('border-transparent', 'sm:hidden');
+
+    fireEvent.click(screen.getByText('Production'));
+    expect(onConnect).toHaveBeenCalledTimes(1);
+    expect(onConnect).toHaveBeenCalledWith(withMetadata);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('caps visible tags with overflow counts and filters by group or overflow tags during search', () => {
+    const taggedProfile: ConnectionProfile = {
+      ...profile,
+      id: 'p1',
+      name: 'Alpha',
+      group: 'Infra',
+      tags: ['web', 'api', 'docker', 'gpu'],
+    };
+    const otherProfile: ConnectionProfile = {
+      ...profile,
+      id: 'p2',
+      name: 'Beta',
+      host: 'host2.io',
+      group: 'SSH Config',
+    };
+    useProfileStore.setState({ profiles: [taggedProfile, otherProfile] });
+
+    render(
+      <SftpNewConnectionMenu
+        open
+        onClose={vi.fn()}
+        onConnect={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    expect(screen.getByText('Infra')).toBeInTheDocument();
+    expect(screen.getByText('web')).toBeInTheDocument();
+    expect(screen.getByText('api')).toBeInTheDocument();
+    expect(screen.queryByText('docker')).not.toBeInTheDocument();
+    expect(screen.getByText('+2')).toHaveClass('hidden', 'sm:inline');
+    expect(screen.getByText('+3')).toHaveClass('sm:hidden');
+
+    const searchInput = screen.getByRole('searchbox');
+    fireEvent.change(searchInput, { target: { value: 'docker' } });
+
+    expect(screen.getByRole('button', { name: 'Alpha' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Beta' })).not.toBeInTheDocument();
+    expect(screen.getByText('docker')).toBeInTheDocument();
+    expect(screen.getByText('web')).toBeInTheDocument();
+    expect(screen.queryByText('api')).not.toBeInTheDocument();
+
+    fireEvent.change(searchInput, { target: { value: 'workbench.connections.sshConfigGroup' } });
+
+    expect(screen.queryByRole('button', { name: 'Alpha' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Beta' })).toBeInTheDocument();
+  });
+
+  it('uses switch-source copy, hides the new-tab shortcut, and marks the current source', () => {
+    useProfileStore.setState({
+      profiles: [{
+        ...profile,
+        id: 'profile-1',
+        name: 'Alpha',
+      }],
+    });
+
+    render(
+      <SftpNewConnectionMenu
+        open
+        mode="switch-source"
+        currentSource={{ kind: 'remote', profileId: 'profile-1' }}
+        onClose={vi.fn()}
+        onConnect={vi.fn().mockResolvedValue(undefined)}
+        onOpenLocal={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('sftp.source.switchTitle')).toBeInTheDocument();
+    expect(screen.getByText('sftp.source.switchLocal')).toBeInTheDocument();
+    expect(screen.getByText('sftp.source.current')).toBeInTheDocument();
+    expect(screen.queryByText(/⌘|Ctrl/)).not.toBeInTheDocument();
   });
 });

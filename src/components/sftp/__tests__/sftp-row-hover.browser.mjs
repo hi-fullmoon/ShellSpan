@@ -72,7 +72,7 @@ function tabKey(engineName) {
 }
 
 async function assertFocusOutline(target, theme, description) {
-  const expectedColor = theme === 'dark' ? 'rgb(179, 179, 184)' : 'rgb(40, 40, 40)';
+  const expectedColor = theme === 'dark' ? 'rgb(96, 165, 250)' : 'rgb(37, 99, 235)';
   const outline = await target.evaluate(async (element) => {
     getComputedStyle(element).outlineWidth;
     await Promise.allSettled(element.getAnimations().map(animation => animation.finished));
@@ -175,6 +175,8 @@ async function assertFilterBorders(page, width, locale) {
     return samples;
   });
   assert.ok(samples.at(-1).left < samples[0].left, 'The filter grows to the left');
+  const finalWidth = samples.at(-1).right - samples.at(-1).left;
+  assert.ok(Math.abs(finalWidth - 160) < 1, `Expected expanded filter width ~160px at viewport ${width}px, got ${finalWidth}`);
   for (const [index, sample] of samples.entries()) {
     assert.ok(Math.abs(sample.right - samples[0].right) < 0.25, 'The right edge stays fixed throughout expansion');
     assert.ok(Math.abs(sample.iconOffset) < 0.25, 'Input focus does not scroll the search icon out of the frame');
@@ -216,7 +218,7 @@ async function assertSplitDividerFocus(page, engineName, locale, width) {
   assert.ok(await divider.evaluate(element => element.matches(':focus-visible')), 'Tab focuses the SFTP separator');
   assert.deepEqual(await divider.boundingBox(), initial, 'Focus keeps the split geometry');
 
-  for (const [theme, color] of [['light', 'rgb(40, 40, 40)'], ['dark', 'rgb(179, 179, 184)']]) {
+  for (const [theme, color] of [['light', 'rgb(37, 99, 235)'], ['dark', 'rgb(96, 165, 250)']]) {
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
     const appearance = await divider.evaluate(element => {
       const { outlineStyle, backgroundColor, backgroundImage } = getComputedStyle(element);
@@ -232,7 +234,7 @@ async function assertSplitDividerFocus(page, engineName, locale, width) {
   const resized = await divider.boundingBox();
   assert.ok(resized.x > initial.x, 'Arrow Right resizes the focused split');
   await divider.evaluate(element => element.blur());
-  assert.notEqual(await divider.evaluate(element => getComputedStyle(element).backgroundColor), 'rgb(179, 179, 184)',
+  assert.notEqual(await divider.evaluate(element => getComputedStyle(element).backgroundColor), 'rgb(96, 165, 250)',
     'The separator returns to its resting color after blur');
   const y = resized.y + resized.height / 2;
   await page.mouse.move(resized.x + resized.width / 2, y);

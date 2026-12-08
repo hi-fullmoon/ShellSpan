@@ -1,15 +1,19 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useDndContext } from '@dnd-kit/core';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/hooks/useI18n';
 import type { SftpSide } from '@/stores/sftpStore';
 import type { FileEntry } from './utils';
+import { Button } from '@/components/ui/button';
 import { ScrollArea, ScrollAreaContent } from '@/components/ui/scroll-area';
 import {
   SftpFileListHeader,
   type SftpFileListSortColumn,
   type SftpFileListSortDirection,
 } from './sftp-file-list-header';
+import { resolveSftpColumnLayout } from './sftp-columns';
+import type { SftpDndDropData, SftpDndPayload } from './sftp-dnd-context';
 import { SftpParentRow } from './sftp-parent-row';
 import { SftpFileListRow } from './sftp-file-list-row';
 import { isPortableRootPath, isPosixRootPath } from '@/lib/path-utils';
@@ -35,6 +39,9 @@ export interface SftpFileListProps {
   onContextMenu: (entry: FileEntry, e: React.MouseEvent) => void;
   onBlankContextMenu?: (e: React.MouseEvent) => void;
   onParentDirectory?: () => void;
+  onClearFilter?: () => void;
+  onRenameEntry?: (entry: FileEntry) => void;
+  onDeleteEntries?: (entries: FileEntry[]) => void;
 }
 
 function isRootPath(currentPath: string | undefined, isLocal: boolean): boolean {
@@ -93,10 +100,20 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
   onContextMenu,
   onBlankContextMenu,
   onParentDirectory,
+  onClearFilter,
+  onRenameEntry,
+  onDeleteEntries,
 }) => {
   const { t } = useI18n();
   const isLocal = localMode ?? side === 'local';
   const presentationSide: SftpSide = isLocal ? 'local' : 'remote';
+  const { active: activeDnd, over: overDnd } = useDndContext();
+  const activeDrag = activeDnd?.data.current as SftpDndPayload | undefined;
+  const overDropData = overDnd?.data.current as SftpDndDropData | undefined;
+  const activeDropDirectoryPath =
+    activeDrag && activeDrag.side !== side && overDropData?.side === side
+      ? overDropData.targetPath
+      : undefined;
   const parentRef = useRef<HTMLDivElement>(null);
   const headerViewportRef = useRef<HTMLDivElement>(null);
   const listId = useId();
@@ -136,10 +153,11 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
   const showParent = useMemo(() => !isRootPath(currentPath, isLocal), [currentPath, isLocal]);
   const displayCount = showParent ? sortedEntries.length + 1 : sortedEntries.length;
 
+  const columnLayout = resolveSftpColumnLayout(presentationSide, listWidth);
   const virtualizer = useVirtualizer({
     count: displayCount,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 36,
+    estimateSize: () => columnLayout.rowHeight,
     overscan: 8,
   });
 
@@ -259,10 +277,11 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
   }, []);
 
   const handleSelect = useCallback(
-    (entry: FileEntry, e: { shiftKey: boolean }): void => {
+    (entry: FileEntry, e: { shiftKey: boolean; metaKey?: boolean; ctrlKey?: boolean }): void => {
       const index = entryLookup.get(entry.path)?.index;
       if (index === undefined) return;
       const isShift = e.shiftKey;
+      const isModifier = Boolean(e.metaKey || e.ctrlKey);
 
       if (batchMode) {
         if (isShift && lastSelectedIndexRef.current !== undefined) {
@@ -275,6 +294,26 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
           return;
         }
 
+        const next = new Set(selectedPathsRef.current);
+        if (next.has(entry.path)) {
+          next.delete(entry.path);
+        } else {
+          next.add(entry.path);
+        }
+        onSelect(next);
+        lastSelectedIndexRef.current = index;
+        return;
+      }
+
+      if (isShift && lastSelectedIndexRef.current !== undefined) {
+        const start = Math.min(lastSelectedIndexRef.current, index);
+        const end = Math.max(lastSelectedIndexRef.current, index);
+        const range = sortedEntries.slice(start, end + 1);
+        onSelect(new Set(range.map((item) => item.path)));
+        return;
+      }
+
+      if (isModifier) {
         const next = new Set(selectedPathsRef.current);
         if (next.has(entry.path)) {
           next.delete(entry.path);
@@ -338,20 +377,92 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
       }
       if (displayCount === 0) return;
       const parentOffset = showParent ? 1 : 0;
+      const moveFocusTo = (next: number, shiftKey: boolean): void => {
+        if (e.target !== e.currentTarget) e.currentTarget.focus({ preventScroll: true });
+        const clamped = Math.min(Math.max(next, 0), displayCount - 1);
+        const entry = sortedEntries[clamped - parentOffset];
+        setFocusedPath(entry?.path ?? null);
+        virtualizer.scrollToIndex(clamped, { align: 'auto' });
+        if (shiftKey) {
+          const entryIndex = clamped - parentOffset;
+          if (entryIndex >= 0) extendSelectionToIndex(entryIndex);
+        }
+      };
+
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'a') {
+        if (e.target !== e.currentTarget) return;
+        e.preventDefault();
+        if (sortedEntries.length > 0) {
+          onSelect(new Set(sortedEntries.map((entry) => entry.path)));
+        }
+        return;
+      }
+
       switch (e.key) {
         case 'ArrowDown':
         case 'ArrowUp': {
           e.preventDefault();
-          if (e.target !== e.currentTarget) e.currentTarget.focus({ preventScroll: true });
           const delta = e.key === 'ArrowDown' ? 1 : -1;
           const base = focusedIndex ?? (delta > 0 ? -1 : displayCount);
-          const next = Math.min(Math.max(base + delta, 0), displayCount - 1);
-          const entry = sortedEntries[next - parentOffset];
-          setFocusedPath(entry?.path ?? null);
-          virtualizer.scrollToIndex(next, { align: 'auto' });
-          if (e.shiftKey) {
-            const entryIndex = next - parentOffset;
-            if (entryIndex >= 0) extendSelectionToIndex(entryIndex);
+          moveFocusTo(base + delta, e.shiftKey);
+          break;
+        }
+        case 'Home': {
+          if (e.target !== e.currentTarget) break;
+          e.preventDefault();
+          moveFocusTo(0, e.shiftKey);
+          break;
+        }
+        case 'End': {
+          if (e.target !== e.currentTarget) break;
+          e.preventDefault();
+          moveFocusTo(displayCount - 1, e.shiftKey);
+          break;
+        }
+        case 'PageDown':
+        case 'PageUp': {
+          if (e.target !== e.currentTarget) break;
+          e.preventDefault();
+          const pageStep = Math.max(
+            1,
+            Math.floor((parentRef.current?.clientHeight ?? 360) / columnLayout.rowHeight) - 1,
+          );
+          const delta = e.key === 'PageDown' ? pageStep : -pageStep;
+          const base = focusedIndex ?? (delta > 0 ? 0 : displayCount - 1);
+          moveFocusTo(base + delta, e.shiftKey);
+          break;
+        }
+        case 'Backspace': {
+          if (e.target !== e.currentTarget) break;
+          if (e.metaKey || e.ctrlKey) {
+            const targets = selectedEntries.length > 0 ? selectedEntries : focusedEntry ? [focusedEntry.entry] : [];
+            if (targets.length > 0 && onDeleteEntries) {
+              e.preventDefault();
+              onDeleteEntries(targets);
+            }
+            break;
+          }
+          if (!e.altKey && !e.shiftKey && showParent) {
+            e.preventDefault();
+            handleParentDirectory();
+          }
+          break;
+        }
+        case 'Delete': {
+          if (e.target !== e.currentTarget) break;
+          const targets = selectedEntries.length > 0 ? selectedEntries : focusedEntry ? [focusedEntry.entry] : [];
+          if (targets.length > 0 && onDeleteEntries) {
+            e.preventDefault();
+            onDeleteEntries(targets);
+          }
+          break;
+        }
+        case 'F2': {
+          if (e.target !== e.currentTarget) break;
+          const target = selectedEntries.length === 1 ? selectedEntries[0] : focusedEntry?.entry;
+          if (target && onRenameEntry) {
+            e.preventDefault();
+            onRenameEntry(target);
           }
           break;
         }
@@ -386,6 +497,7 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
       focusedIndex,
       focusedEntry,
       sortedEntries,
+      selectedEntries,
       virtualizer,
       extendSelectionToIndex,
       handleParentDirectory,
@@ -393,11 +505,33 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
       handleSelect,
       selectedPaths.size,
       onSelect,
+      onRenameEntry,
+      onDeleteEntries,
+      columnLayout.rowHeight,
     ],
   );
 
   const virtualItems = virtualizer.getVirtualItems();
   const activeOption = virtualItems.find((item) => item.index === focusedIndex);
+
+  const isEmptyListing = sortedEntries.length === 0;
+  const hasFilterQuery = filterQuery.trim().length > 0;
+  const emptyStateNode = (
+    <div
+      data-slot="sftp-empty-state"
+      className={cn(
+        'flex flex-col items-center justify-center gap-2 text-xs text-app-text-soft',
+        showParent && 'h-full pt-9',
+      )}
+    >
+      <span>{hasFilterQuery ? t('sftp.filteredEmpty') : t('sftp.emptyFolder')}</span>
+      {hasFilterQuery && onClearFilter && (
+        <Button variant="ghost" size="xs" onClick={onClearFilter}>
+          {t('sftp.clearFilter')}
+        </Button>
+      )}
+    </div>
+  );
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -408,6 +542,7 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
       >
         <SftpFileListHeader
           side={presentationSide}
+          listWidth={listWidth}
           sortColumn={sortColumn}
           sortDirection={sortDirection}
           onSort={handleSort}
@@ -435,72 +570,78 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
         <ScrollAreaContent
           className={cn(
             'relative w-full',
-            displayCount === 0 && 'flex h-full items-center justify-center text-xs text-app-text-soft',
+            isEmptyListing && !showParent && 'flex h-full items-center justify-center',
+            isEmptyListing && showParent && 'h-full',
           )}
           style={
             displayCount === 0
               ? { minWidth: 0 }
-              : {
-                  height: `${contentHeight}px`,
-                }
+              : isEmptyListing
+                ? { minHeight: `${contentHeight}px` }
+                : {
+                    height: `${contentHeight}px`,
+                  }
           }
         >
           {displayCount === 0 ? (
-            filterQuery.trim()
-              ? t('sftp.filteredEmpty')
-              : t('sftp.emptyFolder')
+            emptyStateNode
           ) : (
-            virtualItems.map((virtualItem) => {
-              const isParent = showParent && virtualItem.index === 0;
-              const entry = isParent
-                ? null
-                : sortedEntries[virtualItem.index - (showParent ? 1 : 0)];
+            <>
+              {virtualItems.map((virtualItem) => {
+                const isParent = showParent && virtualItem.index === 0;
+                const entry = isParent
+                  ? null
+                  : sortedEntries[virtualItem.index - (showParent ? 1 : 0)];
 
-              return (
-                <div
-                  key={isParent ? '..' : entry!.path}
-                  id={`${listId}-${virtualItem.index}`}
-                  role="option"
-                  aria-selected={isParent ? false : selectedPaths.has(entry!.path)}
-                  className={cn(
-                    'absolute left-0 w-full',
-                    focusedIndex === virtualItem.index && 'ring-1 ring-inset ring-app-primary',
-                  )}
-                  style={{
-                    top: `${virtualItem.start}px`,
-                    height: `${virtualItem.size}px`,
-                  }}
-                  data-testid={isParent ? 'sftp-parent-row' : 'sftp-row'}
-                >
-                  {isParent ? (
-                    <SftpParentRow
-                      side={presentationSide}
-                      batchMode={batchMode}
-                      onParentDirectory={handleParentDirectory}
-                      onBlankContextMenu={onBlankContextMenu}
-                    />
-                  ) : (
-                    <SftpFileListRow
-                      entry={entry!}
-                      filterQuery={filterQuery}
-                      side={side}
-                      presentationSide={presentationSide}
-                      selected={selectedPaths.has(entry!.path)}
-                      batchMode={batchMode}
-                      listWidth={listWidth}
-                      selectedEntries={
-                        selectedPaths.has(entry!.path)
-                          ? selectedEntries
-                          : EMPTY_SELECTED_ENTRIES
-                      }
-                      onSelect={handleSelect}
-                      onDoubleClick={onDoubleClick}
-                      onContextMenu={onContextMenu}
-                    />
-                  )}
-                </div>
-              );
-            })
+                return (
+                  <div
+                    key={isParent ? '..' : entry!.path}
+                    id={`${listId}-${virtualItem.index}`}
+                    role="option"
+                    aria-selected={isParent ? false : selectedPaths.has(entry!.path)}
+                    className={cn(
+                      'absolute left-0 w-full',
+                      focusedIndex === virtualItem.index && 'ring-1 ring-inset ring-app-primary',
+                    )}
+                    style={{
+                      top: `${virtualItem.start}px`,
+                      height: `${virtualItem.size}px`,
+                    }}
+                    data-testid={isParent ? 'sftp-parent-row' : 'sftp-row'}
+                  >
+                    {isParent ? (
+                      <SftpParentRow
+                        side={presentationSide}
+                        listWidth={listWidth}
+                        batchMode={batchMode}
+                        onParentDirectory={handleParentDirectory}
+                        onBlankContextMenu={onBlankContextMenu}
+                      />
+                    ) : (
+                      <SftpFileListRow
+                        entry={entry!}
+                        filterQuery={filterQuery}
+                        side={side}
+                        presentationSide={presentationSide}
+                        selected={selectedPaths.has(entry!.path)}
+                        batchMode={batchMode}
+                        listWidth={listWidth}
+                        isDropTarget={entry!.kind === 'directory' && activeDropDirectoryPath === entry!.path}
+                        selectedEntries={
+                          selectedPaths.has(entry!.path)
+                            ? selectedEntries
+                            : EMPTY_SELECTED_ENTRIES
+                        }
+                        onSelect={handleSelect}
+                        onDoubleClick={onDoubleClick}
+                        onContextMenu={onContextMenu}
+                      />
+                    )}
+                  </div>
+                );
+              })}
+              {isEmptyListing && emptyStateNode}
+            </>
           )}
         </ScrollAreaContent>
       </ScrollArea>

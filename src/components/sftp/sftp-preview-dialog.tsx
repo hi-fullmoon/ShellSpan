@@ -1,19 +1,20 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { CopyButton } from '@/components/ui/copy-button';
 import { Dialog, DialogClose, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { EmptyState, Spinner } from '@/components/ui/empty-state';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
 import { useLastValue } from '@/hooks/useLastValue';
-import type { SftpPreviewFileActions, SftpPreviewTarget } from '@/hooks/useSftpPaneActions';
+import type { SftpPreviewFileActions, SftpPreviewNavigation, SftpPreviewTarget } from '@/hooks/useSftpPaneActions';
 import { formatSize } from '@/lib/sftp/sftp-utils';
 import { createPreviewDataUrl, formatHexPreviewRows, getFileExtension, getSftpPreviewDescriptor, type SftpPreviewDescriptor } from '@/lib/sftp/sftp-preview';
 import { decodePreviewBase64 } from '@/lib/sftp/sftp-rich-preview';
 import { cn } from '@/lib/utils';
 import type { ReadRemoteFileResponse } from '@/types';
-import { BinaryIcon, FileIcon, RotateCcwIcon, XIcon, ZoomInIcon, ZoomOutIcon } from 'lucide-react';
+import { BinaryIcon, ChevronLeftIcon, ChevronRightIcon, FileIcon, RotateCcwIcon, XIcon, ZoomInIcon, ZoomOutIcon } from 'lucide-react';
 import { SftpDialogBody, SftpDialogContent } from './sftp-dialog-layout';
 import { SftpPreviewOpenControls } from './sftp-preview-file-actions';
 import { SftpPdfPreview } from './sftp-pdf-preview';
@@ -32,11 +33,22 @@ export interface SftpPreviewDialogProps {
   open: boolean;
   onClose: () => void;
   fileActions?: SftpPreviewFileActions;
+  navigation?: SftpPreviewNavigation;
 }
 
 interface PreviewRendererProps {
   content: ReadRemoteFileResponse;
   descriptor: SftpPreviewDescriptor;
+  active: boolean;
+}
+
+function isEditableOrInteractiveTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
+    return true;
+  }
+  return Boolean(target.closest('[role="tab"], [role="menuitem"], [role="listbox"]'));
 }
 
 const MediaUnavailable: React.FC = () => {
@@ -49,7 +61,7 @@ const MediaUnavailable: React.FC = () => {
   );
 };
 
-const ImagePreview: React.FC<{ dataUrl: string; name: string }> = ({ dataUrl, name }) => {
+const ImagePreview: React.FC<{ dataUrl: string; name: string; active: boolean }> = ({ dataUrl, name, active }) => {
   const { t } = useI18n();
   const [zoom, setZoom] = useState(1);
   const [failed, setFailed] = useState(false);
@@ -88,6 +100,41 @@ const ImagePreview: React.FC<{ dataUrl: string; name: string }> = ({ dataUrl, na
     observer.observe(viewport);
     return () => observer.disconnect();
   }, [dataUrl, fitImageToViewport]);
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return undefined;
+    const handleWheel = (event: WheelEvent): void => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      setZoom((value) => {
+        const next = event.deltaY < 0 ? value + 0.25 : value - 0.25;
+        return Math.min(4, Math.max(0.25, Number(next.toFixed(2))));
+      });
+    };
+    viewport.addEventListener('wheel', handleWheel, { passive: false });
+    return () => viewport.removeEventListener('wheel', handleWheel);
+  }, [dataUrl]);
+
+  useEffect(() => {
+    if (!active) return undefined;
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isEditableOrInteractiveTarget(event.target)) return;
+      if (event.key === '+' || event.key === '=') {
+        event.preventDefault();
+        setZoom((value) => Math.min(4, Number((value + 0.25).toFixed(2))));
+      } else if (event.key === '-') {
+        event.preventDefault();
+        setZoom((value) => Math.max(0.25, Number((value - 0.25).toFixed(2))));
+      } else if (event.key === '0') {
+        event.preventDefault();
+        setZoom(1);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [active]);
 
   if (failed) return <MediaUnavailable />;
 
@@ -137,7 +184,8 @@ const ImagePreview: React.FC<{ dataUrl: string; name: string }> = ({ dataUrl, na
               alt={name}
               onError={() => setFailed(true)}
               onLoad={(event) => fitImageToViewport(event.currentTarget)}
-              className={cn('block rounded-md object-contain shadow-sm', renderedSize ? 'max-h-none max-w-none' : 'max-h-[60vh] max-w-full')}
+              onDoubleClick={() => setZoom((value) => (value === 1 ? 2 : 1))}
+              className={cn('block cursor-zoom-in rounded-md object-contain shadow-sm', zoom > 1 && 'cursor-zoom-out', renderedSize ? 'max-h-none max-w-none' : 'max-h-[60vh] max-w-full')}
               style={
                 renderedSize
                   ? {
@@ -328,7 +376,7 @@ function usePreviewMediaUrl(
   return { url: '', failed: false };
 }
 
-const PreviewRenderer: React.FC<PreviewRendererProps> = ({ content, descriptor }) => {
+const PreviewRenderer: React.FC<PreviewRendererProps> = ({ content, descriptor, active }) => {
   const { t } = useI18n();
   const { url: dataUrl, failed: mediaFailed } = usePreviewMediaUrl(content, descriptor);
   if (descriptor.kind === 'unavailable') {
@@ -343,13 +391,13 @@ const PreviewRenderer: React.FC<PreviewRendererProps> = ({ content, descriptor }
   if (descriptor.kind === 'markdown') return <MarkdownPreview content={content.content} fileName={content.name} />;
   if (descriptor.kind === 'data') return <StructuredDataPreview content={content.content} extension={descriptor.extension} fileName={content.name} />;
   if (descriptor.kind === 'image') {
-    return mediaFailed ? <MediaUnavailable /> : <ImagePreview dataUrl={dataUrl} name={content.name} />;
+    return mediaFailed ? <MediaUnavailable /> : <ImagePreview dataUrl={dataUrl} name={content.name} active={active} />;
   }
   if (descriptor.kind === 'audio' || descriptor.kind === 'video') {
     return mediaFailed ? <MediaUnavailable /> : <MediaPreview dataUrl={dataUrl} kind={descriptor.kind} name={content.name} />;
   }
   if (descriptor.kind === 'pdf') {
-    return <SftpPdfPreview content={content.content} name={content.name} />;
+    return <SftpPdfPreview content={content.content} name={content.name} active={active} />;
   }
   if (descriptor.kind === 'font') return <FontPreview dataUrl={dataUrl} />;
   if (descriptor.kind === 'document' || descriptor.kind === 'spreadsheet' || descriptor.kind === 'presentation') {
@@ -367,9 +415,26 @@ const PreviewRenderer: React.FC<PreviewRendererProps> = ({ content, descriptor }
   return <BinaryPreview content={content.content} isArchive={false} />;
 };
 
-export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({ target, content, open, onClose, fileActions }) => {
+export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({ target, content, open, onClose, fileActions, navigation }) => {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open || !navigation) return undefined;
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isEditableOrInteractiveTarget(event.target)) return;
+      if (event.key === 'ArrowLeft' && navigation.hasPrevious) {
+        event.preventDefault();
+        navigation.onPrevious();
+      } else if (event.key === 'ArrowRight' && navigation.hasNext) {
+        event.preventDefault();
+        navigation.onNext();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [navigation, open]);
   const liveTarget = useMemo(
     () => target ?? (content ? { path: content.path, name: content.name, size: content.size } : undefined),
     [content, target],
@@ -438,6 +503,45 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({ target, co
                 <TooltipContent className="max-w-sm break-all">{displayTarget.name}</TooltipContent>
               </Tooltip>
             </DialogTitle>
+            {navigation && (
+              <div data-slot="sftp-preview-navigation" className="flex shrink-0 items-center gap-0.5">
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        disabled={!navigation.hasPrevious}
+                        onClick={navigation.onPrevious}
+                        aria-label={t('sftp.preview.previousFile')}
+                      />
+                    }
+                  >
+                    <ChevronLeftIcon aria-hidden="true" />
+                  </TooltipTrigger>
+                  <TooltipContent>{t('sftp.preview.previousFile')}</TooltipContent>
+                </Tooltip>
+                <span className="px-1 text-xs text-muted-foreground tabular-nums">
+                  {navigation.index + 1}/{navigation.total}
+                </span>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        disabled={!navigation.hasNext}
+                        onClick={navigation.onNext}
+                        aria-label={t('sftp.preview.nextFile')}
+                      />
+                    }
+                  >
+                    <ChevronRightIcon aria-hidden="true" />
+                  </TooltipTrigger>
+                  <TooltipContent>{t('sftp.preview.nextFile')}</TooltipContent>
+                </Tooltip>
+              </div>
+            )}
             {fileActionControls}
             <DialogClose render={<Button variant="ghost" size="icon-sm" className="shrink-0" />}>
               <XIcon />
@@ -446,7 +550,12 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({ target, co
           </div>
           <div className="flex min-w-0 items-center gap-2">
             <DialogDescription className="min-w-0 truncate text-xs leading-5">
-              {displayTarget.path}
+              <Tooltip>
+                <TooltipTrigger render={<span className="block truncate" />}>
+                  {displayTarget.path}
+                </TooltipTrigger>
+                <TooltipContent className="max-w-md break-all">{displayTarget.path}</TooltipContent>
+              </Tooltip>
             </DialogDescription>
             <div data-slot="sftp-preview-metadata" className="flex min-w-0 max-w-[65%] shrink-0 items-center gap-2">
               <Badge variant="secondary" className="min-w-0 shrink">
@@ -458,11 +567,23 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({ target, co
                 </span>
               )}
               {isPartial && (
-                <Badge variant="secondary" data-preview-partial="true" className={BADGE_TONES.amber}>
-                  {t('sftp.preview.partial')}
-                </Badge>
+                <Tooltip>
+                  <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
+                    <Badge variant="secondary" data-preview-partial="true" className={BADGE_TONES.amber}>
+                      {t('sftp.preview.partial')}
+                    </Badge>
+                  </TooltipTrigger>
+                  <TooltipContent>{t('sftp.preview.partialTooltip')}</TooltipContent>
+                </Tooltip>
               )}
             </div>
+            <CopyButton
+              text={displayTarget.path}
+              label={t('sftp.contextMenu.copyPath')}
+              iconOnly
+              size="icon-xs"
+              className="ml-auto shrink-0"
+            />
           </div>
         </DialogHeader>
         <SftpDialogBody
@@ -480,7 +601,7 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({ target, co
               </div>
             </SftpPreviewScrollArea>
           ) : resolvedContent && descriptor && (
-            <PreviewRenderer content={resolvedContent} descriptor={descriptor} />
+            <PreviewRenderer content={resolvedContent} descriptor={descriptor} active={open} />
           )}
         </SftpDialogBody>
       </SftpDialogContent>

@@ -1,12 +1,14 @@
 import React from 'react';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/hooks/useI18n';
+import { resolveSftpColumnLayout } from './sftp-columns';
 
 export type SftpFileListSortColumn = 'name' | 'modifiedAt' | 'size' | 'kind';
 export type SftpFileListSortDirection = 'asc' | 'desc' | 'default';
 
 export interface SftpFileListHeaderProps {
   side: 'local' | 'remote';
+  listWidth?: number;
   sortColumn: SftpFileListSortColumn;
   sortDirection: SftpFileListSortDirection;
   onSort: (column: SftpFileListSortColumn) => void;
@@ -15,8 +17,8 @@ export interface SftpFileListHeaderProps {
 interface HeaderColumn {
   key: SftpFileListSortColumn | 'owner' | 'group';
   label: string;
-  width: string;
   sortable?: SftpFileListSortColumn;
+  alignRight?: boolean;
 }
 
 const SortIcon: React.FC<{ direction: 'asc' | 'desc' }> = ({
@@ -38,42 +40,43 @@ const SortIcon: React.FC<{ direction: 'asc' | 'desc' }> = ({
 
 export const SftpFileListHeader: React.FC<SftpFileListHeaderProps> = ({
   side,
+  listWidth,
   sortColumn,
   sortDirection,
   onSort,
 }) => {
   const { t } = useI18n();
+  const layout = resolveSftpColumnLayout(side, listWidth);
 
   const columns: HeaderColumn[] = [
     {
       key: 'name',
       label: t('sftp.columns.name'),
-      width: 'minmax(300px, 1fr)',
       sortable: 'name',
     },
     {
       key: 'modifiedAt',
       label: t('sftp.columns.dateModified'),
-      width: '148px',
       sortable: 'modifiedAt',
     },
-    { key: 'size', label: t('sftp.columns.size'), width: '88px', sortable: 'size' },
-    { key: 'kind', label: t('sftp.columns.type'), width: '96px', sortable: 'kind' },
+    { key: 'size', label: t('sftp.columns.size'), sortable: 'size', alignRight: true },
   ];
 
-  if (side === 'remote') {
-    columns.push(
-      { key: 'owner', label: t('sftp.columns.owner'), width: '88px' },
-      { key: 'group', label: t('sftp.columns.group'), width: '88px' },
-    );
+  if (layout.showKind) {
+    columns.push({ key: 'kind', label: t('sftp.columns.type'), sortable: 'kind' });
   }
 
-  const gridTemplateColumns = columns.map((c) => c.width).join(' ');
+  if (layout.showOwnerGroup) {
+    columns.push(
+      { key: 'owner', label: t('sftp.columns.owner') },
+      { key: 'group', label: t('sftp.columns.group') },
+    );
+  }
 
   return (
     <div
       className="grid h-8 shrink-0 items-center px-2 text-[11px] font-semibold uppercase tracking-wide"
-      style={{ gridTemplateColumns }}
+      style={{ gridTemplateColumns: layout.gridTemplateColumns }}
     >
       {columns.map((column) => {
         const isSorted = column.sortable === sortColumn;
@@ -86,6 +89,7 @@ export const SftpFileListHeader: React.FC<SftpFileListHeaderProps> = ({
             aria-pressed={column.sortable ? isActiveSort : undefined}
             className={cn(
               'flex h-full cursor-default items-center gap-1 truncate border-b border-app-border/50 bg-app-bg pr-2 text-left text-muted-foreground first:-ml-2 first:pl-2 last:-mr-2',
+              column.alignRight && 'justify-end pr-3 text-right',
               column.sortable && 'hover:text-app-text',
               isActiveSort && 'text-app-text',
             )}

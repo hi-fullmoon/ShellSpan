@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useDraggable } from '@dnd-kit/core';
+import { useDraggable, useDroppable } from '@dnd-kit/core';
 import { FolderIcon, LinkIcon, FileIcon as LucideFileIcon } from 'lucide-react';
 import { cn, formatBytes, formatDate } from '@/lib/utils';
 import { elideMiddle, measureTextWidth } from '@/lib/elide-middle';
@@ -15,6 +15,7 @@ import {
   formatPermissionSymbolic,
   isRemoteEntry,
 } from './utils';
+import { resolveSftpColumnLayout } from './sftp-columns';
 import type { SftpDndPayload } from './sftp-dnd-context';
 
 export interface SftpFileListRowProps {
@@ -25,6 +26,7 @@ export interface SftpFileListRowProps {
   selected: boolean;
   batchMode: boolean;
   listWidth?: number;
+  isDropTarget?: boolean;
   selectedEntries: FileEntry[];
   onSelect: (entry: FileEntry, e: React.MouseEvent) => void;
   onDoubleClick: (entry: FileEntry) => void;
@@ -84,6 +86,7 @@ export const SftpFileListRow = React.memo(function SftpFileListRow({
   selected,
   batchMode,
   listWidth,
+  isDropTarget = false,
   selectedEntries,
   onSelect,
   onDoubleClick,
@@ -209,13 +212,30 @@ export const SftpFileListRow = React.memo(function SftpFileListRow({
     return { side, entries };
   }, [selected, selectedEntries, entry, side]);
 
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+  const { attributes, listeners, setNodeRef: setDragRef, isDragging } = useDraggable({
     id: `sftp-row-${side}-${entry.path}`,
     data: dragPayload,
     disabled: false,
     // The file list handles keyboard navigation. Rows only need pointer drag.
     attributes: { tabIndex: -1 },
   });
+
+  const { setNodeRef: setDropRef } = useDroppable({
+    id: `sftp-dir-${side}-${entry.path}`,
+    data: { side, targetPath: entry.path },
+    disabled: entry.kind !== 'directory',
+  });
+
+  const setNodeRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      setDragRef(node);
+      if (entry.kind === 'directory') {
+        setDropRef(node);
+      }
+    },
+    [entry.kind, setDragRef, setDropRef],
+  );
+  const showDirectoryDropHighlight = isDropTarget;
 
   const handleClick = (e: React.MouseEvent): void => {
     e.preventDefault();
@@ -241,6 +261,7 @@ export const SftpFileListRow = React.memo(function SftpFileListRow({
   };
 
   const remote = isRemoteEntry(entry);
+  const layout = resolveSftpColumnLayout(presentationSide, listWidth);
   const permissionText = remote
     ? formatPermissionSymbolic(entry.permissions, entry.kind)
     : undefined;
@@ -249,14 +270,17 @@ export const SftpFileListRow = React.memo(function SftpFileListRow({
     'border-b border-app-border/50 transition-colors',
     // Paint over the preceding divider with the same composited color as the
     // selected bottom border, without adding height or doubling shared borders.
-    selected
-      ? 'bg-app-primary/10 shadow-[0_-1px_0_color-mix(in_srgb,var(--app-border)_50%,transparent),0_-1px_0_color-mix(in_srgb,var(--app-primary)_10%,var(--app-surface))]'
-      : 'group-hover:bg-accent',
+    showDirectoryDropHighlight
+      ? 'bg-app-primary/15'
+      : selected
+        ? 'bg-app-primary/10 shadow-[0_-1px_0_color-mix(in_srgb,var(--app-border)_50%,transparent),0_-1px_0_color-mix(in_srgb,var(--app-primary)_10%,var(--app-surface))]'
+        : 'group-hover:bg-accent',
   );
 
   return (
     <div
       ref={setNodeRef}
+      data-drop-target={showDirectoryDropHighlight ? 'true' : undefined}
       {...attributes}
       {...listeners}
       onMouseDownCapture={(e) => {
@@ -277,13 +301,9 @@ export const SftpFileListRow = React.memo(function SftpFileListRow({
       className={cn(
         'group grid h-full cursor-default select-none items-center px-2 text-xs',
         isDragging && 'opacity-50',
+        showDirectoryDropHighlight && 'ring-1 ring-inset ring-app-primary',
       )}
-      style={{
-        gridTemplateColumns:
-          presentationSide === 'remote'
-            ? 'minmax(300px, 1fr) 148px 88px 96px 88px 88px'
-            : 'minmax(300px, 1fr) 148px 88px 96px',
-      }}
+      style={{ gridTemplateColumns: layout.gridTemplateColumns }}
     >
       <div
         data-sftp-file-cell
@@ -330,23 +350,33 @@ export const SftpFileListRow = React.memo(function SftpFileListRow({
         {entry.modifiedAt ? formatDate(entry.modifiedAt) : '--'}
       </div>
 
-      <div data-sftp-file-cell className={cn('flex h-full items-center truncate pr-2 tabular-nums', cellStateClass, mutedTextClass)}>
-        {entry.kind === 'directory' ? '--' : formatBytes(entry.size)}
-      </div>
-
       <div
         data-sftp-file-cell
         className={cn(
-          'flex h-full items-center truncate pr-2',
-          presentationSide === 'local' && '-mr-2',
+          'flex h-full items-center justify-end truncate pr-3 text-right tabular-nums',
+          !layout.showKind && '-mr-2',
           cellStateClass,
           mutedTextClass,
         )}
       >
-        {getKindLabel(entry.kind, t)}
+        {entry.kind === 'directory' ? '--' : formatBytes(entry.size)}
       </div>
 
-      {presentationSide === 'remote' && remote && (
+      {layout.showKind && (
+        <div
+          data-sftp-file-cell
+          className={cn(
+            'flex h-full items-center truncate pr-2',
+            !layout.showOwnerGroup && '-mr-2',
+            cellStateClass,
+            mutedTextClass,
+          )}
+        >
+          {getKindLabel(entry.kind, t)}
+        </div>
+      )}
+
+      {layout.showOwnerGroup && remote && (
         <>
           <div data-sftp-file-cell className={cn('flex h-full items-center truncate pr-2 font-mono', cellStateClass, mutedTextClass)}>
             {formatOwner(entry)}

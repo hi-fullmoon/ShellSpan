@@ -53,6 +53,34 @@ export const SftpUploadConflictDialog: React.FC<SftpUploadConflictDialogProps> =
   const modifiedText = displayConflict.existingModifiedAt
     ? formatModified(displayConflict.existingModifiedAt, locale)
     : undefined;
+  const sourceIsDirectory = displayConflict.sourceKind === 'directory';
+  const sourceSizeText =
+    !sourceIsDirectory && displayConflict.sourceSize !== undefined
+      ? formatSize(displayConflict.sourceSize)
+      : undefined;
+  const sourceModifiedText = displayConflict.sourceModifiedAt
+    ? formatModified(displayConflict.sourceModifiedAt, locale)
+    : undefined;
+  const hasSourceInfo = Boolean(displayConflict.sourceKind || sourceSizeText || sourceModifiedText);
+  const freshnessHint =
+    displayConflict.sourceModifiedAt && displayConflict.existingModifiedAt
+      ? displayConflict.sourceModifiedAt > displayConflict.existingModifiedAt
+        ? t('sftp.conflict.newer')
+        : displayConflict.sourceModifiedAt < displayConflict.existingModifiedAt
+          ? t('sftp.conflict.older')
+          : undefined
+      : undefined;
+  const sizeHint =
+    !isDirectory
+    && !sourceIsDirectory
+    && displayConflict.sourceSize !== undefined
+    && displayConflict.existingSize !== undefined
+      ? displayConflict.sourceSize > displayConflict.existingSize
+        ? t('sftp.conflict.larger')
+        : displayConflict.sourceSize < displayConflict.existingSize
+          ? t('sftp.conflict.smaller')
+          : t('sftp.conflict.sameSize')
+      : undefined;
 
   const handleAction = (action: UploadConflictAction): void => {
     // Do not call onClose here: onResolve may synchronously queue the next
@@ -124,6 +152,44 @@ export const SftpUploadConflictDialog: React.FC<SftpUploadConflictDialogProps> =
               </>
             )}
 
+            {hasSourceInfo && (
+              <>
+                <dt className="whitespace-nowrap text-xs leading-5 text-app-text-soft">
+                  {t('sftp.conflict.fieldSource')}
+                </dt>
+                <dd
+                  data-slot="conflict-source-details"
+                  className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs leading-5 text-app-text tabular-nums"
+                >
+                  {displayConflict.sourceKind && (
+                    <span>{kindLabel(displayConflict.sourceKind, t)}</span>
+                  )}
+                  {sourceSizeText && (
+                    <>
+                      {displayConflict.sourceKind && <span aria-hidden="true" className="text-app-text-soft/45">·</span>}
+                      <span>{sourceSizeText}</span>
+                    </>
+                  )}
+                  {sourceModifiedText && (
+                    <>
+                      {(displayConflict.sourceKind || sourceSizeText) && <span aria-hidden="true" className="text-app-text-soft/45">·</span>}
+                      <span>{sourceModifiedText}</span>
+                    </>
+                  )}
+                  {freshnessHint && (
+                    <Badge variant="secondary" size="sm" className="shrink-0">
+                      {freshnessHint}
+                    </Badge>
+                  )}
+                  {sizeHint && (
+                    <Badge variant="secondary" size="sm" className="shrink-0">
+                      {sizeHint}
+                    </Badge>
+                  )}
+                </dd>
+              </>
+            )}
+
             <dt className="whitespace-nowrap text-xs leading-5 text-app-text-soft">
               {t('sftp.conflict.fieldDetails')}
             </dt>
@@ -187,7 +253,7 @@ export const SftpUploadConflictDialog: React.FC<SftpUploadConflictDialogProps> =
               size="sm"
               onClick={() => handleAction('overwrite')}
             >
-              {t('sftp.conflict.overwrite')}
+              {t(isDirectory ? 'sftp.conflict.mergeOverwrite' : 'sftp.conflict.overwrite')}
             </Button>
             {isDirectory && (
               <Button

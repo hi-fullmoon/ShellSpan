@@ -539,4 +539,69 @@ describe('TransferProgress', () => {
       vi.useRealTimers();
     }
   });
+
+  it('shows remaining ETA while bytes are transferring and supports batch queue actions', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_000);
+      const retryOne = vi.fn().mockResolvedValue(undefined);
+      const retryTwo = vi.fn().mockResolvedValue(undefined);
+      useTransferStore.setState({
+        operations: [
+          {
+            ...failedUpload,
+            operationId: 'active-1',
+            status: 'running',
+            error: undefined,
+            retry: undefined,
+            processedBytes: 0,
+            totalBytes: 4096,
+          },
+          {
+            ...failedUpload,
+            operationId: 'failed-1',
+            currentPath: '/tmp/a.bin',
+            status: 'failed',
+            retry: retryOne,
+          },
+          {
+            ...failedUpload,
+            operationId: 'failed-2',
+            currentPath: '/tmp/b.bin',
+            status: 'failed',
+            retry: retryTwo,
+          },
+          {
+            ...failedUpload,
+            operationId: 'cancelled-1',
+            currentPath: '/tmp/c.bin',
+            status: 'cancelled',
+            retry: undefined,
+          },
+        ],
+      });
+      const { container } = render(<TransferProgress />);
+
+      vi.setSystemTime(3_000);
+      act(() => {
+        useTransferStore.setState((state) => ({
+          operations: state.operations.map((op) =>
+            op.operationId === 'active-1' ? { ...op, processedBytes: 2048 } : op,
+          ),
+        }));
+      });
+
+      expect(container.querySelector('[data-slot="transfer-eta"]')).toHaveTextContent('sftp.transfer.eta');
+
+      fireEvent.click(screen.getByRole('button', { name: 'sftp.transfer.expandQueue' }));
+      fireEvent.click(screen.getByRole('button', { name: 'sftp.transfer.retryAll' }));
+      expect(retryOne).toHaveBeenCalledOnce();
+      expect(retryTwo).toHaveBeenCalledOnce();
+
+      fireEvent.click(screen.getByRole('button', { name: 'sftp.transfer.clearFinished' }));
+      expect(useTransferStore.getState().operations.map((op) => op.operationId)).not.toContain('cancelled-1');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

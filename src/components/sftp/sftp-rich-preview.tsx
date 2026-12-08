@@ -1,14 +1,20 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
+  ChevronDownIcon,
+  ChevronUpIcon,
   FileArchiveIcon,
   FolderIcon,
+  ListOrderedIcon,
+  SearchIcon,
   WrapTextIcon,
+  XIcon,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { CopyButton } from '@/components/ui/copy-button';
+import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import {
   TableBody,
@@ -51,11 +57,106 @@ function TextPreviewLineCount({ content }: { content: string }) {
   return <span className="min-w-0 truncate">{t('sftp.preview.lineCount', { count: lineCount })}</span>;
 }
 
-function TextPreviewActions({ content, wrap, onToggleWrap }: { content: string; wrap: boolean; onToggleWrap: () => void }) {
+function countTextMatches(content: string, query: string): number {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return 0;
+  const haystack = content.toLowerCase();
+  let count = 0;
+  let index = haystack.indexOf(normalized);
+  while (index !== -1) {
+    count += 1;
+    index = haystack.indexOf(normalized, index + normalized.length);
+  }
+  return count;
+}
+
+function renderHighlightedMatches(
+  content: string,
+  query: string,
+  activeMatchIndex: number,
+): React.ReactNode {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return content;
+  const haystack = content.toLowerCase();
+  const nodes: React.ReactNode[] = [];
+  let cursor = 0;
+  let matchIndex = 0;
+  let found = haystack.indexOf(normalized, cursor);
+  while (found !== -1) {
+    if (found > cursor) {
+      nodes.push(content.slice(cursor, found));
+    }
+    const isActive = matchIndex === activeMatchIndex;
+    nodes.push(
+      <mark
+        key={found}
+        data-preview-match={isActive ? 'active' : 'match'}
+        className={cn(
+          'rounded-[2px] text-inherit',
+          isActive ? 'bg-app-warning/75 ring-1 ring-app-warning' : 'bg-app-warning/30',
+        )}
+      >
+        {content.slice(found, found + normalized.length)}
+      </mark>,
+    );
+    cursor = found + normalized.length;
+    matchIndex += 1;
+    found = haystack.indexOf(normalized, cursor);
+  }
+  if (cursor < content.length) {
+    nodes.push(content.slice(cursor));
+  }
+  return nodes;
+}
+
+function TextPreviewActions({
+  content,
+  wrap,
+  onToggleWrap,
+  showLineNumbers,
+  onToggleLineNumbers,
+  showFind,
+  onToggleFind,
+}: {
+  content: string;
+  wrap: boolean;
+  onToggleWrap: () => void;
+  showLineNumbers: boolean;
+  onToggleLineNumbers: () => void;
+  showFind: boolean;
+  onToggleFind: () => void;
+}) {
   const { t } = useI18n();
 
   return (
     <div className="flex shrink-0 items-center gap-1">
+      <Tooltip>
+        <TooltipTrigger
+          render={<Button variant="ghost" size="icon-sm" className={cn(showFind && 'text-primary')} aria-pressed={showFind} onClick={onToggleFind} />}
+        >
+          <SearchIcon />
+          <span className="sr-only">{t('sftp.preview.findInFile')}</span>
+        </TooltipTrigger>
+        <TooltipContent>{t('sftp.preview.findInFile')}</TooltipContent>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className={cn(showLineNumbers && !wrap && 'text-primary')}
+              aria-pressed={showLineNumbers && !wrap}
+              disabled={wrap}
+              onClick={onToggleLineNumbers}
+            />
+          }
+        >
+          <ListOrderedIcon />
+          <span className="sr-only">{t('sftp.preview.toggleLineNumbers')}</span>
+        </TooltipTrigger>
+        <TooltipContent>{t('sftp.preview.toggleLineNumbers')}</TooltipContent>
+      </Tooltip>
       <Tooltip>
         <TooltipTrigger
           render={<Button variant="ghost" size="icon-sm" className={cn(wrap && 'text-primary')} aria-pressed={wrap} onClick={onToggleWrap} />}
@@ -70,11 +171,125 @@ function TextPreviewActions({ content, wrap, onToggleWrap }: { content: string; 
   );
 }
 
-function TextPreviewBody({ content, fileName, wrap }: { content: string; fileName?: string; wrap: boolean }) {
+function TextPreviewFindBar({
+  query,
+  matchCount,
+  activeMatchIndex,
+  inputRef,
+  onQueryChange,
+  onPrevious,
+  onNext,
+  onClose,
+}: {
+  query: string;
+  matchCount: number;
+  activeMatchIndex: number;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  onQueryChange: (value: string) => void;
+  onPrevious: () => void;
+  onNext: () => void;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const trimmed = query.trim();
+
+  return (
+    <div
+      data-slot="sftp-preview-find-bar"
+      className="flex shrink-0 items-center gap-1.5 border-b border-app-border/65 bg-app-surface px-4 py-1.5 @min-xl/preview:px-6"
+    >
+      <Input
+        ref={inputRef}
+        type="search"
+        value={query}
+        onChange={(event) => onQueryChange(event.target.value)}
+        placeholder={t('sftp.preview.findPlaceholder')}
+        aria-label={t('sftp.preview.findInFile')}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            onClose();
+          } else if (event.key === 'Enter' && matchCount > 0) {
+            event.preventDefault();
+            if (event.shiftKey) onPrevious();
+            else onNext();
+          }
+        }}
+        className="h-7 max-w-xs text-xs"
+        autoFocus
+      />
+      {trimmed && (
+        <span data-slot="sftp-preview-find-count" className="shrink-0 text-xs text-muted-foreground tabular-nums">
+          {matchCount > 0 ? `${activeMatchIndex + 1}/${matchCount}` : t('sftp.preview.noMatches')}
+        </span>
+      )}
+      <div className="flex items-center gap-0.5">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          disabled={matchCount === 0}
+          onClick={onPrevious}
+          aria-label={t('sftp.preview.previousMatch')}
+        >
+          <ChevronUpIcon aria-hidden="true" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          disabled={matchCount === 0}
+          onClick={onNext}
+          aria-label={t('sftp.preview.nextMatch')}
+        >
+          <ChevronDownIcon aria-hidden="true" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          onClick={onClose}
+          aria-label={t('common.close')}
+        >
+          <XIcon aria-hidden="true" />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function TextPreviewBody({
+  content,
+  fileName,
+  wrap,
+  showLineNumbers = false,
+  findQuery = '',
+  activeMatchIndex = 0,
+}: {
+  content: string;
+  fileName?: string;
+  wrap: boolean;
+  showLineNumbers?: boolean;
+  findQuery?: string;
+  activeMatchIndex?: number;
+}) {
   const { t } = useI18n();
   const [highlighted, setHighlighted] = useState<{ content: string; fileName?: string; html: string | null }>();
+  const containerRef = useRef<HTMLDivElement>(null);
   const language = getSftpCodeLanguage(fileName);
-  const highlightedHtml = highlighted?.content === content && highlighted.fileName === fileName ? highlighted.html : null;
+  const hasFindQuery = findQuery.trim().length > 0;
+  const highlightedHtml = !hasFindQuery && highlighted?.content === content && highlighted.fileName === fileName ? highlighted.html : null;
+  const lineCount = useMemo(() => {
+    if (!content) return 0;
+    let count = 1;
+    let index = content.indexOf('\n');
+    while (index !== -1) {
+      count += 1;
+      index = content.indexOf('\n', index + 1);
+    }
+    return count;
+  }, [content]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -84,35 +299,149 @@ function TextPreviewBody({ content, fileName, wrap }: { content: string; fileNam
     return () => controller.abort();
   }, [content, fileName]);
 
+  useEffect(() => {
+    if (!hasFindQuery) return;
+    const activeMark = containerRef.current?.querySelector<HTMLElement>('[data-preview-match="active"]');
+    activeMark?.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+  }, [activeMatchIndex, findQuery, hasFindQuery]);
+
   return (
     <SftpPreviewScrollArea className="bg-app-surface" horizontal={!wrap}>
-      <pre
-        className={cn(
-          'min-h-full px-4 pt-2 pb-4 font-mono text-[13px] leading-6 text-foreground selection:bg-primary/20 @min-xl/preview:px-6',
-          wrap ? 'whitespace-pre-wrap break-words' : 'w-max min-w-full whitespace-pre',
+      <div ref={containerRef} className={cn('flex min-h-full', !wrap && 'w-max min-w-full')}>
+        {showLineNumbers && !wrap && lineCount > 0 && (
+          <div
+            data-slot="sftp-preview-line-numbers"
+            aria-hidden="true"
+            className="select-none border-r border-app-border/50 px-3 pt-2 pb-4 text-right font-mono text-[12px] leading-6 text-muted-foreground/60 tabular-nums"
+          >
+            {Array.from({ length: lineCount }, (_, index) => (
+              <div key={index + 1}>{index + 1}</div>
+            ))}
+          </div>
         )}
-      >
-        {highlightedHtml !== null ? (
-          // The worker returns only escaped highlight.js markup, never raw file HTML.
-          <code className="sftp-source-code" data-language={language} data-highlighted="true" dangerouslySetInnerHTML={{ __html: highlightedHtml }} />
-        ) : (
-          <code className="sftp-source-code" data-language={language} data-highlighted="false">{content || t('sftp.preview.emptyFile')}</code>
-        )}
-      </pre>
+        <pre
+          className={cn(
+            'min-h-full flex-1 px-4 pt-2 pb-4 font-mono text-[13px] leading-6 text-foreground selection:bg-primary/20 @min-xl/preview:px-6',
+            wrap ? 'whitespace-pre-wrap break-words' : 'w-max min-w-full whitespace-pre',
+          )}
+        >
+          {highlightedHtml !== null ? (
+            // The worker returns only escaped highlight.js markup, never raw file HTML.
+            <code className="sftp-source-code" data-language={language} data-highlighted="true" dangerouslySetInnerHTML={{ __html: highlightedHtml }} />
+          ) : (
+            <code className="sftp-source-code" data-language={language} data-highlighted="false">
+              {content
+                ? (hasFindQuery ? renderHighlightedMatches(content, findQuery, activeMatchIndex) : content)
+                : t('sftp.preview.emptyFile')}
+            </code>
+          )}
+        </pre>
+      </div>
     </SftpPreviewScrollArea>
   );
 }
 
-export const PlainTextPreview: React.FC<{ content: string; fileName?: string }> = ({ content, fileName }) => {
+function useTextPreviewControls(content: string, enabled = true) {
   const [wrap, setWrap] = useState(false);
-  useEffect(() => setWrap(false), [content]);
+  const [showLineNumbers, setShowLineNumbers] = useState(false);
+  const [showFind, setShowFind] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
+  const findInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setWrap(false);
+    setShowFind(false);
+    setFindQuery('');
+    setActiveMatchIndex(0);
+  }, [content]);
+
+  const matchCount = useMemo(() => countTextMatches(content, findQuery), [content, findQuery]);
+
+  useEffect(() => {
+    setActiveMatchIndex(0);
+  }, [findQuery]);
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        setShowFind(true);
+        requestAnimationFrame(() => findInputRef.current?.focus());
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [enabled]);
+
+  return {
+    wrap,
+    setWrap,
+    showLineNumbers,
+    setShowLineNumbers,
+    showFind,
+    setShowFind,
+    findQuery,
+    setFindQuery,
+    matchCount,
+    activeMatchIndex,
+    findInputRef,
+    goPreviousMatch: () => {
+      if (matchCount === 0) return;
+      setActiveMatchIndex((index) => (index - 1 + matchCount) % matchCount);
+    },
+    goNextMatch: () => {
+      if (matchCount === 0) return;
+      setActiveMatchIndex((index) => (index + 1) % matchCount);
+    },
+    closeFind: () => {
+      setShowFind(false);
+      setFindQuery('');
+      setActiveMatchIndex(0);
+    },
+  };
+}
+
+export const PlainTextPreview: React.FC<{ content: string; fileName?: string }> = ({ content, fileName }) => {
+  const controls = useTextPreviewControls(content, true);
   return (
     <>
       <SftpPreviewToolbar size="sm">
         <TextPreviewLineCount content={content} />
-        <TextPreviewActions content={content} wrap={wrap} onToggleWrap={() => setWrap((value) => !value)} />
+        <TextPreviewActions
+          content={content}
+          wrap={controls.wrap}
+          onToggleWrap={() => controls.setWrap((value) => !value)}
+          showLineNumbers={controls.showLineNumbers}
+          onToggleLineNumbers={() => controls.setShowLineNumbers((value) => !value)}
+          showFind={controls.showFind}
+          onToggleFind={() => {
+            if (controls.showFind) controls.closeFind();
+            else controls.setShowFind(true);
+          }}
+        />
       </SftpPreviewToolbar>
-      <TextPreviewBody content={content} fileName={fileName} wrap={wrap} />
+      {controls.showFind && (
+        <TextPreviewFindBar
+          query={controls.findQuery}
+          matchCount={controls.matchCount}
+          activeMatchIndex={controls.activeMatchIndex}
+          inputRef={controls.findInputRef}
+          onQueryChange={controls.setFindQuery}
+          onPrevious={controls.goPreviousMatch}
+          onNext={controls.goNextMatch}
+          onClose={controls.closeFind}
+        />
+      )}
+      <TextPreviewBody
+        content={content}
+        fileName={fileName}
+        wrap={controls.wrap}
+        showLineNumbers={controls.showLineNumbers}
+        findQuery={controls.showFind ? controls.findQuery : ''}
+        activeMatchIndex={controls.activeMatchIndex}
+      />
     </>
   );
 };
@@ -125,14 +454,14 @@ const PreviewTabs: React.FC<{
 }> = ({ preview, source, sourceFileName, summary }) => {
   const { t } = useI18n();
   const [showSource, setShowSource] = useState(false);
-  const [wrap, setWrap] = useState(false);
-  useEffect(() => setWrap(false), [source]);
+  const controls = useTextPreviewControls(source, showSource);
   return (
     <Tabs
       defaultValue="preview"
       onValueChange={(value) => {
         setShowSource(value === 'source');
-        setWrap(false);
+        controls.setWrap(false);
+        controls.closeFind();
       }}
       className="min-h-0 flex-1 gap-0"
     >
@@ -144,13 +473,43 @@ const PreviewTabs: React.FC<{
         {showSource ? (
           <div className="flex min-w-0 items-center gap-2">
             <TextPreviewLineCount content={source} />
-            <TextPreviewActions content={source} wrap={wrap} onToggleWrap={() => setWrap((value) => !value)} />
+            <TextPreviewActions
+              content={source}
+              wrap={controls.wrap}
+              onToggleWrap={() => controls.setWrap((value) => !value)}
+              showLineNumbers={controls.showLineNumbers}
+              onToggleLineNumbers={() => controls.setShowLineNumbers((value) => !value)}
+              showFind={controls.showFind}
+              onToggleFind={() => {
+                if (controls.showFind) controls.closeFind();
+                else controls.setShowFind(true);
+              }}
+            />
           </div>
         ) : summary && <span className="min-w-0 truncate">{summary}</span>}
       </SftpPreviewToolbar>
       <TabsContent value="preview" className="min-h-0 flex flex-1 flex-col">{preview}</TabsContent>
       <TabsContent value="source" className="min-h-0 flex flex-1 flex-col">
-        <TextPreviewBody content={source} fileName={sourceFileName} wrap={wrap} />
+        {controls.showFind && (
+          <TextPreviewFindBar
+            query={controls.findQuery}
+            matchCount={controls.matchCount}
+            activeMatchIndex={controls.activeMatchIndex}
+            inputRef={controls.findInputRef}
+            onQueryChange={controls.setFindQuery}
+            onPrevious={controls.goPreviousMatch}
+            onNext={controls.goNextMatch}
+            onClose={controls.closeFind}
+          />
+        )}
+        <TextPreviewBody
+          content={source}
+          fileName={sourceFileName}
+          wrap={controls.wrap}
+          showLineNumbers={controls.showLineNumbers}
+          findQuery={controls.showFind ? controls.findQuery : ''}
+          activeMatchIndex={controls.activeMatchIndex}
+        />
       </TabsContent>
     </Tabs>
   );

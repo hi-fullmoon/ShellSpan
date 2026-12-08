@@ -21,7 +21,7 @@ describe('SftpBookmarkMenu', () => {
       />,
     );
 
-    const menu = screen.getByRole('menu');
+    const menu = screen.getByRole('menu', { name: 'sftp.bookmarks' });
     expect(menu).toHaveClass('bg-popover', 'overflow-y-auto', 'shadow-md');
     const items = screen.getAllByRole('menuitem');
     expect(items).toHaveLength(2);
@@ -33,6 +33,34 @@ describe('SftpBookmarkMenu', () => {
 
     fireEvent.click(items[1]);
     expect(onNavigate).toHaveBeenCalledWith('/etc/nginx');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports toggling the current directory bookmark and deleting individual bookmarks', () => {
+    const onToggleCurrentBookmark = vi.fn();
+    const onRemoveBookmark = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <SftpBookmarkMenu
+        open
+        x={100}
+        y={100}
+        bookmarks={['/var/log', '/etc/nginx']}
+        currentPath="/srv/app"
+        isCurrentPathBookmarked={false}
+        onToggleCurrentBookmark={onToggleCurrentBookmark}
+        onRemoveBookmark={onRemoveBookmark}
+        onNavigate={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'sftp.bookmark.remove' })[0]);
+    expect(onRemoveBookmark).toHaveBeenCalledWith('/var/log');
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'sftp.contextMenu.bookmark.add' }));
+    expect(onToggleCurrentBookmark).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

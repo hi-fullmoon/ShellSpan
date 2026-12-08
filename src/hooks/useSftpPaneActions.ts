@@ -54,6 +54,9 @@ export interface PendingUploadConflict {
   remainingConflicts: number;
   existingSize?: number;
   existingModifiedAt?: number;
+  sourceKind?: RemoteFileKind;
+  sourceSize?: number;
+  sourceModifiedAt?: number;
   destinationPath?: string;
 }
 
@@ -66,6 +69,15 @@ export interface SftpPreviewFileActions {
   listApplications: (target: SftpPreviewTarget) => Promise<FileOpenApplication[]>;
   reveal: (target: SftpPreviewTarget) => Promise<void>;
   saveAs: (target: SftpPreviewTarget) => Promise<void>;
+}
+
+export interface SftpPreviewNavigation {
+  index: number;
+  total: number;
+  hasPrevious: boolean;
+  hasNext: boolean;
+  onPrevious: () => void;
+  onNext: () => void;
 }
 
 export interface PendingDangerousOpen {
@@ -82,6 +94,7 @@ export interface UseSftpPaneActionsResult {
   previewTarget?: SftpPreviewTarget;
   previewContent?: ReadRemoteFileResponse;
   previewFileActions?: SftpPreviewFileActions;
+  previewNavigation?: SftpPreviewNavigation;
   pendingDangerousOpen?: PendingDangerousOpen;
   confirmDangerousOpen?: () => Promise<void>;
   cancelDangerousOpen?: () => void;
@@ -366,6 +379,34 @@ export function useSftpPaneActions(
     setPreviewContent(undefined);
     setPendingDangerousOpen(undefined);
   }, [cancelRemoteFilePreview]);
+
+  const showHiddenFiles = useAppStore((state) => state.sftpShowHiddenFiles);
+  const previewableEntries = useMemo(
+    () =>
+      entries.filter(
+        (entry) => entry.kind === 'file' && (showHiddenFiles || !entry.name.startsWith('.')),
+      ),
+    [entries, showHiddenFiles],
+  );
+  const previewNavigation = useMemo<SftpPreviewNavigation | undefined>(() => {
+    if (!previewTarget || previewableEntries.length <= 1) return undefined;
+    const currentIndex = previewableEntries.findIndex((entry) => entry.path === previewTarget.path);
+    if (currentIndex === -1) return undefined;
+    return {
+      index: currentIndex,
+      total: previewableEntries.length,
+      hasPrevious: currentIndex > 0,
+      hasNext: currentIndex < previewableEntries.length - 1,
+      onPrevious: () => {
+        const previous = previewableEntries[currentIndex - 1];
+        if (previous) void onPreview(previous);
+      },
+      onNext: () => {
+        const next = previewableEntries[currentIndex + 1];
+        if (next) void onPreview(next);
+      },
+    };
+  }, [onPreview, previewTarget, previewableEntries]);
 
   const getDefaultApplicationIcon = useCallback<SftpPreviewFileActions['getDefaultApplicationIcon']>(
     ({ name, path }) => invokeGetFileOpenDefaultIcon(name, isLocal ? path : undefined),
@@ -921,6 +962,7 @@ export function useSftpPaneActions(
     previewTarget,
     previewContent,
     previewFileActions,
+    previewNavigation,
     pendingDangerousOpen,
     confirmDangerousOpen,
     cancelDangerousOpen,

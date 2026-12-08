@@ -136,10 +136,10 @@ export const SftpFileContextMenu: React.FC<SftpFileContextMenuProps> = ({
   const isLocal = local ?? side === 'local';
   const singleSelection = selectedEntries.length === 1 ? selectedEntries[0] : undefined;
   const hasSelection = selectedEntries.length > 0;
-  const canOpen = singleSelection?.kind === 'directory';
+  const canOpen = singleSelection?.kind === 'directory' || singleSelection?.kind === 'symlink';
   const canOpenWithDefaultEditor = !isLocal && singleSelection?.kind === 'file';
   const canPreview = singleSelection?.kind === 'file';
-  const canDownload = !isLocal && singleSelection !== undefined && !selectionBusy;
+  const canDownload = !isLocal && hasSelection && !selectionBusy;
   const canRename = singleSelection !== undefined && !selectionBusy;
   const canCopy = isLocal ? hasSelection : singleSelection !== undefined;
   const canDelete = hasSelection && !selectionBusy;
@@ -168,8 +168,8 @@ export const SftpFileContextMenu: React.FC<SftpFileContextMenuProps> = ({
   };
 
   const deleteDescription = deleteTargets.length === 1
-    ? t('sftp.deleteConfirm.single', { name: deleteTargets[0].name })
-    : t('sftp.deleteConfirm.multiple', { count: deleteTargets.length });
+    ? t(isLocal ? 'sftp.trashConfirm.single' : 'sftp.deleteConfirm.single', { name: deleteTargets[0].name })
+    : t(isLocal ? 'sftp.trashConfirm.multiple' : 'sftp.deleteConfirm.multiple', { count: deleteTargets.length });
 
   return createPortal(
     <>
@@ -287,7 +287,7 @@ export const SftpFileContextMenu: React.FC<SftpFileContextMenuProps> = ({
         onOpenChange={(nextOpen) => {
           if (!nextOpen) setDeleteTargets([]);
         }}
-        title={t('sftp.deleteConfirm.title')}
+        title={t(isLocal ? 'sftp.trashConfirm.title' : 'sftp.deleteConfirm.title')}
         description={deleteDescription}
         onConfirm={confirmDelete}
       />

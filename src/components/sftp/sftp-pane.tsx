@@ -1,12 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDndContext, useDroppable } from '@dnd-kit/core';
-import { BookmarkIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsUpDownIcon, MoveDownIcon, SearchIcon, SquareTerminalIcon, UserRoundIcon, XIcon } from 'lucide-react';
+import { BookmarkIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsUpDownIcon, EyeIcon, EyeOffIcon, FilePlusIcon, FolderPlusIcon, FolderUpIcon, MoveDownIcon, PlusIcon, RefreshCwIcon, SearchIcon, SquareTerminalIcon, UploadIcon, UserRoundIcon, XIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/hooks/useI18n';
 import { Button } from '@/components/ui/button';
 import { ConfirmDeleteDialog } from '@/components/ui/confirm-delete-dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Separator } from '@/components/ui/separator';
 import { Spinner } from '@/components/ui/spinner';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { PathBreadcrumb, type PathBreadcrumbHandle } from './path-breadcrumb';
 import { SftpFileList } from './sftp-file-list';
 import { SftpFileContextMenu, type SftpFileContextMenuAction } from './sftp-file-context-menu';
@@ -18,7 +26,7 @@ import { getSftpPaneConnection, getSftpPaneConnectionKey, getSftpPaneSource, use
 import { type UseSftpPaneActionsResult } from '@/hooks/useSftpPaneActions';
 import type { FileEntry } from './utils';
 import type { SftpDndPayload } from './sftp-dnd-context';
-import { parentPortablePath, parentPosixPath } from '@/lib/path-utils';
+import { isPortableRootPath, isPosixRootPath, parentPortablePath, parentPosixPath } from '@/lib/path-utils';
 import { hasActivePathOperation, useTransferStore } from '@/stores/transferStore';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { eventMatchesShortcut } from '@/lib/shortcuts';
@@ -34,6 +42,8 @@ export interface SftpPaneProps {
   systemDropActive?: boolean;
   systemDropHovered?: boolean;
   localMode?: boolean;
+  active?: boolean;
+  onActivate?: () => void;
   onTitleClick?: () => void;
   onOpenTerminal?: () => void;
 }
@@ -56,6 +66,8 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
       systemDropActive,
       systemDropHovered,
       localMode,
+      active,
+      onActivate,
       onTitleClick,
       onOpenTerminal,
     },
@@ -65,7 +77,8 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
     const findShortcut = useAppStore((state) => state.shortcuts.findSftp ?? DEFAULT_SHORTCUTS.findSftp);
     const paneRef = useRef<HTMLDivElement | null>(null);
     const showHiddenFiles = useAppStore((state) => state.sftpShowHiddenFiles);
-    const { active } = useDndContext();
+    const setShowHiddenFiles = useAppStore((state) => state.setSftpShowHiddenFiles);
+    const { active: activeDnd, over: overDnd } = useDndContext();
     const { setNodeRef, isOver } = useDroppable({
       id: `sftp-pane-${side}-${connection.id}`,
       data: { side },
@@ -85,8 +98,10 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
     );
 
     const isLocal = localMode ?? side === 'local';
-    const activeDrag = active?.data.current as SftpDndPayload | undefined;
-    const canAcceptActiveDrag = !!activeDrag && activeDrag.side !== side;
+    const activeDrag = activeDnd?.data.current as SftpDndPayload | undefined;
+    const overDropData = overDnd?.data.current as { side?: SftpSide; targetPath?: string } | undefined;
+    const isTargetingSubdirectory = overDropData?.side === side && Boolean(overDropData?.targetPath);
+    const canAcceptActiveDrag = !!activeDrag && activeDrag.side !== side && !isTargetingSubdirectory;
     const path = side === 'local' ? connection.localPath : connection.remotePath;
     const entries = side === 'local' ? connection.localEntries : connection.remoteEntries;
     const pane = side === 'local' ? connection.localPane : connection.remotePane;
@@ -203,13 +218,13 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
     useEffect(() => {
       const openSearch = (): void => {
         const focusedPane = document.activeElement?.closest('[data-sftp-pane]');
-        if (focusedPane ? focusedPane !== paneRef.current : side !== 'local') return;
+        if (focusedPane ? focusedPane !== paneRef.current : (active !== undefined ? !active : side !== 'local')) return;
         setShowSearch(true);
         searchInputRef.current?.focus();
       };
       document.addEventListener('shellspan:find-sftp', openSearch);
       return () => document.removeEventListener('shellspan:find-sftp', openSearch);
-    }, [side]);
+    }, [active, side]);
 
     useEffect(() => {
       if (connecting || restorePending || pane.locationRequest) return;
@@ -310,7 +325,9 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
     useEffect(() => {
       const isTargetPane = (fallbackSide: SftpSide = 'local'): boolean => {
         const focusedPane = document.activeElement?.closest('[data-sftp-pane]');
-        return focusedPane ? focusedPane === paneRef.current : side === fallbackSide;
+        if (focusedPane) return focusedPane === paneRef.current;
+        if (fallbackSide === 'local' && active !== undefined) return active;
+        return side === fallbackSide;
       };
       const handleRefresh = (): void => {
         if (!isTargetPane() || connecting || restorePending) return;
@@ -344,7 +361,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
         document.removeEventListener('shellspan:sftp-parent-directory', handleParent);
         document.removeEventListener('shellspan:sftp-open-terminal-here', handleOpenTerminal);
       };
-    }, [actions, connecting, handleParentDirectory, isLocal, onOpenTerminal, path, restorePending, side]);
+    }, [actions, active, connecting, handleParentDirectory, isLocal, onOpenTerminal, path, restorePending, side]);
 
     const handleDoubleClick = useCallback(
       (entry: FileEntry): void => {
@@ -352,9 +369,13 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
         // surface through the pane's existing error state.
         if (entry.kind === 'directory' || entry.kind === 'symlink') {
           navigateTo(entry.path);
+          return;
+        }
+        if (entry.kind === 'file') {
+          void actions.onPreview(entry);
         }
       },
-      [navigateTo],
+      [actions, navigateTo],
     );
 
     const handleFileContextMenu = useCallback(
@@ -452,7 +473,11 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
             void actions.onPreview(singleSelection);
             break;
           case 'download':
-            void actions.onDownload(singleSelection);
+            if (selectedEntries.length > 1) {
+              void actions.onBatchDownload();
+            } else {
+              void actions.onDownload(singleSelection);
+            }
             break;
           case 'batchMode':
             actions.onToggleBatchMode();
@@ -557,11 +582,33 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
 
     const canGoBack = history.index > 0;
     const canGoForward = history.index < history.stack.length - 1;
+    const canGoParent = Boolean(path) && !(isLocal ? isPortableRootPath(path) : isPosixRootPath(path));
+    const normalizedFilterQuery = searchQuery.trim().toLowerCase();
+    const filteredMatchCount = useMemo(() => {
+      if (!normalizedFilterQuery) return visibleEntries.length;
+      return visibleEntries.filter((entry) => entry.name.toLowerCase().includes(normalizedFilterQuery)).length;
+    }, [normalizedFilterQuery, visibleEntries]);
+    const handleClearFilter = useCallback((): void => {
+      setSearchQuery('');
+      searchInputRef.current?.focus();
+    }, []);
+    const activeDragLabel = useMemo(() => {
+      if (!activeDrag || activeDrag.side === side) return t('sftp.dropHint');
+      const sourceIsLocal = getSftpPaneSource(connection, activeDrag.side) === 'local';
+      const count = activeDrag.entries.length;
+      if (sourceIsLocal && !isLocal) return t('sftp.drop.uploadCount', { count });
+      if (!sourceIsLocal && isLocal) return t('sftp.drop.downloadCount', { count });
+      return t('sftp.drop.copyCount', { count });
+    }, [activeDrag, connection, isLocal, side, t]);
+    const systemDropLabel = isLocal ? t('sftp.drop.copyHere') : t('sftp.drop.uploadHere');
 
     return (
       <div
         ref={mergedRef}
         data-sftp-pane={side}
+        data-active={active ? 'true' : undefined}
+        onFocusCapture={onActivate}
+        onPointerDownCapture={onActivate}
         onKeyDown={(event) => {
           if (event.defaultPrevented || event.repeat || event.nativeEvent.isComposing
             || (event.target as Element).closest('[role="dialog"], [role="alertdialog"]')) return;
@@ -575,7 +622,12 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
         className="flex h-full flex-col overflow-hidden bg-app-surface"
       >
         {/* Title bar */}
-        <div className="flex h-10 shrink-0 items-center justify-between border-b border-app-border/50 bg-app-surface pl-1 pr-2">
+        <div
+          className={cn(
+            'relative flex h-10 shrink-0 items-center justify-between gap-2 border-b border-app-border/50 bg-app-surface pl-1 pr-2 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-0.5 before:transition-colors',
+            active ? 'before:bg-app-primary' : 'before:bg-transparent',
+          )}
+        >
           {onTitleClick ? (
             <Button
               variant="ghost"
@@ -604,7 +656,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
               className={cn(
                 'relative h-7 min-w-7 overflow-clip rounded-lg transition-[width,background-color,box-shadow] duration-200 ease-out',
                 showSearch
-                  ? 'w-44 max-w-[45%] min-w-24 bg-app-surface-muted/85 hover:bg-app-surface-muted focus-within:bg-app-surface dark:bg-app-surface-muted/80 dark:hover:bg-app-surface-muted dark:focus-within:bg-app-surface-muted after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:inset-ring-1 after:inset-ring-app-border/75 dark:after:inset-ring-app-border focus-within:after:inset-ring-ring dark:focus-within:after:inset-ring-ring'
+                  ? 'w-40 bg-app-surface-muted/85 hover:bg-app-surface-muted focus-within:bg-app-surface dark:bg-app-surface-muted/80 dark:hover:bg-app-surface-muted dark:focus-within:bg-app-surface-muted after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:inset-ring-1 after:inset-ring-app-border/75 dark:after:inset-ring-app-border focus-within:after:inset-ring-ring dark:focus-within:after:inset-ring-ring'
                   : 'w-7 bg-transparent',
               )}
             >
@@ -653,15 +705,20 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                       searchQuery ? 'pr-0.5' : 'pr-2',
                     )}
                   />
+                  {showSearch && normalizedFilterQuery && (
+                    <span
+                      data-slot="sftp-filter-count"
+                      className="shrink-0 pr-1 text-[11px] leading-none text-app-text-soft/80 tabular-nums"
+                    >
+                      {filteredMatchCount}/{visibleEntries.length}
+                    </span>
+                  )}
                   {showSearch && searchQuery && (
                     <Button
                       type="button"
                       variant="ghost"
                       size="icon"
-                      onClick={() => {
-                        setSearchQuery('');
-                        searchInputRef.current?.focus();
-                      }}
+                      onClick={handleClearFilter}
                       className="mr-1 size-4 shrink-0 rounded-full text-app-text-soft/80 hover:bg-app-border/40 hover:text-app-text [&_svg]:size-3"
                       aria-label={t('sftp.clearFilter')}
                     >
@@ -671,6 +728,65 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                 </div>
               </div>
             </div>
+            {!isLocal && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  disabled={connecting || restorePending}
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-7 shrink-0 rounded text-app-text-soft hover:text-app-text"
+                      aria-label={t('sftp.actions')}
+                    />
+                  }
+                >
+                  <PlusIcon aria-hidden="true" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-44">
+                  <DropdownMenuItem onClick={() => actions.onNewFile()}>
+                    <FilePlusIcon aria-hidden="true" />
+                    {t('sftp.contextMenu.newFile')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => actions.onNewFolder()}>
+                    <FolderPlusIcon aria-hidden="true" />
+                    {t('common.newFolder')}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => void actions.onUploadFiles()}>
+                    <UploadIcon aria-hidden="true" />
+                    {t('sftp.contextMenu.uploadFile')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => void actions.onUploadFolders()}>
+                    <FolderUpIcon aria-hidden="true" />
+                    {t('sftp.contextMenu.uploadFolder')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-pressed={showHiddenFiles}
+                    aria-label={t(showHiddenFiles ? 'sftp.hideHiddenFiles' : 'sftp.showHiddenFiles')}
+                    data-shortcut-action="sftpToggleHiddenFiles"
+                    data-shortcut-hint-placement="center"
+                    onClick={() => setShowHiddenFiles(!showHiddenFiles)}
+                    className={cn(
+                      'size-7 shrink-0 rounded text-app-text-soft hover:text-app-text',
+                      showHiddenFiles && 'text-app-text',
+                    )}
+                  />
+                }
+              >
+                {showHiddenFiles ? <EyeIcon aria-hidden="true" /> : <EyeOffIcon aria-hidden="true" />}
+              </TooltipTrigger>
+              <TooltipContent>{t(showHiddenFiles ? 'sftp.hideHiddenFiles' : 'sftp.showHiddenFiles')}</TooltipContent>
+            </Tooltip>
             {!isLocal && onOpenTerminal && (
               <Button
                 variant="ghost"
@@ -684,15 +800,19 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                 <SquareTerminalIcon />
               </Button>
             )}
-            {!isLocal && remoteBookmarks.length > 0 && (
+            {!isLocal && (
               <Button
                 variant="ghost"
                 size="icon"
+                disabled={connecting || restorePending}
                 onClick={handleBookmarkButtonClick}
-                className="size-7 shrink-0 rounded text-app-text-soft hover:text-app-primary"
-                aria-label={t('sftp.contextMenu.bookmark.add')}
+                className={cn(
+                  'size-7 shrink-0 rounded text-app-text-soft hover:text-app-primary',
+                  isCurrentPathBookmarked && 'text-app-primary',
+                )}
+                aria-label={t('sftp.bookmarks')}
               >
-                <BookmarkIcon />
+                <BookmarkIcon className={cn(isCurrentPathBookmarked && 'fill-current')} />
               </Button>
             )}
           </div>
@@ -706,12 +826,56 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
           className="flex h-9 shrink-0 items-center gap-2 border-b border-app-border/50 bg-app-bg px-1"
         >
           <div className="flex items-center">
-            <Button variant="ghost" size="icon-sm" onClick={goBack} disabled={!canGoBack}>
-              <ChevronLeftIcon className={cn('size-4', !canGoBack && 'opacity-30')} />
-            </Button>
-            <Button variant="ghost" size="icon-sm" onClick={goForward} disabled={!canGoForward}>
-              <ChevronRightIcon className={cn('size-4', !canGoForward && 'opacity-30')} />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={goBack}
+                    disabled={!canGoBack}
+                    aria-label={t('sftp.nav.back')}
+                  />
+                }
+              >
+                <ChevronLeftIcon className={cn('size-4', !canGoBack && 'opacity-30')} />
+              </TooltipTrigger>
+              <TooltipContent>{t('sftp.nav.back')}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={goForward}
+                    disabled={!canGoForward}
+                    aria-label={t('sftp.nav.forward')}
+                  />
+                }
+              >
+                <ChevronRightIcon className={cn('size-4', !canGoForward && 'opacity-30')} />
+              </TooltipTrigger>
+              <TooltipContent>{t('sftp.nav.forward')}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => void actions.onRefresh()}
+                    disabled={connecting || restorePending}
+                    aria-label={t('common.refresh')}
+                    data-shortcut-action="sftpRefresh"
+                    data-shortcut-hint-placement="center"
+                  />
+                }
+              >
+                <RefreshCwIcon className={cn('size-3.5', loading && 'animate-spin')} />
+              </TooltipTrigger>
+              <TooltipContent>{t('common.refresh')}</TooltipContent>
+            </Tooltip>
           </div>
 
           <PathBreadcrumb ref={breadcrumbRef} path={path} pathKind={isLocal ? 'local' : 'remote'} onNavigate={navigateTo} className="flex-1" />
@@ -720,18 +884,28 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
         {/* File list */}
         <div className="relative flex-1 min-h-0">
           {canAcceptActiveDrag && isOver && (
-            <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center border-2 border-dashed border-app-primary/70 bg-app-surface/70 p-6">
-              <div className="flex flex-col items-center gap-2 px-5 py-4 text-center text-app-text">
+            <div data-slot="sftp-drop-overlay" className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center border-2 border-dashed border-app-primary/70 bg-app-surface/80 p-6">
+              <div className="flex max-w-full flex-col items-center gap-1.5 px-5 py-4 text-center text-app-text">
                 <MoveDownIcon aria-hidden="true" className="size-8 text-app-primary" />
-                <span className="text-sm font-semibold">{t('sftp.dropHint')}</span>
+                <span className="text-sm font-semibold">{activeDragLabel}</span>
+                {path && (
+                  <span className="max-w-full truncate font-mono text-xs text-app-text-soft">
+                    {path}
+                  </span>
+                )}
               </div>
             </div>
           )}
           {systemDropActive && systemDropHovered && (
-            <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center border-2 border-dashed border-app-primary/70 bg-app-surface/70 p-6">
-              <div className="flex flex-col items-center gap-2 px-5 py-4 text-center text-app-text">
+            <div data-slot="sftp-system-drop-overlay" className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center border-2 border-dashed border-app-primary/70 bg-app-surface/80 p-6">
+              <div className="flex max-w-full flex-col items-center gap-1.5 px-5 py-4 text-center text-app-text">
                 <MoveDownIcon aria-hidden="true" className="size-8 text-app-primary" />
-                <span className="text-sm font-semibold">{t('sftp.dropHint')}</span>
+                <span className="text-sm font-semibold">{systemDropLabel}</span>
+                {path && (
+                  <span className="max-w-full truncate font-mono text-xs text-app-text-soft">
+                    {path}
+                  </span>
+                )}
               </div>
             </div>
           )}
@@ -747,13 +921,24 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
           {error && (
             <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-app-surface p-4 text-center text-xs text-app-error">
               <span>{error}</span>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={restorePending && onReconnect ? onReconnect : isHostKeyError && onVerifyHostKey ? () => onVerifyHostKey(retryNavigation) : retryNavigation}
-              >
-                {restorePending ? t('sftp.restore.reconnect') : isHostKeyError ? t('sftp.hostKey.verify') : t('common.retry')}
-              </Button>
+              <div className="flex items-center gap-2">
+                {!restorePending && !isHostKeyError && (canGoBack || canGoParent) && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={canGoBack ? goBack : handleParentDirectory}
+                  >
+                    {canGoBack ? t('sftp.nav.back') : t('sftp.parentDirectory')}
+                  </Button>
+                )}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={restorePending && onReconnect ? onReconnect : isHostKeyError && onVerifyHostKey ? () => onVerifyHostKey(retryNavigation) : retryNavigation}
+                >
+                  {restorePending ? t('sftp.restore.reconnect') : isHostKeyError ? t('sftp.hostKey.verify') : t('common.retry')}
+                </Button>
+              </div>
             </div>
           )}
           {pane.batchMode && (
@@ -770,7 +955,26 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
               <Button variant="ghost" size="xs" onClick={handleExitBatchMode}>
                 {t('common.cancel')}
               </Button>
-              {!isLocal && (
+              {isLocal ? (
+                <>
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => actions.onCopy()}
+                    disabled={selectedEntries.length === 0}
+                  >
+                    {t('sftp.contextMenu.copy')}
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    size="xs"
+                    onClick={() => setBatchDeleteTargets([...selectedEntries])}
+                    disabled={selectedEntries.length === 0}
+                  >
+                    {t('common.delete')}
+                  </Button>
+                </>
+              ) : (
                 <>
                   <Button
                     variant="default"
@@ -807,6 +1011,21 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
               onContextMenu={handleFileContextMenu}
               onBlankContextMenu={handleBlankContextMenu}
               onParentDirectory={handleParentDirectory}
+              onClearFilter={handleClearFilter}
+              onRenameEntry={(entry) => {
+                const isBusy = !isLocal && hasActivePathOperation(getSftpPaneConnectionKey(connection, side), [entry.path]);
+                if (!isBusy) actions.onRename(entry);
+              }}
+              onDeleteEntries={(targets) => {
+                if (targets.length === 0) return;
+                const isBusy = !isLocal && hasActivePathOperation(
+                  getSftpPaneConnectionKey(connection, side),
+                  targets.map((entry) => entry.path),
+                );
+                if (!isBusy) {
+                  setBatchDeleteTargets([...targets]);
+                }
+              }}
             />
           )}
         </div>
@@ -844,6 +1063,10 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
           x={bookmarkMenu?.x ?? 0}
           y={bookmarkMenu?.y ?? 0}
           bookmarks={remoteBookmarks}
+          currentPath={path}
+          isCurrentPathBookmarked={isCurrentPathBookmarked}
+          onToggleCurrentBookmark={() => actions.onToggleBookmark(path)}
+          onRemoveBookmark={(bookmarkPath) => actions.onToggleBookmark(bookmarkPath)}
           onNavigate={handleBookmarkNavigate}
           onClose={() => setBookmarkMenu(null)}
         />
@@ -853,11 +1076,11 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
           onOpenChange={(nextOpen) => {
             if (!nextOpen) setBatchDeleteTargets([]);
           }}
-          title={t('sftp.deleteConfirm.title')}
+          title={t(isLocal ? 'sftp.trashConfirm.title' : 'sftp.deleteConfirm.title')}
           description={
             batchDeleteTargets.length === 1
-              ? t('sftp.deleteConfirm.single', { name: batchDeleteTargets[0].name })
-              : t('sftp.deleteConfirm.multiple', { count: batchDeleteTargets.length })
+              ? t(isLocal ? 'sftp.trashConfirm.single' : 'sftp.deleteConfirm.single', { name: batchDeleteTargets[0].name })
+              : t(isLocal ? 'sftp.trashConfirm.multiple' : 'sftp.deleteConfirm.multiple', { count: batchDeleteTargets.length })
           }
           onConfirm={() => {
             const targets = batchDeleteTargets;

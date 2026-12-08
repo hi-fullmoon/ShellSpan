@@ -13,11 +13,16 @@ import {
 import { SortableContext, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { createPortal } from 'react-dom';
-import { PinIcon, XIcon } from 'lucide-react';
+import { PinIcon, PlusIcon, XIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/hooks/useI18n';
-import { useAppStore } from '@/stores/appStore';
+import { usePlatform } from '@/hooks/usePlatform';
+import { getShortcutKeys } from '@/lib/shortcuts';
+import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
+import { Button } from '@/components/ui/button';
+import { Kbd } from '@/components/ui/kbd';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useSftpStore, type SftpConnection } from '@/stores/sftpStore';
 import { TrackpadSafePointerSensor } from '@/lib/trackpad-safe-pointer-sensor';
 import { countActiveTransfersForOwners, useTransferStore } from '@/stores/transferStore';
@@ -204,7 +209,12 @@ const SortableTab: React.FC<SortableTabProps> = ({
 
 export const SftpTabBar: React.FC<SftpTabBarProps> = ({ onNewTabClick, onTabContextMenu }) => {
   const { t } = useI18n();
+  const platform = usePlatform();
   const sftpHideSingleTabBar = useAppStore((state) => state.sftpHideSingleTabBar);
+  const newConnectionBinding = useAppStore(
+    (state) => state.shortcuts.newSftpConnection ?? DEFAULT_SHORTCUTS.newSftpConnection,
+  );
+  const newConnectionShortcut = newConnectionBinding ? getShortcutKeys(newConnectionBinding, platform).join(' ') : '';
   const connections = useSftpStore((state) => state.connections);
   const activeConnectionId = useSftpStore((state) => state.activeConnectionId);
   const setActiveConnection = useSftpStore((state) => state.setActiveConnection);
@@ -470,9 +480,11 @@ export const SftpTabBar: React.FC<SftpTabBarProps> = ({ onNewTabClick, onTabCont
     return null;
   }
 
+  const shouldHide = connections.length === 1 && sftpHideSingleTabBar && !connections[0]?.pendingConnection;
+
   return (
     <div
-      style={connections.length === 1 && sftpHideSingleTabBar && !connections[0]?.pendingConnection ? { display: 'none' } : undefined}
+      style={shouldHide ? { display: 'none' } : undefined}
       data-sftp-tab-bar
       // Double-clicking empty tab bar space opens a new tab; ignore events
       // coming from inside a tab itself.
@@ -545,6 +557,38 @@ export const SftpTabBar: React.FC<SftpTabBarProps> = ({ onNewTabClick, onTabCont
               document.body,
             )}
       </DndContext>
+      {!shouldHide && onNewTabClick && (
+        <div data-sftp-tab-actions className="relative flex h-8 shrink-0 items-center gap-1 px-1">
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={t('settings.shortcuts.newSftpConnection')}
+                  data-shortcut-action="newSftpConnection"
+                  data-shortcut-hint-placement="center"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onDoubleClick={(event) => event.stopPropagation()}
+                  onClick={onNewTabClick}
+                  className="shrink-0 text-app-text-soft hover:text-app-text"
+                />
+              }
+            >
+              <PlusIcon aria-hidden="true" />
+            </TooltipTrigger>
+            <TooltipContent align="end">
+              <span>{t('settings.shortcuts.newSftpConnection')}</span>
+              {newConnectionShortcut && (
+                <Kbd className="in-data-[slot=tooltip-content]:bg-muted in-data-[slot=tooltip-content]:text-muted-foreground">
+                  {newConnectionShortcut}
+                </Kbd>
+              )}
+            </TooltipContent>
+          </Tooltip>
+        </div>
+      )}
       <ConfirmationDialog
         open={!!closingConnectionId}
         onOpenChange={(open) => {

@@ -214,6 +214,31 @@ describe('SftpFileContextMenu', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('enables open for a remote symlink', () => {
+    renderMenu({
+      selectedEntries: [{
+        path: '/home/current',
+        name: 'current',
+        kind: 'symlink',
+      }],
+    });
+    expect(screen.getByText('sftp.contextMenu.open').closest('button')).not.toBeDisabled();
+  });
+
+  it('enables download when multiple remote entries are selected', () => {
+    renderMenu({
+      selectedEntries: [createRemoteFileEntry('a.txt'), createRemoteFileEntry('b.txt')],
+    });
+    expect(screen.getByText('common.download').closest('button')).not.toBeDisabled();
+  });
+
+  it('uses trash confirmation copy when deleting local files', () => {
+    renderMenu({ side: 'local', selectedEntries: [createRemoteFileEntry('local.txt')] });
+    fireEvent.click(screen.getByText('common.delete'));
+    expect(screen.getByText('sftp.trashConfirm.title')).toBeInTheDocument();
+    expect(screen.getByText('sftp.trashConfirm.single')).toBeInTheDocument();
+  });
+
   it('stays open on pointer down inside the menu', () => {
     const { onClose } = renderMenu();
     fireEvent.pointerDown(screen.getByText('sftp.contextMenu.preview'));

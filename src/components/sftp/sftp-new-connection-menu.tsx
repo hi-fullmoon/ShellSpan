@@ -6,6 +6,7 @@ import { getShortcutKeys } from '@/lib/shortcuts';
 import { useProfileStore } from '@/stores/profileStore';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { useRecentProfilesStore } from '@/stores/recentProfilesStore';
+import { BADGE_TONES, Badge, getBadgeToneClass } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type { ConnectionProfile } from '@/types';
 import {
@@ -24,13 +25,20 @@ import {
 import { Kbd } from '@/components/ui/kbd';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
+import { formatConnectionGroupLabel } from '@/lib/connections/connection-import';
 import { cn } from '@/lib/utils';
+
+export type SftpConnectionMenuCurrentSource =
+  | { kind: 'local' }
+  | { kind: 'remote'; profileId?: string };
 
 interface SftpNewConnectionMenuProps {
   open: boolean;
   onClose: () => void;
   onConnect: (profile: ConnectionProfile) => Promise<void>;
   onOpenLocal?: () => void;
+  mode?: 'new-tab' | 'switch-source';
+  currentSource?: SftpConnectionMenuCurrentSource;
 }
 
 interface ProfileListItem {
@@ -43,8 +51,11 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
   onClose,
   onConnect,
   onOpenLocal,
+  mode = 'new-tab',
+  currentSource,
 }) => {
   const { t } = useI18n();
+  const isSwitchSource = mode === 'switch-source';
   const platform = usePlatform();
   const profiles = useProfileStore((state) => state.profiles);
   const recentIds = useRecentProfilesStore((state) => state.recentIds);
@@ -52,7 +63,7 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
   const newConnectionBinding = useAppStore(
     (state) => state.shortcuts.newSftpConnection ?? DEFAULT_SHORTCUTS.newSftpConnection,
   );
-  const shortcutLabel = newConnectionBinding ? getShortcutKeys(newConnectionBinding, platform).join(' ') : '';
+  const shortcutLabel = !isSwitchSource && newConnectionBinding ? getShortcutKeys(newConnectionBinding, platform).join(' ') : '';
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -66,15 +77,21 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
     onClose();
   }, [onClose]);
 
+  const normalizedQuery = query.trim().toLocaleLowerCase();
   const filteredItems = useMemo<ProfileListItem[]>(() => {
-    const q = query.trim().toLowerCase();
+    const sshConfigGroupLabel = t('workbench.connections.sshConfigGroup');
     const matches = (profile: ConnectionProfile): boolean => {
-      if (!q) return true;
-      return (
-        profile.name.toLowerCase().includes(q) ||
-        profile.host.toLowerCase().includes(q) ||
-        profile.username.toLowerCase().includes(q)
-      );
+      if (!normalizedQuery) return true;
+      return [
+        profile.name,
+        profile.host,
+        profile.username,
+        profile.group,
+        formatConnectionGroupLabel(profile.group, sshConfigGroupLabel),
+        ...(profile.tags ?? []),
+      ]
+        .filter(Boolean)
+        .some((value) => value?.toLocaleLowerCase().includes(normalizedQuery));
     };
 
     const recentProfiles: ConnectionProfile[] = [];
@@ -99,9 +116,12 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
       ...recentProfiles.map((profile) => ({ profile, isRecent: true })),
       ...otherProfiles.map((profile) => ({ profile, isRecent: false })),
     ];
-  }, [profiles, recentIds, query]);
+  }, [profiles, recentIds, normalizedQuery, t]);
 
-  const showLocal = Boolean(onOpenLocal) && (!query.trim() || t('sftp.newConnectionMenu.openLocal').toLowerCase().includes(query.trim().toLowerCase()));
+  const localLabel = t(isSwitchSource ? 'sftp.source.switchLocal' : 'sftp.newConnectionMenu.openLocal');
+  const localHint = t(isSwitchSource ? 'sftp.source.switchLocalHint' : 'sftp.newConnectionMenu.openLocalHint');
+  const showLocal = Boolean(onOpenLocal) && (!normalizedQuery || localLabel.toLocaleLowerCase().includes(normalizedQuery));
+  const isCurrentLocal = isSwitchSource && currentSource?.kind === 'local';
   const itemCount = filteredItems.length + (showLocal ? 1 : 0);
   const hasResults = itemCount > 0;
 
@@ -124,40 +144,33 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
     }
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (!hasResults || event.isComposing || event.keyCode === 229) return;
+  const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (!open || !hasResults || event.nativeEvent.isComposing || event.keyCode === 229) return;
 
-      const key = event.key.toLocaleLowerCase();
-      const isCtrlOnly = event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
-      const isNext = event.key === 'ArrowDown' || (isCtrlOnly && (key === 'n' || key === 'j'));
-      const isPrevious = event.key === 'ArrowUp' || (isCtrlOnly && (key === 'p' || key === 'k'));
-      if (isNext) {
-        event.preventDefault();
-        setSelectedIndex((prev) => (prev + 1) % itemCount);
-      } else if (isPrevious) {
-        event.preventDefault();
-        setSelectedIndex((prev) => (prev - 1 + itemCount) % itemCount);
-      } else if (event.key === 'Enter') {
-        event.preventDefault();
-        if (showLocal && selectedIndex === 0) {
-          activateOnce(() => onOpenLocal?.());
-          return;
-        }
-        const selected = filteredItems[selectedIndex - (showLocal ? 1 : 0)];
-        if (selected) {
-          activateOnce(() => {
-            void onConnect(selected.profile);
-          });
-        }
+    const key = event.key.toLocaleLowerCase();
+    const isCtrlOnly = event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+    const isNext = event.key === 'ArrowDown' || (isCtrlOnly && (key === 'n' || key === 'j'));
+    const isPrevious = event.key === 'ArrowUp' || (isCtrlOnly && (key === 'p' || key === 'k'));
+    if (isNext) {
+      event.preventDefault();
+      setSelectedIndex((prev) => (prev + 1) % itemCount);
+    } else if (isPrevious) {
+      event.preventDefault();
+      setSelectedIndex((prev) => (prev - 1 + itemCount) % itemCount);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      if (showLocal && selectedIndex === 0) {
+        activateOnce(() => onOpenLocal?.());
+        return;
       }
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [open, filteredItems, hasResults, itemCount, selectedIndex, onConnect, onOpenLocal, showLocal, activateOnce]);
+      const selected = filteredItems[selectedIndex - (showLocal ? 1 : 0)];
+      if (selected) {
+        activateOnce(() => {
+          void onConnect(selected.profile);
+        });
+      }
+    }
+  };
 
   const handleOpenWorkbench = (): void => {
     setActiveSection('workbench');
@@ -195,8 +208,8 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
     <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) onClose(); }}>
       <DialogContent className="top-[12vh] flex h-[76vh] max-h-[76vh] w-[calc(100%-2rem)] max-w-2xl translate-y-0 flex-col gap-0 overflow-hidden p-0">
         <DialogHeader className="shrink-0 px-4 pb-3 pt-4 pr-12">
-          <DialogTitle>{t('sftp.newConnectionMenu.title')}</DialogTitle>
-          <DialogDescription>{t('sftp.newConnectionMenu.description')}</DialogDescription>
+          <DialogTitle>{t(isSwitchSource ? 'sftp.source.switchTitle' : 'sftp.newConnectionMenu.title')}</DialogTitle>
+          <DialogDescription>{t(isSwitchSource ? 'sftp.source.switchDescription' : 'sftp.newConnectionMenu.description')}</DialogDescription>
         </DialogHeader>
 
         <div className="shrink-0 px-4 pb-4">
@@ -206,6 +219,7 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
               aria-label={t('sftp.newConnectionMenu.searchPlaceholder')}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={handleSearchKeyDown}
               placeholder={t('sftp.newConnectionMenu.searchPlaceholder')}
               autoFocus
             />
@@ -239,11 +253,18 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
                       <FolderIcon data-icon="inline-start" />
                     </span>
                     <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
-                      <span className="text-sm font-medium">
-                        {t('sftp.newConnectionMenu.openLocal')}
+                      <span className="flex min-w-0 items-center gap-1">
+                        <span className="truncate text-sm font-medium">
+                          {localLabel}
+                        </span>
+                        {isCurrentLocal && (
+                          <Badge variant="secondary" size="sm" className={BADGE_TONES.sky}>
+                            {t('sftp.source.current')}
+                          </Badge>
+                        )}
                       </span>
                       <span className="text-xs text-muted-foreground">
-                        {t('sftp.newConnectionMenu.openLocalHint')}
+                        {localHint}
                       </span>
                     </span>
                     <span className="flex w-5 shrink-0 items-center justify-end">
@@ -263,6 +284,19 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
                     <ul className="flex flex-col gap-1">
                       {section.items.map(({ profile, commandIndex }) => {
                         const isSelected = commandIndex === selectedIndex;
+                        const group = formatConnectionGroupLabel(
+                          profile.group,
+                          t('workbench.connections.sshConfigGroup'),
+                        );
+                        const rawTags = [...new Set((profile.tags ?? []).map((tag) => tag.trim()).filter(Boolean))];
+                        const tags = normalizedQuery
+                          ? [...rawTags].sort((left, right) => {
+                              const leftMatches = left.toLocaleLowerCase().includes(normalizedQuery) ? 0 : 1;
+                              const rightMatches = right.toLocaleLowerCase().includes(normalizedQuery) ? 0 : 1;
+                              return leftMatches - rightMatches;
+                            })
+                          : rawTags;
+                        const hasMetadata = Boolean(group) || tags.length > 0;
                         return (
                           <li key={profile.id}>
                             <Button
@@ -281,13 +315,84 @@ export const SftpNewConnectionMenu: React.FC<SftpNewConnectionMenuProps> = ({
                                 <ServerIcon data-icon="inline-start" />
                               </span>
                               <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
-                                <span className="w-full truncate text-sm font-medium">
-                                  {profile.name}
+                                <span className="flex w-full min-w-0 items-center gap-1">
+                                  <span className="truncate text-sm font-medium">
+                                    {profile.name}
+                                  </span>
+                                  {isSwitchSource && currentSource?.kind === 'remote' && currentSource.profileId === profile.id && (
+                                    <Badge variant="secondary" size="sm" className={cn('shrink-0', BADGE_TONES.sky)}>
+                                      {t('sftp.source.current')}
+                                    </Badge>
+                                  )}
                                 </span>
                                 <span className="w-full truncate text-xs text-muted-foreground">
                                   {profile.username}@{profile.host}:{profile.port}
                                 </span>
                               </span>
+                              {hasMetadata && (
+                                <span
+                                  data-slot="profile-metadata"
+                                  className="flex min-w-0 max-w-[45%] shrink-0 items-center justify-end gap-1 pl-2"
+                                >
+                                  {group && (
+                                    <Badge
+                                      variant="secondary"
+                                      className={cn(
+                                        'min-w-0 max-w-24 shrink text-foreground/85',
+                                        isSelected ? 'bg-background' : 'bg-foreground/[0.06]',
+                                      )}
+                                    >
+                                      <span className="truncate">{group}</span>
+                                    </Badge>
+                                  )}
+                                  {tags[0] && (
+                                    <Badge
+                                      variant="secondary"
+                                      className={cn('min-w-0 max-w-24 shrink', getBadgeToneClass(tags[0]))}
+                                    >
+                                      <span className="truncate">{tags[0]}</span>
+                                    </Badge>
+                                  )}
+                                  {tags[1] && (
+                                    <Badge
+                                      variant="secondary"
+                                      className={cn(
+                                        'hidden min-w-0 max-w-24 shrink sm:inline-flex',
+                                        getBadgeToneClass(tags[1]),
+                                      )}
+                                    >
+                                      <span className="truncate">{tags[1]}</span>
+                                    </Badge>
+                                  )}
+                                  {tags.length === 2 && (
+                                    <Badge
+                                      variant="secondary"
+                                      className={cn(
+                                        'shrink-0 text-muted-foreground sm:hidden',
+                                        isSelected ? 'bg-background' : 'bg-foreground/[0.06]',
+                                      )}
+                                    >
+                                      +1
+                                    </Badge>
+                                  )}
+                                  {tags.length > 2 && (
+                                    <Badge
+                                      variant="secondary"
+                                      className={cn(
+                                        'shrink-0 text-muted-foreground',
+                                        isSelected ? 'bg-background' : 'bg-foreground/[0.06]',
+                                      )}
+                                    >
+                                      <span className="sm:hidden">
+                                        +{tags.length - 1}
+                                      </span>
+                                      <span className="hidden sm:inline">
+                                        +{tags.length - 2}
+                                      </span>
+                                    </Badge>
+                                  )}
+                                </span>
+                              )}
                               <span className="flex w-5 shrink-0 items-center justify-end">
                                 {isSelected && <Kbd aria-hidden="true">↵</Kbd>}
                               </span>

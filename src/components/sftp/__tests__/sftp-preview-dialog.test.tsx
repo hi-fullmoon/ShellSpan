@@ -499,4 +499,80 @@ describe('SftpPreviewDialog', () => {
       createObjectURL.mockRestore();
     }
   });
+
+  it('supports previous/next file navigation buttons and arrow keys', () => {
+    const onPrevious = vi.fn();
+    const onNext = vi.fn();
+    render(
+      <SftpPreviewDialog
+        open
+        content={response({ path: '/srv/b.txt', name: 'b.txt', content: 'hello' })}
+        onClose={vi.fn()}
+        navigation={{
+          index: 1,
+          total: 3,
+          hasPrevious: true,
+          hasNext: true,
+          onPrevious,
+          onNext,
+        }}
+      />,
+    );
+
+    expect(screen.getByText('2/3')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.previousFile' }));
+    expect(onPrevious).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(document, { key: 'ArrowRight' });
+    expect(onNext).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports toggling line numbers and finding matches in text previews', () => {
+    render(
+      <SftpPreviewDialog
+        open
+        content={response({ path: '/srv/app.log', name: 'app.log', content: 'alpha\nbeta alpha\ngamma' })}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.toggleLineNumbers' }));
+    expect(document.querySelector('[data-slot="sftp-preview-line-numbers"]')).toHaveTextContent('123');
+
+    fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.findInFile' }));
+    const searchInput = screen.getByRole('searchbox', { name: 'sftp.preview.findInFile' });
+    fireEvent.change(searchInput, { target: { value: 'alpha' } });
+
+    expect(document.querySelector('[data-slot="sftp-preview-find-count"]')).toHaveTextContent('1/2');
+    expect(document.querySelectorAll('mark[data-preview-match]')).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'sftp.preview.previousMatch' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'sftp.preview.nextMatch' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.toggleWrap' }));
+    expect(document.querySelector('[data-slot="sftp-preview-line-numbers"]')).toBeNull();
+  });
+
+  it('does not hijack ArrowLeft/ArrowRight navigation when focus is on preview tabs', () => {
+    const onNext = vi.fn();
+    render(
+      <SftpPreviewDialog
+        open
+        content={response({ path: '/srv/README.md', name: 'README.md', content: '# Title' })}
+        onClose={vi.fn()}
+        navigation={{
+          index: 0,
+          total: 2,
+          hasPrevious: false,
+          hasNext: true,
+          onPrevious: vi.fn(),
+          onNext,
+        }}
+      />,
+    );
+
+    const sourceTab = screen.getByRole('tab', { name: 'sftp.preview.view.source' });
+    sourceTab.focus();
+    fireEvent.keyDown(sourceTab, { key: 'ArrowRight' });
+    expect(onNext).not.toHaveBeenCalled();
+  });
 });

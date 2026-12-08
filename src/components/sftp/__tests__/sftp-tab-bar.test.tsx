@@ -417,6 +417,16 @@ describe('SftpTabBar', () => {
     expect(tabs[0].querySelector('[data-active-tab-indicator]')).toBeNull();
   });
 
+  it('renders a visible new-tab button when onNewTabClick is provided', async () => {
+    addConnection('Conn A');
+    const onNewTabClick = vi.fn();
+    render(<SftpTabBar onNewTabClick={onNewTabClick} />);
+
+    const newTabButton = screen.getByRole('button', { name: 'settings.shortcuts.newSftpConnection' });
+    await userEvent.click(newTabButton);
+    expect(onNewTabClick).toHaveBeenCalledTimes(1);
+  });
+
   it('does not draw a border on inactive tabs', () => {
     addConnection('Conn A');
     addConnection('Conn B');

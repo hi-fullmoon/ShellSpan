@@ -127,4 +127,31 @@ describe('SftpUploadConflictDialog', () => {
 
     expect(onResolve).toHaveBeenCalledWith('skip', true);
   });
+
+  it('shows source vs existing comparison badges when source metadata is provided', () => {
+    render(
+      <SftpUploadConflictDialog
+        open
+        conflict={{
+          localPath: '/tmp/app.tar.gz',
+          targetName: 'app.tar.gz',
+          existingKind: 'file',
+          existingSize: 1024,
+          existingModifiedAt: 1_700_000_000,
+          sourceKind: 'file',
+          sourceSize: 4096,
+          sourceModifiedAt: 1_700_010_000,
+          remainingConflicts: 0,
+          destinationPath: '/srv/releases',
+        }}
+        onClose={vi.fn()}
+        onResolve={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('sftp.conflict.fieldSource')).toBeInTheDocument();
+    expect(screen.getByText('4.0 KB')).toBeInTheDocument();
+    expect(screen.getByText('sftp.conflict.newer')).toBeInTheDocument();
+    expect(screen.getByText('sftp.conflict.larger')).toBeInTheDocument();
+  });
 });

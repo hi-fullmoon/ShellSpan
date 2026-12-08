@@ -64,4 +64,12 @@ describe('SftpFileListHeader', () => {
 
     expect(screen.queryByTestId('sort-icon-modifiedAt')).not.toBeInTheDocument();
   });
+
+  it('right-aligns the size header and folds secondary columns in narrow panes', () => {
+    renderHeader({ side: 'remote', listWidth: 500 });
+    expect(screen.getByRole('button', { name: 'sftp.columns.size' })).toHaveClass('justify-end', 'text-right');
+    expect(screen.queryByRole('button', { name: 'sftp.columns.owner' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'sftp.columns.group' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'sftp.columns.type' })).toBeInTheDocument();
+  });
 });

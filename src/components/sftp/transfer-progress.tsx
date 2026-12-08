@@ -29,6 +29,17 @@ interface SpeedSample {
   lastDisplayedAt: number;
 }
 
+function formatRemainingDuration(seconds: number): string {
+  const clamped = Math.max(1, Math.ceil(seconds));
+  if (clamped < 60) return `${clamped}s`;
+  const minutes = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  if (minutes < 60) return secs > 0 ? `${minutes}m ${secs}s` : `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+}
+
 function normalizeTransferPath(path: string): string {
   const normalized = path.replace(/\\/g, '/').replace(/\/+$/, '');
   return normalized || '/';
@@ -153,6 +164,16 @@ export const TransferProgress: React.FC = () => {
   ];
   const waitingCount = otherOperations.filter((op) => op.status === 'pending').length;
   const failedCount = otherOperations.filter((op) => op.status === 'failed').length;
+  const retryableQueuedOps = otherOperations.filter((op) => op.status === 'failed' && Boolean(op.retry));
+  const cancellableQueuedOps = otherOperations.filter((op) =>
+    (op.cancel || op.status === 'pending')
+    && op.status !== 'cancelling'
+    && op.status !== 'cancelled'
+    && !isTransferComplete(op),
+  );
+  const finishedQueuedOps = otherOperations.filter((op) =>
+    isTransferComplete(op) || op.status === 'cancelled' || op.status === 'failed',
+  );
 
   React.useEffect(() => {
     setPrimaryOperationId(primaryOperation?.operationId);
@@ -245,6 +266,20 @@ export const TransferProgress: React.FC = () => {
             {`${formatBytes(speed)}/s`}
           </span>,
         );
+        if (op.totalBytes > op.processedBytes) {
+          const remainingSeconds = (op.totalBytes - op.processedBytes) / speed;
+          if (Number.isFinite(remainingSeconds) && remainingSeconds > 0) {
+            metrics.push(
+              <span
+                key="eta"
+                data-slot="transfer-eta"
+                className="whitespace-nowrap text-muted-foreground/60"
+              >
+                {t('sftp.transfer.eta', { time: formatRemainingDuration(remainingSeconds) })}
+              </span>,
+            );
+          }
+        }
       }
       if (showStatus) {
         metrics.push(
@@ -628,13 +663,58 @@ export const TransferProgress: React.FC = () => {
                           {otherOperations.length}
                         </span>
                       </div>
-                      {(failedCount > 0 || waitingCount > 0) && (
-                        <span className={cn('text-[11px] tabular-nums', failedCount > 0 ? 'text-destructive' : 'text-muted-foreground')}>
-                          {failedCount > 0
-                            ? t('sftp.transfer.failedCount', { count: failedCount })
-                            : t('sftp.transfer.waitingCount', { count: waitingCount })}
-                        </span>
-                      )}
+                      <div className="flex items-center gap-1">
+                        {retryableQueuedOps.length > 0 && (
+                          <Button
+                            variant="link"
+                            size="xs"
+                            onClick={() => {
+                              retryableQueuedOps.forEach((queuedOp) => {
+                                void retryOperation(queuedOp.operationId);
+                              });
+                            }}
+                          >
+                            {t('sftp.transfer.retryAll')}
+                          </Button>
+                        )}
+                        {cancellableQueuedOps.length > 1 && (
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => {
+                              cancellableQueuedOps.forEach((queuedOp) => {
+                                if (queuedOp.cancel) {
+                                  void cancelOperation(queuedOp.operationId);
+                                } else {
+                                  removeOperation(queuedOp.operationId);
+                                }
+                              });
+                            }}
+                          >
+                            {t('sftp.transfer.cancelAll')}
+                          </Button>
+                        )}
+                        {finishedQueuedOps.length > 0 && (
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => {
+                              finishedQueuedOps.forEach((queuedOp) => {
+                                removeOperation(queuedOp.operationId);
+                              });
+                            }}
+                          >
+                            {t('sftp.transfer.clearFinished')}
+                          </Button>
+                        )}
+                        {retryableQueuedOps.length === 0 && cancellableQueuedOps.length <= 1 && finishedQueuedOps.length === 0 && (failedCount > 0 || waitingCount > 0) && (
+                          <span className={cn('text-[11px] tabular-nums', failedCount > 0 ? 'text-destructive' : 'text-muted-foreground')}>
+                            {failedCount > 0
+                              ? t('sftp.transfer.failedCount', { count: failedCount })
+                              : t('sftp.transfer.waitingCount', { count: waitingCount })}
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <ScrollArea size="thin" className="min-h-0 flex-1">
                       {otherOperations.map((queuedOp) => renderQueuedOperation(queuedOp))}

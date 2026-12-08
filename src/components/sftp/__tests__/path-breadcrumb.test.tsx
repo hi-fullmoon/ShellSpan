@@ -254,4 +254,11 @@ describe('PathBreadcrumb', () => {
     expect(screen.getAllByRole('button')).toHaveLength(5);
     expect(screen.queryByRole('button', { name: '...' })).not.toBeInTheDocument();
   });
+
+  it('starts editing when clicking the empty background of the path bar', () => {
+    const { container } = render(<PathBreadcrumb path="/home/tester" onNavigate={vi.fn()} />);
+
+    fireEvent.click(container.firstChild as HTMLElement);
+    expect(screen.getByRole('textbox')).toHaveValue('/home/tester');
+  });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { PermissionsDialog } from '../sftp-dialogs';
+import { PermissionsDialog, PromptDialog } from '../sftp-dialogs';
 
 vi.mock('@/hooks/useI18n', () => ({
   useI18n: () => ({
@@ -88,5 +88,52 @@ describe('PermissionsDialog', () => {
     expect(input).toHaveValue('4755');
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     expect(onConfirm).toHaveBeenCalledWith(0o4755);
+  });
+
+  it('syncs the 3x3 permission checkbox matrix with octal input and symbolic preview', () => {
+    const onConfirm = vi.fn();
+    render(
+      <PermissionsDialog
+        open
+        onClose={vi.fn()}
+        onConfirm={onConfirm}
+        defaultValue={0o644}
+        targetName="deploy.sh"
+        targetKind="file"
+      />,
+    );
+
+    expect(screen.getByText('deploy.sh')).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="permissions-symbolic"]')).toHaveTextContent('-rw-r--r--');
+
+    const ownerExecute = screen.getByRole('checkbox', { name: 'sftp.permissions.owner sftp.permissions.execute' });
+    fireEvent.click(ownerExecute);
+
+    const input = screen.getByRole('textbox');
+    expect(input).toHaveValue('744');
+    expect(document.querySelector('[data-slot="permissions-symbolic"]')).toHaveTextContent('-rwxr--r--');
+
+    fireEvent.change(input, { target: { value: '999' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('sftp.permissions.invalidOctal');
+  });
+
+  it('selects only the filename stem on focus when PromptDialog renames a file', () => {
+    render(
+      <PromptDialog
+        open
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+        title="common.rename"
+        label="common.rename"
+        confirmText="common.save"
+        defaultValue="archive.tar.gz"
+        selectStemOnFocus
+      />,
+    );
+
+    const input = screen.getByRole('textbox') as HTMLInputElement;
+    fireEvent.focus(input);
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe('archive.tar'.length);
   });
 });

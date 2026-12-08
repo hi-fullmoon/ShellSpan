@@ -296,7 +296,7 @@ describe('SftpPane', () => {
     const filterFrame = searchButton.closest('[data-slot="sftp-filter"]');
     expect(filterFrame).toHaveClass(
       'h-7',
-      'w-44',
+      'w-40',
       'rounded-lg',
       'bg-app-surface-muted/85',
       'focus-within:bg-app-surface',
@@ -306,6 +306,7 @@ describe('SftpPane', () => {
       'focus-within:after:inset-ring-ring',
       'dark:focus-within:after:inset-ring-ring',
     );
+    expect(filterFrame).not.toHaveClass('max-w-[45%]');
     expect(screen.getByRole('button', { name: 'sftp.hideFilter' })
       .compareDocumentPosition(terminalButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -908,5 +909,146 @@ describe('SftpPane', () => {
       }));
     });
     expect(onSelectedPathsChange).not.toHaveBeenCalled();
+  });
+
+  it('previews a regular file when double-clicked', () => {
+    const connection = createConnection();
+    const fileEntry = {
+      path: '/remote/notes.md',
+      name: 'notes.md',
+      kind: 'file' as const,
+      size: 64,
+    };
+    connection.remoteEntries = [fileEntry];
+    const actions = createMockActions();
+
+    render(
+      <SftpPane
+        connection={connection}
+        side="remote"
+        actions={actions}
+        selectedPaths={new Set()}
+        onSelectedPathsChange={vi.fn()}
+      />,
+    );
+
+    fireEvent.doubleClick(screen.getByTestId('entry-notes.md'));
+    expect(actions.onPreview).toHaveBeenCalledWith(fileEntry);
+  });
+
+  it('shows copy and delete actions in local batch selection mode', () => {
+    const connection = createConnection();
+    const entry = {
+      path: '/local/notes.txt',
+      name: 'notes.txt',
+      kind: 'file' as const,
+      size: 42,
+    };
+    connection.localEntries = [entry];
+    connection.localPane.batchMode = true;
+    const actions = createMockActions();
+
+    render(
+      <SftpPane
+        connection={connection}
+        side="local"
+        actions={actions}
+        selectedPaths={new Set([entry.path])}
+        onSelectedPathsChange={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'sftp.contextMenu.copy' }));
+    expect(actions.onCopy).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.delete' }));
+    expect(screen.getByText('sftp.trashConfirm.title')).toBeInTheDocument();
+    const confirmButtons = screen.getAllByRole('button', { name: 'common.delete' });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
+    expect(actions.onDelete).toHaveBeenCalledWith([entry]);
+  });
+
+  it('shows accessible labels for navigation and bookmarks and filter match count', () => {
+    const connection = createConnection();
+    connection.remoteEntries = [
+      { path: '/remote/alpha.log', name: 'alpha.log', kind: 'file', size: 10 },
+      { path: '/remote/beta.txt', name: 'beta.txt', kind: 'file', size: 20 },
+    ];
+    connection.remoteBookmarks.remote = ['/remote/logs'];
+
+    render(
+      <SftpPane
+        connection={connection}
+        side="remote"
+        actions={createMockActions()}
+        selectedPaths={new Set()}
+        onSelectedPathsChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'sftp.nav.back' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'sftp.nav.forward' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'sftp.bookmarks' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'sftp.showFilter' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'sftp.filter' }), { target: { value: 'alpha' } });
+    expect(screen.getByText('1/2')).toBeInTheDocument();
+  });
+
+  it('shows the target path and action label on system drop overlay', () => {
+    const connection = createConnection();
+    connection.remotePath = '/var/www/app';
+
+    render(
+      <SftpPane
+        connection={connection}
+        side="remote"
+        actions={createMockActions()}
+        selectedPaths={new Set()}
+        onSelectedPathsChange={vi.fn()}
+        systemDropActive
+        systemDropHovered
+      />,
+    );
+
+    expect(screen.getByText('sftp.drop.uploadHere')).toBeInTheDocument();
+    expect(screen.getByText('/var/www/app')).toBeInTheDocument();
+  });
+
+  it('exposes active indicator, toolbar refresh/hidden-files toggles, always-visible bookmark button, and error back action', () => {
+    const connection = createConnection();
+    connection.remotePath = '/var/restricted';
+    connection.remoteError = 'Permission denied';
+    connection.remoteLoading = true;
+    const actions = createMockActions();
+    const onActivate = vi.fn();
+
+    const { container } = render(
+      <SftpPane
+        connection={connection}
+        side="remote"
+        active
+        onActivate={onActivate}
+        actions={actions}
+        selectedPaths={new Set()}
+        onSelectedPathsChange={vi.fn()}
+      />,
+    );
+
+    const paneEl = container.querySelector('[data-sftp-pane="remote"]');
+    expect(paneEl).toHaveAttribute('data-active', 'true');
+    expect(screen.getByRole('button', { name: 'sftp.bookmarks' })).toBeInTheDocument();
+
+    const refreshButton = screen.getByRole('button', { name: 'common.refresh' });
+    expect(refreshButton.querySelector('svg')).toHaveClass('animate-spin');
+    fireEvent.click(refreshButton);
+    expect(actions.onRefresh).toHaveBeenCalledTimes(1);
+
+    const hiddenToggle = screen.getByRole('button', { name: /sftp\.(show|hide)HiddenFiles/ });
+    fireEvent.pointerDown(hiddenToggle);
+    fireEvent.click(hiddenToggle);
+    expect(onActivate).toHaveBeenCalled();
+
+    expect(screen.getByRole('button', { name: 'sftp.parentDirectory' })).toBeInTheDocument();
   });
 });

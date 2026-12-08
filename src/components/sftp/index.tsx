@@ -43,7 +43,7 @@ import {
   runPathOperation,
   useTransferStore,
 } from '@/stores/transferStore';
-import type { ConnectionProfile, RemoteConnectionRequest, UploadConflictPolicy } from '@/types';
+import type { ConnectionProfile, RemoteConnectionRequest, RemoteFileKind, UploadConflictPolicy } from '@/types';
 import { serializeSftpWorkspace } from '@/lib/sftp/sftp-workspace';
 import { isTransferTargetCurrent } from '@/lib/sftp/transfer-target';
 import {
@@ -217,6 +217,7 @@ interface UploadQueue {
   remembered: UploadConflictAction | undefined;
   sourceSide?: SftpSide;
   sourceLocal: boolean;
+  sourceMetadata?: Record<string, { kind?: RemoteFileKind; size?: number; modifiedAt?: number }>;
   // Id of the pending transfer row created while the batch waited in the
   // chain. The real operation reuses it (addOperation merges by id) so the
   // row keeps its list position when the batch starts.
@@ -343,6 +344,7 @@ export const SftpContent: React.FC<SftpContentProps> = ({
   const ownedUploadBatchCancelsRef = useRef(new Set<() => void>());
   const [uploadConflict, setUploadConflict] = useState<PendingUploadConflict | undefined>(undefined);
   const [sourceTargetSide, setSourceTargetSide] = useState<SftpSide | null>(null);
+  const [activePaneSide, setActivePaneSide] = useState<SftpSide>('local');
 
   const releaseUploadBatch = useCallback((): void => {
     if (uploadQueueRef.current) {
@@ -402,6 +404,7 @@ export const SftpContent: React.FC<SftpContentProps> = ({
     }
 
     let detachedListing: Awaited<ReturnType<typeof invokeListLocalDirectory>> | Awaited<ReturnType<typeof invokeListRemoteDirectory>> | undefined;
+    const localParentCache = new Map<string, Awaited<ReturnType<typeof invokeListLocalDirectory>>['entries']>();
     while (queue.index < queue.paths.length) {
       // Read the latest entries on every conflict check: a refresh landing
       // while the queue waits on a conflict dialog must not be judged against
@@ -488,6 +491,41 @@ export const SftpContent: React.FC<SftpContentProps> = ({
           0,
         );
 
+      let sourceMeta = queue.sourceMetadata?.[path];
+      if (!sourceMeta && queue.sourceLocal) {
+        const localCandidates = [
+          ...(latestConnection && getSftpPaneSource(latestConnection, 'local') === 'local'
+            ? latestConnection.localEntries
+            : []),
+          ...(latestConnection && getSftpPaneSource(latestConnection, 'remote') === 'local'
+            ? latestConnection.remoteEntries
+            : []),
+        ];
+        const matchedLocal = localCandidates.find((entry) => localPathsEqual(entry.path, path));
+        if (matchedLocal) {
+          sourceMeta = { kind: matchedLocal.kind, size: matchedLocal.size, modifiedAt: matchedLocal.modifiedAt };
+        } else {
+          try {
+            const parentDir = parentPortablePath(path);
+            if (parentDir && !localPathsEqual(parentDir, path)) {
+              let parentEntries = localParentCache.get(parentDir);
+              if (!parentEntries) {
+                const parentListing = await invokeListLocalDirectory(parentDir);
+                if (queue.cancelled) return;
+                parentEntries = parentListing.entries;
+                localParentCache.set(parentDir, parentEntries);
+              }
+              const found = parentEntries.find((entry) => localPathsEqual(entry.path, path));
+              if (found) {
+                sourceMeta = { kind: found.kind, size: found.size, modifiedAt: found.modifiedAt };
+              }
+            }
+          } catch {
+            // Optional metadata lookup: never block conflict resolution on stat failure.
+          }
+        }
+      }
+
       setUploadConflict({
         localPath: path,
         targetName: name,
@@ -495,6 +533,9 @@ export const SftpContent: React.FC<SftpContentProps> = ({
         remainingConflicts,
         existingSize: existing.size,
         existingModifiedAt: existing.modifiedAt,
+        sourceKind: sourceMeta?.kind,
+        sourceSize: sourceMeta?.size,
+        sourceModifiedAt: sourceMeta?.modifiedAt,
         destinationPath: queue.destination,
       });
       return;
@@ -853,18 +894,29 @@ export const SftpContent: React.FC<SftpContentProps> = ({
     }
   };
 
-  const handleDragEnd = (payload: SftpDndPayload, targetSide: 'local' | 'remote'): void => {
+  const handleDragEnd = (
+    payload: SftpDndPayload,
+    targetSide: 'local' | 'remote',
+    targetPath?: string,
+  ): void => {
     if (payload.side === targetSide) return;
-    const destination = targetSide === 'local' ? connection.localPath : connection.remotePath;
+    const destination = targetPath ?? (targetSide === 'local' ? connection.localPath : connection.remotePath);
     if (!destination) return;
     const paths = payload.entries.map((entry) => entry.path);
     const sourceLocal = payload.side === 'local' ? leftIsLocal : rightIsLocal;
+    const sourceMetadata = Object.fromEntries(
+      payload.entries.map((entry) => [
+        entry.path,
+        { kind: entry.kind, size: entry.size, modifiedAt: entry.modifiedAt },
+      ]),
+    );
     enqueueUploadBatch({
       paths,
       destination,
       side: targetSide,
       sourceSide: payload.side,
       sourceLocal,
+      sourceMetadata,
       index: 0,
       accepted: [],
       policies: [],
@@ -964,6 +1016,8 @@ export const SftpContent: React.FC<SftpContentProps> = ({
                 systemDropActive={systemDragActive}
                 systemDropHovered={systemHoveredSide === 'local'}
                 localMode={leftIsLocal}
+                active={activePaneSide === 'local'}
+                onActivate={() => setActivePaneSide('local')}
                 onOpenTerminal={!leftIsLocal && connection.leftProfileId
                   ? () => openTerminalForPane('local')
                   : undefined}
@@ -1016,6 +1070,8 @@ export const SftpContent: React.FC<SftpContentProps> = ({
                 systemDropActive={systemDragActive}
                 systemDropHovered={systemHoveredSide === 'remote'}
                 localMode={rightIsLocal}
+                active={activePaneSide === 'remote'}
+                onActivate={() => setActivePaneSide('remote')}
                 onOpenTerminal={!rightIsLocal && connection.profileId
                   ? () => openTerminalForPane('remote')
                   : undefined}
@@ -1035,6 +1091,7 @@ export const SftpContent: React.FC<SftpContentProps> = ({
             if (value.trim()) localActions.handleCreate(value.trim(), 'directory');
           }}
           title={t('common.newFolder')}
+          description={connection.localPath || undefined}
           label={t('common.newFolder')}
           confirmText={t('common.create')}
         />
@@ -1046,6 +1103,7 @@ export const SftpContent: React.FC<SftpContentProps> = ({
             if (value.trim()) localActions.handleCreate(value.trim(), 'file');
           }}
           title={t('sftp.contextMenu.newFile')}
+          description={connection.localPath || undefined}
           label={t('common.name')}
           confirmText={t('common.create')}
         />
@@ -1057,6 +1115,7 @@ export const SftpContent: React.FC<SftpContentProps> = ({
             if (value.trim()) remoteActions.handleCreate(value.trim(), 'directory');
           }}
           title={t('common.newFolder')}
+          description={connection.remotePath || undefined}
           label={t('common.newFolder')}
           confirmText={t('common.create')}
         />
@@ -1068,6 +1127,7 @@ export const SftpContent: React.FC<SftpContentProps> = ({
             if (value.trim()) remoteActions.handleCreate(value.trim(), 'file');
           }}
           title={t('sftp.contextMenu.newFile')}
+          description={connection.remotePath || undefined}
           label={t('common.name')}
           confirmText={t('common.create')}
         />
@@ -1080,6 +1140,7 @@ export const SftpContent: React.FC<SftpContentProps> = ({
           label={t('common.rename')}
           confirmText={t('common.save')}
           defaultValue={localActions.renameTarget?.name}
+          selectStemOnFocus={localActions.renameTarget?.kind !== 'directory'}
         />
 
         <PromptDialog
@@ -1090,6 +1151,7 @@ export const SftpContent: React.FC<SftpContentProps> = ({
           label={t('common.rename')}
           confirmText={t('common.save')}
           defaultValue={remoteActions.renameTarget?.name}
+          selectStemOnFocus={remoteActions.renameTarget?.kind !== 'directory'}
         />
 
         <PermissionsDialog
@@ -1097,6 +1159,8 @@ export const SftpContent: React.FC<SftpContentProps> = ({
           onClose={() => localActions.setPermissionsTarget(undefined)}
           onConfirm={localActions.handlePermissions}
           defaultValue={localActions.permissionsTarget?.permissions}
+          targetName={localActions.permissionsTarget?.name}
+          targetKind={localActions.permissionsTarget?.kind}
         />
 
         <PermissionsDialog
@@ -1104,18 +1168,22 @@ export const SftpContent: React.FC<SftpContentProps> = ({
           onClose={() => remoteActions.setPermissionsTarget(undefined)}
           onConfirm={remoteActions.handlePermissions}
           defaultValue={remoteActions.permissionsTarget?.permissions}
+          targetName={remoteActions.permissionsTarget?.name}
+          targetKind={remoteActions.permissionsTarget?.kind}
         />
 
         <SftpPropertiesDialog
           entry={localActions.propertiesTarget}
           open={localActions.propertiesTarget !== undefined}
           onClose={() => localActions.setPropertiesTarget(undefined)}
+          onEditPermissions={!leftIsLocal ? localActions.onEditPermissions : undefined}
         />
 
         <SftpPropertiesDialog
           entry={remoteActions.propertiesTarget}
           open={remoteActions.propertiesTarget !== undefined}
           onClose={() => remoteActions.setPropertiesTarget(undefined)}
+          onEditPermissions={!rightIsLocal ? remoteActions.onEditPermissions : undefined}
         />
 
         <SftpPreviewDialog
@@ -1124,6 +1192,7 @@ export const SftpContent: React.FC<SftpContentProps> = ({
           open={localActions.previewTarget !== undefined}
           onClose={localActions.closePreview}
           fileActions={localActions.previewFileActions}
+          navigation={localActions.previewNavigation}
         />
 
         <SftpPreviewDialog
@@ -1132,6 +1201,7 @@ export const SftpContent: React.FC<SftpContentProps> = ({
           open={remoteActions.previewTarget !== undefined}
           onClose={remoteActions.closePreview}
           fileActions={remoteActions.previewFileActions}
+          navigation={remoteActions.previewNavigation}
         />
 
         <ConfirmationDialog
@@ -1179,6 +1249,14 @@ export const SftpContent: React.FC<SftpContentProps> = ({
       </div>
       <SftpNewConnectionMenu
         open={newConnectionMenuOpen}
+        mode={sourceTargetSide ? 'switch-source' : 'new-tab'}
+        currentSource={
+          sourceTargetSide === 'local'
+            ? (leftIsLocal ? { kind: 'local' } : { kind: 'remote', profileId: connection.leftProfileId })
+            : sourceTargetSide === 'remote'
+              ? (rightIsLocal ? { kind: 'local' } : rightSource === 'remote' ? { kind: 'remote', profileId: connection.profileId } : undefined)
+              : undefined
+        }
         onClose={() => {
           setNewConnectionMenuOpen(false);
           setSourceTargetSide(null);

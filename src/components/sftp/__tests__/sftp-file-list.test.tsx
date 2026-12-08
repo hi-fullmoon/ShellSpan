@@ -710,4 +710,120 @@ describe('SftpFileList', () => {
       HTMLElement.prototype.getAnimations = originalGetAnimations;
     }
   });
+
+  it('shows the empty folder state even when the parent row is present in a non-root directory', () => {
+    renderFileList({
+      entries: [],
+      currentPath: '/home/user/empty',
+    });
+
+    expect(screen.getAllByTestId('sftp-parent-row')[0]).toBeInTheDocument();
+    expect(screen.getByText('sftp.emptyFolder')).toBeInTheDocument();
+  });
+
+  it('shows the filtered empty state with a clear filter action in a non-root directory', async () => {
+    const onClearFilter = vi.fn();
+    render(
+      <SftpFileList
+        entries={sampleEntries}
+        side="local"
+        selectedPaths={new Set()}
+        filterQuery="not-found"
+        batchMode={false}
+        currentPath="/home/user"
+        onSelect={vi.fn()}
+        onDoubleClick={vi.fn()}
+        onContextMenu={vi.fn()}
+        onBlankContextMenu={vi.fn()}
+        onParentDirectory={vi.fn()}
+        onClearFilter={onClearFilter}
+      />,
+    );
+
+    expect(screen.getAllByTestId('sftp-parent-row')[0]).toBeInTheDocument();
+    expect(screen.getByText('sftp.filteredEmpty')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'sftp.clearFilter' }));
+    expect(onClearFilter).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports Ctrl/Cmd and Shift multi-selection outside batch mode', () => {
+    const Harness = () => {
+      const [selectedPaths, setSelectedPaths] = useState(new Set<string>());
+      return (
+        <SftpFileList
+          entries={sampleEntries}
+          side="local"
+          selectedPaths={selectedPaths}
+          filterQuery=""
+          batchMode={false}
+          onSelect={setSelectedPaths}
+          onDoubleClick={vi.fn()}
+          onContextMenu={vi.fn()}
+          onBlankContextMenu={vi.fn()}
+          onParentDirectory={vi.fn()}
+        />
+      );
+    };
+
+    render(<Harness />);
+    fireEvent.click(getFileName('a.txt'));
+    fireEvent.click(getFileName('z.txt'), { metaKey: true });
+
+    const options = screen.getAllByRole('option');
+    expect(options[0]).toHaveAttribute('aria-selected', 'true');
+    expect(options[1]).toHaveAttribute('aria-selected', 'false');
+    expect(options[2]).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.click(getFileName('a.txt'));
+    fireEvent.click(getFileName('z.txt'), { shiftKey: true });
+    expect(options[0]).toHaveAttribute('aria-selected', 'true');
+    expect(options[1]).toHaveAttribute('aria-selected', 'true');
+    expect(options[2]).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('supports Home, End, Backspace, Mod+A, F2, and Delete shortcuts', () => {
+    const onSelect = vi.fn();
+    const onParentDirectory = vi.fn();
+    const onRenameEntry = vi.fn();
+    const onDeleteEntries = vi.fn();
+    render(
+      <SftpFileList
+        entries={sampleEntries}
+        side="local"
+        selectedPaths={new Set(['/home/user/a.txt'])}
+        filterQuery=""
+        batchMode={false}
+        currentPath="/home/user"
+        onSelect={onSelect}
+        onDoubleClick={vi.fn()}
+        onContextMenu={vi.fn()}
+        onBlankContextMenu={vi.fn()}
+        onParentDirectory={onParentDirectory}
+        onRenameEntry={onRenameEntry}
+        onDeleteEntries={onDeleteEntries}
+      />,
+    );
+
+    const listbox = screen.getByRole('listbox');
+    fireEvent.keyDown(listbox, { key: 'End' });
+    expect(screen.getAllByRole('option')[3]).toHaveClass('ring-1', 'ring-app-primary');
+    fireEvent.keyDown(listbox, { key: 'Home' });
+    expect(screen.getAllByRole('option')[0]).toHaveClass('ring-1', 'ring-app-primary');
+
+    fireEvent.keyDown(listbox, { key: 'Backspace' });
+    expect(onParentDirectory).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(listbox, { key: 'a', metaKey: true });
+    expect(onSelect).toHaveBeenCalledWith(new Set([
+      '/home/user/a.txt',
+      '/home/user/report.txt',
+      '/home/user/z.txt',
+    ]));
+
+    fireEvent.keyDown(listbox, { key: 'F2' });
+    expect(onRenameEntry).toHaveBeenCalledWith(expect.objectContaining({ path: '/home/user/a.txt' }));
+
+    fireEvent.keyDown(listbox, { key: 'Delete' });
+    expect(onDeleteEntries).toHaveBeenCalledWith([expect.objectContaining({ path: '/home/user/a.txt' })]);
+  });
 });
