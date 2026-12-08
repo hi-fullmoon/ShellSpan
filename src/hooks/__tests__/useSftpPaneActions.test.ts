@@ -978,4 +978,56 @@ describe('useSftpPaneActions', () => {
 
     expect(vi.mocked(invokeTrashLocalPaths)).toHaveBeenCalledWith(['/local/a.txt', '/local/b.txt']);
   });
+
+  it('keeps the preview dialog open with an inline error and retry when reading a file fails', async () => {
+    const connection = addConnection();
+    const first = { path: '/home/a.txt', name: 'a.txt', kind: 'file' as const, size: 10 };
+    const second = { path: '/home/b.txt', name: 'b.txt', kind: 'file' as const, size: 20 };
+    connection.remoteEntries = [first, second];
+    connectionMocks.previewRemoteFile
+      .mockRejectedValueOnce(new Error('Permission denied'))
+      .mockResolvedValueOnce(responseFor('/home/a.txt'));
+
+    const { result } = renderHook(() => useSftpPaneActions(connection, 'remote'));
+    await act(() => result.current.onPreview(first));
+
+    expect(result.current.previewTarget?.path).toBe('/home/a.txt');
+    expect(result.current.previewContent).toBeUndefined();
+    expect(result.current.previewError).toBe('error.permissionDenied');
+    expect(result.current.previewNavigation?.hasNext).toBe(true);
+    expect(toastMocks.error).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.onRetryPreview?.();
+    });
+    expect(result.current.previewError).toBeUndefined();
+    expect(result.current.previewContent?.path).toBe('/home/a.txt');
+  });
+
+  it('follows visible sorted/filtered file order for preview navigation', async () => {
+    const connection = addConnection();
+    const fileA = { path: '/home/a.txt', name: 'a.txt', kind: 'file' as const, size: 10 };
+    const fileB = { path: '/home/b.txt', name: 'b.txt', kind: 'file' as const, size: 500 };
+    const fileC = { path: '/home/c.txt', name: 'c.txt', kind: 'file' as const, size: 200 };
+    connection.remoteEntries = [fileA, fileB, fileC];
+    connectionMocks.previewRemoteFile
+      .mockResolvedValueOnce(responseFor('/home/b.txt'))
+      .mockResolvedValueOnce(responseFor('/home/c.txt'));
+
+    const { result } = renderHook(() => useSftpPaneActions(connection, 'remote'));
+    act(() => {
+      // Simulate sorting descending by size: b (500) -> c (200) -> a (10)
+      result.current.onVisibleFilesChange?.([fileB, fileC, fileA]);
+    });
+    await act(() => result.current.onPreview(fileB));
+
+    expect(result.current.previewNavigation?.index).toBe(0);
+    expect(result.current.previewNavigation?.total).toBe(3);
+
+    await act(async () => {
+      result.current.previewNavigation?.onNext();
+    });
+    expect(result.current.previewTarget?.path).toBe('/home/c.txt');
+    expect(result.current.previewNavigation?.index).toBe(1);
+  });
 });

@@ -440,8 +440,9 @@ describe('SftpPreviewDialog', () => {
 
     fireEvent.load(image);
 
-    expect(image.parentElement).toHaveClass('px-4', 'pt-2', 'pb-4');
+    expect(image.closest('[data-slot="sftp-preview-image-frame"]')?.parentElement).toHaveClass('px-4', 'pt-2', 'pb-4');
     expect(image).toHaveStyle({ width: '510px', height: '408px' });
+    expect(document.querySelector('[data-slot="sftp-preview-image-dimensions"]')).toHaveTextContent('1000 × 800');
   });
 
   it('uses a revocable Blob object URL for audio previews and revokes it on unmount', () => {
@@ -537,7 +538,8 @@ describe('SftpPreviewDialog', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.toggleLineNumbers' }));
-    expect(document.querySelector('[data-slot="sftp-preview-line-numbers"]')).toHaveTextContent('123');
+    const lineNumbers = Array.from(document.querySelectorAll('[data-slot="sftp-preview-line-number"]')).map((node) => node.textContent);
+    expect(lineNumbers).toEqual(['1', '2', '3']);
 
     fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.findInFile' }));
     const searchInput = screen.getByRole('searchbox', { name: 'sftp.preview.findInFile' });
@@ -545,19 +547,206 @@ describe('SftpPreviewDialog', () => {
 
     expect(document.querySelector('[data-slot="sftp-preview-find-count"]')).toHaveTextContent('1/2');
     expect(document.querySelectorAll('mark[data-preview-match]')).toHaveLength(2);
+    const findBar = document.querySelector('[data-slot="sftp-preview-find-bar"]');
+    const inputGroup = findBar?.querySelector('[data-slot="input-group"]');
     const prevButton = screen.getByRole('button', { name: 'sftp.preview.previousMatch' });
     const nextButton = screen.getByRole('button', { name: 'sftp.preview.nextMatch' });
-    expect(searchInput).toHaveClass('h-8');
-    expect(prevButton).toHaveClass('size-8');
-    expect(nextButton).toHaveClass('size-8');
+    expect(findBar).toHaveClass('absolute');
+    expect(inputGroup).toHaveClass('h-6');
+    expect(searchInput).toHaveClass('h-6');
+    expect(prevButton).toHaveClass('size-6');
+    expect(nextButton).toHaveClass('size-6');
 
     fireEvent.click(nextButton);
     expect(document.querySelector('[data-slot="sftp-preview-find-count"]')).toHaveTextContent('2/2');
+
+    // Case-sensitive search toggle
+    fireEvent.change(searchInput, { target: { value: 'Alpha' } });
+    expect(document.querySelector('[data-slot="sftp-preview-find-count"]')).toHaveTextContent('1/2');
+    fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.matchCase' }));
+    expect(document.querySelector('[data-slot="sftp-preview-find-count"]')).toHaveTextContent('sftp.preview.noMatches');
+    fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.matchCase' }));
+
     fireEvent.change(searchInput, { target: { value: 'beta alpha' } });
     expect(document.querySelector('[data-slot="sftp-preview-find-count"]')).toHaveTextContent('1/1');
 
+    // Line numbers and open find bar remain active when line wrap is toggled on
     fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.toggleWrap' }));
-    expect(document.querySelector('[data-slot="sftp-preview-line-numbers"]')).toBeNull();
+    const wrappedLineNumbers = Array.from(document.querySelectorAll('[data-slot="sftp-preview-line-number"]')).map((node) => node.textContent);
+    expect(wrappedLineNumbers).toEqual(['1', '2', '3']);
+    expect(document.querySelector('[data-slot="sftp-preview-find-bar"]')).toBeInTheDocument();
+    expect(screen.getByRole('searchbox', { name: 'sftp.preview.findInFile' })).toHaveValue('beta alpha');
+    expect(document.querySelector('[data-slot="sftp-preview-find-count"]')).toHaveTextContent('1/1');
+  });
+
+  it('does not leak closed-session content on reopen or stale header metadata while switching files', () => {
+    const { rerender } = render(
+      <SftpPreviewDialog
+        open
+        content={response({ path: '/srv/huge.log', name: 'huge.log', content: 'old secret line', size: 20_000_000, truncated: true })}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('old secret line')).toBeInTheDocument();
+    expect(document.querySelector('[data-preview-partial="true"]')).toBeInTheDocument();
+
+    // Switching within the same open session keeps Header metadata matched to the new target.
+    rerender(
+      <SftpPreviewDialog
+        open
+        target={{ path: '/srv/small.txt', name: 'small.txt', size: 12 }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('small.txt')).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="sftp-preview-file-size"]')).toHaveTextContent('12 B');
+    expect(document.querySelector('[data-preview-partial="true"]')).toBeNull();
+
+    // Closing and reopening on a loading target must immediately show loading, never old content.
+    rerender(<SftpPreviewDialog open={false} onClose={vi.fn()} />);
+    rerender(
+      <SftpPreviewDialog
+        open
+        target={{ path: '/srv/next.txt', name: 'next.txt', size: 42 }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('sftp.preview.loading');
+    expect(screen.queryByText('old secret line')).not.toBeInTheDocument();
+  });
+
+  it('preserves line wrap and line numbers across file switches and supports dialog maximize', () => {
+    const { rerender } = render(
+      <SftpPreviewDialog
+        open
+        content={response({ path: '/srv/a.ts', name: 'a.ts', content: 'const a = 1;\nconst b = 2;' })}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(document.querySelector('[data-slot="sftp-preview-language"]')).toHaveTextContent('TypeScript');
+    fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.toggleLineNumbers' }));
+    fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.toggleWrap' }));
+    fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.maximize' }));
+    expect(screen.getByRole('dialog')).toHaveAttribute('data-maximized', 'true');
+
+    rerender(
+      <SftpPreviewDialog
+        open
+        content={response({ path: '/srv/b.ts', name: 'b.ts', content: 'export const c = 3;\nexport const d = 4;\n' })}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'sftp.preview.toggleLineNumbers' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'sftp.preview.toggleWrap' })).toHaveAttribute('aria-pressed', 'true');
+    expect(document.querySelectorAll('[data-slot="sftp-preview-line-number"]')).toHaveLength(3);
+    expect(screen.getByRole('dialog')).toHaveAttribute('data-maximized', 'true');
+  });
+
+  it('shows inline error with retry and file actions without closing the dialog', () => {
+    const onRetry = vi.fn();
+    const openFile = vi.fn().mockResolvedValue(undefined);
+    const saveAs = vi.fn().mockResolvedValue(undefined);
+    render(
+      <SftpPreviewDialog
+        open
+        target={{ path: '/srv/secret.log', name: 'secret.log', size: 120 }}
+        error="Permission denied"
+        onClose={vi.fn()}
+        onRetry={onRetry}
+        fileActions={{
+          isRemote: true,
+          open: openFile,
+          getDefaultApplicationIcon: vi.fn().mockResolvedValue(null),
+          listApplications: vi.fn().mockResolvedValue([]),
+          reveal: vi.fn().mockResolvedValue(undefined),
+          saveAs,
+        }}
+      />,
+    );
+
+    expect(screen.getByText('sftp.preview.loadFailedTitle')).toBeInTheDocument();
+    expect(screen.getByText('Permission denied')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.openExternally' }));
+    expect(openFile).toHaveBeenCalledWith({ path: '/srv/secret.log', name: 'secret.log', size: 120 });
+  });
+
+  it('toggles formatted view for minified JSON files', () => {
+    render(
+      <SftpPreviewDialog
+        open
+        content={response({ path: '/srv/config.json', name: 'config.json', content: '{"host":"srv","port":22}' })}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const formatButton = screen.getByRole('button', { name: 'sftp.preview.formatJson' });
+    expect(formatButton).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByText('1 lines')).toBeInTheDocument();
+
+    fireEvent.click(formatButton);
+    expect(formatButton).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('4 lines')).toBeInTheDocument();
+  });
+
+  it('filters ZIP archive entries via the archive toolbar search input', () => {
+    const archive = zipSync({
+      'README.md': strToU8('# Hello'),
+      'src/index.ts': strToU8('export const ok = true;'),
+    });
+    render(
+      <SftpPreviewDialog
+        open
+        content={response({
+          path: '/srv/bundle.zip',
+          name: 'bundle.zip',
+          content: toBase64(archive),
+          size: archive.length,
+          isText: false,
+          contentEncoding: 'base64',
+        })}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('cell', { name: 'README.md' })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: 'src/index.ts' })).toBeInTheDocument();
+
+    const filterInput = screen.getByRole('searchbox', { name: 'sftp.preview.archive.filterPlaceholder' });
+    fireEvent.change(filterInput, { target: { value: 'index' } });
+    expect(screen.queryByRole('cell', { name: 'README.md' })).not.toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: 'src/index.ts' })).toBeInTheDocument();
+  });
+
+  it('supports image checkerboard toggle, rotation, and 1:1 actual size toggle', () => {
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    render(
+      <SftpPreviewDialog
+        open
+        content={response({
+          path: '/srv/logo.png',
+          name: 'logo.png',
+          content: pngBase64,
+          size: 68,
+          isText: false,
+          contentEncoding: 'base64',
+        })}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const checkerboardBtn = screen.getByRole('button', { name: 'sftp.preview.image.toggleCheckerboard' });
+    fireEvent.click(checkerboardBtn);
+    expect(checkerboardBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(document.querySelector('[data-slot="sftp-preview-image-frame"]')).toHaveClass('sftp-preview-checkerboard');
+
+    fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.image.rotate' }));
+    expect(screen.getByRole('img', { name: 'logo.png' })).toHaveStyle({ transform: 'rotate(90deg)' });
+    expect(screen.getByRole('button', { name: 'sftp.preview.resetZoom' })).toBeEnabled();
   });
 
   it('does not hijack ArrowLeft/ArrowRight navigation when focus is on preview tabs', () => {
@@ -582,5 +771,119 @@ describe('SftpPreviewDialog', () => {
     sourceTab.focus();
     fireEvent.keyDown(sourceTab, { key: 'ArrowRight' });
     expect(onNext).not.toHaveBeenCalled();
+  });
+
+  it('uses compact toolbar height and icon-xs buttons in text, image, and markdown previews', () => {
+    const { rerender } = render(
+      <SftpPreviewDialog
+        open
+        content={response({ path: '/srv/todos.json', name: 'todos.json', content: '{"a":1}' })}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const textToolbarRow = document.querySelector('[data-slot="sftp-preview-toolbar"] > div');
+    expect(textToolbarRow).toHaveClass('min-h-8');
+    for (const label of [
+      'sftp.preview.formatJson',
+      'sftp.preview.findInFile',
+      'sftp.preview.toggleLineNumbers',
+      'sftp.preview.toggleWrap',
+      'sftp.preview.copyContent',
+    ]) {
+      expect(screen.getByRole('button', { name: label })).toHaveClass('size-6');
+    }
+
+    rerender(
+      <SftpPreviewDialog
+        open
+        content={response({
+          path: '/srv/photo.png',
+          name: 'photo.png',
+          content: 'iVBORw0KGgo=',
+          size: 8,
+          isText: false,
+          contentEncoding: 'base64',
+        })}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const imageToolbarRow = document.querySelector('[data-slot="sftp-preview-toolbar"] > div');
+    expect(imageToolbarRow).toHaveClass('min-h-8');
+    for (const label of ['sftp.preview.zoomOut', 'sftp.preview.zoomIn', 'sftp.preview.resetZoom']) {
+      expect(screen.getByRole('button', { name: label })).toHaveClass('size-6');
+    }
+
+    rerender(
+      <SftpPreviewDialog
+        open
+        content={response({ path: '/srv/README.md', name: 'README.md', content: '# Title' })}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const markdownToolbarRow = document.querySelector('[data-slot="sftp-preview-toolbar"] > div');
+    expect(markdownToolbarRow).toHaveClass('min-h-9');
+    expect(screen.getByRole('button', { name: 'sftp.preview.copyContent' })).toHaveClass('size-6');
+  });
+
+  it('aligns toolbar and code horizontal padding with header and applies active fill to toggle buttons', () => {
+    const { rerender } = render(
+      <SftpPreviewDialog
+        open
+        content={response({ path: '/srv/todos.json', name: 'todos.json', content: '{"a":1}' })}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const toolbarRow = document.querySelector('[data-slot="sftp-preview-toolbar"] > div');
+    expect(toolbarRow).toHaveClass('px-3');
+    expect(toolbarRow).not.toHaveClass('px-4', '@min-xl/preview:px-6');
+    expect(document.querySelector('pre')).toHaveClass('px-3');
+
+    const lineNumbersButton = screen.getByRole('button', { name: 'sftp.preview.toggleLineNumbers' });
+    const wrapButton = screen.getByRole('button', { name: 'sftp.preview.toggleWrap' });
+    const formatButton = screen.getByRole('button', { name: 'sftp.preview.formatJson' });
+    const findButton = screen.getByRole('button', { name: 'sftp.preview.findInFile' });
+
+    for (const button of [lineNumbersButton, wrapButton, formatButton, findButton]) {
+      expect(button).toHaveAttribute('aria-pressed', 'false');
+      expect(button).not.toHaveClass('bg-primary/12');
+    }
+
+    fireEvent.click(lineNumbersButton);
+    fireEvent.click(wrapButton);
+    fireEvent.click(formatButton);
+    fireEvent.click(findButton);
+
+    for (const button of [lineNumbersButton, wrapButton, formatButton, findButton]) {
+      expect(button).toHaveAttribute('aria-pressed', 'true');
+      expect(button).toHaveClass('bg-primary/12', 'text-primary');
+    }
+
+    expect(document.querySelector('[data-slot="sftp-preview-find-bar"]')).toHaveClass('right-3');
+    expect(document.querySelector('[data-slot="sftp-preview-line-numbers"] code')).toHaveClass('px-3');
+
+    rerender(
+      <SftpPreviewDialog
+        open
+        content={response({
+          path: '/srv/logo.png',
+          name: 'logo.png',
+          content: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+          size: 68,
+          isText: false,
+          contentEncoding: 'base64',
+        })}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const checkerboardButton = screen.getByRole('button', { name: 'sftp.preview.image.toggleCheckerboard' });
+    expect(checkerboardButton).not.toHaveClass('bg-primary/12');
+    fireEvent.click(checkerboardButton);
+    expect(checkerboardButton).toHaveAttribute('aria-pressed', 'true');
+    expect(checkerboardButton).toHaveClass('bg-primary/12', 'text-primary');
   });
 });

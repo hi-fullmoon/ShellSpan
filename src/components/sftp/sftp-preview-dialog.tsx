@@ -14,24 +14,52 @@ import { createPreviewDataUrl, formatHexPreviewRows, getFileExtension, getSftpPr
 import { decodePreviewBase64 } from '@/lib/sftp/sftp-rich-preview';
 import { cn } from '@/lib/utils';
 import type { ReadRemoteFileResponse } from '@/types';
-import { BinaryIcon, ChevronLeftIcon, ChevronRightIcon, FileIcon, RotateCcwIcon, XIcon, ZoomInIcon, ZoomOutIcon } from 'lucide-react';
+import {
+  BinaryIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ExternalLinkIcon,
+  FileIcon,
+  Grid2x2Icon,
+  Maximize2Icon,
+  Minimize2Icon,
+  RefreshCwIcon,
+  RotateCcwIcon,
+  RotateCwIcon,
+  SaveIcon,
+  ScanIcon,
+  XIcon,
+  ZoomInIcon,
+  ZoomOutIcon,
+} from 'lucide-react';
 import { SftpDialogBody, SftpDialogContent } from './sftp-dialog-layout';
 import { SftpPreviewOpenControls } from './sftp-preview-file-actions';
 import { SftpPdfPreview } from './sftp-pdf-preview';
-import { sftpPreviewContentClassName, SftpPreviewNotice, SftpPreviewPage, SftpPreviewScrollArea, SftpPreviewTable, SftpPreviewToolbar } from './sftp-preview-layout';
+import {
+  sftpPreviewContentClassName,
+  SftpPreviewNotice,
+  SftpPreviewPage,
+  SftpPreviewScrollArea,
+  SftpPreviewTable,
+  SftpPreviewToolbar,
+  sftpPreviewToolbarToggleActiveClassName,
+} from './sftp-preview-layout';
 import {
   ArchivePreview,
   MarkdownPreview,
   OfficeDocumentPreview,
   PlainTextPreview,
   StructuredDataPreview,
+  type TextPreviewPreferences,
 } from './sftp-rich-preview';
 
 export interface SftpPreviewDialogProps {
   target?: SftpPreviewTarget;
   content?: ReadRemoteFileResponse;
+  error?: string;
   open: boolean;
   onClose: () => void;
+  onRetry?: () => void;
   fileActions?: SftpPreviewFileActions;
   navigation?: SftpPreviewNavigation;
 }
@@ -40,7 +68,13 @@ interface PreviewRendererProps {
   content: ReadRemoteFileResponse;
   descriptor: SftpPreviewDescriptor;
   active: boolean;
+  textPreferences: TextPreviewPreferences;
+  noticeActions?: React.ReactNode;
 }
+
+const TRANSPARENT_IMAGE_EXTENSIONS = new Set(['png', 'svg', 'webp', 'gif', 'ico', 'avif', 'apng']);
+const HEX_PREVIEW_BYTE_LIMIT = 4096;
+const SWITCH_SPINNER_DELAY_MS = 120;
 
 function isEditableOrInteractiveTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -51,28 +85,50 @@ function isEditableOrInteractiveTarget(target: EventTarget | null): boolean {
   return Boolean(target.closest('[role="tab"], [role="menuitem"], [role="listbox"]'));
 }
 
-const MediaUnavailable: React.FC = () => {
+const MediaUnavailable: React.FC<{ actions?: React.ReactNode }> = ({ actions }) => {
   const { t } = useI18n();
   return (
     <SftpPreviewNotice
       title={t('sftp.preview.mediaUnavailableTitle')}
       description={t('sftp.preview.mediaUnavailableDescription')}
+      actions={actions}
     />
   );
 };
 
-const ImagePreview: React.FC<{ dataUrl: string; name: string; active: boolean }> = ({ dataUrl, name, active }) => {
+const ImagePreview: React.FC<{
+  dataUrl: string;
+  name: string;
+  extension: string;
+  active: boolean;
+  noticeActions?: React.ReactNode;
+}> = ({ dataUrl, name, extension, active, noticeActions }) => {
   const { t } = useI18n();
   const [zoom, setZoom] = useState(1);
+  const [fitMode, setFitMode] = useState<'fit' | 'actual'>('fit');
+  const [rotation, setRotation] = useState<0 | 90 | 180 | 270>(0);
+  const [checkerboard, setCheckerboard] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number }>();
   const [renderedSize, setRenderedSize] = useState<{ width: number; height: number }>();
   const viewportRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
+  const dragStateRef = useRef<{ startX: number; startY: number; scrollLeft: number; scrollTop: number } | null>(null);
+  const supportsTransparency = TRANSPARENT_IMAGE_EXTENSIONS.has(extension);
 
   const fitImageToViewport = useCallback((image: HTMLImageElement) => {
     const sourceWidth = image.naturalWidth || image.clientWidth;
     const sourceHeight = image.naturalHeight || image.clientHeight;
     if (sourceWidth <= 0 || sourceHeight <= 0) return;
+
+    if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+      setNaturalSize((current) =>
+        current && current.width === image.naturalWidth && current.height === image.naturalHeight
+          ? current
+          : { width: image.naturalWidth, height: image.naturalHeight },
+      );
+    }
 
     // Reserve 16 px on each side, 8 px above, and 16 px below the fitted image.
     const viewportWidth = viewportRef.current?.clientWidth ?? 0;
@@ -88,7 +144,11 @@ const ImagePreview: React.FC<{ dataUrl: string; name: string; active: boolean }>
 
   useEffect(() => {
     setZoom(1);
+    setFitMode('fit');
+    setRotation(0);
+    setCheckerboard(false);
     setFailed(false);
+    setNaturalSize(undefined);
     setRenderedSize(undefined);
   }, [dataUrl]);
 
@@ -131,72 +191,237 @@ const ImagePreview: React.FC<{ dataUrl: string; name: string; active: boolean }>
         setZoom((value) => Math.max(0.25, Number((value - 0.25).toFixed(2))));
       } else if (event.key === '0') {
         event.preventDefault();
+        setFitMode('fit');
         setZoom(1);
+        setRotation(0);
+      } else if (event.key === '1') {
+        event.preventDefault();
+        setFitMode((mode) => (mode === 'actual' ? 'fit' : 'actual'));
+        setZoom(1);
+      } else if (event.key.toLowerCase() === 'r') {
+        event.preventDefault();
+        setRotation((deg) => ((deg + 90) % 360) as 0 | 90 | 180 | 270);
       }
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [active]);
 
-  if (failed) return <MediaUnavailable />;
+  if (failed) return <MediaUnavailable actions={noticeActions} />;
+
+  const baseSize = fitMode === 'actual' && naturalSize ? naturalSize : renderedSize;
+  const displayWidth = baseSize ? Math.max(1, Math.round(baseSize.width * zoom)) : undefined;
+  const displayHeight = baseSize ? Math.max(1, Math.round(baseSize.height * zoom)) : undefined;
+  const effectivePercent = naturalSize && displayWidth
+    ? Math.round((displayWidth / naturalSize.width) * 100)
+    : Math.round(zoom * 100);
+  const isRotatedQuarter = rotation === 90 || rotation === 270;
+  const frameWidth = isRotatedQuarter ? displayHeight : displayWidth;
+  const frameHeight = isRotatedQuarter ? displayWidth : displayHeight;
+  const isDefaultView = fitMode === 'fit' && zoom === 1 && rotation === 0;
+  const canPan = zoom > 1 || fitMode === 'actual';
+
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    const viewport = viewportRef.current;
+    if (!viewport || event.button !== 0) return;
+    if (viewport.scrollWidth <= viewport.clientWidth && viewport.scrollHeight <= viewport.clientHeight) return;
+    dragStateRef.current = {
+      startX: event.clientX,
+      startY: event.clientY,
+      scrollLeft: viewport.scrollLeft,
+      scrollTop: viewport.scrollTop,
+    };
+    setDragging(true);
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+
+  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragStateRef.current;
+    const viewport = viewportRef.current;
+    if (!drag || !viewport) return;
+    viewport.scrollLeft = drag.scrollLeft - (event.clientX - drag.startX);
+    viewport.scrollTop = drag.scrollTop - (event.clientY - drag.startY);
+  };
+
+  const handlePointerEnd = () => {
+    if (!dragStateRef.current) return;
+    dragStateRef.current = null;
+    setDragging(false);
+  };
 
   return (
     <>
-      <SftpPreviewToolbar>
-        <span className="tabular-nums">{Math.round(zoom * 100)}%</span>
+      <SftpPreviewToolbar size="sm">
+        <div className="flex min-w-0 items-center gap-1.5 tabular-nums">
+          {naturalSize && (
+            <>
+              <span data-slot="sftp-preview-image-dimensions" className="hidden truncate @min-sm/preview:inline">
+                {`${naturalSize.width} × ${naturalSize.height}`}
+              </span>
+              <span aria-hidden="true" className="hidden text-muted-foreground/50 @min-sm/preview:inline">·</span>
+            </>
+          )}
+          <span data-slot="sftp-preview-image-zoom">{effectivePercent}%</span>
+        </div>
         <div className="flex shrink-0 items-center gap-1">
+          {supportsTransparency && (
+            <Tooltip>
+              <TooltipTrigger render={
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  className={cn('[&_svg]:size-3.5', checkerboard && sftpPreviewToolbarToggleActiveClassName)}
+                  aria-pressed={checkerboard}
+                  onClick={() => setCheckerboard((value) => !value)}
+                />
+              }>
+                <Grid2x2Icon />
+                <span className="sr-only">{t('sftp.preview.image.toggleCheckerboard')}</span>
+              </TooltipTrigger>
+              <TooltipContent>{t('sftp.preview.image.toggleCheckerboard')}</TooltipContent>
+            </Tooltip>
+          )}
           <Tooltip>
             <TooltipTrigger render={
               <Button
                 variant="ghost"
-                size="icon-sm"
-                onClick={() => setZoom((value) => Math.max(0.25, value - 0.25))}
+                size="icon-xs"
+                className="[&_svg]:size-3.5"
+                onClick={() => setRotation((deg) => ((deg + 90) % 360) as 0 | 90 | 180 | 270)}
+              />
+            }>
+              <RotateCwIcon />
+              <span className="sr-only">{t('sftp.preview.image.rotate')}</span>
+            </TooltipTrigger>
+            <TooltipContent>{`${t('sftp.preview.image.rotate')} (R)`}</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                className={cn('[&_svg]:size-3.5', fitMode === 'actual' && sftpPreviewToolbarToggleActiveClassName)}
+                aria-pressed={fitMode === 'actual'}
+                disabled={!naturalSize}
+                onClick={() => {
+                  setFitMode((mode) => (mode === 'actual' ? 'fit' : 'actual'));
+                  setZoom(1);
+                }}
+              />
+            }>
+              <ScanIcon />
+              <span className="sr-only">{t('sftp.preview.image.actualSize')}</span>
+            </TooltipTrigger>
+            <TooltipContent>{`${t('sftp.preview.image.actualSize')} (1)`}</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                className="[&_svg]:size-3.5"
+                onClick={() => setZoom((value) => Math.max(0.25, Number((value - 0.25).toFixed(2))))}
                 disabled={zoom <= 0.25}
               />
             }>
               <ZoomOutIcon />
               <span className="sr-only">{t('sftp.preview.zoomOut')}</span>
             </TooltipTrigger>
-            <TooltipContent>{t('sftp.preview.zoomOut')}</TooltipContent>
+            <TooltipContent>{`${t('sftp.preview.zoomOut')} (-)`}</TooltipContent>
           </Tooltip>
           <Tooltip>
             <TooltipTrigger render={
-              <Button variant="ghost" size="icon-sm" onClick={() => setZoom((value) => Math.min(4, value + 0.25))} disabled={zoom >= 4} />
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                className="[&_svg]:size-3.5"
+                onClick={() => setZoom((value) => Math.min(4, Number((value + 0.25).toFixed(2))))}
+                disabled={zoom >= 4}
+              />
             }>
               <ZoomInIcon />
               <span className="sr-only">{t('sftp.preview.zoomIn')}</span>
             </TooltipTrigger>
-            <TooltipContent>{t('sftp.preview.zoomIn')}</TooltipContent>
+            <TooltipContent>{`${t('sftp.preview.zoomIn')} (+)`}</TooltipContent>
           </Tooltip>
           <Tooltip>
-            <TooltipTrigger render={<Button variant="ghost" size="icon-sm" onClick={() => setZoom(1)} disabled={zoom === 1} />}>
+            <TooltipTrigger render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                className="[&_svg]:size-3.5"
+                onClick={() => {
+                  setFitMode('fit');
+                  setZoom(1);
+                  setRotation(0);
+                }}
+                disabled={isDefaultView}
+              />
+            }>
               <RotateCcwIcon />
               <span className="sr-only">{t('sftp.preview.resetZoom')}</span>
             </TooltipTrigger>
-            <TooltipContent>{t('sftp.preview.resetZoom')}</TooltipContent>
+            <TooltipContent>{`${t('sftp.preview.resetZoom')} (0)`}</TooltipContent>
           </Tooltip>
         </div>
       </SftpPreviewToolbar>
       <SftpPreviewScrollArea viewportRef={viewportRef} horizontal>
-        <div className="grid min-h-full w-max min-w-full place-items-center px-4 pt-2 pb-4">
+        <div
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerEnd}
+          onPointerCancel={handlePointerEnd}
+          className={cn(
+            'grid min-h-full w-max min-w-full place-items-center px-4 pt-2 pb-4',
+            canPan && (dragging ? 'cursor-grabbing select-none' : 'cursor-grab'),
+          )}
+        >
           {dataUrl ? (
-            <img
-              ref={imageRef}
-              src={dataUrl}
-              alt={name}
-              onError={() => setFailed(true)}
-              onLoad={(event) => fitImageToViewport(event.currentTarget)}
-              onDoubleClick={() => setZoom((value) => (value === 1 ? 2 : 1))}
-              className={cn('block cursor-zoom-in rounded-md object-contain shadow-sm', zoom > 1 && 'cursor-zoom-out', renderedSize ? 'max-h-none max-w-none' : 'max-h-[60vh] max-w-full')}
+            <div
+              data-slot="sftp-preview-image-frame"
+              className={cn(
+                'relative flex items-center justify-center rounded-md',
+                checkerboard && 'sftp-preview-checkerboard ring-1 ring-app-border/60',
+              )}
               style={
-                renderedSize
-                  ? {
-                      width: renderedSize.width * zoom,
-                      height: renderedSize.height * zoom,
-                    }
+                frameWidth && frameHeight
+                  ? { width: frameWidth, height: frameHeight }
                   : undefined
               }
-            />
+            >
+              <img
+                ref={imageRef}
+                src={dataUrl}
+                alt={name}
+                draggable={false}
+                onError={() => setFailed(true)}
+                onLoad={(event) => fitImageToViewport(event.currentTarget)}
+                onDoubleClick={() => {
+                  if (fitMode === 'fit' && zoom === 1) {
+                    setZoom(2);
+                  } else {
+                    setFitMode('fit');
+                    setZoom(1);
+                  }
+                }}
+                className={cn(
+                  'block rounded-md object-contain shadow-sm',
+                  !canPan && 'cursor-zoom-in',
+                  displayWidth && displayHeight ? 'max-h-none max-w-none' : 'max-h-[60vh] max-w-full',
+                )}
+                style={
+                  displayWidth && displayHeight
+                    ? {
+                        width: displayWidth,
+                        height: displayHeight,
+                        transform: rotation ? `rotate(${rotation}deg)` : undefined,
+                      }
+                    : rotation
+                      ? { transform: `rotate(${rotation}deg)` }
+                      : undefined
+                }
+              />
+            </div>
           ) : null}
         </div>
       </SftpPreviewScrollArea>
@@ -204,10 +429,15 @@ const ImagePreview: React.FC<{ dataUrl: string; name: string; active: boolean }>
   );
 };
 
-const MediaPreview: React.FC<{ dataUrl: string; kind: 'audio' | 'video'; name: string }> = ({ dataUrl, kind, name }) => {
+const MediaPreview: React.FC<{
+  dataUrl: string;
+  kind: 'audio' | 'video';
+  name: string;
+  noticeActions?: React.ReactNode;
+}> = ({ dataUrl, kind, name, noticeActions }) => {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [dataUrl]);
-  if (failed) return <MediaUnavailable />;
+  if (failed) return <MediaUnavailable actions={noticeActions} />;
   if (!dataUrl) return null;
 
   return (
@@ -221,11 +451,19 @@ const MediaPreview: React.FC<{ dataUrl: string; kind: 'audio' | 'video'; name: s
   );
 };
 
-const BinaryPreview: React.FC<{ content: string; isArchive: boolean }> = ({ content, isArchive }) => {
+const BinaryPreview: React.FC<{ content: string; isArchive: boolean; totalSize?: number }> = ({
+  content,
+  isArchive,
+  totalSize,
+}) => {
   const { t } = useI18n();
   const titleId = useId();
   const descriptionId = useId();
-  const rows = useMemo(() => formatHexPreviewRows(content), [content]);
+  const rows = useMemo(() => formatHexPreviewRows(content, HEX_PREVIEW_BYTE_LIMIT), [content]);
+  const description = totalSize !== undefined && totalSize > HEX_PREVIEW_BYTE_LIMIT
+    ? t('sftp.preview.hexDescriptionPartial', { total: formatSize(totalSize) })
+    : t('sftp.preview.hexDescription');
+
   return (
     <SftpPreviewScrollArea className="bg-app-surface" horizontal size="default">
       <div className="mx-auto max-w-3xl @min-4xl/preview:px-6">
@@ -235,7 +473,7 @@ const BinaryPreview: React.FC<{ content: string; isArchive: boolean }> = ({ cont
             <h2 id={titleId} className="text-sm font-medium">
               {isArchive ? t('sftp.preview.archiveTitle') : t('sftp.preview.binaryTitle')}
             </h2>
-            <p id={descriptionId} className="text-xs text-muted-foreground">{t('sftp.preview.hexDescription')}</p>
+            <p id={descriptionId} className="text-xs text-muted-foreground">{description}</p>
           </div>
         </div>
         <SftpPreviewTable className="min-w-max" aria-labelledby={titleId} aria-describedby={descriptionId}>
@@ -261,7 +499,7 @@ const BinaryPreview: React.FC<{ content: string; isArchive: boolean }> = ({ cont
   );
 };
 
-const FontPreview: React.FC<{ dataUrl: string }> = ({ dataUrl }) => {
+const FontPreview: React.FC<{ dataUrl: string; noticeActions?: React.ReactNode }> = ({ dataUrl, noticeActions }) => {
   const { t } = useI18n();
   const [family, setFamily] = useState<string>();
   const [failed, setFailed] = useState(false);
@@ -292,7 +530,7 @@ const FontPreview: React.FC<{ dataUrl: string }> = ({ dataUrl }) => {
     };
   }, [dataUrl]);
 
-  if (failed) return <MediaUnavailable />;
+  if (failed) return <MediaUnavailable actions={noticeActions} />;
   return (
     <SftpPreviewScrollArea>
       <SftpPreviewPage className="gap-5 wrap-anywhere" style={{ fontFamily: family }}>
@@ -378,7 +616,13 @@ function usePreviewMediaUrl(
   return { url: '', failed: false };
 }
 
-const PreviewRenderer: React.FC<PreviewRendererProps> = ({ content, descriptor, active }) => {
+const PreviewRenderer: React.FC<PreviewRendererProps> = ({
+  content,
+  descriptor,
+  active,
+  textPreferences,
+  noticeActions,
+}) => {
   const { t } = useI18n();
   const { url: dataUrl, failed: mediaFailed } = usePreviewMediaUrl(content, descriptor);
   if (descriptor.kind === 'unavailable') {
@@ -386,40 +630,90 @@ const PreviewRenderer: React.FC<PreviewRendererProps> = ({ content, descriptor, 
       <SftpPreviewNotice
         title={t('sftp.preview.tooLargeTitle')}
         description={t('sftp.preview.tooLargeDescription')}
+        actions={noticeActions}
       />
     );
   }
-  if (descriptor.kind === 'text') return <PlainTextPreview content={content.content} fileName={content.name} active={active} />;
-  if (descriptor.kind === 'markdown') return <MarkdownPreview content={content.content} fileName={content.name} active={active} />;
-  if (descriptor.kind === 'data') return <StructuredDataPreview content={content.content} extension={descriptor.extension} fileName={content.name} active={active} />;
+  if (descriptor.kind === 'text') {
+    return <PlainTextPreview content={content.content} fileName={content.name} active={active} preferences={textPreferences} />;
+  }
+  if (descriptor.kind === 'markdown') {
+    return <MarkdownPreview content={content.content} fileName={content.name} active={active} preferences={textPreferences} />;
+  }
+  if (descriptor.kind === 'data') {
+    return (
+      <StructuredDataPreview
+        content={content.content}
+        extension={descriptor.extension}
+        fileName={content.name}
+        active={active}
+        preferences={textPreferences}
+      />
+    );
+  }
   if (descriptor.kind === 'image') {
-    return mediaFailed ? <MediaUnavailable /> : <ImagePreview dataUrl={dataUrl} name={content.name} active={active} />;
+    return mediaFailed ? (
+      <MediaUnavailable actions={noticeActions} />
+    ) : (
+      <ImagePreview
+        dataUrl={dataUrl}
+        name={content.name}
+        extension={descriptor.extension}
+        active={active}
+        noticeActions={noticeActions}
+      />
+    );
   }
   if (descriptor.kind === 'audio' || descriptor.kind === 'video') {
-    return mediaFailed ? <MediaUnavailable /> : <MediaPreview dataUrl={dataUrl} kind={descriptor.kind} name={content.name} />;
+    return mediaFailed ? (
+      <MediaUnavailable actions={noticeActions} />
+    ) : (
+      <MediaPreview dataUrl={dataUrl} kind={descriptor.kind} name={content.name} noticeActions={noticeActions} />
+    );
   }
   if (descriptor.kind === 'pdf') {
-    return <SftpPdfPreview content={content.content} name={content.name} active={active} />;
+    return <SftpPdfPreview content={content.content} name={content.name} active={active} noticeActions={noticeActions} />;
   }
-  if (descriptor.kind === 'font') return <FontPreview dataUrl={dataUrl} />;
+  if (descriptor.kind === 'font') return <FontPreview dataUrl={dataUrl} noticeActions={noticeActions} />;
   if (descriptor.kind === 'document' || descriptor.kind === 'spreadsheet' || descriptor.kind === 'presentation') {
-    return <OfficeDocumentPreview content={content.content} extension={descriptor.extension} />;
+    return <OfficeDocumentPreview content={content.content} extension={descriptor.extension} noticeActions={noticeActions} />;
   }
   if (descriptor.kind === 'archive') {
     return (
       <ArchivePreview
         content={content.content}
         extension={descriptor.extension}
-        fallback={<BinaryPreview content={content.content} isArchive />}
+        fallback={<BinaryPreview content={content.content} isArchive totalSize={content.size} />}
       />
     );
   }
-  return <BinaryPreview content={content.content} isArchive={false} />;
+  return <BinaryPreview content={content.content} isArchive={false} totalSize={content.size} />;
 };
 
-export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({ target, content, open, onClose, fileActions, navigation }) => {
+export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
+  target,
+  content,
+  error,
+  open,
+  onClose,
+  onRetry,
+  fileActions,
+  navigation,
+}) => {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const [wrap, setWrap] = useState(false);
+  const [showLineNumbers, setShowLineNumbers] = useState(false);
+  const [maximized, setMaximized] = useState(false);
+  const [showSwitchSpinner, setShowSwitchSpinner] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      setWrap(false);
+      setShowLineNumbers(false);
+      setMaximized(false);
+    }
+  }, [open]);
 
   useEffect(() => {
     if (!open || !navigation) return undefined;
@@ -438,6 +732,7 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({ target, co
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [navigation, open]);
+
   const liveTarget = useMemo(
     () => target ?? (content ? { path: content.path, name: content.name, size: content.size } : undefined),
     [content, target],
@@ -461,28 +756,86 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({ target, co
     }, () => undefined);
     return () => { current = false; };
   }, [lookupDefaultIcon, open, previewName, previewPath]);
+
+  const wasOpenRef = useRef(false);
+  const sessionLoadedRef = useRef(false);
+  if (!open) {
+    wasOpenRef.current = false;
+    sessionLoadedRef.current = false;
+  } else if (!wasOpenRef.current) {
+    wasOpenRef.current = true;
+    sessionLoadedRef.current = content !== undefined;
+  } else if (content !== undefined) {
+    sessionLoadedRef.current = true;
+  }
+
   const displayContent = useLastValue(content);
-  const loading = target !== undefined && content === undefined;
-  const resolvedContent = loading ? undefined : displayContent;
+  const loading = target !== undefined && content === undefined && error === undefined;
+  const hasPreviousContent = open
+    && sessionLoadedRef.current
+    && displayContent !== undefined
+    && displayContent.path !== target?.path;
+
+  useEffect(() => {
+    if (!loading || !hasPreviousContent) {
+      setShowSwitchSpinner(false);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      setShowSwitchSpinner(true);
+    }, SWITCH_SPINNER_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [hasPreviousContent, loading, target?.path]);
+
+  const shouldRenderSpinner = loading && (!hasPreviousContent || showSwitchSpinner);
+  const resolvedContent = shouldRenderSpinner || error !== undefined ? undefined : displayContent;
   const descriptor = useMemo(
     () => (resolvedContent ? getSftpPreviewDescriptor(resolvedContent.name, resolvedContent.contentEncoding) : undefined),
     [resolvedContent],
   );
+  const textPreferences = useMemo<TextPreviewPreferences>(
+    () => ({
+      wrap,
+      onWrapChange: setWrap,
+      showLineNumbers,
+      onShowLineNumbersChange: setShowLineNumbers,
+    }),
+    [showLineNumbers, wrap],
+  );
 
-  if (!displayTarget || (!loading && (!resolvedContent || !descriptor))) return null;
-  const FileTypeIcon = descriptor?.icon ?? FileIcon;
-  const extension = descriptor?.extension ?? getFileExtension(displayTarget.name);
+  if (!displayTarget || (!loading && error === undefined && (!resolvedContent || !descriptor))) return null;
+  const matchingContent = resolvedContent?.path === displayTarget.path ? resolvedContent : undefined;
+  const headerDescriptor = matchingContent ? descriptor : undefined;
+  const FileTypeIcon = headerDescriptor?.icon ?? FileIcon;
+  const extension = headerDescriptor?.extension ?? getFileExtension(displayTarget.name);
   const extensionLabel = extension
     ? extension.toUpperCase()
-    : descriptor ? t(`sftp.preview.kind.${descriptor.kind}`) : t('sftp.preview.loading');
-  const displaySize = resolvedContent?.size ?? displayTarget.size;
+    : headerDescriptor ? t(`sftp.preview.kind.${headerDescriptor.kind}`) : t('sftp.preview.loading');
+  const displaySize = matchingContent?.size ?? displayTarget.size;
   const formattedSize = displaySize !== undefined ? formatSize(Number(displaySize)) : undefined;
-  const isPartial = resolvedContent?.truncated && resolvedContent.contentEncoding !== 'none';
+  const isPartial = Boolean(matchingContent?.truncated && matchingContent.contentEncoding !== 'none');
   const icon = defaultApplicationIcon?.path === displayTarget.path && defaultApplicationIcon.name === displayTarget.name
     && defaultApplicationIcon.lookup === lookupDefaultIcon ? defaultApplicationIcon.icon : undefined;
   const fileActionControls = fileActions && (
     <SftpPreviewOpenControls key={displayTarget.path} target={displayTarget} actions={fileActions} defaultIcon={icon} />
   );
+
+  const noticeActions = fileActions ? (
+    <>
+      <Button type="button" variant="outline" size="sm" onClick={() => void fileActions.open(displayTarget)}>
+        <ExternalLinkIcon aria-hidden="true" />
+        {t('sftp.preview.openExternally')}
+      </Button>
+      <Button type="button" variant="outline" size="sm" onClick={() => void fileActions.saveAs(displayTarget)}>
+        <SaveIcon aria-hidden="true" />
+        {t('sftp.preview.saveAs')}
+      </Button>
+    </>
+  ) : undefined;
+
+  const loadingTitle = fileActions?.isRemote === false
+    ? t('sftp.preview.loadingLocal')
+    : t('sftp.preview.loading');
 
   return (
     <Dialog
@@ -495,7 +848,13 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({ target, co
         ref={dialogRef}
         initialFocus={dialogRef}
         showCloseButton={false}
-        className="h-[90vh] max-h-[calc(100vh-2rem)] max-w-6xl rounded-lg"
+        data-maximized={maximized ? 'true' : 'false'}
+        className={cn(
+          'rounded-lg transition-[max-width,height,width] duration-150',
+          maximized
+            ? 'h-[calc(100vh-1.5rem)] max-h-[calc(100vh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-none'
+            : 'h-[90vh] max-h-[calc(100vh-2rem)] max-w-6xl',
+        )}
       >
         <DialogHeader className="shrink-0 gap-1.5 px-3 pt-3 pb-2.5">
           <div className="flex min-w-0 items-center gap-2">
@@ -522,7 +881,7 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({ target, co
                   >
                     <ChevronLeftIcon aria-hidden="true" />
                   </TooltipTrigger>
-                  <TooltipContent>{t('sftp.preview.previousFile')}</TooltipContent>
+                  <TooltipContent>{`${t('sftp.preview.previousFile')} (←)`}</TooltipContent>
                 </Tooltip>
                 <span className="px-1 text-xs text-muted-foreground tabular-nums">
                   {navigation.index + 1}/{navigation.total}
@@ -541,25 +900,52 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({ target, co
                   >
                     <ChevronRightIcon aria-hidden="true" />
                   </TooltipTrigger>
-                  <TooltipContent>{t('sftp.preview.nextFile')}</TooltipContent>
+                  <TooltipContent>{`${t('sftp.preview.nextFile')} (→)`}</TooltipContent>
                 </Tooltip>
               </div>
             )}
             {fileActionControls}
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="shrink-0"
+                    aria-pressed={maximized}
+                    onClick={() => setMaximized((value) => !value)}
+                    aria-label={t(maximized ? 'sftp.preview.restoreSize' : 'sftp.preview.maximize')}
+                  />
+                }
+              >
+                {maximized ? <Minimize2Icon aria-hidden="true" /> : <Maximize2Icon aria-hidden="true" />}
+              </TooltipTrigger>
+              <TooltipContent>{t(maximized ? 'sftp.preview.restoreSize' : 'sftp.preview.maximize')}</TooltipContent>
+            </Tooltip>
             <DialogClose render={<Button variant="ghost" size="icon-sm" className="shrink-0" />}>
               <XIcon />
               <span className="sr-only">{t('common.close')}</span>
             </DialogClose>
           </div>
           <div className="flex min-w-0 items-center gap-2">
-            <DialogDescription className="min-w-0 truncate text-xs leading-5">
-              <Tooltip>
-                <TooltipTrigger render={<span className="block truncate" />}>
-                  {displayTarget.path}
-                </TooltipTrigger>
-                <TooltipContent className="max-w-md break-all">{displayTarget.path}</TooltipContent>
-              </Tooltip>
-            </DialogDescription>
+            <div className="flex min-w-0 flex-1 items-center gap-1">
+              <DialogDescription className="min-w-0 truncate text-xs leading-5">
+                <Tooltip>
+                  <TooltipTrigger render={<span className="block truncate" />}>
+                    {displayTarget.path}
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-md break-all">{displayTarget.path}</TooltipContent>
+                </Tooltip>
+              </DialogDescription>
+              <CopyButton
+                text={displayTarget.path}
+                label={t('sftp.contextMenu.copyPath')}
+                iconOnly
+                size="icon-xs"
+                className="shrink-0"
+              />
+            </div>
             <div data-slot="sftp-preview-metadata" className="flex min-w-0 max-w-[65%] shrink-0 items-center gap-2">
               <Badge variant="secondary" className="min-w-0 shrink">
                 <span className="min-w-0 truncate">{extensionLabel}</span>
@@ -580,31 +966,54 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({ target, co
                 </Tooltip>
               )}
             </div>
-            <CopyButton
-              text={displayTarget.path}
-              label={t('sftp.contextMenu.copyPath')}
-              iconOnly
-              size="icon-xs"
-              className="ml-auto shrink-0"
-            />
           </div>
         </DialogHeader>
         <SftpDialogBody
           data-slot="sftp-preview-surface"
           className="@container/preview flex-1 gap-0 overflow-hidden border-t border-app-border/65 bg-app-bg p-0"
         >
-          {loading ? (
+          {error !== undefined ? (
+            <SftpPreviewNotice
+              title={t('sftp.preview.loadFailedTitle')}
+              description={error}
+              actions={
+                <>
+                  {onRetry && (
+                    <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+                      <RefreshCwIcon aria-hidden="true" />
+                      {t('common.retry')}
+                    </Button>
+                  )}
+                  {noticeActions}
+                </>
+              }
+            />
+          ) : shouldRenderSpinner ? (
             <SftpPreviewScrollArea>
               <div className="flex min-h-full items-center justify-center pt-2" role="status">
                 <EmptyState
-                  title={t('sftp.preview.loading')}
+                  title={loadingTitle}
                   description={t('sftp.preview.loadingDescription')}
                   icon={<Spinner className="text-primary" size={24} aria-hidden="true" />}
                 />
               </div>
             </SftpPreviewScrollArea>
           ) : resolvedContent && descriptor && (
-            <PreviewRenderer key={resolvedContent.path} content={resolvedContent} descriptor={descriptor} active={open} />
+            <div
+              className={cn(
+                'flex min-h-0 flex-1 flex-col overflow-hidden transition-opacity duration-100',
+                loading && 'pointer-events-none opacity-60',
+              )}
+            >
+              <PreviewRenderer
+                key={resolvedContent.path}
+                content={resolvedContent}
+                descriptor={descriptor}
+                active={open && !loading}
+                textPreferences={textPreferences}
+                noticeActions={noticeActions}
+              />
+            </div>
           )}
         </SftpDialogBody>
       </SftpDialogContent>

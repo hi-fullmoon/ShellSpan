@@ -105,8 +105,8 @@ try {
     try {
       for (const locale of ['zh-CN', 'en-US']) {
         const labels = locale === 'zh-CN'
-          ? { open: '打开', options: '打开选项', defaultApp: '默认应用', defaultCopy: '默认应用（打开本地副本）', reveal: '打开所在文件夹', revealRemote: '在远程文件列表中定位', saveAs: '另存为…', wrap: '切换自动换行', copy: '复制内容', zoomIn: '放大', zoomOut: '缩小', reset: '恢复原始比例' }
-          : { open: 'Open', options: 'Open options', defaultApp: 'Default app', defaultCopy: 'Default app (open local copy)', reveal: 'Open containing folder', revealRemote: 'Show in remote file list', saveAs: 'Save as…', wrap: 'Toggle line wrapping', copy: 'Copy content', zoomIn: 'Zoom in', zoomOut: 'Zoom out', reset: 'Reset zoom' };
+          ? { open: '打开', options: '打开选项', defaultApp: '默认应用', defaultCopy: '默认应用（打开本地副本）', reveal: '打开所在文件夹', revealRemote: '在远程文件列表中定位', saveAs: '另存为…', wrap: '切换自动换行', copy: '复制内容', copyPath: '复制路径', maximize: '最大化预览', find: '在文件中查找', lineNumbers: '显示/隐藏行号', checkerboard: '切换透明背景网格', rotate: '顺时针旋转 90°', actualSize: '切换实际大小 (1:1)', zoomIn: '放大', zoomOut: '缩小', reset: '恢复原始比例' }
+          : { open: 'Open', options: 'Open options', defaultApp: 'Default app', defaultCopy: 'Default app (open local copy)', reveal: 'Open containing folder', revealRemote: 'Show in remote file list', saveAs: 'Save as…', wrap: 'Toggle line wrapping', copy: 'Copy content', copyPath: 'Copy Path', maximize: 'Maximize preview', find: 'Find in file', lineNumbers: 'Toggle line numbers', checkerboard: 'Toggle transparent checkerboard', rotate: 'Rotate 90° clockwise', actualSize: 'Toggle actual size (1:1)', zoomIn: 'Zoom in', zoomOut: 'Zoom out', reset: 'Reset zoom' };
         const page = await browser.newPage();
         let workerCount = 0;
         page.on('worker', () => { workerCount += 1; });
@@ -151,12 +151,19 @@ try {
               await waitForBackground(fileSize, false);
               const filePath = dialog.locator('[data-slot="dialog-description"]');
               assert.equal(await filePath.getAttribute('title'), null);
-              const [pathBounds, badgeBounds, sizeBounds] = await Promise.all([filePath.boundingBox(), typeBadge.boundingBox(), fileSize.boundingBox()]);
-              assert.ok(Math.abs(badgeBounds.x - pathBounds.x - pathBounds.width - 8) < 1, 'The type badge sits directly beside the path');
+              const copyPathButton = dialog.locator('[data-slot="dialog-header"]').getByRole('button', { name: labels.copyPath, exact: true });
+              const [pathBounds, copyPathBounds, badgeBounds, sizeBounds] = await Promise.all([
+                filePath.boundingBox(),
+                copyPathButton.boundingBox(),
+                typeBadge.boundingBox(),
+                fileSize.boundingBox(),
+              ]);
+              assert.ok(Math.abs(copyPathBounds.x - pathBounds.x - pathBounds.width - 4) < 1, 'Copy path sits directly beside the path');
+              assert.ok(badgeBounds.x >= copyPathBounds.x + copyPathBounds.width + 7, 'The type badge sits to the right of the path group');
               assert.ok(Math.abs(sizeBounds.x - badgeBounds.x - badgeBounds.width - 8) < 1, 'The size sits outside the type badge');
               const pathCenter = pathBounds.y + pathBounds.height / 2;
-              assert.ok([badgeBounds, sizeBounds].every(bounds => Math.abs(bounds.y + bounds.height / 2 - pathCenter) < 1),
-                'The type and size stay on the same line as the path');
+              assert.ok([copyPathBounds, badgeBounds, sizeBounds].every(bounds => Math.abs(bounds.y + bounds.height / 2 - pathCenter) < 1),
+                'The copy path, type, and size stay on the same line as the path');
               assert.ok(await fileMetadata.evaluate(element => element.scrollWidth <= element.clientWidth), 'The type and size fit beside a long path');
               const openButton = dialog.getByRole('button', { name: labels.open, exact: true });
               const optionsButton = dialog.getByRole('button', { name: labels.options, exact: true });
@@ -167,12 +174,18 @@ try {
               const surfaceBounds = await surface.boundingBox();
               assert.ok(await header.getByRole('button', { name: labels.open, exact: true }).isVisible());
               assert.ok(await header.getByRole('button', { name: labels.options, exact: true }).isVisible());
+              const maximizeButton = header.getByRole('button', { name: labels.maximize, exact: true });
+              const maximizeBounds = await maximizeButton.boundingBox();
               const close = header.locator('[data-slot="dialog-close"]');
               const closeBounds = await close.boundingBox();
+              assert.equal(maximizeBounds.y, openBounds.y, 'Maximize and open controls stay aligned');
+              assert.equal(maximizeBounds.height, openBounds.height);
+              assert.ok(Math.abs(maximizeBounds.x - optionsBounds.x - optionsBounds.width - 8) < 1,
+                'The maximize button is 8px from the split button');
               assert.equal(closeBounds.y, openBounds.y, 'Open and close controls stay aligned');
               assert.equal(closeBounds.height, openBounds.height);
-              assert.ok(Math.abs(closeBounds.x - optionsBounds.x - optionsBounds.width - 8) < 1,
-                'The close button is 8px from the split button');
+              assert.ok(Math.abs(closeBounds.x - maximizeBounds.x - maximizeBounds.width - 8) < 1,
+                'The close button is 8px from the maximize button');
               assert.equal(await header.locator('[data-slot="sftp-preview-metadata"]').count(), 1);
               assert.ok(surfaceBounds.y > openBounds.y + openBounds.height, 'The preview starts below the file controls');
               assert.equal(surfaceBounds.width, dialogBounds.width - 2, 'The preview fills the space between the dialog edges');
@@ -260,11 +273,21 @@ try {
                 assert.equal(decodeURIComponent(new URL(popup.url()).pathname), `/@fs${file.path}`);
                 await popup.close();
               }
-              const actions = image ? ['zoomOut', 'zoomIn', 'reset'] : ['wrap', 'copy'];
+              const actions = image
+                ? ['checkerboard', 'rotate', 'actualSize', 'zoomOut', 'zoomIn', 'reset']
+                : ['find', 'lineNumbers', 'wrap', 'copy'];
               const toolbar = surface.locator('[data-slot="sftp-preview-toolbar"]');
               assert.equal(await toolbar.count(), 1, 'Text and images share a single preview toolbar');
               const toolbarBounds = await toolbar.boundingBox();
-              assert.equal(toolbarBounds.height, image ? 41 : 37, 'Toolbar height includes its 1px separator');
+              assert.equal(toolbarBounds.height, 33, 'Toolbar height includes its 1px separator');
+              assert.deepEqual(
+                await toolbar.locator('> div').first().evaluate(element => {
+                  const style = getComputedStyle(element);
+                  return [style.paddingLeft, style.paddingRight];
+                }),
+                ['12px', '12px'],
+                'Preview toolbar matches the 12px horizontal padding of the dialog header',
+              );
               assert.ok(await toolbar.evaluate(element => element.scrollWidth <= element.clientWidth));
               const contentViewport = surface.locator('[data-slot="scroll-area-viewport"]');
               const viewportBounds = await contentViewport.boundingBox();
@@ -276,17 +299,19 @@ try {
                 await waitForBackground(button, false);
                 assert.equal(await button.evaluate(element => getComputedStyle(element).borderTopWidth), '0px', `${action} has no persistent border`);
                 const bounds = await button.boundingBox();
-                assert.equal(bounds.width, 32, `${action} uses the shared icon button width`);
-                assert.equal(bounds.height, 32, `${action} uses the shared icon button height`);
+                assert.equal(bounds.width, 24, `${action} uses the shared icon button width`);
+                assert.equal(bounds.height, 24, `${action} uses the shared icon button height`);
                 assert.ok(Math.abs(bounds.y + bounds.height / 2 - toolbarBounds.y - toolbarBounds.height / 2) <= 1, `${action} stays in the preview toolbar`);
                 assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width, `${action} remains visible at ${width}px`);
                 assert.equal(await button.locator('svg').count(), 1);
                 assert.ok(await button.evaluate(element => {
+                  const noVisibleText = [...element.childNodes].every(node => node.nodeType !== Node.TEXT_NODE || !node.textContent.trim());
+                  if (!noVisibleText) return false;
+                  if (element.getAttribute('aria-label')?.trim()) return true;
                   const label = element.querySelector('.sr-only');
                   const bounds = label?.getBoundingClientRect();
                   return bounds?.width === 1 && bounds.height === 1
-                    && getComputedStyle(label).position === 'absolute'
-                    && [...element.childNodes].every(node => node.nodeType !== Node.TEXT_NODE || !node.textContent.trim());
+                    && getComputedStyle(label).position === 'absolute';
                 }), `${action} keeps its label visually hidden`);
                 if (await button.isEnabled()) {
                   await button.hover();
@@ -302,9 +327,11 @@ try {
               if (image) {
                 const zoomButtons = toolbar.getByRole('button');
                 assert.deepEqual(await zoomButtons.allTextContents(), actions.map(action => labels[action]));
-                const [zoomOutBounds, zoomInBounds, resetBounds] = await Promise.all(
-                  (await zoomButtons.all()).map(button => button.boundingBox()),
-                );
+                const [zoomOutBounds, zoomInBounds, resetBounds] = await Promise.all([
+                  dialog.getByRole('button', { name: labels.zoomOut, exact: true }).boundingBox(),
+                  dialog.getByRole('button', { name: labels.zoomIn, exact: true }).boundingBox(),
+                  dialog.getByRole('button', { name: labels.reset, exact: true }).boundingBox(),
+                ]);
                 assert.ok(zoomOutBounds.x < zoomInBounds.x && zoomInBounds.x < resetBounds.x,
                   'Zoom out and zoom in appear together before reset');
                 const picture = dialog.getByRole('img', { name: file.name });
@@ -336,11 +363,11 @@ try {
                 await wrap.focus();
                 await page.keyboard.press('Space');
                 assert.equal(await wrap.getAttribute('aria-pressed'), 'true');
-                await waitForBackground(wrap, false);
+                await waitForBackground(wrap, true);
                 await wrap.hover();
                 await waitForBackground(wrap, true);
                 await page.mouse.move(0, 0);
-                await waitForBackground(wrap, false);
+                await waitForBackground(wrap, true);
                 assert.ok(await dialog.locator('pre').evaluate(element => getComputedStyle(element).whiteSpace === 'pre-wrap'));
                 assert.equal(await dialog.locator('code').innerHTML(), highlightedBeforeWrap, 'Wrapping preserves the highlighted tokens');
                 assert.equal(workerCount, workersBeforeWrap, 'Wrapping does not start another highlighting worker');
@@ -356,6 +383,21 @@ try {
                 if (engine.name() === 'chromium' && locale === 'zh-CN' && theme === 'light' && width === 1280) {
                   await dialog.getByRole('button', { name: labels.copy, exact: true }).click();
                   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), file.content, 'Copying highlighted source returns the original file');
+                  if (!json) {
+                    await dialog.getByRole('button', { name: labels.lineNumbers, exact: true }).click();
+                    assert.equal(await dialog.locator('[data-slot="sftp-preview-line-number"]').count(), lineCount, 'Line numbers render alongside wrapped code');
+                    await dialog.getByRole('button', { name: labels.find, exact: true }).click();
+                    const findInput = dialog.getByRole('searchbox', { name: labels.find, exact: true });
+                    await findInput.fill('variant');
+                    assert.ok(await dialog.locator('mark[data-preview-match="active"]').count() > 0, 'Find highlights active match');
+                    assert.ok(await dialog.locator('code[data-highlighted="true"] .hljs-keyword').count() > 0, 'Syntax highlighting stays active during find');
+                    const findBarBounds = await dialog.locator('[data-slot="sftp-preview-find-bar"]').boundingBox();
+                    const firstLineBounds = await dialog.locator('[data-slot="sftp-preview-line-number"]').first().boundingBox();
+                    assert.ok(firstLineBounds.y >= findBarBounds.y + findBarBounds.height, 'Floating find bar clears the first code line');
+                    await page.screenshot({ path: join(artifacts, 'chromium-zh-CN-light-1280-text-find-lines.png') });
+                    await page.keyboard.press('Escape');
+                    await dialog.getByRole('button', { name: labels.lineNumbers, exact: true }).click();
+                  }
                 }
               }
               await page.mouse.move(0, 0);

@@ -1209,8 +1209,10 @@ export const SftpContent: React.FC<SftpContentProps> = ({
         <SftpPreviewDialog
           target={localActions.previewTarget}
           content={localActions.previewContent}
+          error={localActions.previewError}
           open={localActions.previewTarget !== undefined}
           onClose={localActions.closePreview}
+          onRetry={localActions.onRetryPreview}
           fileActions={localActions.previewFileActions}
           navigation={localActions.previewNavigation}
         />
@@ -1218,8 +1220,10 @@ export const SftpContent: React.FC<SftpContentProps> = ({
         <SftpPreviewDialog
           target={remoteActions.previewTarget}
           content={remoteActions.previewContent}
+          error={remoteActions.previewError}
           open={remoteActions.previewTarget !== undefined}
           onClose={remoteActions.closePreview}
+          onRetry={remoteActions.onRetryPreview}
           fileActions={remoteActions.previewFileActions}
           navigation={remoteActions.previewNavigation}
         />

@@ -1,26 +1,42 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getDocument, PDFWorker, type PDFDocumentProxy } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { RotateCcwIcon, ZoomInIcon, ZoomOutIcon } from 'lucide-react';
+import { MoveHorizontalIcon, RotateCcwIcon, ZoomInIcon, ZoomOutIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/empty-state';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
 import { hasPdfMagicHeader } from '@/lib/sftp/sftp-preview';
 import { decodePreviewBase64 } from '@/lib/sftp/sftp-rich-preview';
-import { SftpPreviewNotice, SftpPreviewScrollArea, SftpPreviewToolbar } from './sftp-preview-layout';
+import { cn } from '@/lib/utils';
+import {
+  SftpPreviewNotice,
+  SftpPreviewScrollArea,
+  SftpPreviewToolbar,
+  sftpPreviewToolbarToggleActiveClassName,
+} from './sftp-preview-layout';
 
-const MAX_RENDERED_PDF_PAGES = 50;
+const PDF_PAGE_BATCH_SIZE = 50;
 const EAGER_RENDERED_PDF_PAGES = 3;
 const BASE_PDF_SCALE = 1.25;
+
+function isInteractiveKeyboardTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
+    return true;
+  }
+  return Boolean(target.closest('[role="tab"], [role="menuitem"], [role="listbox"]'));
+}
 
 interface PdfPageCanvasProps {
   document: PDFDocumentProxy;
   pageNumber: number;
   zoom: number;
+  registerPageElement: (pageNumber: number, element: HTMLDivElement | null) => void;
 }
 
-const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({ document, pageNumber, zoom }) => {
+const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({ document, pageNumber, zoom, registerPageElement }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const renderChainRef = useRef<Promise<void>>(Promise.resolve());
@@ -28,6 +44,11 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({ document, pageNumber, zoo
     () => pageNumber <= EAGER_RENDERED_PDF_PAGES || typeof IntersectionObserver === 'undefined',
   );
   const [renderedSize, setRenderedSize] = useState<{ width: number; height: number } | null>(null);
+
+  useEffect(() => {
+    registerPageElement(pageNumber, containerRef.current);
+    return () => registerPageElement(pageNumber, null);
+  }, [pageNumber, registerPageElement]);
 
   useEffect(() => {
     if (shouldRender) return undefined;
@@ -114,12 +135,13 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({ document, pageNumber, zoo
   return (
     <div
       ref={containerRef}
+      data-pdf-page-container={pageNumber}
       style={
         renderedSize
           ? { minWidth: renderedSize.width, minHeight: renderedSize.height }
           : { minWidth: placeholderWidth, minHeight: placeholderHeight }
       }
-      className="flex items-center justify-center"
+      className="flex flex-col items-center justify-center gap-1"
     >
       {shouldRender ? (
         <canvas
@@ -140,16 +162,38 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({ document, pageNumber, zoo
   );
 };
 
-export const SftpPdfPreview: React.FC<{ content: string; name: string; active?: boolean }> = ({ content, name, active = true }) => {
+export const SftpPdfPreview: React.FC<{
+  content: string;
+  name: string;
+  active?: boolean;
+  noticeActions?: React.ReactNode;
+}> = ({ content, name, active = true, noticeActions }) => {
   const { t } = useI18n();
   const [zoom, setZoom] = useState(1);
+  const [fitWidth, setFitWidth] = useState(false);
+  const [basePageWidth, setBasePageWidth] = useState<number>();
+  const [pageLimit, setPageLimit] = useState(PDF_PAGE_BATCH_SIZE);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageInput, setPageInput] = useState('1');
+  const [pendingJumpPage, setPendingJumpPage] = useState<number | null>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const pageInputRef = useRef<HTMLInputElement>(null);
+  const currentPageRef = useRef(1);
+  const pageElementsRef = useRef<Map<number, HTMLDivElement>>(new Map());
   const documentRevisionRef = useRef(0);
   const [state, setState] = useState<
     | { status: 'loading' }
     | { status: 'ready'; revision: number; document: PDFDocumentProxy; pageCount: number }
     | { status: 'error' }
   >({ status: 'loading' });
+
+  const registerPageElement = useCallback((pageNumber: number, element: HTMLDivElement | null) => {
+    if (element) {
+      pageElementsRef.current.set(pageNumber, element);
+    } else {
+      pageElementsRef.current.delete(pageNumber);
+    }
+  }, []);
 
   const decoded = useMemo(() => {
     try {
@@ -163,6 +207,14 @@ export const SftpPdfPreview: React.FC<{ content: string; name: string; active?: 
 
   useEffect(() => {
     setZoom(1);
+    setFitWidth(false);
+    setBasePageWidth(undefined);
+    setPageLimit(PDF_PAGE_BATCH_SIZE);
+    setCurrentPage(1);
+    currentPageRef.current = 1;
+    setPageInput('1');
+    setPendingJumpPage(null);
+    pageElementsRef.current.clear();
     if (!decoded.ok) {
       setState({ status: 'error' });
       return undefined;
@@ -201,9 +253,19 @@ export const SftpPdfPreview: React.FC<{ content: string; name: string; active?: 
       };
 
       void loadingTask.promise
-        .then((pdfDocument) => {
+        .then(async (pdfDocument) => {
+          if (!mounted) return;
+          let firstPageWidth: number | undefined;
+          try {
+            const firstPage = await pdfDocument.getPage(1);
+            firstPageWidth = firstPage.getViewport({ scale: BASE_PDF_SCALE }).width;
+            firstPage.cleanup();
+          } catch {
+            // Optional measurement for fit-width mode.
+          }
           if (!mounted) return;
           documentRevisionRef.current += 1;
+          setBasePageWidth(firstPageWidth);
           setState({
             status: 'ready',
             revision: documentRevisionRef.current,
@@ -229,12 +291,73 @@ export const SftpPdfPreview: React.FC<{ content: string; name: string; active?: 
     };
   }, [decoded]);
 
+  const computeFitWidthZoom = useCallback(() => {
+    const viewportWidth = viewportRef.current?.clientWidth ?? 0;
+    if (!basePageWidth || basePageWidth <= 0 || viewportWidth <= 48) return 1;
+    const raw = (viewportWidth - 40) / basePageWidth;
+    return Math.min(2.5, Math.max(0.5, Number(raw.toFixed(2))));
+  }, [basePageWidth]);
+
+  useEffect(() => {
+    if (!fitWidth || state.status !== 'ready') return undefined;
+    const update = () => setZoom(computeFitWidthZoom());
+    update();
+    const viewport = viewportRef.current;
+    if (!viewport || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(update);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [computeFitWidthZoom, fitWidth, state.status]);
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport || state.status !== 'ready') return undefined;
+    const handleScroll = () => {
+      const viewportRect = viewport.getBoundingClientRect();
+      const targetLine = viewportRect.top + viewportRect.height * 0.3;
+      let closestPage = 1;
+      let bestDistance = Number.POSITIVE_INFINITY;
+      pageElementsRef.current.forEach((element, pageNumber) => {
+        const rect = element.getBoundingClientRect();
+        const center = (rect.top + rect.bottom) / 2;
+        const distance = Math.abs(center - targetLine);
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          closestPage = pageNumber;
+        }
+      });
+      if (closestPage !== currentPageRef.current) {
+        currentPageRef.current = closestPage;
+        setCurrentPage(closestPage);
+        if (document.activeElement !== pageInputRef.current) {
+          setPageInput(String(closestPage));
+        }
+      }
+    };
+    viewport.addEventListener('scroll', handleScroll, { passive: true });
+    return () => viewport.removeEventListener('scroll', handleScroll);
+  }, [state.status]);
+
+  const renderedCount = state.status === 'ready' ? Math.min(state.pageCount, pageLimit) : 0;
+
+  useEffect(() => {
+    if (pendingJumpPage === null || state.status !== 'ready' || pendingJumpPage > renderedCount) {
+      return;
+    }
+    const targetElement = pageElementsRef.current.get(pendingJumpPage);
+    if (targetElement) {
+      targetElement.scrollIntoView?.({ block: 'start' });
+      setPendingJumpPage(null);
+    }
+  }, [pendingJumpPage, renderedCount, state.status]);
+
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport || state.status !== 'ready') return undefined;
     const handleWheel = (event: WheelEvent): void => {
       if ((!event.ctrlKey && !event.metaKey) || event.deltaY === 0) return;
       event.preventDefault();
+      setFitWidth(false);
       setZoom((value) => {
         const next = event.deltaY < 0 ? value + 0.25 : value - 0.25;
         return Math.min(2.5, Math.max(0.5, Number(next.toFixed(2))));
@@ -248,23 +371,18 @@ export const SftpPdfPreview: React.FC<{ content: string; name: string; active?: 
     if (!active || state.status !== 'ready') return undefined;
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (
-        event.target instanceof HTMLElement
-        && (event.target.isContentEditable
-          || event.target instanceof HTMLInputElement
-          || event.target instanceof HTMLTextAreaElement
-          || event.target instanceof HTMLSelectElement)
-      ) {
-        return;
-      }
+      if (isInteractiveKeyboardTarget(event.target)) return;
       if (event.key === '+' || event.key === '=') {
         event.preventDefault();
+        setFitWidth(false);
         setZoom((value) => Math.min(2.5, Number((value + 0.25).toFixed(2))));
       } else if (event.key === '-') {
         event.preventDefault();
+        setFitWidth(false);
         setZoom((value) => Math.max(0.5, Number((value - 0.25).toFixed(2))));
       } else if (event.key === '0') {
         event.preventDefault();
+        setFitWidth(false);
         setZoom(1);
       }
     };
@@ -277,11 +395,27 @@ export const SftpPdfPreview: React.FC<{ content: string; name: string; active?: 
       <SftpPreviewNotice
         title={t('sftp.preview.mediaUnavailableTitle')}
         description={t('sftp.preview.mediaUnavailableDescription')}
+        actions={noticeActions}
       />
     );
   }
 
-  const renderedCount = state.status === 'ready' ? Math.min(state.pageCount, MAX_RENDERED_PDF_PAGES) : 0;
+  const jumpToPage = (rawValue: string) => {
+    if (state.status !== 'ready') return;
+    const parsed = Number.parseInt(rawValue, 10);
+    if (!Number.isFinite(parsed)) {
+      setPageInput(String(currentPage));
+      return;
+    }
+    const clamped = Math.min(state.pageCount, Math.max(1, parsed));
+    if (clamped > pageLimit) {
+      setPageLimit(Math.ceil(clamped / PDF_PAGE_BATCH_SIZE) * PDF_PAGE_BATCH_SIZE);
+    }
+    currentPageRef.current = clamped;
+    setCurrentPage(clamped);
+    setPageInput(String(clamped));
+    setPendingJumpPage(clamped);
+  };
 
   return (
     <div
@@ -289,56 +423,110 @@ export const SftpPdfPreview: React.FC<{ content: string; name: string; active?: 
       aria-label={name}
       className="flex min-h-0 w-full flex-1 flex-col"
     >
-      <SftpPreviewToolbar>
-        <span className="min-w-0 truncate tabular-nums">
-          {state.status === 'ready'
-            ? `${state.pageCount === 1
-                ? t('sftp.preview.pdf.pageSummarySingle')
-                : t('sftp.preview.pdf.pageSummary', { count: state.pageCount })} · ${Math.round(zoom * 100)}%`
-            : t('sftp.preview.pdf.loading')}
-        </span>
+      <SftpPreviewToolbar size="sm">
+        <div className="flex min-w-0 items-center gap-2 tabular-nums">
+          {state.status === 'ready' ? (
+            <>
+              {state.pageCount > 1 ? (
+                <form
+                  className="flex items-center gap-1"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    jumpToPage(pageInput);
+                  }}
+                >
+                  <input
+                    ref={pageInputRef}
+                    type="text"
+                    inputMode="numeric"
+                    value={pageInput}
+                    onChange={(event) => setPageInput(event.target.value.replace(/[^\d]/g, ''))}
+                    onBlur={() => jumpToPage(pageInput)}
+                    aria-label={t('sftp.preview.pdf.jumpToPage')}
+                    className="h-6 w-11 rounded border border-app-border bg-app-surface px-1.5 text-center text-xs text-foreground tabular-nums outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+                  />
+                  <span className="text-muted-foreground">/ {state.pageCount}</span>
+                </form>
+              ) : (
+                <span>{t('sftp.preview.pdf.pageSummarySingle')}</span>
+              )}
+              <span aria-hidden="true" className="text-muted-foreground/50">·</span>
+              <span>{Math.round(zoom * 100)}%</span>
+            </>
+          ) : (
+            <span className="truncate">{t('sftp.preview.pdf.loading')}</span>
+          )}
+        </div>
         <div className="flex shrink-0 items-center gap-1">
           <Tooltip>
             <TooltipTrigger render={
               <Button
                 variant="ghost"
-                size="icon-sm"
-                onClick={() => setZoom((value) => Math.max(0.5, Number((value - 0.25).toFixed(2))))}
+                size="icon-xs"
+                className={cn('[&_svg]:size-3.5', fitWidth && sftpPreviewToolbarToggleActiveClassName)}
+                aria-pressed={fitWidth}
+                onClick={() => setFitWidth((value) => !value)}
+                disabled={state.status !== 'ready' || !basePageWidth}
+              />
+            }>
+              <MoveHorizontalIcon />
+              <span className="sr-only">{t('sftp.preview.pdf.fitWidth')}</span>
+            </TooltipTrigger>
+            <TooltipContent>{t('sftp.preview.pdf.fitWidth')}</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                className="[&_svg]:size-3.5"
+                onClick={() => {
+                  setFitWidth(false);
+                  setZoom((value) => Math.max(0.5, Number((value - 0.25).toFixed(2))));
+                }}
                 disabled={state.status !== 'ready' || zoom <= 0.5}
               />
             }>
               <ZoomOutIcon />
               <span className="sr-only">{t('sftp.preview.zoomOut')}</span>
             </TooltipTrigger>
-            <TooltipContent>{t('sftp.preview.zoomOut')}</TooltipContent>
+            <TooltipContent>{`${t('sftp.preview.zoomOut')} (-)`}</TooltipContent>
           </Tooltip>
           <Tooltip>
             <TooltipTrigger render={
               <Button
                 variant="ghost"
-                size="icon-sm"
-                onClick={() => setZoom((value) => Math.min(2.5, Number((value + 0.25).toFixed(2))))}
+                size="icon-xs"
+                className="[&_svg]:size-3.5"
+                onClick={() => {
+                  setFitWidth(false);
+                  setZoom((value) => Math.min(2.5, Number((value + 0.25).toFixed(2))));
+                }}
                 disabled={state.status !== 'ready' || zoom >= 2.5}
               />
             }>
               <ZoomInIcon />
               <span className="sr-only">{t('sftp.preview.zoomIn')}</span>
             </TooltipTrigger>
-            <TooltipContent>{t('sftp.preview.zoomIn')}</TooltipContent>
+            <TooltipContent>{`${t('sftp.preview.zoomIn')} (+)`}</TooltipContent>
           </Tooltip>
           <Tooltip>
             <TooltipTrigger render={
               <Button
                 variant="ghost"
-                size="icon-sm"
-                onClick={() => setZoom(1)}
-                disabled={state.status !== 'ready' || zoom === 1}
+                size="icon-xs"
+                className="[&_svg]:size-3.5"
+                onClick={() => {
+                  setFitWidth(false);
+                  setZoom(1);
+                }}
+                disabled={state.status !== 'ready' || (!fitWidth && zoom === 1)}
               />
             }>
               <RotateCcwIcon />
               <span className="sr-only">{t('sftp.preview.resetZoom')}</span>
             </TooltipTrigger>
-            <TooltipContent>{t('sftp.preview.resetZoom')}</TooltipContent>
+            <TooltipContent>{`${t('sftp.preview.resetZoom')} (0)`}</TooltipContent>
           </Tooltip>
         </div>
       </SftpPreviewToolbar>
@@ -358,12 +546,23 @@ export const SftpPdfPreview: React.FC<{ content: string; name: string; active?: 
                 document={state.document}
                 pageNumber={index + 1}
                 zoom={zoom}
+                registerPageElement={registerPageElement}
               />
             ))}
             {state.pageCount > renderedCount && (
-              <p className="text-xs text-muted-foreground">
-                {t('sftp.preview.pdf.truncatedPages', { rendered: renderedCount, total: state.pageCount })}
-              </p>
+              <div className="flex flex-col items-center gap-2 py-2">
+                <p className="text-xs text-muted-foreground">
+                  {t('sftp.preview.pdf.truncatedPages', { rendered: renderedCount, total: state.pageCount })}
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPageLimit((current) => Math.min(state.pageCount, current + PDF_PAGE_BATCH_SIZE))}
+                >
+                  {t('sftp.preview.pdf.loadMorePages')}
+                </Button>
+              </div>
             )}
           </div>
         )}

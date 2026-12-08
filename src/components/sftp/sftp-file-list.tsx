@@ -42,6 +42,7 @@ export interface SftpFileListProps {
   onClearFilter?: () => void;
   onRenameEntry?: (entry: FileEntry) => void;
   onDeleteEntries?: (entries: FileEntry[]) => void;
+  onVisibleFilesChange?: (files: FileEntry[]) => void;
 }
 
 function isRootPath(currentPath: string | undefined, isLocal: boolean): boolean {
@@ -103,6 +104,7 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
   onClearFilter,
   onRenameEntry,
   onDeleteEntries,
+  onVisibleFilesChange,
 }) => {
   const { t } = useI18n();
   const isLocal = localMode ?? side === 'local';
@@ -149,6 +151,11 @@ export const SftpFileList: React.FC<SftpFileListProps> = ({
     }
     return [...filteredEntries].sort((a, b) => compareEntries(a, b, sortColumn, sortDirection));
   }, [filteredEntries, sortColumn, sortDirection]);
+
+  useEffect(() => {
+    if (!onVisibleFilesChange) return;
+    onVisibleFilesChange(sortedEntries.filter((entry) => entry.kind === 'file'));
+  }, [onVisibleFilesChange, sortedEntries]);
 
   const showParent = useMemo(() => !isRootPath(currentPath, isLocal), [currentPath, isLocal]);
   const displayCount = showParent ? sortedEntries.length + 1 : sortedEntries.length;

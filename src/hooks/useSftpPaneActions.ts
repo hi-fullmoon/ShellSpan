@@ -93,8 +93,11 @@ export interface UseSftpPaneActionsResult {
   propertiesTarget?: FileEntry;
   previewTarget?: SftpPreviewTarget;
   previewContent?: ReadRemoteFileResponse;
+  previewError?: string;
   previewFileActions?: SftpPreviewFileActions;
   previewNavigation?: SftpPreviewNavigation;
+  onRetryPreview?: () => Promise<void>;
+  onVisibleFilesChange?: (files: FileEntry[]) => void;
   pendingDangerousOpen?: PendingDangerousOpen;
   confirmDangerousOpen?: () => Promise<void>;
   cancelDangerousOpen?: () => void;
@@ -207,8 +210,11 @@ export function useSftpPaneActions(
   const [propertiesTarget, setPropertiesTarget] = useState<FileEntry | undefined>(undefined);
   const [previewTarget, setPreviewTarget] = useState<SftpPreviewTarget | undefined>(undefined);
   const [previewContent, setPreviewContent] = useState<ReadRemoteFileResponse | undefined>(undefined);
+  const [previewError, setPreviewError] = useState<string | undefined>(undefined);
+  const [orderedPreviewFiles, setOrderedPreviewFiles] = useState<FileEntry[] | null>(null);
   const [pendingDangerousOpen, setPendingDangerousOpen] = useState<PendingDangerousOpen | undefined>(undefined);
   const previewRequestIdRef = useRef(0);
+  const lastPreviewEntryRef = useRef<FileEntry | undefined>(undefined);
 
   // Pending remote reads belong to the pane source and exact authentication
   // generation that started them. Cancel both open and preview work before a
@@ -220,6 +226,9 @@ export function useSftpPaneActions(
     cancelRemoteFilePreview();
     setPreviewTarget(undefined);
     setPreviewContent(undefined);
+    setPreviewError(undefined);
+    setOrderedPreviewFiles(null);
+    lastPreviewEntryRef.current = undefined;
     setPendingDangerousOpen(undefined);
   }, [
     cancelRemoteFileOpen,
@@ -358,8 +367,10 @@ export function useSftpPaneActions(
       const target = entry ?? selectedEntries[0];
       if (!target || target.kind === 'directory') return;
       const requestId = ++previewRequestIdRef.current;
+      lastPreviewEntryRef.current = target;
       setPreviewTarget({ path: target.path, name: target.name, size: target.size });
       setPreviewContent(undefined);
+      setPreviewError(undefined);
       try {
         const content = isLocal
           ? await previewLocalFile(target.path)
@@ -367,27 +378,54 @@ export function useSftpPaneActions(
         if (previewRequestIdRef.current === requestId) {
           setPreviewTarget({ path: content.path, name: content.name, size: content.size });
           setPreviewContent(content);
+          setPreviewError(undefined);
         }
       } catch (err) {
         if (previewRequestIdRef.current !== requestId) return;
-        setPreviewTarget(undefined);
         setPreviewContent(undefined);
+        setPreviewError(getToastErrorMessage(err));
         logger.warn(`Failed to preview ${isLocal ? 'local' : 'remote'} file: ${target.path}`, err);
-        error(getToastErrorMessage(err));
       }
     },
-    [isLocal, previewLocalFile, previewRemoteFile, selectedEntries, error],
+    [isLocal, previewLocalFile, previewRemoteFile, selectedEntries],
   );
+
+  const onRetryPreview = useCallback(async () => {
+    const target = lastPreviewEntryRef.current
+      ?? (previewTarget ? { path: previewTarget.path, name: previewTarget.name, kind: 'file' as const, size: previewTarget.size } : undefined);
+    if (target) {
+      await onPreview(target);
+    }
+  }, [onPreview, previewTarget]);
 
   const closePreview = useCallback(() => {
     previewRequestIdRef.current += 1;
     cancelRemoteFilePreview();
     setPreviewTarget(undefined);
     setPreviewContent(undefined);
+    setPreviewError(undefined);
+    lastPreviewEntryRef.current = undefined;
     setPendingDangerousOpen(undefined);
   }, [cancelRemoteFilePreview]);
 
-  const previewableEntries = useMemo(
+  const onVisibleFilesChange = useCallback((files: FileEntry[]) => {
+    setOrderedPreviewFiles((prev) => {
+      if (
+        prev !== null
+        && prev.length === files.length
+        && prev.every((item, index) => item.path === files[index]?.path)
+      ) {
+        return prev;
+      }
+      return files;
+    });
+  }, []);
+
+  useEffect(() => {
+    setOrderedPreviewFiles(null);
+  }, [path]);
+
+  const defaultPreviewableEntries = useMemo(
     () => {
       const collator = typeof Intl !== 'undefined' ? new Intl.Collator(undefined) : null;
       return entries
@@ -396,6 +434,7 @@ export function useSftpPaneActions(
     },
     [entries, showHiddenFiles],
   );
+  const previewableEntries = orderedPreviewFiles ?? defaultPreviewableEntries;
   const previewNavigation = useMemo<SftpPreviewNavigation | undefined>(() => {
     if (!previewTarget || previewableEntries.length <= 1) return undefined;
     const currentIndex = previewableEntries.findIndex((entry) => entry.path === previewTarget.path);
@@ -969,8 +1008,11 @@ export function useSftpPaneActions(
     propertiesTarget,
     previewTarget,
     previewContent,
+    previewError,
     previewFileActions,
     previewNavigation,
+    onRetryPreview,
+    onVisibleFilesChange,
     pendingDangerousOpen,
     confirmDangerousOpen,
     cancelDangerousOpen,

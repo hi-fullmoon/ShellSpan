@@ -1026,6 +1026,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                   setBatchDeleteTargets([...targets]);
                 }
               }}
+              onVisibleFilesChange={actions.onVisibleFilesChange}
             />
           )}
         </div>
