@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { getSftpPaneConnectionKey, useSftpStore } from '../sftpStore';
 import { runPathOperation, useTransferStore } from '../transferStore';
-import { invokeAddSftpBookmark, invokeDisconnectSftp, invokeRemoveSftpBookmark } from '@/lib/ipc/tauri';
+import { invokeAddSftpBookmark, invokeDisconnectSftp, invokeListSftpBookmarks, invokeRemoveSftpBookmark } from '@/lib/ipc/tauri';
 
 vi.mock('@/lib/ipc/tauri', () => ({
   buildRemoteConnectionRequest: vi.fn((profile) => ({
@@ -463,6 +463,40 @@ describe('sftpStore', () => {
 
     useSftpStore.getState().setLocalClipboard([]);
     expect(useSftpStore.getState().localClipboard).toEqual([]);
+  });
+
+  it('hydrates, adds, and removes local bookmarks at the store root', async () => {
+    vi.mocked(invokeListSftpBookmarks).mockResolvedValueOnce([
+      {
+        id: '__local__:0::local:/Users/dev/work',
+        host: '__local__',
+        port: 0,
+        username: '',
+        path: '/Users/dev/work',
+        side: 'local',
+        createdAt: 1,
+      },
+    ]);
+
+    await useSftpStore.getState().hydrateLocalBookmarks();
+    expect(useSftpStore.getState().localBookmarks).toEqual(['/Users/dev/work']);
+
+    useSftpStore.getState().addLocalBookmark('/Users/dev/docs');
+    expect(useSftpStore.getState().localBookmarks).toEqual(['/Users/dev/work', '/Users/dev/docs']);
+    expect(invokeAddSftpBookmark).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: '__local__:0::local:/Users/dev/docs',
+        host: '__local__',
+        port: 0,
+        username: '',
+        path: '/Users/dev/docs',
+        side: 'local',
+      }),
+    );
+
+    useSftpStore.getState().removeLocalBookmark('/Users/dev/docs');
+    expect(useSftpStore.getState().localBookmarks).toEqual(['/Users/dev/work']);
+    expect(invokeRemoveSftpBookmark).toHaveBeenCalledWith('__local__:0::local:/Users/dev/docs');
   });
 
   it('keeps pinned tabs inside the pinned group when reordering', () => {

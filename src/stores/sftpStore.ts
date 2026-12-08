@@ -31,6 +31,10 @@ import { usePortForwardStore } from './portForwardStore';
 
 const logger = createLogger('sftpStore');
 
+const LOCAL_BOOKMARK_HOST = '__local__';
+const LOCAL_BOOKMARK_PORT = 0;
+const LOCAL_BOOKMARK_USERNAME = '';
+
 export type SftpSide = 'local' | 'remote';
 export type SftpPaneSource = 'empty' | 'local' | 'remote';
 
@@ -50,6 +54,7 @@ export interface SftpPaneState {
   terminalUpload?: { paths: readonly string[]; destination: string; routeKey: string };
   hostKeyError?: boolean;
   batchMode: boolean;
+  showHiddenFiles?: boolean;
 }
 
 export interface SftpRemoteClipboard {
@@ -146,6 +151,11 @@ interface SftpState {
   // this is app-global: copy in one local pane, paste in any other.
   localClipboard: FileEntry[];
   setLocalClipboard: (entries: FileEntry[]) => void;
+  localBookmarks: string[];
+  localBookmarksHydrated: boolean;
+  hydrateLocalBookmarks: () => Promise<void>;
+  addLocalBookmark: (path: string) => void;
+  removeLocalBookmark: (path: string) => void;
   addConnection: (
     summary: SessionSummary,
     connection: RemoteConnectionRequest,
@@ -357,8 +367,59 @@ export const useSftpStore = create<SftpState>()((set) => ({
   connections: [],
   activeConnectionId: null,
   localClipboard: [],
+  localBookmarks: [],
+  localBookmarksHydrated: false,
 
   setLocalClipboard: (entries) => set({ localClipboard: entries }),
+
+  hydrateLocalBookmarks: async () => {
+    if (useSftpStore.getState().localBookmarksHydrated) return;
+    set({ localBookmarksHydrated: true });
+    try {
+      const rows = await invokeListSftpBookmarks(
+        LOCAL_BOOKMARK_HOST,
+        LOCAL_BOOKMARK_PORT,
+        LOCAL_BOOKMARK_USERNAME,
+      );
+      const paths = rows
+        .filter((r) => r.side === 'local')
+        .map((r) => r.path);
+      if (paths.length === 0) return;
+      set((state) => ({
+        localBookmarks: [...new Set([...state.localBookmarks, ...paths])],
+      }));
+      logger.info(`loaded ${paths.length} local SFTP bookmarks`);
+    } catch (error) {
+      set({ localBookmarksHydrated: false });
+      logger.error('failed to hydrate local SFTP bookmarks', error);
+    }
+  },
+
+  addLocalBookmark: (path) => {
+    set((state) => ({
+      localBookmarks: state.localBookmarks.includes(path)
+        ? state.localBookmarks
+        : [...state.localBookmarks, path],
+    }));
+    const now = Date.now();
+    safeInvoke(invokeAddSftpBookmark, {
+      id: `${LOCAL_BOOKMARK_HOST}:${LOCAL_BOOKMARK_PORT}:${LOCAL_BOOKMARK_USERNAME}:local:${path}`,
+      host: LOCAL_BOOKMARK_HOST,
+      port: LOCAL_BOOKMARK_PORT,
+      username: LOCAL_BOOKMARK_USERNAME,
+      path,
+      side: 'local',
+      createdAt: now,
+    });
+  },
+
+  removeLocalBookmark: (path) => {
+    set((state) => ({
+      localBookmarks: state.localBookmarks.filter((p) => p !== path),
+    }));
+    const bookmarkId = `${LOCAL_BOOKMARK_HOST}:${LOCAL_BOOKMARK_PORT}:${LOCAL_BOOKMARK_USERNAME}:local:${path}`;
+    safeInvoke(invokeRemoveSftpBookmark, bookmarkId);
+  },
 
   addConnection: (summary, connection, profileId, options) =>
     set((state) => {
