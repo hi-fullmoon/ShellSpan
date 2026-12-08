@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import {
+  invokeCreateLocalEntry,
   invokeListLocalDirectory,
   invokeOpenPath,
   invokePreviewLocalFile,
@@ -16,6 +17,7 @@ import type { ReadRemoteFileResponse } from '@/types';
 
 export function useLocalDirectory(connection: SftpConnection, side: SftpSide = 'local'): {
   loadLocalDirectory: (path?: string, canApply?: () => boolean) => Promise<void>;
+  createLocalEntry: (directory: string, name: string, kind: 'file' | 'directory') => Promise<void>;
   openLocalPath: (path: string) => Promise<void>;
   previewLocalFile: (path: string) => Promise<ReadRemoteFileResponse>;
 } {
@@ -61,6 +63,14 @@ export function useLocalDirectory(connection: SftpConnection, side: SftpSide = '
     [connection.id, setPath, setEntries, setLoading, setError, side],
   );
 
+  const createLocalEntry = useCallback(
+    async (directory: string, name: string, kind: 'file' | 'directory') => {
+      await invokeCreateLocalEntry(directory, name, kind);
+      await loadLocalDirectory(directory);
+    },
+    [loadLocalDirectory],
+  );
+
   const openLocalPath = useCallback(async (path: string) => {
     await invokeOpenPath(path);
   }, []);
@@ -69,5 +79,5 @@ export function useLocalDirectory(connection: SftpConnection, side: SftpSide = '
     return invokePreviewLocalFile(path);
   }, []);
 
-  return { loadLocalDirectory, openLocalPath, previewLocalFile };
+  return { loadLocalDirectory, createLocalEntry, openLocalPath, previewLocalFile };
 }
