@@ -45,7 +45,8 @@
   + [data-terminal-workspace-area] > [data-terminal-content] > [data-terminal-pane-session] > :first-child > .agent-visible-terminal-aura,
   + [data-terminal-content] > [data-terminal-pane-session] > :first-child > .agent-visible-terminal-aura
 ) .session-tab-slot::after,
-[data-terminal-tab-bar] [data-terminal-tab-actions]::after {
+[data-terminal-tab-bar] [data-terminal-tab-actions]::after,
+[data-sftp-tab-bar] [data-sftp-tab-actions]::after {
   @apply pointer-events-none absolute inset-x-0 z-20;
   content: '';
   background-color: var(--terminal-tab-edge-surface);
@@ -62,7 +63,8 @@
   + [data-terminal-workspace-area] > [data-terminal-content] > [data-terminal-pane-session] > :first-child > .agent-visible-terminal-aura,
   + [data-terminal-content] > [data-terminal-pane-session] > :first-child > .agent-visible-terminal-aura
 ) .session-tab-slot::after,
-[data-terminal-tab-bar] [data-terminal-tab-actions]::after {
+[data-terminal-tab-bar] [data-terminal-tab-actions]::after,
+[data-sftp-tab-bar] [data-sftp-tab-actions]::after {
   bottom: 0;
   border-bottom: 1px solid var(--terminal-tab-edge-color);
 }

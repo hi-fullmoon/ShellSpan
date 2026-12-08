@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import { CopyIcon } from 'lucide-react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { BookmarkIcon, CopyIcon } from 'lucide-react';
 import { ContextMenuItem } from '../context-menu';
+import { TooltipProvider } from '../tooltip';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
   DropdownMenuTrigger, DropdownMenuRadioGroup, DropdownMenuRadioItem,
@@ -97,5 +98,71 @@ describe('menu text alignment', () => {
     for (const menu of menus) {
       expect(menu).toHaveClass('transition-none', 'duration-100', 'outline-none');
     }
+  });
+
+  it('shows a tooltip with full text only when a menu item truncates with ellipsis', async () => {
+    const truncatedPath = '/root/nginx-backup-2026-12-08-archive';
+    const contextPath = '/home/DZFP_571_3522228-b138-45d6baae884f';
+    const shortPath = '/var/log';
+
+    render(
+      <TooltipProvider delay={0}>
+        <DropdownMenu defaultOpen>
+          <DropdownMenuTrigger>Menu</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuGroup>
+              <DropdownMenuItem size="sm">
+                <BookmarkIcon aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate font-mono">{truncatedPath}</span>
+                <DropdownMenuShortcut>⌘1</DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem size="sm">
+                <BookmarkIcon aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate font-mono">{shortPath}</span>
+              </DropdownMenuItem>
+              <ContextMenuItem>
+                <span className="truncate">{contextPath}</span>
+              </ContextMenuItem>
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </TooltipProvider>,
+    );
+
+    const truncatedItem = screen.getByRole('menuitem', { name: new RegExp(truncatedPath) });
+    const truncatedLabel = screen.getByText(truncatedPath);
+    const shortItem = screen.getByRole('menuitem', { name: shortPath });
+    const shortLabel = screen.getByText(shortPath);
+    const contextItem = screen.getByRole('menuitem', { name: contextPath });
+    const contextLabel = screen.getByText(contextPath);
+
+    expect(truncatedItem).toHaveAttribute('data-slot', 'dropdown-menu-item');
+    expect(contextItem).toHaveAttribute('data-slot', 'dropdown-menu-item');
+
+    Object.defineProperty(truncatedLabel, 'clientWidth', { configurable: true, value: 120 });
+    Object.defineProperty(truncatedLabel, 'scrollWidth', { configurable: true, value: 260 });
+    Object.defineProperty(shortLabel, 'clientWidth', { configurable: true, value: 120 });
+    Object.defineProperty(shortLabel, 'scrollWidth', { configurable: true, value: 80 });
+    Object.defineProperty(contextLabel, 'clientWidth', { configurable: true, value: 120 });
+    Object.defineProperty(contextLabel, 'scrollWidth', { configurable: true, value: 300 });
+
+    fireEvent.mouseEnter(shortItem);
+    fireEvent.mouseMove(shortItem);
+    expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
+    fireEvent.mouseLeave(shortItem);
+
+    fireEvent.mouseEnter(truncatedItem);
+    fireEvent.mouseMove(truncatedItem);
+    const tooltip = await screen.findByText(truncatedPath, { selector: '[data-slot="tooltip-content"]' });
+    expect(tooltip).toHaveTextContent(truncatedPath);
+    expect(tooltip).not.toHaveTextContent('⌘1');
+    fireEvent.mouseLeave(truncatedItem);
+
+    fireEvent.mouseEnter(contextItem);
+    fireEvent.mouseMove(contextItem);
+    const contextTooltip = await screen.findByText(contextPath, {
+      selector: '[data-slot="tooltip-content"]',
+    });
+    expect(contextTooltip).toHaveTextContent(contextPath);
   });
 });

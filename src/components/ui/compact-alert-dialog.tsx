@@ -62,9 +62,11 @@ export const CompactAlertDialogBody: React.FC<React.ComponentProps<'div'>> = ({
     className={cn(
       'min-h-0 max-h-[min(540px,calc(100vh-12rem))]',
       '[&_[data-slot=scroll-area-viewport]]:max-h-[inherit]',
+      'has-[+[data-slot=alert-dialog-footer]]:[&_[data-slot=compact-alert-dialog-body]]:pb-1',
     )}
   >
     <div
+      data-slot="compact-alert-dialog-body"
       className={cn('flex min-w-0 flex-col gap-3 px-4 py-3', className)}
       {...props}
     />
@@ -77,7 +79,7 @@ export const CompactAlertDialogFooter: React.FC<React.ComponentProps<typeof Aler
 }) => (
   <AlertDialogFooter
     className={cn(
-      'mx-0 mb-0 shrink-0 rounded-none px-4 pb-4 pt-3',
+      'mx-0 mb-0 shrink-0 rounded-none px-4 pb-4 pt-2',
       className,
     )}
     {...props}

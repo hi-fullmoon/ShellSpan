@@ -49,8 +49,9 @@ export const CompactDialogBody: React.FC<React.ComponentProps<'div'>> = ({
   ...props
 }) => (
   <div
+    data-slot="compact-dialog-body"
     className={cn(
-      'flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto overscroll-contain px-4 py-3',
+      'flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto overscroll-contain px-4 py-3 has-[+[data-slot=dialog-footer]]:pb-1',
       className,
     )}
     {...props}
@@ -62,7 +63,7 @@ export const CompactDialogFooter: React.FC<React.ComponentProps<typeof DialogFoo
 ) => (
   <DialogFooter
     className={cn(
-      'mx-0 mb-0 min-w-0 shrink-0 flex-wrap rounded-none px-4 pb-4 pt-3',
+      'mx-0 mb-0 min-w-0 shrink-0 flex-wrap rounded-none px-4 pb-4 pt-2',
       className,
     )}
     {...props}

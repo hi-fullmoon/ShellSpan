@@ -4,10 +4,17 @@ import {
   AlertDialog,
   AlertDialogContent,
   AlertDialogDescription,
+  AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
+import {
+  CompactDialogBody,
+  CompactDialogContent,
+  CompactDialogFooter,
+  CompactDialogHeader,
+} from '@/components/ui/compact-dialog';
 import { Popover, PopoverContent } from '@/components/ui/popover';
 import { Combobox, ComboboxContent, ComboboxItem, ComboboxList } from '@/components/ui/combobox';
 
@@ -55,6 +62,49 @@ describe('AlertDialogContent padding', () => {
     const overlay = document.querySelector('[data-slot="alert-dialog-overlay"]');
     expect(content).toHaveClass('p-4', 'transition-none', 'duration-150');
     expect(overlay).toHaveClass('transition-none', 'duration-150');
+  });
+});
+
+describe('Dialog footer spacing', () => {
+  it('avoids stacking extra footer top padding on standard Dialog and AlertDialog', () => {
+    render(
+      <>
+        <Dialog open>
+          <DialogContent showCloseButton={false}>
+            <DialogTitle>Dialog</DialogTitle>
+            <DialogFooter>Actions</DialogFooter>
+          </DialogContent>
+        </Dialog>
+        <AlertDialog open>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Alert</AlertDialogTitle>
+            </AlertDialogHeader>
+            <AlertDialogFooter>Actions</AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </>,
+    );
+
+    expect(document.querySelector('[data-slot="dialog-footer"]')).not.toHaveClass('pt-2');
+    expect(document.querySelector('[data-slot="alert-dialog-footer"]')).not.toHaveClass('pt-2');
+  });
+
+  it('tightens CompactDialog body-to-footer gap to 12px while preserving footerless body padding', () => {
+    render(
+      <Dialog open>
+        <CompactDialogContent showCloseButton={false}>
+          <CompactDialogHeader title="Permissions" />
+          <CompactDialogBody>Body</CompactDialogBody>
+          <CompactDialogFooter>Footer</CompactDialogFooter>
+        </CompactDialogContent>
+      </Dialog>,
+    );
+
+    const body = document.querySelector('[data-slot="compact-dialog-body"]');
+    const footer = document.querySelector('[data-slot="dialog-footer"]');
+    expect(body).toHaveClass('px-4', 'py-3', 'has-[+[data-slot=dialog-footer]]:pb-1');
+    expect(footer).toHaveClass('px-4', 'pb-4', 'pt-2');
   });
 });
 

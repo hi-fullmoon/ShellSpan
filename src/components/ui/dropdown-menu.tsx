@@ -2,9 +2,114 @@
 
 import * as React from "react"
 import { Menu as MenuPrimitive } from "@base-ui/react/menu"
+import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 
+import { Tooltip, TooltipContent } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { ChevronRightIcon, CheckIcon } from "lucide-react"
+
+function isEllipsisTruncated(element: HTMLElement): boolean {
+  if (element.clientWidth <= 0) {
+    return false
+  }
+  const style = window.getComputedStyle(element)
+  const hasEllipsisStyle =
+    style.textOverflow === "ellipsis" &&
+    (style.overflowX === "hidden" || style.overflowX === "clip")
+  const hasTruncateClass =
+    element.classList.contains("truncate") ||
+    element.classList.contains("text-ellipsis")
+  return (hasEllipsisStyle || hasTruncateClass) && element.scrollWidth > element.clientWidth
+}
+
+function collectVisibleMenuText(node: HTMLElement): string {
+  let text = ""
+  for (const child of node.childNodes) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      text += child.textContent ?? ""
+    } else if (child instanceof HTMLElement) {
+      if (
+        child.getAttribute("aria-hidden") === "true" ||
+        child.dataset.slot === "dropdown-menu-shortcut"
+      ) {
+        continue
+      }
+      text += collectVisibleMenuText(child)
+    }
+  }
+  return text
+}
+
+function getTruncatedMenuText(element: HTMLElement | null): string | null {
+  if (!element) {
+    return null
+  }
+
+  const texts: string[] = []
+  const visit = (node: HTMLElement): void => {
+    if (
+      node.getAttribute("aria-hidden") === "true" ||
+      node.dataset.slot === "dropdown-menu-shortcut"
+    ) {
+      return
+    }
+    if (isEllipsisTruncated(node)) {
+      const text = collectVisibleMenuText(node).trim()
+      if (text) {
+        texts.push(text)
+      }
+      return
+    }
+    for (const child of node.children) {
+      if (child instanceof HTMLElement) {
+        visit(child)
+      }
+    }
+  }
+
+  visit(element)
+  return texts.length > 0 ? texts.join("\n") : null
+}
+
+function MenuItemOverflowTooltip({
+  children,
+}: {
+  children: TooltipPrimitive.Trigger.Props["render"]
+}) {
+  const itemRef = React.useRef<HTMLElement | null>(null)
+  const [tooltipText, setTooltipText] = React.useState<string | null>(null)
+
+  return (
+    <Tooltip
+      disableHoverablePopup
+      onOpenChange={(open, details) => {
+        if (!open) {
+          return
+        }
+        const nextText = getTruncatedMenuText(itemRef.current)
+        if (!nextText) {
+          details.cancel()
+          return
+        }
+        setTooltipText(nextText)
+      }}
+    >
+      <TooltipPrimitive.Trigger
+        ref={(node: HTMLElement | null) => {
+          itemRef.current = node
+        }}
+        render={children}
+      />
+      <TooltipContent
+        side="left"
+        sideOffset={8}
+        className="pointer-events-none whitespace-pre-wrap"
+      >
+        {tooltipText}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
 
 // Font glyphs sit slightly above the center of their line box. Keep the
 // correction on text only, so icons and menu hit areas retain their geometry.
@@ -107,20 +212,22 @@ function DropdownMenuItem({
   size?: "default" | "sm"
 }) {
   return (
-    <MenuPrimitive.Item
-      data-slot="dropdown-menu-item"
-      data-inset={inset}
-      data-variant={variant}
-      data-size={size}
-      className={cn(
-        "group/dropdown-menu-item relative flex cursor-default items-center gap-1 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-inset:pl-7 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-[variant=destructive]:*:[svg]:text-destructive",
-        size === "sm" && "w-full px-2.5 py-1.5 text-left text-xs leading-4",
-        className
-      )}
-      {...props}
-    >
-      {alignMenuText(children)}
-    </MenuPrimitive.Item>
+    <MenuItemOverflowTooltip>
+      <MenuPrimitive.Item
+        data-slot="dropdown-menu-item"
+        data-inset={inset}
+        data-variant={variant}
+        data-size={size}
+        className={cn(
+          "group/dropdown-menu-item relative flex cursor-default items-center gap-1 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-inset:pl-7 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-[variant=destructive]:*:[svg]:text-destructive",
+          size === "sm" && "w-full px-2.5 py-1.5 text-left text-xs leading-4",
+          className
+        )}
+        {...props}
+      >
+        {alignMenuText(children)}
+      </MenuPrimitive.Item>
+    </MenuItemOverflowTooltip>
   )
 }
 
@@ -137,18 +244,20 @@ function DropdownMenuSubTrigger({
   inset?: boolean
 }) {
   return (
-    <MenuPrimitive.SubmenuTrigger
-      data-slot="dropdown-menu-sub-trigger"
-      data-inset={inset}
-      className={cn(
-        "flex cursor-default items-center gap-1 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-popup-open:bg-accent data-popup-open:text-accent-foreground data-open:bg-accent data-open:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
-        className
-      )}
-      {...props}
-    >
-      {alignMenuText(children)}
-      <ChevronRightIcon className="ml-auto text-muted-foreground/60" />
-    </MenuPrimitive.SubmenuTrigger>
+    <MenuItemOverflowTooltip>
+      <MenuPrimitive.SubmenuTrigger
+        data-slot="dropdown-menu-sub-trigger"
+        data-inset={inset}
+        className={cn(
+          "flex cursor-default items-center gap-1 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-popup-open:bg-accent data-popup-open:text-accent-foreground data-open:bg-accent data-open:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+          className
+        )}
+        {...props}
+      >
+        {alignMenuText(children)}
+        <ChevronRightIcon className="ml-auto text-muted-foreground/60" />
+      </MenuPrimitive.SubmenuTrigger>
+    </MenuItemOverflowTooltip>
   )
 }
 
@@ -183,27 +292,29 @@ function DropdownMenuCheckboxItem({
   inset?: boolean
 }) {
   return (
-    <MenuPrimitive.CheckboxItem
-      data-slot="dropdown-menu-checkbox-item"
-      data-inset={inset}
-      className={cn(
-        "relative flex cursor-default items-center gap-1 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground focus:**:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
-        className
-      )}
-      checked={checked}
-      {...props}
-    >
-      <span
-        className="pointer-events-none absolute right-2 flex items-center justify-center"
-        data-slot="dropdown-menu-checkbox-item-indicator"
+    <MenuItemOverflowTooltip>
+      <MenuPrimitive.CheckboxItem
+        data-slot="dropdown-menu-checkbox-item"
+        data-inset={inset}
+        className={cn(
+          "relative flex cursor-default items-center gap-1 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground focus:**:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+          className
+        )}
+        checked={checked}
+        {...props}
       >
-        <MenuPrimitive.CheckboxItemIndicator>
-          <CheckIcon
-          />
-        </MenuPrimitive.CheckboxItemIndicator>
-      </span>
-      {alignMenuText(children)}
-    </MenuPrimitive.CheckboxItem>
+        <span
+          className="pointer-events-none absolute right-2 flex items-center justify-center"
+          data-slot="dropdown-menu-checkbox-item-indicator"
+        >
+          <MenuPrimitive.CheckboxItemIndicator>
+            <CheckIcon
+            />
+          </MenuPrimitive.CheckboxItemIndicator>
+        </span>
+        {alignMenuText(children)}
+      </MenuPrimitive.CheckboxItem>
+    </MenuItemOverflowTooltip>
   )
 }
 
@@ -225,26 +336,28 @@ function DropdownMenuRadioItem({
   inset?: boolean
 }) {
   return (
-    <MenuPrimitive.RadioItem
-      data-slot="dropdown-menu-radio-item"
-      data-inset={inset}
-      className={cn(
-        "relative flex cursor-default items-center gap-1 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
-        className
-      )}
-      {...props}
-    >
-      <span
-        className="pointer-events-none absolute right-2 flex items-center justify-center"
-        data-slot="dropdown-menu-radio-item-indicator"
+    <MenuItemOverflowTooltip>
+      <MenuPrimitive.RadioItem
+        data-slot="dropdown-menu-radio-item"
+        data-inset={inset}
+        className={cn(
+          "relative flex cursor-default items-center gap-1 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+          className
+        )}
+        {...props}
       >
-        <MenuPrimitive.RadioItemIndicator>
-          <CheckIcon
-          />
-        </MenuPrimitive.RadioItemIndicator>
-      </span>
-      {alignMenuText(children)}
-    </MenuPrimitive.RadioItem>
+        <span
+          className="pointer-events-none absolute right-2 flex items-center justify-center"
+          data-slot="dropdown-menu-radio-item-indicator"
+        >
+          <MenuPrimitive.RadioItemIndicator>
+            <CheckIcon
+            />
+          </MenuPrimitive.RadioItemIndicator>
+        </span>
+        {alignMenuText(children)}
+      </MenuPrimitive.RadioItem>
+    </MenuItemOverflowTooltip>
   )
 }
 

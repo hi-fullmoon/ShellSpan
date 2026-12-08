@@ -481,16 +481,17 @@ export const SftpTabBar: React.FC<SftpTabBarProps> = ({ onNewTabClick, onTabCont
   }
 
   const shouldHide = connections.length === 1 && sftpHideSingleTabBar && !connections[0]?.pendingConnection;
+  const hasNewTabAction = !shouldHide && Boolean(onNewTabClick);
 
   return (
     <div
       style={shouldHide ? { display: 'none' } : undefined}
       data-sftp-tab-bar
       // Double-clicking empty tab bar space opens a new tab; ignore events
-      // coming from inside a tab itself.
+      // coming from inside a tab or an action button.
       onDoubleClick={(e) => {
         if (!onNewTabClick) return;
-        if ((e.target as HTMLElement).closest('[data-sftp-tab]')) return;
+        if ((e.target as HTMLElement).closest('[data-sftp-tab], button')) return;
         onNewTabClick();
       }}
       className="group/tabbar relative my-0 flex h-8 items-start bg-app-surface-muted py-0"
@@ -509,7 +510,10 @@ export const SftpTabBar: React.FC<SftpTabBarProps> = ({ onNewTabClick, onTabCont
             horizontal
             vertical={false}
             size="thin"
-            className="h-8 min-w-0 flex-1 [&>[data-slot=scroll-area-scrollbar]]:top-0 [&>[data-slot=scroll-area-scrollbar]]:z-30"
+            className={cn(
+              'h-8 min-w-0 [&>[data-slot=scroll-area-scrollbar]]:top-0 [&>[data-slot=scroll-area-scrollbar]]:z-30',
+              hasNewTabAction ? 'flex-initial' : 'flex-1',
+            )}
           >
             <div role="tablist" className="flex h-8 min-w-full items-center gap-0 p-0">
               {connections.map((connection, index) => {
@@ -557,9 +561,9 @@ export const SftpTabBar: React.FC<SftpTabBarProps> = ({ onNewTabClick, onTabCont
               document.body,
             )}
       </DndContext>
-      {!shouldHide && onNewTabClick && (
-        <div data-sftp-tab-actions className="relative flex h-8 shrink-0 items-center gap-1 px-1">
-          <Tooltip>
+      {hasNewTabAction && onNewTabClick && (
+        <div data-sftp-tab-actions className="relative flex h-8 grow shrink-0 items-center gap-1 px-1">
+          <Tooltip disabled={Boolean(draggingConnectionId)}>
             <TooltipTrigger
               render={
                 <Button
@@ -578,7 +582,7 @@ export const SftpTabBar: React.FC<SftpTabBarProps> = ({ onNewTabClick, onTabCont
             >
               <PlusIcon aria-hidden="true" />
             </TooltipTrigger>
-            <TooltipContent align="end">
+            <TooltipContent side="bottom">
               <span>{t('settings.shortcuts.newSftpConnection')}</span>
               {newConnectionShortcut && (
                 <Kbd className="in-data-[slot=tooltip-content]:bg-muted in-data-[slot=tooltip-content]:text-muted-foreground">
