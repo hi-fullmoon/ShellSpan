@@ -723,6 +723,7 @@ export interface KnownHostEntry {
   port: number;
   fingerprint: string;
   keyType: string;
+  trustedAt?: number;
 }
 
 export interface LogFileInfo {
