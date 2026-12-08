@@ -188,15 +188,17 @@ describe('useAppShortcuts', () => {
     document.removeEventListener('shellspan:send-terminal-to-ai', sendAiListener);
   });
 
-  it('dispatches new SFTP file shortcuts and toggles hidden files while SFTP is active', () => {
+  it('dispatches new SFTP file shortcuts while SFTP is active', () => {
     useAppStore.setState({ activeSection: 'sftp', sftpShowHiddenFiles: false });
     const refreshListener = vi.fn();
     const newFolderListener = vi.fn();
+    const toggleHiddenListener = vi.fn();
     const focusPathListener = vi.fn();
     const parentListener = vi.fn();
     const openTerminalListener = vi.fn();
     document.addEventListener('shellspan:sftp-refresh', refreshListener);
     document.addEventListener('shellspan:sftp-new-folder', newFolderListener);
+    document.addEventListener('shellspan:sftp-toggle-hidden-files', toggleHiddenListener);
     document.addEventListener('shellspan:sftp-focus-path', focusPathListener);
     document.addEventListener('shellspan:sftp-parent-directory', parentListener);
     document.addEventListener('shellspan:sftp-open-terminal-here', openTerminalListener);
@@ -211,13 +213,15 @@ describe('useAppShortcuts', () => {
 
     expect(refreshListener).toHaveBeenCalledOnce();
     expect(newFolderListener).toHaveBeenCalledOnce();
-    expect(useAppStore.getState().sftpShowHiddenFiles).toBe(true);
+    expect(toggleHiddenListener).toHaveBeenCalledOnce();
+    expect(useAppStore.getState().sftpShowHiddenFiles).toBe(false);
     expect(focusPathListener).toHaveBeenCalledOnce();
     expect(parentListener).toHaveBeenCalledOnce();
     expect(openTerminalListener).toHaveBeenCalledOnce();
 
     document.removeEventListener('shellspan:sftp-refresh', refreshListener);
     document.removeEventListener('shellspan:sftp-new-folder', newFolderListener);
+    document.removeEventListener('shellspan:sftp-toggle-hidden-files', toggleHiddenListener);
     document.removeEventListener('shellspan:sftp-focus-path', focusPathListener);
     document.removeEventListener('shellspan:sftp-parent-directory', parentListener);
     document.removeEventListener('shellspan:sftp-open-terminal-here', openTerminalListener);

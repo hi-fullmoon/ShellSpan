@@ -154,11 +154,9 @@ export function useAppShortcuts(): void {
         case 'sftpNewFolder':
           document.dispatchEvent(new Event('shellspan:sftp-new-folder'));
           break;
-        case 'sftpToggleHiddenFiles': {
-          const app = useAppStore.getState();
-          app.setSftpShowHiddenFiles(!app.sftpShowHiddenFiles);
+        case 'sftpToggleHiddenFiles':
+          document.dispatchEvent(new Event('shellspan:sftp-toggle-hidden-files'));
           break;
-        }
         case 'sftpFocusPath':
           document.dispatchEvent(new Event('shellspan:sftp-focus-path'));
           break;
