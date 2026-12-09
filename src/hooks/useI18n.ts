@@ -16,7 +16,7 @@ export function useI18n(): {
     getInitializedLocale,
     getInitializedLocale,
   );
-  const ready = activeLocale === locale;
+  const ready = activeLocale !== undefined;
 
   useEffect(() => {
     if (activeLocale === locale) return;
