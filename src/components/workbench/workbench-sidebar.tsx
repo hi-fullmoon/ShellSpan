@@ -193,7 +193,7 @@ export const WorkbenchSidebar: React.FC<WorkbenchSidebarProps> = ({
           side="top"
           align="start"
           sideOffset={6}
-          className="workbench-user-menu max-h-[calc(100vh-6rem)] w-[max(var(--anchor-width),13rem)] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-2xl border border-border p-1 shadow-[var(--shadow-dialog)] ring-0 backdrop-blur-xl [&_[data-slot=menu-item-label]]:min-w-0 [&_[data-slot=menu-item-label]]:truncate"
+          className="workbench-user-menu max-h-[calc(100vh-6rem)] w-(--anchor-width) max-w-[calc(100vw-1rem)] overflow-y-auto rounded-2xl border border-border p-1 shadow-[var(--shadow-dialog)] ring-0 backdrop-blur-xl [&_[data-slot=menu-item-label]]:min-w-0 [&_[data-slot=menu-item-label]]:truncate"
         >
           <DropdownMenuGroup>
             <DropdownMenuItem

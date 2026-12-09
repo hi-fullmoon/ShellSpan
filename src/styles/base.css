@@ -660,7 +660,7 @@
   min-height: 30px;
   gap: 4px;
   border-radius: var(--radius);
-  padding: 5px 10px;
+  padding: 5px 6px;
   color: var(--popover-foreground);
   font-size: 13px;
   font-weight: 500;

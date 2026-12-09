@@ -340,7 +340,7 @@ describe('WorkbenchSidebar', () => {
     expect(onCheckForUpdates).not.toHaveBeenCalled();
   });
 
-  it('keeps update status rows single-line with enough popup width', () => {
+  it('matches the trigger width while keeping update status rows single-line', () => {
     useUpdateStore.setState({ phase: 'checking' });
     render(
       <WorkbenchSidebar
@@ -356,11 +356,11 @@ describe('WorkbenchSidebar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open user menu' }));
     const menu = screen.getByRole('menu');
     expect(menu).toHaveClass(
-      'w-[max(var(--anchor-width),13rem)]',
+      'w-(--anchor-width)',
       '[&_[data-slot=menu-item-label]]:min-w-0',
       '[&_[data-slot=menu-item-label]]:truncate',
     );
-    expect(menu).not.toHaveClass('w-(--anchor-width)');
+    expect(menu).not.toHaveClass('w-[max(var(--anchor-width),13rem)]');
     const checkingLabel = within(menu).getByText('Checking for updates…');
     expect(checkingLabel).toHaveAttribute('data-slot', 'menu-item-label');
   });
