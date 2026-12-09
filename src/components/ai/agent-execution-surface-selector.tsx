@@ -161,14 +161,6 @@ export function AgentExecutionSurfaceSelector({
         >
           <CurrentIcon data-icon="inline-start" strokeWidth={1.75} />
           <span className="ai-execution-surface-label max-w-24 truncate">{t(current.label)}</span>
-          {surface === 'boundTerminal'
-            && (presentation.state === 'busy' || presentation.state === 'unavailable') && (
-              <span
-                data-slot="agent-execution-surface-status-dot"
-                aria-hidden="true"
-                className="size-1.5 shrink-0 rounded-full bg-app-warning"
-              />
-            )}
           <ChevronDownIcon data-icon="inline-end" />
         </span>
       </DropdownMenuTrigger>
