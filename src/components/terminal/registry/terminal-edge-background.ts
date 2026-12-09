@@ -65,18 +65,21 @@ export function installTerminalEdgeBackground(terminal: Terminal): IDisposable {
     return { dispose() {} };
   }
 
+  const mount = screen.parentElement ?? element;
   const edges = ['top', 'bottom', 'left', 'right'].map((side) => {
     const edge = document.createElement('div');
     edge.dataset.terminalEdge = side;
     edge.setAttribute('aria-hidden', 'true');
     Object.assign(edge.style, { position: 'absolute', pointerEvents: 'none', display: 'none' });
-    element.appendChild(edge);
+    mount.insertBefore(edge, screen);
     return edge;
   });
   let frame: number | undefined;
   let lastVisible: boolean | undefined;
   let layoutDirty = true;
   let cachedLayout: {
+    outerLeft: number;
+    outerTop: number;
     outerWidth: number;
     outerHeight: number;
     left: number;
@@ -103,22 +106,29 @@ export function installTerminalEdgeBackground(terminal: Terminal): IDisposable {
     if (layoutDirty || !cachedLayout) {
       const outer = element.getBoundingClientRect();
       const inner = screen.getBoundingClientRect();
+      const origin = mount === element ? outer : mount.getBoundingClientRect();
       if (!inner.width || !inner.height) return;
       cachedLayout = {
+        outerLeft: outer.left - origin.left,
+        outerTop: outer.top - origin.top,
         outerWidth: outer.width,
         outerHeight: outer.height,
-        left: inner.left - outer.left,
-        top: inner.top - outer.top,
+        left: inner.left - origin.left,
+        top: inner.top - origin.top,
         innerWidth: inner.width,
         innerHeight: inner.height,
       };
       layoutDirty = false;
     }
 
-    const { outerWidth, outerHeight, left, top, innerWidth, innerHeight } = cachedLayout;
+    const { outerLeft, outerTop, outerWidth, outerHeight, left, top, innerWidth, innerHeight } = cachedLayout;
+    const outerRight = outerLeft + outerWidth;
+    const outerBottom = outerTop + outerHeight;
     const right = left + innerWidth;
     const bottom = top + innerHeight;
     const { cols, rows } = terminal;
+    const bleedX = cols > 0 ? Math.min(2, innerWidth / cols / 2) : 0;
+    const bleedY = rows > 0 ? Math.min(2, innerHeight / rows / 2) : 0;
     const colors = theme.colors;
     const reusableCell = active.getNullCell();
     const topLine = active.getLine(active.viewportY);
@@ -147,11 +157,16 @@ export function installTerminalEdgeBackground(terminal: Terminal): IDisposable {
       });
     };
     // Side strips cover corners as well, extending their first/last color.
-    paint(0, left, 0, innerWidth, top, gradient(horizontal[0], innerWidth, 'right'));
-    paint(1, left, bottom, innerWidth, outerHeight - bottom, gradient(horizontal[1], innerWidth, 'right'));
+    // Overlap slightly underneath .xterm-screen so subpixel shortfalls between
+    // row spans and the rounded screen box reveal the edge color, not the base bg.
+    paint(0, left, outerTop, innerWidth, top - outerTop + bleedY, gradient(horizontal[0], innerWidth, 'right'));
+    paint(1, left, bottom - bleedY, innerWidth, outerBottom - bottom + bleedY, gradient(horizontal[1], innerWidth, 'right'));
+    const verticalOffset = top - outerTop;
     for (let side = 0; side < 2; side++) {
-      paint(side + 2, side ? right : 0, 0, side ? outerWidth - right : left, outerHeight,
-        gradient(vertical[side], innerHeight, 'bottom', top));
+      const x = side ? right - bleedX : outerLeft;
+      const width = side ? outerRight - right + bleedX : left - outerLeft + bleedX;
+      paint(side + 2, x, outerTop, width, outerHeight,
+        gradient(vertical[side], innerHeight, 'bottom', verticalOffset));
     }
   };
   const schedule = () => {
@@ -167,6 +182,7 @@ export function installTerminalEdgeBackground(terminal: Terminal): IDisposable {
   const observer = new ResizeObserver(invalidateLayout);
   observer.observe(element);
   observer.observe(screen);
+  if (mount !== element) observer.observe(mount);
   schedule();
   return {
     dispose() {

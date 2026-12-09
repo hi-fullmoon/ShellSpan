@@ -155,26 +155,39 @@ try {
         // OSC palette updates and alternate-screen exit, with no terminal mocks.
         await write('\x1b[?1049h\x1b[48;2;30;30;46m\x1b[2J');
         result.rgb = ['top', 'bottom', 'left', 'right'].every((side) => color(side) === 'rgb(30, 30, 46)');
-        const screen = container.querySelector('.xterm-screen').getBoundingClientRect();
+        const screenEl = container.querySelector('.xterm-screen');
+        const screen = screenEl.getBoundingClientRect();
         const outer = terminal.element.getBoundingClientRect();
         const top = edge('top').getBoundingClientRect();
         const bottom = edge('bottom').getBoundingClientRect();
         const left = edge('left').getBoundingClientRect();
         const right = edge('right').getBoundingClientRect();
-        result.geometry = Math.abs(top.bottom - screen.top) < 0.1
-          && Math.abs(bottom.top - screen.bottom) < 0.1
+        const bleedX = Math.min(2, screen.width / terminal.cols / 2);
+        const bleedY = Math.min(2, screen.height / terminal.rows / 2);
+        const firstRowSpan = container.querySelector('.xterm-rows > div:first-child > span:last-child')?.getBoundingClientRect();
+        result.stacking = ['top', 'bottom', 'left', 'right'].every((side) => (
+          edge(side).parentElement === screenEl.parentElement
+          && Boolean(edge(side).compareDocumentPosition(screenEl) & Node.DOCUMENT_POSITION_FOLLOWING)
+        ));
+        result.geometry = Math.abs(top.top - outer.top) < 0.1
+          && Math.abs(top.bottom - (screen.top + bleedY)) < 0.1
+          && Math.abs(bottom.top - (screen.bottom - bleedY)) < 0.1
           && Math.abs(bottom.bottom - outer.bottom) < 0.1
           && Math.abs(left.left - outer.left) < 0.1
-          && Math.abs(left.right - screen.left) < 0.1
-          && Math.abs(left.width - 12) < 0.1
+          && Math.abs(left.right - (screen.left + bleedX)) < 0.1
+          && Math.abs(left.width - (12 + bleedX)) < 0.1
           && Math.abs(left.top - outer.top) < 0.1
           && Math.abs(left.bottom - outer.bottom) < 0.1
-          && Math.abs(right.left - screen.right) < 0.1
-          && Math.abs(right.right - outer.right) < 0.1;
+          && Math.abs(right.left - (screen.right - bleedX)) < 0.1
+          && Math.abs(right.right - outer.right) < 0.1
+          && Boolean(firstRowSpan && right.left <= firstRowSpan.right);
         result.pointerPassthrough = getComputedStyle(edge('left')).pointerEvents === 'none';
         await write(`\x1b[${terminal.rows};1H\x1b[41m\x1b[2K`);
+        const rightStopMatch = edge('right').style.background.match(/rgb\(136,\s*68,\s*34\)\s+([\d.]+)px/);
+        const expectedLastRowOffset = (screen.top - outer.top) + (terminal.rows - 1) * screen.height / terminal.rows;
         result.palette = color('bottom') === 'rgb(136, 68, 34)'
-          && edge('left').style.background.includes('linear-gradient');
+          && edge('left').style.background.includes('linear-gradient')
+          && Boolean(rightStopMatch && Math.abs(Number(rightStopMatch[1]) - expectedLastRowOffset) < 0.5);
         await window.captureTerminalEdges();
         await write('\x1b]4;1;rgb:22/66/88\x07');
         result.osc = color('bottom') === 'rgb(34, 102, 136)';
