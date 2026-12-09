@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { HostKeyDialog } from '../host-key-dialog';
 
@@ -45,5 +45,53 @@ describe('HostKeyDialog', () => {
 
     const trustButton = screen.getByRole('button', { name: 'dialog.hostKey.trustAndConnect' });
     expect(trustButton).not.toHaveClass('bg-destructive');
+  });
+
+  it('locks actions while trusting is in flight and re-enables after failure', async () => {
+    let settleTrust!: () => void;
+    const onClose = vi.fn();
+    const onTrust = vi.fn(() => new Promise<void>((resolve) => {
+      settleTrust = resolve;
+    }));
+
+    render(
+      <HostKeyDialog
+        open
+        onClose={onClose}
+        host="175.178.66.45"
+        port={22}
+        fingerprint="ECDSA SHA256:test"
+        mismatch={false}
+        onTrust={onTrust}
+      />,
+    );
+
+    const trustButton = screen.getByRole('button', { name: 'dialog.hostKey.trustAndConnect' });
+    const cancelButton = screen.getByRole('button', { name: 'common.cancel' });
+
+    fireEvent.click(trustButton);
+    fireEvent.click(trustButton);
+    fireEvent.click(trustButton);
+
+    expect(onTrust).toHaveBeenCalledOnce();
+    expect(trustButton).toBeDisabled();
+    expect(trustButton).toHaveAttribute('aria-busy', 'true');
+    expect(trustButton.querySelector('[data-slot="spinner"]')).toBeInTheDocument();
+    expect(cancelButton).toBeDisabled();
+
+    fireEvent.keyDown(screen.getByRole('alertdialog'), { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(async () => {
+      settleTrust();
+      await Promise.resolve();
+    });
+
+    expect(trustButton).not.toBeDisabled();
+    expect(trustButton).toHaveAttribute('aria-busy', 'false');
+    expect(cancelButton).not.toBeDisabled();
+
+    fireEvent.click(trustButton);
+    expect(onTrust).toHaveBeenCalledTimes(2);
   });
 });

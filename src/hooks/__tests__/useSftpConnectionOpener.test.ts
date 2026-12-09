@@ -280,6 +280,67 @@ describe('useSftpConnectionOpener', () => {
     expect(result.current.hostKeyDialog.open).toBe(false);
   });
 
+  it('ignores repeated onTrust clicks while trusting is in flight and allows retry on failure', async () => {
+    let rejectTrust!: (error: Error) => void;
+    let resolveTrust!: () => void;
+    vi.mocked(invokeWarmRemoteConnection).mockRejectedValueOnce({
+      type: 'HostKeyUnknown',
+      payload: {
+        host: '175.178.66.45',
+        port: 22,
+        fingerprint: 'ED25519 SHA256:fingerprint',
+      },
+    });
+    vi.mocked(invokeTrustHost)
+      .mockImplementationOnce(() => new Promise<void>((_, reject) => {
+        rejectTrust = reject;
+      }))
+      .mockImplementationOnce(() => new Promise<void>((resolve) => {
+        resolveTrust = resolve;
+      }));
+
+    const { result } = renderHook(() => useSftpConnectionOpener());
+
+    await act(async () => {
+      await result.current.open(profile);
+    });
+
+    const { onTrust } = result.current.hostKeyDialog;
+    act(() => {
+      onTrust();
+      onTrust();
+      onTrust();
+    });
+    expect(invokeTrustHost).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      rejectTrust(new Error('network error'));
+      await Promise.resolve();
+    });
+    expect(result.current.hostKeyDialog.open).toBe(true);
+
+    act(() => {
+      onTrust();
+      onTrust();
+    });
+    expect(invokeTrustHost).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resolveTrust();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(useSftpStore.getState().connections).toHaveLength(1);
+    });
+    act(() => {
+      onTrust();
+    });
+    expect(invokeTrustHost).toHaveBeenCalledTimes(2);
+    expect(invokeWarmRemoteConnection).toHaveBeenCalledTimes(2);
+    expect(result.current.hostKeyDialog.open).toBe(false);
+  });
+
   it('prompts again if the host key changes again after trust', async () => {
     vi.mocked(invokeWarmRemoteConnection)
       .mockRejectedValueOnce({

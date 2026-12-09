@@ -23,6 +23,7 @@ interface HostKeyPromptOptions {
 
 export function openHostKeyPrompt(options: HostKeyPromptOptions): void {
   const { host, port, fingerprint, mismatch, errorSessionId, onTrusted } = options;
+  let trusting = false;
   useHostKeyDialogStore.getState().openDialog(
     {
       host,
@@ -30,13 +31,16 @@ export function openHostKeyPrompt(options: HostKeyPromptOptions): void {
       fingerprint,
       mismatch,
       onTrust: () => {
-        invokeTrustHost(host, port, fingerprint ?? '')
+        if (trusting) return;
+        trusting = true;
+        return invokeTrustHost(host, port, fingerprint ?? '')
           .then(() => {
             useHostKeyDialogStore.getState().closeDialog();
             if (errorSessionId) processingSessionErrors.delete(errorSessionId);
             onTrusted();
           })
           .catch((error: unknown) => {
+            trusting = false;
             if (errorSessionId) processingSessionErrors.delete(errorSessionId);
             useToastStore.getState().addToast(getToastErrorMessage(error), 'error');
           });

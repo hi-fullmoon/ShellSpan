@@ -300,6 +300,65 @@ describe('useConnectSession', () => {
     });
   });
 
+  it('ignores repeated onTrust invocations while trusting is in flight and allows retry on failure', async () => {
+    let resolveTrust!: () => void;
+    let rejectTrust!: (error: Error) => void;
+    vi.mocked(invokeCreateSession)
+      .mockRejectedValueOnce({
+        type: 'HostKeyUnknown',
+        payload: { host: 'h', port: 22, fingerprint: 'fp' },
+      })
+      .mockResolvedValueOnce(SUMMARY);
+    vi.mocked(invokeTrustHost)
+      .mockImplementationOnce(() => new Promise<void>((_, reject) => {
+        rejectTrust = reject;
+      }))
+      .mockImplementationOnce(() => new Promise<void>((resolve) => {
+        resolveTrust = resolve;
+      }));
+
+    const { result } = renderHook(() => useConnectSession());
+
+    await act(async () => {
+      await result.current.connect(profile);
+    });
+
+    const { onTrust } = hostKeyDialog();
+    act(() => {
+      onTrust();
+      onTrust();
+      onTrust();
+    });
+    expect(vi.mocked(invokeTrustHost)).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      rejectTrust(new Error('network error'));
+      await Promise.resolve();
+    });
+    expect(hostKeyDialog().open).toBe(true);
+
+    act(() => {
+      onTrust();
+      onTrust();
+    });
+    expect(vi.mocked(invokeTrustHost)).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resolveTrust();
+      await Promise.resolve();
+    });
+
+    await waitFor(() =>
+      expect(vi.mocked(invokeCreateSession)).toHaveBeenCalledTimes(2),
+    );
+    // Repeated invocation on the already-completed prompt callback must remain a no-op.
+    act(() => {
+      onTrust();
+    });
+    expect(vi.mocked(invokeTrustHost)).toHaveBeenCalledTimes(2);
+    expect(useTerminalStore.getState().sessions).toHaveLength(1);
+  });
+
   it('opens dialog with mismatch=true on HostKeyMismatch', async () => {
     vi.mocked(invokeCreateSession).mockRejectedValueOnce({
       type: 'HostKeyMismatch',

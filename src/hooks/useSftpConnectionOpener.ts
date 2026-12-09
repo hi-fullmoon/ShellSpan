@@ -32,7 +32,7 @@ interface SftpHostKeyDialogState {
   port: number;
   fingerprint?: string;
   mismatch: boolean;
-  onTrust: () => void;
+  onTrust: () => void | Promise<void>;
 }
 
 const CLOSED_DIALOG: SftpHostKeyDialogState = {
@@ -123,6 +123,7 @@ export function useSftpConnectionOpener(): {
     // When the failed key belongs to the jump host, that endpoint is reached directly.
     const jump = connection.jumpHost;
     const throughJump = jump && (host !== jump.host || port !== jump.port) ? jump : undefined;
+    let trusting = false;
     setHostKeyDialog({
       open: true,
       host,
@@ -130,13 +131,25 @@ export function useSftpConnectionOpener(): {
       fingerprint,
       mismatch: parsed.type === 'HostKeyMismatch',
       onTrust: () => {
+        if (trusting) return;
+        trusting = true;
         const trust = throughJump
           ? invokeTrustHost(host, port, fingerprint ?? '', throughJump)
           : invokeTrustHost(host, port, fingerprint ?? '');
-        void trust.then(() => {
+        return trust.then(() => {
           setHostKeyDialog(CLOSED_DIALOG);
-          return retry();
-        }).catch((trustError: unknown) => {
+          try {
+            const retryResult = retry();
+            if (retryResult && typeof retryResult.catch === 'function') {
+              void retryResult.catch((retryError: unknown) => {
+                useToastStore.getState().addToast(getToastErrorMessage(retryError), 'error');
+              });
+            }
+          } catch (retryError: unknown) {
+            useToastStore.getState().addToast(getToastErrorMessage(retryError), 'error');
+          }
+        }, (trustError: unknown) => {
+          trusting = false;
           useToastStore.getState().addToast(getToastErrorMessage(trustError), 'error');
         });
       },

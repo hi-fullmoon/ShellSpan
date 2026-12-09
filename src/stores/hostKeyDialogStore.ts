@@ -6,7 +6,7 @@ export interface HostKeyDialogState {
   port: number;
   fingerprint?: string;
   mismatch: boolean;
-  onTrust: () => void;
+  onTrust: () => void | Promise<void>;
 }
 
 const CLOSED_DIALOG: HostKeyDialogState = {
