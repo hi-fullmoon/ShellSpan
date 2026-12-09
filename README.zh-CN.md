@@ -4,19 +4,19 @@
 
 ShellSpan 是一款面向远程运维的桌面 SSH 客户端，集成终端、文件管理、监控和 AI 助手。
 
-[下载安装](https://github.com/hi-fullmoon/ShellSpan/releases/latest) · [问题反馈](https://github.com/hi-fullmoon/ShellSpan/issues) · [贡献指南](./CONTRIBUTING.md) · [文档索引](./docs/README.md)
+[下载安装](https://github.com/hi-fullmoon/ShellSpan/releases/latest) · [更新日志](./CHANGELOG.md) · [问题反馈](https://github.com/hi-fullmoon/ShellSpan/issues) · [贡献指南](./CONTRIBUTING.md) · [文档索引](./docs/README.md)
 
 ## 主要功能
 
-- **终端**：SSH 与本地终端、多标签会话、跳板机和端口转发
-- **文件管理**：SFTP 双栏浏览、拖拽传输、断点续传和文件预览
-- **连接管理**：保存连接，支持密码与私钥认证，通过系统钥匙串管理凭证
-- **运维工具**：本机与远程监控、日志查看
-- **AI 助手**：结合终端会话执行任务，支持运维 Skill、操作审批和随时停止
+- **终端**：SSH 与本地终端、顶部或侧边标签栏与分屏分组、跳板机与端口转发、SSH 断线自动重连与工作目录恢复、可选 WebGL 渲染、原生终端输入与可见命令块、输出导出与会话录制（纯文本、ANSI 与 asciinema v2）、SSH 远程 Vim/Neovim 协作以及快捷键提示浮层
+- **文件管理**：本地与远端 SFTP 双栏浏览、前进/后退导航、本地书签与隐藏文件开关、多选拖拽传输、断点续传与传输队列控制（ETA、批量重试/取消、冲突对比）、可视化权限编辑，以及内置文件预览（代码高亮、JSON 格式化、图片、PDF、压缩包筛选与文件内查找）
+- **连接管理**：支持卡片与表格视图及自定义列布局、独立分组与标签、一键同步 `~/.ssh/config` 主机、OpenSSH 自动认证（私钥、SSH Agent、默认密钥与密码回退）、Known Hosts 信任记录，以及基于系统钥匙串的凭据管理
+- **运维工具**：本机与远端监控、连接健康检查、日志查看、跨平台系统桌面通知以及 `shellspan://` 深链唤起
+- **AI 助手**：结合终端会话执行任务，支持操作审批、随时停止与接管输入、文件检查点与差异回滚、自定义 Skills、子 Agent 与应用控制工具；提供主机级安全控制，覆盖免配置只读排障、安全运维自动备份撤回、远端受限 Sudo 以及本地与远端沙箱（macOS `nono`、Windows AppContainer 与 SSH Bubblewrap）
 
 ## 运行环境
 
-- Windows：Microsoft Edge WebView2 Runtime 133 或更高版本。安装器发现旧版 Runtime 时会尝试更新；安装器配置不能替代安装后版本检查。
+- Windows：Microsoft Edge WebView2 Runtime 133 或更高版本。安装器发现旧版 Runtime 时会尝试更新；安装器配置不能替代安装后版本检查。本地原生终端输入需要微软签名的 PowerShell 7.4+（`< 8.0.0`），缺失时自动回退。
 - macOS：支持 Safari 18.2 / WKWebView 18.2 或更高版本的系统 WebKit。应用使用系统 WKWebView，安装其他浏览器不会更新它。
 - 浏览器开发与界面验证：Chromium / Edge 133+ 或 Safari 18.2+。
 
@@ -83,7 +83,7 @@ pnpm build         # 检查并构建前端
 pnpm tauri:build --bundles app,dmg --config '{"bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-"}}}'
 ```
 
-主线数据库从版本 1 开始，首次启动创建 `~/.shellspan/shellspan-main.db`；开发模式使用 `~/.shellspan-dev/shellspan-main.db`。主线不导入旧数据库数据。
+正式构建将数据保存在 `~/.shellspan/shellspan-main.db`，开发模式使用 `~/.shellspan-dev/shellspan-main.db`，首次启动和升级时自动初始化或迁移数据库结构。
 
 ## 许可证
 

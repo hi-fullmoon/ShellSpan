@@ -4,19 +4,19 @@ English · [简体中文](./README.zh-CN.md)
 
 ShellSpan is a desktop SSH client for remote system administration, with an integrated terminal, file manager, monitoring tools, and AI assistant.
 
-[Download](https://github.com/hi-fullmoon/ShellSpan/releases/latest) · [Report an issue](https://github.com/hi-fullmoon/ShellSpan/issues) · [Contributing](./CONTRIBUTING.md) · [Documentation](./docs/README.md)
+[Download](https://github.com/hi-fullmoon/ShellSpan/releases/latest) · [Changelog](./CHANGELOG.md) · [Report an issue](https://github.com/hi-fullmoon/ShellSpan/issues) · [Contributing](./CONTRIBUTING.md) · [Documentation](./docs/README.md)
 
 ## Features
 
-- **Terminal**: SSH and local terminals, tabbed sessions, jump hosts, and port forwarding
-- **File management**: Dual-pane SFTP browsing, drag-and-drop transfers, resumable transfers, and file previews
-- **Connection management**: Saved connections, password and private key authentication, and credentials managed through the system keychain
-- **Administration tools**: Local and remote monitoring and log viewing
-- **AI assistant**: Runs tasks within terminal sessions, with administration skills, operation approvals, and the ability to stop at any time
+- **Terminal**: SSH and local terminals, top or side tab bars with split-pane grouping, jump hosts, port forwarding, automatic SSH reconnect with working directory recovery, optional WebGL rendering, native terminal input with visible command blocks, output export and session recording (plain text, ANSI, and asciinema v2), remote Vim/Neovim buffer collaboration, and shortcut hint overlays
+- **File management**: Dual-pane local and remote SFTP browsing, history navigation, local bookmarks, hidden file toggles, multi-select drag-and-drop, resumable transfers with queue controls (ETA, batch retry/cancel) and conflict comparison, visual permission editing, and built-in previews (syntax-highlighted code, JSON formatting, images, PDFs, archives, and in-file search)
+- **Connection management**: Saved connections with customizable card/table views, groups and tags, one-click `~/.ssh/config` host sync, OpenSSH auto authentication (private keys, SSH Agent, default keys, and password fallback), Known Hosts trust tracking, and credentials managed through the system keychain
+- **Administration tools**: Local and remote monitoring, connection health checks, log viewing, cross-platform desktop notifications, and `shellspan://` deep links
+- **AI assistant**: Runs tasks within terminal sessions with operation approvals, instant stop and input takeover, file checkpoints with diff rollback, custom Skills, subagents, app control tools, and host-level security controls—including read-only diagnostics, safe-ops backup and undo, restricted remote sudo, and local/remote sandboxes (macOS `nono`, Windows AppContainer, and SSH Bubblewrap)
 
 ## Runtime requirements
 
-- Windows: Microsoft Edge WebView2 Runtime 133 or later. The installer attempts to update older runtimes; this configuration does not replace checking the installed runtime version.
+- Windows: Microsoft Edge WebView2 Runtime 133 or later. The installer attempts to update older runtimes; this configuration does not replace checking the installed runtime version. Local native terminal input requires Microsoft-signed PowerShell 7.4+ (`< 8.0.0`) and falls back automatically when unavailable.
 - macOS: system WebKit supporting Safari 18.2 / WKWebView 18.2 or later. The app uses system WKWebView; installing another browser does not update it.
 - Browser development and UI verification: Chromium / Edge 133+ or Safari 18.2+.
 
@@ -83,7 +83,7 @@ For local macOS `.app` and `.dmg` builds, install Python 3 for the Bash build. T
 pnpm tauri:build --bundles app,dmg --config '{"bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-"}}}'
 ```
 
-The main branch starts with database schema version 1. First launch creates `~/.shellspan/shellspan-main.db`; development uses `~/.shellspan-dev/shellspan-main.db`. Data from previous databases is not imported.
+Release builds store application data in `~/.shellspan/shellspan-main.db`, while development builds use `~/.shellspan-dev/shellspan-main.db` and initialize or migrate the schema automatically on startup.
 
 ## License
 
