@@ -19,6 +19,22 @@ const AI_PANEL_MAX_WIDTH = 720;
 const MAIN_CONTENT_MIN_WIDTH = 480;
 const AI_PANEL_KEYBOARD_RESIZE_STEP = 24;
 const AI_PANEL_WIDTH_STORAGE_KEY = 'shellspan.aiPanelWidth';
+const AI_PANEL_OPEN_TRANSITION_MS = 200;
+const AI_PANEL_CLOSE_TRANSITION_MS = 180;
+const AI_PANEL_TRANSITION_FALLBACK_BUFFER_MS = 80;
+
+type AiPanelTransitionPhase =
+  | 'closed'
+  | 'opening-start'
+  | 'opening'
+  | 'open'
+  | 'closing';
+
+function canAnimateAiPanel(): boolean {
+  if (typeof window === 'undefined' || typeof HTMLElement === 'undefined') return false;
+  if (typeof HTMLElement.prototype.getAnimations !== 'function') return false;
+  return !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+}
 
 function aiPanelWidthStorageKey(scope: AppSection): string {
   return `${AI_PANEL_WIDTH_STORAGE_KEY}.${scope === 'terminal' ? 'terminal' : 'workbench'}`;
@@ -117,6 +133,7 @@ export interface AiPanelShellProps {
   children: React.ReactNode;
   open: boolean;
   visible?: boolean;
+  animateOnMount?: boolean;
   panelTitle: string;
   scope: AppSection;
   onOpenChange: (open: boolean) => void;
@@ -126,6 +143,7 @@ export const AiPanelShell: React.FC<AiPanelShellProps> = ({
   children,
   open,
   visible = open,
+  animateOnMount = false,
   panelTitle,
   scope,
   onOpenChange,
@@ -146,6 +164,44 @@ export const AiPanelShell: React.FC<AiPanelShellProps> = ({
   const resizeFrameRef = useRef<number | null>(null);
   const pendingPanelWidthRef = useRef<number | null>(null);
   const compactViewport = useCompactAiPanelViewport();
+  const [transitionPhase, setTransitionPhase] = useState<AiPanelTransitionPhase>(() => {
+    if (!panelVisible) return 'closed';
+    if (!compactViewport && animateOnMount && panelWidth > 0 && canAnimateAiPanel()) {
+      return 'opening-start';
+    }
+    return 'open';
+  });
+  const [prevVisibility, setPrevVisibility] = useState({ open, visible, compactViewport });
+
+  if (
+    prevVisibility.open !== open
+    || prevVisibility.visible !== visible
+    || prevVisibility.compactViewport !== compactViewport
+  ) {
+    const sectionSwitched = prevVisibility.visible !== visible;
+    const viewportSwitched = prevVisibility.compactViewport !== compactViewport;
+    setPrevVisibility({ open, visible, compactViewport });
+
+    if (sectionSwitched || viewportSwitched) {
+      setTransitionPhase(panelVisible ? 'open' : 'closed');
+    } else if (open) {
+      if (!visible) {
+        setTransitionPhase('closed');
+      } else if (!compactViewport && panelWidth > 0 && canAnimateAiPanel()) {
+        setTransitionPhase((current) => (
+          current === 'closing' ? 'opening' : 'opening-start'
+        ));
+      } else {
+        setTransitionPhase('open');
+      }
+    } else if (visible && canAnimateAiPanel() && (compactViewport || panelWidth > 0)) {
+      setTransitionPhase((current) => (
+        current === 'closed' || current === 'opening-start' ? 'closed' : 'closing'
+      ));
+    } else {
+      setTransitionPhase('closed');
+    }
+  }
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -217,10 +273,83 @@ export const AiPanelShell: React.FC<AiPanelShellProps> = ({
     if ((!open || !visible) && resizeStartRef.current) finishPanelResize();
   }, [finishPanelResize, open, visible]);
 
+  useEffect(() => {
+    if (transitionPhase !== 'opening-start') return;
+    const panel = panelRef.current;
+    if (!panel) {
+      setTransitionPhase('open');
+      return;
+    }
+    let innerFrameId: number | null = null;
+    const outerFrameId = window.requestAnimationFrame(() => {
+      void panel.getBoundingClientRect();
+      innerFrameId = window.requestAnimationFrame(() => {
+        setTransitionPhase((current) => (current === 'opening-start' ? 'opening' : current));
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(outerFrameId);
+      if (innerFrameId !== null) window.cancelAnimationFrame(innerFrameId);
+    };
+  }, [transitionPhase]);
+
+  useEffect(() => {
+    if (transitionPhase !== 'opening' && transitionPhase !== 'closing') return;
+    if (compactViewport) {
+      if (transitionPhase !== 'closing') return;
+      const timer = window.setTimeout(() => {
+        setTransitionPhase((current) => (current === 'closing' ? 'closed' : current));
+      }, AI_PANEL_OPEN_TRANSITION_MS + AI_PANEL_TRANSITION_FALLBACK_BUFFER_MS);
+      return () => window.clearTimeout(timer);
+    }
+
+    const expectedPhase = transitionPhase;
+    const settledPhase: AiPanelTransitionPhase = expectedPhase === 'opening' ? 'open' : 'closed';
+    const panel = panelRef.current;
+    const finish = (): void => {
+      setTransitionPhase((current) => (current === expectedPhase ? settledPhase : current));
+    };
+    const handleTransitionEnd = (event: TransitionEvent): void => {
+      if (event.target !== panel || event.propertyName !== 'width') return;
+      finish();
+    };
+    const handleTransitionCancel = (event: TransitionEvent): void => {
+      if (event.target !== panel || event.propertyName !== 'width') return;
+      finish();
+    };
+    const duration = expectedPhase === 'opening'
+      ? AI_PANEL_OPEN_TRANSITION_MS
+      : AI_PANEL_CLOSE_TRANSITION_MS;
+    const fallbackTimer = window.setTimeout(
+      finish,
+      duration + AI_PANEL_TRANSITION_FALLBACK_BUFFER_MS,
+    );
+
+    panel?.addEventListener('transitionend', handleTransitionEnd);
+    panel?.addEventListener('transitioncancel', handleTransitionCancel);
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      panel?.removeEventListener('transitionend', handleTransitionEnd);
+      panel?.removeEventListener('transitioncancel', handleTransitionCancel);
+    };
+  }, [compactViewport, transitionPhase]);
+
+  const isClosing = transitionPhase === 'closing';
   // Preserve the loaded workbench session across closes, without eagerly
   // mounting a controller before the user first opens the panel.
-  if (!open && (scope !== 'workbench' || !hasOpened)) return null;
+  if (!open && !isClosing && (scope !== 'workbench' || !hasOpened)) return null;
 
+  const isDesktopTransitioning = !compactViewport && (
+    transitionPhase === 'opening-start'
+    || transitionPhase === 'opening'
+    || transitionPhase === 'closing'
+  );
+  const asideWidth = compactViewport
+    ? '100%'
+    : (transitionPhase === 'opening-start' || transitionPhase === 'closing')
+      ? 0
+      : panelWidth;
+  const lockedContentWidth = isDesktopTransitioning ? panelWidth : undefined;
   const panelWidthBounds = getAiPanelWidthBounds(containerWidth);
   const panelContent = (
     <aside
@@ -228,10 +357,13 @@ export const AiPanelShell: React.FC<AiPanelShellProps> = ({
       data-slot="ai-panel"
       data-ai-scope={scope}
       data-compact={compactViewport || undefined}
+      data-panel-transition={isDesktopTransitioning ? transitionPhase : undefined}
       className="ai-panel-shell relative flex h-full min-w-0 max-w-full shrink-0 flex-col overflow-hidden border-l-0 bg-card font-sans text-sm leading-[22px] text-foreground"
-      style={{ width: compactViewport ? '100%' : panelWidth }}
+      style={{ width: asideWidth }}
       aria-label={panelTitle}
-      hidden={!panelVisible}
+      aria-hidden={isClosing || undefined}
+      inert={isClosing}
+      hidden={!panelVisible && !isClosing}
     >
       {!compactViewport && (
         <AiPanelResizeHandle
@@ -241,6 +373,7 @@ export const AiPanelShell: React.FC<AiPanelShellProps> = ({
           onPointerDown={(event) => {
             if (event.button !== 0) return;
             event.preventDefault();
+            if (transitionPhase !== 'open') setTransitionPhase('open');
             event.currentTarget.setPointerCapture(event.pointerId);
             resizeStartRef.current = {
               pointerId: event.pointerId,
@@ -283,18 +416,33 @@ export const AiPanelShell: React.FC<AiPanelShellProps> = ({
             }
             if (nextWidth === undefined) return;
             event.preventDefault();
+            if (transitionPhase !== 'open') setTransitionPhase('open');
             setPanelWidth(clampAiPanelWidth(nextWidth, measureContainerWidth()));
           }}
         />
       )}
-      {children}
+      <div
+        data-slot="ai-panel-content"
+        className="flex min-h-0 w-full min-w-0 flex-1 flex-col"
+        style={lockedContentWidth !== undefined ? { width: lockedContentWidth } : undefined}
+      >
+        {children}
+      </div>
     </aside>
   );
 
   return (
     <TooltipProvider>
       {compactViewport ? (
-        <Drawer open={panelVisible} onOpenChange={onOpenChange}>
+        <Drawer
+          open={panelVisible}
+          onOpenChange={onOpenChange}
+          onOpenChangeComplete={(nextOpen) => {
+            if (!nextOpen) {
+              setTransitionPhase((current) => (current === 'closing' ? 'closed' : current));
+            }
+          }}
+        >
           <DrawerContent
             keepMounted
             showCloseButton={false}
@@ -322,6 +470,7 @@ export const AiPanel: React.FC = () => {
       <AiPanelShell
         open={workbenchOpen}
         visible={!focusEnabled && activeSection === 'workbench'}
+        animateOnMount
         panelTitle={t('ai.workbench.title')}
         scope="workbench"
         onOpenChange={(nextOpen) => setOpen(nextOpen, 'workbench')}
@@ -331,6 +480,7 @@ export const AiPanel: React.FC = () => {
       <AiPanelShell
         open={terminalOpen}
         visible={!focusEnabled && activeSection === 'terminal'}
+        animateOnMount
         panelTitle={t('ai.terminal.title')}
         scope="terminal"
         onOpenChange={(nextOpen) => setOpen(nextOpen, 'terminal')}

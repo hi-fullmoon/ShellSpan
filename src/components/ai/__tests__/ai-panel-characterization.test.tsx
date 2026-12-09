@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AiPanel } from '@/components/ai/ai-panel';
+import { AiPanel, AiPanelShell } from '@/components/ai/ai-panel';
 import { saveLocalState } from '@/lib/preferences/local-state';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
@@ -19,13 +19,14 @@ const initialTerminalState = useTerminalStore.getState();
 let nextAnimationFrameId = 1;
 let animationFrames = new Map<number, FrameRequestCallback>();
 
-function setViewport(width: number): void {
+function setViewport(width: number, reducedMotion = false): void {
   Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width });
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
     writable: true,
     value: vi.fn().mockImplementation((query: string) => ({
-      matches: query === '(max-width: 479px)' && width <= 479,
+      matches: (query === '(max-width: 479px)' && width <= 479)
+        || (query === '(prefers-reduced-motion: reduce)' && reducedMotion),
       media: query,
       onchange: null,
       addListener: vi.fn(),
@@ -184,5 +185,147 @@ describe('AI panel production path and immutable shell', () => {
     expect(panel).toHaveAttribute('data-compact');
     expect(screen.queryByRole('separator', { name: 'ai.resize' })).toBeNull();
     expect(drawer?.querySelector('[data-slot="drawer-title"]')).toHaveTextContent('ai.workbench.title');
+  });
+
+  it('animates desktop expand and collapse while locking inner content width and preserving lifecycle', () => {
+    const originalGetAnimations = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'getAnimations');
+    Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
+      configurable: true,
+      writable: true,
+      value: () => [],
+    });
+
+    const dispatchWidthTransitionEnd = (element: HTMLElement): void => {
+      const event = new Event('transitionend', { bubbles: true });
+      Object.defineProperty(event, 'propertyName', { value: 'width' });
+      element.dispatchEvent(event);
+    };
+
+    try {
+      const { rerender } = render(
+        <AiPanelShell open={false} visible panelTitle="AI" scope="terminal" onOpenChange={() => {}}>
+          <div data-testid="terminal-child">Agent</div>
+        </AiPanelShell>,
+      );
+      expect(document.querySelector('[data-slot="ai-panel"]')).toBeNull();
+
+      rerender(
+        <AiPanelShell open visible panelTitle="AI" scope="terminal" onOpenChange={() => {}}>
+          <div data-testid="terminal-child">Agent</div>
+        </AiPanelShell>,
+      );
+      const panel = document.querySelector<HTMLElement>('[data-slot="ai-panel"]')!;
+      const content = panel.querySelector<HTMLElement>('[data-slot="ai-panel-content"]')!;
+      expect(panel).toHaveAttribute('data-panel-transition', 'opening-start');
+      expect(panel).toHaveStyle({ width: '0px' });
+      expect(content).toHaveStyle({ width: '400px' });
+
+      act(flushAnimationFrames);
+      act(flushAnimationFrames);
+      expect(panel).toHaveAttribute('data-panel-transition', 'opening');
+      expect(panel).toHaveStyle({ width: '400px' });
+      expect(content).toHaveStyle({ width: '400px' });
+
+      act(() => dispatchWidthTransitionEnd(panel));
+      expect(panel).not.toHaveAttribute('data-panel-transition');
+      expect(panel).toHaveStyle({ width: '400px' });
+      expect(content.style.width).toBe('');
+
+      // Closing animates to 0px while keeping content width locked, then unmounts terminal.
+      rerender(
+        <AiPanelShell open={false} visible panelTitle="AI" scope="terminal" onOpenChange={() => {}}>
+          <div data-testid="terminal-child">Agent</div>
+        </AiPanelShell>,
+      );
+      expect(panel).toHaveAttribute('data-panel-transition', 'closing');
+      expect(panel).toHaveStyle({ width: '0px' });
+      expect(panel).not.toHaveAttribute('hidden');
+      expect(panel).toHaveAttribute('aria-hidden', 'true');
+      expect(content).toHaveStyle({ width: '400px' });
+
+      // Reopening mid-close smoothly reverses without resetting back to opening-start.
+      rerender(
+        <AiPanelShell open visible panelTitle="AI" scope="terminal" onOpenChange={() => {}}>
+          <div data-testid="terminal-child">Agent</div>
+        </AiPanelShell>,
+      );
+      expect(panel).toHaveAttribute('data-panel-transition', 'opening');
+      expect(panel).toHaveStyle({ width: '400px' });
+
+      // Close completely and verify unmount after transitionend.
+      rerender(
+        <AiPanelShell open={false} visible panelTitle="AI" scope="terminal" onOpenChange={() => {}}>
+          <div data-testid="terminal-child">Agent</div>
+        </AiPanelShell>,
+      );
+      expect(panel).toHaveAttribute('data-panel-transition', 'closing');
+      act(() => dispatchWidthTransitionEnd(panel));
+      expect(document.querySelector('[data-slot="ai-panel"]')).toBeNull();
+    } finally {
+      if (originalGetAnimations) {
+        Object.defineProperty(HTMLElement.prototype, 'getAnimations', originalGetAnimations);
+      } else {
+        delete (HTMLElement.prototype as { getAnimations?: unknown }).getAnimations;
+      }
+    }
+  });
+
+  it('skips desktop transitions on section switch and when reduced motion is preferred', () => {
+    const originalGetAnimations = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'getAnimations');
+    Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
+      configurable: true,
+      writable: true,
+      value: () => [],
+    });
+
+    try {
+      const { rerender, unmount } = render(
+        <AiPanelShell open visible panelTitle="AI" scope="workbench" onOpenChange={() => {}}>
+          <div>Workbench</div>
+        </AiPanelShell>,
+      );
+      const panel = document.querySelector<HTMLElement>('[data-slot="ai-panel"]')!;
+      expect(panel).not.toHaveAttribute('data-panel-transition');
+
+      // Section switch (visible -> false) hides immediately with no closing animation.
+      rerender(
+        <AiPanelShell open visible={false} panelTitle="AI" scope="workbench" onOpenChange={() => {}}>
+          <div>Workbench</div>
+        </AiPanelShell>,
+      );
+      expect(panel).toHaveAttribute('hidden');
+      expect(panel).not.toHaveAttribute('data-panel-transition');
+      unmount();
+
+      // Reduced motion disables expand/collapse transitions.
+      setViewport(1_200, true);
+      const reduced = render(
+        <AiPanelShell open={false} visible panelTitle="AI" scope="workbench" onOpenChange={() => {}}>
+          <div>Workbench</div>
+        </AiPanelShell>,
+      );
+      reduced.rerender(
+        <AiPanelShell open visible panelTitle="AI" scope="workbench" onOpenChange={() => {}}>
+          <div>Workbench</div>
+        </AiPanelShell>,
+      );
+      const reducedPanel = document.querySelector<HTMLElement>('[data-slot="ai-panel"]')!;
+      expect(reducedPanel).not.toHaveAttribute('data-panel-transition');
+      expect(reducedPanel).toHaveStyle({ width: '400px' });
+
+      reduced.rerender(
+        <AiPanelShell open={false} visible panelTitle="AI" scope="workbench" onOpenChange={() => {}}>
+          <div>Workbench</div>
+        </AiPanelShell>,
+      );
+      expect(reducedPanel).toHaveAttribute('hidden');
+      expect(reducedPanel).not.toHaveAttribute('data-panel-transition');
+    } finally {
+      if (originalGetAnimations) {
+        Object.defineProperty(HTMLElement.prototype, 'getAnimations', originalGetAnimations);
+      } else {
+        delete (HTMLElement.prototype as { getAnimations?: unknown }).getAnimations;
+      }
+    }
   });
 });

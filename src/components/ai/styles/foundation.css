@@ -141,3 +141,36 @@
   background: transparent;
   transition: none;
 }
+
+.ai-panel-shell[data-panel-transition='opening-start'] {
+  opacity: 0;
+  transition: none;
+}
+
+.ai-panel-shell[data-panel-transition='opening'] {
+  opacity: 1;
+  transition-property: width, opacity;
+  transition-duration: 200ms, 150ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1), ease-out;
+  will-change: width, opacity;
+}
+
+.ai-panel-shell[data-panel-transition='closing'] {
+  opacity: 0;
+  pointer-events: none;
+  transition-property: width, opacity;
+  transition-duration: 180ms, 130ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1), ease-in;
+  will-change: width, opacity;
+}
+
+.ai-panel-drawer {
+  transition-property: transform, opacity;
+  transition-duration: 200ms, 150ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1), ease-out;
+}
+
+.ai-panel-drawer:is([data-starting-style], [data-ending-style]) {
+  transform: translateX(20px);
+  opacity: 0;
+}

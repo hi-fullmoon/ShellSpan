@@ -110,6 +110,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ai-panel-shell[data-panel-transition],
+  .ai-panel-drawer,
   .ai-tool-scroll-area > [data-slot='scroll-area-scrollbar'],
   .ai-panel-shell :is(.ai-reasoning-viewport, .ai-semantic-note-body, .ai-content-title[data-expanded='true'], .ai-markdown-table-scroll, .ai-read-lines) {
     transition: none;
