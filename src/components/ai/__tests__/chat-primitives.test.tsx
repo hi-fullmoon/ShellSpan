@@ -855,4 +855,65 @@ describe('MessageScroller', () => {
     expect(scrollTop).toBe(260);
     expect(scrollTo).toHaveBeenCalledWith({ top: 260, behavior: 'instant' });
   });
+
+  it('restores a reading scroll position after a retained panel is hidden and shown again', async () => {
+    const resizeCallbacks = new Set<ResizeObserverCallback>();
+    class ResizeObserverMock implements ResizeObserver {
+      private readonly callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+        resizeCallbacks.add(callback);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() { resizeCallbacks.delete(this.callback); }
+    }
+    vi.stubGlobal('ResizeObserver', ResizeObserverMock);
+
+    const { container } = render(
+      <MessageScroller followKey="history">
+        <div data-ai-node-key="older">Older history</div>
+        <div data-ai-node-key="latest">Latest reply</div>
+      </MessageScroller>,
+    );
+    const scroller = container.querySelector<HTMLElement>('[data-slot="message-scroller"]')!;
+    const viewport = container.querySelector<HTMLElement>('[data-message-scroller-viewport]')!;
+    let clientHeight = 100;
+    let scrollHeight = 600;
+    let scrollTop = 500;
+    const scrollTo = vi.fn(({ top }: ScrollToOptions) => { scrollTop = Number(top ?? 0); });
+    Object.defineProperties(viewport, {
+      clientHeight: { configurable: true, get: () => clientHeight },
+      scrollHeight: { configurable: true, get: () => scrollHeight },
+      scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => { scrollTop = value; } },
+      scrollTo: { configurable: true, value: scrollTo },
+    });
+    await waitFor(() => expect(scroller).not.toHaveClass('invisible'));
+
+    // User scrolls up to read older messages.
+    fireEvent.wheel(viewport, { deltaY: -120 });
+    scrollTop = 180;
+    fireEvent.scroll(viewport);
+    expect(scroller).toHaveAttribute('data-following', 'false');
+    scrollTo.mockClear();
+
+    // Panel hides via display: none, collapsing viewport height and resetting browser scrollTop to 0.
+    clientHeight = 0;
+    scrollHeight = 0;
+    scrollTop = 0;
+    act(() => {
+      for (const callback of resizeCallbacks) callback([], {} as ResizeObserver);
+    });
+
+    // Panel reopens: layout returns with scrollTop still at browser-reset 0.
+    clientHeight = 100;
+    scrollHeight = 600;
+    act(() => {
+      for (const callback of resizeCallbacks) callback([], {} as ResizeObserver);
+    });
+
+    expect(scrollTop).toBe(180);
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(scroller).toHaveAttribute('data-following', 'false');
+  });
 });

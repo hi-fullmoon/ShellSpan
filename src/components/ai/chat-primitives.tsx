@@ -221,6 +221,8 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
   const pointerScrollStartRef = useRef<number | null>(null);
   const wheelScrollStartRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef<number | null>(null);
+  const wasHiddenRef = useRef(false);
+  const hiddenScrollTopRef = useRef<number | null>(null);
   useLayoutEffect(() => {
     wheelScrollStartRef.current = null;
     resumeFollowOnScrollRef.current = false;
@@ -276,7 +278,15 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
     // The primitive also tracks virtual spacer/follow state. Button visibility
     // must reflect the actual scroll range, including composer/content resizes.
     let fillFrame: number | null = null;
+    let disconnected = false;
     const observer = new ResizeObserver(() => {
+      if (disconnected) return;
+      if (viewport.clientHeight === 0) {
+        wasHiddenRef.current = true;
+        return;
+      }
+      const restoredFromHidden = wasHiddenRef.current;
+      wasHiddenRef.current = false;
       if (
         followIntentRef.current
         && !suppressProgrammaticFollowRef.current
@@ -288,7 +298,21 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
         // Compensate before paint instead of waiting for the primitive's
         // next-frame rAF so bottom-pinned content does not drop and snap back.
         scrollToEnd({ behavior: 'instant' });
+      } else if (
+        restoredFromHidden
+        && positionReady
+        && hiddenScrollTopRef.current !== null
+        && hiddenScrollTopRef.current > 0
+        && viewport.scrollTop === 0
+      ) {
+        // Browsers reset scrollTop to 0 when a retained panel is hidden via
+        // display: none. Restore the reader's position once layout returns.
+        viewport.scrollTop = Math.min(
+          hiddenScrollTopRef.current,
+          Math.max(0, viewport.scrollHeight - viewport.clientHeight),
+        );
       }
+      hiddenScrollTopRef.current = viewport.scrollTop;
       updateBottomVisibility();
       if (modeRef.current !== 'anchored' || fillFrame !== null) return;
       fillFrame = requestAnimationFrame(() => { fillFrame = null; followFilledTurn(); });
@@ -296,6 +320,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
     observer.observe(viewport);
     observer.observe(content);
     return () => {
+      disconnected = true;
       observer.disconnect();
       if (fillFrame !== null) cancelAnimationFrame(fillFrame);
     };
@@ -456,6 +481,9 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
     if (event.target !== event.currentTarget) return;
     updateBottomVisibility();
     const viewport = viewportRef.current;
+    if (viewport && viewport.clientHeight > 0) {
+      hiddenScrollTopRef.current = viewport.scrollTop;
+    }
     if (viewport && isNearBottom(viewport)) smoothFollowInFlightRef.current = false;
     if (pauseForSelection()) return;
     const wheelStart = wheelScrollStartRef.current;
