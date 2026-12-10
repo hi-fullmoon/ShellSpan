@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AiPanel, AiPanelShell } from '@/components/ai/ai-panel';
+import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { saveLocalState } from '@/lib/preferences/local-state';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
@@ -201,6 +202,9 @@ describe('AI panel production path and immutable shell', () => {
       element.dispatchEvent(event);
     };
 
+    const resumeResize = vi.fn();
+    const suspendResizeSpy = vi.spyOn(terminalRegistry, 'suspendResize').mockReturnValue(resumeResize);
+
     try {
       const { rerender } = render(
         <AiPanelShell open={false} visible panelTitle="AI" scope="terminal" onOpenChange={() => {}}>
@@ -208,6 +212,7 @@ describe('AI panel production path and immutable shell', () => {
         </AiPanelShell>,
       );
       expect(document.querySelector('[data-slot="ai-panel"]')).toBeNull();
+      expect(suspendResizeSpy).not.toHaveBeenCalled();
 
       rerender(
         <AiPanelShell open visible panelTitle="AI" scope="terminal" onOpenChange={() => {}}>
@@ -219,19 +224,24 @@ describe('AI panel production path and immutable shell', () => {
       expect(panel).toHaveAttribute('data-panel-transition', 'opening-start');
       expect(panel).toHaveStyle({ width: '0px' });
       expect(content).toHaveStyle({ width: '400px' });
+      expect(suspendResizeSpy).toHaveBeenCalledTimes(1);
+      expect(resumeResize).not.toHaveBeenCalled();
 
       act(flushAnimationFrames);
       act(flushAnimationFrames);
       expect(panel).toHaveAttribute('data-panel-transition', 'opening');
       expect(panel).toHaveStyle({ width: '400px' });
       expect(content).toHaveStyle({ width: '400px' });
+      expect(suspendResizeSpy).toHaveBeenCalledTimes(1);
+      expect(resumeResize).not.toHaveBeenCalled();
 
       act(() => dispatchWidthTransitionEnd(panel));
       expect(panel).not.toHaveAttribute('data-panel-transition');
       expect(panel).toHaveStyle({ width: '400px' });
       expect(content.style.width).toBe('');
+      expect(resumeResize).toHaveBeenCalledTimes(1);
 
-      // Closing animates to 0px while keeping content width locked, then unmounts terminal.
+      // Closing animates to 0px while keeping content width locked, then hides and retains terminal.
       rerender(
         <AiPanelShell open={false} visible panelTitle="AI" scope="terminal" onOpenChange={() => {}}>
           <div data-testid="terminal-child">Agent</div>
@@ -242,8 +252,10 @@ describe('AI panel production path and immutable shell', () => {
       expect(panel).not.toHaveAttribute('hidden');
       expect(panel).toHaveAttribute('aria-hidden', 'true');
       expect(content).toHaveStyle({ width: '400px' });
+      expect(suspendResizeSpy).toHaveBeenCalledTimes(2);
+      expect(resumeResize).toHaveBeenCalledTimes(1);
 
-      // Reopening mid-close smoothly reverses without resetting back to opening-start.
+      // Reopening mid-close smoothly reverses without resetting back to opening-start or releasing resize.
       rerender(
         <AiPanelShell open visible panelTitle="AI" scope="terminal" onOpenChange={() => {}}>
           <div data-testid="terminal-child">Agent</div>
@@ -251,8 +263,10 @@ describe('AI panel production path and immutable shell', () => {
       );
       expect(panel).toHaveAttribute('data-panel-transition', 'opening');
       expect(panel).toHaveStyle({ width: '400px' });
+      expect(suspendResizeSpy).toHaveBeenCalledTimes(2);
+      expect(resumeResize).toHaveBeenCalledTimes(1);
 
-      // Close completely and verify unmount after transitionend.
+      // Close completely and verify retained hidden mount after transitionend.
       rerender(
         <AiPanelShell open={false} visible panelTitle="AI" scope="terminal" onOpenChange={() => {}}>
           <div data-testid="terminal-child">Agent</div>
@@ -260,8 +274,12 @@ describe('AI panel production path and immutable shell', () => {
       );
       expect(panel).toHaveAttribute('data-panel-transition', 'closing');
       act(() => dispatchWidthTransitionEnd(panel));
-      expect(document.querySelector('[data-slot="ai-panel"]')).toBeNull();
+      expect(document.querySelector('[data-slot="ai-panel"]')).toBe(panel);
+      expect(panel).toHaveAttribute('hidden');
+      expect(panel).not.toHaveAttribute('data-panel-transition');
+      expect(resumeResize).toHaveBeenCalledTimes(2);
     } finally {
+      suspendResizeSpy.mockRestore();
       if (originalGetAnimations) {
         Object.defineProperty(HTMLElement.prototype, 'getAnimations', originalGetAnimations);
       } else {

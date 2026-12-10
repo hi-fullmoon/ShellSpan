@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { useI18n } from '@/hooks/useI18n';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAppStore } from '@/stores/appStore';
@@ -335,15 +336,20 @@ export const AiPanelShell: React.FC<AiPanelShellProps> = ({
   }, [compactViewport, transitionPhase]);
 
   const isClosing = transitionPhase === 'closing';
-  // Preserve the loaded workbench session across closes, without eagerly
-  // mounting a controller before the user first opens the panel.
-  if (!open && !isClosing && (scope !== 'workbench' || !hasOpened)) return null;
-
   const isDesktopTransitioning = !compactViewport && (
     transitionPhase === 'opening-start'
     || transitionPhase === 'opening'
     || transitionPhase === 'closing'
   );
+
+  useLayoutEffect(() => {
+    if (!isDesktopTransitioning) return;
+    return terminalRegistry.suspendResize();
+  }, [isDesktopTransitioning]);
+
+  // Preserve loaded sessions across closes, without eagerly
+  // mounting a controller before the user first opens the panel.
+  if (!open && !isClosing && !hasOpened) return null;
   const asideWidth = compactViewport
     ? '100%'
     : (transitionPhase === 'opening-start' || transitionPhase === 'closing')
@@ -475,7 +481,7 @@ export const AiPanel: React.FC = () => {
         scope="workbench"
         onOpenChange={(nextOpen) => setOpen(nextOpen, 'workbench')}
       >
-        <WorkbenchAskController />
+        <WorkbenchAskController active={workbenchOpen} />
       </AiPanelShell>
       <AiPanelShell
         open={terminalOpen}
@@ -485,7 +491,7 @@ export const AiPanel: React.FC = () => {
         scope="terminal"
         onOpenChange={(nextOpen) => setOpen(nextOpen, 'terminal')}
       >
-        <TerminalAgentController />
+        <TerminalAgentController active={terminalOpen} />
       </AiPanelShell>
     </>
   );

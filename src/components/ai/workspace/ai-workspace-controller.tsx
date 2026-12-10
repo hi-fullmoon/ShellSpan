@@ -42,6 +42,7 @@ import {
 } from './use-ai-session-controller';
 
 export interface AiWorkspaceControllerProps {
+  readonly active?: boolean;
   readonly focusMode?: boolean;
   readonly scope: Extract<AppSection, 'terminal' | 'workbench'>;
   readonly adapter?: AiSessionControllerAdapter;
@@ -50,6 +51,7 @@ export interface AiWorkspaceControllerProps {
 
 export function AiWorkspaceController({
   scope,
+  active = true,
   focusMode = false,
   adapter,
   onClose,
@@ -58,7 +60,7 @@ export function AiWorkspaceController({
   const { error: showError } = useToast();
   const controller = useAiSessionController({ scope, adapter, focusMode });
   const sandboxEnabled = useAiSettingsStore((state) => state.agentSandboxEnabled);
-  const displayedSessionId = controller.view?.summary.id ?? null;
+  const displayedSessionId = active ? (controller.view?.summary.id ?? null) : null;
   useLayoutEffect(() => {
     const activeScope = focusMode ? 'focus' : scope;
     useAiPanelStore.getState().setActiveSession(activeScope, displayedSessionId);
