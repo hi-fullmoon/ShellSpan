@@ -43,13 +43,13 @@ import {
   WORKBENCH_TABLE_ICON_BUTTON_CLASS,
   WORKBENCH_TABLE_LAYOUT_STORAGE_KEYS,
   WORKBENCH_TABLE_ROW_CLASS,
+  WORKBENCH_TABLE_SORT_STORAGE_KEYS,
   WORKBENCH_TABLE_TAG_CLASS,
   WORKBENCH_VIEW_STORAGE_KEYS,
   WorkbenchTableFrame,
   WorkbenchViewModeToggle,
-  nextWorkbenchTableSort,
+  useWorkbenchTableSort,
   useWorkbenchViewMode,
-  type WorkbenchTableSort,
 } from './workbench-view-mode';
 import {
   WorkbenchInteractiveTableHeader,
@@ -58,7 +58,8 @@ import {
   type WorkbenchTableColumnDef,
 } from './workbench-table-columns';
 
-type KnownHostSortColumn = 'host' | 'trustedAt';
+const KNOWN_HOST_SORT_COLUMNS = ['host', 'trustedAt'] as const;
+type KnownHostSortColumn = typeof KNOWN_HOST_SORT_COLUMNS[number];
 type KnownHostTableColumnId = 'host' | 'keys' | 'trustedAt';
 
 const KNOWN_HOST_TABLE_COLUMNS: readonly WorkbenchTableColumnDef<KnownHostTableColumnId>[] = [
@@ -83,7 +84,10 @@ export const KnownHostsPanel: React.FC<KnownHostsPanelProps> = ({
   } | null>(null);
   const [query, setQuery] = useState('');
   const [viewMode, setViewMode] = useWorkbenchViewMode(WORKBENCH_VIEW_STORAGE_KEYS.knownHosts);
-  const [tableSort, setTableSort] = useState<WorkbenchTableSort<KnownHostSortColumn> | null>(null);
+  const [tableSort, handleTableSort] = useWorkbenchTableSort(
+    WORKBENCH_TABLE_SORT_STORAGE_KEYS.knownHosts,
+    KNOWN_HOST_SORT_COLUMNS,
+  );
   const {
     orderedColumns: orderedTableColumns,
     columnOrder: tableColumnOrder,
@@ -273,7 +277,7 @@ export const KnownHostsPanel: React.FC<KnownHostsPanelProps> = ({
                 columns={tableHeaderColumns}
                 weights={tableColumnWeights}
                 sort={tableSort}
-                onSort={(column) => setTableSort((current) => nextWorkbenchTableSort(current, column))}
+                onSort={handleTableSort}
                 onReorder={reorderTableColumns}
                 onWeightsChange={setTableColumnWeights}
                 onResetAdjacentWeights={resetTableAdjacentWeights}

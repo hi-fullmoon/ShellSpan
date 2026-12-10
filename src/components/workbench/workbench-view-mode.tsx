@@ -37,6 +37,13 @@ export const WORKBENCH_TABLE_LAYOUT_STORAGE_KEYS = {
   knownHosts: 'shellspan.workbench.tableColumns.knownHosts',
 } as const;
 
+export const WORKBENCH_TABLE_SORT_STORAGE_KEYS = {
+  connections: 'shellspan.workbench.tableSort.connections',
+  portForwards: 'shellspan.workbench.tableSort.portForwards',
+  keychain: 'shellspan.workbench.tableSort.keychain',
+  knownHosts: 'shellspan.workbench.tableSort.knownHosts',
+} as const;
+
 export function isWorkbenchViewMode(value: unknown): value is WorkbenchViewMode {
   return WORKBENCH_VIEW_MODES.some((mode) => mode === value);
 }
@@ -69,6 +76,87 @@ export function nextWorkbenchTableSort<TColumn extends string>(
     return { column, direction: 'desc' };
   }
   return null;
+}
+
+export function readWorkbenchTableSort<TColumn extends string>(
+  storageKey: string,
+  validColumns: readonly TColumn[],
+): WorkbenchTableSort<TColumn> | null {
+  try {
+    const saved = readLocalState(storageKey);
+    if (!saved) {
+      return null;
+    }
+    const parsed: unknown = JSON.parse(saved);
+    if (!parsed || typeof parsed !== 'object') {
+      return null;
+    }
+    const candidate = parsed as { column?: unknown; direction?: unknown };
+    const matchedColumn = validColumns.find((column) => column === candidate.column);
+    if (!matchedColumn) {
+      return null;
+    }
+    if (candidate.direction !== 'asc' && candidate.direction !== 'desc') {
+      return null;
+    }
+    return {
+      column: matchedColumn,
+      direction: candidate.direction,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveWorkbenchTableSort<TColumn extends string>(
+  storageKey: string,
+  sort: WorkbenchTableSort<TColumn> | null,
+): void {
+  try {
+    saveLocalState(storageKey, sort ? JSON.stringify(sort) : '');
+  } catch {
+    // Table sorting remains usable when local preference storage is unavailable.
+  }
+}
+
+export function useWorkbenchTableSort<TColumn extends string>(
+  storageKey: string,
+  validColumns: readonly TColumn[],
+): [WorkbenchTableSort<TColumn> | null, (column: TColumn) => void] {
+  const validColumnsRef = useRef(validColumns);
+  validColumnsRef.current = validColumns;
+
+  const [sort, setSort] = useState<WorkbenchTableSort<TColumn> | null>(() =>
+    readWorkbenchTableSort(storageKey, validColumns),
+  );
+  const sortRef = useRef<WorkbenchTableSort<TColumn> | null>(sort);
+  sortRef.current = sort;
+  const hasToggledRef = useRef(false);
+
+  useEffect(
+    () =>
+      onLocalStateHydrated(() => {
+        if (!hasToggledRef.current) {
+          const hydrated = readWorkbenchTableSort(storageKey, validColumnsRef.current);
+          sortRef.current = hydrated;
+          setSort(hydrated);
+        }
+      }),
+    [storageKey],
+  );
+
+  const handleSort = useCallback(
+    (column: TColumn): void => {
+      hasToggledRef.current = true;
+      const nextSort = nextWorkbenchTableSort(sortRef.current, column);
+      sortRef.current = nextSort;
+      setSort(nextSort);
+      saveWorkbenchTableSort(storageKey, nextSort);
+    },
+    [storageKey],
+  );
+
+  return [sort, handleSort];
 }
 
 export function useWorkbenchViewMode(

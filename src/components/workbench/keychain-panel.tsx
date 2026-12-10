@@ -32,13 +32,13 @@ import {
   WORKBENCH_TABLE_ICON_BUTTON_CLASS,
   WORKBENCH_TABLE_LAYOUT_STORAGE_KEYS,
   WORKBENCH_TABLE_ROW_CLASS,
+  WORKBENCH_TABLE_SORT_STORAGE_KEYS,
   WORKBENCH_TABLE_TAG_CLASS,
   WORKBENCH_VIEW_STORAGE_KEYS,
   WorkbenchTableFrame,
   WorkbenchViewModeToggle,
-  nextWorkbenchTableSort,
+  useWorkbenchTableSort,
   useWorkbenchViewMode,
-  type WorkbenchTableSort,
 } from './workbench-view-mode';
 import {
   WorkbenchInteractiveTableHeader,
@@ -47,7 +47,8 @@ import {
   type WorkbenchTableColumnDef,
 } from './workbench-table-columns';
 
-type KeychainSortColumn = 'name' | 'type' | 'updatedAt';
+const KEYCHAIN_SORT_COLUMNS = ['name', 'type', 'updatedAt'] as const;
+type KeychainSortColumn = typeof KEYCHAIN_SORT_COLUMNS[number];
 type KeychainTableColumnId = 'name' | 'type' | 'connections' | 'updatedAt';
 
 const KEYCHAIN_TABLE_COLUMNS: readonly WorkbenchTableColumnDef<KeychainTableColumnId>[] = [
@@ -110,7 +111,10 @@ export const KeychainPanel: React.FC<{ onEditConnection?: (profile: ConnectionPr
   const profiles = useProfileStore((state) => state.profiles);
   const [query, setQuery] = useState('');
   const [viewMode, setViewMode] = useWorkbenchViewMode(WORKBENCH_VIEW_STORAGE_KEYS.keychain);
-  const [tableSort, setTableSort] = useState<WorkbenchTableSort<KeychainSortColumn> | null>(null);
+  const [tableSort, handleTableSort] = useWorkbenchTableSort(
+    WORKBENCH_TABLE_SORT_STORAGE_KEYS.keychain,
+    KEYCHAIN_SORT_COLUMNS,
+  );
   const {
     orderedColumns: orderedTableColumns,
     columnOrder: tableColumnOrder,
@@ -403,7 +407,7 @@ export const KeychainPanel: React.FC<{ onEditConnection?: (profile: ConnectionPr
                     columns={tableHeaderColumns}
                     weights={tableColumnWeights}
                     sort={tableSort}
-                    onSort={(column) => setTableSort((current) => nextWorkbenchTableSort(current, column))}
+                    onSort={handleTableSort}
                     onReorder={reorderTableColumns}
                     onWeightsChange={setTableColumnWeights}
                     onResetAdjacentWeights={resetTableAdjacentWeights}

@@ -6,14 +6,20 @@ import type { ConnectionProfile } from '@/types';
 import { useRecentProfilesStore } from '@/stores/recentProfilesStore';
 import { saveConnectionSort } from '@/lib/connections/connection-sort';
 import {
+  CONNECTION_TABLE_SORT_COLUMNS,
   readConnectionViewMode,
   saveConnectionViewMode,
 } from '@/lib/connections/connection-view';
-import { saveLocalState } from '@/lib/preferences/local-state';
+import { hydrateLocalState, saveLocalState } from '@/lib/preferences/local-state';
+import * as tauriIpc from '@/lib/ipc/tauri';
 import {
   WORKBENCH_TABLE_LAYOUT_STORAGE_KEYS,
+  WORKBENCH_TABLE_SORT_STORAGE_KEYS,
   WORKBENCH_TAG_TONES,
+  WORKBENCH_VIEW_STORAGE_KEYS,
   getWorkbenchTagToneClass,
+  readWorkbenchTableSort,
+  saveWorkbenchTableSort,
 } from '../workbench-view-mode';
 
 vi.mock('@/hooks/useI18n', () => ({
@@ -43,6 +49,7 @@ describe('ConnectionList', () => {
     saveConnectionSort('default');
     saveConnectionViewMode('card');
     saveLocalState(WORKBENCH_TABLE_LAYOUT_STORAGE_KEYS.connections, '');
+    saveWorkbenchTableSort(WORKBENCH_TABLE_SORT_STORAGE_KEYS.connections, null);
     useRecentProfilesStore.setState({ recentIds: [], initialized: true });
   });
 
@@ -1008,6 +1015,142 @@ describe('ConnectionList', () => {
     expect(rowNames()).toEqual(['Alpha', 'Server 10', 'Server 2']);
     await userEvent.click(groupSortBtn);
     expect(rowNames()).toEqual(['Server 10', 'Alpha', 'Server 2']);
+  });
+
+  it('persists table sort across remounts, clears on third click, and ignores invalid stored sort values', async () => {
+    saveConnectionViewMode('table');
+    const profiles = [
+      makeProfile({ id: 's10', name: 'Server 10', host: '10.0.0.10', group: 'Staging', authMethod: 'password' }),
+      makeProfile({ id: 's2', name: 'Server 2', host: '10.0.0.2', authMethod: 'key' }),
+      makeProfile({ id: 'alpha', name: 'Alpha', host: '10.0.0.1', group: 'Production', authMethod: 'agent' }),
+    ];
+
+    const renderList = () => render(
+      <ConnectionList
+        profiles={profiles}
+        initialized
+        onAdd={() => {}}
+        onEdit={() => {}}
+        onDelete={() => {}}
+        onConnectTerminal={() => {}}
+        onConnectSftp={() => {}}
+        onDuplicate={() => {}}
+        onToggleFavorite={() => {}}
+        onImport={() => {}}
+        onExport={() => {}}
+      />,
+    );
+
+    const first = renderList();
+    const firstGroupSortBtn = within(screen.getByRole('table')).getAllByRole('button', {
+      name: 'workbench.connections.table.sortBy',
+    })[3];
+
+    await userEvent.click(firstGroupSortBtn);
+    await userEvent.click(firstGroupSortBtn);
+    expect(
+      readWorkbenchTableSort(WORKBENCH_TABLE_SORT_STORAGE_KEYS.connections, CONNECTION_TABLE_SORT_COLUMNS),
+    ).toEqual({ column: 'group', direction: 'desc' });
+    first.unmount();
+
+    const second = renderList();
+    const secondGroupSortBtn = within(screen.getByRole('table')).getAllByRole('button', {
+      name: 'workbench.connections.table.sortBy',
+    })[3];
+    expect(secondGroupSortBtn.closest('th')).toHaveAttribute('aria-sort', 'descending');
+    expect(
+      Array.from(second.container.querySelectorAll('[data-connection-text="name"]')).map((el) => el.textContent),
+    ).toEqual(['Server 10', 'Alpha', 'Server 2']);
+
+    await userEvent.click(secondGroupSortBtn);
+    expect(secondGroupSortBtn.closest('th')).toHaveAttribute('aria-sort', 'none');
+    expect(
+      readWorkbenchTableSort(WORKBENCH_TABLE_SORT_STORAGE_KEYS.connections, CONNECTION_TABLE_SORT_COLUMNS),
+    ).toBeNull();
+    second.unmount();
+
+    saveLocalState(WORKBENCH_TABLE_SORT_STORAGE_KEYS.connections, '{"column":"unknown","direction":"asc"}');
+    expect(
+      readWorkbenchTableSort(WORKBENCH_TABLE_SORT_STORAGE_KEYS.connections, CONNECTION_TABLE_SORT_COLUMNS),
+    ).toBeNull();
+    saveLocalState(WORKBENCH_TABLE_SORT_STORAGE_KEYS.connections, '{"column":"group","direction":"up"}');
+    expect(
+      readWorkbenchTableSort(WORKBENCH_TABLE_SORT_STORAGE_KEYS.connections, CONNECTION_TABLE_SORT_COLUMNS),
+    ).toBeNull();
+    saveLocalState(WORKBENCH_TABLE_SORT_STORAGE_KEYS.connections, '{invalid-json');
+    expect(
+      readWorkbenchTableSort(WORKBENCH_TABLE_SORT_STORAGE_KEYS.connections, CONNECTION_TABLE_SORT_COLUMNS),
+    ).toBeNull();
+
+    const third = renderList();
+    expect(
+      Array.from(third.container.querySelectorAll('[data-connection-text="name"]')).map((el) => el.textContent),
+    ).toEqual(['Server 10', 'Server 2', 'Alpha']);
+  });
+
+  it('applies hydrated table sort when untouched and preserves user sort chosen before hydration', async () => {
+    saveConnectionViewMode('table');
+    const profiles = [
+      makeProfile({ id: 's10', name: 'Server 10', host: '10.0.0.10', group: 'Staging', authMethod: 'password' }),
+      makeProfile({ id: 's2', name: 'Server 2', host: '10.0.0.2', authMethod: 'key' }),
+      makeProfile({ id: 'alpha', name: 'Alpha', host: '10.0.0.1', group: 'Production', authMethod: 'agent' }),
+    ];
+
+    const renderList = () => render(
+      <ConnectionList
+        profiles={profiles}
+        initialized
+        onAdd={() => {}}
+        onEdit={() => {}}
+        onDelete={() => {}}
+        onConnectTerminal={() => {}}
+        onConnectSftp={() => {}}
+        onDuplicate={() => {}}
+        onToggleFavorite={() => {}}
+        onImport={() => {}}
+        onExport={() => {}}
+      />,
+    );
+
+    const hydratedEntries: [string, string][] = [
+      [WORKBENCH_VIEW_STORAGE_KEYS.connections, 'table'],
+      [WORKBENCH_TABLE_SORT_STORAGE_KEYS.connections, JSON.stringify({ column: 'group', direction: 'desc' })],
+    ];
+    vi.spyOn(tauriIpc, 'invokeLoadUiPreferences').mockResolvedValue(hydratedEntries);
+
+    // 1. Untouched table adopts the hydrated sort once local state loads.
+    const untouched = renderList();
+    vi.spyOn(tauriIpc, 'isTauriRuntime').mockReturnValueOnce(true);
+    await act(async () => {
+      await hydrateLocalState();
+    });
+    const hydratedGroupSortBtn = within(screen.getByRole('table')).getAllByRole('button', {
+      name: 'workbench.connections.table.sortBy',
+    })[3];
+    expect(hydratedGroupSortBtn.closest('th')).toHaveAttribute('aria-sort', 'descending');
+    expect(
+      Array.from(untouched.container.querySelectorAll('[data-connection-text="name"]')).map((el) => el.textContent),
+    ).toEqual(['Server 10', 'Alpha', 'Server 2']);
+    untouched.unmount();
+
+    // 2. If the user sorts before hydration finishes, hydration does not overwrite it.
+    saveWorkbenchTableSort(WORKBENCH_TABLE_SORT_STORAGE_KEYS.connections, null);
+    const interacted = renderList();
+    const sortButtons = within(screen.getByRole('table')).getAllByRole('button', {
+      name: 'workbench.connections.table.sortBy',
+    });
+    await userEvent.click(sortButtons[0]);
+    expect(sortButtons[0].closest('th')).toHaveAttribute('aria-sort', 'ascending');
+
+    vi.spyOn(tauriIpc, 'isTauriRuntime').mockReturnValueOnce(true);
+    await act(async () => {
+      await hydrateLocalState();
+    });
+    expect(sortButtons[0].closest('th')).toHaveAttribute('aria-sort', 'ascending');
+    expect(sortButtons[3].closest('th')).toHaveAttribute('aria-sort', 'none');
+    expect(
+      Array.from(interacted.container.querySelectorAll('[data-connection-text="name"]')).map((el) => el.textContent),
+    ).toEqual(['Alpha', 'Server 2', 'Server 10']);
   });
 
   it('falls back to card view when local view preference is invalid', () => {

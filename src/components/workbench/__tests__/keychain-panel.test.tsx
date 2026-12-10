@@ -3,8 +3,11 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { KeychainPanel } from '../keychain-panel';
 import { formatWorkbenchTimestamp } from '../shared';
 import {
+  WORKBENCH_TABLE_SORT_STORAGE_KEYS,
   WORKBENCH_VIEW_STORAGE_KEYS,
+  readWorkbenchTableSort,
   readWorkbenchViewMode,
+  saveWorkbenchTableSort,
   saveWorkbenchViewMode,
 } from '../workbench-view-mode';
 import { useKeychainStore } from '@/stores/keychainStore';
@@ -35,6 +38,7 @@ describe('KeychainPanel', () => {
 
   beforeEach(() => {
     saveWorkbenchViewMode(WORKBENCH_VIEW_STORAGE_KEYS.keychain, 'card');
+    saveWorkbenchTableSort(WORKBENCH_TABLE_SORT_STORAGE_KEYS.keychain, null);
     useKeychainStore.setState(initialKeychain, true);
     useProfileStore.setState(initialProfiles, true);
     useKeychainStore.setState({
@@ -265,10 +269,18 @@ describe('KeychainPanel', () => {
     expect(rows()[0]).toContain('Server key');
     fireEvent.click(sortButtons[0]);
     expect(rows()[0]).toContain('Server password');
+    expect(
+      readWorkbenchTableSort(WORKBENCH_TABLE_SORT_STORAGE_KEYS.keychain, ['name', 'type', 'updatedAt']),
+    ).toEqual({ column: 'name', direction: 'desc' });
 
     unmount();
     render(<KeychainPanel />);
-    expect(screen.getByRole('table', { name: 'workbench.keychain.title' })).toBeInTheDocument();
+    const restoredTable = screen.getByRole('table', { name: 'workbench.keychain.title' });
+    const restoredSortButtons = within(restoredTable).getAllByRole('button', {
+      name: 'workbench.connections.table.sortBy',
+    });
+    expect(restoredSortButtons[0].closest('th')).toHaveAttribute('aria-sort', 'descending');
+    expect(within(restoredTable).getAllByRole('row')[1].textContent ?? '').toContain('Server password');
   });
 
   it('displays updatedAt timestamps in table and card views and sorts missing timestamps last', () => {

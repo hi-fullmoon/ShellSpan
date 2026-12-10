@@ -5,8 +5,11 @@ import type { KnownHostEntry } from '@/types';
 import { KnownHostsPanel } from '../known-hosts-panel';
 import { formatWorkbenchTimestamp } from '../shared';
 import {
+  WORKBENCH_TABLE_SORT_STORAGE_KEYS,
   WORKBENCH_VIEW_STORAGE_KEYS,
+  readWorkbenchTableSort,
   readWorkbenchViewMode,
+  saveWorkbenchTableSort,
   saveWorkbenchViewMode,
 } from '../workbench-view-mode';
 
@@ -50,6 +53,7 @@ describe('KnownHostsPanel', () => {
   beforeEach(() => {
     storeState.hosts = [...DEFAULT_HOSTS];
     saveWorkbenchViewMode(WORKBENCH_VIEW_STORAGE_KEYS.knownHosts, 'card');
+    saveWorkbenchTableSort(WORKBENCH_TABLE_SORT_STORAGE_KEYS.knownHosts, null);
   });
 
   it('confirms fingerprint copying on the button without a success toast', async () => {
@@ -161,7 +165,7 @@ describe('KnownHostsPanel', () => {
     const expectedOlder = formatWorkbenchTimestamp(older, 'en-US')!;
     const expectedNewer = formatWorkbenchTimestamp(newer, 'en-US')!;
 
-    render(<KnownHostsPanel />);
+    const { unmount } = render(<KnownHostsPanel />);
     expect(screen.getByText(`workbench.knownHosts.trustedAt:${expectedOlder}`)).toBeInTheDocument();
     expect(screen.getByText(`workbench.knownHosts.trustedAt:${expectedNewer}`)).toBeInTheDocument();
 
@@ -185,5 +189,17 @@ describe('KnownHostsPanel', () => {
     expect(rows()[0]).toContain('newer.example.com:22');
     expect(rows()[1]).toContain('older.example.com:2222');
     expect(rows()[2]).toContain('legacy.example.com:22');
+    expect(
+      readWorkbenchTableSort(WORKBENCH_TABLE_SORT_STORAGE_KEYS.knownHosts, ['host', 'trustedAt']),
+    ).toEqual({ column: 'trustedAt', direction: 'desc' });
+
+    unmount();
+    render(<KnownHostsPanel />);
+    const restoredTable = screen.getByRole('table', { name: 'workbench.knownHosts.title' });
+    const restoredSortButtons = within(restoredTable).getAllByRole('button', {
+      name: 'workbench.connections.table.sortBy',
+    });
+    expect(restoredSortButtons[1].closest('th')).toHaveAttribute('aria-sort', 'descending');
+    expect(within(restoredTable).getAllByRole('row')[1].textContent ?? '').toContain('newer.example.com:22');
   });
 });

@@ -23,6 +23,10 @@ const PREFERENCE_KEYS: &[&str] = &[
     "shellspan.workbench.tableColumns.portForwards",
     "shellspan.workbench.tableColumns.keychain",
     "shellspan.workbench.tableColumns.knownHosts",
+    "shellspan.workbench.tableSort.connections",
+    "shellspan.workbench.tableSort.portForwards",
+    "shellspan.workbench.tableSort.keychain",
+    "shellspan.workbench.tableSort.knownHosts",
     "shellspan.update.lastStartupCheckAt",
     "shellspan.aiPanelWidth.terminal",
     "shellspan.aiPanelWidth.workbench",
@@ -568,6 +572,19 @@ mod tests {
                 "shellspan.workbench.tableColumns.connections".into(),
                 table_layout.into(),
             ),
+            (
+                "shellspan.workbench.tableSort.connections".into(),
+                r#"{"column":"group","direction":"desc"}"#.into(),
+            ),
+            (
+                "shellspan.workbench.tableSort.portForwards".into(),
+                r#"{"column":"status","direction":"asc"}"#.into(),
+            ),
+            (
+                "shellspan.workbench.tableSort.keychain".into(),
+                r#"{"column":"updatedAt","direction":"desc"}"#.into(),
+            ),
+            ("shellspan.workbench.tableSort.knownHosts".into(), "".into()),
         ];
         store.save_preferences(entries).unwrap();
         drop(store);
@@ -591,5 +608,18 @@ mod tests {
             "shellspan.workbench.tableColumns.connections".into(),
             table_layout.into()
         )));
+        assert!(loaded.contains(&(
+            "shellspan.workbench.tableSort.connections".into(),
+            r#"{"column":"group","direction":"desc"}"#.into()
+        )));
+        assert!(loaded.contains(&(
+            "shellspan.workbench.tableSort.portForwards".into(),
+            r#"{"column":"status","direction":"asc"}"#.into()
+        )));
+        assert!(loaded.contains(&(
+            "shellspan.workbench.tableSort.keychain".into(),
+            r#"{"column":"updatedAt","direction":"desc"}"#.into()
+        )));
+        assert!(loaded.contains(&("shellspan.workbench.tableSort.knownHosts".into(), "".into())));
     }
 }

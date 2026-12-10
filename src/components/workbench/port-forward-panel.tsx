@@ -82,13 +82,13 @@ import {
   WORKBENCH_TABLE_ICON_BUTTON_CLASS,
   WORKBENCH_TABLE_LAYOUT_STORAGE_KEYS,
   WORKBENCH_TABLE_ROW_CLASS,
+  WORKBENCH_TABLE_SORT_STORAGE_KEYS,
   WORKBENCH_TAG_TONES,
   WORKBENCH_VIEW_STORAGE_KEYS,
   WorkbenchTableFrame,
   WorkbenchViewModeToggle,
-  nextWorkbenchTableSort,
+  useWorkbenchTableSort,
   useWorkbenchViewMode,
-  type WorkbenchTableSort,
 } from './workbench-view-mode';
 import {
   WorkbenchInteractiveTableHeader,
@@ -98,7 +98,8 @@ import {
 } from './workbench-table-columns';
 
 type StatusFilter = 'all' | 'active' | 'failed';
-type PortForwardSortColumn = 'name' | 'status' | 'host';
+const PORT_FORWARD_SORT_COLUMNS = ['name', 'status', 'host'] as const;
+type PortForwardSortColumn = typeof PORT_FORWARD_SORT_COLUMNS[number];
 type PortForwardTableColumnId = 'name' | 'route' | 'host' | 'status' | 'traffic';
 
 const PORT_FORWARD_TABLE_COLUMNS: readonly WorkbenchTableColumnDef<PortForwardTableColumnId>[] = [
@@ -212,7 +213,10 @@ export const PortForwardPanel: React.FC = () => {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [viewMode, setViewMode] = useWorkbenchViewMode(WORKBENCH_VIEW_STORAGE_KEYS.portForwards);
-  const [tableSort, setTableSort] = useState<WorkbenchTableSort<PortForwardSortColumn> | null>(null);
+  const [tableSort, handleTableSort] = useWorkbenchTableSort(
+    WORKBENCH_TABLE_SORT_STORAGE_KEYS.portForwards,
+    PORT_FORWARD_SORT_COLUMNS,
+  );
   const {
     orderedColumns: orderedTableColumns,
     columnOrder: tableColumnOrder,
@@ -661,7 +665,7 @@ export const PortForwardPanel: React.FC = () => {
                     columns={tableHeaderColumns}
                     weights={tableColumnWeights}
                     sort={tableSort}
-                    onSort={(column) => setTableSort((current) => nextWorkbenchTableSort(current, column))}
+                    onSort={handleTableSort}
                     onReorder={reorderTableColumns}
                     onWeightsChange={setTableColumnWeights}
                     onResetAdjacentWeights={resetTableAdjacentWeights}

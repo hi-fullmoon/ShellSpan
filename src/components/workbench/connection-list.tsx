@@ -30,7 +30,7 @@ import {
   isOpenSshSyncGroup,
 } from '@/lib/connections/connection-import';
 import {
-  nextConnectionTableSort,
+  CONNECTION_TABLE_SORT_COLUMNS,
   sortConnectionsForTable,
   type ConnectionTableSort,
   type ConnectionTableSortColumn,
@@ -42,12 +42,14 @@ import {
   WORKBENCH_TABLE_ICON_BUTTON_CLASS,
   WORKBENCH_TABLE_LAYOUT_STORAGE_KEYS,
   WORKBENCH_TABLE_ROW_CLASS,
+  WORKBENCH_TABLE_SORT_STORAGE_KEYS,
   WORKBENCH_TABLE_TAG_CLASS,
   WORKBENCH_TAG_TONES,
   WORKBENCH_VIEW_STORAGE_KEYS,
   WorkbenchTableFrame,
   WorkbenchViewModeToggle,
   getWorkbenchTagToneClass,
+  useWorkbenchTableSort,
   useWorkbenchViewMode,
 } from './workbench-view-mode';
 import {
@@ -151,13 +153,12 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
   const [groupFilter, setGroupFilter] = useState('all');
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [viewMode, handleViewModeChange] = useWorkbenchViewMode(WORKBENCH_VIEW_STORAGE_KEYS.connections);
-  const [tableSort, setTableSort] = useState<ConnectionTableSort | null>(null);
+  const [tableSort, handleTableSort] = useWorkbenchTableSort(
+    WORKBENCH_TABLE_SORT_STORAGE_KEYS.connections,
+    CONNECTION_TABLE_SORT_COLUMNS,
+  );
   const [overviewProfile, setOverviewProfile] = useState<ConnectionProfile>();
   const recentIds = useRecentProfilesStore((state) => state.recentIds);
-
-  const handleTableSort = useCallback((column: ConnectionTableSortColumn): void => {
-    setTableSort((current) => nextConnectionTableSort(current, column));
-  }, []);
 
   const sshConfigGroupLabel = t('workbench.connections.sshConfigGroup');
   const canonicalGroup = useCallback(

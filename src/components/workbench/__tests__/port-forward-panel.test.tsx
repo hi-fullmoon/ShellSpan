@@ -2,9 +2,12 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PortForwardPanel } from '../port-forward-panel';
 import {
+  WORKBENCH_TABLE_SORT_STORAGE_KEYS,
   WORKBENCH_TAG_TONES,
   WORKBENCH_VIEW_STORAGE_KEYS,
+  readWorkbenchTableSort,
   readWorkbenchViewMode,
+  saveWorkbenchTableSort,
   saveWorkbenchViewMode,
 } from '../workbench-view-mode';
 import { usePortForwardStore } from '@/stores/portForwardStore';
@@ -83,6 +86,7 @@ describe('PortForwardPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     saveWorkbenchViewMode(WORKBENCH_VIEW_STORAGE_KEYS.portForwards, 'card');
+    saveWorkbenchTableSort(WORKBENCH_TABLE_SORT_STORAGE_KEYS.portForwards, null);
     updateProfile.mockResolvedValue(undefined);
     useProfileStore.setState({
       profiles: [prodProfile, stagingProfile],
@@ -400,10 +404,18 @@ describe('PortForwardPanel', () => {
 
     fireEvent.click(nameSort);
     expect(orderedNames()[0]).toContain('Preview');
+    expect(
+      readWorkbenchTableSort(WORKBENCH_TABLE_SORT_STORAGE_KEYS.portForwards, ['name', 'status', 'host']),
+    ).toEqual({ column: 'name', direction: 'desc' });
 
     unmount();
     render(<PortForwardPanel />);
-    expect(screen.getByRole('table', { name: 'workbench.portForwards.title' })).toBeInTheDocument();
+    const restoredTable = screen.getByRole('table', { name: 'workbench.portForwards.title' });
+    const restoredNameSort = within(restoredTable).getByRole('button', {
+      name: 'workbench.connections.table.sortBy:{"column":"portForward.table.name"}',
+    });
+    expect(restoredNameSort.closest('th')).toHaveAttribute('aria-sort', 'descending');
+    expect(within(restoredTable).getAllByRole('row')[1].querySelector('td')?.textContent ?? '').toContain('Preview');
   });
 
   it('renders port-forward status, kind, and start-mode attributes as unified borderless badges', () => {
