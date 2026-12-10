@@ -669,9 +669,15 @@ describe('SftpPreviewDialog', () => {
 
     expect(screen.getByText('sftp.preview.loadFailedTitle')).toBeInTheDocument();
     expect(screen.getByText('Permission denied')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }));
+    const retryButton = screen.getByRole('button', { name: 'common.retry' });
+    const openExternallyButton = screen.getByRole('button', { name: 'sftp.preview.openExternally' });
+    const saveAsButton = screen.getByRole('button', { name: 'sftp.preview.saveAs' });
+    expect(retryButton.querySelector('svg')).toBeNull();
+    expect(openExternallyButton.querySelector('svg')).toBeNull();
+    expect(saveAsButton.querySelector('svg')).toBeNull();
+    fireEvent.click(retryButton);
     expect(onRetry).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.openExternally' }));
+    fireEvent.click(openExternallyButton);
     expect(openFile).toHaveBeenCalledWith({ path: '/srv/secret.log', name: 'secret.log', size: 120 });
   });
 

@@ -18,15 +18,12 @@ import {
   BinaryIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  ExternalLinkIcon,
   FileIcon,
   Grid2x2Icon,
   Maximize2Icon,
   Minimize2Icon,
-  RefreshCwIcon,
   RotateCcwIcon,
   RotateCwIcon,
-  SaveIcon,
   ScanIcon,
   XIcon,
   ZoomInIcon,
@@ -823,11 +820,9 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
   const noticeActions = fileActions ? (
     <>
       <Button type="button" variant="outline" size="sm" onClick={() => void fileActions.open(displayTarget)}>
-        <ExternalLinkIcon aria-hidden="true" />
         {t('sftp.preview.openExternally')}
       </Button>
       <Button type="button" variant="outline" size="sm" onClick={() => void fileActions.saveAs(displayTarget)}>
-        <SaveIcon aria-hidden="true" />
         {t('sftp.preview.saveAs')}
       </Button>
     </>
@@ -980,7 +975,6 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
                 <>
                   {onRetry && (
                     <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-                      <RefreshCwIcon aria-hidden="true" />
                       {t('common.retry')}
                     </Button>
                   )}
