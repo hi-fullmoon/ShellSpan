@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from 'react';
-import { FileWarningIcon } from 'lucide-react';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { CircleAlertIcon, FileWarningIcon } from 'lucide-react';
+import { EmptyState } from '@/components/ui/empty-state';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
 import { Table } from '@/components/ui/table';
@@ -56,26 +56,40 @@ export function SftpPreviewNotice({
   title,
   description,
   actions,
+  variant = 'default',
 }: {
   title: string;
   description: string;
   actions?: ReactNode;
+  variant?: 'default' | 'error';
 }) {
+  const isError = variant === 'error';
   return (
     <SftpPreviewScrollArea>
-      <div className="flex min-h-full items-center justify-center px-4 pt-2 pb-4">
-        <Alert className="max-w-md">
-          <FileWarningIcon />
-          <AlertTitle>{title}</AlertTitle>
-          <AlertDescription className="flex flex-col gap-3">
-            <span>{description}</span>
-            {actions && (
-              <div data-slot="sftp-preview-notice-actions" className="flex flex-wrap items-center gap-2">
-                {actions}
-              </div>
-            )}
-          </AlertDescription>
-        </Alert>
+      <div
+        data-slot="sftp-preview-notice"
+        data-variant={variant}
+        role={isError ? 'alert' : undefined}
+        className="flex min-h-full items-center justify-center"
+      >
+        <EmptyState
+          title={title}
+          description={description}
+          icon={isError ? (
+            <CircleAlertIcon className="size-6 text-destructive" aria-hidden="true" />
+          ) : (
+            <FileWarningIcon className="size-6" aria-hidden="true" />
+          )}
+          className={cn(
+            'min-w-0 max-w-full [&_[data-slot=empty-state-description]]:w-full [&_[data-slot=empty-state-description]]:wrap-anywhere',
+            isError && '[&_[data-slot=empty-state-icon]]:bg-destructive/10',
+          )}
+          action={actions ? (
+            <div data-slot="sftp-preview-notice-actions" className="flex flex-wrap items-center justify-center gap-2">
+              {actions}
+            </div>
+          ) : undefined}
+        />
       </div>
     </SftpPreviewScrollArea>
   );

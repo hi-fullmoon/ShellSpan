@@ -807,7 +807,7 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
   const extension = headerDescriptor?.extension ?? getFileExtension(displayTarget.name);
   const extensionLabel = extension
     ? extension.toUpperCase()
-    : headerDescriptor ? t(`sftp.preview.kind.${headerDescriptor.kind}`) : t('sftp.preview.loading');
+    : headerDescriptor ? t(`sftp.preview.kind.${headerDescriptor.kind}`) : undefined;
   const displaySize = matchingContent?.size ?? displayTarget.size;
   const formattedSize = displaySize !== undefined ? formatSize(Number(displaySize)) : undefined;
   const isPartial = Boolean(matchingContent?.truncated && matchingContent.contentEncoding !== 'none');
@@ -819,7 +819,7 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
 
   const noticeActions = fileActions ? (
     <>
-      <Button type="button" variant="outline" size="sm" onClick={() => void fileActions.open(displayTarget)}>
+      <Button type="button" variant="default" size="sm" onClick={() => void fileActions.open(displayTarget)}>
         {t('sftp.preview.openExternally')}
       </Button>
       <Button type="button" variant="outline" size="sm" onClick={() => void fileActions.saveAs(displayTarget)}>
@@ -941,26 +941,30 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
                 className="shrink-0"
               />
             </div>
-            <div data-slot="sftp-preview-metadata" className="flex min-w-0 max-w-[65%] shrink-0 items-center gap-2">
-              <Badge variant="secondary" className="min-w-0 shrink">
-                <span className="min-w-0 truncate">{extensionLabel}</span>
-              </Badge>
-              {formattedSize !== undefined && (
-                <span data-slot="sftp-preview-file-size" className="shrink-0 whitespace-nowrap text-xs text-muted-foreground tabular-nums">
-                  {formattedSize}
-                </span>
-              )}
-              {isPartial && (
-                <Tooltip>
-                  <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
-                    <Badge variant="secondary" data-preview-partial="true" className={BADGE_TONES.amber}>
-                      {t('sftp.preview.partial')}
-                    </Badge>
-                  </TooltipTrigger>
-                  <TooltipContent>{t('sftp.preview.partialTooltip')}</TooltipContent>
-                </Tooltip>
-              )}
-            </div>
+            {(extensionLabel || formattedSize !== undefined || isPartial) && (
+              <div data-slot="sftp-preview-metadata" className="flex min-w-0 max-w-[65%] shrink-0 items-center gap-2">
+                {extensionLabel && (
+                  <Badge variant="secondary" className="min-w-0 shrink">
+                    <span className="min-w-0 truncate">{extensionLabel}</span>
+                  </Badge>
+                )}
+                {formattedSize !== undefined && (
+                  <span data-slot="sftp-preview-file-size" className="shrink-0 whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                    {formattedSize}
+                  </span>
+                )}
+                {isPartial && (
+                  <Tooltip>
+                    <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
+                      <Badge variant="secondary" data-preview-partial="true" className={BADGE_TONES.amber}>
+                        {t('sftp.preview.partial')}
+                      </Badge>
+                    </TooltipTrigger>
+                    <TooltipContent>{t('sftp.preview.partialTooltip')}</TooltipContent>
+                  </Tooltip>
+                )}
+              </div>
+            )}
           </div>
         </DialogHeader>
         <SftpDialogBody
@@ -969,22 +973,18 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
         >
           {error !== undefined ? (
             <SftpPreviewNotice
+              variant="error"
               title={t('sftp.preview.loadFailedTitle')}
               description={error}
-              actions={
-                <>
-                  {onRetry && (
-                    <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-                      {t('common.retry')}
-                    </Button>
-                  )}
-                  {noticeActions}
-                </>
-              }
+              actions={onRetry ? (
+                <Button type="button" variant="default" size="sm" onClick={onRetry}>
+                  {t('common.retry')}
+                </Button>
+              ) : undefined}
             />
           ) : shouldRenderSpinner ? (
             <SftpPreviewScrollArea>
-              <div className="flex min-h-full items-center justify-center pt-2" role="status">
+              <div className="flex min-h-full items-center justify-center" role="status">
                 <EmptyState
                   title={loadingTitle}
                   description={t('sftp.preview.loadingDescription')}

@@ -45,7 +45,7 @@ describe('SftpPreviewDialog', () => {
   });
 
   it('opens immediately with a loading state before remote content arrives', () => {
-    render(
+    const { rerender } = render(
       <SftpPreviewDialog
         open
         target={{ path: '/srv/slow-video.mp4', name: 'slow-video.mp4', size: 4096 }}
@@ -58,6 +58,18 @@ describe('SftpPreviewDialog', () => {
     expect(screen.getByRole('status')).toHaveTextContent('sftp.preview.loading');
     expect(screen.getByText('4.0 KB')).toBeInTheDocument();
     expect(screen.queryByRole('video')).not.toBeInTheDocument();
+
+    rerender(
+      <SftpPreviewDialog
+        open
+        target={{ path: '/srv/uid', name: 'uid', size: 2 }}
+        onClose={vi.fn()}
+      />,
+    );
+    const metadata = document.querySelector('[data-slot="dialog-header"] [data-slot="sftp-preview-metadata"]');
+    expect(metadata).toHaveTextContent('2 B');
+    expect(metadata).not.toHaveTextContent('sftp.preview.loading');
+    expect(metadata?.querySelector('[data-slot="badge"]')).toBeNull();
   });
 
   it('keeps file metadata in the header and line count in the preview toolbar', () => {
@@ -327,6 +339,8 @@ describe('SftpPreviewDialog', () => {
   });
 
   it('shows a useful state for oversized files', () => {
+    const openFile = vi.fn().mockResolvedValue(undefined);
+    const saveAs = vi.fn().mockResolvedValue(undefined);
     render(
       <SftpPreviewDialog
         open
@@ -340,11 +354,29 @@ describe('SftpPreviewDialog', () => {
           truncated: true,
         })}
         onClose={vi.fn()}
+        fileActions={{
+          isRemote: true,
+          open: openFile,
+          getDefaultApplicationIcon: vi.fn().mockResolvedValue(null),
+          listApplications: vi.fn().mockResolvedValue([]),
+          reveal: vi.fn().mockResolvedValue(undefined),
+          saveAs,
+        }}
       />,
     );
 
     expect(screen.getByText('sftp.preview.tooLargeTitle')).toBeInTheDocument();
     expect(screen.queryByRole('video')).not.toBeInTheDocument();
+    const openExternallyButton = screen.getByRole('button', { name: 'sftp.preview.openExternally' });
+    const saveAsButton = screen.getByRole('button', { name: 'sftp.preview.saveAs' });
+    expect(openExternallyButton.querySelector('svg')).toBeNull();
+    expect(saveAsButton.querySelector('svg')).toBeNull();
+    expect(openExternallyButton).toHaveAttribute('data-variant', 'default');
+    expect(saveAsButton).toHaveAttribute('data-variant', 'outline');
+    fireEvent.click(openExternallyButton);
+    expect(openFile).toHaveBeenCalledWith({ path: '/srv/large.mp4', name: 'large.mp4', size: 20 * 1024 * 1024 });
+    fireEvent.click(saveAsButton);
+    expect(saveAs).toHaveBeenCalledWith({ path: '/srv/large.mp4', name: 'large.mp4', size: 20 * 1024 * 1024 });
   });
 
   it('renders non-UTF-8 text-like files in the binary inspector', () => {
@@ -645,14 +677,14 @@ describe('SftpPreviewDialog', () => {
     expect(screen.getByRole('dialog')).toHaveAttribute('data-maximized', 'true');
   });
 
-  it('shows inline error with retry and file actions without closing the dialog', () => {
+  it('shows a focused error state with retry and omits loading badge for extensionless targets', () => {
     const onRetry = vi.fn();
     const openFile = vi.fn().mockResolvedValue(undefined);
     const saveAs = vi.fn().mockResolvedValue(undefined);
     render(
       <SftpPreviewDialog
         open
-        target={{ path: '/srv/secret.log', name: 'secret.log', size: 120 }}
+        target={{ path: '/srv/uid', name: 'uid', size: 2 }}
         error="Permission denied"
         onClose={vi.fn()}
         onRetry={onRetry}
@@ -667,18 +699,22 @@ describe('SftpPreviewDialog', () => {
       />,
     );
 
-    expect(screen.getByText('sftp.preview.loadFailedTitle')).toBeInTheDocument();
-    expect(screen.getByText('Permission denied')).toBeInTheDocument();
+    const notice = screen.getByRole('alert');
+    expect(notice).toHaveAttribute('data-variant', 'error');
+    expect(notice).toHaveTextContent('sftp.preview.loadFailedTitle');
+    expect(notice).toHaveTextContent('Permission denied');
+    expect(notice.querySelector('[data-slot="empty-state"]')).toHaveClass('min-w-0', 'max-w-full');
     const retryButton = screen.getByRole('button', { name: 'common.retry' });
-    const openExternallyButton = screen.getByRole('button', { name: 'sftp.preview.openExternally' });
-    const saveAsButton = screen.getByRole('button', { name: 'sftp.preview.saveAs' });
     expect(retryButton.querySelector('svg')).toBeNull();
-    expect(openExternallyButton.querySelector('svg')).toBeNull();
-    expect(saveAsButton.querySelector('svg')).toBeNull();
+    expect(retryButton).toHaveAttribute('data-variant', 'default');
+    expect(screen.queryByRole('button', { name: 'sftp.preview.openExternally' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'sftp.preview.saveAs' })).not.toBeInTheDocument();
+    const metadata = document.querySelector('[data-slot="dialog-header"] [data-slot="sftp-preview-metadata"]');
+    expect(metadata).toHaveTextContent('2 B');
+    expect(metadata).not.toHaveTextContent('sftp.preview.loading');
+    expect(metadata?.querySelector('[data-slot="badge"]')).toBeNull();
     fireEvent.click(retryButton);
     expect(onRetry).toHaveBeenCalledTimes(1);
-    fireEvent.click(openExternallyButton);
-    expect(openFile).toHaveBeenCalledWith({ path: '/srv/secret.log', name: 'secret.log', size: 120 });
   });
 
   it('toggles formatted view for minified JSON files', () => {
