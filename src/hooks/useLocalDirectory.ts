@@ -92,7 +92,7 @@ export function useLocalDirectory(connection: SftpConnection, side: SftpSide = '
         );
         return { status: 'error', error };
       } finally {
-        if (isLatest()) {
+        if (isLatestDirectoryListRequest(requestKey, requestId) && isCurrentLocalPane()) {
           setLoading(connection.id, side, false);
         }
       }

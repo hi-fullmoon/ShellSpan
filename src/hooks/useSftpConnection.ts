@@ -345,7 +345,9 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
       const canPreserveOnError = options?.preserveCurrentOnError === true && !cached;
       if (cached) {
         // Render the cached listing instantly and revalidate below; only a
-        // cold load shows the loading state.
+        // cold load shows the loading state. Clear any loading flag left by an
+        // earlier uncached request that this cached load superseded.
+        setLoading(connection.id, side, false);
         setPath(connection.id, side, cached.path);
         setEntries(connection.id, side, cached.entries);
       } else {
@@ -443,7 +445,7 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
         if (!isLatest() || !isCurrentLocation()) return { status: 'ignored' };
         return handleDirectoryError(error);
       } finally {
-        if (isLatest()) {
+        if (isLatestDirectoryListRequest(requestKey, requestId) && isCurrentRemotePane()) {
           setLoading(connection.id, side, false);
         }
       }

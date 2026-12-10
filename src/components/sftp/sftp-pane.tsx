@@ -158,6 +158,9 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
     const loading = connecting
       || (side === 'local' ? connection.localLoading : connection.remoteLoading);
     const restorePending = !connecting && !isLocal && connection.restorePending?.[side] === true;
+    const [refreshing, setRefreshing] = useState(false);
+    const refreshRunIdRef = useRef(0);
+    const isRefreshing = refreshing && !connecting && !restorePending;
     const error = restorePending ? t('sftp.restore.disconnected') : side === 'local' ? connection.localError : connection.remoteError;
     const isHostKeyError = !isLocal && pane.hostKeyError;
     const localBookmarks = useSftpStore((state) => state.localBookmarks);
@@ -213,6 +216,8 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
       initialPathSyncedRef.current = Boolean(path);
       failedTargetPathRef.current = undefined;
       pendingHistoryIndexRef.current = undefined;
+      refreshRunIdRef.current += 1;
+      setRefreshing(false);
       updateHistory({ stack: [path], index: 0 });
     }, [paneSourceKey, path, updateHistory]);
 
@@ -299,6 +304,29 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
       }
     }, [connecting, isLocal, loadLocalDirectory, loadRemoteDirectory, restorePending]);
 
+    const triggerRefresh = useCallback((): void => {
+      const runId = ++refreshRunIdRef.current;
+      const startSourceKey = paneSourceKeyRef.current;
+      const finish = (): void => {
+        if (
+          mountedRef.current
+          && refreshRunIdRef.current === runId
+          && paneSourceKeyRef.current === startSourceKey
+        ) {
+          setRefreshing(false);
+        }
+      };
+      try {
+        const result = actions.onRefresh();
+        if (result && typeof result.then === 'function') {
+          setRefreshing(true);
+          void result.finally(finish);
+        }
+      } catch {
+        finish();
+      }
+    }, [actions]);
+
     const navigateTo = useCallback(
       (
         target: string,
@@ -325,6 +353,8 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
         if (historyMode === 'push') {
           pendingHistoryIndexRef.current = undefined;
         }
+        refreshRunIdRef.current += 1;
+        setRefreshing(false);
 
         const startSourceKey = paneSourceKeyRef.current;
         const isCurrentNavigationContext = (): boolean =>
@@ -445,7 +475,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
       };
       const handleRefresh = (): void => {
         if (!isTargetPane() || connecting || restorePending) return;
-        void actions.onRefresh();
+        triggerRefresh();
       };
       const handleNewFolder = (): void => {
         if (!isTargetPane() || connecting || restorePending) return;
@@ -481,7 +511,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
         document.removeEventListener('shellspan:sftp-open-terminal-here', handleOpenTerminal);
         document.removeEventListener('shellspan:sftp-toggle-hidden-files', handleToggleHiddenFiles);
       };
-    }, [actions, active, connecting, handleParentDirectory, isLocal, onOpenTerminal, path, restorePending, side, toggleShowHiddenFiles]);
+    }, [actions, active, connecting, handleParentDirectory, isLocal, onOpenTerminal, path, restorePending, side, toggleShowHiddenFiles, triggerRefresh]);
 
     const handleDoubleClick = useCallback(
       (entry: FileEntry): void => {
@@ -661,11 +691,11 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
             actions.onToggleBookmark(singleSelection?.path);
             break;
           case 'refresh':
-            void actions.onRefresh();
+            triggerRefresh();
             break;
         }
       },
-      [actions, navigateTo, selectedEntries, singleSelection],
+      [actions, navigateTo, selectedEntries, singleSelection, triggerRefresh],
     );
 
     const handleBlankContextMenuAction = useCallback(
@@ -693,7 +723,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
             actions.onToggleBatchMode();
             break;
           case 'refresh':
-            void actions.onRefresh();
+            triggerRefresh();
             break;
           case 'bookmark':
             actions.onToggleBookmark(path);
@@ -703,7 +733,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
             break;
         }
       },
-      [actions, path],
+      [actions, path, triggerRefresh],
     );
 
     const handleBookmarkNavigate = useCallback(
@@ -1056,7 +1086,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                     variant="ghost"
                     size="icon-xs"
                     className="[&_svg]:size-3.5"
-                    onClick={() => void actions.onRefresh()}
+                    onClick={triggerRefresh}
                     disabled={connecting || restorePending}
                     aria-label={t('common.refresh')}
                     data-shortcut-action="sftpRefresh"
@@ -1064,7 +1094,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                   />
                 }
               >
-                <RefreshCwIcon className={cn(loading && 'animate-spin')} />
+                <RefreshCwIcon className={cn(isRefreshing && 'animate-spin')} />
               </TooltipTrigger>
               <TooltipContent>{t('common.refresh')}</TooltipContent>
             </Tooltip>

@@ -955,4 +955,39 @@ describe('sftpStore', () => {
       remoteBookmarks: { local: [], remote: ['/xh22sc/H113'] },
     });
   });
+
+  it('clears pane loading state when switching to local or attaching another remote connection', () => {
+    useSftpStore.getState().addConnection(
+      {
+        sessionId: 's1',
+        title: 'Server A',
+        host: 'a.example.com',
+        port: 22,
+        username: 'alice',
+      },
+      { ...baseConnection.connection, host: 'a.example.com' },
+      'profile-a',
+    );
+    const id = useSftpStore.getState().connections[0]!.id;
+
+    useSftpStore.getState().setLoading(id, 'remote', true);
+    useSftpStore.getState().setPaneLocal(id, 'remote');
+    expect(useSftpStore.getState().connections[0]?.remoteLoading).toBe(false);
+
+    useSftpStore.getState().setLoading(id, 'remote', true);
+    useSftpStore.getState().attachRemoteConnection(
+      id,
+      'remote',
+      {
+        sessionId: 's2',
+        title: 'Server B',
+        host: 'b.example.com',
+        port: 22,
+        username: 'bob',
+      },
+      { ...baseConnection.connection, host: 'b.example.com', username: 'bob' },
+      'profile-b',
+    );
+    expect(useSftpStore.getState().connections[0]?.remoteLoading).toBe(false);
+  });
 });

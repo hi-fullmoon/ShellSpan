@@ -1155,7 +1155,7 @@ describe('SftpPane', () => {
     expect(screen.queryByRole('button', { name: 'sftp.bookmarks' })).not.toBeInTheDocument();
 
     const refreshButton = screen.getByRole('button', { name: 'common.refresh' });
-    expect(refreshButton.querySelector('svg')).toHaveClass('animate-spin');
+    expect(refreshButton.querySelector('svg')).not.toHaveClass('animate-spin');
     fireEvent.click(refreshButton);
     expect(actions.onRefresh).toHaveBeenCalledTimes(1);
 
@@ -1552,5 +1552,68 @@ describe('SftpPane', () => {
     await waitFor(() => {
       expect(useSftpStore.getState().connections[0]!.localPath).toBe('/a');
     });
+  });
+
+  it('spins the refresh icon only during manual refresh and stops on completion or navigation', async () => {
+    const connection = createConnection();
+    connection.remotePath = '/srv/app';
+    connection.remoteEntries = [
+      { path: '/srv/app/logs', name: 'logs', kind: 'directory' },
+    ];
+    connection.remoteLoading = true;
+    useSftpStore.setState({ connections: [connection], activeConnectionId: connection.id });
+
+    let resolveFirstRefresh!: () => void;
+    let resolveShortcutRefresh!: () => void;
+    const actions = createMockActions();
+    actions.onRefresh = vi.fn()
+      .mockImplementationOnce(() => new Promise<void>((resolve) => {
+        resolveFirstRefresh = resolve;
+      }))
+      .mockImplementationOnce(() => new Promise<void>((resolve) => {
+        resolveShortcutRefresh = resolve;
+      }));
+
+    vi.mocked(invokeListRemoteDirectory).mockResolvedValue({
+      path: '/srv/app/logs',
+      entries: [],
+    });
+
+    render(
+      <SftpPane
+        connection={connection}
+        side="remote"
+        active
+        actions={actions}
+        selectedPaths={new Set()}
+        onSelectedPathsChange={vi.fn()}
+      />,
+    );
+
+    const refreshButton = screen.getByRole('button', { name: 'common.refresh' });
+    expect(refreshButton.querySelector('svg')).not.toHaveClass('animate-spin');
+
+    fireEvent.click(refreshButton);
+    expect(refreshButton.querySelector('svg')).toHaveClass('animate-spin');
+
+    await act(async () => {
+      resolveFirstRefresh();
+      await Promise.resolve();
+    });
+    expect(refreshButton.querySelector('svg')).not.toHaveClass('animate-spin');
+
+    act(() => {
+      document.dispatchEvent(new Event('shellspan:sftp-refresh'));
+    });
+    expect(refreshButton.querySelector('svg')).toHaveClass('animate-spin');
+
+    fireEvent.doubleClick(screen.getByTestId('entry-logs'));
+    expect(refreshButton.querySelector('svg')).not.toHaveClass('animate-spin');
+
+    await act(async () => {
+      resolveShortcutRefresh();
+      await Promise.resolve();
+    });
+    expect(refreshButton.querySelector('svg')).not.toHaveClass('animate-spin');
   });
 });

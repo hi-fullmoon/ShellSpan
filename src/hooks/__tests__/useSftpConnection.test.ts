@@ -991,4 +991,72 @@ describe('useSftpConnection keychain key recovery', () => {
 
     expect(tauri.invokeListRemoteDirectory).not.toHaveBeenCalled();
   });
+
+  it('clears remoteLoading immediately when a cached directory load supersedes an in-flight cold load', async () => {
+    let resolveSlowCold!: (listing: { path: string; entries: unknown[] }) => void;
+    let resolveRevalidate!: (listing: { path: string; entries: unknown[] }) => void;
+    tauri.invokeListRemoteDirectory
+      .mockResolvedValueOnce({ path: '/cached', entries: [file] })
+      .mockImplementationOnce(
+        () => new Promise((resolve) => { resolveSlowCold = resolve; }),
+      )
+      .mockImplementationOnce(
+        () => new Promise((resolve) => { resolveRevalidate = resolve; }),
+      );
+
+    const connection = createConnection();
+    useSftpStore.setState({ connections: [connection], activeConnectionId: connection.id });
+    const { result } = renderHook(() => useSftpConnection(connection));
+
+    await act(() => result.current.loadRemoteDirectory('/cached'));
+
+    let coldLoad!: Promise<DirectoryLoadResult>;
+    act(() => {
+      coldLoad = result.current.loadRemoteDirectory('/uncached');
+    });
+    expect(useSftpStore.getState().connections[0]!.remoteLoading).toBe(true);
+
+    let cachedLoad!: Promise<DirectoryLoadResult>;
+    act(() => {
+      cachedLoad = result.current.loadRemoteDirectory('/cached');
+    });
+    expect(useSftpStore.getState().connections[0]!.remotePath).toBe('/cached');
+    expect(useSftpStore.getState().connections[0]!.remoteLoading).toBe(false);
+
+    await act(async () => {
+      resolveSlowCold({ path: '/uncached', entries: [] });
+      resolveRevalidate({ path: '/cached', entries: [file] });
+      await Promise.all([coldLoad, cachedLoad]);
+    });
+    expect(useSftpStore.getState().connections[0]!.remoteLoading).toBe(false);
+  });
+
+  it('clears remoteLoading in finally even when canApply turns false mid-flight', async () => {
+    let resolveListing!: (listing: { path: string; entries: unknown[] }) => void;
+    tauri.invokeListRemoteDirectory.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveListing = resolve; }),
+    );
+
+    const connection = createConnection();
+    useSftpStore.setState({ connections: [connection], activeConnectionId: connection.id });
+    const { result } = renderHook(() => useSftpConnection(connection));
+    let mounted = true;
+
+    let loadPromise!: Promise<DirectoryLoadResult>;
+    act(() => {
+      loadPromise = result.current.loadRemoteDirectory('/slow', () => mounted);
+    });
+    expect(useSftpStore.getState().connections[0]!.remoteLoading).toBe(true);
+
+    mounted = false;
+    const outcome = await act(async () => {
+      resolveListing({ path: '/slow', entries: [file] });
+      return loadPromise;
+    });
+
+    const state = useSftpStore.getState().connections[0]!;
+    expect(outcome.status).toBe('ignored');
+    expect(state.remotePath).toBe('/remote');
+    expect(state.remoteLoading).toBe(false);
+  });
 });

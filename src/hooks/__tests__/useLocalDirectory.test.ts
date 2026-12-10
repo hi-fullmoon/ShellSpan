@@ -213,4 +213,35 @@ describe('useLocalDirectory', () => {
     expect(tauri.invokePreviewLocalFile).toHaveBeenCalledWith('/local/draft.txt');
     expect(preview.content).toBe('hello');
   });
+
+  it('clears localLoading in finally even when canApply turns false mid-flight', async () => {
+    let resolveListing!: (listing: { path: string; entries: unknown[] }) => void;
+    tauri.invokeListLocalDirectory.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveListing = resolve; }),
+    );
+
+    const connection = useSftpStore.getState().connections[0]!;
+    const { result } = renderHook(() => useLocalDirectory(connection));
+    let mounted = true;
+
+    let loadPromise!: Promise<DirectoryLoadResult>;
+    act(() => {
+      loadPromise = result.current.loadLocalDirectory('/slow', () => mounted);
+    });
+    expect(useSftpStore.getState().connections[0]!.localLoading).toBe(true);
+    await vi.waitFor(() => {
+      expect(tauri.invokeListLocalDirectory).toHaveBeenCalledTimes(1);
+    });
+
+    mounted = false;
+    const outcome = await act(async () => {
+      resolveListing({ path: '/slow', entries: [file] });
+      return loadPromise;
+    });
+
+    const state = useSftpStore.getState().connections[0]!;
+    expect(outcome.status).toBe('ignored');
+    expect(state.localPath).toBe('');
+    expect(state.localLoading).toBe(false);
+  });
 });
