@@ -50,6 +50,7 @@ import {
   nextDirectoryListRequestId,
 } from '@/hooks/utils';
 import type { SftpSide } from '@/stores/sftpStore';
+import type { DirectoryLoadOptions, DirectoryLoadResult } from '@/hooks/useLocalDirectory';
 import type {
   ReadRemoteFileResponse,
   RemoteDirectoryListing,
@@ -64,6 +65,18 @@ const logger = createLogger('sftp');
 function isRemoteHostKeyError(error: unknown): true | undefined {
   const type = parseRemoteFsError(error)?.type;
   return type === 'HostKeyUnknown' || type === 'HostKeyMismatch' ? true : undefined;
+}
+
+function isPreservableRemoteNavigationError(error: unknown): boolean {
+  if (isRemoteHostKeyError(error)) return false;
+  const { category } = classifyError(error);
+  return (
+    category !== 'host-key'
+    && category !== 'authentication'
+    && category !== 'network'
+    && category !== 'timeout'
+    && category !== 'cancelled'
+  );
 }
 
 function createOperationId(connectionId: string, kind: string): string {
@@ -128,7 +141,12 @@ async function runWithConfiguredRetries(
 }
 
 export function useSftpConnection(connection: SftpConnection, side: SftpSide = 'remote'): {
-  loadRemoteDirectory: (path?: string, canApply?: () => boolean, location?: SftpLocationRequest) => Promise<void>;
+  loadRemoteDirectory: (
+    path?: string,
+    canApply?: () => boolean,
+    location?: SftpLocationRequest,
+    options?: DirectoryLoadOptions,
+  ) => Promise<DirectoryLoadResult>;
   createRemoteEntry: (parentPath: string, name: string, kind: 'file' | 'directory') => Promise<void>;
   renameRemotePath: (path: string, newName: string) => Promise<void>;
   copyRemotePath: (sourcePath: string, destinationDirectory: string) => Promise<void>;
@@ -296,7 +314,12 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
   );
 
   const loadRemoteDirectory = useCallback(
-    async (path?: string, canApply: () => boolean = () => true, location?: SftpLocationRequest) => {
+    async (
+      path?: string,
+      canApply: () => boolean = () => true,
+      location?: SftpLocationRequest,
+      options?: DirectoryLoadOptions,
+    ): Promise<DirectoryLoadResult> => {
       const isCurrentRemotePane = (): boolean => {
         const current = useSftpStore.getState().connections.find(({ id }) => id === connection.id);
         return current !== undefined
@@ -304,7 +327,7 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
           && current.connectionAttemptIds?.[side] === undefined
           && getSftpPaneConnectionKey(current, side) === remoteConnectionKey;
       };
-      if (!canApply() || !isCurrentRemotePane()) return;
+      if (!canApply() || !isCurrentRemotePane()) return { status: 'ignored' };
       const requestKey = `${connection.id}:${side}`;
       const requestId = nextDirectoryListRequestId(requestKey);
       const isLatest = () => isLatestDirectoryListRequest(requestKey, requestId)
@@ -319,6 +342,7 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
       const requestedPath = path ?? '';
       const normalizedPath = requestedPath || undefined;
       const cached = getCachedDirectoryListing(directoryCacheScope, requestedPath);
+      const canPreserveOnError = options?.preserveCurrentOnError === true && !cached;
       if (cached) {
         // Render the cached listing instantly and revalidate below; only a
         // cold load shows the loading state.
@@ -327,8 +351,11 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
       } else {
         setLoading(connection.id, side, true);
       }
-      setError(connection.id, side);
+      if (!canPreserveOnError) {
+        setError(connection.id, side);
+      }
       const applyListing = (listing: RemoteDirectoryListing): void => {
+        setError(connection.id, side);
         setPath(connection.id, side, listing.path);
         setEntries(connection.id, side, listing.entries);
         setCachedDirectoryListing(directoryCacheScope, requestedPath, listing);
@@ -349,6 +376,21 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
         }
         void resolveEntryOwners(listing, isLatest, backendRequestKey, requestId);
       };
+      const handleDirectoryError = (directoryError: unknown): DirectoryLoadResult => {
+        if (canPreserveOnError && isPreservableRemoteNavigationError(directoryError)) {
+          if (location) {
+            setPaneState(connection.id, side, { locationRequest: undefined });
+          }
+          return { status: 'preserved-error', error: directoryError };
+        }
+        setError(
+          connection.id,
+          side,
+          getLocalizedErrorMessage(directoryError),
+          isRemoteHostKeyError(directoryError),
+        );
+        return { status: 'error', error: directoryError };
+      };
       try {
         const listing = await invokeListRemoteDirectory({
           ...remoteConnection,
@@ -356,10 +398,11 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
           requestKey: backendRequestKey,
           requestId,
         });
-        if (!isLatest() || !isCurrentLocation()) return;
+        if (!isLatest() || !isCurrentLocation()) return { status: 'ignored' };
         applyListing(listing);
+        return { status: 'loaded', path: listing.path };
       } catch (error) {
-        if (!isLatest() || !isCurrentLocation()) return;
+        if (!isLatest() || !isCurrentLocation()) return { status: 'ignored' };
         logger.error(`Failed to list remote directory${path ? `: ${path}` : ''}`, error);
 
         const message = getErrorMessage(error);
@@ -373,7 +416,7 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
           const profile = useProfileStore.getState().getProfile(profileId);
           if (profile && (!location || sshRouteKey(profile) === location.routeKey)) {
             const recovered = await promptForMissingKeychainKey(profile);
-            if (!isLatest() || !isCurrentLocation()) return;
+            if (!isLatest() || !isCurrentLocation()) return { status: 'ignored' };
             if (recovered && (!location || sshRouteKey(recovered) === location.routeKey)) {
               const newRequest = buildRemoteConnectionRequest(recovered);
               updateConnectionRequest(connection.id, side, newRequest);
@@ -384,32 +427,21 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
                   requestKey: backendRequestKey,
                   requestId,
                 });
-                if (!isLatest() || !isCurrentLocation()) return;
+                if (!isLatest() || !isCurrentLocation()) return { status: 'ignored' };
                 applyListing(retryListing);
-                return;
+                return { status: 'loaded', path: retryListing.path };
               } catch (retryError) {
                 // Fall through to the shared error path instead of letting the
                 // retry failure escape as an unhandled rejection.
-                if (!isLatest() || !isCurrentLocation()) return;
-                setError(
-                  connection.id,
-                  side,
-                  getLocalizedErrorMessage(retryError),
-                  isRemoteHostKeyError(retryError),
-                );
-                return;
+                if (!isLatest() || !isCurrentLocation()) return { status: 'ignored' };
+                return handleDirectoryError(retryError);
               }
             }
           }
         }
 
-        if (!isLatest() || !isCurrentLocation()) return;
-        setError(
-          connection.id,
-          side,
-          getLocalizedErrorMessage(error),
-          isRemoteHostKeyError(error),
-        );
+        if (!isLatest() || !isCurrentLocation()) return { status: 'ignored' };
+        return handleDirectoryError(error);
       } finally {
         if (isLatest()) {
           setLoading(connection.id, side, false);

@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DirectoryLoadResult } from '@/hooks/useLocalDirectory';
 import { useSftpConnection } from '@/hooks/useSftpConnection';
 import {
   getSftpPaneConnectionKey,
@@ -195,7 +196,7 @@ describe('useSftpConnection directory listing race', () => {
     const connection = useSftpStore.getState().connections[0]!;
     const { result } = renderHook(() => useSftpConnection(connection));
 
-    let staleLoad!: Promise<void>;
+    let staleLoad!: Promise<DirectoryLoadResult>;
     act(() => {
       staleLoad = result.current.loadRemoteDirectory('/old');
     });
@@ -321,7 +322,7 @@ describe('useSftpConnection directory listing race', () => {
     const connection = useSftpStore.getState().connections[0]!;
     const { result } = renderHook(() => useSftpConnection(connection));
 
-    let oldServerLoad!: Promise<void>;
+    let oldServerLoad!: Promise<DirectoryLoadResult>;
     act(() => {
       oldServerLoad = result.current.loadRemoteDirectory('/xh22sc/H113');
     });
@@ -876,7 +877,7 @@ describe('useSftpConnection keychain key recovery', () => {
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { result } = renderHook(() => useSftpConnection(keychainConnection));
 
-    let staleLoad!: Promise<void>;
+    let staleLoad!: Promise<DirectoryLoadResult>;
     act(() => {
       staleLoad = result.current.loadRemoteDirectory('/old');
     });

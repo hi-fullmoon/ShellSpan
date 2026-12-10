@@ -7,6 +7,7 @@ import {
   invokeSupersedeRemoteDirectoryRequest,
 } from '@/lib/ipc/tauri';
 import { getLocalizedErrorMessage } from '@/lib/error';
+import { createLogger } from '@/lib/logger';
 import { useSftpStore, type SftpConnection, type SftpSide } from '@/stores/sftpStore';
 import {
   getBackendDirectoryListRequestKey,
@@ -15,8 +16,24 @@ import {
 } from '@/hooks/utils';
 import type { ReadRemoteFileResponse } from '@/types';
 
+const logger = createLogger('sftp');
+
+export interface DirectoryLoadOptions {
+  preserveCurrentOnError?: boolean;
+}
+
+export type DirectoryLoadResult =
+  | { status: 'loaded'; path: string }
+  | { status: 'preserved-error'; error: unknown }
+  | { status: 'error'; error: unknown }
+  | { status: 'ignored' };
+
 export function useLocalDirectory(connection: SftpConnection, side: SftpSide = 'local'): {
-  loadLocalDirectory: (path?: string, canApply?: () => boolean) => Promise<void>;
+  loadLocalDirectory: (
+    path?: string,
+    canApply?: () => boolean,
+    options?: DirectoryLoadOptions,
+  ) => Promise<DirectoryLoadResult>;
   createLocalEntry: (directory: string, name: string, kind: 'file' | 'directory') => Promise<void>;
   openLocalPath: (path: string) => Promise<void>;
   previewLocalFile: (path: string) => Promise<ReadRemoteFileResponse>;
@@ -27,13 +44,20 @@ export function useLocalDirectory(connection: SftpConnection, side: SftpSide = '
   const setError = useSftpStore((state) => state.setError);
 
   const loadLocalDirectory = useCallback(
-    async (path?: string, canApply: () => boolean = () => true) => {
-      if (!canApply()) return;
+    async (
+      path?: string,
+      canApply: () => boolean = () => true,
+      options?: DirectoryLoadOptions,
+    ): Promise<DirectoryLoadResult> => {
+      if (!canApply()) return { status: 'ignored' };
+      const preserveCurrentOnError = options?.preserveCurrentOnError === true;
       const requestKey = `${connection.id}:${side}`;
       const requestId = nextDirectoryListRequestId(requestKey);
       const isLatest = () => isLatestDirectoryListRequest(requestKey, requestId) && canApply();
       setLoading(connection.id, side, true);
-      setError(connection.id, side);
+      if (!preserveCurrentOnError) {
+        setError(connection.id, side);
+      }
       try {
         // Local and remote loads share a generation. Advance the Rust-side
         // watermark first so switching this pane to local cancels an older
@@ -42,18 +66,25 @@ export function useLocalDirectory(connection: SftpConnection, side: SftpSide = '
           getBackendDirectoryListRequestKey(requestKey),
           requestId,
         ).catch(() => undefined);
-        if (!isLatest()) return;
+        if (!isLatest()) return { status: 'ignored' };
         const listing = await invokeListLocalDirectory(path ?? '');
-        if (!isLatest()) return;
+        if (!isLatest()) return { status: 'ignored' };
+        setError(connection.id, side);
         setPath(connection.id, side, listing.path);
         setEntries(connection.id, side, listing.entries);
+        return { status: 'loaded', path: listing.path };
       } catch (error) {
-        if (!isLatest()) return;
+        if (!isLatest()) return { status: 'ignored' };
+        if (preserveCurrentOnError) {
+          logger.warn(`Failed to list local directory${path ? `: ${path}` : ''}`, error);
+          return { status: 'preserved-error', error };
+        }
         setError(
           connection.id,
           side,
           getLocalizedErrorMessage(error),
         );
+        return { status: 'error', error };
       } finally {
         if (isLatest()) {
           setLoading(connection.id, side, false);

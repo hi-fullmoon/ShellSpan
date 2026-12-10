@@ -3,6 +3,8 @@ import { useDndContext, useDroppable } from '@dnd-kit/core';
 import { BookmarkIcon, BookmarkMinusIcon, BookmarkPlusIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsUpDownIcon, EllipsisIcon, EyeIcon, EyeOffIcon, FilePlusIcon, FolderOpenIcon, FolderPlusIcon, FolderUpIcon, MoveDownIcon, PlusIcon, RefreshCwIcon, SearchIcon, SquareTerminalIcon, UploadIcon, UserRoundIcon, XIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/hooks/useI18n';
+import { useToast } from '@/hooks/useToast';
+import { classifyError, getErrorMessage } from '@/lib/error';
 import { Button } from '@/components/ui/button';
 import { ConfirmDeleteDialog } from '@/components/ui/confirm-delete-dialog';
 import {
@@ -56,6 +58,31 @@ interface HistoryState {
   index: number;
 }
 
+type NavigationHistoryMode = 'push' | 'none' | { moveIndex: number };
+
+function formatNavigationErrorToast(
+  error: unknown,
+  targetPath: string,
+  t: ReturnType<typeof useI18n>['t'],
+): string {
+  const normalized = getErrorMessage(error).toLowerCase();
+  if (normalized.includes('not a directory')) {
+    return t('sftp.nav.error.notDirectory', { path: targetPath });
+  }
+  const { category } = classifyError(error);
+  if (
+    category === 'not-found'
+    || normalized.includes('cannot find the file specified')
+    || normalized.includes('cannot find the path specified')
+  ) {
+    return t('sftp.nav.error.notFound', { path: targetPath });
+  }
+  if (category === 'permission') {
+    return t('sftp.nav.error.permissionDenied', { path: targetPath });
+  }
+  return t('sftp.nav.error.openFailed', { path: targetPath });
+}
+
 export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
   (
     {
@@ -77,6 +104,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
     ref,
   ) => {
     const { t } = useI18n();
+    const { error: toastError } = useToast();
     const findShortcut = useAppStore((state) => state.shortcuts.findSftp ?? DEFAULT_SHORTCUTS.findSftp);
     const paneRef = useRef<HTMLDivElement | null>(null);
     const defaultShowHiddenFiles = useAppStore((state) => state.sftpShowHiddenFiles);
@@ -158,6 +186,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
     // the first directory load resolves. Sync that first entry so navigating
     // back can never land on the empty path.
     const initialPathSyncedRef = useRef(false);
+    const failedTargetPathRef = useRef<string | undefined>(undefined);
     const paneSourceKey = isLocal
       ? 'local'
       : `remote:${getSftpPaneConnectionKey(connection, side)}`;
@@ -167,6 +196,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
       if (previousPaneSourceKeyRef.current === paneSourceKey) return;
       previousPaneSourceKeyRef.current = paneSourceKey;
       initialPathSyncedRef.current = Boolean(path);
+      failedTargetPathRef.current = undefined;
       updateHistory({ stack: [path], index: 0 });
     }, [paneSourceKey, path, updateHistory]);
 
@@ -248,7 +278,11 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
     }, [connecting, isLocal, loadLocalDirectory, loadRemoteDirectory, restorePending]);
 
     const navigateTo = useCallback(
-      (target: string, pushHistory = true, location?: SftpLocationRequest): void => {
+      (
+        target: string,
+        historyMode: NavigationHistoryMode = 'push',
+        location?: SftpLocationRequest,
+      ): void => {
         const store = useSftpStore.getState();
         const current = store.connections.find(({ id }) => id === connectionId);
         const currentPane = side === 'local' ? current?.localPane : current?.remotePane;
@@ -256,38 +290,73 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
         if (!location && currentPane?.locationRequest) {
           store.setPaneState(connectionId, side, { locationRequest: undefined });
         }
-        onSelectedPathsChange(new Set());
-        if (isLocal) {
-          loadLocalDirectory(target);
-        } else if (location) {
-          const isCurrentSource = () => {
-            const current = useSftpStore.getState().connections.find(({ id }) => id === connectionId);
-            return current !== undefined && getSftpPaneSource(current, side) === 'remote'
-              && getSftpPaneConnectionKey(current, side) === location.routeKey;
-          };
-          loadRemoteDirectory(target, isCurrentSource, location);
-        } else {
-          loadRemoteDirectory(target);
+        const currentPath = side === 'local' ? current?.localPath : current?.remotePath;
+        const currentError = side === 'local' ? current?.localError : current?.remoteError;
+        const preserveCurrentOnError = Boolean(currentPath)
+          && !currentError
+          && !restorePending
+          && target !== currentPath;
+
+        if (!preserveCurrentOnError) {
+          onSelectedPathsChange(new Set());
         }
 
-        if (pushHistory) {
-          const current = historyRef.current;
-          const stack = current.stack.slice(0, current.index + 1);
-          if (stack[stack.length - 1] !== target) {
-            updateHistory({ stack: [...stack, target], index: stack.length });
+        const loadPromise = isLocal
+          ? loadLocalDirectory(target, undefined, { preserveCurrentOnError })
+          : location
+            ? loadRemoteDirectory(
+              target,
+              () => {
+                const latest = useSftpStore.getState().connections.find(({ id }) => id === connectionId);
+                return latest !== undefined && getSftpPaneSource(latest, side) === 'remote'
+                  && getSftpPaneConnectionKey(latest, side) === location.routeKey;
+              },
+              location,
+              { preserveCurrentOnError },
+            )
+            : loadRemoteDirectory(target, undefined, undefined, { preserveCurrentOnError });
+
+        void loadPromise.then((result) => {
+          if (!result || result.status === 'ignored') return;
+          if (result.status === 'preserved-error') {
+            toastError(formatNavigationErrorToast(result.error, target, t));
+            return;
           }
-        }
+          if (result.status === 'error') {
+            failedTargetPathRef.current = target;
+            return;
+          }
+          failedTargetPathRef.current = undefined;
+          if (preserveCurrentOnError && !location) {
+            onSelectedPathsChange(new Set());
+          }
+          if (historyMode === 'push') {
+            const latestHistory = historyRef.current;
+            const stack = latestHistory.stack.slice(0, latestHistory.index + 1);
+            if (stack[stack.length - 1] !== result.path) {
+              updateHistory({ stack: [...stack, result.path], index: stack.length });
+            }
+          } else if (typeof historyMode === 'object') {
+            const latestHistory = historyRef.current;
+            if (historyMode.moveIndex >= 0 && historyMode.moveIndex < latestHistory.stack.length) {
+              updateHistory({ ...latestHistory, index: historyMode.moveIndex });
+            }
+          }
+        });
       },
-      [connectionId, isLocal, loadLocalDirectory, loadRemoteDirectory, onSelectedPathsChange, side, updateHistory],
+      [connectionId, isLocal, loadLocalDirectory, loadRemoteDirectory, onSelectedPathsChange, restorePending, side, t, toastError, updateHistory],
     );
 
     useEffect(() => {
       const request = pane.locationRequest;
       if (!request || connecting || restorePending || isLocal) return;
-      navigateTo(request.path, true, request);
+      navigateTo(request.path, 'push', request);
     }, [connecting, isLocal, navigateTo, pane.locationRequest, restorePending]);
 
-    const retryNavigation = () => navigateTo(pane.locationRequest?.path ?? path, true, pane.locationRequest);
+    const retryNavigation = (): void => {
+      const retryTarget = pane.locationRequest?.path ?? failedTargetPathRef.current ?? path;
+      navigateTo(retryTarget, 'push', pane.locationRequest);
+    };
 
     useEffect(() => {
       const handleOpenPath = (event: Event): void => {
@@ -318,17 +387,15 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
       const current = historyRef.current;
       if (current.index <= 0) return;
       const nextIndex = current.index - 1;
-      navigateTo(current.stack[nextIndex], false);
-      updateHistory({ ...current, index: nextIndex });
-    }, [navigateTo, updateHistory]);
+      navigateTo(current.stack[nextIndex], { moveIndex: nextIndex });
+    }, [navigateTo]);
 
     const goForward = useCallback((): void => {
       const current = historyRef.current;
       if (current.index >= current.stack.length - 1) return;
       const nextIndex = current.index + 1;
-      navigateTo(current.stack[nextIndex], false);
-      updateHistory({ ...current, index: nextIndex });
-    }, [navigateTo, updateHistory]);
+      navigateTo(current.stack[nextIndex], { moveIndex: nextIndex });
+    }, [navigateTo]);
 
     const handleParentDirectory = useCallback((): void => {
       navigateTo(isLocal ? parentPortablePath(path) : parentPosixPath(path));
@@ -653,7 +720,7 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
         className="flex h-full flex-col overflow-hidden bg-app-surface"
       >
         {/* Title bar */}
-        <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-app-border/50 bg-app-surface pl-1 pr-2">
+        <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-app-border/50 bg-app-surface px-1">
           {onTitleClick ? (
             <Button
               variant="ghost"
@@ -1009,8 +1076,8 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
             </div>
           )}
           {error && (
-            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-app-surface p-4 text-center text-xs text-app-error">
-              <span>{error}</span>
+            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-app-surface p-4 text-center text-xs">
+              <span className="text-app-error">{error}</span>
               <div className="flex items-center gap-2">
                 {!restorePending && !isHostKeyError && (canGoBack || canGoParent) && (
                   <Button

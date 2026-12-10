@@ -6,11 +6,13 @@ import { getSftpPaneConnectionKey, useSftpStore } from '@/stores/sftpStore';
 import { useTransferStore } from '@/stores/transferStore';
 import type { UseSftpPaneActionsResult } from '@/hooks/useSftpPaneActions';
 import { useAppStore } from '@/stores/appStore';
+import { useToastStore } from '@/stores/toastStore';
 import { invokeListLocalDirectory, invokeListRemoteDirectory } from '@/lib/ipc/tauri';
 
 vi.mock('@/hooks/useI18n', () => ({
   useI18n: () => ({
-    t: (key: string) => key,
+    t: (key: string, params?: Record<string, string | number>) =>
+      params?.path !== undefined ? `${key}:${params.path}` : key,
     locale: 'en-US',
   }),
 }));
@@ -59,6 +61,7 @@ vi.mock('@/lib/ipc/tauri', () => ({
   invokeAddSftpBookmark: vi.fn().mockResolvedValue(undefined),
   invokeRemoveSftpBookmark: vi.fn().mockResolvedValue(undefined),
   invokeSupersedeRemoteDirectoryRequest: vi.fn().mockResolvedValue(undefined),
+  parseRemoteFsError: vi.fn().mockReturnValue(undefined),
 }));
 
 const initialState = useSftpStore.getState();
@@ -112,6 +115,7 @@ describe('SftpPane', () => {
     useSftpStore.setState(initialState, true);
     useAppStore.setState({ sftpShowHiddenFiles: true });
     useTransferStore.setState({ operations: [] });
+    useToastStore.setState({ toasts: [] });
     fileListRenderProps.selectedPathsHistory.length = 0;
     fileListRenderProps.contextMenuHistory.length = 0;
   });
@@ -164,6 +168,25 @@ describe('SftpPane', () => {
 
     expect(pathBar).toHaveClass('bg-app-bg');
     expect(pathBar).not.toHaveClass('bg-app-surface-muted');
+  });
+
+  it('aligns title bar horizontal padding with the path bar', () => {
+    const connection = createConnection();
+    const { container } = render(
+      <SftpPane
+        connection={connection}
+        side="local"
+        actions={createMockActions()}
+        selectedPaths={new Set()}
+        onSelectedPathsChange={vi.fn()}
+      />,
+    );
+    const titleBar = screen.getByRole('button', { name: 'common.more' }).parentElement?.parentElement;
+    const pathBar = container.querySelector('[data-slot="sftp-path-bar"]');
+
+    expect(titleBar).toHaveClass('px-1');
+    expect(titleBar).not.toHaveClass('pr-2');
+    expect(pathBar).toHaveClass('px-1');
   });
 
   it('renders remote pane title', () => {
@@ -1203,5 +1226,151 @@ describe('SftpPane', () => {
     expect(useSftpStore.getState().connections[0]!.localPane.showHiddenFiles).toBe(false);
     expect(useSftpStore.getState().connections[0]!.remotePane.showHiddenFiles).toBeUndefined();
     expect(useAppStore.getState().sftpShowHiddenFiles).toBe(true);
+  });
+
+  it('preserves the current local directory, skips history, and toasts when navigating to a missing or non-directory path', async () => {
+    vi.mocked(invokeListLocalDirectory).mockImplementation((target?: string) => {
+      if (!target || target === '/Users/zhengbiwen') {
+        return Promise.resolve({
+          path: '/Users/zhengbiwen',
+          entries: [{ path: '/Users/zhengbiwen/Documents', name: 'Documents', kind: 'directory' as const }],
+        });
+      }
+      if (target === '/Users/zhengbiwen1') {
+        return Promise.reject(new Error('failed to resolve path: No such file or directory (os error 2)'));
+      }
+      if (target === '/Users/zhengbiwen/.zshrc') {
+        return Promise.reject(new Error('path is not a directory: /Users/zhengbiwen/.zshrc'));
+      }
+      return Promise.resolve({ path: target, entries: [] });
+    });
+
+    createConnection();
+    const onSelectedPathsChange = vi.fn();
+
+    function ConnectedLocalPane() {
+      const current = useSftpStore((state) => state.connections[0]!);
+      return (
+        <SftpPane
+          connection={current}
+          side="local"
+          actions={createMockActions()}
+          selectedPaths={new Set(['/Users/zhengbiwen/Documents'])}
+          onSelectedPathsChange={onSelectedPathsChange}
+        />
+      );
+    }
+
+    const { container } = render(<ConnectedLocalPane />);
+    expect(await screen.findByTestId('entry-Documents')).toBeInTheDocument();
+    onSelectedPathsChange.mockClear();
+
+    const pathBar = container.querySelector('[data-slot="sftp-path-bar"]')!;
+    const breadcrumbContainer = pathBar.querySelector('.cursor-text')!;
+    fireEvent.doubleClick(breadcrumbContainer);
+    const input = pathBar.querySelector('input')!;
+    fireEvent.change(input, { target: { value: '/Users/zhengbiwen1' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(useToastStore.getState().toasts).toHaveLength(1);
+    });
+    expect(useToastStore.getState().toasts[0]?.variant).toBe('error');
+    expect(useToastStore.getState().toasts[0]?.message).toBe('sftp.nav.error.notFound:/Users/zhengbiwen1');
+    expect(screen.getByTestId('entry-Documents')).toBeInTheDocument();
+    expect(useSftpStore.getState().connections[0]!.localPath).toBe('/Users/zhengbiwen');
+    expect(useSftpStore.getState().connections[0]!.localError).toBeUndefined();
+    expect(screen.getByRole('button', { name: 'sftp.nav.back' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'sftp.nav.forward' })).toBeDisabled();
+    expect(onSelectedPathsChange).not.toHaveBeenCalled();
+
+    fireEvent.doubleClick(pathBar.querySelector('.cursor-text')!);
+    const secondInput = pathBar.querySelector('input')!;
+    fireEvent.change(secondInput, { target: { value: '/Users/zhengbiwen/.zshrc' } });
+    fireEvent.keyDown(secondInput, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(useToastStore.getState().toasts).toHaveLength(2);
+    });
+    expect(useToastStore.getState().toasts[1]?.message).toBe('sftp.nav.error.notDirectory:/Users/zhengbiwen/.zshrc');
+    expect(screen.getByTestId('entry-Documents')).toBeInTheDocument();
+  });
+
+  it('preserves remote listing on path-not-found, retries the failed target on network errors, and scopes error text color off the Back button', async () => {
+    let failNetworkOnce = true;
+    vi.mocked(invokeListRemoteDirectory).mockImplementation((request) => {
+      const target = request.path;
+      if (!target || target === '/home/tester') {
+        return Promise.resolve({
+          path: '/home/tester',
+          entries: [{ path: '/home/tester/app', name: 'app', kind: 'directory' as const, size: 0 }],
+        });
+      }
+      if (target === '/home/tester1') {
+        return Promise.reject(new Error('failed to resolve remote path /home/tester1: no such file'));
+      }
+      if (target === '/var/log') {
+        if (failNetworkOnce) {
+          failNetworkOnce = false;
+          return Promise.reject(new Error('connection reset by peer'));
+        }
+        return Promise.resolve({
+          path: '/var/log',
+          entries: [{ path: '/var/log/syslog', name: 'syslog', kind: 'file' as const, size: 12 }],
+        });
+      }
+      return Promise.resolve({ path: target, entries: [] });
+    });
+
+    createConnection();
+
+    function ConnectedRemotePane() {
+      const current = useSftpStore((state) => state.connections[0]!);
+      return (
+        <SftpPane
+          connection={current}
+          side="remote"
+          actions={createMockActions()}
+          selectedPaths={new Set()}
+          onSelectedPathsChange={vi.fn()}
+        />
+      );
+    }
+
+    const { container } = render(<ConnectedRemotePane />);
+    expect(await screen.findByTestId('entry-app')).toBeInTheDocument();
+
+    const pathBar = container.querySelector('[data-slot="sftp-path-bar"]')!;
+    fireEvent.doubleClick(pathBar.querySelector('.cursor-text')!);
+    const firstRemoteInput = pathBar.querySelector('input')!;
+    fireEvent.change(firstRemoteInput, { target: { value: '/home/tester1' } });
+    fireEvent.keyDown(firstRemoteInput, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(useToastStore.getState().toasts).toHaveLength(1);
+    });
+    expect(useToastStore.getState().toasts[0]?.message).toBe('sftp.nav.error.notFound:/home/tester1');
+    expect(screen.getByTestId('entry-app')).toBeInTheDocument();
+    expect(useSftpStore.getState().connections[0]!.remoteError).toBeUndefined();
+
+    // Connection-level failure still shows the full-pane error overlay and Retry targets /var/log, not /home/tester.
+    fireEvent.doubleClick(pathBar.querySelector('.cursor-text')!);
+    const secondRemoteInput = pathBar.querySelector('input')!;
+    fireEvent.change(secondRemoteInput, { target: { value: '/var/log' } });
+    fireEvent.keyDown(secondRemoteInput, { key: 'Enter' });
+
+    const errorText = await screen.findByText('connection reset by peer');
+    expect(errorText).toHaveClass('text-app-error');
+    const parentButton = screen.getByRole('button', { name: 'sftp.parentDirectory' });
+    expect(parentButton.closest('.text-app-error')).toBeNull();
+
+    vi.mocked(invokeListRemoteDirectory).mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }));
+
+    expect(await screen.findByTestId('entry-syslog')).toBeInTheDocument();
+    expect(vi.mocked(invokeListRemoteDirectory)).toHaveBeenCalledWith(
+      expect.objectContaining({ path: '/var/log' }),
+    );
+    expect(useSftpStore.getState().connections[0]!.remotePath).toBe('/var/log');
   });
 });

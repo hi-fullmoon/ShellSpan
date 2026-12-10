@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { useLocalDirectory } from '@/hooks/useLocalDirectory';
+import { useLocalDirectory, type DirectoryLoadResult } from '@/hooks/useLocalDirectory';
 import { useSftpStore, type SftpConnection } from '@/stores/sftpStore';
 
 const tauri = vi.hoisted(() => ({
@@ -91,7 +91,7 @@ describe('useLocalDirectory', () => {
     const connection = useSftpStore.getState().connections[0]!;
     const { result } = renderHook(() => useLocalDirectory(connection));
 
-    let staleLoad!: Promise<void>;
+    let staleLoad!: Promise<DirectoryLoadResult>;
     act(() => {
       staleLoad = result.current.loadLocalDirectory('/old');
     });
@@ -124,10 +124,38 @@ describe('useLocalDirectory', () => {
     const connection = useSftpStore.getState().connections[0]!;
     const { result } = renderHook(() => useLocalDirectory(connection));
 
-    await act(() => result.current.loadLocalDirectory('/root'));
+    const outcome = await act(() => result.current.loadLocalDirectory('/root'));
 
     const state = useSftpStore.getState().connections[0]!;
+    expect(outcome.status).toBe('error');
     expect(state.localError).toBe('permission denied');
+    expect(state.localLoading).toBe(false);
+  });
+
+  it('preserves the existing directory listing when preserveCurrentOnError is enabled', async () => {
+    const connection = createConnection();
+    connection.localPath = '/Users/zhengbiwen';
+    connection.localEntries = [file];
+    useSftpStore.setState({
+      connections: [connection],
+      activeConnectionId: connection.id,
+    });
+    tauri.invokeListLocalDirectory.mockRejectedValueOnce(
+      new Error('failed to resolve path: No such file or directory (os error 2)'),
+    );
+
+    const { result } = renderHook(() => useLocalDirectory(connection));
+    const outcome = await act(() =>
+      result.current.loadLocalDirectory('/Users/zhengbiwen1', undefined, {
+        preserveCurrentOnError: true,
+      }),
+    );
+
+    const state = useSftpStore.getState().connections[0]!;
+    expect(outcome.status).toBe('preserved-error');
+    expect(state.localPath).toBe('/Users/zhengbiwen');
+    expect(state.localEntries).toEqual([file]);
+    expect(state.localError).toBeUndefined();
     expect(state.localLoading).toBe(false);
   });
 
