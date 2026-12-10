@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { TransferProgress } from '@/components/sftp/transfer-progress';
+import {
+  TransferProgress,
+  displayTransferPath,
+  elidePathMiddle,
+} from '@/components/sftp/transfer-progress';
+import * as elideMiddleModule from '@/lib/elide-middle';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useTransferStore, type TransferOperation } from '@/stores/transferStore';
 
@@ -105,7 +110,7 @@ describe('TransferProgress', () => {
     });
     render(<TransferProgress />);
 
-    expect(screen.getByRole('progressbar', { name: 'apple-touch-icon.png' })).toHaveAttribute('aria-valuenow', '20');
+    expect(screen.getByRole('progressbar', { name: '/tmp/apple-touch-icon.png' })).toHaveAttribute('aria-valuenow', '20');
     expect(screen.getByText('20%')).toBeInTheDocument();
     expect(screen.getByText('20%').parentElement).toHaveAttribute('data-slot', 'transfer-progress-bar');
     expect(screen.getByText('20%').parentElement).toHaveClass('@min-[760px]/transfer:w-44', 'shrink-0');
@@ -268,15 +273,12 @@ describe('TransferProgress', () => {
         retry: undefined,
       }],
     });
-    render(<TransferProgress />);
+    const { container } = render(<TransferProgress />);
 
-    expect(screen.getByText('/tmp/apple-touch-icon.png')).toHaveClass(
-      'text-app-text/70',
-    );
-    expect(screen.getByText('/tmp/apple-touch-icon.png')).not.toHaveClass(
-      'text-destructive',
-      'line-through',
-    );
+    const pathEl = container.querySelector('[data-slot="transfer-path"]');
+    expect(pathEl).toHaveTextContent('/tmp/apple-touch-icon.png');
+    expect(pathEl).toHaveClass('text-app-text/70');
+    expect(pathEl).not.toHaveClass('text-destructive', 'line-through');
   });
 
   it('dims a completed delete row to the muted foreground color', () => {
@@ -289,15 +291,12 @@ describe('TransferProgress', () => {
         retry: undefined,
       }],
     });
-    render(<TransferProgress />);
+    const { container } = render(<TransferProgress />);
 
-    expect(screen.getByText('/tmp/apple-touch-icon.png')).toHaveClass(
-      'text-muted-foreground/70',
-    );
-    expect(screen.getByText('/tmp/apple-touch-icon.png')).not.toHaveClass(
-      'text-destructive',
-      'line-through',
-    );
+    const pathEl = container.querySelector('[data-slot="transfer-path"]');
+    expect(pathEl).toHaveTextContent('/tmp/apple-touch-icon.png');
+    expect(pathEl).toHaveClass('text-muted-foreground/70');
+    expect(pathEl).not.toHaveClass('text-destructive', 'line-through');
   });
 
   it('shows the top-level name plus sub-path for scoped folder deletes', () => {
@@ -312,9 +311,11 @@ describe('TransferProgress', () => {
         currentPath: '/home/user/proj/src/index.ts',
       }],
     });
-    render(<TransferProgress />);
+    const { container } = render(<TransferProgress />);
 
-    expect(screen.getByText('proj/src/index.ts')).toBeInTheDocument();
+    const pathEl = container.querySelector('[data-slot="transfer-path"]');
+    expect(pathEl).toHaveTextContent('proj/src/index.ts');
+    expect(container.querySelector('[data-slot="transfer-path-dir"]')).toHaveTextContent('proj/src/');
   });
 
   it('uses a trash icon for delete rows', () => {
@@ -327,11 +328,11 @@ describe('TransferProgress', () => {
         retry: undefined,
       }],
     });
-    render(<TransferProgress />);
+    const { container } = render(<TransferProgress />);
 
-    expect(
-      screen.getByText('/tmp/apple-touch-icon.png').parentElement!.querySelector('svg.lucide-trash-2'),
-    ).not.toBeNull();
+    const pathEl = container.querySelector('[data-slot="transfer-path"]')!;
+    expect(pathEl).toHaveTextContent('/tmp/apple-touch-icon.png');
+    expect(pathEl.parentElement!.querySelector('svg.lucide-trash-2')).not.toBeNull();
   });
 
   it('keeps a normal filename color for non-delete rows', () => {
@@ -508,7 +509,7 @@ describe('TransferProgress', () => {
           phase: 'transferring',
         });
       });
-      expect(screen.getByRole('progressbar', { name: 'apple-touch-icon.png' })).toBeInTheDocument();
+      expect(screen.getByRole('progressbar', { name: '/tmp/apple-touch-icon.png' })).toBeInTheDocument();
       expect(screen.getByText('1.0 KB/s')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'common.cancel' })).toBeInTheDocument();
 
@@ -645,5 +646,230 @@ describe('TransferProgress', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'sftp.transfer.expandQueue' }));
     expect(screen.queryByRole('button', { name: 'sftp.transfer.cancelAll' })).not.toBeInTheDocument();
+  });
+
+  it('shows relative folder hierarchy for uploads and dims the directory prefix', () => {
+    useTransferStore.setState({
+      operations: [{
+        ...failedUpload,
+        status: 'running',
+        error: undefined,
+        retry: undefined,
+        route: {
+          source: { path: '/Users/alice/projects/web-1210' },
+          destination: { host: 'xhlis@d01.lis-china.com:22', path: '/xh22sc/H86/web-1210-bak' },
+        },
+        paths: ['/xh22sc/H86/web-1210-bak/web-1210'],
+        currentPath: '/Users/alice/projects/web-1210/static/pdfjs/cmaps/83pv-RKSJ-H.bcmap',
+      }],
+    });
+    const { container } = render(<TransferProgress />);
+
+    const pathEl = container.querySelector('[data-slot="transfer-path"]');
+    const dirEl = container.querySelector('[data-slot="transfer-path-dir"]');
+    expect(pathEl).toHaveTextContent('web-1210/static/pdfjs/cmaps/83pv-RKSJ-H.bcmap');
+    expect(dirEl).toHaveTextContent('web-1210/static/pdfjs/cmaps/');
+    expect(dirEl).toHaveClass('font-normal', 'text-muted-foreground');
+    expect(screen.getByRole('progressbar', { name: 'web-1210/static/pdfjs/cmaps/83pv-RKSJ-H.bcmap' })).toBeInTheDocument();
+  });
+
+  it('middle-elides long transfer paths when the path container narrows and expands back when widened', () => {
+    const measureSpy = vi
+      .spyOn(elideMiddleModule, 'measureTextWidth')
+      .mockImplementation((text) => text.length * 8);
+
+    const originalResizeObserver = globalThis.ResizeObserver;
+    let observerCallback: ResizeObserverCallback | null = null;
+    class ControlledResizeObserver implements ResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        observerCallback = callback;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = ControlledResizeObserver;
+
+    let currentWidth = 420;
+    const clientWidthDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get() {
+        return (this as HTMLElement).getAttribute?.('data-slot') === 'transfer-path'
+          ? currentWidth
+          : 0;
+      },
+    });
+
+    try {
+      useTransferStore.setState({
+        operations: [{
+          ...failedUpload,
+          status: 'running',
+          error: undefined,
+          retry: undefined,
+          route: {
+            source: { path: '/Users/alice/projects/web-1210' },
+            destination: { host: 'xhlis@d01.lis-china.com:22', path: '/xh22sc/H86/web-1210-bak' },
+          },
+          currentPath: '/Users/alice/projects/web-1210/static/pdfjs/cmaps/83pv-RKSJ-H.bcmap',
+        }],
+      });
+      const { container } = render(<TransferProgress />);
+      const pathEl = container.querySelector('[data-slot="transfer-path"]')!;
+
+      // Wide container shows the complete relative path.
+      expect(pathEl).toHaveTextContent('web-1210/static/pdfjs/cmaps/83pv-RKSJ-H.bcmap');
+      expect(pathEl).not.toHaveAttribute('data-elided', 'true');
+
+      // Narrow container keeps the head/tail directories and full filename.
+      currentWidth = 280;
+      act(() => {
+        observerCallback?.([] as ResizeObserverEntry[], {} as ResizeObserver);
+      });
+      expect(pathEl).toHaveTextContent('web-1210/…/cmaps/83pv-RKSJ-H.bcmap');
+      expect(pathEl).toHaveAttribute('data-elided', 'true');
+
+      // Widening restores the full path without clipping.
+      currentWidth = 420;
+      act(() => {
+        observerCallback?.([] as ResizeObserverEntry[], {} as ResizeObserver);
+      });
+      expect(pathEl).toHaveTextContent('web-1210/static/pdfjs/cmaps/83pv-RKSJ-H.bcmap');
+      expect(pathEl).not.toHaveAttribute('data-elided', 'true');
+    } finally {
+      measureSpy.mockRestore();
+      globalThis.ResizeObserver = originalResizeObserver;
+      if (clientWidthDescriptor) {
+        Object.defineProperty(HTMLElement.prototype, 'clientWidth', clientWidthDescriptor);
+      } else {
+        delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+      }
+    }
+  });
+});
+
+describe('displayTransferPath', () => {
+  it('shows task-relative path for nested folder uploads and keeps full path for single-file uploads', () => {
+    expect(
+      displayTransferPath({
+        ...failedUpload,
+        route: {
+          source: { path: 'C:\\Users\\alice\\web-1210' },
+          destination: { host: 'host', path: '/srv' },
+        },
+        paths: ['/srv/web-1210'],
+        currentPath: 'C:\\Users\\alice\\web-1210\\static\\cmaps\\83pv.bcmap',
+      }),
+    ).toBe('web-1210/static/cmaps/83pv.bcmap');
+
+    expect(
+      displayTransferPath({
+        ...failedUpload,
+        route: {
+          source: { path: '/Users/alice/releases/app.tar.gz' },
+          destination: { host: 'host', path: '/srv' },
+        },
+        paths: ['/srv/app.tar.gz'],
+        currentPath: '/Users/alice/releases/app.tar.gz',
+      }),
+    ).toBe('/Users/alice/releases/app.tar.gz');
+  });
+
+  it('shows task-relative path for folder downloads and full path for single-file downloads', () => {
+    expect(
+      displayTransferPath({
+        ...failedUpload,
+        kind: 'download',
+        paths: ['/xh22sc/H86/web-1210-bak'],
+        currentPath: '/xh22sc/H86/web-1210-bak/static/app.js',
+      }),
+    ).toBe('web-1210-bak/static/app.js');
+
+    expect(
+      displayTransferPath({
+        ...failedUpload,
+        kind: 'download',
+        paths: ['/xh22sc/H86/web-1210-bak/app.js'],
+        currentPath: '/xh22sc/H86/web-1210-bak/app.js',
+      }),
+    ).toBe('/xh22sc/H86/web-1210-bak/app.js');
+  });
+});
+
+describe('elidePathMiddle', () => {
+  const measure = (text: string) => Array.from(text).length;
+
+  it('keeps the full path when it fits', () => {
+    expect(elidePathMiddle('web-1210/static/a.js', 30, measure, measure)).toEqual({
+      dir: 'web-1210/static/',
+      name: 'a.js',
+      elided: false,
+    });
+  });
+
+  it('elides middle directory segments first while preserving the filename', () => {
+    const path = '/Users/alice/projects/web-1210/static/cmaps/83pv-RKSJ-H.bcmap';
+    const medium = elidePathMiddle(path, 42, measure, measure);
+    expect(medium.elided).toBe(true);
+    expect(medium.name).toBe('83pv-RKSJ-H.bcmap');
+    expect(medium.dir).toContain('…/');
+    expect(measure(medium.dir + medium.name)).toBeLessThanOrEqual(42);
+
+    const parentOnly = elidePathMiddle(path, 26, measure, measure);
+    expect(parentOnly).toEqual({
+      dir: '…/cmaps/',
+      name: '83pv-RKSJ-H.bcmap',
+      elided: true,
+    });
+
+    const absEllipsis = elidePathMiddle(path, 20, measure, measure);
+    expect(absEllipsis).toEqual({
+      dir: '/…/',
+      name: '83pv-RKSJ-H.bcmap',
+      elided: true,
+    });
+
+    const ellipsisOnly = elidePathMiddle(path, 19, measure, measure);
+    expect(ellipsisOnly).toEqual({
+      dir: '…/',
+      name: '83pv-RKSJ-H.bcmap',
+      elided: true,
+    });
+
+    const nameOnly = elidePathMiddle(path, 17, measure, measure);
+    expect(nameOnly).toEqual({
+      dir: '',
+      name: '83pv-RKSJ-H.bcmap',
+      elided: true,
+    });
+  });
+
+  it('falls back to character-level middle elision for a single long directory or filename', () => {
+    const singleLongDir = elidePathMiddle('very-long-folder-name/app.js', 20, measure, measure);
+    expect(singleLongDir.elided).toBe(true);
+    expect(singleLongDir.name).toBe('app.js');
+    expect(singleLongDir.dir).toMatch(/^.+\….+\/$/);
+    expect(measure(singleLongDir.dir + singleLongDir.name)).toBeLessThanOrEqual(20);
+
+    const longFilename = elidePathMiddle('dir/very-long-generated-filename.async.js', 16, measure, measure);
+    expect(longFilename.elided).toBe(true);
+    expect(longFilename.dir).toBe('');
+    expect(longFilename.name).toContain('…');
+    expect(longFilename.name.endsWith('.js')).toBe(true);
+    expect(measure(longFilename.name)).toBeLessThanOrEqual(16);
+  });
+
+  it('handles root and bare names cleanly', () => {
+    expect(elidePathMiddle('/', 10, measure, measure)).toEqual({
+      dir: '',
+      name: '/',
+      elided: false,
+    });
+    expect(elidePathMiddle('scanning...', 20, measure, measure)).toEqual({
+      dir: '',
+      name: 'scanning...',
+      elided: false,
+    });
   });
 });

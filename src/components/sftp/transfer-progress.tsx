@@ -10,6 +10,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import { cn, formatBytes } from '@/lib/utils';
+import { elideMiddle, measureTextWidth } from '@/lib/elide-middle';
 import { useI18n } from '@/hooks/useI18n';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -40,29 +41,263 @@ function formatRemainingDuration(seconds: number): string {
   return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
 }
 
+const PATH_ELLIPSIS = '…';
+
 function normalizeTransferPath(path: string): string {
   const normalized = path.replace(/\\/g, '/').replace(/\/+$/, '');
   return normalized || '/';
 }
 
-// Remote-scoped operations (delete/download/remote-copy) identify their batch
-// by top-level paths; display the current entry as `topName/sub/...` so deep
-// folder trees stay readable. Uploads carry a local source path that is not
-// relative to the operation's `paths`, so they show just the file name.
-function displayTransferPath(operation: TransferOperation): string {
+function getTransferSourceRoots(operation: TransferOperation): string[] {
+  if (operation.kind === 'upload') {
+    const sourcePath = operation.route?.source.path;
+    return sourcePath ? sourcePath.split('\n').filter(Boolean) : [];
+  }
+  if (operation.paths && operation.paths.length > 0) {
+    return operation.paths;
+  }
+  const sourcePath = operation.route?.source.path;
+  return sourcePath ? sourcePath.split('\n').filter(Boolean) : [];
+}
+
+// Nested entries inside a transferred folder display relative to that folder
+// (`topName/sub/.../file`) so deep trees stay scannable. Top-level single-file
+// transfers keep their full path so parent directory context stays visible
+// whenever the bar has room.
+export function displayTransferPath(operation: TransferOperation): string {
   const current = normalizeTransferPath(operation.currentPath ?? operation.operationId);
-  if (operation.kind === 'upload') return current.split('/').pop() || current;
-  for (const root of operation.paths ?? []) {
+  for (const root of getTransferSourceRoots(operation)) {
     const normalizedRoot = normalizeTransferPath(root);
     if (normalizedRoot === '/') continue;
-    if (current === normalizedRoot || current.startsWith(`${normalizedRoot}/`)) {
+    if (current.startsWith(`${normalizedRoot}/`)) {
       const baseName = normalizedRoot.split('/').pop() || normalizedRoot;
       const rest = current.slice(normalizedRoot.length).replace(/^\/+/, '');
-      return rest ? `${baseName}/${rest}` : baseName;
+      return `${baseName}/${rest}`;
     }
   }
   return current;
 }
+
+export interface ElidedTransferPath {
+  dir: string;
+  name: string;
+  elided: boolean;
+}
+
+function splitTransferPath(path: string): {
+  rawDir: string;
+  dirWithSlash: string;
+  name: string;
+} {
+  const normalized = normalizeTransferPath(path);
+  if (normalized === '/') {
+    return { rawDir: '', dirWithSlash: '', name: '/' };
+  }
+  const lastSlash = normalized.lastIndexOf('/');
+  if (lastSlash < 0) {
+    return { rawDir: '', dirWithSlash: '', name: normalized };
+  }
+  const rawDir = normalized.slice(0, lastSlash);
+  const name = normalized.slice(lastSlash + 1);
+  return {
+    rawDir,
+    dirWithSlash: rawDir ? `${rawDir}/` : '/',
+    name,
+  };
+}
+
+export function elidePathMiddle(
+  path: string,
+  maxWidth: number,
+  measureDir: (text: string) => number,
+  measureName: (text: string) => number,
+): ElidedTransferPath {
+  const { rawDir, dirWithSlash, name } = splitTransferPath(path);
+  const nameWidth = measureName(name);
+  const fullDirWidth = dirWithSlash ? measureDir(dirWithSlash) : 0;
+
+  if (fullDirWidth + nameWidth <= maxWidth) {
+    return { dir: dirWithSlash, name, elided: false };
+  }
+
+  if (nameWidth > maxWidth) {
+    return {
+      dir: '',
+      name: elideMiddle(name, maxWidth, measureName),
+      elided: true,
+    };
+  }
+
+  if (!dirWithSlash) {
+    return { dir: '', name, elided: false };
+  }
+
+  const dirBudget = maxWidth - nameWidth;
+  const minEllipsisDir = `${PATH_ELLIPSIS}/`;
+  if (measureDir(minEllipsisDir) > dirBudget) {
+    return { dir: '', name, elided: true };
+  }
+
+  const isAbsolute = rawDir.startsWith('/');
+  const segments = rawDir.split('/').filter(Boolean);
+  const leadPrefix = isAbsolute ? '/' : '';
+
+  if (segments.length >= 2) {
+    for (let kept = segments.length - 1; kept >= 1; kept -= 1) {
+      const candidates: string[] = [];
+      if (kept === 1) {
+        candidates.push(`${PATH_ELLIPSIS}/${segments[segments.length - 1]}/`);
+        candidates.push(`${leadPrefix}${segments[0]}/${PATH_ELLIPSIS}/`);
+      } else {
+        const headCount = Math.floor(kept / 2);
+        const tailCount = kept - headCount;
+        const headPart = segments.slice(0, headCount).join('/');
+        const tailPart = segments.slice(segments.length - tailCount).join('/');
+        candidates.push(`${leadPrefix}${headPart}/${PATH_ELLIPSIS}/${tailPart}/`);
+        if (headCount !== tailCount) {
+          const altHead = segments.slice(0, tailCount).join('/');
+          const altTail = segments.slice(segments.length - headCount).join('/');
+          candidates.push(`${leadPrefix}${altHead}/${PATH_ELLIPSIS}/${altTail}/`);
+        }
+      }
+      for (const candidate of candidates) {
+        if (measureDir(candidate) <= dirBudget) {
+          return { dir: candidate, name, elided: true };
+        }
+      }
+    }
+  }
+
+  if (segments.length === 1 && rawDir) {
+    const slashWidth = measureDir('/');
+    const charBudget = dirBudget - slashWidth;
+    if (charBudget > 0) {
+      const elidedDir = elideMiddle(rawDir, charBudget, measureDir);
+      const candidate = `${elidedDir}/`;
+      if (measureDir(candidate) <= dirBudget) {
+        return { dir: candidate, name, elided: true };
+      }
+    }
+  }
+
+  if (leadPrefix) {
+    const absEllipsisDir = `${leadPrefix}${PATH_ELLIPSIS}/`;
+    if (measureDir(absEllipsisDir) <= dirBudget) {
+      return { dir: absEllipsisDir, name, elided: true };
+    }
+  }
+
+  return { dir: minEllipsisDir, name, elided: true };
+}
+
+interface TransferPathLabelProps {
+  path: string;
+  isDelete: boolean;
+  isDeleteFinished: boolean;
+  hasRoute: boolean;
+  tooltipContent?: string;
+}
+
+const TransferPathLabel: React.FC<TransferPathLabelProps> = ({
+  path,
+  isDelete,
+  isDeleteFinished,
+  hasRoute,
+  tooltipContent,
+}) => {
+  const containerRef = React.useRef<HTMLSpanElement | null>(null);
+  const [measurement, setMeasurement] = React.useState<{
+    width: number;
+    dirFont: string;
+    nameFont: string;
+  } | null>(null);
+  const [fontRevision, setFontRevision] = React.useState(0);
+
+  const updateMeasurement = React.useCallback(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const width = container.clientWidth;
+    if (width <= 0) {
+      setMeasurement((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const style = window.getComputedStyle(container);
+    const nameFont = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const dirFont = `400 ${style.fontSize} ${style.fontFamily}`;
+    if (measureTextWidth('a', nameFont) === null) return;
+    setMeasurement((prev) =>
+      prev && prev.width === width && prev.dirFont === dirFont && prev.nameFont === nameFont
+        ? prev
+        : { width, dirFont, nameFont },
+    );
+  }, []);
+
+  React.useLayoutEffect(() => {
+    updateMeasurement();
+    const element = containerRef.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(updateMeasurement);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [updateMeasurement]);
+
+  React.useEffect(() => {
+    const fonts = typeof document === 'undefined' ? undefined : document.fonts;
+    if (!fonts || fonts.status === 'loaded') return;
+    let cancelled = false;
+    void fonts.ready.then(() => {
+      if (cancelled) return;
+      updateMeasurement();
+      setFontRevision((value) => value + 1);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [updateMeasurement]);
+
+  const elided = React.useMemo<ElidedTransferPath>(() => {
+    void fontRevision;
+    if (!measurement || measurement.width <= 1) {
+      const { dirWithSlash, name } = splitTransferPath(path);
+      return { dir: dirWithSlash, name, elided: false };
+    }
+    const measureDir = (text: string): number => measureTextWidth(text, measurement.dirFont) ?? 0;
+    const measureName = (text: string): number => measureTextWidth(text, measurement.nameFont) ?? 0;
+    // 1px safety margin avoids a duplicate CSS ellipsis from subpixel rounding.
+    return elidePathMiddle(path, measurement.width - 1, measureDir, measureName);
+  }, [path, measurement, fontRevision]);
+
+  const dirColorClass = isDelete
+    ? (isDeleteFinished ? 'text-muted-foreground/50' : 'text-muted-foreground/60')
+    : 'text-muted-foreground';
+
+  return (
+    <Tooltip>
+      <TooltipTrigger render={
+        <span
+          ref={containerRef}
+          data-slot="transfer-path"
+          data-elided={elided.elided ? 'true' : undefined}
+          className={cn(
+            'min-w-0 flex-1 truncate font-medium',
+            isDelete ? (isDeleteFinished ? 'text-muted-foreground/70' : 'text-app-text/70') : 'text-app-text',
+          )}
+          tabIndex={hasRoute || elided.elided ? 0 : undefined}
+        />
+      }>
+        {elided.dir && (
+          <span data-slot="transfer-path-dir" className={cn('font-normal', dirColorClass)}>
+            {elided.dir}
+          </span>
+        )}
+        {elided.name}
+      </TooltipTrigger>
+      <TooltipContent className="max-h-[70vh] overflow-y-auto whitespace-pre-wrap break-all">
+        {tooltipContent}
+      </TooltipContent>
+    </Tooltip>
+  );
+};
 
 // Derives a smoothed bytes-per-second rate per operation from the deltas
 // between progress events; the backend events carry no speed field.
@@ -359,24 +594,17 @@ export const TransferProgress: React.FC = () => {
         className={cn('size-4 shrink-0 -translate-y-px', iconColorClass)}
         aria-hidden="true"
       />
-      <Tooltip>
-        <TooltipTrigger render={
-          <span
-            className={cn(
-              'min-w-0 flex-1 truncate font-medium',
-              op.kind === 'delete' ? (isDeleteFinished ? 'text-muted-foreground/70' : 'text-app-text/70') : 'text-app-text',
-            )}
-            tabIndex={op.route ? 0 : undefined}
-          />
-        }>
-          {displayTransferPath(op)}
-        </TooltipTrigger>
-        <TooltipContent className="max-h-[70vh] overflow-y-auto whitespace-pre-wrap break-all">
-          {op.route
+      <TransferPathLabel
+        path={displayTransferPath(op)}
+        isDelete={op.kind === 'delete'}
+        isDeleteFinished={isDeleteFinished}
+        hasRoute={Boolean(op.route)}
+        tooltipContent={
+          op.route
             ? `${t('sftp.transfer.source')}: ${op.route.source.host ?? t('sftp.local')}\n${op.route.source.path}\n${t('sftp.transfer.destination')}: ${op.route.destination.host ?? t('sftp.local')}\n${op.route.destination.path}`
-            : op.currentPath}
-        </TooltipContent>
-      </Tooltip>
+            : op.currentPath
+        }
+      />
     </div>
   );
 
