@@ -7,7 +7,7 @@ import { useTransferStore } from '@/stores/transferStore';
 import type { UseSftpPaneActionsResult } from '@/hooks/useSftpPaneActions';
 import { useAppStore } from '@/stores/appStore';
 import { useToastStore } from '@/stores/toastStore';
-import { invokeListLocalDirectory, invokeListRemoteDirectory } from '@/lib/ipc/tauri';
+import { invokeListLocalDirectory, invokeListRemoteDirectory, parseRemoteFsError } from '@/lib/ipc/tauri';
 
 vi.mock('@/hooks/useI18n', () => ({
   useI18n: () => ({
@@ -61,7 +61,7 @@ vi.mock('@/lib/ipc/tauri', () => ({
   invokeAddSftpBookmark: vi.fn().mockResolvedValue(undefined),
   invokeRemoveSftpBookmark: vi.fn().mockResolvedValue(undefined),
   invokeSupersedeRemoteDirectoryRequest: vi.fn().mockResolvedValue(undefined),
-  parseRemoteFsError: vi.fn().mockReturnValue(undefined),
+  parseRemoteFsError: vi.fn().mockReturnValue(null),
 }));
 
 const initialState = useSftpStore.getState();
@@ -1372,5 +1372,185 @@ describe('SftpPane', () => {
       expect.objectContaining({ path: '/var/log' }),
     );
     expect(useSftpStore.getState().connections[0]!.remotePath).toBe('/var/log');
+  });
+
+  it('surfaces HostKeyUnknown as full-pane verification instead of preserving the old listing', async () => {
+    const hostKeyError = {
+      type: 'HostKeyUnknown' as const,
+      payload: { host: 'h', port: 22, fingerprint: 'SHA256:abc', keyType: 'ssh-ed25519' },
+    };
+    vi.mocked(parseRemoteFsError).mockImplementation((err) =>
+      err === hostKeyError ? hostKeyError : null,
+    );
+    vi.mocked(invokeListRemoteDirectory).mockImplementation((request) => {
+      if (!request.path || request.path === '/home/tester') {
+        return Promise.resolve({
+          path: '/home/tester',
+          entries: [{ path: '/home/tester/app', name: 'app', kind: 'directory' as const, size: 0 }],
+        });
+      }
+      return Promise.reject(hostKeyError);
+    });
+
+    createConnection();
+
+    function ConnectedRemotePane() {
+      const current = useSftpStore((state) => state.connections[0]!);
+      return (
+        <SftpPane
+          connection={current}
+          side="remote"
+          actions={createMockActions()}
+          selectedPaths={new Set()}
+          onSelectedPathsChange={vi.fn()}
+        />
+      );
+    }
+
+    const { container } = render(<ConnectedRemotePane />);
+    expect(await screen.findByTestId('entry-app')).toBeInTheDocument();
+
+    const pathBar = container.querySelector('[data-slot="sftp-path-bar"]')!;
+    fireEvent.doubleClick(pathBar.querySelector('.cursor-text')!);
+    const input = pathBar.querySelector('input')!;
+    fireEvent.change(input, { target: { value: '/var/secure' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(await screen.findByRole('button', { name: 'sftp.hostKey.verify' })).toBeInTheDocument();
+    expect(useToastStore.getState().toasts).toHaveLength(0);
+    vi.mocked(parseRemoteFsError).mockReturnValue(null);
+  });
+
+  it('clears failedTargetPathRef when an external reload clears the error so Retry targets the current directory', async () => {
+    vi.mocked(invokeListRemoteDirectory).mockImplementation((request) => {
+      if (!request.path || request.path === '/home/tester') {
+        return Promise.resolve({
+          path: '/home/tester',
+          entries: [{ path: '/home/tester/app', name: 'app', kind: 'directory' as const, size: 0 }],
+        });
+      }
+      if (request.path === '/var/log') {
+        return Promise.reject(new Error('connection reset by peer'));
+      }
+      return Promise.resolve({ path: request.path, entries: [] });
+    });
+
+    createConnection();
+
+    function ConnectedRemotePane() {
+      const current = useSftpStore((state) => state.connections[0]!);
+      return (
+        <SftpPane
+          connection={current}
+          side="remote"
+          actions={createMockActions()}
+          selectedPaths={new Set()}
+          onSelectedPathsChange={vi.fn()}
+        />
+      );
+    }
+
+    const { container } = render(<ConnectedRemotePane />);
+    expect(await screen.findByTestId('entry-app')).toBeInTheDocument();
+
+    // Fail navigating to /var/log so failedTargetPathRef is set to /var/log.
+    const pathBar = container.querySelector('[data-slot="sftp-path-bar"]')!;
+    fireEvent.doubleClick(pathBar.querySelector('.cursor-text')!);
+    const input = pathBar.querySelector('input')!;
+    fireEvent.change(input, { target: { value: '/var/log' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(await screen.findByText('connection reset by peer')).toBeInTheDocument();
+
+    // External recovery clears the error on /home/tester, then /home/tester itself errors later.
+    const connectionId = useSftpStore.getState().connections[0]!.id;
+    act(() => {
+      useSftpStore.getState().setError(connectionId, 'remote', undefined);
+    });
+    act(() => {
+      useSftpStore.getState().setError(connectionId, 'remote', 'connection reset on current');
+    });
+
+    expect(await screen.findByText('connection reset on current')).toBeInTheDocument();
+    vi.mocked(invokeListRemoteDirectory).mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }));
+
+    await waitFor(() => {
+      expect(vi.mocked(invokeListRemoteDirectory)).toHaveBeenCalledWith(
+        expect.objectContaining({ path: '/home/tester' }),
+      );
+    });
+  });
+
+  it('steps back two entries when Back is clicked twice rapidly while the first load is in flight', async () => {
+    let resolveBackToB!: (listing: { path: string; entries: Array<{ path: string; name: string; kind: 'directory' }> }) => void;
+    let delayB = false;
+
+    vi.mocked(invokeListLocalDirectory).mockImplementation((target?: string) => {
+      if (!target || target === '/a') {
+        return Promise.resolve({
+          path: '/a',
+          entries: [{ path: '/a/b', name: 'b', kind: 'directory' as const }],
+        });
+      }
+      if (target === '/a/b') {
+        if (delayB) {
+          return new Promise((resolve) => {
+            resolveBackToB = resolve;
+          });
+        }
+        return Promise.resolve({
+          path: '/a/b',
+          entries: [{ path: '/a/b/c', name: 'c', kind: 'directory' as const }],
+        });
+      }
+      return Promise.resolve({ path: target, entries: [] });
+    });
+
+    createConnection();
+
+    function ConnectedLocalPane() {
+      const current = useSftpStore((state) => state.connections[0]!);
+      return (
+        <SftpPane
+          connection={current}
+          side="local"
+          actions={createMockActions()}
+          selectedPaths={new Set()}
+          onSelectedPathsChange={vi.fn()}
+        />
+      );
+    }
+
+    render(<ConnectedLocalPane />);
+    expect(await screen.findByTestId('entry-b')).toBeInTheDocument();
+
+    fireEvent.doubleClick(screen.getByTestId('entry-b'));
+    expect(await screen.findByTestId('entry-c')).toBeInTheDocument();
+
+    fireEvent.doubleClick(screen.getByTestId('entry-c'));
+    await waitFor(() => {
+      expect(useSftpStore.getState().connections[0]!.localPath).toBe('/a/b/c');
+    });
+
+    delayB = true;
+    vi.mocked(invokeListLocalDirectory).mockClear();
+    const backButton = screen.getByRole('button', { name: 'sftp.nav.back' });
+    fireEvent.click(backButton);
+    await waitFor(() => {
+      expect(vi.mocked(invokeListLocalDirectory)).toHaveBeenCalledWith('/a/b');
+    });
+    fireEvent.click(backButton);
+
+    expect(await screen.findByTestId('entry-b')).toBeInTheDocument();
+    expect(useSftpStore.getState().connections[0]!.localPath).toBe('/a');
+    expect(vi.mocked(invokeListLocalDirectory)).toHaveBeenCalledWith('/a');
+
+    // Late resolution of the superseded /a/b load must not clobber /a.
+    act(() => {
+      resolveBackToB?.({ path: '/a/b', entries: [{ path: '/a/b/c', name: 'c', kind: 'directory' as const }] });
+    });
+    await waitFor(() => {
+      expect(useSftpStore.getState().connections[0]!.localPath).toBe('/a');
+    });
   });
 });

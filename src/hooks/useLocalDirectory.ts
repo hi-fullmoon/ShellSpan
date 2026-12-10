@@ -49,11 +49,17 @@ export function useLocalDirectory(connection: SftpConnection, side: SftpSide = '
       canApply: () => boolean = () => true,
       options?: DirectoryLoadOptions,
     ): Promise<DirectoryLoadResult> => {
-      if (!canApply()) return { status: 'ignored' };
+      const isCurrentLocalPane = (): boolean => {
+        const current = useSftpStore.getState().connections.find(({ id }) => id === connection.id);
+        return current !== undefined && current.connectionAttemptIds?.[side] === undefined;
+      };
+      if (!canApply() || !isCurrentLocalPane()) return { status: 'ignored' };
       const preserveCurrentOnError = options?.preserveCurrentOnError === true;
       const requestKey = `${connection.id}:${side}`;
       const requestId = nextDirectoryListRequestId(requestKey);
-      const isLatest = () => isLatestDirectoryListRequest(requestKey, requestId) && canApply();
+      const isLatest = () => isLatestDirectoryListRequest(requestKey, requestId)
+        && isCurrentLocalPane()
+        && canApply();
       setLoading(connection.id, side, true);
       if (!preserveCurrentOnError) {
         setError(connection.id, side);

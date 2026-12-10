@@ -159,6 +159,34 @@ describe('useLocalDirectory', () => {
     expect(state.localLoading).toBe(false);
   });
 
+  it('ignores a late local listing if the connection is removed while loading', async () => {
+    let resolveListing!: (listing: { path: string; entries: unknown[] }) => void;
+    tauri.invokeListLocalDirectory.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveListing = resolve; }),
+    );
+
+    const connection = useSftpStore.getState().connections[0]!;
+    const { result } = renderHook(() => useLocalDirectory(connection));
+
+    let loadPromise!: Promise<DirectoryLoadResult>;
+    act(() => {
+      loadPromise = result.current.loadLocalDirectory('/slow');
+    });
+    await vi.waitFor(() => {
+      expect(tauri.invokeListLocalDirectory).toHaveBeenCalledTimes(1);
+    });
+
+    act(() => {
+      useSftpStore.setState({ connections: [], activeConnectionId: undefined });
+    });
+
+    const outcome = await act(async () => {
+      resolveListing({ path: '/slow', entries: [file] });
+      return loadPromise;
+    });
+    expect(outcome.status).toBe('ignored');
+  });
+
   it('still loads locally if the best-effort remote supersede notification fails', async () => {
     tauri.invokeSupersedeRemoteDirectoryRequest.mockRejectedValueOnce(
       new Error('registry unavailable'),
