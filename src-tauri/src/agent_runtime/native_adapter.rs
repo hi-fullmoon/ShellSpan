@@ -3096,6 +3096,12 @@ pub(crate) fn read_remote_skills(
         };
         let reader = match SandboxScopedReader::open(connection.sftp(), root, &binding.digest) {
             Ok(reader) => reader,
+            Err(ScopeReadError::Absent) if request.expected_scope.is_none() => {
+                if binding.check(database, known_hosts).is_err() {
+                    return SkillReadResult::failed(ScopeReadError::Drift);
+                }
+                return SkillReadResult::root_absent(request.target.clone());
+            }
             Err(error) => return SkillReadResult::failed(error),
         };
         let result = discover(&reader, &request, &control);
@@ -3135,6 +3141,13 @@ pub(crate) fn read_remote_skills(
             );
             let reader = match RemoteScopedReader::open(&connected.session, &connected.sftp, root) {
                 Ok(r) => r,
+                Err(ScopeReadError::Absent) if request.expected_scope.is_none() => {
+                    if super::connection_for_remote_target(&target, database, credentials).is_err()
+                    {
+                        return SkillReadResult::failed(ScopeReadError::Drift);
+                    }
+                    return SkillReadResult::root_absent(request.target.clone());
+                }
                 Err(e) => return SkillReadResult::failed(e),
             };
             let result = discover(&reader, &request, &control);

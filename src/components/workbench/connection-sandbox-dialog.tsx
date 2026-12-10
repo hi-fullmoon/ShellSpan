@@ -25,6 +25,7 @@ import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { useI18n } from '@/hooks/useI18n';
 import {
   invokeCancelConnectionPreflight,
+  invokeCreateProfileSandboxWorkspace,
   invokeDeployProfileSandbox,
   invokeGetProfileSandbox,
   invokeSaveProfileSandbox,
@@ -178,6 +179,11 @@ function defaultWorkspaceForMode(mode: Mode, strictL3: boolean): string {
   return DEFAULT_LIGHTWEIGHT_WORKSPACE;
 }
 
+function initialWorkspaceForMode(mode: Mode, strictL3: boolean): string {
+  if (mode === 'workspaceWrite' && !strictL3) return '';
+  return defaultWorkspaceForMode(mode, strictL3);
+}
+
 export interface ConnectionSandboxDialogProps {
   profileId: string;
   disabled?: boolean;
@@ -228,12 +234,16 @@ export function ConnectionSandboxDialog({
   const [deploying, setDeploying] = useState(false);
   const [deployConfirmOpen, setDeployConfirmOpen] = useState(false);
   const [deployResult, setDeployResult] = useState<SandboxDeployResult>();
+  const [creatingWorkspace, setCreatingWorkspace] = useState(false);
+  const [createWorkspaceConfirmOpen, setCreateWorkspaceConfirmOpen] = useState(false);
   const [trusting, setTrusting] = useState(false);
   const [report, setReport] = useState<SandboxTestResult>();
   const [testError, setTestError] = useState(false);
 
   const activeTest = useRef<string | null>(null);
   const activeDeploy = useRef<string | null>(null);
+  const activeCreateWorkspace = useRef<string | null>(null);
+  const createWorkspaceCancelled = useRef(false);
   const activeTrust = useRef<symbol | null>(null);
   const reportAnchorRef = useRef<HTMLDivElement | null>(null);
   const workspaceAutoFilled = useRef(false);
@@ -262,7 +272,7 @@ export function ConnectionSandboxDialog({
 
   const valid = workspaceValid && !networkDomainError;
   const showWorkspaceError = mode !== 'off' && !isGuardedOps && selectedPath.length > 0 && !workspaceValid;
-  const busy = saving || loading || testing || deploying || trusting;
+  const busy = saving || loading || testing || deploying || creatingWorkspace || trusting;
   const ready = Boolean(saved) && !busy;
 
   useEffect(() => {
@@ -273,10 +283,12 @@ export function ConnectionSandboxDialog({
     setReport(undefined);
     setDeployResult(undefined);
     setDeployConfirmOpen(false);
+    setCreateWorkspaceConfirmOpen(false);
     setLoadFailed(false);
     setTestError(false);
     setTesting(false);
     setDeploying(false);
+    setCreatingWorkspace(false);
     setTrusting(false);
     workspaceAutoFilled.current = false;
     void invokeGetProfileSandbox(profileId).then((value) => {
@@ -303,11 +315,14 @@ export function ConnectionSandboxDialog({
       const deployOp = activeDeploy.current;
       activeDeploy.current = null;
       if (deployOp) void invokeCancelConnectionPreflight(deployOp).catch(() => {});
+      const createOp = activeCreateWorkspace.current;
+      activeCreateWorkspace.current = null;
+      if (createOp) void invokeCancelConnectionPreflight(createOp).catch(() => {});
     };
   }, [open, profileId]);
 
   useEffect(() => {
-    if (!testing && !deploying && !report && !testError) return;
+    if (!testing && !deploying && !creatingWorkspace && !report && !testError) return;
     const target = reportAnchorRef.current;
     if (target && typeof target.scrollIntoView === 'function') {
       target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -370,8 +385,9 @@ export function ConnectionSandboxDialog({
       return;
     }
     if (workspace.trim() === '' || workspaceAutoFilled.current) {
-      setWorkspace(defaultWorkspaceForMode(nextMode, nextStrict));
-      workspaceAutoFilled.current = true;
+      const nextWorkspace = initialWorkspaceForMode(nextMode, nextStrict);
+      setWorkspace(nextWorkspace);
+      workspaceAutoFilled.current = nextWorkspace.length > 0;
     }
   };
 
@@ -382,9 +398,19 @@ export function ConnectionSandboxDialog({
     }
     clearReport();
     if (workspace.trim() === '' || workspaceAutoFilled.current) {
-      setWorkspace(defaultWorkspaceForMode('workspaceWrite', checked));
-      workspaceAutoFilled.current = true;
+      const nextWorkspace = initialWorkspaceForMode('workspaceWrite', checked);
+      setWorkspace(nextWorkspace);
+      workspaceAutoFilled.current = nextWorkspace.length > 0;
     }
+  };
+
+  const switchToSuggestedMode = (nextMode: 'clientReadOnly' | 'guardedOps') => {
+    setMode(nextMode);
+    setStrictL3(false);
+    clearReport();
+    const nextWorkspace = initialWorkspaceForMode(nextMode, false);
+    setWorkspace(nextWorkspace);
+    workspaceAutoFilled.current = nextWorkspace.length > 0;
   };
 
   async function test() {
@@ -438,6 +464,39 @@ export function ConnectionSandboxDialog({
     }
   }
 
+  async function createWorkspace() {
+    const policy = buildPolicy();
+    if (!saved || !ready || activeCreateWorkspace.current || !policy || effectiveStrictL3 || !isSandboxMode || !valid) return;
+    const operation = createOperationId('sandbox-workspace');
+    activeCreateWorkspace.current = operation;
+    createWorkspaceCancelled.current = false;
+    setCreatingWorkspace(true);
+    setTestError(false);
+    try {
+      const result = await invokeCreateProfileSandboxWorkspace(
+        profileId,
+        saved.binding,
+        policy,
+        operation,
+      );
+      if (activeCreateWorkspace.current !== operation) return;
+      setReport(result);
+      if (result.passed) {
+        toast.success(t('connection.sandbox.workspaceCreated'));
+      }
+    } catch (error) {
+      if (activeCreateWorkspace.current === operation && !createWorkspaceCancelled.current) {
+        toast.error(t(String(error).includes('SANDBOX_POLICY_CHANGED') ? 'connection.sandbox.changed' : 'connection.sandbox.createWorkspaceFailed'));
+      }
+    } finally {
+      if (activeCreateWorkspace.current === operation) {
+        activeCreateWorkspace.current = null;
+        createWorkspaceCancelled.current = false;
+        setCreatingWorkspace(false);
+      }
+    }
+  }
+
   async function save() {
     if (!saved || !ready || activeTrust.current || !valid) return;
     setSaving(true);
@@ -472,6 +531,9 @@ export function ConnectionSandboxDialog({
   }
 
   const sandboxStarted = report?.steps.find(([step]) => step === 'sandboxStart')?.[1];
+  const workspaceReadFailed = report?.steps.some(
+    ([step, status]) => step === 'workspaceRead' && status === 'failed',
+  );
   const workspaceFailed = report?.steps.some(
     ([step, status]) => (step === 'workspaceRead' || step === 'workspaceWrite') && status === 'failed',
   );
@@ -482,7 +544,7 @@ export function ConnectionSandboxDialog({
 
   return (
     <>
-      <Dialog open={open} onOpenChange={(next) => { if (!saving && !testing && !deploying) setOpen(next); }}>
+      <Dialog open={open} onOpenChange={(next) => { if (!saving && !testing && !deploying && !creatingWorkspace) setOpen(next); }}>
         {renderTrigger && (
           <DialogTrigger
             render={
@@ -503,7 +565,7 @@ export function ConnectionSandboxDialog({
             title={t('connection.sandbox.title')}
             description={t('connection.sandbox.description')}
           />
-          <CompactDialogBody className="flex-1" aria-busy={loading || testing || deploying || trusting}>
+          <CompactDialogBody className="flex-1" aria-busy={loading || testing || deploying || creatingWorkspace || trusting}>
             {loading && <p role="status" className="text-sm text-muted-foreground">{t('connection.sandbox.loading')}</p>}
             {loadFailed && <Alert variant="destructive"><AlertDescription>{t('connection.sandbox.loadFailed')}</AlertDescription></Alert>}
             {saved && <FieldGroup className="gap-3">
@@ -761,29 +823,31 @@ export function ConnectionSandboxDialog({
                       />
                       <span className="leading-snug">{t('connection.sandbox.strictL3Label')}</span>
                     </label>
-                    <div className="flex flex-col gap-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                          type="button"
-                          variant="link"
-                          size="xs"
-                          className="h-auto px-0"
-                          disabled={!ready || !valid}
-                          onClick={() => void test()}
-                        >
-                          {t('connection.sandbox.test')}
-                        </Button>
+                    {effectiveStrictL3 && (
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            type="button"
+                            variant="link"
+                            size="xs"
+                            className="h-auto px-0"
+                            disabled={!ready || !valid}
+                            onClick={() => void test()}
+                          >
+                            {t('connection.sandbox.test')}
+                          </Button>
+                        </div>
+                        {!report && !testing && !deploying && (
+                          <p
+                            role="note"
+                            data-testid="connection-sandbox-l3-guide"
+                            className="text-[11px] leading-relaxed text-muted-foreground"
+                          >
+                            {t('connection.sandbox.l3SetupGuide')}
+                          </p>
+                        )}
                       </div>
-                      {effectiveStrictL3 && !report && !testing && !deploying && (
-                        <p
-                          role="note"
-                          data-testid="connection-sandbox-l3-guide"
-                          className="text-[11px] leading-relaxed text-muted-foreground"
-                        >
-                          {t('connection.sandbox.l3SetupGuide')}
-                        </p>
-                      )}
-                    </div>
+                    )}
                   </div>
                 </details>
               )}
@@ -806,6 +870,15 @@ export function ConnectionSandboxDialog({
                 >
                   <LoaderCircleIcon aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-primary" />
                   <span>{t('connection.sandbox.deploying')}</span>
+                </div>
+              )}
+              {creatingWorkspace && (
+                <div
+                  role="status"
+                  className="flex items-center gap-1 rounded-lg border border-border bg-muted/30 px-3 py-2.5 text-xs text-muted-foreground"
+                >
+                  <LoaderCircleIcon aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-primary" />
+                  <span>{t('connection.sandbox.creatingWorkspace')}</span>
                 </div>
               )}
               {testError && <Alert variant="destructive"><AlertDescription>{t('connection.sandbox.testFailed')}</AlertDescription></Alert>}
@@ -845,7 +918,10 @@ export function ConnectionSandboxDialog({
               const sandboxPassedCount = report.steps.filter(([, status]) => status === 'passed').length;
               const totalSteps = sshSteps.length + report.steps.length;
               const totalPassed = sshPassedCount + sandboxPassedCount;
-              const hasRemediation = Boolean(report.packageMissing || report.deployScript);
+              const showWorkspaceRemediation = Boolean(
+                isSandboxMode && !effectiveStrictL3 && workspaceFailed && !report.cancelled,
+              );
+              const hasRemediation = Boolean(report.packageMissing || report.deployScript || showWorkspaceRemediation);
 
               return (
                 <div
@@ -1036,6 +1112,45 @@ export function ConnectionSandboxDialog({
                           )}
                         </div>
                       )}
+                      {showWorkspaceRemediation && (
+                        <div className="flex flex-col gap-2" data-testid="connection-sandbox-workspace-remediation">
+                          <p className="text-muted-foreground">{t('connection.sandbox.workspaceMissingHint')}</p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {workspaceReadFailed && (
+                              <Button
+                                type="button"
+                                variant="default"
+                                size="sm"
+                                disabled={!ready || !valid}
+                                data-testid="connection-sandbox-create-workspace"
+                                onClick={() => setCreateWorkspaceConfirmOpen(true)}
+                              >
+                                {t('connection.sandbox.createWorkspaceNow')}
+                              </Button>
+                            )}
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={!ready}
+                              data-testid="connection-sandbox-switch-readonly"
+                              onClick={() => switchToSuggestedMode('clientReadOnly')}
+                            >
+                              {t('connection.sandbox.switchToClientReadOnly')}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={!ready}
+                              data-testid="connection-sandbox-switch-guarded"
+                              onClick={() => switchToSuggestedMode('guardedOps')}
+                            >
+                              {t('connection.sandbox.switchToGuardedOps')}
+                            </Button>
+                          </div>
+                        </div>
+                      )}
                       {report.deployScript && (
                         <div className="flex flex-col gap-2">
                           <p className="text-muted-foreground">{t('connection.sandbox.deployScriptHint')}</p>
@@ -1089,7 +1204,7 @@ export function ConnectionSandboxDialog({
           </CompactDialogBody>
           <CompactDialogFooter className="justify-between">
             <div>
-              {mode !== 'off' && !testing && !deploying && (
+              {mode !== 'off' && !testing && !deploying && !creatingWorkspace && (
                 <Button
                   type="button"
                   variant="ghost"
@@ -1104,14 +1219,15 @@ export function ConnectionSandboxDialog({
               )}
             </div>
             <div className="flex items-center gap-2">
-              {testing || deploying ? <Button variant="outline" size="sm" onClick={() => {
-                const op = activeTest.current ?? activeDeploy.current;
+              {testing || deploying || creatingWorkspace ? <Button variant="outline" size="sm" onClick={() => {
+                if (activeCreateWorkspace.current) createWorkspaceCancelled.current = true;
+                const op = activeTest.current ?? activeDeploy.current ?? activeCreateWorkspace.current;
                 if (op) void invokeCancelConnectionPreflight(op).catch(() => {});
               }}>{t('common.cancel')}</Button> : <>
                 <Button variant="outline" size="sm" disabled={saving} onClick={() => setOpen(false)}>{t('common.close')}</Button>
-                {isClientReadOnly && (
+                {(isClientReadOnly || (isSandboxMode && !effectiveStrictL3)) && (
                   <Button variant="outline" size="sm" disabled={!ready || !valid} onClick={() => void test()}>
-                    {t('connection.sandbox.testClientReadOnly')}
+                    {t(isClientReadOnly ? 'connection.sandbox.testClientReadOnly' : 'connection.sandbox.test')}
                   </Button>
                 )}
                 <Button size="sm" disabled={!ready || !valid} onClick={() => void save()}>{t('common.save')}</Button>
@@ -1130,6 +1246,18 @@ export function ConnectionSandboxDialog({
         onConfirm={() => {
           setDeployConfirmOpen(false);
           void deploy();
+        }}
+      />
+      <ConfirmationDialog
+        open={createWorkspaceConfirmOpen}
+        onOpenChange={setCreateWorkspaceConfirmOpen}
+        title={t('connection.sandbox.createWorkspaceConfirmTitle')}
+        description={t('connection.sandbox.createWorkspaceConfirmDescription', { workspace: selectedPath })}
+        confirmLabel={t('connection.sandbox.createWorkspaceConfirmAction')}
+        confirmVariant="warning"
+        onConfirm={() => {
+          setCreateWorkspaceConfirmOpen(false);
+          void createWorkspace();
         }}
       />
     </>

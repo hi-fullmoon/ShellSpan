@@ -1450,6 +1450,46 @@ pub(crate) fn deploy_executor(
     }
 }
 
+pub(crate) fn create_lightweight_workspace(
+    connection: RemoteConnectionRequest,
+    policy: &Policy,
+    operation_id: String,
+    known_hosts: &Path,
+    flag: Arc<AtomicBool>,
+) -> Result<TestResult, String> {
+    policy.validate()?;
+    if !policy.uses_lightweight_bwrap() {
+        return Err("SANDBOX_CREATE_WORKSPACE_REQUIRES_LIGHTWEIGHT_MODE".into());
+    }
+    let control = Control::with_flag(Instant::now() + Duration::from_secs(20), flag.clone());
+    control.check()?;
+    let session = setup(&connection, known_hosts, &control)?;
+    let cmd = format!(
+        "mkdir -p -- {}",
+        lightweight::shell_quote(&policy.workspace)
+    );
+    let (exit_code, raw_output) =
+        run_ssh_exec_with_stdin(&session.ssh.target, &cmd, None, &control)?;
+    drop(session);
+    if exit_code != 0 {
+        let secrets = crate::execution::known_connection_secret_values(&connection);
+        let (clean, _) = crate::execution::redact_sensitive_output(&raw_output, &secrets);
+        let detail = clean.trim();
+        return Err(if detail.is_empty() {
+            format!("SANDBOX_WORKSPACE_CREATE_FAILED: mkdir exited with code {exit_code}")
+        } else {
+            format!("SANDBOX_WORKSPACE_CREATE_FAILED: {detail}")
+        });
+    }
+    Ok(test_executor(
+        connection,
+        policy,
+        operation_id,
+        known_hosts,
+        flag,
+    ))
+}
+
 const MAX_EXEC_STDOUT_BYTES: usize = 256 * 1024;
 const MAX_EXEC_STDERR_BYTES: usize = 64 * 1024;
 

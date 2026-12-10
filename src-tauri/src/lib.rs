@@ -781,6 +781,7 @@ pub fn run() {
             commands::append_profile_sandbox_domain,
             commands::test_profile_sandbox,
             commands::deploy_profile_sandbox,
+            commands::create_profile_sandbox_workspace,
             commands::load_preferences,
             commands::save_preferences,
             frontend_storage::load_ui_preferences,

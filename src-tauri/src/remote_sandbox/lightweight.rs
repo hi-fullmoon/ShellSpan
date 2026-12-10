@@ -47,6 +47,10 @@ pub(super) fn build_offline_bwrap_script(
     format!(
         "set -eu\n\
 WS={ws}\n\
+if [ ! -d \"$WS\" ]; then\n\
+  printf 'SANDBOX_WORKSPACE_MISSING: remote sandbox workspace %s does not exist on this host. Create it or update the connection sandbox settings.\\n' \"$WS\" >&2\n\
+  exit 2\n\
+fi\n\
 set -- bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --bind \"$WS\" \"$WS\"\n\
 for p in \"$HOME/.ssh\" \"$HOME/.aws\" \"$HOME/.gnupg\" \"$HOME/.kube\" \"$HOME/.docker\"; do\n\
   if [ -d \"$p\" ]; then\n\
@@ -66,6 +70,267 @@ else\n\
 fi\n"
     )
 }
+
+const LIGHTWEIGHT_PROXY_SCRIPT: &str = r#"import base64, ipaddress, json, os, selectors, shutil, signal, socket, subprocess, sys, tempfile, threading
+
+cfg = json.loads(sys.argv[1])
+workspace = cfg['workspace']
+command = cfg['command']
+rules = [r.strip().lower().rstrip('.') for r in cfg.get('allowedDomains', []) if r.strip()]
+timeout_secs = max(1, int(cfg.get('timeoutSecs', 60)))
+sentinel = cfg['sentinel']
+
+if not os.path.isdir(workspace):
+    sys.stderr.write(
+        f"SANDBOX_WORKSPACE_MISSING: remote sandbox workspace '{workspace}' does not exist on this host. Create it or update the connection sandbox settings.\n"
+    )
+    sys.stderr.flush()
+    sys.exit(2)
+
+def matches_rule(rule, host):
+    if rule.startswith('*.'):
+        suffix = rule[2:]
+        return len(host) > len(suffix) + 1 and host.endswith('.' + suffix)
+    return rule == host
+
+def host_allowed(host):
+    h = host.strip().lower().rstrip('.')
+    if not h:
+        return False
+    try:
+        ipaddress.ip_address(h)
+        return False
+    except ValueError:
+        pass
+    return any(matches_rule(r, h) for r in rules)
+
+CGNAT_NET = ipaddress.ip_network('100.64.0.0/10')
+THIS_NET = ipaddress.ip_network('0.0.0.0/8')
+def ip_blocked(ip_str):
+    ip = ipaddress.ip_address(ip_str)
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv4Address) and (ip in CGNAT_NET or ip in THIS_NET):
+        return True
+    return (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast
+            or ip.is_reserved or ip.is_unspecified)
+
+blocked = []
+blocked_lock = threading.Lock()
+def record_blocked(h):
+    h = h.strip().lower().rstrip('.')
+    if not h:
+        return
+    with blocked_lock:
+        if h not in blocked and len(blocked) < 32:
+            blocked.append(h)
+
+def parse_host_port(authority, default_port):
+    if not authority or authority.startswith('['):
+        return None, None
+    if ':' in authority:
+        h, p = authority.rsplit(':', 1)
+        try:
+            return h.strip().lower().rstrip('.'), int(p)
+        except ValueError:
+            return None, None
+    return authority.strip().lower().rstrip('.'), default_port
+
+def relay(a, b):
+    sel = selectors.DefaultSelector()
+    sel.register(a, selectors.EVENT_READ, b)
+    sel.register(b, selectors.EVENT_READ, a)
+    try:
+        while True:
+            events = sel.select(timeout=30)
+            if not events:
+                break
+            for key, _ in events:
+                src = key.fileobj
+                dst = key.data
+                data = src.recv(16384)
+                if not data:
+                    return
+                dst.sendall(data)
+    except OSError:
+        pass
+    finally:
+        sel.close()
+
+def handle_client(conn):
+    try:
+        conn.settimeout(15)
+        buf = b''
+        while b'\r\n\r\n' not in buf and len(buf) < 16384:
+            chunk = conn.recv(4096)
+            if not chunk:
+                return
+            buf += chunk
+        head, _, rest = buf.partition(b'\r\n\r\n')
+        lines = head.decode('latin-1').split('\r\n')
+        if not lines:
+            return
+        parts = lines[0].split(' ', 2)
+        if len(parts) < 3:
+            return
+        method, target, version = parts
+        if method.upper() == 'CONNECT':
+            host, port = parse_host_port(target, 443)
+        else:
+            if target.startswith('http://'):
+                rem = target[7:]
+                auth, _, path = rem.partition('/')
+                host, port = parse_host_port(auth, 80)
+                req_path = '/' + path
+            else:
+                conn.sendall(b'HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n')
+                return
+        if not host or port not in (80, 443):
+            conn.sendall(b'HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\nBlocked by ShellSpan sandbox proxy')
+            return
+        if not host_allowed(host):
+            record_blocked(host)
+            conn.sendall(b'HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\nDomain blocked by ShellSpan sandbox proxy')
+            return
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        if not infos or any(ip_blocked(sa[0]) for _, _, _, _, sa in infos):
+            record_blocked(host)
+            conn.sendall(b'HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\nPrivate address blocked')
+            return
+        chosen = (infos[0][0], infos[0][1], infos[0][2], infos[0][4])
+        upstream = socket.socket(chosen[0], chosen[1], chosen[2])
+        upstream.settimeout(15)
+        upstream.connect(chosen[3])
+        try:
+            if method.upper() == 'CONNECT':
+                conn.sendall(b'HTTP/1.1 200 Connection Established\r\n\r\n')
+                if rest:
+                    upstream.sendall(rest)
+            else:
+                hdrs = [l for l in lines[1:] if not l.lower().startswith('proxy-')]
+                req = f'{method} {req_path} {version}\r\n' + '\r\n'.join(hdrs) + '\r\n\r\n'
+                upstream.sendall(req.encode('latin-1') + rest)
+            relay(conn, upstream)
+        finally:
+            upstream.close()
+    except Exception:
+        try:
+            conn.sendall(b'HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n')
+        except OSError:
+            pass
+    finally:
+        conn.close()
+
+tmpdir = tempfile.mkdtemp(prefix='ss-bwrap-')
+sock_path = os.path.join(tmpdir, 'proxy.sock')
+srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+srv.bind(sock_path)
+os.chmod(sock_path, 0o600)
+srv.listen(64)
+srv.settimeout(0.5)
+stop_evt = threading.Event()
+
+def serve():
+    while not stop_evt.is_set():
+        try:
+            c, _ = srv.accept()
+        except socket.timeout:
+            continue
+        except OSError:
+            break
+        threading.Thread(target=handle_client, args=(c,), daemon=True).start()
+
+t = threading.Thread(target=serve, daemon=True)
+t.start()
+
+inner_bridge = r'''
+import os, selectors, socket, subprocess, sys, threading
+sock_path, cmd = sys.argv[1], sys.argv[2]
+ls = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+ls.bind(('127.0.0.1', 0))
+port = ls.getsockname()[1]
+ls.listen(64)
+ls.settimeout(0.5)
+stop = threading.Event()
+def pump(a, b):
+    sel = selectors.DefaultSelector()
+    sel.register(a, selectors.EVENT_READ, b)
+    sel.register(b, selectors.EVENT_READ, a)
+    try:
+        while True:
+            ev = sel.select(timeout=30)
+            if not ev:
+                break
+            for k, _ in ev:
+                d = k.fileobj.recv(16384)
+                if not d:
+                    return
+                k.data.sendall(d)
+    except OSError:
+        pass
+    finally:
+        sel.close()
+        a.close()
+        b.close()
+def accept_loop():
+    while not stop.is_set():
+        try:
+            c, _ = ls.accept()
+        except socket.timeout:
+            continue
+        except OSError:
+            break
+        try:
+            u = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            u.connect(sock_path)
+            threading.Thread(target=pump, args=(c, u), daemon=True).start()
+        except OSError:
+            c.close()
+threading.Thread(target=accept_loop, daemon=True).start()
+env = dict(os.environ)
+purl = f'http://127.0.0.1:{port}'
+for k in ('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY', 'all_proxy'):
+    env[k] = purl
+env['NO_PROXY'] = 'localhost,127.0.0.1'
+proc = subprocess.run(['/bin/sh', '-c', cmd], env=env)
+stop.set()
+ls.close()
+sys.exit(proc.returncode)
+'''
+
+bwrap_args = [
+    'bwrap', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp',
+    '--bind', workspace, workspace,
+    '--bind', sock_path, '/tmp/.ss-proxy.sock',
+]
+home = os.path.expanduser('~')
+for name in ('.ssh', '.aws', '.gnupg', '.kube', '.docker'):
+    p = os.path.join(home, name)
+    if os.path.isdir(p):
+        bwrap_args.extend(['--tmpfs', p])
+for secret_file in ('/etc/shadow', '/etc/gshadow', '/etc/sudoers'):
+    if os.access(secret_file, os.R_OK):
+        bwrap_args.extend(['--ro-bind', '/dev/null', secret_file])
+bwrap_args.extend([
+    '--unshare-pid', '--unshare-net', '--die-with-parent', '--chdir', workspace,
+    '--', 'python3', '-c', inner_bridge, '/tmp/.ss-proxy.sock', command,
+])
+
+exit_code = 1
+try:
+    proc = subprocess.run(bwrap_args, timeout=timeout_secs)
+    exit_code = proc.returncode
+except subprocess.TimeoutExpired:
+    exit_code = 124
+finally:
+    stop_evt.set()
+    srv.close()
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    if blocked:
+        sys.stderr.write('\n' + sentinel + json.dumps(blocked) + '\n')
+        sys.stderr.flush()
+sys.exit(exit_code)
+"#;
 
 /// Builds a lightweight `bwrap` runner with a host-side Python 3 Unix-socket
 /// filtering proxy and an in-sandbox loopback bridge (`--unshare-net` enforced).
@@ -91,260 +356,7 @@ pub(super) fn build_allowlist_bwrap_script(
     let payload_q = shell_quote(&payload_json);
 
     format!(
-        "python3 - {payload_q} <<'SHELLSPAN_LIGHTWEIGHT_PROXY_PY'\n\
-import base64, ipaddress, json, os, selectors, shutil, signal, socket, subprocess, sys, tempfile, threading\n\
-\n\
-cfg = json.loads(sys.argv[1])\n\
-workspace = cfg['workspace']\n\
-command = cfg['command']\n\
-rules = [r.strip().lower().rstrip('.') for r in cfg.get('allowedDomains', []) if r.strip()]\n\
-timeout_secs = max(1, int(cfg.get('timeoutSecs', 60)))\n\
-sentinel = cfg['sentinel']\n\
-\n\
-def matches_rule(rule, host):\n\
-    if rule.startswith('*.'):\n\
-        suffix = rule[2:]\n\
-        return len(host) > len(suffix) + 1 and host.endswith('.' + suffix)\n\
-    return rule == host\n\
-\n\
-def host_allowed(host):\n\
-    h = host.strip().lower().rstrip('.')\n\
-    if not h:\n\
-        return False\n\
-    try:\n\
-        ipaddress.ip_address(h)\n\
-        return False\n\
-    except ValueError:\n\
-        pass\n\
-    return any(matches_rule(r, h) for r in rules)\n\
-\n\
-CGNAT_NET = ipaddress.ip_network('100.64.0.0/10')\n\
-THIS_NET = ipaddress.ip_network('0.0.0.0/8')\n\
-def ip_blocked(ip_str):\n\
-    ip = ipaddress.ip_address(ip_str)\n\
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:\n\
-        ip = ip.ipv4_mapped\n\
-    if isinstance(ip, ipaddress.IPv4Address) and (ip in CGNAT_NET or ip in THIS_NET):\n\
-        return True\n\
-    return (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast\n\
-            or ip.is_reserved or ip.is_unspecified)\n\
-\n\
-blocked = []\n\
-blocked_lock = threading.Lock()\n\
-def record_blocked(h):\n\
-    h = h.strip().lower().rstrip('.')\n\
-    if not h:\n\
-        return\n\
-    with blocked_lock:\n\
-        if h not in blocked and len(blocked) < 32:\n\
-            blocked.append(h)\n\
-\n\
-def parse_host_port(authority, default_port):\n\
-    if not authority or authority.startswith('['):\n\
-        return None, None\n\
-    if ':' in authority:\n\
-        h, p = authority.rsplit(':', 1)\n\
-        try:\n\
-            return h.strip().lower().rstrip('.'), int(p)\n\
-        except ValueError:\n\
-            return None, None\n\
-    return authority.strip().lower().rstrip('.'), default_port\n\
-\n\
-def relay(a, b):\n\
-    sel = selectors.DefaultSelector()\n\
-    sel.register(a, selectors.EVENT_READ, b)\n\
-    sel.register(b, selectors.EVENT_READ, a)\n\
-    try:\n\
-        while True:\n\
-            events = sel.select(timeout=30)\n\
-            if not events:\n\
-                break\n\
-            for key, _ in events:\n\
-                src = key.fileobj\n\
-                dst = key.data\n\
-                data = src.recv(16384)\n\
-                if not data:\n\
-                    return\n\
-                dst.sendall(data)\n\
-    except OSError:\n\
-        pass\n\
-    finally:\n\
-        sel.close()\n\
-\n\
-def handle_client(conn):\n\
-    try:\n\
-        conn.settimeout(15)\n\
-        buf = b''\n\
-        while b'\\r\\n\\r\\n' not in buf and len(buf) < 16384:\n\
-            chunk = conn.recv(4096)\n\
-            if not chunk:\n\
-                return\n\
-            buf += chunk\n\
-        head, _, rest = buf.partition(b'\\r\\n\\r\\n')\n\
-        lines = head.decode('latin-1').split('\\r\\n')\n\
-        if not lines:\n\
-            return\n\
-        parts = lines[0].split(' ', 2)\n\
-        if len(parts) < 3:\n\
-            return\n\
-        method, target, version = parts\n\
-        if method.upper() == 'CONNECT':\n\
-            host, port = parse_host_port(target, 443)\n\
-        else:\n\
-            if target.startswith('http://'):\n\
-                rem = target[7:]\n\
-                auth, _, path = rem.partition('/')\n\
-                host, port = parse_host_port(auth, 80)\n\
-                req_path = '/' + path\n\
-            else:\n\
-                conn.sendall(b'HTTP/1.1 400 Bad Request\\r\\nConnection: close\\r\\n\\r\\n')\n\
-                return\n\
-        if not host or port not in (80, 443):\n\
-            conn.sendall(b'HTTP/1.1 403 Forbidden\\r\\nConnection: close\\r\\n\\r\\nBlocked by ShellSpan sandbox proxy')\n\
-            return\n\
-        if not host_allowed(host):\n\
-            record_blocked(host)\n\
-            conn.sendall(b'HTTP/1.1 403 Forbidden\\r\\nConnection: close\\r\\n\\r\\nDomain blocked by ShellSpan sandbox proxy')\n\
-            return\n\
-        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)\n\
-        if not infos or any(ip_blocked(sa[0]) for _, _, _, _, sa in infos):\n\
-            record_blocked(host)\n\
-            conn.sendall(b'HTTP/1.1 403 Forbidden\\r\\nConnection: close\\r\\n\\r\\nPrivate address blocked')\n\
-            return\n\
-        chosen = (infos[0][0], infos[0][1], infos[0][2], infos[0][4])\n\
-        upstream = socket.socket(chosen[0], chosen[1], chosen[2])\n\
-        upstream.settimeout(15)\n\
-        upstream.connect(chosen[3])\n\
-        try:\n\
-            if method.upper() == 'CONNECT':\n\
-                conn.sendall(b'HTTP/1.1 200 Connection Established\\r\\n\\r\\n')\n\
-                if rest:\n\
-                    upstream.sendall(rest)\n\
-            else:\n\
-                hdrs = [l for l in lines[1:] if not l.lower().startswith('proxy-')]\n\
-                req = f'{{method}} {{req_path}} {{version}}\\r\\n' + '\\r\\n'.join(hdrs) + '\\r\\n\\r\\n'\n\
-                upstream.sendall(req.encode('latin-1') + rest)\n\
-            relay(conn, upstream)\n\
-        finally:\n\
-            upstream.close()\n\
-    except Exception:\n\
-        try:\n\
-            conn.sendall(b'HTTP/1.1 502 Bad Gateway\\r\\nConnection: close\\r\\n\\r\\n')\n\
-        except OSError:\n\
-            pass\n\
-    finally:\n\
-        conn.close()\n\
-\n\
-tmpdir = tempfile.mkdtemp(prefix='ss-bwrap-')\n\
-sock_path = os.path.join(tmpdir, 'proxy.sock')\n\
-srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n\
-srv.bind(sock_path)\n\
-os.chmod(sock_path, 0o600)\n\
-srv.listen(64)\n\
-srv.settimeout(0.5)\n\
-stop_evt = threading.Event()\n\
-\n\
-def serve():\n\
-    while not stop_evt.is_set():\n\
-        try:\n\
-            c, _ = srv.accept()\n\
-        except socket.timeout:\n\
-            continue\n\
-        except OSError:\n\
-            break\n\
-        threading.Thread(target=handle_client, args=(c,), daemon=True).start()\n\
-\n\
-t = threading.Thread(target=serve, daemon=True)\n\
-t.start()\n\
-\n\
-inner_bridge = r'''\n\
-import os, selectors, socket, subprocess, sys, threading\n\
-sock_path, cmd = sys.argv[1], sys.argv[2]\n\
-ls = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n\
-ls.bind(('127.0.0.1', 0))\n\
-port = ls.getsockname()[1]\n\
-ls.listen(64)\n\
-ls.settimeout(0.5)\n\
-stop = threading.Event()\n\
-def pump(a, b):\n\
-    sel = selectors.DefaultSelector()\n\
-    sel.register(a, selectors.EVENT_READ, b)\n\
-    sel.register(b, selectors.EVENT_READ, a)\n\
-    try:\n\
-        while True:\n\
-            ev = sel.select(timeout=30)\n\
-            if not ev:\n\
-                break\n\
-            for k, _ in ev:\n\
-                d = k.fileobj.recv(16384)\n\
-                if not d:\n\
-                    return\n\
-                k.data.sendall(d)\n\
-    except OSError:\n\
-        pass\n\
-    finally:\n\
-        sel.close()\n\
-        a.close()\n\
-        b.close()\n\
-def accept_loop():\n\
-    while not stop.is_set():\n\
-        try:\n\
-            c, _ = ls.accept()\n\
-        except socket.timeout:\n\
-            continue\n\
-        except OSError:\n\
-            break\n\
-        try:\n\
-            u = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n\
-            u.connect(sock_path)\n\
-            threading.Thread(target=pump, args=(c, u), daemon=True).start()\n\
-        except OSError:\n\
-            c.close()\n\
-threading.Thread(target=accept_loop, daemon=True).start()\n\
-env = dict(os.environ)\n\
-purl = f'http://127.0.0.1:{{port}}'\n\
-for k in ('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY', 'all_proxy'):\n\
-    env[k] = purl\n\
-env['NO_PROXY'] = 'localhost,127.0.0.1'\n\
-proc = subprocess.run(['/bin/sh', '-c', cmd], env=env)\n\
-stop.set()\n\
-ls.close()\n\
-sys.exit(proc.returncode)\n\
-'''\n\
-\n\
-bwrap_args = [\n\
-    'bwrap', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp',\n\
-    '--bind', workspace, workspace,\n\
-    '--bind', sock_path, '/tmp/.ss-proxy.sock',\n\
-]\n\
-home = os.path.expanduser('~')\n\
-for name in ('.ssh', '.aws', '.gnupg', '.kube', '.docker'):\n\
-    p = os.path.join(home, name)\n\
-    if os.path.isdir(p):\n\
-        bwrap_args.extend(['--tmpfs', p])\n\
-for secret_file in ('/etc/shadow', '/etc/gshadow', '/etc/sudoers'):\n\
-    if os.access(secret_file, os.R_OK):\n\
-        bwrap_args.extend(['--ro-bind', '/dev/null', secret_file])\n\
-bwrap_args.extend([\n\
-    '--unshare-pid', '--unshare-net', '--die-with-parent', '--chdir', workspace,\n\
-    '--', 'python3', '-c', inner_bridge, '/tmp/.ss-proxy.sock', command,\n\
-])\n\
-\n\
-exit_code = 1\n\
-try:\n\
-    proc = subprocess.run(bwrap_args, timeout=timeout_secs)\n\
-    exit_code = proc.returncode\n\
-except subprocess.TimeoutExpired:\n\
-    exit_code = 124\n\
-finally:\n\
-    stop_evt.set()\n\
-    srv.close()\n\
-    shutil.rmtree(tmpdir, ignore_errors=True)\n\
-    if blocked:\n\
-        sys.stderr.write('\\n' + sentinel + json.dumps(blocked) + '\\n')\n\
-        sys.stderr.flush()\n\
-sys.exit(exit_code)\n\
-SHELLSPAN_LIGHTWEIGHT_PROXY_PY\n"
+        "python3 - {payload_q} <<'SHELLSPAN_LIGHTWEIGHT_PROXY_PY'\n{LIGHTWEIGHT_PROXY_SCRIPT}SHELLSPAN_LIGHTWEIGHT_PROXY_PY\n"
     )
 }
 
@@ -446,6 +458,7 @@ mod tests {
             build_offline_bwrap_script("/opt/apps/api", "pytest", Duration::from_secs(30));
         assert!(offline.contains("--unshare-net"));
         assert!(offline.contains("/opt/apps/api"));
+        assert!(offline.contains("SANDBOX_WORKSPACE_MISSING"));
         assert!(offline.contains("exec timeout -k 3 30 \"$@\""));
         assert!(!offline.contains("eval"));
         assert!(!offline.contains("SS_INNER_EOF"));
@@ -462,5 +475,102 @@ mod tests {
         assert!(proxied.contains("/tmp/.ss-proxy.sock"));
         assert!(proxied.contains("100.64.0.0/10"));
         assert!(proxied.contains("os.access(secret_file, os.R_OK)"));
+        assert!(
+            proxied.contains("def matches_rule(rule, host):\n    if rule.startswith('*.'):\n"),
+            "allowlist proxy script must preserve Python indentation"
+        );
+        assert!(
+            proxied.contains("req = f'{method} {req_path} {version}\\r\\n'"),
+            "allowlist proxy HTTP request format must keep single Python f-string braces"
+        );
+        assert!(
+            proxied.contains("purl = f'http://127.0.0.1:{port}'"),
+            "inner_bridge proxy URL must keep single Python f-string braces"
+        );
+    }
+
+    #[test]
+    fn allowlist_bwrap_script_and_inner_bridge_parse_as_valid_python() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+
+        let script = build_allowlist_bwrap_script(
+            "/opt/apps/api",
+            "echo hello",
+            &["pypi.org".into(), "*.npmmirror.com".into()],
+            Duration::from_secs(30),
+            "nonce2",
+        );
+        let start = script
+            .find("<<'SHELLSPAN_LIGHTWEIGHT_PROXY_PY'\n")
+            .expect("heredoc start")
+            + "<<'SHELLSPAN_LIGHTWEIGHT_PROXY_PY'\n".len();
+        let end = script
+            .rfind("\nSHELLSPAN_LIGHTWEIGHT_PROXY_PY\n")
+            .expect("heredoc end");
+        let py_source = &script[start..=end];
+
+        let validator = r#"
+import ast, sys
+src = sys.stdin.read()
+tree = ast.parse(src, filename='<allowlist-proxy>')
+bridges = [
+    ast.literal_eval(node.value)
+    for node in tree.body
+    if isinstance(node, ast.Assign)
+    and any(isinstance(t, ast.Name) and t.id == 'inner_bridge' for t in node.targets)
+]
+assert len(bridges) == 1, f'expected 1 inner_bridge, found {len(bridges)}'
+ast.parse(bridges[0], filename='<inner-bridge>')
+"#;
+        let mut child = Command::new("python3")
+            .args(["-c", validator])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("python3 required to validate allowlist proxy syntax");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(py_source.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "Python syntax validation failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        let missing = tempfile::tempdir().unwrap().path().join("does-not-exist");
+        let missing_str = missing.to_str().unwrap();
+        let payload = serde_json::json!({
+            "workspace": missing_str,
+            "command": "echo hello",
+            "allowedDomains": ["pypi.org"],
+            "timeoutSecs": 5,
+            "sentinel": "__SHELLSPAN_BLOCKED_DOMAINS_test:",
+        })
+        .to_string();
+        let mut run = Command::new("python3")
+            .args(["-", &payload])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("python3 required");
+        run.stdin
+            .take()
+            .unwrap()
+            .write_all(py_source.as_bytes())
+            .unwrap();
+        let missing_out = run.wait_with_output().unwrap();
+        assert_eq!(missing_out.status.code(), Some(2));
+        let stderr = String::from_utf8_lossy(&missing_out.stderr);
+        assert!(
+            stderr.contains("SANDBOX_WORKSPACE_MISSING"),
+            "expected SANDBOX_WORKSPACE_MISSING, got: {stderr}"
+        );
     }
 }

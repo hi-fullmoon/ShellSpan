@@ -1769,3 +1769,88 @@ async fn skill_proposal_rejects_secret_arguments_before_persisting_proposal_even
             && summary.contains("SKILL_REDACTION_REQUIRED")
     )));
 }
+
+#[tokio::test]
+async fn skill_absent_unbound_root_loads_builtin_and_deleted_bound_root_fails_closed() {
+    let model = FakeAdapter::new(vec![reply("triaged", &[])]);
+    let (_storage, runtime) = configured(model.clone());
+    let base = tempfile::tempdir().unwrap();
+    let missing_root = std::fs::canonicalize(base.path())
+        .unwrap()
+        .join("missing-project");
+    runtime
+        .create_session(CreateAgentSessionRequest {
+            session_id: "absent-root".into(),
+            task_id: "task-absent-root".into(),
+            goal: "Read Skills".into(),
+            parent_session_id: None,
+            continued_from_session_id: None,
+            target: Some(AgentSessionTarget {
+                kind: "local".into(),
+                target_id: "local-target".into(),
+                session_id: "terminal".into(),
+                label: None,
+                profile_id: None,
+                host: None,
+                port: None,
+                username: None,
+                cwd: Some(missing_root.to_str().unwrap().into()),
+                root_path: None,
+                local_root: None,
+                remote_sandbox_required: None,
+                local_sandbox_required: None,
+            }),
+            permission_mode: Some(AgentSessionPermissionMode::RequestApproval),
+            execution_surface: crate::agent_runtime::AgentExecutionSurface::Direct,
+            success_criteria: vec!["Skills reach model".into()],
+            capability_scope: None,
+            subagent: None,
+        })
+        .unwrap();
+
+    let list = runtime.list_skills("absent-root").await.unwrap();
+    assert_eq!(list.status, "fresh");
+    assert!(
+        list.entries.iter().any(|entry| entry.name == "log-triage"),
+        "builtin skills must remain available when an unbound workspace root does not exist"
+    );
+    assert!(
+        list.diagnostics
+            .iter()
+            .any(|diag| diag.code == "workspaceRootAbsent"),
+        "missing workspace root should still emit a diagnostic"
+    );
+
+    runtime
+        .followup("absent-root", "u1".into(), "/log-triage".into())
+        .unwrap();
+    runtime.start("absent-root", provider(), None).unwrap();
+    idle_skill(&runtime, "absent-root").await;
+    let first_request = serde_json::to_string(&model.requests.lock().unwrap()[0]).unwrap();
+    assert!(first_request.contains("log-triage"));
+    assert!(first_request.contains(crate::agent_runtime::builtin_skills::PROVIDER));
+
+    // Creating the workspace later binds it seamlessly because the builtin fallback did not pin a workspace scope.
+    write_skill(&missing_root, "ws-only", "", "WORKSPACE BODY");
+    let bound = runtime.list_skills("absent-root").await.unwrap();
+    assert_eq!(bound.status, "fresh");
+    assert!(bound.entries.iter().any(|entry| entry.name == "ws-only"));
+
+    // Once a workspace root is bound, deleting it must fail closed rather than silently falling back.
+    std::fs::remove_dir_all(&missing_root).unwrap();
+    let after_delete = runtime.list_skills("absent-root").await.unwrap();
+    assert_eq!(after_delete.status, "stale");
+    assert!(runtime
+        .tools
+        .skills
+        .load(
+            "absent-root",
+            "log-triage",
+            SkillInvocationKind::User,
+            vec![],
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .is_err());
+}

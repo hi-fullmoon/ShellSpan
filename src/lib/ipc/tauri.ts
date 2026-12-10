@@ -1782,6 +1782,15 @@ export function invokeDeployProfileSandbox(
   return invokeLogged('deploy_profile_sandbox', { profileId, binding, policy, operationId });
 }
 
+export function invokeCreateProfileSandboxWorkspace(
+  profileId: string,
+  binding: string,
+  policy: import('@/types').SandboxPolicy,
+  operationId: string,
+): Promise<import('@/types').SandboxTestResult> {
+  return invokeLogged('create_profile_sandbox_workspace', { profileId, binding, policy, operationId });
+}
+
 export function invokeSaveProfileSudoPolicy(
   profileId: string,
   input: Pick<ProfileSudoPolicy, 'profileBinding' | 'revision' | 'operations' | 'runner'>,

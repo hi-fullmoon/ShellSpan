@@ -70,6 +70,22 @@ impl SkillReadResult {
             },
         }
     }
+    pub(crate) fn root_absent(target: super::AgentSessionTarget) -> Self {
+        let snapshot = SkillSnapshot::new(super::builtin_skills::scope(target), &[]);
+        Self {
+            definitions: Vec::new(),
+            observation: SkillObservation {
+                protocol_version: SKILL_PROTOCOL,
+                status: SkillObservationStatus::Complete,
+                snapshot: Some(snapshot),
+                diagnostics: vec![SkillDiagnostic::new(
+                    "",
+                    "workspaceRootAbsent",
+                    "frozen workspace root does not exist; workspace skills unavailable",
+                )],
+            },
+        }
+    }
 }
 
 pub(crate) fn discover(
@@ -205,6 +221,9 @@ pub(crate) fn read_local(request: SkillReadRequest) -> SkillReadResult {
     };
     let reader = match LocalScopedReader::open(root) {
         Ok(r) => r,
+        Err(ScopeReadError::Absent) if request.expected_scope.is_none() => {
+            return SkillReadResult::root_absent(request.target);
+        }
         Err(e) => return SkillReadResult::failed(e),
     };
     let control = ReadControl {

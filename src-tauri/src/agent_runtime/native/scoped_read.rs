@@ -862,7 +862,15 @@ fn open_root_chain_with(
                         )
                     };
                     if fd < 0 {
-                        return Err(ScopeReadError::Denied);
+                        return Err(
+                            if std::io::Error::last_os_error().kind()
+                                == std::io::ErrorKind::NotFound
+                            {
+                                ScopeReadError::Absent
+                            } else {
+                                ScopeReadError::Denied
+                            },
+                        );
                     }
                     parents.push(current);
                     current = unsafe { File::from_raw_fd(fd) };

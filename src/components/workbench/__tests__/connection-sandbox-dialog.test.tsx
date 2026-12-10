@@ -12,6 +12,7 @@ vi.mock('@/lib/ipc/tauri', async original => ({
   invokeGetProfileSandbox: vi.fn().mockResolvedValue({ binding: 'binding', policy: { mode: 'readOnly', workspace: '/srv/shellspan-workspaces/example' } }),
   invokeSaveProfileSandbox: vi.fn().mockResolvedValue(undefined),
   invokeDeployProfileSandbox: vi.fn(),
+  invokeCreateProfileSandboxWorkspace: vi.fn(),
   invokeTestProfileSandbox: vi.fn().mockResolvedValue({
     ssh: { operationId: 'test', status: 'passed', checkedAt: 0, steps: [] },
     steps: [['bubblewrap', 'failed']], protocolVersion: null, passed: false,
@@ -172,12 +173,17 @@ describe('sandbox installation copy', () => {
     const workspaceWriteRadio = await screen.findByRole('radio', { name: /connection\.sandbox\.mode\.workspaceWrite/ });
     await waitFor(() => expect(workspaceWriteRadio).toBeEnabled());
 
-    // Selecting Sandbox Isolation defaults to lightweight Bubblewrap with arbitrary path & network toggle
+    // Selecting Sandbox Isolation defaults to lightweight Bubblewrap without auto-filling a fake path
     await user.click(workspaceWriteRadio);
     const input = await screen.findByLabelText('connection.sandbox.workspace');
-    expect(input).toHaveValue('/opt/apps/project');
+    expect(input).toHaveValue('');
+    expect(input).toHaveAttribute('placeholder', '/opt/apps/project');
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
     expect(screen.getByTestId('connection-sandbox-network-section')).toBeInTheDocument();
     expect(screen.queryByTestId('connection-sandbox-l3-guide')).not.toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: '/opt/apps/order-api' } });
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeEnabled();
 
     // Switch network to allowlist and enter comma-separated domains (EN + ZH commas, URL strip, dedupe)
     const blockedRadio = screen.getByRole('radio', { name: 'connection.sandbox.networkBlocked' });
@@ -205,7 +211,7 @@ describe('sandbox installation copy', () => {
         'binding',
         {
           mode: 'workspaceWrite',
-          workspace: '/opt/apps/project',
+          workspace: '/opt/apps/order-api',
           strictL3: false,
           network: {
             mode: 'allowlist',
@@ -344,5 +350,93 @@ describe('sandbox installation copy', () => {
     for (const badge of sshStepBadges) {
       expect(badge).toHaveClass('h-4', 'px-1.5');
     }
+  });
+
+  it('offers confirmed workspace creation and mode-switch remediation when lightweight workspace is missing', async () => {
+    const user = userEvent.setup();
+    const tauri = await import('@/lib/ipc/tauri');
+    const missingReport: SandboxTestResult = {
+      ssh: { operationId: 'test', status: 'passed', checkedAt: 0, steps: [] },
+      steps: [
+        ['linux', 'passed'],
+        ['bubblewrap', 'passed'],
+        ['sandboxStart', 'passed'],
+        ['workspaceRead', 'failed'],
+        ['workspaceWrite', 'blocked'],
+        ['networkIsolation', 'blocked'],
+      ],
+      protocolVersion: null,
+      passed: false,
+      cancelled: false,
+      packageMissing: false,
+      installCommand: null,
+    };
+    const passedReport: SandboxTestResult = {
+      ssh: { operationId: 'create', status: 'passed', checkedAt: 0, steps: [] },
+      steps: [
+        ['linux', 'passed'],
+        ['bubblewrap', 'passed'],
+        ['sandboxStart', 'passed'],
+        ['workspaceRead', 'passed'],
+        ['workspaceWrite', 'passed'],
+        ['networkIsolation', 'passed'],
+      ],
+      protocolVersion: null,
+      passed: true,
+      cancelled: false,
+      packageMissing: false,
+      installCommand: null,
+    };
+
+    vi.mocked(tauri.invokeGetProfileSandbox).mockResolvedValueOnce({
+      binding: 'binding',
+      policy: {
+        mode: 'workspaceWrite',
+        workspace: '/opt/apps/new-service',
+        strictL3: false,
+        network: { mode: 'blocked', includeDevRegistries: true, customDomains: [] },
+      },
+    });
+    vi.mocked(tauri.invokeTestProfileSandbox)
+      .mockResolvedValueOnce(missingReport)
+      .mockResolvedValueOnce(missingReport);
+    vi.mocked(tauri.invokeCreateProfileSandboxWorkspace).mockResolvedValueOnce(passedReport);
+
+    render(<ConnectionSandboxDialog profileId="profile" />);
+    await user.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+    const testBtn = await screen.findByRole('button', { name: 'connection.sandbox.test' });
+    await waitFor(() => expect(testBtn).toBeEnabled());
+    await user.click(testBtn);
+
+    const remediation = await screen.findByTestId('connection-sandbox-workspace-remediation');
+    expect(remediation).toHaveTextContent('connection.sandbox.workspaceMissingHint');
+
+    // Confirm creating the remote workspace and re-testing
+    await user.click(screen.getByTestId('connection-sandbox-create-workspace'));
+    await user.click(await screen.findByRole('button', { name: 'connection.sandbox.createWorkspaceConfirmAction' }));
+    await waitFor(() => {
+      expect(tauri.invokeCreateProfileSandboxWorkspace).toHaveBeenCalledWith(
+        'profile',
+        'binding',
+        {
+          mode: 'workspaceWrite',
+          workspace: '/opt/apps/new-service',
+          strictL3: false,
+          network: { mode: 'blocked', includeDevRegistries: true, customDomains: [] },
+        },
+        expect.stringMatching(/^sandbox-workspace-/),
+      );
+    });
+    expect(await screen.findByTestId('connection-sandbox-report')).toHaveTextContent(
+      'connection.sandbox.report.passed',
+    );
+    expect(toast.success).toHaveBeenCalledWith('connection.sandbox.workspaceCreated');
+
+    // Re-run into missing state and verify switching to Read-Only resets to /var/log and clears the stale report
+    await user.click(screen.getByRole('button', { name: 'connection.sandbox.test' }));
+    await screen.findByTestId('connection-sandbox-workspace-remediation');
+    await user.click(screen.getByTestId('connection-sandbox-switch-readonly'));
+    expect(screen.queryByTestId('connection-sandbox-report')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('connection.sandbox.workspaceReadOnly')).toHaveValue('/var/log');
   });
 });
