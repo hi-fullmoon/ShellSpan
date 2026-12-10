@@ -169,6 +169,7 @@ export function createTerminalResizeHandler(
   fit: FitAddon,
   container: HTMLElement,
   onResize: (cols: number, rows: number) => void,
+  isSuspended?: () => boolean,
 ) {
   let frame: number | undefined;
   const cancel = () => {
@@ -180,6 +181,10 @@ export function createTerminalResizeHandler(
     return fit.proposeDimensions();
   };
   const schedule = () => {
+    if (isSuspended?.()) {
+      cancel();
+      return;
+    }
     const dimensions = measure();
     // A return to the current grid (or a hidden pane) invalidates any older resize.
     if (!dimensions || (dimensions.cols === terminal.cols && dimensions.rows === terminal.rows)) {
@@ -190,6 +195,7 @@ export function createTerminalResizeHandler(
     if (frame !== undefined) return;
     frame = window.requestAnimationFrame(() => {
       frame = undefined;
+      if (isSuspended?.()) return;
       // Layout may have changed before ResizeObserver delivers its next callback.
       const latest = measure();
       if (!latest || (latest.cols === terminal.cols && latest.rows === terminal.rows)) return;

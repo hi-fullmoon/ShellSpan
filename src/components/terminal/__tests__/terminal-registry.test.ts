@@ -808,6 +808,130 @@ describe('terminalRegistry', () => {
     }
   });
 
+  it('suspends resizeObserver reflows while suspended and fits once on resume', async () => {
+    const originalResizeObserver = globalThis.ResizeObserver;
+    const callbacks = new Map<ResizeObserver, ResizeObserverCallback>();
+    class RecordingResizeObserver implements ResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        callbacks.set(this, callback);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords(): ResizeObserverEntry[] {
+        return [];
+      }
+    }
+    globalThis.ResizeObserver = RecordingResizeObserver;
+    vi.useFakeTimers();
+
+    try {
+      const { invokeResizeSession } = await import('@/lib/ipc/tauri');
+      const controller = createController('s1');
+      Object.defineProperty(controller.container, 'offsetParent', {
+        configurable: true,
+        get: () => document.body,
+      });
+      controller.attach(document.createElement('div'));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      vi.mocked(invokeResizeSession).mockClear();
+
+      const proposeSpy = vi.spyOn(controller.fitAddon, 'proposeDimensions');
+      const fitSpy = vi.spyOn(controller.fitAddon, 'fit');
+      const resizeSpy = vi.spyOn(controller.terminal, 'resize');
+      const resizeCallback = callbacks.get(controller.resizeObserver!)!;
+
+      const resumeOuter = terminalRegistry.suspendResize();
+      const resumeInner = terminalRegistry.suspendResize();
+
+      proposeSpy.mockReturnValue({ cols: 90, rows: 30 });
+      resizeCallback([], controller.resizeObserver!);
+      proposeSpy.mockReturnValue({ cols: 82, rows: 30 });
+      resizeCallback([], controller.resizeObserver!);
+      vi.advanceTimersToNextFrame();
+
+      expect(proposeSpy).not.toHaveBeenCalled();
+      expect(fitSpy).not.toHaveBeenCalled();
+      expect(resizeSpy).not.toHaveBeenCalled();
+      expect(invokeResizeSession).not.toHaveBeenCalled();
+
+      // Releasing only one nested suspension keeps resize paused.
+      resumeInner();
+      resumeInner(); // idempotent
+      expect(fitSpy).not.toHaveBeenCalled();
+      expect(invokeResizeSession).not.toHaveBeenCalled();
+
+      // Releasing the final suspension triggers a single fit to the settled size.
+      proposeSpy.mockReturnValue({ cols: 76, rows: 30 });
+      await act(async () => {
+        resumeOuter();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(fitSpy).toHaveBeenCalledOnce();
+      expect(invokeResizeSession).toHaveBeenCalledOnce();
+      expect(invokeResizeSession).toHaveBeenCalledWith('s1', 76, 30);
+    } finally {
+      terminalRegistry.disposeAll();
+      vi.useRealTimers();
+      globalThis.ResizeObserver = originalResizeObserver;
+    }
+  });
+
+  it('skips mid-transition fit during focus() while resize is suspended and ignores hidden terminals on resume', async () => {
+    const { invokeResizeSession } = await import('@/lib/ipc/tauri');
+    const visibleController = createController('s-visible');
+    const hiddenController = createController('s-hidden');
+    Object.defineProperty(visibleController.container, 'offsetParent', {
+      configurable: true,
+      get: () => document.body,
+    });
+    Object.defineProperty(hiddenController.container, 'offsetParent', {
+      configurable: true,
+      get: () => null,
+    });
+    visibleController.attach(document.createElement('div'));
+    hiddenController.attach(document.createElement('div'));
+    await Promise.resolve();
+    await Promise.resolve();
+    vi.mocked(invokeResizeSession).mockClear();
+
+    const visibleFitSpy = vi.spyOn(visibleController.fitAddon, 'fit');
+    const hiddenFitSpy = vi.spyOn(hiddenController.fitAddon, 'fit');
+    const visibleProposeSpy = vi.spyOn(visibleController.fitAddon, 'proposeDimensions')
+      .mockReturnValue({ cols: 88, rows: 30 });
+    const hiddenProposeSpy = vi.spyOn(hiddenController.fitAddon, 'proposeDimensions')
+      .mockReturnValue({ cols: 88, rows: 30 });
+    const focusSpy = vi.spyOn(visibleController.terminal, 'focus');
+
+    const resume = terminalRegistry.suspendResize();
+    try {
+      visibleController.focus();
+      expect(focusSpy).toHaveBeenCalledOnce();
+      expect(visibleFitSpy).not.toHaveBeenCalled();
+      expect(invokeResizeSession).not.toHaveBeenCalled();
+    } finally {
+      resume();
+    }
+
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(visibleProposeSpy).toHaveBeenCalled();
+    expect(visibleFitSpy).toHaveBeenCalledOnce();
+    expect(invokeResizeSession).toHaveBeenCalledOnce();
+    expect(invokeResizeSession).toHaveBeenCalledWith('s-visible', 88, 30);
+    expect(hiddenProposeSpy).not.toHaveBeenCalled();
+    expect(hiddenFitSpy).not.toHaveBeenCalled();
+    terminalRegistry.disposeAll();
+  });
+
   it('retries the latest resize after a transient IPC failure', async () => {
     vi.useFakeTimers();
     const { invokeResizeSession } = await import('@/lib/ipc/tauri');

@@ -295,6 +295,7 @@ class TerminalControllerImpl implements TerminalController {
   private preferences: TerminalDisplayPreferences;
   private linkProviderDisposable?: IDisposable;
   private resizeHandler?: ReturnType<typeof createTerminalResizeHandler>;
+  private readonly isResizeSuspended: () => boolean;
   // Last size acknowledged by the pty resize command. The backend relays every resize as an
   // SSH window-change even when the size is unchanged, and the resulting
   // SIGWINCH makes the remote shell redraw its prompt — sometimes leaving
@@ -331,6 +332,7 @@ class TerminalControllerImpl implements TerminalController {
     removeFromRegistry: (sessionId: string) => void,
     preferences: TerminalDisplayPreferences,
     ptyInfo?: SessionPtyInfo,
+    isResizeSuspended: () => boolean = () => false,
   ) {
     this.sessionId = sessionId;
     this.setStatus = setStatus;
@@ -339,6 +341,7 @@ class TerminalControllerImpl implements TerminalController {
     this.requestReconnect = requestReconnect;
     this.removeFromRegistry = removeFromRegistry;
     this.preferences = preferences;
+    this.isResizeSuspended = isResizeSuspended;
     this.hasConnected = getStatus(sessionId) === 'connected';
 
     this.terminal = new Terminal({
@@ -1153,6 +1156,7 @@ class TerminalControllerImpl implements TerminalController {
       this.resizeHandler = createTerminalResizeHandler(
         this.terminal, this.fitAddon, this.container,
         (cols, rows) => this.sendResize(cols, rows),
+        this.isResizeSuspended,
       );
       this.resizeObserver = new ResizeObserver(this.resizeHandler.schedule);
       this.resizeObserver.observe(this.container);
@@ -1178,8 +1182,13 @@ class TerminalControllerImpl implements TerminalController {
 
   // Drop any scheduled resize frame so a disposed or rebound
   // controller never reflows or sends a resize IPC for a stale session.
-  private cancelPendingResize(): void {
+  cancelPendingResize(): void {
     this.resizeHandler?.cancel();
+  }
+
+  fitIfVisible(): void {
+    if (this.disposed || !this.host || this.container.offsetParent === null) return;
+    this.fit();
   }
 
   private cancelResizeRetry(): void {
@@ -1296,7 +1305,9 @@ class TerminalControllerImpl implements TerminalController {
 
   focus(): void {
     if (this.disposed) return;
-    this.fit();
+    if (!this.isResizeSuspended()) {
+      this.fit();
+    }
     try {
       this.terminal.focus();
     } catch {
@@ -1934,6 +1945,7 @@ interface TerminalRegistry {
   rebindSession(oldSessionId: string, newSessionId: string, ptyInfo?: SessionPtyInfo, options?: RebindSessionOptions): void;
   updateOptions(preferences: TerminalDisplayPreferences): void;
   refreshTheme(): void;
+  suspendResize(): () => void;
   dispose(sessionId: string): void;
   disposeAll(): void;
   subscribe(listener: () => void): () => void;
@@ -1941,11 +1953,16 @@ interface TerminalRegistry {
 
 // Agent event callbacks and mounted panes can outlive a module hot update.
 // Keep their registry identity shared with controllers created after that update.
-const retainedRegistry = import.meta.hot?.data?.terminalRegistry as TerminalRegistry | undefined;
+const retainedCandidate = import.meta.hot?.data?.terminalRegistry as Partial<TerminalRegistry> | undefined;
+const retainedRegistry = typeof retainedCandidate?.suspendResize === 'function'
+  ? (retainedCandidate as TerminalRegistry)
+  : undefined;
 export const terminalRegistry: TerminalRegistry = retainedRegistry ?? (() => {
-  const controllers = new Map<string, TerminalController>();
+  const controllers = new Map<string, TerminalControllerImpl>();
   const listeners = new Set<() => void>();
   let preferences = DEFAULT_TERMINAL_PREFERENCES;
+  let resizeSuspensionCount = 0;
+  const isResizeSuspended = (): boolean => resizeSuspensionCount > 0;
 
   const notify = (): void => {
     for (const listener of listeners) {
@@ -1985,6 +2002,7 @@ export const terminalRegistry: TerminalRegistry = retainedRegistry ?? (() => {
         },
         preferences,
         ptyInfo,
+        isResizeSuspended,
       );
       controllers.set(sessionId, controller);
       notify();
@@ -2016,6 +2034,25 @@ export const terminalRegistry: TerminalRegistry = retainedRegistry ?? (() => {
       for (const controller of controllers.values()) {
         controller.refreshTheme();
       }
+    },
+    suspendResize() {
+      resizeSuspensionCount += 1;
+      if (resizeSuspensionCount === 1) {
+        for (const controller of controllers.values()) {
+          controller.cancelPendingResize();
+        }
+      }
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        resizeSuspensionCount = Math.max(0, resizeSuspensionCount - 1);
+        if (resizeSuspensionCount === 0) {
+          for (const controller of controllers.values()) {
+            controller.fitIfVisible();
+          }
+        }
+      };
     },
     dispose(sessionId) {
       const controller = controllers.get(sessionId);
