@@ -516,7 +516,7 @@ export function ConnectionSudoPolicyDialog({
                       {t('connection.sudo.clearAll')}
                     </Button>
                   </div>
-                  <AlertDescription className="pl-[18px] text-xs leading-5 text-pretty text-muted-foreground">
+                  <AlertDescription className="pl-[18px] text-xs leading-5 text-muted-foreground">
                     {t('connection.sudo.rootOperationsBlocked')}
                   </AlertDescription>
                 </Alert>

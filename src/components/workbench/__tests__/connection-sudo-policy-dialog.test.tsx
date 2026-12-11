@@ -168,6 +168,7 @@ describe('ConnectionSudoPolicyDialog', () => {
     const alert = await screen.findByTestId('connection-sudo-root-operations-alert');
     expect(alert).toHaveTextContent('connection.sudo.rootOperationsBlockedTitle');
     expect(alert).toHaveTextContent('connection.sudo.rootOperationsBlocked');
+    expect(alert.querySelector('[data-slot="alert-description"]')).not.toHaveClass('text-pretty', 'text-balance');
     expect(alert.className).toContain('text-foreground');
     expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
 
