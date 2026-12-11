@@ -10,7 +10,7 @@ export type AppActionCardKind =
 
 export type AppProposalKind = 'connectionProfile' | 'portForward';
 
-export type AppHostToolKind = 'overview' | 'portForward';
+export type AppHostToolKind = 'overview' | 'portForward' | 'agentSecurity';
 
 export interface ConnectionProfileDraft {
   readonly name?: string;

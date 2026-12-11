@@ -418,10 +418,9 @@ export function useAiSessionController({
   const defaultAgentPermission = useAiSettingsStore((state) => state.agentPermissionMode);
   const terminalAgentPermission = useAgentPermissionStore((state) =>
     state.preferences[activeTerminalId ?? '']?.mode);
-  const rawPreferredAgentPermission = terminalAgentPermission ?? defaultAgentPermission;
-  const preferredAgentPermission = rawPreferredAgentPermission === 'fullAccess'
-    ? 'autoApproveReadOnly'
-    : rawPreferredAgentPermission;
+  const preferredAgentPermission = activeTerminal?.status === 'connected'
+    ? (terminalAgentPermission ?? defaultAgentPermission)
+    : 'autoApproveReadOnly';
   const provider = useMemo(() => {
     if (routeSnapshot) {
       if (!routeSnapshot.defaultSelection) return undefined;

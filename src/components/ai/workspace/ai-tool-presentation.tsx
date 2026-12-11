@@ -478,6 +478,7 @@ function localizedAppControlSummary(
       const hostTool = firstString(action, ['tool']) ?? firstString(input, ['hostTool']);
       if (hostTool === 'overview') return t('ai.workspace.tool.appNavigate.hostOverview');
       if (hostTool === 'portForward') return t('workbench.portForwards.title');
+      if (hostTool === 'agentSecurity') return t('workbench.connections.agentSecurity');
       return null;
     }
 

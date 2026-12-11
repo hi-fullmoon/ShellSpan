@@ -205,9 +205,21 @@ const Workbench: React.FC<WorkbenchProps> = ({
 
   const overviewProfileId = useWorkbenchToolsStore((state) => state.overviewProfileId);
   const closeHostOverview = useWorkbenchToolsStore((state) => state.closeHostOverview);
+  const pendingAgentSecurityRequest = useWorkbenchToolsStore((state) => state.pendingAgentSecurityRequest);
+  const consumeAgentSecurity = useWorkbenchToolsStore((state) => state.consumeAgentSecurity);
   const overviewProfile = overviewProfileId
     ? profiles.find((profile) => profile.id === overviewProfileId)
     : undefined;
+
+  useEffect(() => {
+    if (!pendingAgentSecurityRequest) return;
+    const profile = profiles.find((item) => item.id === pendingAgentSecurityRequest.profileId)
+      ?? useProfileStore.getState().getProfile(pendingAgentSecurityRequest.profileId);
+    consumeAgentSecurity(pendingAgentSecurityRequest.token);
+    if (!profile) return;
+    setActiveTab('connections');
+    openEditDrawer(profile, 'agentSecurity');
+  }, [consumeAgentSecurity, openEditDrawer, pendingAgentSecurityRequest, profiles, setActiveTab]);
 
   useEffect(() => {
     const handleConnectProfile = (event: Event): void => {

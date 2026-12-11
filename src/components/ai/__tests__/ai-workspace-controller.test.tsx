@@ -320,6 +320,27 @@ it('uses remembered Agent controls for new sessions while historical sessions ke
   })));
 });
 
+it('displays and submits the persisted settings default permission including fullAccess', async () => {
+  connectedTerminal();
+  useAiSettingsStore.setState({ agentPermissionMode: 'fullAccess' });
+  useAgentPermissionStore.setState({ preferences: {}, bindings: {} });
+  const agent = adapter({
+    submit: vi.fn(async (_sessionId, input) => ({
+      sessionId: 'agent-persisted-full', clientOperationId: input.clientOperationId, mode: input.mode,
+    })),
+  });
+  const { result } = renderHook(() => useAiSessionController({ scope: 'terminal', adapter: agent }));
+
+  expect(result.current.selectedPermission).toBe('fullAccess');
+
+  act(() => { result.current.setDraft('Deploy the release'); result.current.submit('primary'); });
+  await waitFor(() => expect(agent.submit).toHaveBeenCalledWith(null, expect.objectContaining({
+    create: expect.objectContaining({ request: expect.objectContaining({
+      permissionMode: 'operator',
+    }) }),
+  })));
+});
+
 it('displays and submits the persisted non-elevated permission preference without inheriting fullAccess globally', async () => {
   connectedTerminal();
   useAiSettingsStore.setState({ agentPermissionMode: 'requestApproval' });

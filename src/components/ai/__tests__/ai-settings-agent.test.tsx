@@ -3,7 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AiSettingsSection } from '../ai-settings-section';
+import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
+import { useTerminalStore } from '@/stores/terminalStore';
 
 const mocks = vi.hoisted(() => ({
   archive: vi.fn(),
@@ -35,6 +37,8 @@ vi.mock('@/hooks/useI18n', () => ({
 }));
 
 const initialSettings = useAiSettingsStore.getState();
+const initialTerminalState = useTerminalStore.getState();
+const initialPermissionState = useAgentPermissionStore.getState();
 const activeSession = {
   ended: false,
   archived: false,
@@ -62,6 +66,8 @@ describe('Agent Session settings', () => {
       failedCount: 0,
     });
     useAiSettingsStore.setState(initialSettings, true);
+    useTerminalStore.setState(initialTerminalState, true);
+    useAgentPermissionStore.setState(initialPermissionState, true);
   });
 
   it('uses one Agent sandbox switch for local and SSH sandboxing', () => {
@@ -74,6 +80,62 @@ describe('Agent Session settings', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'false');
     fireEvent.click(toggle);
     expect(save).toHaveBeenCalledWith(true);
+  });
+
+  it('configures the default permission mode with readable labels, hydration guard, and Full access confirmation', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<AiSettingsSection />);
+    const select = screen.getByRole('combobox', { name: 'settings.ai.agent.defaultPermission' });
+    expect(select).toBeDisabled();
+    expect(select).toHaveTextContent('agent.permission.autoApproveReadOnly');
+    expect(select).toHaveAccessibleDescription('settings.ai.agent.defaultPermissionDescription');
+
+    useTerminalStore.getState().addSession({
+      sessionId: 'term-untouched', title: 'Untouched', host: 'a.example.com', port: 22, username: 'op',
+    }, 'profile-a');
+    useTerminalStore.getState().setStatus('term-untouched', { sessionId: 'term-untouched', status: 'connected' });
+    useTerminalStore.getState().addSession({
+      sessionId: 'term-override', title: 'Override', host: 'b.example.com', port: 22, username: 'op',
+    }, 'profile-b');
+    useTerminalStore.getState().setStatus('term-override', { sessionId: 'term-override', status: 'connected' });
+    useAgentPermissionStore.getState().setMode('term-override', 'requestApproval');
+
+    useAiSettingsStore.setState({ initialized: true });
+    rerender(<AiSettingsSection />);
+    expect(select).toBeEnabled();
+
+    await user.click(select);
+    await user.click(await screen.findByRole('option', { name: 'agent.permission.requestApproval' }));
+    await waitFor(() => expect(useAiSettingsStore.getState().agentPermissionMode).toBe('requestApproval'));
+    expect(useAiSettingsStore.getState().agentPermissionFullAccessConfirmed).toBe(false);
+    expect(select).toHaveTextContent('agent.permission.requestApproval');
+    expect(useAgentPermissionStore.getState().getMode('term-untouched')).toBe('requestApproval');
+
+    await user.click(select);
+    await user.click(await screen.findByRole('option', { name: 'agent.permission.fullAccess' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('settings.ai.agent.defaultPermissionFullAccessTitle');
+    expect(dialog).toHaveTextContent('settings.ai.agent.defaultPermissionFullAccessDescription');
+    expect(dialog.querySelector('.lucide-shield-alert')).toBeInTheDocument();
+    expect(useAiSettingsStore.getState().agentPermissionMode).toBe('requestApproval');
+
+    await user.click(screen.getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(useAiSettingsStore.getState().agentPermissionMode).toBe('requestApproval');
+
+    await user.click(select);
+    await user.click(await screen.findByRole('option', { name: 'agent.permission.fullAccess' }));
+    const confirmButton = await screen.findByRole('button', {
+      name: 'settings.ai.agent.defaultPermissionFullAccessConfirm',
+    });
+    expect(confirmButton).toHaveClass('h-8', 'bg-app-warning');
+    await user.click(confirmButton);
+
+    await waitFor(() => expect(useAiSettingsStore.getState().agentPermissionMode).toBe('fullAccess'));
+    expect(useAiSettingsStore.getState().agentPermissionFullAccessConfirmed).toBe(true);
+    expect(select).toHaveTextContent('agent.permission.fullAccess');
+    expect(useAgentPermissionStore.getState().getMode('term-untouched')).toBe('fullAccess');
+    expect(useAgentPermissionStore.getState().getMode('term-override')).toBe('requestApproval');
   });
 
   it('configures the running input behavior with readable labels in Agent settings', async () => {

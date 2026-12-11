@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Workbench from '../index';
 import { useAppStore } from '@/stores/appStore';
 import { useProfileStore } from '@/stores/profileStore';
+import { useWorkbenchToolsStore } from '@/stores/workbenchToolsStore';
 import type { ConnectionProfile } from '@/types';
 
 vi.mock('@/hooks/useI18n', () => ({
@@ -56,12 +57,21 @@ vi.mock('../connection-list', () => ({
 }));
 
 vi.mock('../connection-form-drawer', () => ({
-  ConnectionFormDrawer: ({ open, initial }: { open: boolean; initial?: ConnectionProfile }) => (
+  ConnectionFormDrawer: ({
+    open,
+    initial,
+    initialTab,
+  }: {
+    open: boolean;
+    initial?: ConnectionProfile;
+    initialTab?: string;
+  }) => (
     open ? (
       <div
         data-testid="connection-form-drawer"
         data-profile-id={initial?.id}
         data-password={initial?.password}
+        data-initial-tab={initialTab}
       />
     ) : null
   ),
@@ -76,11 +86,13 @@ vi.mock('../connection-import-dialog', () => ({ ConnectionImportDialog: () => nu
 
 const initialAppState = useAppStore.getState();
 const initialProfileState = useProfileStore.getState();
+const initialWorkbenchToolsState = useWorkbenchToolsStore.getState();
 
 describe('Workbench new connection request', () => {
   beforeEach(() => {
     useAppStore.setState(initialAppState, true);
     useProfileStore.setState(initialProfileState, true);
+    useWorkbenchToolsStore.setState(initialWorkbenchToolsState, true);
   });
 
   it('opens the connection form and consumes a request from another section', async () => {
@@ -134,5 +146,38 @@ describe('Workbench new connection request', () => {
         'saved-secret',
       );
     });
+  });
+
+  it('consumes pendingAgentSecurityRequest and opens the connection drawer on Agent Security tab', async () => {
+    const storedProfile: ConnectionProfile = {
+      id: 'profile-sec-1',
+      name: 'Production',
+      host: '175.178.66.45',
+      port: 22,
+      username: 'root',
+      authMethod: 'password',
+      password: 'saved-secret',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const ensurePassword = vi.fn().mockResolvedValue(storedProfile);
+    useProfileStore.setState({
+      profiles: [storedProfile],
+      initialized: true,
+      ensurePassword,
+    });
+
+    render(<Workbench />);
+
+    act(() => {
+      useWorkbenchToolsStore.getState().requestAgentSecurity(storedProfile.id);
+    });
+
+    await waitFor(() => {
+      const drawer = screen.getByTestId('connection-form-drawer');
+      expect(drawer).toHaveAttribute('data-profile-id', storedProfile.id);
+      expect(drawer).toHaveAttribute('data-initial-tab', 'agentSecurity');
+    });
+    expect(useWorkbenchToolsStore.getState().pendingAgentSecurityRequest).toBeNull();
   });
 });

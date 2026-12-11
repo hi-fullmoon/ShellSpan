@@ -245,6 +245,9 @@ export function dispatchAppAction(
       if (action.tool === 'portForward') {
         tools.selectPortForwardProfile(action.profileId);
         app.setActiveWorkbenchTab('portForwards');
+      } else if (action.tool === 'agentSecurity') {
+        tools.requestAgentSecurity(action.profileId);
+        app.setActiveWorkbenchTab('connections');
       } else {
         tools.openHostOverview(action.profileId);
         app.setActiveWorkbenchTab('connections');

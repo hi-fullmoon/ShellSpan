@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArchiveIcon,
   ServerIcon,
+  ShieldAlertIcon,
   Trash2Icon,
 } from 'lucide-react';
 import { BADGE_TONES, Badge } from '@/components/ui/badge';
@@ -34,6 +35,7 @@ import { type AgentSandboxNetworkMode, useAiSettingsStore } from '@/stores/aiSet
 import { validateSandboxAllowlistInput } from '@/lib/terminal/sandbox-terminal';
 import { useLlmRoutesStore } from '@/stores/llmRoutesStore';
 import type { AiProviderPreset } from '@/types/ai';
+import type { AgentPermissionMode } from '@/types/agent-approval';
 import {
   AnthropicBrandIcon,
   DeepSeekBrandIcon,
@@ -102,8 +104,11 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
   const setDefaultProvider = useAiSettingsStore((state) => state.setDefaultProvider);
   const contextLines = useAiSettingsStore((state) => state.contextLines);
   const setContextLines = useAiSettingsStore((state) => state.setContextLines);
+  const agentPermissionMode = useAiSettingsStore((state) => state.agentPermissionMode);
+  const setAgentPermissionMode = useAiSettingsStore((state) => state.setAgentPermissionMode);
   const agentBusyPreference = useAiSettingsStore((state) => state.agentBusyPreference);
   const setAgentBusyPreference = useAiSettingsStore((state) => state.setAgentBusyPreference);
+  const permissionModeControlId = React.useId();
   const busyPreferenceControlId = React.useId();
   const sandboxControlId = React.useId();
   const sandboxNetworkControlId = React.useId();
@@ -126,6 +131,14 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
       value: String(count),
       label: t('settings.ai.contextLinesValue', { count }),
     })),
+    [t],
+  );
+  const permissionModeItems = useMemo<{ value: AgentPermissionMode; label: string }[]>(
+    () => [
+      { value: 'autoApproveReadOnly', label: t('agent.permission.autoApproveReadOnly') },
+      { value: 'requestApproval', label: t('agent.permission.requestApproval') },
+      { value: 'fullAccess', label: t('agent.permission.fullAccess') },
+    ],
     [t],
   );
   const busyPreferenceItems = useMemo<{ value: AiBusyPreference; label: string }[]>(
@@ -234,6 +247,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [agentActionBusy, setAgentActionBusy] = useState(false);
+  const [fullAccessDefaultOpen, setFullAccessDefaultOpen] = useState(false);
   const [clearAgentOpen, setClearAgentOpen] = useState(false);
   const [recordsOpen, setRecordsOpen] = useState(false);
   const [skillsOpen, setSkillsOpen] = useState(false);
@@ -445,6 +459,48 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
 
       {nativeRouteMode && (
         <SettingsGroup title={t('settings.ai.agent.title')}>
+          <SettingRow
+            controlId={permissionModeControlId}
+            label={t('settings.ai.agent.defaultPermission')}
+            description={t('settings.ai.agent.defaultPermissionDescription')}
+            descriptionId={`${permissionModeControlId}-description`}
+          >
+            <Select
+              items={permissionModeItems}
+              value={agentPermissionMode}
+              disabled={!preferencesReady}
+              onValueChange={(value) => {
+                if (value !== 'autoApproveReadOnly' && value !== 'requestApproval' && value !== 'fullAccess') return;
+                if (value === agentPermissionMode) return;
+                if (value === 'fullAccess') {
+                  setFullAccessDefaultOpen(true);
+                  return;
+                }
+                setAgentPermissionMode(value);
+                useAgentPermissionStore.getState().applyDefaultMode(value);
+              }}
+            >
+              <SelectTrigger
+                id={permissionModeControlId}
+                variant="ghost"
+                size="sm"
+                className="max-w-full"
+                aria-label={t('settings.ai.agent.defaultPermission')}
+                aria-describedby={`${permissionModeControlId}-description`}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end" alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {permissionModeItems.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </SettingRow>
           <SettingRow
             controlId={busyPreferenceControlId}
             label={t('settings.ai.agent.busyPreference')}
@@ -735,6 +791,24 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
         mediaVariant="destructive"
         onConfirm={() => void handleDeleteProvider()}
         buttonSize="sm"
+      />
+
+      <ConfirmationDialog
+        textOnlyActions
+        open={fullAccessDefaultOpen}
+        onOpenChange={setFullAccessDefaultOpen}
+        title={t('settings.ai.agent.defaultPermissionFullAccessTitle')}
+        description={t('settings.ai.agent.defaultPermissionFullAccessDescription')}
+        confirmLabel={t('settings.ai.agent.defaultPermissionFullAccessConfirm')}
+        confirmVariant="warning"
+        media={<ShieldAlertIcon />}
+        mediaVariant="warning"
+        buttonSize="sm"
+        onConfirm={() => {
+          setFullAccessDefaultOpen(false);
+          setAgentPermissionMode('fullAccess');
+          useAgentPermissionStore.getState().applyDefaultMode('fullAccess');
+        }}
       />
 
       <ConfirmationDialog

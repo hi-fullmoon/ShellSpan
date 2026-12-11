@@ -323,4 +323,20 @@ describe('app-actions registry', () => {
       registrySpy.mockRestore();
     }
   });
+
+  it('dispatches openHostTool(agentSecurity) to workbench connections and queues security drawer', () => {
+    const dedupe = new AppActionDedupeSet();
+    useWorkbenchToolsStore.setState({ pendingAgentSecurityRequest: null });
+    const secResult = dispatchAppAction(
+      { type: 'openHostTool', profileId: SAMPLE_PROFILE.id, tool: 'agentSecurity' },
+      { source: 'agent', actionId: 'act-agent-sec' },
+      dedupe,
+    );
+    expect(secResult).toEqual({ status: 'applied', exitedFocusMode: false });
+    expect(useAppStore.getState().activeSection).toBe('workbench');
+    expect(useAppStore.getState().activeWorkbenchTab).toBe('connections');
+    expect(useWorkbenchToolsStore.getState().pendingAgentSecurityRequest).toMatchObject({
+      profileId: SAMPLE_PROFILE.id,
+    });
+  });
 });

@@ -337,6 +337,26 @@ describe('App control tool presentation', () => {
       rerender(
         <AiToolRow
           node={createToolNode({
+            key: 'tool-app-nav-agent-security',
+            input: { target: 'hostTool', profileId: 'prof-secret-id', hostTool: 'agentSecurity' },
+            output: {
+              actionId: 'app-act-sec',
+              cardId: 'app-card-sec',
+              cardKind: 'hostTool',
+              title: 'Open Agent Security (Prod)',
+              subtitle: 'prof-secret-id',
+              action: { type: 'openHostTool', profileId: 'prof-secret-id', tool: 'agentSecurity' },
+            },
+            summary: 'Dispatched UI navigation: Open Agent Security (Prod) (prof-secret-id)',
+          })}
+        />,
+      );
+      expect(container.querySelector('.ai-disclosure-summary')).toHaveTextContent('Agent 安全');
+      expect(container.querySelector('.ai-disclosure-summary')?.textContent).not.toContain('prof-secret-id');
+
+      rerender(
+        <AiToolRow
+          node={createToolNode({
             key: 'tool-app-nav-sftp',
             input: { target: 'sftpPath', profileId: 'prof-1', path: '/var/log/nginx' },
             output: {

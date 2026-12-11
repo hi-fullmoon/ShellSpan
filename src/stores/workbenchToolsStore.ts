@@ -16,15 +16,23 @@ export interface PendingPortForwardDraft {
   readonly draft: PortForwardInitialDraft;
 }
 
+export interface PendingAgentSecurityRequest {
+  readonly token: number;
+  readonly profileId: string;
+}
+
 interface WorkbenchToolsState {
   portForwardProfileId: string;
   overviewProfileId: string | null;
   pendingPortForwardDraft: PendingPortForwardDraft | null;
+  pendingAgentSecurityRequest: PendingAgentSecurityRequest | null;
   selectPortForwardProfile: (profileId: string) => void;
   openHostOverview: (profileId: string) => void;
   closeHostOverview: () => void;
   requestPortForwardDraft: (profileId: string, draft: PortForwardInitialDraft) => void;
   consumePortForwardDraft: (token: number) => void;
+  requestAgentSecurity: (profileId: string) => void;
+  consumeAgentSecurity: (token: number) => void;
 }
 
 let nextDraftToken = 1;
@@ -33,6 +41,7 @@ export const useWorkbenchToolsStore = create<WorkbenchToolsState>()((set) => ({
   portForwardProfileId: 'all',
   overviewProfileId: null,
   pendingPortForwardDraft: null,
+  pendingAgentSecurityRequest: null,
 
   selectPortForwardProfile: (portForwardProfileId) => set({ portForwardProfileId }),
   openHostOverview: (overviewProfileId) => set({ overviewProfileId }),
@@ -48,6 +57,17 @@ export const useWorkbenchToolsStore = create<WorkbenchToolsState>()((set) => ({
   consumePortForwardDraft: (token) => set((state) => (
     state.pendingPortForwardDraft?.token === token
       ? { pendingPortForwardDraft: null }
+      : state
+  )),
+  requestAgentSecurity: (profileId) => set({
+    pendingAgentSecurityRequest: {
+      token: nextDraftToken++,
+      profileId,
+    },
+  }),
+  consumeAgentSecurity: (token) => set((state) => (
+    state.pendingAgentSecurityRequest?.token === token
+      ? { pendingAgentSecurityRequest: null }
       : state
   )),
 }));
