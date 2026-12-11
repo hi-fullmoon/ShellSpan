@@ -86,6 +86,14 @@ try {
       const breadcrumbBox = await page.locator('#root > div').boundingBox();
       assert.ok(breadcrumbBox, 'Breadcrumb container must have a bounding box');
       await page.mouse.click(breadcrumbBox.x + breadcrumbBox.width - 8, breadcrumbBox.y + breadcrumbBox.height / 2);
+      assert.equal(await page.getByRole('textbox').count(), 0, 'Single-clicking empty path bar space must not enter edit mode');
+      const editClickX = breadcrumbBox.x + breadcrumbBox.width - 16;
+      const editClickY = breadcrumbBox.y + breadcrumbBox.height / 2;
+      await page.mouse.move(editClickX, editClickY);
+      await page.mouse.down({ clickCount: 1 });
+      await page.mouse.up({ clickCount: 1 });
+      await page.mouse.down({ clickCount: 2 });
+      await page.mouse.up({ clickCount: 2 });
       const pathInput = page.getByRole('textbox');
       await pathInput.waitFor({ state: 'visible', timeout: 3000 });
       const focusStyles = await pathInput.evaluate((input) => {
@@ -102,6 +110,22 @@ try {
         focused: true,
         outlineStyle: 'none',
         hasVisibleBoxShadow: false,
+      });
+      // An immediate follow-up click (detail=3) after double-clicking into edit mode
+      // must collapse the initial select-all to a visible caret instead of re-selecting all.
+      await page.mouse.down({ clickCount: 3 });
+      await page.mouse.up({ clickCount: 3 });
+      const caretAfterImmediateClick = await pathInput.evaluate((input) => ({
+        focused: input === document.activeElement,
+        selectionStart: input.selectionStart,
+        selectionEnd: input.selectionEnd,
+        length: input.value.length,
+      }));
+      assert.deepEqual(caretAfterImmediateClick, {
+        focused: true,
+        selectionStart: directory.length,
+        selectionEnd: directory.length,
+        length: directory.length,
       });
       assert.deepEqual(pageErrors, []);
     } finally {

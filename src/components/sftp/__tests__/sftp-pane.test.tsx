@@ -1266,7 +1266,7 @@ describe('SftpPane', () => {
     onSelectedPathsChange.mockClear();
 
     const pathBar = container.querySelector('[data-slot="sftp-path-bar"]')!;
-    const breadcrumbContainer = pathBar.querySelector('.cursor-text')!;
+    const breadcrumbContainer = pathBar.querySelector('[data-slot="path-breadcrumb"]')!;
     fireEvent.doubleClick(breadcrumbContainer);
     const input = pathBar.querySelector('input')!;
     fireEvent.change(input, { target: { value: '/Users/zhengbiwen1' } });
@@ -1284,7 +1284,7 @@ describe('SftpPane', () => {
     expect(screen.getByRole('button', { name: 'sftp.nav.forward' })).toBeDisabled();
     expect(onSelectedPathsChange).not.toHaveBeenCalled();
 
-    fireEvent.doubleClick(pathBar.querySelector('.cursor-text')!);
+    fireEvent.doubleClick(pathBar.querySelector('[data-slot="path-breadcrumb"]')!);
     const secondInput = pathBar.querySelector('input')!;
     fireEvent.change(secondInput, { target: { value: '/Users/zhengbiwen/.zshrc' } });
     fireEvent.keyDown(secondInput, { key: 'Enter' });
@@ -1341,7 +1341,7 @@ describe('SftpPane', () => {
     expect(await screen.findByTestId('entry-app')).toBeInTheDocument();
 
     const pathBar = container.querySelector('[data-slot="sftp-path-bar"]')!;
-    fireEvent.doubleClick(pathBar.querySelector('.cursor-text')!);
+    fireEvent.doubleClick(pathBar.querySelector('[data-slot="path-breadcrumb"]')!);
     const firstRemoteInput = pathBar.querySelector('input')!;
     fireEvent.change(firstRemoteInput, { target: { value: '/home/tester1' } });
     fireEvent.keyDown(firstRemoteInput, { key: 'Enter' });
@@ -1354,7 +1354,7 @@ describe('SftpPane', () => {
     expect(useSftpStore.getState().connections[0]!.remoteError).toBeUndefined();
 
     // Connection-level failure still shows the full-pane error overlay and Retry targets /var/log, not /home/tester.
-    fireEvent.doubleClick(pathBar.querySelector('.cursor-text')!);
+    fireEvent.doubleClick(pathBar.querySelector('[data-slot="path-breadcrumb"]')!);
     const secondRemoteInput = pathBar.querySelector('input')!;
     fireEvent.change(secondRemoteInput, { target: { value: '/var/log' } });
     fireEvent.keyDown(secondRemoteInput, { key: 'Enter' });
@@ -1411,7 +1411,7 @@ describe('SftpPane', () => {
     expect(await screen.findByTestId('entry-app')).toBeInTheDocument();
 
     const pathBar = container.querySelector('[data-slot="sftp-path-bar"]')!;
-    fireEvent.doubleClick(pathBar.querySelector('.cursor-text')!);
+    fireEvent.doubleClick(pathBar.querySelector('[data-slot="path-breadcrumb"]')!);
     const input = pathBar.querySelector('input')!;
     fireEvent.change(input, { target: { value: '/var/secure' } });
     fireEvent.keyDown(input, { key: 'Enter' });
@@ -1455,7 +1455,7 @@ describe('SftpPane', () => {
 
     // Fail navigating to /var/log so failedTargetPathRef is set to /var/log.
     const pathBar = container.querySelector('[data-slot="sftp-path-bar"]')!;
-    fireEvent.doubleClick(pathBar.querySelector('.cursor-text')!);
+    fireEvent.doubleClick(pathBar.querySelector('[data-slot="path-breadcrumb"]')!);
     const input = pathBar.querySelector('input')!;
     fireEvent.change(input, { target: { value: '/var/log' } });
     fireEvent.keyDown(input, { key: 'Enter' });

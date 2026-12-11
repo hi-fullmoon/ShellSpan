@@ -265,10 +265,46 @@ describe('PathBreadcrumb', () => {
     expect(screen.queryByRole('button', { name: '...' })).not.toBeInTheDocument();
   });
 
-  it('starts editing when clicking the empty background of the path bar', () => {
+  it('requires double-clicking the empty background of the path bar to start editing', () => {
+    const { container } = render(<PathBreadcrumb path="/home/tester" onNavigate={vi.fn()} />);
+    const breadcrumb = container.firstChild as HTMLElement;
+
+    fireEvent.click(breadcrumb);
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+
+    fireEvent.doubleClick(breadcrumb);
+    expect(screen.getByRole('textbox')).toHaveValue('/home/tester');
+  });
+
+  it('does not reset draft text when double-clicking inside the path input while editing', () => {
     const { container } = render(<PathBreadcrumb path="/home/tester" onNavigate={vi.fn()} />);
 
-    fireEvent.click(container.firstChild as HTMLElement);
-    expect(screen.getByRole('textbox')).toHaveValue('/home/tester');
+    fireEvent.doubleClick(container.firstChild as HTMLElement);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: '/home/tester/draft' } });
+    fireEvent.doubleClick(input);
+
+    expect(screen.getByRole('textbox')).toHaveValue('/home/tester/draft');
+  });
+
+  it('collapses selection to a caret on an immediate follow-up click after double-clicking into edit mode', () => {
+    const path = '/home/admin/todo-app-ts/src';
+    const { container } = render(<PathBreadcrumb path={path} onNavigate={vi.fn()} />);
+
+    fireEvent.doubleClick(container.firstChild as HTMLElement);
+    const input = screen.getByRole('textbox') as HTMLInputElement;
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe(path.length);
+
+    const trailingClick = new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail: 3 });
+    fireEvent(input, trailingClick);
+    expect(trailingClick.defaultPrevented).toBe(true);
+    expect(input.selectionStart).toBe(path.length);
+    expect(input.selectionEnd).toBe(path.length);
+
+    // Later triple-clicks while editing should behave normally.
+    const laterTripleClick = new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail: 3 });
+    fireEvent(input, laterTripleClick);
+    expect(laterTripleClick.defaultPrevented).toBe(false);
   });
 });

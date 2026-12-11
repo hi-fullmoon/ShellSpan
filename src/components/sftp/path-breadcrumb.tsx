@@ -106,6 +106,7 @@ export const PathBreadcrumb = React.forwardRef<PathBreadcrumbHandle, PathBreadcr
   const [visibleLeadingCount, setVisibleLeadingCount] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const measurementRef = useRef<HTMLDivElement>(null);
+  const suppressTrailingMultiClickRef = useRef(false);
 
   const parsedPath = useMemo(
     () => (pathKind === 'local' ? parsePortablePath(path) : parsePosixPath(path)),
@@ -154,6 +155,7 @@ export const PathBreadcrumb = React.forwardRef<PathBreadcrumbHandle, PathBreadcr
   }, [containerWidth, measurementWidth, segments]);
 
   const startEditing = useCallback((): void => {
+    suppressTrailingMultiClickRef.current = false;
     setEditValue(path);
     setIsEditing(true);
   }, [path]);
@@ -161,6 +163,7 @@ export const PathBreadcrumb = React.forwardRef<PathBreadcrumbHandle, PathBreadcr
   useImperativeHandle(ref, () => ({ startEditing }), [startEditing]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
+    suppressTrailingMultiClickRef.current = false;
     if (e.key === 'Enter') {
       e.preventDefault();
       setIsEditing(false);
@@ -173,6 +176,7 @@ export const PathBreadcrumb = React.forwardRef<PathBreadcrumbHandle, PathBreadcr
   };
 
   const handleBlur = (): void => {
+    suppressTrailingMultiClickRef.current = false;
     setIsEditing(false);
     setEditValue(path);
   };
@@ -180,17 +184,23 @@ export const PathBreadcrumb = React.forwardRef<PathBreadcrumbHandle, PathBreadcr
   return (
     <div
       ref={containerRef}
+      data-slot="path-breadcrumb"
       className={cn(
         'relative flex h-8 min-w-0 items-center gap-1 overflow-hidden rounded-md border border-app-border bg-app-surface px-2 text-xs',
-        !isEditing && 'cursor-text',
         className,
       )}
-      onClick={(event) => {
-        if (!isEditing && event.target === event.currentTarget) {
-          startEditing();
+      onMouseDown={(event) => {
+        if (isEditing && event.target === event.currentTarget) {
+          event.preventDefault();
         }
       }}
-      onDoubleClick={startEditing}
+      onDoubleClick={() => {
+        if (!isEditing) {
+          suppressTrailingMultiClickRef.current = true;
+          setEditValue(path);
+          setIsEditing(true);
+        }
+      }}
     >
       <div
         ref={measurementRef}
@@ -218,11 +228,20 @@ export const PathBreadcrumb = React.forwardRef<PathBreadcrumbHandle, PathBreadcr
         <Input
           value={editValue}
           onChange={(e) => setEditValue(e.target.value)}
+          onMouseDown={(e) => {
+            if (!suppressTrailingMultiClickRef.current) return;
+            suppressTrailingMultiClickRef.current = false;
+            if (e.detail >= 3) {
+              e.preventDefault();
+              const end = e.currentTarget.value.length;
+              e.currentTarget.setSelectionRange(end, end);
+            }
+          }}
           onKeyDown={handleKeyDown}
           onBlur={handleBlur}
           autoFocus
           onFocus={(e) => e.target.select()}
-          className="h-6 w-full rounded-none border-0 bg-transparent px-0 py-0 text-xs leading-none shadow-none outline-none! focus-visible:outline-none!"
+          className="h-full w-full rounded-none border-0 bg-transparent px-0 py-0 text-xs leading-none shadow-none outline-none! focus-visible:outline-none!"
         />
       ) : (
         <>
