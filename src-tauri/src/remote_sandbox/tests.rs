@@ -908,6 +908,40 @@ fn staged_deploy_script_path_validation_and_output_parsing_enforce_strict_bounda
         format_staged_deploy_command("/tmp/shellspan-sandbox-setup.aB3x9K", false).unwrap(),
         "sh /tmp/shellspan-sandbox-setup.aB3x9K"
     );
+    assert_eq!(
+        format_staged_su_command("/tmp/shellspan-sandbox-setup.aB3x9K").unwrap(),
+        "su - root -c 'sh /tmp/shellspan-sandbox-setup.aB3x9K'"
+    );
+    assert!(format_staged_su_command("/tmp/other;whoami").is_err());
+
+    assert!(parse_stage_sudo_binary(
+        "PATH=/tmp/shellspan-sandbox-setup.Ab12Cd\nUID=1000\nSUDO_BIN=1\n"
+    ));
+    assert!(!parse_stage_sudo_binary(
+        "PATH=/tmp/shellspan-sandbox-setup.Ab12Cd\nUID=1000\nSUDO_BIN=0\n"
+    ));
+    assert!(parse_stage_sudo_binary(
+        "PATH=/tmp/shellspan-sandbox-setup.Ab12Cd\nUID=1000\n"
+    ));
+
+    assert_eq!(
+        build_staged_deploy_commands("/tmp/shellspan-sandbox-setup.aB3x9K", false, false).unwrap(),
+        ("sh /tmp/shellspan-sandbox-setup.aB3x9K".to_owned(), None)
+    );
+    assert_eq!(
+        build_staged_deploy_commands("/tmp/shellspan-sandbox-setup.aB3x9K", true, true).unwrap(),
+        (
+            "sudo sh /tmp/shellspan-sandbox-setup.aB3x9K".to_owned(),
+            Some("su - root -c 'sh /tmp/shellspan-sandbox-setup.aB3x9K'".to_owned()),
+        )
+    );
+    assert_eq!(
+        build_staged_deploy_commands("/tmp/shellspan-sandbox-setup.aB3x9K", true, false).unwrap(),
+        (
+            "su - root -c 'sh /tmp/shellspan-sandbox-setup.aB3x9K'".to_owned(),
+            None,
+        )
+    );
 
     assert_eq!(
         parse_stage_deploy_script_output(
@@ -1091,6 +1125,7 @@ fn sandbox_failure_reason_wire_decoding_and_profile_username_serialization() {
             "userNamespaceUnavailable",
             SandboxFailureReason::UserNamespaceUnavailable,
         ),
+        ("executorOutdated", SandboxFailureReason::ExecutorOutdated),
         (
             "sandboxLaunchFailed",
             SandboxFailureReason::SandboxLaunchFailed,
@@ -1101,6 +1136,37 @@ fn sandbox_failure_reason_wire_decoding_and_profile_username_serialization() {
         assert_eq!(serde_json::to_value(expected).unwrap(), json!(wire));
     }
     assert_eq!(SandboxFailureReason::from_wire("unknownReason"), None);
+
+    assert_eq!(
+        fallback_l3_failure_reason("root", false),
+        SandboxFailureReason::RootAccountUnsupported
+    );
+    assert_eq!(
+        fallback_l3_failure_reason("admin", false),
+        SandboxFailureReason::ExecutorOutdated
+    );
+    assert_eq!(
+        fallback_l3_failure_reason("admin", true),
+        SandboxFailureReason::SandboxLaunchFailed
+    );
+
+    let legacy_executor: Reply = serde_json::from_str(
+        r#"{"type":"executor","version":1,"linux":true,"bubblewrap":"available","packageManager":null,"pidNamespace":"pid:[1]","netNamespace":"net:[2]"}"#,
+    )
+    .unwrap();
+    match legacy_executor {
+        Reply::Executor { diagnostics, .. } => assert!(!diagnostics),
+        other => panic!("unexpected reply: {other:?}"),
+    }
+
+    let modern_executor: Reply = serde_json::from_str(
+        r#"{"type":"executor","version":1,"linux":true,"bubblewrap":"available","diagnostics":true,"packageManager":null,"pidNamespace":"pid:[1]","netNamespace":"net:[2]"}"#,
+    )
+    .unwrap();
+    match modern_executor {
+        Reply::Executor { diagnostics, .. } => assert!(diagnostics),
+        other => panic!("unexpected reply: {other:?}"),
+    }
 
     let legacy_probe: Reply =
         serde_json::from_str(r#"{"type":"probe","passed":["sandboxStart"]}"#).unwrap();

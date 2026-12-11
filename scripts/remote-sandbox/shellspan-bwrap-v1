@@ -400,6 +400,7 @@ def run():
             except (OSError, subprocess.SubprocessError):
                 bubblewrap = "unusable"
         reply(type="executor", version=1, linux=linux, bubblewrap=bubblewrap,
+              diagnostics=True,
               packageManager=package_manager() if linux and bubblewrap == "missing" else None,
               pidNamespace=os.readlink("/proc/self/ns/pid") if linux else None,
               netNamespace=os.readlink("/proc/self/ns/net") if linux else None)

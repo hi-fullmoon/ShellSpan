@@ -676,6 +676,7 @@ export type SandboxFailureReason =
   | 'rootfsIncomplete'
   | 'seccompUnavailable'
   | 'userNamespaceUnavailable'
+  | 'executorOutdated'
   | 'sandboxLaunchFailed';
 
 export interface SandboxTestResult {
@@ -703,6 +704,7 @@ export interface SandboxStagedDeployScript {
   remotePath: string;
   command: string;
   requiresSudo: boolean;
+  fallbackCommand?: string;
 }
 
 export interface RemoteFileEntry {

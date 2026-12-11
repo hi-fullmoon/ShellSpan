@@ -502,6 +502,8 @@ enum Reply {
         version: u32,
         linux: bool,
         bubblewrap: Bubblewrap,
+        #[serde(default)]
+        diagnostics: bool,
         package_manager: Option<String>,
         pid_namespace: Option<String>,
         net_namespace: Option<String>,
@@ -730,6 +732,7 @@ pub(crate) enum SandboxFailureReason {
     RootfsIncomplete,
     SeccompUnavailable,
     UserNamespaceUnavailable,
+    ExecutorOutdated,
     SandboxLaunchFailed,
 }
 
@@ -745,15 +748,30 @@ impl SandboxFailureReason {
             "rootfsIncomplete" => Some(Self::RootfsIncomplete),
             "seccompUnavailable" => Some(Self::SeccompUnavailable),
             "userNamespaceUnavailable" => Some(Self::UserNamespaceUnavailable),
+            "executorOutdated" => Some(Self::ExecutorOutdated),
             "sandboxLaunchFailed" => Some(Self::SandboxLaunchFailed),
             _ => None,
         }
     }
 }
 
+pub(super) fn fallback_l3_failure_reason(
+    username: &str,
+    diagnostics_supported: bool,
+) -> SandboxFailureReason {
+    if username.trim().eq_ignore_ascii_case("root") {
+        SandboxFailureReason::RootAccountUnsupported
+    } else if !diagnostics_supported {
+        SandboxFailureReason::ExecutorOutdated
+    } else {
+        SandboxFailureReason::SandboxLaunchFailed
+    }
+}
+
 pub(crate) struct Verification {
     passed: Vec<&'static str>,
     protocol_version: Option<u32>,
+    diagnostics_supported: bool,
     bubblewrap: Option<Bubblewrap>,
     pub(crate) install_command: Option<&'static str>,
     pub(crate) failure_reason: Option<SandboxFailureReason>,
@@ -786,6 +804,7 @@ impl Verification {
         Self {
             passed: Vec::new(),
             protocol_version: None,
+            diagnostics_supported: false,
             bubblewrap: None,
             install_command: None,
             failure_reason: None,
@@ -799,12 +818,14 @@ fn verify_session(session: &ssh2::Session, policy: &Policy, control: &Control) -
         version,
         linux,
         bubblewrap,
+        diagnostics,
         package_manager,
         pid_namespace,
         net_namespace,
     }) = exchange(session, control, &json!({"type":"inspect"}))
     {
         result.protocol_version = Some(version);
+        result.diagnostics_supported = diagnostics;
         if version != POLICY_VERSION {
             return result;
         }
@@ -1197,11 +1218,10 @@ pub(crate) fn test_executor(
             if !sandbox_start_failed {
                 return None;
             }
-            if connection.username.trim().eq_ignore_ascii_case("root") {
-                Some(SandboxFailureReason::RootAccountUnsupported)
-            } else {
-                Some(SandboxFailureReason::SandboxLaunchFailed)
-            }
+            Some(fallback_l3_failure_reason(
+                &connection.username,
+                verification.diagnostics_supported,
+            ))
         })
     };
     let deploy_script =
@@ -1242,6 +1262,8 @@ pub(crate) struct StagedDeployScriptResult {
     pub(crate) remote_path: String,
     pub(crate) command: String,
     pub(crate) requires_sudo: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) fallback_command: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1297,6 +1319,40 @@ pub(crate) fn format_staged_deploy_command(
     } else {
         format!("sh {remote_path}")
     })
+}
+
+pub(crate) fn format_staged_su_command(remote_path: &str) -> Result<String, String> {
+    if !is_valid_staged_script_path(remote_path) {
+        return Err("SANDBOX_STAGE_SCRIPT_INVALID_PATH".into());
+    }
+    Ok(format!("su - root -c 'sh {remote_path}'"))
+}
+
+pub(crate) fn parse_stage_sudo_binary(output: &str) -> bool {
+    for line in output.lines() {
+        if let Some(value) = line.trim().strip_prefix("SUDO_BIN=") {
+            return value.trim() != "0";
+        }
+    }
+    true
+}
+
+pub(crate) fn build_staged_deploy_commands(
+    remote_path: &str,
+    requires_sudo: bool,
+    sudo_bin_available: bool,
+) -> Result<(String, Option<String>), String> {
+    if !requires_sudo {
+        return Ok((format_staged_deploy_command(remote_path, false)?, None));
+    }
+    let su_cmd = format_staged_su_command(remote_path)?;
+    if !sudo_bin_available {
+        return Ok((su_cmd, None));
+    }
+    Ok((
+        format_staged_deploy_command(remote_path, true)?,
+        Some(su_cmd),
+    ))
 }
 
 pub(crate) fn parse_stage_deploy_script_output(output: &str) -> Option<(String, bool)> {
@@ -1614,7 +1670,8 @@ pub(crate) fn stage_deploy_script(
     let script = deployment_script(policy, install_cmd);
     let stage_cmd = "umask 077 && tmp=$(mktemp /tmp/shellspan-sandbox-setup.XXXXXX) || exit 1; \
         if cat > \"$tmp\" && chmod 0700 \"$tmp\"; then \
-          printf 'PATH=%s\\nUID=%s\\n' \"$tmp\" \"$(id -u)\"; \
+          SUDO_BIN=0; command -v sudo >/dev/null 2>&1 && SUDO_BIN=1; \
+          printf 'PATH=%s\\nUID=%s\\nSUDO_BIN=%s\\n' \"$tmp\" \"$(id -u)\" \"$SUDO_BIN\"; \
         else \
           rm -f \"$tmp\"; exit 1; \
         fi";
@@ -1637,11 +1694,14 @@ pub(crate) fn stage_deploy_script(
     }
     let (remote_path, requires_sudo) = parse_stage_deploy_script_output(&raw_output)
         .ok_or_else(|| "SANDBOX_STAGE_SCRIPT_INVALID_PATH".to_owned())?;
-    let command = format_staged_deploy_command(&remote_path, requires_sudo)?;
+    let sudo_bin_available = parse_stage_sudo_binary(&raw_output);
+    let (command, fallback_command) =
+        build_staged_deploy_commands(&remote_path, requires_sudo, sudo_bin_available)?;
     Ok(StagedDeployScriptResult {
         remote_path,
         command,
         requires_sudo,
+        fallback_command,
     })
 }
 
