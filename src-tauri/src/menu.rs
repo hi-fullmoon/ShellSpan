@@ -21,6 +21,7 @@ const TRAY_QUIT_ID: &str = "tray.quit";
 #[cfg(not(target_os = "macos"))]
 const TRAY_ABOUT_ID: &str = "tray.about";
 
+const DEFAULT_APP_NAME: &str = "ShellSpan";
 const SYSTEM_OPEN_SETTINGS_EVENT: &str = "system-open-settings";
 const SYSTEM_CHECK_UPDATE_EVENT: &str = "system-check-update";
 const SYSTEM_REQUEST_APP_EXIT_EVENT: &str = "system-request-app-exit";
@@ -96,19 +97,55 @@ fn cleanup_agent_runtime_after_window_destroy(app: &AppHandle, window_label: &st
     }
 }
 
+fn resolve_app_display_name(product_name: Option<&str>) -> &str {
+    product_name
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(DEFAULT_APP_NAME)
+}
+
+fn app_display_name(app: &AppHandle) -> &str {
+    resolve_app_display_name(app.config().product_name.as_deref())
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn main_window_title_override<'a>(
+    configured_title: Option<&str>,
+    display_name: &'a str,
+) -> Option<&'a str> {
+    if display_name == DEFAULT_APP_NAME {
+        return None;
+    }
+    match configured_title.map(str::trim) {
+        None | Some("") | Some(DEFAULT_APP_NAME) => Some(display_name),
+        Some(_) => None,
+    }
+}
+
 // Called from the single `setup` closure in lib.rs. Tauri's `Builder::setup`
 // keeps only the LAST registered closure, so registering a second one here
 // would silently drop the database/credential state registered in lib.rs.
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn initialize_tray(app: &tauri::App) -> Result<(), String> {
+    let display_name = app_display_name(app.handle());
     if let Some(window) = app.get_webview_window("main") {
         window.set_decorations(false).ok();
+        let configured_title = app
+            .config()
+            .app
+            .windows
+            .iter()
+            .find(|config| config.label == "main")
+            .map(|config| config.title.as_str());
+        if let Some(title) = main_window_title_override(configured_title, display_name) {
+            window.set_title(title).ok();
+        }
     }
 
     let tray_menu = build_tray_menu(app.handle())
         .map_err(|error| format!("failed to create tray menu: {error}"))?;
     let mut tray_builder = tauri::tray::TrayIconBuilder::with_id("main")
-        .tooltip("ShellSpan")
+        .tooltip(display_name)
         .menu(&tray_menu)
         .on_menu_event(|app, event| {
             handle_menu_event(app, event.id.as_ref());
@@ -295,8 +332,14 @@ fn build_macos_app_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<taur
             }
         }
 
-        let about_item =
-            MenuItem::with_id(app, MENU_ABOUT_ID, "About ShellSpan", true, None::<&str>)?;
+        let display_name = app_display_name(app);
+        let about_item = MenuItem::with_id(
+            app,
+            MENU_ABOUT_ID,
+            format!("About {display_name}"),
+            true,
+            None::<&str>,
+        )?;
         let settings_item = MenuItem::with_id(
             app,
             MENU_OPEN_SETTINGS_ID,
@@ -311,8 +354,13 @@ fn build_macos_app_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<taur
             true,
             None::<&str>,
         )?;
-        let quit_item =
-            MenuItem::with_id(app, APP_QUIT_MENU_ID, "Quit ShellSpan", true, None::<&str>)?;
+        let quit_item = MenuItem::with_id(
+            app,
+            APP_QUIT_MENU_ID,
+            format!("Quit {display_name}"),
+            true,
+            None::<&str>,
+        )?;
 
         let app_submenu_items = app_submenu.items()?;
         let quit_position = app_submenu_items.len().saturating_sub(1);
@@ -331,10 +379,11 @@ fn build_macos_app_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<taur
 fn build_tray_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::{Menu, MenuItem};
 
+    let display_name = app_display_name(app);
     let show_window_item = MenuItem::with_id(
         app,
         TRAY_SHOW_WINDOW_ID,
-        "Show ShellSpan",
+        format!("Show {display_name}"),
         true,
         None::<&str>,
     )?;
@@ -398,6 +447,40 @@ mod tests {
         #[cfg(not(target_os = "macos"))]
         assert!(is_open_settings_menu_id(TRAY_OPEN_SETTINGS_ID));
         assert!(!is_open_settings_menu_id("menu.check_update"));
+    }
+
+    #[test]
+    fn app_display_name_uses_product_name_or_falls_back_to_default() {
+        assert_eq!(
+            resolve_app_display_name(Some("ShellSpan Dev")),
+            "ShellSpan Dev"
+        );
+        assert_eq!(resolve_app_display_name(Some("  ")), DEFAULT_APP_NAME);
+        assert_eq!(resolve_app_display_name(None), DEFAULT_APP_NAME);
+    }
+
+    #[test]
+    fn main_window_title_override_applies_only_to_default_title() {
+        assert_eq!(
+            main_window_title_override(Some("ShellSpan"), "ShellSpan Dev"),
+            Some("ShellSpan Dev")
+        );
+        assert_eq!(
+            main_window_title_override(Some(""), "ShellSpan Dev"),
+            Some("ShellSpan Dev")
+        );
+        assert_eq!(
+            main_window_title_override(None, "ShellSpan Dev"),
+            Some("ShellSpan Dev")
+        );
+        assert_eq!(
+            main_window_title_override(Some("ShellSpan"), "ShellSpan"),
+            None
+        );
+        assert_eq!(
+            main_window_title_override(Some("ShellSpan native validation"), "ShellSpan Dev"),
+            None
+        );
     }
 
     #[cfg(target_os = "macos")]

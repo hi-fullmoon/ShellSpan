@@ -86,7 +86,8 @@ async function main() {
   assert(!managedImage || isAbsolute(managedImage), 'Development image directory must be an absolute path');
   const image = managedImage || await mkdtemp(join(isolatedP3?evidenceDirectory:dirname(executable), '.shellspan-dev-'));
   try {
-    const bundle = join(image, 'ShellSpan Dev.app');
+    const productName = config.productName || 'ShellSpan Dev';
+    const bundle = join(image, `${productName}.app`);
     if (managedImage) await rm(bundle, { recursive: true, force: true });
     const contents = join(bundle, 'Contents');
     const binary = join(contents, 'MacOS', 'ShellSpan');
@@ -96,7 +97,7 @@ async function main() {
     const plist = launch('/usr/bin/plutil', ['-convert', 'xml1', '-o', join(contents, 'Info.plist'), '-'], ['pipe', 'inherit', 'inherit']);
     plist.child.stdin.end(JSON.stringify({
       CFBundleExecutable: 'ShellSpan', CFBundleIdentifier: config.identifier,
-      CFBundleName: 'ShellSpan Dev', CFBundleDisplayName: 'ShellSpan Dev',
+      CFBundleName: productName, CFBundleDisplayName: productName,
       CFBundlePackageType: 'APPL', CFBundleShortVersionString: version, CFBundleVersion: version,
       NSHighResolutionCapable: true, LSMinimumSystemVersion: '10.15',
       CFBundleURLTypes: [{ CFBundleURLName: `${config.identifier}.deeplink`, CFBundleURLSchemes: ['shellspan'] }],

@@ -8,6 +8,7 @@ use serde_json::Value;
 fn release_config_keeps_stable_identifier() {
     let config: Value = serde_json::from_str(include_str!("../../tauri.conf.json"))
         .expect("tauri.conf.json parses");
+    assert_eq!(config["productName"].as_str(), Some("ShellSpan"));
     assert_eq!(config["identifier"].as_str(), Some("com.shellspan"));
 }
 
@@ -15,6 +16,7 @@ fn release_config_keeps_stable_identifier() {
 fn dev_config_separates_log_identifier() {
     let config: Value = serde_json::from_str(include_str!("../../tauri.dev.conf.json"))
         .expect("tauri.dev.conf.json parses");
+    assert_eq!(config["productName"].as_str(), Some("ShellSpan Dev"));
     assert_eq!(config["identifier"].as_str(), Some("com.shellspan-dev"));
 }
 
