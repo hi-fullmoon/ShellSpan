@@ -63,6 +63,9 @@ describe('ConfirmationDialog', () => {
     const description = dialog.querySelector('[data-slot="alert-dialog-description"]');
     expect(description).toHaveClass('wrap-anywhere');
     expect(description).not.toHaveClass('break-all');
+    expect(description).not.toHaveClass('text-balance');
+    expect(description).not.toHaveClass('md:text-pretty');
+    expect(description).not.toHaveClass('text-pretty');
 
     fireEvent.click(confirmButton);
     expect(onConfirm).toHaveBeenCalledOnce();
