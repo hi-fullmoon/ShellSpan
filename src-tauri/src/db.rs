@@ -744,9 +744,6 @@ impl Database {
         if live.binding != binding {
             return Err("SANDBOX_POLICY_CHANGED".into());
         }
-        if live.policy.is_some() && !Self::read_agent_sandbox_enabled(&conn)? {
-            return Err(AGENT_SANDBOX_DISABLED.into());
-        }
         Ok(send())
     }
 

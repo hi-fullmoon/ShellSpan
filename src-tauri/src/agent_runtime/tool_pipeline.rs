@@ -984,11 +984,10 @@ impl AgentToolPipeline {
         if target.local_sandbox_required.is_some() && !self.native.agent_sandbox_enabled() {
             return true;
         }
-        match self.native.remote_sandbox_state(target) {
-            RemoteSandboxRuntimeState::PolicyChanged => true,
-            RemoteSandboxRuntimeState::Active(_) => !self.native.agent_sandbox_enabled(),
-            RemoteSandboxRuntimeState::None => false,
-        }
+        matches!(
+            self.native.remote_sandbox_state(target),
+            RemoteSandboxRuntimeState::PolicyChanged
+        )
     }
 
     pub(crate) fn is_terminal_recovery_observation_only(
@@ -1035,11 +1034,7 @@ impl AgentToolPipeline {
                             super::prompt::apply_remote_sandbox_policy_changed(assembly);
                         }
                         RemoteSandboxRuntimeState::Active(mode) => {
-                            let enabled = self.native.agent_sandbox_enabled();
-                            if !enabled {
-                                sandbox_blocked = true;
-                            }
-                            super::prompt::apply_remote_sandbox_policy(assembly, mode, enabled);
+                            super::prompt::apply_remote_sandbox_policy(assembly, mode);
                         }
                         RemoteSandboxRuntimeState::None => {}
                     }

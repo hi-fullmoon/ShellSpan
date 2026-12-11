@@ -797,22 +797,7 @@ pub(crate) fn apply_managed_sudo_policy(
 pub(crate) fn apply_remote_sandbox_policy(
     assembly: &mut ModelInputAssembly,
     mode: crate::remote_sandbox::Mode,
-    sandbox_enabled: bool,
 ) {
-    if !sandbox_enabled {
-        assembly
-            .tools
-            .retain(|tool| is_pure_session_tool(&tool.name));
-        strip_user_action_from_questions(&mut assembly.tools);
-        assembly.context.push(ModelContextInjection {
-            content: format!(
-                "This SSH connection requires remote Agent sandbox isolation, but the global Agent sandbox setting is currently turned off in AI Settings. All remote execution, file, diagnostic, manual-verification, and child-agent tools are disabled and have been removed from this request until the user either enables Agent sandbox in AI Settings or turns off remote sandbox protection for this connection. {HARD_BLOCKED_RESPONSE_GUIDANCE}"
-            ),
-            source: AgentMessageSource::runtime("remote-sandbox-disabled".into()),
-        });
-        return;
-    }
-
     let allows_diagnostics = matches!(
         mode,
         crate::remote_sandbox::Mode::ClientReadOnly | crate::remote_sandbox::Mode::GuardedOps
@@ -910,7 +895,7 @@ pub(crate) fn apply_local_sandbox_disabled_policy(assembly: &mut ModelInputAssem
     strip_user_action_from_questions(&mut assembly.tools);
     assembly.context.push(ModelContextInjection {
         content: format!(
-            "This local session requires Agent sandbox isolation, but the global Agent sandbox setting is currently turned off in AI Settings. All local execution, file, manual-verification, and child-agent tools are disabled and have been removed from this request until the user enables Agent sandbox in AI Settings or starts a new non-sandboxed session. {HARD_BLOCKED_RESPONSE_GUIDANCE}"
+            "This local session requires Agent sandbox isolation, but the Local Agent sandbox setting is currently turned off in AI Settings. All local execution, file, manual-verification, and child-agent tools are disabled and have been removed from this request until the user enables Local Agent sandbox in AI Settings or starts a new non-sandboxed session. {HARD_BLOCKED_RESPONSE_GUIDANCE}"
         ),
         source: AgentMessageSource::runtime("local-sandbox-disabled".into()),
     });
@@ -1082,7 +1067,7 @@ fn managed_sudo_policy_prunes_blocked_tools_and_injects_context() {
 
 #[cfg(test)]
 #[test]
-fn remote_sandbox_policy_prunes_disallowed_tools_per_mode_and_when_globally_disabled() {
+fn remote_sandbox_policy_prunes_disallowed_tools_per_mode() {
     let make_assembly = || ModelInputAssembly {
         system_prompt: String::new(),
         tools: vec![
@@ -1167,11 +1152,7 @@ fn remote_sandbox_policy_prunes_disallowed_tools_per_mode_and_when_globally_disa
     }
 
     let mut client_ro = make_assembly();
-    apply_remote_sandbox_policy(
-        &mut client_ro,
-        crate::remote_sandbox::Mode::ClientReadOnly,
-        true,
-    );
+    apply_remote_sandbox_policy(&mut client_ro, crate::remote_sandbox::Mode::ClientReadOnly);
     assert_eq!(
         names(&client_ro),
         vec![
@@ -1194,7 +1175,7 @@ fn remote_sandbox_policy_prunes_disallowed_tools_per_mode_and_when_globally_disa
     );
 
     let mut strict_ro = make_assembly();
-    apply_remote_sandbox_policy(&mut strict_ro, crate::remote_sandbox::Mode::ReadOnly, true);
+    apply_remote_sandbox_policy(&mut strict_ro, crate::remote_sandbox::Mode::ReadOnly);
     assert_eq!(
         names(&strict_ro),
         vec![
@@ -1211,7 +1192,7 @@ fn remote_sandbox_policy_prunes_disallowed_tools_per_mode_and_when_globally_disa
         .contains("hostTool=\"agentSecurity\""));
 
     let mut guarded = make_assembly();
-    apply_remote_sandbox_policy(&mut guarded, crate::remote_sandbox::Mode::GuardedOps, true);
+    apply_remote_sandbox_policy(&mut guarded, crate::remote_sandbox::Mode::GuardedOps);
     assert_eq!(
         names(&guarded),
         vec![
@@ -1230,7 +1211,6 @@ fn remote_sandbox_policy_prunes_disallowed_tools_per_mode_and_when_globally_disa
     apply_remote_sandbox_policy(
         &mut workspace_write,
         crate::remote_sandbox::Mode::WorkspaceWrite,
-        true,
     );
     let ww_guidance = &workspace_write.context[0].content;
     assert!(ww_guidance.contains("Guarded Operations"));
@@ -1238,21 +1218,6 @@ fn remote_sandbox_policy_prunes_disallowed_tools_per_mode_and_when_globally_disa
     assert!(ww_guidance.contains("reopening the SSH terminal is not required"));
     assert!(ww_guidance.contains("Never use app_propose_action(connectionProfile)"));
     assert!(ww_guidance.contains("hostTool=\"agentSecurity\""));
-
-    let mut global_off = make_assembly();
-    apply_remote_sandbox_policy(
-        &mut global_off,
-        crate::remote_sandbox::Mode::GuardedOps,
-        false,
-    );
-    assert_eq!(names(&global_off), vec!["ask_user_question", "update_plan"]);
-    assert!(global_off.tools[0]
-        .input_schema
-        .pointer("/properties/questions/items/properties/options/items/properties/user_action")
-        .is_none());
-    assert!(global_off.context[0]
-        .content
-        .contains("global Agent sandbox setting is currently turned off"));
 
     let mut drifted = make_assembly();
     apply_remote_sandbox_policy_changed(&mut drifted);
