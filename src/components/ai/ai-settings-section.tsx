@@ -232,12 +232,13 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
       setSandboxCleanupBusy(false);
     }
   };
+  const localSandboxUnsupported = localSandboxStatus !== null && !localSandboxStatus.supported;
   const sandboxDescription = localSandboxStatus?.supported && localSandboxStatus.kind === 'macNono'
     ? t('settings.ai.agent.sandboxDescriptionMac')
     : localSandboxStatus?.supported && localSandboxStatus.kind === 'windowsAppContainer'
       ? t('settings.ai.agent.sandboxDescriptionWindows')
-      : localSandboxStatus && !localSandboxStatus.supported
-        ? t('settings.ai.agent.sandboxDescriptionRemoteOnly')
+      : localSandboxUnsupported
+        ? t('settings.ai.agent.sandboxDescriptionUnsupported')
         : t('settings.ai.agent.sandboxDescription');
   const vimBridgeAutoAttach = useAiSettingsStore((state) => state.vimBridgeAutoAttach);
   const vimBridgeAutoAttachSaving = useAiSettingsStore((state) => state.vimBridgeAutoAttachSaving);
@@ -545,8 +546,8 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
               id={sandboxControlId}
               aria-label={t('settings.ai.agent.sandbox')}
               aria-describedby={`${sandboxControlId}-description`}
-              checked={agentSandboxEnabled}
-              disabled={!preferencesReady || agentSandboxSaving}
+              checked={localSandboxUnsupported ? false : agentSandboxEnabled}
+              disabled={!preferencesReady || agentSandboxSaving || localSandboxUnsupported}
               onCheckedChange={(enabled) => {
                 void setAgentSandboxEnabled(enabled).catch(() => showError(t('settings.ai.agent.sandboxSaveFailed')));
               }}

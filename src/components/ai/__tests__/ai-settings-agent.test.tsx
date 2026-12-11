@@ -70,7 +70,7 @@ describe('Agent Session settings', () => {
     useAgentPermissionStore.setState(initialPermissionState, true);
   });
 
-  it('uses one Agent sandbox switch for local and SSH sandboxing', () => {
+  it('uses a dedicated switch for local Agent sandboxing', () => {
     const save = vi.fn().mockResolvedValue(undefined);
     useAiSettingsStore.setState({ initialized: true, setAgentSandboxEnabled: save });
     render(<AiSettingsSection />);
@@ -80,6 +80,26 @@ describe('Agent Session settings', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'false');
     fireEvent.click(toggle);
     expect(save).toHaveBeenCalledWith(true);
+  });
+
+  it('disables the local Agent sandbox switch as unchecked with an unsupported description when local sandboxing is unavailable', async () => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    mocks.localSandboxStatus.mockResolvedValue({ supported: false, kind: null, supportsVisiblePty: false });
+    useAiSettingsStore.setState({
+      initialized: true,
+      agentSandboxEnabled: true,
+      setAgentSandboxEnabled: save,
+    });
+    render(<AiSettingsSection />);
+
+    const toggle = screen.getByRole('switch', { name: 'settings.ai.agent.sandbox' });
+    await waitFor(() => {
+      expect(toggle).toHaveAccessibleDescription('settings.ai.agent.sandboxDescriptionUnsupported');
+      expect(toggle).toHaveAttribute('aria-disabled', 'true');
+      expect(toggle).toHaveAttribute('aria-checked', 'false');
+    });
+    fireEvent.click(toggle);
+    expect(save).not.toHaveBeenCalled();
   });
 
   it('configures the default permission mode with readable labels, hydration guard, and Full access confirmation', async () => {
