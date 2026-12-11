@@ -617,30 +617,38 @@ export function ConnectionSandboxDialog({
         copied = false;
       }
       if (copied) {
-        toast.success(
-          staged.fallbackCommand
-            ? t('connection.sandbox.stagedScriptOpeningTerminalWithFallback', {
-                path: staged.remotePath,
-                command: staged.command,
-                fallback: staged.fallbackCommand,
-              })
-            : t('connection.sandbox.stagedScriptOpeningTerminal', {
-                path: staged.remotePath,
-                command: staged.command,
-              }),
+        if (staged.fallbackCommand) {
+          toast.success(
+            t('connection.sandbox.stagedScriptOpeningTerminalWithFallback', {
+              path: staged.remotePath,
+              command: staged.command,
+              fallback: staged.fallbackCommand,
+            }),
+            { duration: 12000 },
+          );
+        } else {
+          toast.success(
+            t('connection.sandbox.stagedScriptOpeningTerminal', {
+              path: staged.remotePath,
+              command: staged.command,
+            }),
+          );
+        }
+      } else if (staged.fallbackCommand) {
+        toast.info(
+          t('connection.sandbox.stagedScriptCopyFailedOpeningTerminalWithFallback', {
+            path: staged.remotePath,
+            command: staged.command,
+            fallback: staged.fallbackCommand,
+          }),
+          { duration: 12000 },
         );
       } else {
         toast.info(
-          staged.fallbackCommand
-            ? t('connection.sandbox.stagedScriptCopyFailedOpeningTerminalWithFallback', {
-                path: staged.remotePath,
-                command: staged.command,
-                fallback: staged.fallbackCommand,
-              })
-            : t('connection.sandbox.stagedScriptCopyFailedOpeningTerminal', {
-                path: staged.remotePath,
-                command: staged.command,
-              }),
+          t('connection.sandbox.stagedScriptCopyFailedOpeningTerminal', {
+            path: staged.remotePath,
+            command: staged.command,
+          }),
         );
       }
       activeStageScript.current = null;
@@ -703,8 +711,12 @@ export function ConnectionSandboxDialog({
   const workspaceWriteFailed = report?.steps.some(
     ([step, status]) => step === 'workspaceWrite' && status === 'failed',
   );
-  const workspaceWriteOnlyFailed = Boolean(!workspaceReadFailed && workspaceWriteFailed);
-  const workspaceFailed = Boolean(workspaceReadFailed || workspaceWriteFailed);
+  const workspaceWriteOnlyFailed = Boolean(
+    mode !== 'readOnly' && !workspaceReadFailed && workspaceWriteFailed,
+  );
+  const workspaceFailed = Boolean(
+    workspaceReadFailed || (mode !== 'readOnly' && workspaceWriteFailed),
+  );
   const reportKey = report?.cancelled ? 'cancelled' : report?.passed ? 'passed'
     : report?.packageMissing ? 'missing' : sandboxStarted === 'failed' ? 'startFailed'
       : workspaceWriteOnlyFailed ? 'workspaceNotWritable'

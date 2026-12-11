@@ -1232,6 +1232,15 @@ with tempfile.TemporaryDirectory() as tmp:
     assert mod.classify_bwrap_stderr(b'bwrap: No permissions to creating new namespace') == 'userNamespaceUnavailable'
     assert mod.classify_bwrap_stderr(b'bwrap: execvp /usr/bin/python3: No such file or directory') == 'sandboxLaunchFailed'
 
+    inspect_replies = []
+    mod.read_request = lambda: {'type': 'inspect'}
+    mod.reply = lambda **msg: inspect_replies.append(msg)
+    mod.run()
+    assert len(inspect_replies) == 1
+    assert inspect_replies[0]['type'] == 'executor'
+    assert inspect_replies[0]['version'] == 1
+    assert inspect_replies[0]['diagnostics'] is True
+
     empty_rootfs = os.path.join(tmp, 'empty-rootfs')
     os.mkdir(empty_rootfs)
     try:

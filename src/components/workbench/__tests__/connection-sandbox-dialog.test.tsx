@@ -1254,10 +1254,47 @@ describe('sandbox installation copy', () => {
       vi.mocked(toast.success).mockClear();
       await user.click(screen.getByTestId('connection-sandbox-script-open-terminal'));
       await waitFor(() => {
-        expect(toast.success).toHaveBeenCalledWith('connection.sandbox.stagedScriptOpeningTerminalWithFallback');
+        expect(toast.success).toHaveBeenCalledWith(
+          'connection.sandbox.stagedScriptOpeningTerminalWithFallback',
+          { duration: 12000 },
+        );
       });
     } finally {
       useProfileStore.setState({ profiles: previousProfiles });
     }
+  });
+
+  it('reports policyFailed instead of workspaceNotWritable when workspaceWrite fails in strict L3 readOnly mode', async () => {
+    const user = userEvent.setup();
+    const tauri = await import('@/lib/ipc/tauri');
+    vi.mocked(tauri.invokeGetProfileSandbox).mockResolvedValueOnce({
+      binding: 'binding',
+      policy: { mode: 'readOnly', workspace: '/srv/shellspan-workspaces/default', strictL3: true },
+      username: 'admin',
+    });
+    vi.mocked(tauri.invokeTestProfileSandbox).mockResolvedValueOnce({
+      ssh: { operationId: 'test', status: 'passed', checkedAt: 0, steps: [] },
+      steps: [
+        ['executorProtocol', 'passed'],
+        ['linux', 'passed'],
+        ['bubblewrap', 'passed'],
+        ['sandboxStart', 'passed'],
+        ['workspaceRead', 'passed'],
+        ['workspaceWrite', 'failed'],
+      ],
+      protocolVersion: 1,
+      passed: false,
+      cancelled: false,
+      packageMissing: false,
+      installCommand: null,
+    });
+
+    render(<ConnectionSandboxDialog profileId="profile" />);
+    await user.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+    await user.click(await screen.findByRole('button', { name: 'connection.sandbox.test' }));
+
+    const report = await screen.findByTestId('connection-sandbox-report');
+    expect(report).toHaveTextContent('connection.sandbox.report.policyFailed');
+    expect(report).not.toHaveTextContent('connection.sandbox.report.workspaceNotWritable');
   });
 });
