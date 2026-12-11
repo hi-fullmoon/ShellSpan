@@ -159,6 +159,64 @@ describe('sandbox installation copy', () => {
     expect(screen.getByText(/installed shellspan-bwrap-v1/)).toBeInTheDocument();
   });
 
+  it('renders completed-with-remaining-steps deployment result as a compact warning card with full-width scrollable log output', async () => {
+    const tauri = await import('@/lib/ipc/tauri');
+    vi.mocked(tauri.invokeTestProfileSandbox).mockResolvedValueOnce({
+      ssh: { operationId: 'test', status: 'passed', checkedAt: 0, steps: [] },
+      steps: [['executorProtocol', 'failed']],
+      protocolVersion: null,
+      passed: false,
+      cancelled: false,
+      packageMissing: false,
+      installCommand: null,
+      deployScript: '#!/usr/bin/env bash\n# Subsystem shellspan-bwrap-v1',
+    });
+    vi.mocked(tauri.invokeDeployProfileSandbox).mockResolvedValueOnce({
+      succeeded: false,
+      rootRequired: false,
+      cancelled: false,
+      exitCode: 0,
+      output: 'TencentOS Server 4 - BaseOS          231 kB/s | 4.1 kB     00:00\n',
+      report: {
+        ssh: { operationId: 'deploy', status: 'passed', checkedAt: 0, steps: [] },
+        steps: [['executorProtocol', 'passed'], ['sandboxStart', 'failed']],
+        protocolVersion: 1,
+        passed: false,
+        cancelled: false,
+        packageMissing: false,
+        installCommand: null,
+      },
+    });
+
+    render(<ConnectionSandboxDialog profileId="profile" />);
+    fireEvent.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+    const test = await screen.findByRole('button', { name: 'connection.sandbox.test' });
+    await waitFor(() => expect(test).toBeEnabled());
+    fireEvent.click(test);
+
+    fireEvent.click(await screen.findByTestId('connection-sandbox-deploy-now'));
+    fireEvent.click(await screen.findByRole('button', { name: 'connection.sandbox.deployConfirmAction' }));
+
+    const resultAlert = await screen.findByTestId('connection-sandbox-deploy-result');
+    expect(resultAlert).toHaveAttribute('data-size', 'sm');
+    expect(resultAlert).toHaveClass('bg-app-warning/10', 'overflow-hidden', 'p-0');
+    expect(resultAlert).toHaveTextContent('connection.sandbox.deployFinishedCheckSteps');
+    expect(resultAlert.querySelector('p')).toBeNull();
+
+    const summary = screen.getByText('connection.sandbox.deployOutputSummary').closest('summary');
+    expect(summary).toHaveClass('list-none', 'gap-1', 'px-3', 'py-2');
+    expect(summary?.querySelector('svg')).not.toBeNull();
+
+    const details = summary?.closest('details');
+    expect(details).not.toHaveClass('p-2');
+    const pre = details?.querySelector('pre');
+    expect(pre).toHaveClass('overflow-auto', 'whitespace-pre');
+    expect(pre).not.toHaveClass('break-all');
+    const code = pre?.querySelector('code');
+    expect(code).toHaveClass('px-3', 'py-2');
+    expect(code).toHaveTextContent('TencentOS Server 4 - BaseOS 231 kB/s | 4.1 kB 00:00');
+  });
+
   it('supports minimal 3-mode switching, lightweight arbitrary paths, comma-separated domains, guarded ops, and disable protection', async () => {
     const user = userEvent.setup();
     const tauri = await import('@/lib/ipc/tauri');

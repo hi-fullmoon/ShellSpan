@@ -882,35 +882,77 @@ export function ConnectionSandboxDialog({
                 </div>
               )}
               {testError && <Alert variant="destructive"><AlertDescription>{t('connection.sandbox.testFailed')}</AlertDescription></Alert>}
-            {deployResult && (
-              <Alert variant={deployResult.succeeded ? 'default' : 'destructive'} data-testid="connection-sandbox-deploy-result">
-                <AlertDescription className="flex flex-col gap-2">
-                  <p>
-                    {t(
-                      deployResult.cancelled
-                        ? 'connection.sandbox.deployCancelled'
-                        : deployResult.succeeded
-                          ? 'connection.sandbox.deploySuccess'
-                          : deployResult.rootRequired
-                            ? 'connection.sandbox.deployRootRequired'
-                            : deployResult.exitCode === 0
-                              ? 'connection.sandbox.deployFinishedCheckSteps'
-                              : 'connection.sandbox.deployFailed',
+            {deployResult && (() => {
+              const isFinishedCheckSteps =
+                !deployResult.cancelled
+                && !deployResult.succeeded
+                && !deployResult.rootRequired
+                && deployResult.exitCode === 0;
+              const deployMessageKey = deployResult.cancelled
+                ? 'connection.sandbox.deployCancelled'
+                : deployResult.succeeded
+                  ? 'connection.sandbox.deploySuccess'
+                  : deployResult.rootRequired
+                    ? 'connection.sandbox.deployRootRequired'
+                    : isFinishedCheckSteps
+                      ? 'connection.sandbox.deployFinishedCheckSteps'
+                      : 'connection.sandbox.deployFailed';
+              const deployVariant = deployResult.cancelled || deployResult.succeeded
+                ? 'default'
+                : isFinishedCheckSteps
+                  ? 'warning'
+                  : 'destructiveSubtle';
+              const deployOutput = deployResult.output.trimEnd();
+
+              return (
+                <Alert
+                  variant={deployVariant}
+                  size="sm"
+                  data-testid="connection-sandbox-deploy-result"
+                  className={cn(
+                    'min-w-0 gap-0 overflow-hidden p-0',
+                    deployResult.succeeded && 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
+                    deployResult.cancelled && 'bg-muted/40 text-muted-foreground',
+                  )}
+                >
+                  <div className="flex min-w-0 items-start gap-1 px-3 py-2.5">
+                    {deployResult.succeeded ? (
+                      <CheckCircle2Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                    ) : deployResult.cancelled ? (
+                      <BanIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                    ) : isFinishedCheckSteps ? (
+                      <AlertTriangleIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                    ) : (
+                      <XCircleIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-destructive" />
                     )}
-                  </p>
-                  {deployResult.output.trim().length > 0 && (
-                    <details className="rounded border bg-muted/40 p-2">
-                      <summary className="cursor-pointer text-xs font-medium text-foreground">
-                        {t('connection.sandbox.deployOutputSummary')}
+                    <AlertDescription
+                      className={cn(
+                        'min-w-0 flex-1 text-pretty leading-4.5',
+                        deployResult.succeeded || deployResult.cancelled || isFinishedCheckSteps
+                          ? 'text-current'
+                          : 'text-foreground',
+                      )}
+                    >
+                      {t(deployMessageKey)}
+                    </AlertDescription>
+                  </div>
+                  {deployOutput.trim().length > 0 && (
+                    <details className="group min-w-0 border-t border-border/60 bg-card text-foreground">
+                      <summary className="flex cursor-pointer list-none items-center gap-1 px-3 py-2 text-xs font-medium text-muted-foreground transition-colors select-none hover:bg-muted/30 hover:text-foreground [&::-webkit-details-marker]:hidden">
+                        <ChevronRightIcon
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 transition-transform group-open:rotate-90"
+                        />
+                        <span className="truncate">{t('connection.sandbox.deployOutputSummary')}</span>
                       </summary>
-                      <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-4 text-foreground">
-                        {deployResult.output}
+                      <pre className="max-h-40 min-w-0 overflow-auto border-t border-border/60 bg-muted/30 font-mono text-[11px] leading-4 whitespace-pre text-foreground">
+                        <code className="block w-max min-w-full px-3 py-2">{deployOutput}</code>
                       </pre>
                     </details>
                   )}
-                </AlertDescription>
-              </Alert>
-            )}
+                </Alert>
+              );
+            })()}
             {report && (() => {
               const sshSteps = report.ssh.steps;
               const sshPassedCount = sshSteps.filter((step) => step.status === 'passed').length;
