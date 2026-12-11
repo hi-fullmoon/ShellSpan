@@ -107,7 +107,7 @@ fn profile_identity_roundtrip_and_policy_roundtrip_invalidate_old_approval() {
 }
 
 #[test]
-fn agent_sandbox_is_opt_in_and_rechecks_before_ssh_dispatch() {
+fn remote_sandbox_policy_applies_independently_of_local_sandbox_toggle() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("db");
     let db = Database::open(&path).unwrap();
@@ -129,8 +129,8 @@ fn agent_sandbox_is_opt_in_and_rechecks_before_ssh_dispatch() {
         .unwrap();
     let args = json!({"command":"pwd"});
     assert!(!db.agent_sandbox_enabled().unwrap());
-    guard_tool(&db, Some(&unsandboxed), "exec_command", &args).unwrap();
-    guard_tool(&db, None, "exec_command", &args).unwrap();
+    guard_tool(Some(&unsandboxed), "exec_command", &args).unwrap();
+    guard_tool(None, "exec_command", &args).unwrap();
     validate_session_requirement(Some(&unsandboxed), Some(false)).unwrap();
     unsandboxed.write(&db, &known_hosts, || ()).unwrap();
 
@@ -146,24 +146,21 @@ fn agent_sandbox_is_opt_in_and_rechecks_before_ssh_dispatch() {
     let binding = binding_for_target(&target, &db, &known_hosts)
         .unwrap()
         .unwrap();
-    assert!(guard_tool(&db, Some(&binding), "exec_command", &args)
-        .unwrap_err()
-        .starts_with("AGENT_SANDBOX_DISABLED:"));
-    assert!(binding
-        .check(&db, &known_hosts)
-        .unwrap_err()
-        .starts_with("AGENT_SANDBOX_DISABLED:"));
+    // Remote sandbox works directly from the connection's own policy even when
+    // the local Agent sandbox toggle is off.
+    guard_tool(Some(&binding), "exec_command", &args).unwrap();
+    binding.check(&db, &known_hosts).unwrap();
+    binding.write(&db, &known_hosts, || ()).unwrap();
 
+    // Toggling the local Agent sandbox switch does not disrupt or alter the
+    // saved remote connection policy.
     db.set_agent_sandbox_enabled(true).unwrap();
     let db = Database::open(&path).unwrap();
-    guard_tool(&db, Some(&binding), "exec_command", &args).unwrap();
+    guard_tool(Some(&binding), "exec_command", &args).unwrap();
     binding.check(&db, &known_hosts).unwrap();
 
     db.set_agent_sandbox_enabled(false).unwrap();
-    assert!(binding
-        .write::<()>(&db, &known_hosts, || panic!("disabled sandbox dispatched"))
-        .unwrap_err()
-        .starts_with("AGENT_SANDBOX_DISABLED:"));
+    binding.write(&db, &known_hosts, || ()).unwrap();
     assert_eq!(
         db.profile_sandbox(&profile.id).unwrap().policy,
         binding.state.policy
@@ -678,16 +675,6 @@ fn linux_ssh_bubblewrap_acceptance() {
     assert!(ordinary
         .lstat(Path::new(&format!("{WORKSPACE}/stale.txt")))
         .is_err());
-    let pending = cmd("printf blocked > disabled.txt").unwrap();
-    db.set_agent_sandbox_enabled(false).unwrap();
-    assert!(adapter
-        .execute(&pending.token, true, CancellationToken::new())
-        .unwrap_err()
-        .contains("AGENT_SANDBOX_DISABLED"));
-    assert!(ordinary
-        .lstat(Path::new(&format!("{WORKSPACE}/disabled.txt")))
-        .is_err());
-    db.set_agent_sandbox_enabled(true).unwrap();
     assert!(report(Mode::ReadOnly).passed);
     let read_only = command("cat seed.txt; ! (printf forbidden > blocked.txt)");
     assert_eq!(
@@ -769,10 +756,6 @@ fn client_read_only_policy_validation_and_tool_guard() {
         assert!(bad.validate().is_err(), "expected {invalid:?} to fail");
     }
 
-    let dir = tempfile::tempdir().unwrap();
-    let db = Database::open(&dir.path().join("sandbox.sqlite")).unwrap();
-    db.save_preferences(&[("ai.agentSandboxEnabled".into(), "true".into())])
-        .unwrap();
     let binding = Binding {
         profile_id: "profile-l1".into(),
         state: ProfileSandbox {
@@ -795,19 +778,17 @@ fn client_read_only_policy_validation_and_tool_guard() {
         "diagnose_endpoint",
     ] {
         assert!(
-            guard_tool(&db, Some(&binding), allowed, &json!({})).is_ok(),
+            guard_tool(Some(&binding), allowed, &json!({})).is_ok(),
             "expected {allowed} to be allowed in L1 clientReadOnly"
         );
     }
     assert!(guard_tool(
-        &db,
         Some(&binding),
         "transfer_file",
         &json!({"direction": "download"})
     )
     .is_ok());
     assert!(guard_tool(
-        &db,
         Some(&binding),
         "transfer_file",
         &json!({"direction": "upload"})
@@ -815,16 +796,15 @@ fn client_read_only_policy_validation_and_tool_guard() {
     .unwrap_err()
     .contains("SANDBOX_READ_ONLY"));
     for write_tool in ["write_file", "edit_file", "apply_patch"] {
-        assert!(guard_tool(&db, Some(&binding), write_tool, &json!({}))
+        assert!(guard_tool(Some(&binding), write_tool, &json!({}))
             .unwrap_err()
             .contains("SANDBOX_READ_ONLY"));
     }
     for shell_tool in ["run_terminal_command", "exec_command"] {
-        assert!(guard_tool(&db, Some(&binding), shell_tool, &json!({}))
+        assert!(guard_tool(Some(&binding), shell_tool, &json!({}))
             .unwrap_err()
             .contains("SANDBOX_TOOL_UNAVAILABLE"));
         assert!(guard_tool(
-            &db,
             Some(&binding),
             shell_tool,
             &json!({"command": "rm -rf /tmp/x"})
@@ -832,7 +812,6 @@ fn client_read_only_policy_validation_and_tool_guard() {
         .unwrap_err()
         .contains("SANDBOX_TOOL_UNAVAILABLE"));
         assert!(guard_tool(
-            &db,
             Some(&binding),
             shell_tool,
             &json!({"command": "systemctl status nginx --no-pager"})
@@ -892,6 +871,63 @@ fn parse_deploy_probe_and_list_profile_sandbox_modes_work() {
     set_policy(&db, &row, Mode::WorkspaceWrite);
     let modes = db.list_profile_sandbox_modes().unwrap();
     assert_eq!(modes.get(&row.id), Some(&Mode::WorkspaceWrite));
+}
+
+#[test]
+fn staged_deploy_script_path_validation_and_output_parsing_enforce_strict_boundary() {
+    assert!(is_valid_staged_script_path(
+        "/tmp/shellspan-sandbox-setup.aB3x9K"
+    ));
+    assert!(is_valid_staged_script_path(
+        "/tmp/shellspan-sandbox-setup.0123456789_ab-CD"
+    ));
+    for unsafe_path in [
+        "",
+        "/tmp/shellspan-sandbox-setup.",
+        "/tmp/shellspan-sandbox-setup.short",
+        "/tmp/shellspan-sandbox-setup.aB3x9K;rm -rf /",
+        "/tmp/shellspan-sandbox-setup.aB3x9K$(id)",
+        "/tmp/shellspan-sandbox-setup.aB3x9K/sub",
+        "/tmp/shellspan-sandbox-setup.../../etc/passwd",
+        "/var/tmp/shellspan-sandbox-setup.aB3x9K",
+        "/tmp/shellspan-sandbox-setup.with space",
+        "/tmp/shellspan-sandbox-setup.012345678901234567890123456789012",
+    ] {
+        assert!(
+            !is_valid_staged_script_path(unsafe_path),
+            "expected invalid staged path: {unsafe_path:?}"
+        );
+        assert!(format_staged_deploy_command(unsafe_path, true).is_err());
+    }
+
+    assert_eq!(
+        format_staged_deploy_command("/tmp/shellspan-sandbox-setup.aB3x9K", true).unwrap(),
+        "sudo sh /tmp/shellspan-sandbox-setup.aB3x9K"
+    );
+    assert_eq!(
+        format_staged_deploy_command("/tmp/shellspan-sandbox-setup.aB3x9K", false).unwrap(),
+        "sh /tmp/shellspan-sandbox-setup.aB3x9K"
+    );
+
+    assert_eq!(
+        parse_stage_deploy_script_output(
+            "motd banner\nPATH=/tmp/shellspan-sandbox-setup.Ab12Cd\nUID=1000\n"
+        ),
+        Some(("/tmp/shellspan-sandbox-setup.Ab12Cd".to_owned(), true))
+    );
+    assert_eq!(
+        parse_stage_deploy_script_output("PATH=/tmp/shellspan-sandbox-setup.Ab12Cd\nUID=0\n"),
+        Some(("/tmp/shellspan-sandbox-setup.Ab12Cd".to_owned(), false))
+    );
+    assert_eq!(
+        parse_stage_deploy_script_output("PATH=/tmp/shellspan-sandbox-setup.Ab12Cd\n"),
+        Some(("/tmp/shellspan-sandbox-setup.Ab12Cd".to_owned(), true))
+    );
+    assert_eq!(
+        parse_stage_deploy_script_output("PATH=/tmp/other;whoami\nUID=1000\n"),
+        None
+    );
+    assert_eq!(parse_stage_deploy_script_output("UID=0\n"), None);
 }
 
 #[test]
@@ -1016,5 +1052,147 @@ fn append_profile_sandbox_domain_updates_lightweight_policy_and_rejects_strict_l
     assert_eq!(
         deduped.policy.unwrap().network.unwrap().custom_domains,
         vec!["mirrors.aliyun.com"]
+    );
+}
+
+#[test]
+fn sandbox_failure_reason_wire_decoding_and_profile_username_serialization() {
+    let all = [
+        (
+            "rootAccountUnsupported",
+            SandboxFailureReason::RootAccountUnsupported,
+        ),
+        (
+            "invalidWorkspacePath",
+            SandboxFailureReason::InvalidWorkspacePath,
+        ),
+        (
+            "untrustedDeployDirs",
+            SandboxFailureReason::UntrustedDeployDirs,
+        ),
+        (
+            "workspaceNotDedicatedMount",
+            SandboxFailureReason::WorkspaceNotDedicatedMount,
+        ),
+        (
+            "workspaceMountOptionsInvalid",
+            SandboxFailureReason::WorkspaceMountOptionsInvalid,
+        ),
+        (
+            "outsideWitnessMissing",
+            SandboxFailureReason::OutsideWitnessMissing,
+        ),
+        ("rootfsIncomplete", SandboxFailureReason::RootfsIncomplete),
+        (
+            "seccompUnavailable",
+            SandboxFailureReason::SeccompUnavailable,
+        ),
+        (
+            "userNamespaceUnavailable",
+            SandboxFailureReason::UserNamespaceUnavailable,
+        ),
+        (
+            "sandboxLaunchFailed",
+            SandboxFailureReason::SandboxLaunchFailed,
+        ),
+    ];
+    for (wire, expected) in all {
+        assert_eq!(SandboxFailureReason::from_wire(wire), Some(expected));
+        assert_eq!(serde_json::to_value(expected).unwrap(), json!(wire));
+    }
+    assert_eq!(SandboxFailureReason::from_wire("unknownReason"), None);
+
+    let legacy_probe: Reply =
+        serde_json::from_str(r#"{"type":"probe","passed":["sandboxStart"]}"#).unwrap();
+    match legacy_probe {
+        Reply::Probe { passed, reason } => {
+            assert_eq!(passed, vec!["sandboxStart"]);
+            assert!(reason.is_none());
+        }
+        other => panic!("unexpected reply: {other:?}"),
+    }
+
+    let diagnostic_probe: Reply =
+        serde_json::from_str(r#"{"type":"probe","passed":[],"reason":"rootfsIncomplete"}"#)
+            .unwrap();
+    match diagnostic_probe {
+        Reply::Probe { passed, reason } => {
+            assert!(passed.is_empty());
+            assert_eq!(reason.as_deref(), Some("rootfsIncomplete"));
+        }
+        other => panic!("unexpected reply: {other:?}"),
+    }
+
+    let serialized = serde_json::to_value(ProfileSandbox {
+        binding: "rev-1".into(),
+        policy: None,
+        host: "10.0.0.1".into(),
+        port: 22,
+        username: "root".into(),
+        was_configured: false,
+    })
+    .unwrap();
+    assert_eq!(serialized["username"], json!("root"));
+    assert!(serialized.get("host").is_none());
+    assert!(serialized.get("port").is_none());
+    assert!(serialized.get("wasConfigured").is_none());
+}
+
+#[test]
+fn bwrap_executor_script_parses_and_classifies_diagnostics_in_python() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let validator = r#"
+import ast, importlib.machinery, importlib.util, os, sys, tempfile, types
+
+src = sys.stdin.read()
+ast.parse(src, filename='shellspan-bwrap-v1')
+
+if 'resource' not in sys.modules:
+    try:
+        import resource  # noqa: F401
+    except ImportError:
+        sys.modules['resource'] = types.SimpleNamespace()
+
+with tempfile.TemporaryDirectory() as tmp:
+    script_path = os.path.join(tmp, 'shellspan_bwrap_v1.py')
+    with open(script_path, 'w', encoding='utf-8') as fh:
+        fh.write(src)
+    spec = importlib.util.spec_from_file_location('shellspan_bwrap_v1', script_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    assert mod.classify_bwrap_stderr(b'bwrap: No permissions to creating new namespace') == 'userNamespaceUnavailable'
+    assert mod.classify_bwrap_stderr(b'bwrap: execvp /usr/bin/python3: No such file or directory') == 'sandboxLaunchFailed'
+
+    empty_rootfs = os.path.join(tmp, 'empty-rootfs')
+    os.mkdir(empty_rootfs)
+    try:
+        mod.validate_rootfs(empty_rootfs)
+    except mod.DiagnosticError as err:
+        assert err.code == 'rootfsIncomplete', err.code
+    else:
+        raise AssertionError('expected rootfsIncomplete for empty rootfs')
+"#;
+
+    let mut child = Command::new("python3")
+        .args(["-c", validator])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("python3 required to validate shellspan-bwrap-v1");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(BWRAP_EXECUTOR_SCRIPT.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "shellspan-bwrap-v1 validation failed: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }

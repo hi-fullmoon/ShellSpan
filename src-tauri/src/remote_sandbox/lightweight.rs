@@ -395,6 +395,8 @@ pub(super) struct LightweightProbeReport {
     pub(super) linux: bool,
     pub(super) bubblewrap: bool,
     pub(super) sandbox_start: bool,
+    #[serde(default)]
+    pub(super) start_reason: Option<String>,
     pub(super) workspace_read: bool,
     pub(super) workspace_write: bool,
     pub(super) python3: bool,
@@ -406,7 +408,17 @@ pub(super) fn build_lightweight_probe_script(policy: &Policy) -> String {
     format!(
         "LINUX=0; [ \"$(uname -s 2>/dev/null)\" = 'Linux' ] && LINUX=1\n\
 BWRAP=0; command -v bwrap >/dev/null 2>&1 && BWRAP=1\n\
-START=0; if [ \"$BWRAP\" = '1' ]; then bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --unshare-pid --unshare-net -- /bin/sh -c 'true' >/dev/null 2>&1 && START=1; fi\n\
+START=0; START_REASON='null'\n\
+if [ \"$BWRAP\" = '1' ]; then\n\
+  BWRAP_ERR=$(bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --unshare-pid --unshare-net -- /bin/sh -c 'true' 2>&1) && START=1 || {{\n\
+    case \"$BWRAP_ERR\" in\n\
+      *\"creating new namespace\"*|*\"Operation not permitted\"*|*\"Permission denied\"*|*\"userns\"*|*\"EPERM\"*|*\"setgroups\"*)\n\
+        START_REASON='\"userNamespaceUnavailable\"' ;;\n\
+      *)\n\
+        START_REASON='\"sandboxLaunchFailed\"' ;;\n\
+    esac\n\
+  }}\n\
+fi\n\
 WREAD=0; [ -d {ws} ] && [ -r {ws} ] && WREAD=1\n\
 WWRITE=0; [ -d {ws} ] && [ -w {ws} ] && WWRITE=1\n\
 PY3=0; command -v python3 >/dev/null 2>&1 && PY3=1\n\
@@ -414,10 +426,11 @@ PKG=''\n\
 for m in apt-get dnf zypper pacman apk; do\n\
   if command -v \"$m\" >/dev/null 2>&1; then PKG=\"$m\"; break; fi\n\
 done\n\
-printf '{{\"linux\":%s,\"bubblewrap\":%s,\"sandboxStart\":%s,\"workspaceRead\":%s,\"workspaceWrite\":%s,\"python3\":%s,\"packageManager\":%s}}\\n' \\\n\
+printf '{{\"linux\":%s,\"bubblewrap\":%s,\"sandboxStart\":%s,\"startReason\":%s,\"workspaceRead\":%s,\"workspaceWrite\":%s,\"python3\":%s,\"packageManager\":%s}}\\n' \\\n\
   \"$([ \"$LINUX\" = 1 ] && echo true || echo false)\" \\\n\
   \"$([ \"$BWRAP\" = 1 ] && echo true || echo false)\" \\\n\
   \"$([ \"$START\" = 1 ] && echo true || echo false)\" \\\n\
+  \"$START_REASON\" \\\n\
   \"$([ \"$WREAD\" = 1 ] && echo true || echo false)\" \\\n\
   \"$([ \"$WWRITE\" = 1 ] && echo true || echo false)\" \\\n\
   \"$([ \"$PY3\" = 1 ] && echo true || echo false)\" \\\n\
@@ -451,8 +464,28 @@ mod tests {
         )
         .unwrap();
         assert!(parsed.linux && parsed.bubblewrap && parsed.sandbox_start);
+        assert!(parsed.start_reason.is_none());
         assert!(parsed.workspace_read && parsed.workspace_write && parsed.python3);
         assert_eq!(parsed.package_manager.as_deref(), Some("apt-get"));
+
+        let start_failed = parse_lightweight_probe_output(
+            "{\"linux\":true,\"bubblewrap\":true,\"sandboxStart\":false,\"startReason\":\"userNamespaceUnavailable\",\"workspaceRead\":true,\"workspaceWrite\":true,\"python3\":true,\"packageManager\":\"dnf\"}\n",
+        )
+        .unwrap();
+        assert!(!start_failed.sandbox_start);
+        assert_eq!(
+            start_failed.start_reason.as_deref(),
+            Some("userNamespaceUnavailable")
+        );
+
+        let probe_script = build_lightweight_probe_script(&Policy {
+            mode: super::super::Mode::WorkspaceWrite,
+            workspace: "/opt/apps/api".into(),
+            strict_l3: Some(false),
+            network: None,
+        });
+        assert!(probe_script.contains("userNamespaceUnavailable"));
+        assert!(probe_script.contains("\"startReason\":%s"));
 
         let offline =
             build_offline_bwrap_script("/opt/apps/api", "pytest", Duration::from_secs(30));

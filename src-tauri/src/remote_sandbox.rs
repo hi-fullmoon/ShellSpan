@@ -284,7 +284,6 @@ pub(crate) struct ProfileSandbox {
     pub(crate) host: String,
     #[serde(skip)]
     pub(crate) port: u16,
-    #[serde(skip)]
     pub(crate) username: String,
     #[serde(skip)]
     pub(crate) was_configured: bool,
@@ -303,9 +302,6 @@ impl Binding {
         if live.binding != self.state.binding || approval_digest(&live, known_hosts)? != self.digest
         {
             return Err("SANDBOX_POLICY_CHANGED: request fresh authorization".into());
-        }
-        if live.policy.is_some() {
-            db.require_agent_sandbox_enabled()?;
         }
         Ok(())
     }
@@ -424,7 +420,6 @@ pub(crate) fn binding_for_target(
 }
 
 pub(crate) fn guard_tool(
-    db: &Database,
     binding: Option<&Binding>,
     name: &str,
     args: &Value,
@@ -432,7 +427,6 @@ pub(crate) fn guard_tool(
     let Some(policy) = binding.and_then(|b| b.state.policy.as_ref()) else {
         return Ok(());
     };
-    db.require_agent_sandbox_enabled()?;
     if policy.mode == Mode::GuardedOps {
         return match name {
             "read_file" | "list_directory" | "search_text" | "write_file" | "edit_file"
@@ -514,6 +508,8 @@ enum Reply {
     },
     Probe {
         passed: Vec<String>,
+        #[serde(default)]
+        reason: Option<String>,
     },
     Sftp {
         version: u32,
@@ -722,11 +718,45 @@ fn exchange(session: &ssh2::Session, control: &Control, request: &Value) -> Resu
     read_frame(&mut channel, control, &mut Vec::new())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum SandboxFailureReason {
+    RootAccountUnsupported,
+    InvalidWorkspacePath,
+    UntrustedDeployDirs,
+    WorkspaceNotDedicatedMount,
+    WorkspaceMountOptionsInvalid,
+    OutsideWitnessMissing,
+    RootfsIncomplete,
+    SeccompUnavailable,
+    UserNamespaceUnavailable,
+    SandboxLaunchFailed,
+}
+
+impl SandboxFailureReason {
+    pub(super) fn from_wire(raw: &str) -> Option<Self> {
+        match raw {
+            "rootAccountUnsupported" => Some(Self::RootAccountUnsupported),
+            "invalidWorkspacePath" => Some(Self::InvalidWorkspacePath),
+            "untrustedDeployDirs" => Some(Self::UntrustedDeployDirs),
+            "workspaceNotDedicatedMount" => Some(Self::WorkspaceNotDedicatedMount),
+            "workspaceMountOptionsInvalid" => Some(Self::WorkspaceMountOptionsInvalid),
+            "outsideWitnessMissing" => Some(Self::OutsideWitnessMissing),
+            "rootfsIncomplete" => Some(Self::RootfsIncomplete),
+            "seccompUnavailable" => Some(Self::SeccompUnavailable),
+            "userNamespaceUnavailable" => Some(Self::UserNamespaceUnavailable),
+            "sandboxLaunchFailed" => Some(Self::SandboxLaunchFailed),
+            _ => None,
+        }
+    }
+}
+
 pub(crate) struct Verification {
     passed: Vec<&'static str>,
     protocol_version: Option<u32>,
     bubblewrap: Option<Bubblewrap>,
     pub(crate) install_command: Option<&'static str>,
+    pub(crate) failure_reason: Option<SandboxFailureReason>,
 }
 
 impl Verification {
@@ -758,6 +788,7 @@ impl Verification {
             protocol_version: None,
             bubblewrap: None,
             install_command: None,
+            failure_reason: None,
         }
     }
 }
@@ -788,7 +819,7 @@ fn verify_session(session: &ssh2::Session, policy: &Policy, control: &Control) -
             result.install_command = package_manager.as_deref().and_then(install_command);
         }
         if linux && bubblewrap == Bubblewrap::Available {
-            if let Ok(Reply::Probe { passed }) =
+            if let Ok(Reply::Probe { passed, reason }) =
                 exchange(session, control, &policy.request("probe"))
             {
                 result.passed.extend(
@@ -797,6 +828,7 @@ fn verify_session(session: &ssh2::Session, policy: &Policy, control: &Control) -
                         .copied()
                         .filter(|id| passed.iter().any(|s| s == id)),
                 );
+                result.failure_reason = reason.as_deref().and_then(SandboxFailureReason::from_wire);
             }
             if result.passed.len() == 9 {
                 if let (Some(pid), Some(net)) = (pid_namespace, net_namespace) {
@@ -928,6 +960,8 @@ pub(crate) struct TestResult {
     package_missing: bool,
     install_command: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    failure_reason: Option<SandboxFailureReason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     deploy_script: Option<String>,
 }
 
@@ -1035,6 +1069,7 @@ pub(crate) fn test_executor(
             protocol_version: None,
             package_missing: false,
             install_command: None,
+            failure_reason: None,
             deploy_script: None,
         };
     }
@@ -1109,6 +1144,15 @@ pub(crate) fn test_executor(
         } else {
             None
         };
+        let failure_reason = probe_report
+            .as_ref()
+            .filter(|r| r.linux && r.bubblewrap && !r.sandbox_start)
+            .map(|r| {
+                r.start_reason
+                    .as_deref()
+                    .and_then(SandboxFailureReason::from_wire)
+                    .unwrap_or(SandboxFailureReason::SandboxLaunchFailed)
+            });
         return TestResult {
             passed,
             cancelled,
@@ -1117,6 +1161,7 @@ pub(crate) fn test_executor(
             protocol_version: None,
             package_missing,
             install_command: install_cmd,
+            failure_reason,
             deploy_script: None,
         };
     }
@@ -1127,7 +1172,7 @@ pub(crate) fn test_executor(
     };
     let cancelled = control.is_cancelled() || ssh.status == ConnectionPreflightStatus::Cancelled;
     let mut blocked = ssh.status != ConnectionPreflightStatus::Passed;
-    let steps = verification
+    let steps: Vec<(&'static str, Step)> = verification
         .steps()
         .map(|(id, passed)| {
             let status = if passed {
@@ -1142,6 +1187,23 @@ pub(crate) fn test_executor(
         })
         .collect();
     let passed = !cancelled && verification.verified().is_ok();
+    let sandbox_start_failed = steps
+        .iter()
+        .any(|(id, status)| *id == "sandboxStart" && *status == Step::Failed);
+    let failure_reason = if passed || cancelled {
+        None
+    } else {
+        verification.failure_reason.or_else(|| {
+            if !sandbox_start_failed {
+                return None;
+            }
+            if connection.username.trim().eq_ignore_ascii_case("root") {
+                Some(SandboxFailureReason::RootAccountUnsupported)
+            } else {
+                Some(SandboxFailureReason::SandboxLaunchFailed)
+            }
+        })
+    };
     let deploy_script =
         (!cancelled && !passed).then(|| deployment_script(policy, verification.install_command));
     TestResult {
@@ -1152,12 +1214,15 @@ pub(crate) fn test_executor(
         protocol_version: verification.protocol_version,
         package_missing: verification.package_missing(),
         install_command: verification.install_command,
+        failure_reason,
         deploy_script,
     }
 }
 
 const MAX_DEPLOY_OUTPUT_BYTES: usize = 32 * 1024;
 const DEPLOY_TIMEOUT: Duration = Duration::from_secs(120);
+const STAGE_SCRIPT_TIMEOUT: Duration = Duration::from_secs(25);
+const STAGED_SCRIPT_PREFIX: &str = "/tmp/shellspan-sandbox-setup.";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1169,6 +1234,14 @@ pub(crate) struct DeployResult {
     pub(crate) output: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) report: Option<TestResult>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StagedDeployScriptResult {
+    pub(crate) remote_path: String,
+    pub(crate) command: String,
+    pub(crate) requires_sudo: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1189,6 +1262,72 @@ fn noninteractive_install_command(manager: &str) -> Option<&'static str> {
         "pacman" => Some("pacman -Sy --noconfirm bubblewrap python libseccomp"),
         _ => None,
     }
+}
+
+fn interactive_l3_install_command(manager: &str) -> Option<&'static str> {
+    match manager {
+        "apt-get" => Some("apt-get update && apt-get install -y bubblewrap python3 libseccomp2"),
+        "apk" => Some("apk add --no-cache bubblewrap python3 libseccomp"),
+        "dnf" => Some("dnf install -y bubblewrap python3 libseccomp"),
+        "zypper" => Some("zypper --non-interactive install bubblewrap python3 libseccomp2"),
+        "pacman" => Some("pacman -Sy --noconfirm bubblewrap python libseccomp"),
+        _ => None,
+    }
+}
+
+pub(crate) fn is_valid_staged_script_path(path: &str) -> bool {
+    let Some(suffix) = path.strip_prefix(STAGED_SCRIPT_PREFIX) else {
+        return false;
+    };
+    (6..=32).contains(&suffix.len())
+        && suffix
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+pub(crate) fn format_staged_deploy_command(
+    remote_path: &str,
+    requires_sudo: bool,
+) -> Result<String, String> {
+    if !is_valid_staged_script_path(remote_path) {
+        return Err("SANDBOX_STAGE_SCRIPT_INVALID_PATH".into());
+    }
+    Ok(if requires_sudo {
+        format!("sudo sh {remote_path}")
+    } else {
+        format!("sh {remote_path}")
+    })
+}
+
+pub(crate) fn parse_stage_deploy_script_output(output: &str) -> Option<(String, bool)> {
+    let mut path: Option<&str> = None;
+    let mut uid: Option<&str> = None;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if let Some(value) = trimmed.strip_prefix("PATH=") {
+            path = Some(value.trim());
+        } else if let Some(value) = trimmed.strip_prefix("UID=") {
+            uid = Some(value.trim());
+        }
+    }
+    let remote_path = path?;
+    if !is_valid_staged_script_path(remote_path) {
+        return None;
+    }
+    let requires_sudo = uid.map(|value| value != "0").unwrap_or(true);
+    Some((remote_path.to_owned(), requires_sudo))
+}
+
+fn parse_stage_package_manager(output: &str) -> Option<&'static str> {
+    for line in output.lines() {
+        if let Some(pkg) = line.trim().strip_prefix("PKG=") {
+            let pkg = pkg.trim();
+            if let Some(cmd) = interactive_l3_install_command(pkg) {
+                return Some(cmd);
+            }
+        }
+    }
+    None
 }
 
 pub(crate) fn parse_deploy_probe_output(output: &str) -> DeployProbe {
@@ -1448,6 +1587,62 @@ pub(crate) fn deploy_executor(
         output,
         report,
     }
+}
+
+pub(crate) fn stage_deploy_script(
+    connection: RemoteConnectionRequest,
+    policy: &Policy,
+    known_hosts: &Path,
+    flag: Arc<AtomicBool>,
+) -> Result<StagedDeployScriptResult, String> {
+    policy.validate()?;
+    if !policy.uses_l3_subsystem() {
+        return Err("SANDBOX_DEPLOY_REQUIRES_BUBBLEWRAP_MODE".into());
+    }
+    let control = Control::with_flag(Instant::now() + STAGE_SCRIPT_TIMEOUT, flag);
+    control.check()?;
+    let session = setup(&connection, known_hosts, &control)?;
+
+    let pkg_probe_cmd = "for mgr in apt-get dnf zypper pacman apk; do \
+        if command -v \"$mgr\" >/dev/null 2>&1; then printf 'PKG=%s\\n' \"$mgr\"; break; fi; \
+        done";
+    let install_cmd = run_ssh_exec_with_stdin(&session.ssh.target, pkg_probe_cmd, None, &control)
+        .ok()
+        .and_then(|(_, out)| parse_stage_package_manager(&out));
+    control.check()?;
+
+    let script = deployment_script(policy, install_cmd);
+    let stage_cmd = "umask 077 && tmp=$(mktemp /tmp/shellspan-sandbox-setup.XXXXXX) || exit 1; \
+        if cat > \"$tmp\" && chmod 0700 \"$tmp\"; then \
+          printf 'PATH=%s\\nUID=%s\\n' \"$tmp\" \"$(id -u)\"; \
+        else \
+          rm -f \"$tmp\"; exit 1; \
+        fi";
+    let (exit_code, raw_output) = run_ssh_exec_with_stdin(
+        &session.ssh.target,
+        stage_cmd,
+        Some(script.as_bytes()),
+        &control,
+    )?;
+    drop(session);
+    if exit_code != 0 {
+        let secrets = crate::execution::known_connection_secret_values(&connection);
+        let (clean, _) = crate::execution::redact_sensitive_output(&raw_output, &secrets);
+        let detail = clean.trim();
+        return Err(if detail.is_empty() {
+            format!("SANDBOX_STAGE_SCRIPT_FAILED: stage exited with code {exit_code}")
+        } else {
+            format!("SANDBOX_STAGE_SCRIPT_FAILED: {detail}")
+        });
+    }
+    let (remote_path, requires_sudo) = parse_stage_deploy_script_output(&raw_output)
+        .ok_or_else(|| "SANDBOX_STAGE_SCRIPT_INVALID_PATH".to_owned())?;
+    let command = format_staged_deploy_command(&remote_path, requires_sudo)?;
+    Ok(StagedDeployScriptResult {
+        remote_path,
+        command,
+        requires_sudo,
+    })
 }
 
 pub(crate) fn create_lightweight_workspace(
