@@ -25,4 +25,21 @@ describe('Alert compact typography', () => {
     }
     expect(screen.getByRole('alert')).toHaveAttribute('data-size', size);
   });
+
+  it('uses natural wrapping without balanced or pretty line breaks', () => {
+    render(
+      <Alert variant="info" size="sm">
+        <InfoIcon />
+        <AlertDescription>
+          当前连接已使用 root 登录，默认具备最高权限。如需最小权限管控，建议改用普通账号并配合受限提权。
+        </AlertDescription>
+      </Alert>,
+    );
+    const description = screen.getByText(
+      '当前连接已使用 root 登录，默认具备最高权限。如需最小权限管控，建议改用普通账号并配合受限提权。',
+    );
+    expect(description).not.toHaveClass('text-balance');
+    expect(description).not.toHaveClass('md:text-pretty');
+    expect(description).not.toHaveClass('text-pretty');
+  });
 });
