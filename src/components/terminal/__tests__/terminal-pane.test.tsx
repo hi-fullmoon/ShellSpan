@@ -3,7 +3,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { TerminalSearchAddon } from '../terminal-search-addon';
 import { enableRealCanvas } from '@/tests/real-canvas';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { COPY_ON_SELECT_DEBOUNCE_MS, TerminalPane } from '../terminal-pane';
 import { resetTerminalLeader } from '../terminal-leader';
@@ -1202,6 +1202,38 @@ describe('TerminalPane', () => {
     await userEvent.click(screen.getByRole('button', { name: 'terminal.pasteWarning.confirm' }));
     expect(controller.pasteUserText).not.toHaveBeenCalled();
     expect(toastMocks.error).toHaveBeenCalledWith('terminal.broadcast.targetsChanged');
+  });
+
+  it('shows a viewport-height notice in the paste confirmation dialog when pasting more lines than terminal rows', async () => {
+    const session = makeSession({ sessionId: 's-tall', title: 'Linux Host' });
+    useTerminalStore.setState({ sessions: [session] });
+
+    const terminal = makeMockTerminal();
+    Object.defineProperty(terminal, 'rows', { configurable: true, value: 24 });
+    render(<TerminalPane activeSession={session} />);
+
+    terminal.element?.querySelector('textarea')?.focus();
+    const tallScript = Array.from({ length: 30 }, (_, index) => `echo line-${index + 1}`).join('\n');
+    await userEvent.paste(tallScript);
+
+    const dialog = await screen.findByRole('alertdialog');
+    const tallNotice = dialog.querySelector('[data-terminal-paste-tall-notice]');
+    expect(tallNotice).toBeInTheDocument();
+    expect(tallNotice).toHaveTextContent('terminal.pasteWarning.exceedsViewportHeight');
+
+    await userEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+
+    await userEvent.paste('echo line-1\necho line-2');
+    const shortDialog = await screen.findByRole('alertdialog');
+    expect(shortDialog.querySelector('[data-terminal-paste-tall-notice]')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+
+    Object.defineProperty(terminal.buffer, 'active', { configurable: true, value: { type: 'alternate' } });
+    await userEvent.paste(tallScript);
+    const altDialog = await screen.findByRole('alertdialog');
+    expect(altDialog.querySelector('[data-terminal-paste-tall-notice]')).not.toBeInTheDocument();
   });
 
   it('shows a reconnect recovery bar when connected terminal input requires recovery without an active Agent lease', () => {

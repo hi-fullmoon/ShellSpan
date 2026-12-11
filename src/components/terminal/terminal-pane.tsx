@@ -582,6 +582,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     target: string;
     targets: string[];
     targetLabels: string[];
+    terminalRows?: number;
+    isAlternateBuffer?: boolean;
   } | null>(null);
   const activeSessionId = activeSession?.sessionId ?? null;
   const currentSessionIdRef = useRef(activeSessionId);
@@ -742,6 +744,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         targets,
         target: formatPasteTargetLabel(session),
         targetLabels,
+        terminalRows: terminal.rows,
+        isAlternateBuffer: terminal.buffer?.active?.type === 'alternate',
       });
       return;
     }
@@ -1191,6 +1195,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
             text={pendingPaste.text}
             target={pendingPaste.target}
             broadcastTargets={pendingPaste.targets.length ? pendingPaste.targetLabels : undefined}
+            terminalRows={pendingPaste.terminalRows}
+            isAlternateBuffer={pendingPaste.isAlternateBuffer}
           />
         )}
       </ConfirmationDialog>
