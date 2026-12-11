@@ -1121,4 +1121,31 @@ describe('AiConversationNodeList', () => {
     expect(noteBody).toHaveClass('ml-1', 'w-[calc(100%-4px)]');
     expect(noteBody).not.toHaveClass('ml-[22px]', 'w-[calc(100%-22px)]');
   });
+
+  it('matches non-zero exit code typography in tool row meta to duration typography', async () => {
+    await initI18n('zh-CN');
+    const failedCommand = toolNode({
+      key: 'tool:exit-code-meta',
+      callId: 'call-exit-code-meta',
+      name: 'run_terminal_command',
+      nativeName: 'run_terminal_command',
+      summary: '统计 SSH 暴力破解失败次数',
+      state: 'succeeded',
+      durationMs: 1300,
+      input: { command: 'grep "Failed password" /var/log/secure' },
+      output: { exitCode: 1, stdout: '', stderr: '' },
+      error: null,
+    });
+
+    const { container } = render(<AiConversationNodeList nodes={[failedCommand]} />);
+    const exitCodeEl = container.querySelector<HTMLElement>('[data-slot="ai-tool-row-exit-code"]');
+    const durationEl = container.querySelector<HTMLElement>('.ai-tool-duration');
+
+    expect(exitCodeEl).toHaveTextContent('退出码 1');
+    expect(durationEl).toHaveTextContent('1.3秒');
+    expect(getComputedStyle(exitCodeEl!).fontSize).toBe('11px');
+    expect(getComputedStyle(exitCodeEl!).lineHeight).toBe('20px');
+    expect(getComputedStyle(exitCodeEl!).fontSize).toBe(getComputedStyle(durationEl!).fontSize);
+    expect(getComputedStyle(exitCodeEl!).lineHeight).toBe(getComputedStyle(durationEl!).lineHeight);
+  });
 });

@@ -201,6 +201,11 @@
   line-height: 20px;
 }
 
+.ai-tool-meta .ai-terminal-exit {
+  font-size: 11px;
+  line-height: 20px;
+}
+
 .ai-tool-row-root[data-tool-state='running'] .ai-tool-row::after {
   position: absolute;
   inset-block: 0;
