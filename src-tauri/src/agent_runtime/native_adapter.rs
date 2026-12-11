@@ -509,7 +509,6 @@ impl NativeToolRuntime for NativeToolAdapter {
             connection_sandbox
         };
         crate::remote_sandbox::guard_tool(
-            database,
             sandbox.as_ref(),
             &request.model_call.name,
             &request.model_call.arguments,
