@@ -2,16 +2,24 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
+import { Drawer, DrawerContent } from '@/components/ui/drawer';
+import { useProfileStore } from '@/stores/profileStore';
 import { ConnectionSandboxDialog } from '../connection-sandbox-dialog';
-import type { SandboxTestResult } from '@/types';
+import type { ConnectionProfile, SandboxTestResult } from '@/types';
 
+const mockConnect = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock('@/hooks/useConnectSession', () => ({
+  useConnectSession: () => ({ connect: mockConnect }),
+}));
 vi.mock('@/hooks/useI18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock('@/lib/ipc/tauri', async original => ({
   ...await original<typeof import('@/lib/ipc/tauri')>(),
+  invokeCancelConnectionPreflight: vi.fn().mockResolvedValue(undefined),
   invokeGetProfileSandbox: vi.fn().mockResolvedValue({ binding: 'binding', policy: { mode: 'readOnly', workspace: '/srv/shellspan-workspaces/example' } }),
   invokeSaveProfileSandbox: vi.fn().mockResolvedValue(undefined),
   invokeDeployProfileSandbox: vi.fn(),
+  invokeStageProfileSandboxDeployScript: vi.fn(),
   invokeCreateProfileSandboxWorkspace: vi.fn(),
   invokeTestProfileSandbox: vi.fn().mockResolvedValue({
     ssh: { operationId: 'test', status: 'passed', checkedAt: 0, steps: [] },
@@ -27,8 +35,8 @@ describe('sandbox installation copy', () => {
     render(<ConnectionSandboxDialog profileId="profile" />);
     fireEvent.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
     const test = await screen.findByRole('button', { name: 'connection.sandbox.test' });
-    expect(test).toHaveAttribute('data-variant', 'link');
-    expect(test).toHaveClass('h-auto', 'px-0');
+    expect(test).toHaveAttribute('data-variant', 'outline');
+    expect(test).toHaveClass('h-8', 'px-2.5');
     await waitFor(() => expect(test).toBeEnabled());
     fireEvent.click(test);
     fireEvent.click(await screen.findByRole('button', { name: 'connection.sandbox.copyInstall' }));
@@ -36,6 +44,8 @@ describe('sandbox installation copy', () => {
     expect(copied.querySelector('.lucide-check')).toBeInTheDocument();
     expect(writeText).toHaveBeenCalledExactlyOnceWith('apk add bubblewrap');
     expect(toast.success).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'connection.sandbox.retest' })).toBeEnabled();
   });
 
   it('shows and copies the L3 deployment guide script when executor test fails', async () => {
@@ -234,26 +244,37 @@ describe('sandbox installation copy', () => {
     const workspaceWriteRadio = await screen.findByRole('radio', { name: /connection\.sandbox\.mode\.workspaceWrite/ });
     await waitFor(() => expect(workspaceWriteRadio).toBeEnabled());
 
-    // Selecting Sandbox Isolation defaults to lightweight Bubblewrap without auto-filling a fake path
+    // Selecting Sandbox Isolation defaults to lightweight Bubblewrap without auto-filling a fake path,
+    // and clearly explains why Test/Save wait for a workspace path
     await user.click(workspaceWriteRadio);
     const input = await screen.findByLabelText('connection.sandbox.workspace');
     expect(input).toHaveValue('');
-    expect(input).toHaveAttribute('placeholder', '/opt/apps/project');
+    expect(input).toHaveAttribute('placeholder', 'connection.sandbox.workspacePlaceholderLightweight');
+    expect(screen.getByTestId('connection-sandbox-workspace-required')).toHaveTextContent(
+      'connection.sandbox.workspaceRequiredHint',
+    );
     expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'common.save' })).toHaveAttribute(
+      'title',
+      'connection.sandbox.workspaceRequiredHint',
+    );
     expect(screen.getByTestId('connection-sandbox-network-section')).toBeInTheDocument();
     expect(screen.queryByTestId('connection-sandbox-l3-guide')).not.toBeInTheDocument();
 
     fireEvent.change(input, { target: { value: '/opt/apps/order-api' } });
+    expect(screen.queryByTestId('connection-sandbox-workspace-required')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'common.save' })).toBeEnabled();
 
-    // Switch network to allowlist and enter comma-separated domains (EN + ZH commas, URL strip, dedupe)
+    // Switch network to allowlist via matching 2-column radio cards and enter comma-separated domains (EN + ZH commas, URL strip, dedupe)
     const blockedRadio = screen.getByRole('radio', { name: 'connection.sandbox.networkBlocked' });
     const allowlistRadio = screen.getByRole('radio', { name: 'connection.sandbox.networkAllowlist' });
-    expect(blockedRadio).toHaveClass('bg-primary', 'text-primary-foreground');
-    expect(allowlistRadio).not.toHaveClass('bg-primary');
+    expect(blockedRadio).toHaveAttribute('aria-checked', 'true');
+    expect(blockedRadio).toHaveClass('border-primary', 'bg-primary/5');
+    expect(allowlistRadio).toHaveAttribute('aria-checked', 'false');
     await user.click(allowlistRadio);
-    expect(allowlistRadio).toHaveClass('bg-primary', 'text-primary-foreground');
-    expect(blockedRadio).not.toHaveClass('bg-primary');
+    expect(allowlistRadio).toHaveAttribute('aria-checked', 'true');
+    expect(allowlistRadio).toHaveClass('border-primary', 'bg-primary/5');
+    expect(blockedRadio).toHaveAttribute('aria-checked', 'false');
     const domainsInput = screen.getByPlaceholderText('connection.sandbox.networkCustomPlaceholder');
     fireEvent.change(domainsInput, { target: { value: 'https://git.corp.internal, *.npmmirror.com，git.corp.internal' } });
     expect(screen.getByRole('button', { name: 'common.save' })).toBeEnabled();
@@ -493,11 +514,625 @@ describe('sandbox installation copy', () => {
     );
     expect(toast.success).toHaveBeenCalledWith('connection.sandbox.workspaceCreated');
 
-    // Re-run into missing state and verify switching to Read-Only resets to /var/log and clears the stale report
-    await user.click(screen.getByRole('button', { name: 'connection.sandbox.test' }));
+    // Re-run into missing state via Footer Re-check button and verify switching to Read-Only resets to /var/log and clears the stale report
+    await user.click(screen.getByRole('button', { name: 'connection.sandbox.retest' }));
     await screen.findByTestId('connection-sandbox-workspace-remediation');
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
     await user.click(screen.getByTestId('connection-sandbox-switch-readonly'));
     expect(screen.queryByTestId('connection-sandbox-report')).not.toBeInTheDocument();
     expect(screen.getByLabelText('connection.sandbox.workspaceReadOnly')).toHaveValue('/var/log');
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeEnabled();
+  });
+
+  it('prevents enabling strict L3 on root profiles and guides switching legacy root L3 policies to lightweight or guarded mode', async () => {
+    const user = userEvent.setup();
+    const tauri = await import('@/lib/ipc/tauri');
+
+    // Case 1: New root profile cannot toggle strict L3 on and sees an inline explanation
+    vi.mocked(tauri.invokeGetProfileSandbox).mockResolvedValueOnce({
+      binding: 'binding',
+      policy: null,
+      username: 'root',
+    });
+
+    const { unmount } = render(<ConnectionSandboxDialog profileId="profile" />);
+    await user.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+    const workspaceWriteRadio = await screen.findByRole('radio', { name: /connection\.sandbox\.mode\.workspaceWrite/ });
+    await waitFor(() => expect(workspaceWriteRadio).toBeEnabled());
+    await user.click(workspaceWriteRadio);
+
+    const strictL3Checkbox = screen.getByTestId('connection-sandbox-strict-l3');
+    expect(strictL3Checkbox).toHaveAttribute('aria-disabled', 'true');
+    expect(strictL3Checkbox).toHaveAttribute('aria-checked', 'false');
+    await user.click(strictL3Checkbox);
+    expect(strictL3Checkbox).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByTestId('connection-sandbox-l3-root-note')).toHaveTextContent(
+      'connection.sandbox.strictL3RootDisabledHint',
+    );
+    unmount();
+
+    // Case 2: Legacy saved strict L3 policy on a root profile shows a warning, disables Save, and offers one-click switch
+    vi.mocked(tauri.invokeGetProfileSandbox).mockResolvedValueOnce({
+      binding: 'binding',
+      policy: { mode: 'workspaceWrite', workspace: '/srv/shellspan-workspaces/default', strictL3: true },
+      username: 'root',
+    });
+
+    render(<ConnectionSandboxDialog profileId="profile" />);
+    await user.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+    const warning = await screen.findByTestId('connection-sandbox-l3-root-warning');
+    expect(warning).toHaveTextContent('connection.sandbox.strictL3RootBlockedHint');
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
+
+    await user.click(screen.getByTestId('connection-sandbox-switch-lightweight-root'));
+    expect(screen.queryByTestId('connection-sandbox-l3-root-warning')).not.toBeInTheDocument();
+    expect(screen.getByTestId('connection-sandbox-network-section')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeEnabled();
+  });
+
+  it('renders structured sandboxStart failure reasons and quick-switch remediation for both L3 and lightweight modes', async () => {
+    const user = userEvent.setup();
+    const tauri = await import('@/lib/ipc/tauri');
+
+    // L3 failure with rootfsIncomplete
+    vi.mocked(tauri.invokeGetProfileSandbox).mockResolvedValueOnce({
+      binding: 'binding',
+      policy: { mode: 'workspaceWrite', workspace: '/srv/shellspan-workspaces/default', strictL3: true },
+      username: 'ops',
+    });
+    vi.mocked(tauri.invokeTestProfileSandbox).mockResolvedValueOnce({
+      ssh: { operationId: 'test', status: 'passed', checkedAt: 0, steps: [] },
+      steps: [
+        ['executorProtocol', 'passed'],
+        ['linux', 'passed'],
+        ['bubblewrap', 'passed'],
+        ['sandboxStart', 'failed'],
+        ['workspaceRead', 'blocked'],
+      ],
+      protocolVersion: 1,
+      passed: false,
+      cancelled: false,
+      packageMissing: false,
+      installCommand: null,
+      failureReason: 'rootfsIncomplete',
+    });
+
+    const { unmount } = render(<ConnectionSandboxDialog profileId="profile" />);
+    await user.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+    const testBtn = await screen.findByRole('button', { name: 'connection.sandbox.test' });
+    await waitFor(() => expect(testBtn).toBeEnabled());
+    await user.click(testBtn);
+
+    expect(await screen.findByTestId('connection-sandbox-failure-reason')).toHaveTextContent(
+      'connection.sandbox.failureReason.rootfsIncomplete',
+    );
+    const l3Remediation = screen.getByTestId('connection-sandbox-start-remediation');
+    expect(l3Remediation).toHaveTextContent('connection.sandbox.l3StartFailedRemediationHint');
+
+    // Clicking switch-to-lightweight turns off strict L3 and clears the failed report
+    await user.click(screen.getByTestId('connection-sandbox-switch-lightweight-remediation'));
+    expect(screen.queryByTestId('connection-sandbox-report')).not.toBeInTheDocument();
+    expect(screen.getByTestId('connection-sandbox-network-section')).toBeInTheDocument();
+    unmount();
+
+    // Lightweight Bubblewrap failure with userNamespaceUnavailable
+    vi.mocked(tauri.invokeGetProfileSandbox).mockResolvedValueOnce({
+      binding: 'binding',
+      policy: {
+        mode: 'workspaceWrite',
+        workspace: '/opt/apps/api',
+        strictL3: false,
+        network: { mode: 'blocked', includeDevRegistries: true, customDomains: [] },
+      },
+      username: 'ops',
+    });
+    vi.mocked(tauri.invokeTestProfileSandbox).mockResolvedValueOnce({
+      ssh: { operationId: 'test', status: 'passed', checkedAt: 0, steps: [] },
+      steps: [
+        ['linux', 'passed'],
+        ['bubblewrap', 'passed'],
+        ['sandboxStart', 'failed'],
+        ['workspaceRead', 'blocked'],
+      ],
+      protocolVersion: null,
+      passed: false,
+      cancelled: false,
+      packageMissing: false,
+      installCommand: null,
+      failureReason: 'userNamespaceUnavailable',
+    });
+
+    render(<ConnectionSandboxDialog profileId="profile" />);
+    await user.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+    const lwTestBtn = await screen.findByRole('button', { name: 'connection.sandbox.test' });
+    await waitFor(() => expect(lwTestBtn).toBeEnabled());
+    await user.click(lwTestBtn);
+
+    expect(await screen.findByTestId('connection-sandbox-failure-reason')).toHaveTextContent(
+      'connection.sandbox.failureReason.userNamespaceUnavailable',
+    );
+    const lwRemediation = screen.getByTestId('connection-sandbox-start-remediation');
+    expect(lwRemediation).toHaveTextContent('connection.sandbox.lightweightStartFailedRemediationHint');
+    await user.click(screen.getByTestId('connection-sandbox-switch-guarded-remediation'));
+    expect(screen.getByTestId('connection-sandbox-guarded-ops-note')).toBeInTheDocument();
+  });
+
+  it('dims parent drawer and sandbox dialog when deploy confirmation opens, demotes redeploy when executor is already installed, falls back sandboxStart failure reason, and hides synthetic rootRequired logs with inline terminal action', async () => {
+    const user = userEvent.setup();
+    const tauri = await import('@/lib/ipc/tauri');
+    const previousProfiles = useProfileStore.getState().profiles;
+    useProfileStore.setState({
+      profiles: [{
+        id: 'profile',
+        name: 'Prod Box',
+        host: '10.0.0.10',
+        port: 22,
+        username: 'ops',
+        authMethod: 'key',
+        createdAt: 0,
+        updatedAt: 0,
+      } satisfies ConnectionProfile],
+    });
+
+    try {
+      vi.mocked(tauri.invokeGetProfileSandbox).mockResolvedValueOnce({
+        binding: 'binding',
+        policy: { mode: 'workspaceWrite', workspace: '/srv/shellspan-workspaces/default', strictL3: true },
+        username: 'ops',
+      });
+      vi.mocked(tauri.invokeTestProfileSandbox).mockResolvedValueOnce({
+        ssh: { operationId: 'test', status: 'passed', checkedAt: 0, steps: [] },
+        steps: [
+          ['executorProtocol', 'passed'],
+          ['linux', 'passed'],
+          ['bubblewrap', 'passed'],
+          ['sandboxStart', 'failed'],
+          ['workspaceRead', 'blocked'],
+        ],
+        protocolVersion: 1,
+        passed: false,
+        cancelled: false,
+        packageMissing: false,
+        installCommand: null,
+        deployScript: '#!/usr/bin/env sh\n# Subsystem shellspan-bwrap-v1',
+      });
+      vi.mocked(tauri.invokeDeployProfileSandbox).mockResolvedValueOnce({
+        succeeded: false,
+        rootRequired: true,
+        cancelled: false,
+        exitCode: null,
+        output: 'REMOTE_SANDBOX_ROOT_REQUIRED: root or passwordless sudo is required for one-click install; use Open Host Terminal instead.',
+      });
+
+      render(
+        <Drawer open onOpenChange={() => {}}>
+          <DrawerContent>
+            <ConnectionSandboxDialog profileId="profile" />
+          </DrawerContent>
+        </Drawer>,
+      );
+
+      await user.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+      const testBtn = await screen.findByRole('button', { name: 'connection.sandbox.test' });
+      await waitFor(() => expect(testBtn).toBeEnabled());
+      await user.click(testBtn);
+
+      // Fallback failure reason shown when sandboxStart fails without wire reason
+      expect(await screen.findByTestId('connection-sandbox-failure-reason')).toHaveTextContent(
+        'connection.sandbox.failureReason.sandboxLaunchFailed',
+      );
+
+      // Already-installed executor + bubblewrap demotes deploy CTA to outline "redeployNow" with accurate hint
+      expect(screen.getByText('connection.sandbox.deployScriptHintInstalled')).toBeInTheDocument();
+      const deployBtn = screen.getByTestId('connection-sandbox-deploy-now');
+      expect(deployBtn).toHaveAttribute('data-variant', 'outline');
+      expect(deployBtn).toHaveTextContent('connection.sandbox.redeployNow');
+
+      // Opening nested ConfirmationDialog marks both parent DrawerContent and DialogContent with data-nested-dialog-open
+      await user.click(deployBtn);
+      expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+
+      const drawerContent = document.querySelector<HTMLElement>('[data-slot="drawer-content"][data-nested-dialog-open]');
+      expect(drawerContent).not.toBeNull();
+      expect(drawerContent).toHaveClass(
+        'data-[nested-dialog-open]:after:bg-black/20',
+        'data-[nested-dialog-open]:after:backdrop-blur-[1px]',
+        "data-[nested-dialog-open]:after:content-['']",
+      );
+
+      const parentDialog = document.querySelector<HTMLElement>('[data-slot="dialog-content"][data-nested-dialog-open]');
+      expect(parentDialog).not.toBeNull();
+      expect(parentDialog).toHaveClass(
+        'data-[nested-dialog-open]:after:bg-black/20',
+        'data-[nested-dialog-open]:after:backdrop-blur-[1px]',
+        "data-[nested-dialog-open]:after:content-['']",
+      );
+
+      // Confirm deploy -> rootRequired alert hides synthetic internal log, surfaces copy-and-open terminal action, removes duplicate deploy buttons in report, and scrolls into view
+      const reportAnchor = screen.getByTestId('connection-sandbox-report-anchor');
+      const scrollIntoView = vi.fn();
+      Object.defineProperty(reportAnchor, 'scrollIntoView', { configurable: true, value: scrollIntoView });
+
+      await user.click(screen.getByRole('button', { name: 'connection.sandbox.deployConfirmAction' }));
+      const deployAlert = await screen.findByTestId('connection-sandbox-deploy-result');
+      expect(deployAlert).toHaveTextContent('connection.sandbox.deployRootRequired');
+      expect(screen.queryByText('connection.sandbox.deployOutputSummary')).not.toBeInTheDocument();
+      expect(screen.queryByText(/REMOTE_SANDBOX_ROOT_REQUIRED/)).not.toBeInTheDocument();
+      expect(screen.getByTestId('connection-sandbox-deploy-open-terminal')).toHaveTextContent(
+        'connection.sandbox.stageScriptAndOpenTerminal',
+      );
+      expect(deployAlert).toHaveTextContent('connection.sandbox.copyDeployScript');
+      expect(screen.queryByTestId('connection-sandbox-deploy-now')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'connection.sandbox.retest' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
+      expect(reportAnchor).toHaveClass('scroll-mt-3');
+      await waitFor(() => {
+        expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
+      });
+    } finally {
+      useProfileStore.setState({ profiles: previousProfiles });
+    }
+  });
+
+  it('keeps Advanced details collapsible during reports, hides deploy script for unfixable userNamespaceUnavailable, omits one-click redeploy for manual rootfs prereqs, and guards empty network allowlist', async () => {
+    const user = userEvent.setup();
+    const tauri = await import('@/lib/ipc/tauri');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+
+    // 1. Lightweight test does NOT force Advanced details open, and empty allowlist blocks Save
+    vi.mocked(tauri.invokeGetProfileSandbox).mockResolvedValueOnce({
+      binding: 'binding',
+      policy: {
+        mode: 'workspaceWrite',
+        workspace: '/opt/apps/api',
+        strictL3: false,
+        network: { mode: 'allowlist', includeDevRegistries: true, customDomains: [] },
+      },
+      username: 'ops',
+    });
+    vi.mocked(tauri.invokeTestProfileSandbox).mockResolvedValueOnce({
+      ssh: { operationId: 'test', status: 'passed', checkedAt: 0, steps: [] },
+      steps: [['linux', 'passed'], ['bubblewrap', 'failed']],
+      protocolVersion: null,
+      passed: false,
+      cancelled: false,
+      packageMissing: true,
+      installCommand: 'apt-get install -y bubblewrap',
+    });
+
+    const { unmount } = render(<ConnectionSandboxDialog profileId="profile" />);
+    await user.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+    const advanced = await screen.findByTestId('connection-sandbox-advanced');
+    expect(advanced).not.toHaveAttribute('open');
+
+    await user.click(screen.getByRole('button', { name: 'connection.sandbox.test' }));
+    await screen.findByTestId('connection-sandbox-report');
+    expect(advanced).not.toHaveAttribute('open');
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
+
+    // Unchecking dev registries with no custom domains flags empty allowlist and disables Save & Test
+    const devCheckbox = screen.getByRole('checkbox', { name: 'connection.sandbox.networkIncludeDev' });
+    await user.click(devCheckbox);
+    expect(screen.getByTestId('connection-sandbox-network-empty-error')).toHaveTextContent(
+      'connection.sandbox.networkAllowlistEmpty',
+    );
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
+    expect(screen.getByTestId('connection-sandbox-test-btn')).toBeDisabled();
+
+    // Toggling L3 on keeps Network Access visible (no upward layout jump), locks it to Offline,
+    // and shows one-click default L3 path filler for a lightweight path
+    await user.click(screen.getByText('connection.sandbox.advancedSummary'));
+    await user.click(screen.getByTestId('connection-sandbox-strict-l3'));
+    expect(screen.getByTestId('connection-sandbox-network-section')).toBeInTheDocument();
+    expect(screen.getByTestId('connection-sandbox-network-locked-hint')).toHaveTextContent(
+      'connection.sandbox.networkLockedByL3',
+    );
+    expect(screen.getByRole('radio', { name: 'connection.sandbox.networkBlocked' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: 'connection.sandbox.networkBlocked' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('radio', { name: 'connection.sandbox.networkAllowlist' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: 'connection.sandbox.networkAllowlist' })).toHaveAttribute('aria-checked', 'false');
+    await user.click(await screen.findByTestId('connection-sandbox-use-default-l3-workspace'));
+    expect(screen.getByLabelText('connection.sandbox.workspace')).toHaveValue('/srv/shellspan-workspaces/default');
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeEnabled();
+    unmount();
+
+    // 2. L3 userNamespaceUnavailable hides deploy script section completely
+    vi.mocked(tauri.invokeGetProfileSandbox).mockResolvedValueOnce({
+      binding: 'binding',
+      policy: { mode: 'workspaceWrite', workspace: '/srv/shellspan-workspaces/default', strictL3: true },
+      username: 'ops',
+    });
+    vi.mocked(tauri.invokeTestProfileSandbox).mockResolvedValueOnce({
+      ssh: { operationId: 'test', status: 'passed', checkedAt: 0, steps: [] },
+      steps: [
+        ['executorProtocol', 'passed'],
+        ['linux', 'passed'],
+        ['bubblewrap', 'passed'],
+        ['sandboxStart', 'failed'],
+      ],
+      protocolVersion: 1,
+      passed: false,
+      cancelled: false,
+      packageMissing: false,
+      installCommand: null,
+      failureReason: 'userNamespaceUnavailable',
+      deployScript: '#!/usr/bin/env sh\n# Subsystem shellspan-bwrap-v1',
+    });
+
+    const { unmount: unmount2 } = render(<ConnectionSandboxDialog profileId="profile" />);
+    await user.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+    await user.click(await screen.findByRole('button', { name: 'connection.sandbox.test' }));
+    expect(await screen.findByTestId('connection-sandbox-failure-reason')).toHaveTextContent(
+      'connection.sandbox.failureReason.userNamespaceUnavailable',
+    );
+    expect(screen.queryByTestId('connection-sandbox-deploy-section')).not.toBeInTheDocument();
+    expect(screen.getByTestId('connection-sandbox-start-remediation')).toBeInTheDocument();
+    unmount2();
+
+    // 3. L3 rootfsIncomplete with executor+bwrap ready shows manual prereq hint without one-click redeploy button
+    vi.mocked(tauri.invokeGetProfileSandbox).mockResolvedValueOnce({
+      binding: 'binding',
+      policy: { mode: 'workspaceWrite', workspace: '/srv/shellspan-workspaces/default', strictL3: true },
+      username: 'ops',
+    });
+    vi.mocked(tauri.invokeTestProfileSandbox).mockResolvedValueOnce({
+      ssh: { operationId: 'test', status: 'passed', checkedAt: 0, steps: [] },
+      steps: [
+        ['executorProtocol', 'passed'],
+        ['linux', 'passed'],
+        ['bubblewrap', 'passed'],
+        ['sandboxStart', 'failed'],
+      ],
+      protocolVersion: 1,
+      passed: false,
+      cancelled: false,
+      packageMissing: false,
+      installCommand: null,
+      failureReason: 'rootfsIncomplete',
+      deployScript: '#!/usr/bin/env sh\n# Subsystem shellspan-bwrap-v1',
+    });
+
+    render(<ConnectionSandboxDialog profileId="profile" />);
+    await user.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+    await user.click(await screen.findByRole('button', { name: 'connection.sandbox.test' }));
+    const deploySection = await screen.findByTestId('connection-sandbox-deploy-section');
+    expect(deploySection).toHaveTextContent('connection.sandbox.deployScriptHintManualPrereq');
+    expect(screen.queryByTestId('connection-sandbox-deploy-now')).not.toBeInTheDocument();
+  });
+
+  it('stages setup script on the remote host, copies single-line run command, and handles staging/clipboard failures', async () => {
+    const user = userEvent.setup();
+    const tauri = await import('@/lib/ipc/tauri');
+    const previousProfiles = useProfileStore.getState().profiles;
+    useProfileStore.setState({
+      profiles: [{
+        id: 'profile',
+        name: 'Prod Box',
+        host: '10.0.0.10',
+        port: 22,
+        username: 'ops',
+        authMethod: 'key',
+        createdAt: 0,
+        updatedAt: 0,
+      } satisfies ConnectionProfile],
+    });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+
+    try {
+      vi.mocked(tauri.invokeGetProfileSandbox).mockResolvedValueOnce({
+        binding: 'binding',
+        policy: { mode: 'workspaceWrite', workspace: '/srv/shellspan-workspaces/default', strictL3: true },
+        username: 'ops',
+      });
+      vi.mocked(tauri.invokeTestProfileSandbox).mockResolvedValueOnce({
+        ssh: { operationId: 'test', status: 'passed', checkedAt: 0, steps: [] },
+        steps: [['executorProtocol', 'failed']],
+        protocolVersion: null,
+        passed: false,
+        cancelled: false,
+        packageMissing: false,
+        installCommand: null,
+        deployScript: '#!/usr/bin/env sh\n# Subsystem shellspan-bwrap-v1',
+      });
+      vi.mocked(tauri.invokeStageProfileSandboxDeployScript)
+        .mockRejectedValueOnce(new Error('SANDBOX_STAGE_SCRIPT_FAILED'))
+        .mockResolvedValueOnce({
+          remotePath: '/tmp/shellspan-sandbox-setup.aB3x9K',
+          command: 'sudo sh /tmp/shellspan-sandbox-setup.aB3x9K',
+          requiresSudo: true,
+        });
+
+      render(<ConnectionSandboxDialog profileId="profile" />);
+      await user.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+      await user.click(await screen.findByRole('button', { name: 'connection.sandbox.test' }));
+
+      mockConnect.mockClear();
+      vi.mocked(toast.error).mockClear();
+      vi.mocked(toast.success).mockClear();
+      const stageOpenBtn = await screen.findByTestId('connection-sandbox-script-open-terminal');
+      // Remote staging failure keeps dialog open and alerts user instead of opening terminal
+      await user.click(stageOpenBtn);
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('connection.sandbox.stageScriptFailed'));
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(mockConnect).not.toHaveBeenCalled();
+
+      // Staging success copies single-line run command, notifies user, closes dialog, and opens terminal
+      vi.mocked(tauri.invokeCancelConnectionPreflight).mockClear();
+      await user.click(stageOpenBtn);
+      await waitFor(() => {
+        expect(tauri.invokeStageProfileSandboxDeployScript).toHaveBeenLastCalledWith(
+          'profile',
+          'binding',
+          { mode: 'workspaceWrite', workspace: '/srv/shellspan-workspaces/default', strictL3: true },
+          expect.stringMatching(/^sandbox-stage-script-/),
+        );
+        expect(writeText).toHaveBeenCalledWith('sudo sh /tmp/shellspan-sandbox-setup.aB3x9K');
+        expect(toast.success).toHaveBeenCalledWith('connection.sandbox.stagedScriptOpeningTerminal');
+        expect(mockConnect).toHaveBeenCalledWith(expect.objectContaining({ id: 'profile', host: '10.0.0.10' }));
+      });
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      });
+      expect(tauri.invokeCancelConnectionPreflight).not.toHaveBeenCalled();
+    } finally {
+      useProfileStore.setState({ profiles: previousProfiles });
+    }
+  });
+
+  it('allows cancelling an in-flight deploy script upload from the footer without showing a failure toast', async () => {
+    const user = userEvent.setup();
+    const tauri = await import('@/lib/ipc/tauri');
+    const previousProfiles = useProfileStore.getState().profiles;
+    useProfileStore.setState({
+      profiles: [{
+        id: 'profile',
+        name: 'Prod Box',
+        host: '10.0.0.10',
+        port: 22,
+        username: 'ops',
+        authMethod: 'key',
+        createdAt: 0,
+        updatedAt: 0,
+      } satisfies ConnectionProfile],
+    });
+    let rejectStage!: (reason?: unknown) => void;
+    const pendingStage = new Promise<never>((_, reject) => { rejectStage = reject; });
+
+    try {
+      vi.mocked(tauri.invokeGetProfileSandbox).mockResolvedValueOnce({
+        binding: 'binding',
+        policy: { mode: 'workspaceWrite', workspace: '/srv/shellspan-workspaces/default', strictL3: true },
+        username: 'ops',
+      });
+      vi.mocked(tauri.invokeTestProfileSandbox).mockResolvedValueOnce({
+        ssh: { operationId: 'test', status: 'passed', checkedAt: 0, steps: [] },
+        steps: [['executorProtocol', 'failed']],
+        protocolVersion: null,
+        passed: false,
+        cancelled: false,
+        packageMissing: false,
+        installCommand: null,
+        deployScript: '#!/usr/bin/env sh\n# Subsystem shellspan-bwrap-v1',
+      });
+      vi.mocked(tauri.invokeStageProfileSandboxDeployScript).mockReturnValueOnce(pendingStage);
+
+      render(<ConnectionSandboxDialog profileId="profile" />);
+      await user.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+      await user.click(await screen.findByRole('button', { name: 'connection.sandbox.test' }));
+
+      vi.mocked(tauri.invokeCancelConnectionPreflight).mockClear();
+      vi.mocked(toast.error).mockClear();
+      await user.click(await screen.findByTestId('connection-sandbox-script-open-terminal'));
+
+      expect(screen.queryByTestId('connection-sandbox-disable-btn')).not.toBeInTheDocument();
+      const body = document.querySelector('[data-slot="compact-dialog-body"]');
+      expect(body).toHaveAttribute('aria-busy', 'true');
+      await user.keyboard('{Escape}');
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      const cancelBtn = await screen.findByRole('button', { name: 'common.cancel' });
+      await user.click(cancelBtn);
+
+      expect(tauri.invokeCancelConnectionPreflight).toHaveBeenCalledWith(
+        expect.stringMatching(/^sandbox-stage-script-/),
+      );
+      rejectStage(new Error('cancelled'));
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'common.close' })).toBeInTheDocument();
+      });
+      expect(toast.error).not.toHaveBeenCalled();
+    } finally {
+      useProfileStore.setState({ profiles: previousProfiles });
+    }
+  });
+
+  it('still opens host terminal with an info toast when staging succeeds but clipboard write fails', async () => {
+    const user = userEvent.setup();
+    const tauri = await import('@/lib/ipc/tauri');
+    const previousProfiles = useProfileStore.getState().profiles;
+    useProfileStore.setState({
+      profiles: [{
+        id: 'profile',
+        name: 'Prod Box',
+        host: '10.0.0.10',
+        port: 22,
+        username: 'ops',
+        authMethod: 'key',
+        createdAt: 0,
+        updatedAt: 0,
+      } satisfies ConnectionProfile],
+    });
+    const writeText = vi.fn().mockRejectedValueOnce(new Error('denied'));
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+
+    try {
+      vi.mocked(tauri.invokeGetProfileSandbox).mockResolvedValueOnce({
+        binding: 'binding',
+        policy: { mode: 'workspaceWrite', workspace: '/srv/shellspan-workspaces/default', strictL3: true },
+        username: 'ops',
+      });
+      vi.mocked(tauri.invokeTestProfileSandbox).mockResolvedValueOnce({
+        ssh: { operationId: 'test', status: 'passed', checkedAt: 0, steps: [] },
+        steps: [['executorProtocol', 'failed']],
+        protocolVersion: null,
+        passed: false,
+        cancelled: false,
+        packageMissing: false,
+        installCommand: null,
+        deployScript: '#!/usr/bin/env sh\n# Subsystem shellspan-bwrap-v1',
+      });
+      vi.mocked(tauri.invokeStageProfileSandboxDeployScript).mockResolvedValueOnce({
+        remotePath: '/tmp/shellspan-sandbox-setup.Xy90Zq',
+        command: 'sh /tmp/shellspan-sandbox-setup.Xy90Zq',
+        requiresSudo: false,
+      });
+
+      render(<ConnectionSandboxDialog profileId="profile" />);
+      await user.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+      await user.click(await screen.findByRole('button', { name: 'connection.sandbox.test' }));
+
+      mockConnect.mockClear();
+      vi.mocked(toast.info).mockClear();
+      await user.click(await screen.findByTestId('connection-sandbox-script-open-terminal'));
+      await waitFor(() => {
+        expect(toast.info).toHaveBeenCalledWith('connection.sandbox.stagedScriptCopyFailedOpeningTerminal');
+        expect(mockConnect).toHaveBeenCalledWith(expect.objectContaining({ id: 'profile', host: '10.0.0.10' }));
+      });
+    } finally {
+      useProfileStore.setState({ profiles: previousProfiles });
+    }
+  });
+
+  it('ignores hidden invalid or stale workspace paths when switching to guardedOps', async () => {
+    const user = userEvent.setup();
+    const tauri = await import('@/lib/ipc/tauri');
+    vi.mocked(tauri.invokeGetProfileSandbox).mockResolvedValueOnce({
+      binding: 'binding',
+      policy: { mode: 'workspaceWrite', workspace: '/srv/shellspan-workspaces/default', strictL3: true },
+      username: 'ops',
+    });
+    vi.mocked(tauri.invokeSaveProfileSandbox).mockResolvedValueOnce(undefined);
+
+    render(<ConnectionSandboxDialog profileId="profile" />);
+    await user.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+    const input = await screen.findByLabelText('connection.sandbox.workspace');
+    fireEvent.change(input, { target: { value: '/opt/../bad' } });
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
+
+    // Switching to Guarded Ops hides workspace input, re-enables Save, and saves empty workspace
+    await user.click(screen.getByRole('radio', { name: /connection\.sandbox\.mode\.guardedOps/ }));
+    expect(screen.queryByLabelText('connection.sandbox.workspace')).not.toBeInTheDocument();
+    const saveBtn = screen.getByRole('button', { name: 'common.save' });
+    expect(saveBtn).toBeEnabled();
+
+    await user.click(saveBtn);
+    await waitFor(() => {
+      expect(tauri.invokeSaveProfileSandbox).toHaveBeenLastCalledWith(
+        'profile',
+        'binding',
+        { mode: 'guardedOps', workspace: '' },
+      );
+    });
   });
 });

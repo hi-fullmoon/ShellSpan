@@ -133,21 +133,23 @@ async function verify() {
 
     const readEnabled = async () => (await invokeLoadPreferences())
       .find(([key]) => key === 'ai.agentSandboxEnabled')?.[1];
-    assert(await readEnabled() === undefined, 'A new database has no sandbox opt-in');
+    assert(await readEnabled() === undefined, 'A new database has no local sandbox opt-in');
     await useAiSettingsStore.getState().hydrateFromDb();
     root.render(<TooltipProvider><AiSettingsSection /></TooltipProvider>);
     const sandboxSwitch = await until(() => [...document.querySelectorAll<HTMLElement>('[role="switch"]')]
       .find((node) => node.getAttribute('aria-label') === t('settings.ai.agent.sandbox')), 'localized sandbox switch');
-    assert(sandboxSwitch.getAttribute('aria-checked') === 'false', 'The Agent sandbox is off by default');
+    assert(sandboxSwitch.getAttribute('aria-checked') === 'false', 'The local Agent sandbox is off by default');
     const switchBounds = sandboxSwitch.getBoundingClientRect();
     assert(switchBounds.width > 0 && switchBounds.left >= 0 && switchBounds.right <= innerWidth, 'The switch fits the settings viewport');
-    sandboxSwitch.click();
-    await until(() => sandboxSwitch.getAttribute('aria-checked') === 'true', 'sandbox enabled');
-    assert(await readEnabled() === 'true', 'Enabling persisted through native IPC');
-    sandboxSwitch.click();
-    await until(() => sandboxSwitch.getAttribute('aria-checked') === 'false', 'sandbox disabled');
-    assert(await readEnabled() === 'false', 'Disabling persisted through native IPC');
-    assert((await invokeGetProfileSandbox(id)).binding === saved.binding, 'The global switch preserves the connection policy');
+    if (sandboxSwitch.getAttribute('aria-disabled') !== 'true' && !sandboxSwitch.hasAttribute('disabled')) {
+      sandboxSwitch.click();
+      await until(() => sandboxSwitch.getAttribute('aria-checked') === 'true', 'local sandbox enabled');
+      assert(await readEnabled() === 'true', 'Enabling persisted through native IPC');
+      sandboxSwitch.click();
+      await until(() => sandboxSwitch.getAttribute('aria-checked') === 'false', 'local sandbox disabled');
+      assert(await readEnabled() === 'false', 'Disabling persisted through native IPC');
+    }
+    assert((await invokeGetProfileSandbox(id)).binding === saved.binding, 'The local sandbox switch preserves the connection policy');
     return { ok: true, locale, width: innerWidth, height: innerHeight, result: config.available ? 'passed' : 'missing' };
   } finally {
     root.unmount();

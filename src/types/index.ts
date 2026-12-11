@@ -659,11 +659,24 @@ export interface SandboxPolicy {
 export interface ProfileSandbox {
   binding: string;
   policy: SandboxPolicy | null;
+  username?: string;
 }
 
 export type SandboxStep = 'executorProtocol' | 'linux' | 'bubblewrap' | 'sandboxStart'
   | 'workspaceRead' | 'workspaceWrite' | 'outsideWorkspace' | 'processIsolation'
   | 'networkIsolation' | 'sandboxSftp';
+
+export type SandboxFailureReason =
+  | 'rootAccountUnsupported'
+  | 'invalidWorkspacePath'
+  | 'untrustedDeployDirs'
+  | 'workspaceNotDedicatedMount'
+  | 'workspaceMountOptionsInvalid'
+  | 'outsideWitnessMissing'
+  | 'rootfsIncomplete'
+  | 'seccompUnavailable'
+  | 'userNamespaceUnavailable'
+  | 'sandboxLaunchFailed';
 
 export interface SandboxTestResult {
   ssh: ConnectionPreflightResult;
@@ -673,6 +686,7 @@ export interface SandboxTestResult {
   cancelled: boolean;
   packageMissing: boolean;
   installCommand: string | null;
+  failureReason?: SandboxFailureReason | null;
   deployScript?: string | null;
 }
 
@@ -683,6 +697,12 @@ export interface SandboxDeployResult {
   exitCode: number | null;
   output: string;
   report?: SandboxTestResult | null;
+}
+
+export interface SandboxStagedDeployScript {
+  remotePath: string;
+  command: string;
+  requiresSudo: boolean;
 }
 
 export interface RemoteFileEntry {

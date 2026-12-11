@@ -39,6 +39,7 @@ export interface ConfirmationDialogProps {
   mediaVariant?: ConfirmationDialogMediaVariant;
   children?: React.ReactNode;
   contentClassName?: string;
+  finalFocus?: React.ComponentProps<typeof CompactAlertDialogContent>['finalFocus'];
 }
 
 /** Shared compact layout for actions that require an explicit second confirmation. */
@@ -61,12 +62,13 @@ export const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
   mediaVariant = 'default',
   children,
   contentClassName,
+  finalFocus,
 }) => {
   const { t } = useI18n();
 
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <CompactAlertDialogContent className={contentClassName}>
+      <CompactAlertDialogContent className={contentClassName} finalFocus={finalFocus}>
         <CompactAlertDialogHeader>
           {media && (
             <AlertDialogMedia
