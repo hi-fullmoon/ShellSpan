@@ -63,26 +63,42 @@ describe('aiSettingsStore', () => {
     expect(preferences.defaultProviderId).toBe(initialState.defaultProviderId);
   });
 
-  it('restores persisted full access and rejects invalid execution defaults', () => {
-    const preferences = parseAiPreferences([
+  it('downgrades legacy unconfirmed full access and restores confirmed full access defaults', () => {
+    const legacy = parseAiPreferences([
       preference('agentPermissionMode', 'fullAccess'),
       preference('agentExecutionSurface', 'unknown'),
       preference('agentBusyPreference', 'invalid'),
     ]);
-    expect(preferences.agentPermissionMode).toBe('fullAccess');
-    expect(preferences.agentExecutionSurface).toBe('direct');
-    expect(preferences.agentBusyPreference).toBe('queue');
+    expect(legacy.agentPermissionMode).toBe('autoApproveReadOnly');
+    expect(legacy.agentPermissionFullAccessConfirmed).toBe(false);
+    expect(legacy.agentExecutionSurface).toBe('direct');
+    expect(legacy.agentBusyPreference).toBe('queue');
+
+    const confirmed = parseAiPreferences([
+      preference('agentPermissionMode', 'fullAccess'),
+      preference('agentPermissionFullAccessConfirmed', true),
+    ]);
+    expect(confirmed.agentPermissionMode).toBe('fullAccess');
+    expect(confirmed.agentPermissionFullAccessConfirmed).toBe(true);
   });
 
   it('saves Agent defaults for future sessions', async () => {
     vi.useFakeTimers();
     useAiSettingsStore.setState({ ...initialState, initialized: true }, true);
+    useAiSettingsStore.getState().setAgentPermissionMode('fullAccess');
+    await flushAiSettingsPreferences();
+    expect(tauri.invokeSavePreferences).toHaveBeenCalledWith(expect.arrayContaining([
+      ['ai.agentPermissionMode', '"fullAccess"'],
+      ['ai.agentPermissionFullAccessConfirmed', 'true'],
+    ]));
+
     useAiSettingsStore.getState().setAgentPermissionMode('requestApproval');
     useAiSettingsStore.getState().setAgentExecutionSurface('boundTerminal');
     useAiSettingsStore.getState().setAgentBusyPreference('steer');
     await flushAiSettingsPreferences();
     expect(tauri.invokeSavePreferences).toHaveBeenCalledWith(expect.arrayContaining([
       ['ai.agentPermissionMode', '"requestApproval"'],
+      ['ai.agentPermissionFullAccessConfirmed', 'false'],
       ['ai.agentExecutionSurface', '"boundTerminal"'],
       ['ai.agentBusyPreference', '"steer"'],
     ]));

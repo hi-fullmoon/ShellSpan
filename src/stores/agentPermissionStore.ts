@@ -21,6 +21,7 @@ interface TerminalConversationSurface {
 
 interface TerminalAgentPreference {
   mode: AgentPermissionMode;
+  modeExplicit?: boolean;
   surface: AgentExecutionSurface;
   surfaceExplicit?: boolean;
   reconnectingSurface?: AgentExecutionSurface;
@@ -36,6 +37,7 @@ interface AgentPermissionState {
   getMode: (sessionId: string) => AgentPermissionMode;
   getBinding: (sessionId: string) => AgentPermissionBinding | undefined;
   setMode: (sessionId: string, mode: AgentPermissionMode | unknown) => boolean;
+  applyDefaultMode: (mode: AgentPermissionMode) => void;
   resetSession: (sessionId: string) => void;
   resetAll: () => void;
 }
@@ -80,7 +82,7 @@ export const useAgentPermissionStore = create<AgentPermissionState>()((set, get)
     if (!preference && !findLiveSession(sessionId)) return;
     const defaultMode = useAiSettingsStore.getState().agentPermissionMode;
     const base = preference ?? {
-      mode: defaultMode === 'fullAccess' ? 'autoApproveReadOnly' : defaultMode,
+      mode: defaultMode,
       surface,
     };
     set((state) => ({
@@ -114,7 +116,7 @@ export const useAgentPermissionStore = create<AgentPermissionState>()((set, get)
       return 'fullAccess';
     }
     const fallback = get().preferences[sessionId]?.mode ?? useAiSettingsStore.getState().agentPermissionMode;
-    return fallback === 'fullAccess' ? 'autoApproveReadOnly' : fallback;
+    return fallback;
   },
   getBinding: (sessionId) => {
     const binding = get().bindings[sessionId];
@@ -137,21 +139,47 @@ export const useAgentPermissionStore = create<AgentPermissionState>()((set, get)
       return false;
     }
     const target = targetFromSession(session);
-    set((state) => ({
-      preferences: {
-        ...state.preferences,
-        [sessionId]: { ...state.preferences[sessionId], mode: mode as AgentPermissionMode, surface: get().getExecutionSurface(sessionId) },
-      },
-      bindings: {
-        ...state.bindings,
-        [sessionId]: Object.freeze({ mode: mode as AgentPermissionMode, target }),
-      },
-    }));
-    if (mode !== 'fullAccess') {
-      useAiSettingsStore.getState().setAgentPermissionMode(mode as AgentPermissionMode);
-    }
+    const isFullAccess = mode === 'fullAccess';
+    const defaultMode = useAiSettingsStore.getState().agentPermissionMode;
+    set((state) => {
+      const existing = state.preferences[sessionId];
+      // Keep session-only fullAccess elevation out of preferences.mode so losing
+      // the target binding (disconnect or target identity change) drops back cleanly.
+      const nextPrefMode = isFullAccess
+        ? (existing?.mode ?? defaultMode)
+        : (mode as AgentPermissionMode);
+      return {
+        preferences: {
+          ...state.preferences,
+          [sessionId]: {
+            ...existing,
+            mode: nextPrefMode,
+            ...(isFullAccess ? {} : { modeExplicit: true }),
+            surface: get().getExecutionSurface(sessionId),
+          },
+        },
+        bindings: {
+          ...state.bindings,
+          [sessionId]: Object.freeze({ mode: mode as AgentPermissionMode, target }),
+        },
+      };
+    });
     return true;
   },
+  applyDefaultMode: (mode) => set((state) => {
+    let changed = false;
+    const nextPreferences: Record<string, TerminalAgentPreference> = {};
+    for (const [sessionId, preference] of Object.entries(state.preferences)) {
+      if (!preference) continue;
+      if (!preference.modeExplicit && preference.mode !== mode) {
+        nextPreferences[sessionId] = { ...preference, mode };
+        changed = true;
+      } else {
+        nextPreferences[sessionId] = preference;
+      }
+    }
+    return changed ? { preferences: nextPreferences } : state;
+  }),
   resetSession: (sessionId) => set((state) => {
     if (!(sessionId in state.bindings)) return state;
     const { [sessionId]: _removed, ...bindings } = state.bindings;
@@ -186,7 +214,7 @@ const unsubscribeTerminalStore = useTerminalStore.subscribe((terminalState, prev
           ? 'direct' : previousPreference?.reconnectingSurface)
       : undefined;
     nextPreferences[session.sessionId] = {
-      mode: defaults.agentPermissionMode === 'fullAccess' ? 'autoApproveReadOnly' : defaults.agentPermissionMode,
+      mode: defaults.agentPermissionMode,
       surface: previousPreference?.surface ?? defaults.agentExecutionSurface,
       ...(previousPreference?.surfaceExplicit ? { surfaceExplicit: true } : {}),
       reconnectingSurface,
@@ -219,6 +247,18 @@ const unsubscribeTerminalStore = useTerminalStore.subscribe((terminalState, prev
   });
 });
 
+const unsubscribeSettingsHydration = useAiSettingsStore.subscribe(
+  (state) => state.initialized,
+  (initialized, previous) => {
+    if (initialized && !previous) {
+      useAgentPermissionStore.getState().applyDefaultMode(
+        useAiSettingsStore.getState().agentPermissionMode,
+      );
+    }
+  },
+);
+
 import.meta.hot?.dispose(() => {
   unsubscribeTerminalStore();
+  unsubscribeSettingsHydration();
 });

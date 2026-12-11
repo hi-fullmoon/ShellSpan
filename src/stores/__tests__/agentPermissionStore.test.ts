@@ -31,15 +31,17 @@ describe('connection-instance Agent permissions', () => {
     useAgentPermissionStore.setState(initialPermissionState, true);
   });
 
-  it('restores remembered non-fullAccess permission and surface choices while keeping fullAccess connection-scoped', () => {
+  it('restores persisted settings defaults while keeping composer permission overrides terminal-scoped', () => {
+    useAiSettingsStore.getState().setAgentPermissionMode('requestApproval');
     connectSession('session-before');
-    useAgentPermissionStore.getState().setMode('session-before', 'requestApproval');
+    useAgentPermissionStore.getState().setMode('session-before', 'autoApproveReadOnly');
     useAgentPermissionStore.getState().setMode('session-before', 'fullAccess');
     useAiSettingsStore.getState().setAgentExecutionSurface('boundTerminal');
     const settings = useAiSettingsStore.getState();
     expect(settings.agentPermissionMode).toBe('requestApproval');
     const saved: [string, string][] = [
       ['ai.agentPermissionMode', JSON.stringify(settings.agentPermissionMode)],
+      ['ai.agentPermissionFullAccessConfirmed', JSON.stringify(settings.agentPermissionFullAccessConfirmed)],
       ['ai.agentExecutionSurface', JSON.stringify(settings.agentExecutionSurface)],
     ];
     useTerminalStore.setState(initialTerminalState, true);
@@ -51,27 +53,52 @@ describe('connection-instance Agent permissions', () => {
     expect(useAiSettingsStore.getState().agentExecutionSurface).toBe('boundTerminal');
   });
 
-  it('never leaks fullAccess from one terminal to newly connected terminals or other hosts', () => {
+  it('never leaks composer permission overrides from one terminal to newly connected terminals or other hosts', () => {
     connectSession('session-a');
     expect(useAgentPermissionStore.getState().setMode('session-a', 'requestApproval')).toBe(true);
+    expect(useAiSettingsStore.getState().agentPermissionMode).toBe('autoApproveReadOnly');
     connectSession('session-b');
-    expect(useAgentPermissionStore.getState().getMode('session-b')).toBe('requestApproval');
+    expect(useAgentPermissionStore.getState().getMode('session-b')).toBe('autoApproveReadOnly');
     expect(useAgentPermissionStore.getState().setMode('session-a', 'fullAccess')).toBe(true);
     expect(useAgentPermissionStore.getState().getMode('session-a')).toBe('fullAccess');
-    expect(useAiSettingsStore.getState().agentPermissionMode).toBe('requestApproval');
-    expect(useAgentPermissionStore.getState().getMode('session-b')).toBe('requestApproval');
+    expect(useAiSettingsStore.getState().agentPermissionMode).toBe('autoApproveReadOnly');
+    expect(useAgentPermissionStore.getState().getMode('session-b')).toBe('autoApproveReadOnly');
     connectSession('session-c', 'another.example.com');
-    expect(useAgentPermissionStore.getState().getMode('session-c')).toBe('requestApproval');
-    useAgentPermissionStore.getState().setMode('session-c', 'autoApproveReadOnly');
-    connectSession('session-d');
-    expect(useAgentPermissionStore.getState().getMode('session-d')).toBe('autoApproveReadOnly');
+    expect(useAgentPermissionStore.getState().getMode('session-c')).toBe('autoApproveReadOnly');
   });
 
-  it('falls back to autoApproveReadOnly if a persisted default somehow contains fullAccess without a target binding', () => {
+  it('applies fullAccess when configured as the explicit settings default without letting per-terminal downgrades overwrite it', () => {
+    connectSession('session-existing');
+    connectSession('session-override');
+    useAgentPermissionStore.getState().setMode('session-override', 'requestApproval');
+
     useAiSettingsStore.setState({ agentPermissionMode: 'fullAccess' });
+    useAgentPermissionStore.getState().applyDefaultMode('fullAccess');
+
+    expect(useAgentPermissionStore.getState().getMode('session-existing')).toBe('fullAccess');
+    expect(useAgentPermissionStore.getState().getMode('session-override')).toBe('requestApproval');
+
     connectSession('session-fresh', 'prod.example.com');
-    expect(useAgentPermissionStore.getState().getMode('session-fresh')).toBe('autoApproveReadOnly');
+    expect(useAgentPermissionStore.getState().getMode('session-fresh')).toBe('fullAccess');
     expect(useAgentPermissionStore.getState().getBinding('session-fresh')).toBeUndefined();
+
+    // Downgrading one terminal in the composer preserves the settings default.
+    expect(useAgentPermissionStore.getState().setMode('session-fresh', 'autoApproveReadOnly')).toBe(true);
+    expect(useAgentPermissionStore.getState().getMode('session-fresh')).toBe('autoApproveReadOnly');
+    expect(useAiSettingsStore.getState().agentPermissionMode).toBe('fullAccess');
+
+    connectSession('session-another', 'staging.example.com');
+    expect(useAgentPermissionStore.getState().getMode('session-another')).toBe('fullAccess');
+  });
+
+  it('syncs untouched terminals when AI settings hydrate after terminal creation', () => {
+    useAiSettingsStore.setState({ initialized: false, agentPermissionMode: 'autoApproveReadOnly' });
+    connectSession('session-boot');
+    expect(useAgentPermissionStore.getState().getMode('session-boot')).toBe('autoApproveReadOnly');
+
+    useAiSettingsStore.setState({ agentPermissionMode: 'fullAccess' });
+    useAiSettingsStore.setState({ initialized: true });
+    expect(useAgentPermissionStore.getState().getMode('session-boot')).toBe('fullAccess');
   });
 
   it('supports session-only execution surface switch without overwriting the global default', () => {
@@ -91,7 +118,7 @@ describe('connection-instance Agent permissions', () => {
     expect(useAgentPermissionStore.getState().getMode('session-b')).toBe('autoApproveReadOnly');
     expect(useAgentPermissionStore.getState().getExecutionSurface('session-b')).toBe('direct');
     connectSession('session-c');
-    expect(useAgentPermissionStore.getState().getMode('session-c')).toBe('requestApproval');
+    expect(useAgentPermissionStore.getState().getMode('session-c')).toBe('autoApproveReadOnly');
     expect(useAgentPermissionStore.getState().getExecutionSurface('session-c')).toBe('boundTerminal');
     useAgentPermissionStore.getState().setMode('session-b', 'autoApproveReadOnly');
     useAgentPermissionStore.getState().setExecutionSurface('session-b', 'direct');

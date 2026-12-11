@@ -162,7 +162,7 @@ describe('Agent permission selector', () => {
     expect(screen.getByRole('button', { name: 'agent.permission' })).toBeDisabled();
   });
 
-  it('displays the persisted non-elevated permission preference and blocks silent fullAccess inheritance', () => {
+  it('displays the persisted default permission preference including fullAccess when connected', () => {
     useAiSettingsStore.setState({ agentPermissionMode: 'requestApproval' });
     useAgentPermissionStore.setState({ preferences: {}, bindings: {} });
 
@@ -173,6 +173,11 @@ describe('Agent permission selector', () => {
     useAiSettingsStore.setState({ agentPermissionMode: 'fullAccess' });
     rerender(<AgentPermissionSelector sessionId="session-1" variant="composer" />);
     expect(container.querySelector('[data-slot="agent-permission-trigger-content"]'))
-      .not.toHaveTextContent(/^完全访问$/);
+      .toHaveTextContent(/^完全访问$/);
+
+    useTerminalStore.getState().setStatus('session-1', { sessionId: 'session-1', status: 'disconnected' });
+    rerender(<AgentPermissionSelector sessionId="session-1" variant="composer" />);
+    expect(container.querySelector('[data-slot="agent-permission-trigger-content"]'))
+      .toHaveTextContent(/^帮我批准$/);
   });
 });

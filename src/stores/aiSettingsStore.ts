@@ -149,6 +149,7 @@ interface AiPreferences {
   defaultProviderId: string;
   contextLines: number;
   agentPermissionMode: AgentPermissionMode;
+  agentPermissionFullAccessConfirmed: boolean;
   agentExecutionSurface: AgentExecutionSurface;
   agentBusyPreference: AiBusyPreference;
 }
@@ -210,6 +211,7 @@ const defaults: AiPreferences = {
   defaultProviderId: 'ollama',
   contextLines: 200,
   agentPermissionMode: 'autoApproveReadOnly',
+  agentPermissionFullAccessConfirmed: false,
   agentExecutionSurface: 'direct',
   agentBusyPreference: 'queue',
 };
@@ -219,6 +221,7 @@ const defaults: AiPreferences = {
 const PREFERENCE_KEYS = [
   'contextLines',
   'agentPermissionMode',
+  'agentPermissionFullAccessConfirmed',
   'agentExecutionSurface',
   'agentBusyPreference',
 ] as const;
@@ -237,13 +240,19 @@ export function parseAiPreferences(entries: [string, string][]): AiPreferences {
   const contextValue = read('contextLines');
   if (typeof contextValue === 'number') contextLines = contextValue;
   const permissionValue = read('agentPermissionMode');
+  const fullAccessConfirmed = read('agentPermissionFullAccessConfirmed') === true;
   const surfaceValue = read('agentExecutionSurface');
   const busyPreferenceValue = read('agentBusyPreference');
+  const agentPermissionMode: AgentPermissionMode = permissionValue === 'requestApproval'
+    ? 'requestApproval'
+    : permissionValue === 'fullAccess' && fullAccessConfirmed
+      ? 'fullAccess'
+      : defaults.agentPermissionMode;
   return {
     ...defaults,
     contextLines,
-    agentPermissionMode: permissionValue === 'requestApproval' || permissionValue === 'fullAccess'
-      ? permissionValue : defaults.agentPermissionMode,
+    agentPermissionMode,
+    agentPermissionFullAccessConfirmed: agentPermissionMode === 'fullAccess',
     agentExecutionSurface: surfaceValue === 'boundTerminal' ? surfaceValue : defaults.agentExecutionSurface,
     agentBusyPreference: busyPreferenceValue === 'steer' ? 'steer' : defaults.agentBusyPreference,
   };
@@ -402,7 +411,10 @@ export const useAiSettingsStore = create<AiSettingsState>()(
         : state
     )),
     setContextLines: (contextLines) => set({ contextLines }),
-    setAgentPermissionMode: (agentPermissionMode) => set({ agentPermissionMode }),
+    setAgentPermissionMode: (agentPermissionMode) => set({
+      agentPermissionMode,
+      agentPermissionFullAccessConfirmed: agentPermissionMode === 'fullAccess',
+    }),
     setAgentExecutionSurface: (agentExecutionSurface) => set({ agentExecutionSurface }),
     setAgentBusyPreference: (agentBusyPreference) => set({ agentBusyPreference }),
     setAgentSandboxEnabled: async (agentSandboxEnabled) => {
@@ -505,7 +517,7 @@ export const useAiSettingsStore = create<AiSettingsState>()(
 );
 
 useAiSettingsStore.subscribe(
-  (state) => `${state.contextLines}:${state.agentPermissionMode}:${state.agentExecutionSurface}:${state.agentBusyPreference}`,
+  (state) => `${state.contextLines}:${state.agentPermissionMode}:${state.agentPermissionFullAccessConfirmed}:${state.agentExecutionSurface}:${state.agentBusyPreference}`,
   () => {
     const state = useAiSettingsStore.getState();
     if (state.initialized) schedulePreferencesSave({
@@ -513,6 +525,7 @@ useAiSettingsStore.subscribe(
       defaultProviderId: state.defaultProviderId,
       contextLines: state.contextLines,
       agentPermissionMode: state.agentPermissionMode,
+      agentPermissionFullAccessConfirmed: state.agentPermissionFullAccessConfirmed,
       agentExecutionSurface: state.agentExecutionSurface,
       agentBusyPreference: state.agentBusyPreference,
     });

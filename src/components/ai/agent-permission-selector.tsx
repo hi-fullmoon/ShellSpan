@@ -106,8 +106,7 @@ export function AgentPermissionSelector({
   const defaultMode = useAiSettingsStore((state) => state.agentPermissionMode);
   const terminalPreferredMode = useAgentPermissionStore((state) =>
     state.preferences[sessionId]?.mode);
-  const rawPreferredMode = terminalPreferredMode ?? defaultMode;
-  const preferredMode = rawPreferredMode === 'fullAccess' ? DEFAULT_AGENT_PERMISSION_MODE : rawPreferredMode;
+  const preferredMode = terminalPreferredMode ?? defaultMode;
   const setMode = useAgentPermissionStore((state) => state.setMode);
   const terminal = useTerminalStore((state) => state.sessions.find(
     (session) => session.sessionId === sessionId,
@@ -118,7 +117,7 @@ export function AgentPermissionSelector({
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmationTarget, setConfirmationTarget] = useState<FullAccessConfirmationTarget | null>(null);
   const composer = variant === 'composer';
-  const mode = selectedMode ?? binding?.mode ?? preferredMode;
+  const mode = selectedMode ?? (connected ? (binding?.mode ?? preferredMode) : DEFAULT_AGENT_PERMISSION_MODE);
   const changeMode = (nextMode: AgentPermissionMode): void => {
     if (onModeChange) void onModeChange(nextMode);
     else setMode(sessionId, nextMode);
