@@ -205,13 +205,15 @@ const TransferPathLabel: React.FC<TransferPathLabelProps> = ({
   hasRoute,
   tooltipContent,
 }) => {
-  const containerRef = React.useRef<HTMLSpanElement | null>(null);
+  const containerRef = React.useRef<HTMLDivElement | null>(null);
+  const textRef = React.useRef<HTMLSpanElement | null>(null);
   const [measurement, setMeasurement] = React.useState<{
     width: number;
     dirFont: string;
     nameFont: string;
   } | null>(null);
   const [fontRevision, setFontRevision] = React.useState(0);
+  const [isTextClipped, setIsTextClipped] = React.useState(false);
 
   const updateMeasurement = React.useCallback(() => {
     const container = containerRef.current;
@@ -221,7 +223,7 @@ const TransferPathLabel: React.FC<TransferPathLabelProps> = ({
       setMeasurement((prev) => (prev === null ? prev : null));
       return;
     }
-    const style = window.getComputedStyle(container);
+    const style = window.getComputedStyle(textRef.current ?? container);
     const nameFont = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
     const dirFont = `400 ${style.fontSize} ${style.fontFamily}`;
     if (measureTextWidth('a', nameFont) === null) return;
@@ -230,6 +232,13 @@ const TransferPathLabel: React.FC<TransferPathLabelProps> = ({
         ? prev
         : { width, dirFont, nameFont },
     );
+  }, []);
+
+  const updateTextClipped = React.useCallback(() => {
+    const textEl = textRef.current;
+    if (!textEl) return;
+    const clipped = textEl.scrollWidth > textEl.clientWidth + 1;
+    setIsTextClipped((prev) => (prev === clipped ? prev : clipped));
   }, []);
 
   React.useLayoutEffect(() => {
@@ -267,35 +276,55 @@ const TransferPathLabel: React.FC<TransferPathLabelProps> = ({
     return elidePathMiddle(path, measurement.width - 1, measureDir, measureName);
   }, [path, measurement, fontRevision]);
 
+  React.useLayoutEffect(() => {
+    updateTextClipped();
+  }, [elided.dir, elided.name, measurement?.width, fontRevision, updateTextClipped]);
+
+  const showTooltip = React.useMemo(() => {
+    if (!tooltipContent) return false;
+    if (hasRoute || elided.elided || isTextClipped) return true;
+    return normalizeTransferPath(tooltipContent) !== normalizeTransferPath(path);
+  }, [tooltipContent, hasRoute, elided.elided, isTextClipped, path]);
+
   const dirColorClass = isDelete
     ? (isDeleteFinished ? 'text-muted-foreground/50' : 'text-muted-foreground/60')
     : 'text-muted-foreground';
 
   return (
-    <Tooltip>
-      <TooltipTrigger render={
-        <span
-          ref={containerRef}
-          data-slot="transfer-path"
-          data-elided={elided.elided ? 'true' : undefined}
-          className={cn(
-            'min-w-0 flex-1 truncate font-medium',
-            isDelete ? (isDeleteFinished ? 'text-muted-foreground/70' : 'text-app-text/70') : 'text-app-text',
+    <div
+      ref={containerRef}
+      data-slot="transfer-path-container"
+      className="flex min-w-0 flex-1 items-center"
+    >
+      <Tooltip disabled={!showTooltip}>
+        <TooltipTrigger render={
+          <span
+            ref={textRef}
+            data-slot="transfer-path"
+            data-elided={elided.elided ? 'true' : undefined}
+            className={cn(
+              'min-w-0 max-w-full truncate font-medium',
+              isDelete ? (isDeleteFinished ? 'text-muted-foreground/70' : 'text-app-text/70') : 'text-app-text',
+            )}
+            tabIndex={showTooltip ? 0 : undefined}
+            onMouseEnter={updateTextClipped}
+          />
+        }>
+          {elided.dir && (
+            <span data-slot="transfer-path-dir" className={cn('font-normal', dirColorClass)}>
+              {elided.dir}
+            </span>
           )}
-          tabIndex={hasRoute || elided.elided ? 0 : undefined}
-        />
-      }>
-        {elided.dir && (
-          <span data-slot="transfer-path-dir" className={cn('font-normal', dirColorClass)}>
-            {elided.dir}
-          </span>
-        )}
-        {elided.name}
-      </TooltipTrigger>
-      <TooltipContent className="max-h-[70vh] overflow-y-auto whitespace-pre-wrap break-all">
-        {tooltipContent}
-      </TooltipContent>
-    </Tooltip>
+          {elided.name}
+        </TooltipTrigger>
+        <TooltipContent
+          align="start"
+          className="max-h-[70vh] overflow-y-auto whitespace-pre-wrap break-all"
+        >
+          {tooltipContent}
+        </TooltipContent>
+      </Tooltip>
+    </div>
   );
 };
 
@@ -682,7 +711,7 @@ export const TransferProgress: React.FC = () => {
 
           {op.status === 'failed' ? (
             <div className="mt-0.5 flex min-w-0 items-center pl-5 text-[11px] leading-tight">
-              <Tooltip>
+              <Tooltip disabled={!op.error}>
                 <TooltipTrigger
                   render={
                     <span className="flex min-w-0 max-w-full cursor-help items-center gap-1">
@@ -699,7 +728,7 @@ export const TransferProgress: React.FC = () => {
                     </span>
                   }
                 />
-                <TooltipContent className="break-all">{op.error}</TooltipContent>
+                <TooltipContent align="start" className="break-all">{op.error}</TooltipContent>
               </Tooltip>
             </div>
           ) : showProgress ? (
@@ -807,7 +836,7 @@ export const TransferProgress: React.FC = () => {
 
             {op.status === 'failed' ? (
               <div key={`failed-actions-${op.operationId}`} className="flex shrink-0 items-center gap-1.5">
-                <Tooltip>
+                <Tooltip disabled={!op.error}>
                   <TooltipTrigger
                     render={
                       <span className="flex cursor-help items-center gap-1 whitespace-nowrap text-destructive">

@@ -101,7 +101,7 @@ describe('TransferProgress', () => {
     render(<TransferProgress />);
 
     expect(screen.getByText('apple-touch-icon.png').closest('[data-slot="transfer-task-row"]')).toHaveClass('min-h-9');
-    expect(screen.getByText('apple-touch-icon.png').parentElement).toHaveClass('gap-1');
+    expect(screen.getByText('apple-touch-icon.png').closest('[data-slot="transfer-identity"]')).toHaveClass('gap-1');
   });
 
   it('shows an accessible inline progress bar for active transfers', () => {
@@ -332,7 +332,7 @@ describe('TransferProgress', () => {
 
     const pathEl = container.querySelector('[data-slot="transfer-path"]')!;
     expect(pathEl).toHaveTextContent('/tmp/apple-touch-icon.png');
-    expect(pathEl.parentElement!.querySelector('svg.lucide-trash-2')).not.toBeNull();
+    expect(pathEl.closest('[data-slot="transfer-identity"]')!.querySelector('svg.lucide-trash-2')).not.toBeNull();
   });
 
   it('keeps a normal filename color for non-delete rows', () => {
@@ -352,7 +352,7 @@ describe('TransferProgress', () => {
     useTransferStore.setState({ operations: [failedUpload] });
     render(<TransferProgress />);
 
-    const filenameGroup = screen.getByText('apple-touch-icon.png').parentElement!;
+    const filenameGroup = screen.getByText('apple-touch-icon.png').closest('[data-slot="transfer-identity"]')!;
     expect(filenameGroup).toHaveClass('items-center', 'gap-1');
     expect(filenameGroup.querySelector('svg')).toHaveClass('size-4', 'shrink-0', '-translate-y-px');
   });
@@ -695,7 +695,7 @@ describe('TransferProgress', () => {
     Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
       configurable: true,
       get() {
-        return (this as HTMLElement).getAttribute?.('data-slot') === 'transfer-path'
+        return (this as HTMLElement).getAttribute?.('data-slot') === 'transfer-path-container'
           ? currentWidth
           : 0;
       },
@@ -746,6 +746,67 @@ describe('TransferProgress', () => {
         delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
       }
     }
+  });
+
+  it('shrink-wraps the path tooltip trigger, aligns start, and skips redundant tooltips when the full path fits', async () => {
+    const user = userEvent.setup();
+    useTransferStore.setState({
+      operations: [{
+        ...failedUpload,
+        kind: 'delete',
+        status: 'completed',
+        error: undefined,
+        retry: undefined,
+        currentPath: '/home/admin/.shellspan-agent-scratch-f217f9cb47cc42cca68507dc7149c9ad',
+      }],
+    });
+    const { container } = render(
+      <TooltipProvider delay={0}>
+        <TransferProgress />
+      </TooltipProvider>,
+    );
+
+    const pathContainer = container.querySelector('[data-slot="transfer-path-container"]')!;
+    const pathTrigger = container.querySelector('[data-slot="transfer-path"]')!;
+    expect(pathContainer).toHaveClass('flex-1', 'min-w-0');
+    expect(pathTrigger).toHaveClass('min-w-0', 'max-w-full', 'truncate');
+    expect(pathTrigger).not.toHaveClass('flex-1');
+    expect(pathTrigger).not.toHaveAttribute('tabindex');
+
+    await user.hover(pathTrigger);
+    expect(document.querySelector('[data-slot="tooltip-content"]')).not.toBeInTheDocument();
+  });
+
+  it('shows a start-aligned path tooltip when route info or a hidden parent prefix is present', async () => {
+    const user = userEvent.setup();
+    useTransferStore.setState({
+      operations: [{
+        ...failedUpload,
+        kind: 'delete',
+        status: 'running',
+        error: undefined,
+        retry: undefined,
+        paths: ['/home/user/proj'],
+        currentPath: '/home/user/proj/src/index.ts',
+      }],
+    });
+    const { container } = render(
+      <TooltipProvider delay={0}>
+        <TransferProgress />
+      </TooltipProvider>,
+    );
+
+    const pathTrigger = container.querySelector('[data-slot="transfer-path"]')!;
+    expect(pathTrigger).toHaveAttribute('tabindex', '0');
+
+    await user.hover(pathTrigger);
+    const tooltip = await waitFor(() => {
+      const node = document.querySelector('[data-slot="tooltip-content"]');
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    expect(tooltip).toHaveTextContent('/home/user/proj/src/index.ts');
+    expect(tooltip).toHaveAttribute('data-align', 'start');
   });
 });
 
