@@ -139,14 +139,14 @@
       "category": "appControl",
       "interceptedBy": "sessionRuntime",
       "neverDispatchedToNative": true,
-      "description": "Dispatches a declarative, root-only ShellSpan UI navigation intent (section, workbench tab, settings section, terminal focus, SFTP path, or host tool) and records a clickable card."
+      "description": "Dispatches a declarative, root-only ShellSpan UI navigation intent (section, workbench tab, settings section, terminal focus, SFTP path, host tool including overview/portForward/agentSecurity, or AI session) and records a clickable card."
     },
     {
       "name": "app_propose_action",
       "category": "appControl",
       "interceptedBy": "sessionRuntime",
       "neverDispatchedToNative": true,
-      "description": "Prepares a secret-free draft for a ShellSpan connection profile or port-forward rule and opens the matching confirmation form for explicit human save."
+      "description": "Prepares a strict, secret-free draft for a new unsaved ShellSpan connection profile (create-only; rejects existing profiles and non-profile/security fields) or a new port-forward rule and opens the matching confirmation form for explicit human save."
     },
     {
       "name": "app_terminal",

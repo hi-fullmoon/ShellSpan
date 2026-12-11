@@ -5901,7 +5901,8 @@
           "type": "string",
           "enum": [
             "overview",
-            "portForward"
+            "portForward",
+            "agentSecurity"
           ]
         },
         "agentSessionId": {

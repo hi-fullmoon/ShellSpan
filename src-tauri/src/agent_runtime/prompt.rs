@@ -871,16 +871,16 @@ pub(crate) fn apply_remote_sandbox_policy(
     }
     let mode_guidance = match mode {
         crate::remote_sandbox::Mode::ClientReadOnly => {
-            "Remote sandbox mode is read-only diagnostics: file edits, uploads, background processes, and HTTP probes are disabled and removed. Only read-only inspection tools and allowlisted non-mutating shell commands within the configured workspace may run."
+            "Remote sandbox mode is read-only diagnostics: file edits, uploads, background processes, and HTTP probes are disabled and removed. Only read-only inspection tools and allowlisted non-mutating shell commands within the configured workspace may run. If the user needs file changes, suggest switching this connection's Remote Sandbox mode in Agent Security to Guarded Operations and starting a new AI session (reopening the SSH terminal is not required). Never use app_propose_action(connectionProfile) or notes to request security changes; use app_navigate(target=\"hostTool\", hostTool=\"agentSecurity\", profileId=...) or explain in chat."
         }
         crate::remote_sandbox::Mode::ReadOnly => {
-            "Remote sandbox mode is strict read-only isolation: file edits, uploads, background processes, host diagnostic helpers, and HTTP probes are disabled and removed. Only read-only workspace inspection and foreground read-only commands may run."
+            "Remote sandbox mode is strict read-only isolation: file edits, uploads, background processes, host diagnostic helpers, and HTTP probes are disabled and removed. Only read-only workspace inspection and foreground read-only commands may run. If the user needs host edits, suggest changing Remote Sandbox mode in Agent Security and starting a new AI session (reopening the SSH terminal is not required). Never use app_propose_action(connectionProfile) or notes to request security changes; use app_navigate(target=\"hostTool\", hostTool=\"agentSecurity\", profileId=...) or explain in chat."
         }
         crate::remote_sandbox::Mode::GuardedOps => {
             "Remote sandbox mode is guarded operations: background processes, interactive terminal tools, and HTTP probes are disabled and removed. Use foreground commands, file tools (with automatic pre-write checkpoints), and available diagnostic tools."
         }
         crate::remote_sandbox::Mode::WorkspaceWrite => {
-            "Remote sandbox mode is isolated workspace write: background processes, host diagnostic helpers, interactive terminal tools, and HTTP probes are disabled and removed. File edits and foreground commands are restricted to the configured sandbox workspace."
+            "Remote sandbox mode is isolated workspace write: background processes, host diagnostic helpers, interactive terminal tools, and HTTP probes are disabled and removed. File edits and foreground commands are restricted to the single configured sandbox workspace (there is no multi-path writable allowlist; seeing '/' mounted read-only inside the sandbox is the Bubblewrap isolation view, not a read-only host filesystem). If a task requires modifying paths outside the workspace (such as /root or /etc), do NOT recommend setting /root or system directories as an auto-approved sandbox workspace and do NOT write alternate files inside the workspace without user confirmation. Instead, suggest switching this connection's Remote Sandbox mode in Agent Security to Guarded Operations (which supports cross-directory edits with automatic pre-write rollback snapshots and approval for risky commands) and starting a new AI session (reopening the SSH terminal is not required), or having the user run the command in a manual SSH terminal. Never use app_propose_action(connectionProfile) or form fields such as notes to request sandbox or workspace changes; to direct the user to security settings, use app_navigate(target=\"hostTool\", hostTool=\"agentSecurity\", profileId=...) or explain in chat."
         }
     };
     refresh_subagent_role_descriptions(&mut assembly.tools);
@@ -1206,6 +1206,9 @@ fn remote_sandbox_policy_prunes_disallowed_tools_per_mode_and_when_globally_disa
             "update_plan",
         ]
     );
+    assert!(strict_ro.context[0]
+        .content
+        .contains("hostTool=\"agentSecurity\""));
 
     let mut guarded = make_assembly();
     apply_remote_sandbox_policy(&mut guarded, crate::remote_sandbox::Mode::GuardedOps, true);
@@ -1222,6 +1225,19 @@ fn remote_sandbox_policy_prunes_disallowed_tools_per_mode_and_when_globally_disa
             "update_plan",
         ]
     );
+
+    let mut workspace_write = make_assembly();
+    apply_remote_sandbox_policy(
+        &mut workspace_write,
+        crate::remote_sandbox::Mode::WorkspaceWrite,
+        true,
+    );
+    let ww_guidance = &workspace_write.context[0].content;
+    assert!(ww_guidance.contains("Guarded Operations"));
+    assert!(ww_guidance.contains("no multi-path writable allowlist"));
+    assert!(ww_guidance.contains("reopening the SSH terminal is not required"));
+    assert!(ww_guidance.contains("Never use app_propose_action(connectionProfile)"));
+    assert!(ww_guidance.contains("hostTool=\"agentSecurity\""));
 
     let mut global_off = make_assembly();
     apply_remote_sandbox_policy(

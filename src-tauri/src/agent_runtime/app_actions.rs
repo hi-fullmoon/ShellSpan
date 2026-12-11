@@ -26,7 +26,7 @@ const MAX_INSPECT_LIMIT: usize = 50;
 const DEFAULT_INSPECT_LIMIT: usize = 20;
 const MAX_PATH_BYTES: usize = 1024;
 const MAX_SUMMARY_BYTES: usize = 512;
-const MAX_NOTES_BYTES: usize = 1024;
+const MAX_NOTES_BYTES: usize = 256;
 const MAX_PROMPT_BYTES: usize = 8192;
 const MAX_TITLE_BYTES: usize = 120;
 const MAX_TAGS: usize = 16;
@@ -112,7 +112,8 @@ pub(crate) fn navigate_schema() -> Value {
             },
             "hostTool": {
                 "type": "string",
-                "enum": ["overview", "portForward"]
+                "enum": ["overview", "portForward", "agentSecurity"],
+                "description": "Host-scoped panel to open for profileId. Use 'agentSecurity' to open the connection's read-only Agent Security settings tab (sandbox/elevation) for explicit user changes."
             },
             "agentSessionId": {
                 "type": "string",
@@ -131,7 +132,8 @@ pub(crate) fn propose_action_schema() -> Value {
         "properties": {
             "kind": {
                 "type": "string",
-                "enum": ["connectionProfile", "portForward"]
+                "enum": ["connectionProfile", "portForward"],
+                "description": "Use 'connectionProfile' ONLY to draft a brand-new unsaved SSH connection (never to edit an existing connection or request sandbox/workspace changes). Use 'portForward' to draft a port-forward rule for an existing saved profileId."
             },
             "summary": {
                 "type": "string",
@@ -140,7 +142,71 @@ pub(crate) fn propose_action_schema() -> Value {
             },
             "draft": {
                 "type": "object",
-                "additionalProperties": true
+                "description": "Structured secret-free draft matching the selected kind. Never include passwords, private keys, passphrases, tokens, or sandbox/workspace fields.",
+                "additionalProperties": false,
+                "properties": {
+                    "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+                    "host": { "type": "string", "minLength": 1, "maxLength": 255 },
+                    "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+                    "username": { "type": "string", "minLength": 1, "maxLength": 128 },
+                    "group": { "type": "string", "minLength": 1, "maxLength": 128 },
+                    "tags": {
+                        "type": "array",
+                        "maxItems": MAX_TAGS,
+                        "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+                    },
+                    "notes": {
+                        "type": "string",
+                        "maxLength": MAX_NOTES_BYTES,
+                        "description": "Short factual label for the server itself (e.g. role or owner). Never put task instructions, sandbox/workspace change requests, or messages to the user here; write those in chat."
+                    },
+                    "profileId": { "type": "string", "minLength": 1, "maxLength": 128 },
+                    "kind": { "type": "string", "enum": ["local", "remote", "dynamic"] },
+                    "localPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+                    "remoteHost": { "type": "string", "minLength": 1, "maxLength": 255 },
+                    "remotePort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+                    "autoStart": { "type": "boolean" }
+                },
+                "oneOf": [
+                    {
+                        "type": "object",
+                        "description": "Draft for creating a NEW unsaved SSH connection profile only.",
+                        "additionalProperties": false,
+                        "required": ["host"],
+                        "properties": {
+                            "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+                            "host": { "type": "string", "minLength": 1, "maxLength": 255 },
+                            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+                            "username": { "type": "string", "minLength": 1, "maxLength": 128 },
+                            "group": { "type": "string", "minLength": 1, "maxLength": 128 },
+                            "tags": {
+                                "type": "array",
+                                "maxItems": MAX_TAGS,
+                                "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+                            },
+                            "notes": {
+                                "type": "string",
+                                "maxLength": MAX_NOTES_BYTES,
+                                "description": "Short factual label for the server itself (e.g. role or owner). Never put task instructions, sandbox/workspace change requests, or messages to the user here; write those in chat."
+                            }
+                        }
+                    },
+                    {
+                        "type": "object",
+                        "description": "Draft for creating a new port-forward rule on an existing saved profileId.",
+                        "additionalProperties": false,
+                        "required": ["profileId", "name", "kind", "localPort"],
+                        "properties": {
+                            "profileId": { "type": "string", "minLength": 1, "maxLength": 128 },
+                            "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+                            "kind": { "type": "string", "enum": ["local", "remote", "dynamic"] },
+                            "localPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+                            "remoteHost": { "type": "string", "minLength": 1, "maxLength": 255 },
+                            "remotePort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+                            "autoStart": { "type": "boolean" }
+                        }
+                    }
+                ]
             }
         }
     })
@@ -1312,14 +1378,51 @@ fn execute_navigate(
             let tool = args
                 .host_tool
                 .ok_or("app_navigate target 'hostTool' requires 'hostTool'")?;
-            validate_allowed(&tool, &["overview", "portForward"], "hostTool")?;
+            validate_allowed(
+                &tool,
+                &["overview", "portForward", "agentSecurity"],
+                "hostTool",
+            )?;
+            let profile_name = if let Some(inspector) = inspector {
+                match inspector.list_profiles() {
+                    Ok(profiles) => {
+                        let found = profiles.into_iter().find(|item| item.id == profile_id);
+                        match found {
+                            Some(item) => Some(item.name),
+                            None => {
+                                return Err(format!(
+                                    "Unknown profileId '{profile_id}' for hostTool navigation"
+                                ));
+                            }
+                        }
+                    }
+                    Err(_) => None,
+                }
+            } else {
+                None
+            };
+            let card_title = if tool == "agentSecurity" {
+                match profile_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    Some(name) => {
+                        let bounded = truncate_utf8_bytes(name, 120);
+                        format!("Open Agent Security ({bounded})")
+                    }
+                    None => "Open Agent Security".into(),
+                }
+            } else {
+                format!("Open host tool ({tool})")
+            };
             (
                 AppUiAction::OpenHostTool {
                     profile_id: profile_id.clone(),
                     tool: tool.clone(),
                 },
                 AppActionCardKind::HostTool,
-                format!("Open host tool ({tool})"),
+                card_title,
                 Some(profile_id),
             )
         }
@@ -1393,7 +1496,7 @@ fn execute_propose_action(
             let mut draft: ConnectionProfileDraft =
                 serde_json::from_value(args.draft).map_err(|e| {
                     format!(
-                        "Invalid connectionProfile draft (credentials/secrets are forbidden): {e}"
+                        "Invalid connectionProfile draft (credentials/secrets and non-profile fields are forbidden): {e}. app_propose_action(connectionProfile) only creates a new unsaved connection and cannot edit existing connections or change sandbox/workspace settings. To direct the user to a saved connection's security settings, call app_navigate(target=\"hostTool\", hostTool=\"agentSecurity\", profileId=...) or explain the steps in chat."
                     )
                 })?;
             draft.host = draft.host.trim().to_string();
@@ -1407,7 +1510,9 @@ fn execute_propose_action(
             }
             if let Some(notes) = draft.notes.as_deref() {
                 if notes.len() > MAX_NOTES_BYTES {
-                    return Err("connectionProfile draft notes exceed 1024 bytes".into());
+                    return Err(format!(
+                        "connectionProfile draft notes exceed {MAX_NOTES_BYTES} bytes; keep notes to a short factual server label and write instructions or policy requests in chat"
+                    ));
                 }
                 ensure_secret_free("notes", notes)?;
             }
@@ -1430,6 +1535,28 @@ fn execute_propose_action(
                 .collect();
             for tag in &draft.tags {
                 ensure_secret_free("tags", tag)?;
+            }
+            if let Some(inspector) = inspector {
+                if let Ok(profiles) = inspector.list_profiles() {
+                    let target_port = draft.port.unwrap_or(22);
+                    let target_host = draft.host.to_ascii_lowercase();
+                    let target_user = draft.username.as_deref().map(str::trim).unwrap_or("");
+                    if let Some(existing) = profiles.iter().find(|p| {
+                        p.host.trim().to_ascii_lowercase() == target_host
+                            && p.port == target_port
+                            && (target_user.is_empty() || p.username.trim() == target_user)
+                    }) {
+                        return Err(format!(
+                            "A saved connection profile ('{}', profileId='{}') already exists for {}@{}:{}. app_propose_action(connectionProfile) only creates new profiles and cannot edit existing connections or change sandbox/workspace settings. To direct the user to Agent Security settings for this connection, call app_navigate(target=\"hostTool\", hostTool=\"agentSecurity\", profileId=\"{}\") or explain the steps in chat.",
+                            existing.name,
+                            existing.id,
+                            existing.username,
+                            existing.host,
+                            existing.port,
+                            existing.id,
+                        ));
+                    }
+                }
             }
             let display = draft.name.clone().unwrap_or_else(|| draft.host.clone());
             let subtitle = format!(
@@ -1907,6 +2034,17 @@ fn execute_session(
     }
 }
 
+fn truncate_utf8_bytes(value: &str, max_bytes: usize) -> &str {
+    if value.len() <= max_bytes {
+        return value;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    &value[..end]
+}
+
 pub(crate) fn validate_payload(event: &AgentSessionEvent) -> Result<(), String> {
     match &event.payload {
         AgentSessionEventPayload::AppActionDispatched {
@@ -2359,5 +2497,227 @@ mod tests {
         .err()
         .expect("sendPrompt must be blocked in requestApproval mode");
         assert!(send_err.contains("APP_ACTION_APPROVAL_REQUIRED"));
+    }
+
+    #[test]
+    fn propose_action_schema_disallows_open_additional_properties() {
+        let schema = propose_action_schema();
+        assert_eq!(schema["additionalProperties"], json!(false));
+        let draft = &schema["properties"]["draft"];
+        assert_eq!(draft["additionalProperties"], json!(false));
+        assert!(draft["properties"].is_object());
+        let branches = draft["oneOf"].as_array().expect("draft oneOf branches");
+        assert_eq!(branches.len(), 2);
+        for branch in branches {
+            assert_eq!(branch["additionalProperties"], json!(false));
+            assert!(branch["properties"].is_object());
+        }
+        assert_eq!(
+            branches[0]["properties"]["notes"]["maxLength"],
+            json!(MAX_NOTES_BYTES)
+        );
+    }
+
+    #[test]
+    fn propose_action_blocks_existing_connection_and_redirects_to_agent_security() {
+        let store = AgentSessionStore::default();
+        let inspector = MockInspector {
+            profiles: vec![RedactedProfileSummary {
+                id: "prof-root-1".into(),
+                name: "175.178.66.45".into(),
+                host: "175.178.66.45".into(),
+                port: 22,
+                username: "root".into(),
+                auth_method: "password".into(),
+                has_jump_host: false,
+                group: Some("my".into()),
+                tags: vec!["my".into()],
+                favorite: false,
+                port_forward_count: 0,
+            }],
+            terminals: vec![],
+            forwards: vec![],
+        };
+
+        let unknown_root_path = execute_app_control_tool(
+            call_ctx(&store, false, "call-root-path", 0, Some(&inspector), None),
+            APP_PROPOSE_ACTION_TOOL,
+            json!({
+                "kind": "connectionProfile",
+                "summary": "Change workspace",
+                "draft": { "host": "175.178.66.45", "rootPath": "/root" }
+            }),
+        )
+        .err()
+        .expect("rootPath must be rejected");
+        assert!(unknown_root_path.contains("unknown field"));
+        assert!(unknown_root_path.contains("agentSecurity"));
+
+        let duplicate_err = execute_app_control_tool(
+            call_ctx(&store, false, "call-dup", 0, Some(&inspector), None),
+            APP_PROPOSE_ACTION_TOOL,
+            json!({
+                "kind": "connectionProfile",
+                "summary": "Update notes to change workspace",
+                "draft": {
+                    "name": "175.178.66.45",
+                    "host": "175.178.66.45",
+                    "port": 22,
+                    "username": "root",
+                    "notes": "Please change workspace to /root"
+                }
+            }),
+        )
+        .err()
+        .expect("existing connection profile draft must be rejected");
+        assert!(duplicate_err.contains("prof-root-1"));
+        assert!(duplicate_err.contains("agentSecurity"));
+
+        let too_long_notes = execute_app_control_tool(
+            call_ctx(&store, false, "call-notes", 0, Some(&inspector), None),
+            APP_PROPOSE_ACTION_TOOL,
+            json!({
+                "kind": "connectionProfile",
+                "summary": "Add brand new host",
+                "draft": {
+                    "host": "10.0.9.9",
+                    "notes": "x".repeat(MAX_NOTES_BYTES + 1)
+                }
+            }),
+        )
+        .err()
+        .expect("oversized notes must be rejected");
+        assert!(too_long_notes.contains("256 bytes"));
+    }
+
+    #[test]
+    fn navigate_host_tool_supports_agent_security_and_validates_profile() {
+        let store = AgentSessionStore::default();
+        let inspector = MockInspector {
+            profiles: vec![RedactedProfileSummary {
+                id: "prof-sec-1".into(),
+                name: "Prod Host".into(),
+                host: "10.0.2.10".into(),
+                port: 22,
+                username: "root".into(),
+                auth_method: "key".into(),
+                has_jump_host: false,
+                group: None,
+                tags: vec![],
+                favorite: false,
+                port_forward_count: 0,
+            }],
+            terminals: vec![],
+            forwards: vec![],
+        };
+
+        let missing = execute_app_control_tool(
+            call_ctx(&store, false, "call-nav-miss", 0, Some(&inspector), None),
+            APP_NAVIGATE_TOOL,
+            json!({
+                "target": "hostTool",
+                "profileId": "missing-profile",
+                "hostTool": "agentSecurity"
+            }),
+        )
+        .err()
+        .expect("unknown profileId must fail");
+        assert!(missing.contains("Unknown profileId"));
+
+        let ok = execute_app_control_tool(
+            call_ctx(&store, false, "call-nav-sec", 0, Some(&inspector), None),
+            APP_NAVIGATE_TOOL,
+            json!({
+                "target": "hostTool",
+                "profileId": "prof-sec-1",
+                "hostTool": "agentSecurity"
+            }),
+        )
+        .expect("agentSecurity navigation succeeds");
+        assert!(matches!(
+            &ok.extra_payloads[1],
+            AgentSessionEventPayload::AppActionDispatched {
+                action: AppUiAction::OpenHostTool { profile_id, tool },
+                ..
+            } if profile_id == "prof-sec-1" && tool == "agentSecurity"
+        ));
+        for payload in ok.extra_payloads {
+            let event = AgentSessionEvent::new("s1".into(), 1, 1000, None, None, payload);
+            validate_payload(&event).expect("event payload validates");
+        }
+
+        let long_name_inspector = MockInspector {
+            profiles: vec![
+                RedactedProfileSummary {
+                    id: "prof-long".into(),
+                    name: "生产核心节点".repeat(30),
+                    host: "10.0.2.11".into(),
+                    port: 22,
+                    username: "root".into(),
+                    auth_method: "key".into(),
+                    has_jump_host: false,
+                    group: None,
+                    tags: vec![],
+                    favorite: false,
+                    port_forward_count: 0,
+                },
+                RedactedProfileSummary {
+                    id: "prof-blank".into(),
+                    name: "   ".into(),
+                    host: "10.0.2.12".into(),
+                    port: 22,
+                    username: "root".into(),
+                    auth_method: "key".into(),
+                    has_jump_host: false,
+                    group: None,
+                    tags: vec![],
+                    favorite: false,
+                    port_forward_count: 0,
+                },
+            ],
+            terminals: vec![],
+            forwards: vec![],
+        };
+
+        let long_ok = execute_app_control_tool(
+            call_ctx(
+                &store,
+                false,
+                "call-nav-long",
+                0,
+                Some(&long_name_inspector),
+                None,
+            ),
+            APP_NAVIGATE_TOOL,
+            json!({
+                "target": "hostTool",
+                "profileId": "prof-long",
+                "hostTool": "agentSecurity"
+            }),
+        )
+        .expect("long profile name navigation succeeds");
+        for payload in long_ok.extra_payloads {
+            let event = AgentSessionEvent::new("s1".into(), 1, 1000, None, None, payload);
+            validate_payload(&event).expect("long profile card title stays within 256 bytes");
+        }
+
+        let blank_ok = execute_app_control_tool(
+            call_ctx(
+                &store,
+                false,
+                "call-nav-blank",
+                0,
+                Some(&long_name_inspector),
+                None,
+            ),
+            APP_NAVIGATE_TOOL,
+            json!({
+                "target": "hostTool",
+                "profileId": "prof-blank",
+                "hostTool": "agentSecurity"
+            }),
+        )
+        .expect("blank profile name navigation succeeds");
+        assert_eq!(blank_ok.data["title"], json!("Open Agent Security"));
     }
 }

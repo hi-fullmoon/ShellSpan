@@ -1121,7 +1121,16 @@ fn attach_sandbox_violation_diagnostic(result: &mut AgentToolResultNative) {
         .get("stdout")
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default();
-    if let Some((category, hint)) = classify_sandbox_violation(exit_code, stderr, stdout) {
+    if let Some((category, base_hint)) = classify_sandbox_violation(exit_code, stderr, stdout) {
+        let is_remote_bwrap = matches!(
+            data.get("sandbox").and_then(serde_json::Value::as_str),
+            Some("bubblewrapLightweight" | "bubblewrap")
+        );
+        let hint = if category == "filesystemDenied" && is_remote_bwrap {
+            "The remote Bubblewrap sandbox denied filesystem access outside the single configured writable workspace or /tmp (there is no writable-path allowlist). Do not use app_propose_action(connectionProfile) or write an alternate file in the workspace without confirmation; instead guide the user to Agent Security (via app_navigate hostTool=agentSecurity) to switch to Guarded Operations and start a new AI session, or have the user run the command in a manual SSH terminal."
+        } else {
+            base_hint
+        };
         data["sandboxViolation"] = json!({
             "category": category,
             "hint": hint,
@@ -1399,6 +1408,50 @@ mod tests {
         assert_eq!(
             classify_sandbox_violation(153, "", "").map(|(cat, _)| cat),
             Some("resourceLimit")
+        );
+    }
+
+    #[test]
+    fn attach_sandbox_violation_diagnostic_guides_remote_bubblewrap_filesystem_denials() {
+        use super::attach_sandbox_violation_diagnostic;
+        use crate::agent_runtime::{AgentToolResultNative, AgentToolResultStatusNative};
+        use serde_json::json;
+
+        let make_result = |sandbox: &str| AgentToolResultNative {
+            request_id: "req-1".into(),
+            call_id: "call-1".into(),
+            tool_name: "exec_command".into(),
+            target_id: "target-1".into(),
+            status: AgentToolResultStatusNative::Failed,
+            summary: "Remote sandbox command exited with status 1.".into(),
+            data: Some(json!({
+                "sandbox": sandbox,
+                "exitCode": 1,
+                "stderr": "touch: cannot touch '/root/.check': Read-only file system",
+                "stdout": ""
+            })),
+            artifacts: vec![],
+            effects: vec![],
+            truncated: Some(false),
+        };
+
+        let mut remote = make_result("bubblewrapLightweight");
+        attach_sandbox_violation_diagnostic(&mut remote);
+        let remote_hint = remote.data.as_ref().unwrap()["sandboxViolation"]["hint"]
+            .as_str()
+            .unwrap();
+        assert!(remote_hint.contains("Guarded Operations"));
+        assert!(remote_hint.contains("hostTool=agentSecurity"));
+        assert!(remote_hint.contains("no writable-path allowlist"));
+
+        let mut local = make_result("macNono");
+        attach_sandbox_violation_diagnostic(&mut local);
+        let local_hint = local.data.as_ref().unwrap()["sandboxViolation"]["hint"]
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            local_hint,
+            "The sandbox denied filesystem access outside the writable workspace or temporary directory."
         );
     }
 

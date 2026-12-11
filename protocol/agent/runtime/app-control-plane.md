@@ -11,14 +11,16 @@ executor.
   (`profiles`, `terminals`, `portForwards`, `sessions`). Never returns
   passwords, private keys, passphrases, API keys, or keychain secrets.
 - `app_navigate`: Root-session-only declarative UI navigation (`section`,
-  `workbenchTab`, `settings`, `terminal`, `sftpPath`, `hostTool`,
-  `agentSession`). Emits `app_action/dispatched` and a durable
-  `app_action/card`.
+  `workbenchTab`, `settings`, `terminal`, `sftpPath`, `hostTool` including
+  `overview` / `portForward` / `agentSecurity`, `agentSession`). Emits
+  `app_action/dispatched` and a durable `app_action/card`.
 - `app_propose_action`: Root-session-only secret-free form draft proposal
-  (`connectionProfile`, `portForward`). Validates and redaction-checks the
-  draft before emitting `app_action/proposal_requested`, `app_action/card`, and
-  `app_action/dispatched`. Human confirmation in the corresponding UI form is
-  required to persist changes.
+  (`connectionProfile` for creating a new unsaved profile only, `portForward`).
+  Validates against strict per-kind schemas (`additionalProperties: false`),
+  rejects duplicate existing connection profiles and secret/security fields, and
+  redaction-checks the draft before emitting `app_action/proposal_requested`,
+  `app_action/card`, and `app_action/dispatched`. Human confirmation in the
+  corresponding UI form is required to persist changes.
 - `app_terminal`: Root-session-only terminal workspace orchestration
   (`openProfile`, `openLocal`, `focus`). Opening a saved SSH profile always
   routes through ShellSpan's standard interactive credential and host-key flow.
@@ -47,6 +49,10 @@ executor.
 5. **Session Spawn Guardrail**: `app_session(create)` is capped at 3 new root
    sessions per turn (`APP_ACTION_RATE_LIMITED`) and `sendPrompt` rejects
    self-targeting, subagents, and archived sessions.
+6. **Security Settings Navigation-Only**: Sandbox, workspace, and elevation
+   policies are never editable through `app_propose_action`. Agents must use
+   read-only `app_navigate(target="hostTool", hostTool="agentSecurity", profileId=...)`
+   so humans review and save security changes directly.
 
 ## Deep Link Protocol (`shellspan://`, Phase 3)
 

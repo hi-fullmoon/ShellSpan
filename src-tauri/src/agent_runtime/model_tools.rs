@@ -81,12 +81,12 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: super::app_actions::APP_NAVIGATE_TOOL.into(),
-            description: "Navigate ShellSpan UI to a section, workbench tab (connections/knownHosts/keychain/monitor/logs), settings section, open terminal tab, SFTP path for a saved profile, host tool dialog, or AI session. Root session only. Automatically exits Focus Mode when navigating outside Focus Mode.".into(),
+            description: "Navigate ShellSpan UI to a section, workbench tab (connections/knownHosts/keychain/monitor/logs), settings section, open terminal tab, SFTP path for a saved profile, host tool panel (overview/portForward/agentSecurity), or AI session. Use hostTool=agentSecurity to direct the user to a saved connection's Agent Security settings without modifying any fields. Root session only. Automatically exits Focus Mode when navigating outside Focus Mode.".into(),
             input_schema: super::app_actions::navigate_schema(),
         },
         ModelToolDefinition {
             name: super::app_actions::APP_PROPOSE_ACTION_TOOL.into(),
-            description: "Prepare a secret-free draft for a ShellSpan connection profile (connectionProfile) or port-forward rule (portForward) and open the matching UI form for explicit user review and save. Root session only. Never include passwords, private keys, passphrases, or tokens.".into(),
+            description: "Prepare a secret-free draft for a NEW unsaved ShellSpan connection profile (connectionProfile) or a new port-forward rule (portForward) and open the matching UI form for explicit user review and save. Never use connectionProfile to edit an existing connection, change sandbox/workspace/security settings, or pass instructions/messages to the user via notes (use app_navigate with hostTool=agentSecurity or explain in chat instead). Root session only. Never include passwords, private keys, passphrases, or tokens.".into(),
             input_schema: super::app_actions::propose_action_schema(),
         },
         ModelToolDefinition {
