@@ -23,7 +23,6 @@ import {
 import { useI18n } from '@/hooks/useI18n';
 import { invokeGetProfileSandbox, invokeGetProfileSudoPolicy } from '@/lib/ipc/tauri';
 import { cn } from '@/lib/utils';
-import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import type { ConnectionProfile, SandboxPolicy } from '@/types';
 
 export interface RemoteHostSecurityState {
@@ -40,7 +39,6 @@ export interface RemoteHostSecurityState {
   readonly activeMode: ConnectionProfile['sandboxMode'];
   readonly isSudoRunnerActive: boolean;
   readonly isSudoBlocked: boolean;
-  readonly isSandboxGloballyBlocked: boolean;
   readonly sudoBlockedHint: string;
   readonly refresh: () => void;
   readonly openSandboxDialog: () => void;
@@ -62,8 +60,6 @@ export function useRemoteHostSecurity(
   const [sudoSummary, setSudoSummary] = useState<SudoPolicySummary | null>(null);
   const [loading, setLoading] = useState(false);
   const [refreshRequest, setRefreshRequest] = useState<{ profileId: string; tick: number } | null>(null);
-  const aiSettingsInitialized = useAiSettingsStore((state) => state.initialized);
-  const globalSandboxEnabled = useAiSettingsStore((state) => state.agentSandboxEnabled);
 
   const profileId = profile?.id ?? null;
   const profileSandboxMode = profile?.sandboxMode;
@@ -184,7 +180,6 @@ export function useRemoteHostSecurity(
   const isRootUser = profile.username.trim().toLowerCase() === 'root';
   const activeMode = sandboxPolicy?.mode ?? profile.sandboxMode;
   const isSudoBlocked = isSudoDraftLock || isSudoRunnerEmpty || lockedOnlyByOtherProfile;
-  const isSandboxGloballyBlocked = Boolean(activeMode && aiSettingsInitialized && !globalSandboxEnabled);
   const sudoBlockedHint = lockedOnlyByOtherProfile && managedByOtherProfile
     ? t('connection.security.sudoOtherProfileHint', { profile: managedByOtherProfile })
     : isSudoRunnerEmpty
@@ -207,7 +202,6 @@ export function useRemoteHostSecurity(
     activeMode,
     isSudoRunnerActive,
     isSudoBlocked,
-    isSandboxGloballyBlocked,
     sudoBlockedHint,
     refresh,
     openSandboxDialog,
@@ -220,39 +214,16 @@ export function useRemoteHostSecurity(
 export interface RemoteHostSecurityNoticeProps {
   readonly security: RemoteHostSecurityState | null;
   readonly disabled?: boolean;
-  readonly onOpenAiSettings?: () => void;
 }
 
 export function RemoteHostSecurityNotice({
   security,
   disabled = false,
-  onOpenAiSettings,
 }: RemoteHostSecurityNoticeProps): React.ReactNode {
   const { t } = useI18n();
-  if (!security || (!security.isSudoBlocked && !security.isSandboxGloballyBlocked)) {
+  if (!security || !security.isSudoBlocked) {
     return null;
   }
-
-  const message = security.isSudoBlocked
-    ? security.sudoBlockedHint
-    : t('connection.security.sandboxGlobalDisabledHint');
-  const action = security.isSudoBlocked
-    ? {
-        label: t('connection.sudo.manage'),
-        disabled,
-        onClick: security.openSudoDialog,
-      }
-    : onOpenAiSettings
-      ? {
-          label: t('ai.workspace.status.openSettings'),
-          disabled: false,
-          onClick: onOpenAiSettings,
-        }
-      : {
-          label: t('connection.sandbox.manage'),
-          disabled,
-          onClick: security.openSandboxDialog,
-        };
 
   return (
     <Alert
@@ -264,9 +235,9 @@ export function RemoteHostSecurityNotice({
     >
       <TriangleAlertIcon aria-hidden="true" />
       <AlertDescription className={AI_NOTICE_ACTION_ROW_CLASS}>
-        <span className={cn(AI_NOTICE_COPY_CLASS, AI_NOTICE_COPY_WITH_ACTION_CLASS)}>{message}</span>
-        <AiNoticeAction disabled={action.disabled} onClick={action.onClick}>
-          {action.label}
+        <span className={cn(AI_NOTICE_COPY_CLASS, AI_NOTICE_COPY_WITH_ACTION_CLASS)}>{security.sudoBlockedHint}</span>
+        <AiNoticeAction disabled={disabled} onClick={security.openSudoDialog}>
+          {t('connection.sudo.manage')}
         </AiNoticeAction>
       </AlertDescription>
     </Alert>
@@ -314,7 +285,6 @@ export function RemoteHostSecurityPopover({
     activeMode,
     isSudoRunnerActive,
     isSudoBlocked,
-    isSandboxGloballyBlocked,
     sudoBlockedHint,
     handleSandboxSaved,
     handleSudoSaved,
@@ -322,24 +292,20 @@ export function RemoteHostSecurityPopover({
 
   const triggerLabel = isSudoBlocked
     ? t('ai.composer.remoteSecurity.sudoBlocked')
-    : isSandboxGloballyBlocked
-      ? t('ai.composer.remoteSecurity.sandboxGlobalOff')
-      : isSudoRunnerActive
-        ? t('ai.composer.remoteSecurity.runnerOnly')
-        : activeMode
-          ? t(`connection.sandbox.badge.${activeMode}`)
-          : t('ai.composer.remoteSandbox.off');
+    : isSudoRunnerActive
+      ? t('ai.composer.remoteSecurity.runnerOnly')
+      : activeMode
+        ? t(`connection.sandbox.badge.${activeMode}`)
+        : t('ai.composer.remoteSandbox.off');
   const triggerTooltip = isSudoBlocked
     ? sudoBlockedHint
-    : isSandboxGloballyBlocked
-      ? t('ai.composer.remoteSecurity.sandboxGlobalOffTooltip')
-      : isSudoRunnerActive
-        ? t('ai.composer.remoteSecurity.runnerOnlyTooltip')
-        : t(
-          activeMode
-            ? 'ai.composer.remoteSandbox.activeTooltip'
-            : 'ai.composer.remoteSandbox.offTooltip',
-        );
+    : isSudoRunnerActive
+      ? t('ai.composer.remoteSecurity.runnerOnlyTooltip')
+      : t(
+        activeMode
+          ? 'ai.composer.remoteSandbox.activeTooltip'
+          : 'ai.composer.remoteSandbox.offTooltip',
+      );
   const hostDisplay = profile.host.includes(':') ? `[${profile.host}]` : profile.host;
 
   return (
@@ -363,7 +329,7 @@ export function RemoteHostSecurityPopover({
               />
             }
           >
-            {isSudoBlocked || isSandboxGloballyBlocked
+            {isSudoBlocked
               ? <ShieldAlertIcon data-icon="inline-start" className="text-amber-600 dark:text-amber-400" strokeWidth={1.75} />
               : isSudoRunnerActive
                 ? <KeyRound data-icon="inline-start" className="text-sky-600 dark:text-sky-400" strokeWidth={1.75} />
@@ -407,13 +373,7 @@ export function RemoteHostSecurityPopover({
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="flex min-w-0 items-center justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-1 text-[13px] font-medium leading-4 text-foreground">
-                    {isSandboxGloballyBlocked ? (
-                      <ShieldAlertIcon
-                        aria-hidden="true"
-                        className="shrink-0 text-amber-600 dark:text-amber-400"
-                        strokeWidth={1.75}
-                      />
-                    ) : activeMode ? (
+                    {activeMode ? (
                       <ShieldCheckIcon
                         aria-hidden="true"
                         className="shrink-0 text-emerald-600 dark:text-emerald-400"
@@ -433,11 +393,7 @@ export function RemoteHostSecurityPopover({
                     size="sm"
                     className={cn(
                       'shrink-0',
-                      isSandboxGloballyBlocked
-                        ? BADGE_TONES.amber
-                        : activeMode
-                          ? BADGE_TONES.emerald
-                          : BADGE_TONES.neutral,
+                      activeMode ? BADGE_TONES.emerald : BADGE_TONES.neutral,
                     )}
                   >
                     {activeMode
@@ -449,16 +405,6 @@ export function RemoteHostSecurityPopover({
                   <code className="truncate pl-[18px] font-mono text-[11px] leading-4 text-muted-foreground">
                     {sandboxPolicy.workspace}
                   </code>
-                )}
-                {isSandboxGloballyBlocked && (
-                  <span className="flex flex-col gap-1 pl-[18px] pt-0.5">
-                    <Badge variant="secondary" size="sm" className={cn('self-start', BADGE_TONES.amber)}>
-                      {t('connection.security.sandboxGlobalDisabledBadge')}
-                    </Badge>
-                    <span className="text-[11px] leading-4 text-muted-foreground">
-                      {t('connection.security.sandboxGlobalDisabledHint')}
-                    </span>
-                  </span>
                 )}
               </span>
               <ChevronRightIcon

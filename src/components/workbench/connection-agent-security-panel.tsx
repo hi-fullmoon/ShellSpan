@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useI18n } from '@/hooks/useI18n';
 import { invokeGetProfileSandbox, invokeGetProfileSudoPolicy } from '@/lib/ipc/tauri';
-import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import type { SandboxMode, SandboxPolicy } from '@/types';
 import { ConnectionSandboxDialog } from './connection-sandbox-dialog';
 import { ConnectionSudoPolicyDialog, type SudoPolicySummary } from './connection-sudo-policy-dialog';
@@ -48,8 +47,6 @@ export function ConnectionAgentSecurityPanel({
     status: 'loading',
     summary: null,
   });
-  const aiSettingsInitialized = useAiSettingsStore((state) => state.initialized);
-  const globalSandboxEnabled = useAiSettingsStore((state) => state.agentSandboxEnabled);
 
   useEffect(() => {
     let active = true;
@@ -99,7 +96,6 @@ export function ConnectionAgentSecurityPanel({
   const isRootUser = username.trim().toLowerCase() === 'root';
   const activeSandboxPolicy = sandboxState.policy;
   const activeSudoSummary = sudoState.summary;
-  const isSandboxGloballyBlocked = Boolean(activeSandboxPolicy && aiSettingsInitialized && !globalSandboxEnabled);
   const isSudoDraftLock = Boolean(
     activeSudoSummary && activeSudoSummary.operationCount > 0 && !activeSudoSummary.runnerEnabled,
   );
@@ -150,20 +146,9 @@ export function ConnectionAgentSecurityPanel({
           </CardTitle>
           <CardDescription className="flex flex-wrap items-center gap-1 pt-0.5">
             {activeSandboxPolicy ? (
-              <>
-                <Badge
-                  variant="secondary"
-                  size="sm"
-                  className={isSandboxGloballyBlocked ? BADGE_TONES.amber : BADGE_TONES.emerald}
-                >
-                  {t(`connection.sandbox.badge.${activeSandboxPolicy.mode}`)}
-                </Badge>
-                {isSandboxGloballyBlocked && (
-                  <Badge variant="secondary" size="sm" className={BADGE_TONES.amber}>
-                    {t('connection.security.sandboxGlobalDisabledBadge')}
-                  </Badge>
-                )}
-              </>
+              <Badge variant="secondary" size="sm" className={BADGE_TONES.emerald}>
+                {t(`connection.sandbox.badge.${activeSandboxPolicy.mode}`)}
+              </Badge>
             ) : sandboxState.status === 'loading' ? (
               <Badge variant="secondary" size="sm" className={BADGE_TONES.neutral}>
                 {t('common.loading')}
@@ -195,12 +180,6 @@ export function ConnectionAgentSecurityPanel({
                 {activeSandboxPolicy.workspace}
               </code>
             </div>
-          )}
-          {isSandboxGloballyBlocked && (
-            <Alert variant="warning" size="sm" role="alert" data-testid="connection-security-sandbox-global-off-alert">
-              <TriangleAlertIcon aria-hidden="true" />
-              <AlertDescription>{t('connection.security.sandboxGlobalDisabledHint')}</AlertDescription>
-            </Alert>
           )}
           {sandboxState.status === 'error' && (
             <div className="flex items-center justify-between gap-2 text-destructive">

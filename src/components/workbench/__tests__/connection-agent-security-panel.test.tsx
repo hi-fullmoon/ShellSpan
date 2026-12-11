@@ -253,7 +253,7 @@ describe('ConnectionAgentSecurityPanel', () => {
     expect(screen.queryByTestId('connection-security-root-hint')).not.toBeInTheDocument();
   });
 
-  it('warns when global sandbox is off for a sandboxed profile or another profile holds a sudo lock', async () => {
+  it('does not block a remote sandbox profile when local sandbox is off, while still warning on another profile sudo lock', async () => {
     useAiSettingsStore.setState({ initialized: true, agentSandboxEnabled: false });
     tauriMocks.getSandbox.mockResolvedValueOnce({
       binding: 'sandbox-binding',
@@ -282,12 +282,13 @@ describe('ConnectionAgentSecurityPanel', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId('connection-security-sandbox-global-off-alert')).toHaveTextContent(
-        'connection.security.sandboxGlobalDisabledHint',
-      );
+      const badge = screen.getByText('connection.sandbox.badge.guardedOps');
+      expect(badge).toBeInTheDocument();
+      expect(badge.className).toContain('emerald');
       expect(screen.getByTestId('connection-security-sudo-blocking-alert')).toHaveTextContent(
         'connection.security.sudoOtherProfileHint:{"profile":"Prod Elevated"}',
       );
     });
+    expect(screen.queryByTestId('connection-security-sandbox-global-off-alert')).not.toBeInTheDocument();
   });
 });

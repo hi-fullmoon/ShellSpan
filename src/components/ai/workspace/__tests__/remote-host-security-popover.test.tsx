@@ -210,7 +210,7 @@ describe('RemoteHostSecurityPopover', () => {
     expect(await screen.findByText(t('connection.security.status.rootNotNeeded'))).toBeInTheDocument();
   });
 
-  it('surfaces locked state when runner has zero operations, another profile holds the lock, or global sandbox is off', async () => {
+  it('surfaces locked state when runner has zero operations or another profile holds the lock, while keeping remote sandbox active when local sandbox is off', async () => {
     useAppStore.setState({ locale: 'en-US' });
     await initI18n('en-US');
 
@@ -284,11 +284,11 @@ describe('RemoteHostSecurityPopover', () => {
         disabled={false}
       />,
     );
-    const globalOffTrigger = await screen.findByRole('button', {
-      name: t('ai.composer.remoteSecurity.sandboxGlobalOff'),
+    const activeTrigger = await screen.findByRole('button', {
+      name: t('connection.sandbox.badge.guardedOps'),
     });
-    await user.click(globalOffTrigger);
-    expect(await screen.findByText(t('connection.security.sandboxGlobalDisabledHint'))).toBeInTheDocument();
+    await user.click(activeTrigger);
+    expect(await screen.findByText('/srv/app')).toBeInTheDocument();
   });
 
   it('renders a pre-emptive composer notice for locked sudo policy and syncs state after clearing', async () => {
@@ -350,7 +350,7 @@ describe('RemoteHostSecurityPopover', () => {
     ).toBeInTheDocument();
   });
 
-  it('targets the managing profile dialog when locked by another profile and opens AI settings when global sandbox is off', async () => {
+  it('targets the managing profile dialog when locked by another profile and does not show a blocking notice for active remote sandbox when local sandbox is off', async () => {
     useAppStore.setState({ locale: 'en-US' });
     await initI18n('en-US');
 
@@ -421,18 +421,16 @@ describe('RemoteHostSecurityPopover', () => {
       runner: null,
       operations: [],
     });
-    const openAiSettings = vi.fn();
 
     function SandboxHarness() {
       const security = useRemoteHostSecurity(sandboxedProfile);
-      return <RemoteHostSecurityNotice security={security} onOpenAiSettings={openAiSettings} />;
+      return <RemoteHostSecurityNotice security={security} />;
     }
 
     render(<SandboxHarness />);
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      t('connection.security.sandboxGlobalDisabledHint'),
-    );
-    await user.click(screen.getByRole('button', { name: t('ai.workspace.status.openSettings') }));
-    expect(openAiSettings).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(tauri.invokeGetProfileSudoPolicy).toHaveBeenCalledWith('profile-sandboxed');
+    });
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 });

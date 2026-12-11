@@ -514,7 +514,6 @@ export function AiWorkspaceController({
               <RemoteHostSecurityNotice
                 security={remoteHostSecurity}
                 disabled={executionSurfaceLocked}
-                onOpenAiSettings={openAiSettings}
               />
             )
           : undefined}
