@@ -1148,4 +1148,36 @@ describe('AiConversationNodeList', () => {
     expect(getComputedStyle(exitCodeEl!).fontSize).toBe(getComputedStyle(durationEl!).fontSize);
     expect(getComputedStyle(exitCodeEl!).lineHeight).toBe(getComputedStyle(durationEl!).lineHeight);
   });
+
+  it('keeps expanded tool row main strut typography matched to title and summary to prevent baseline shift', async () => {
+    await initI18n('zh-CN');
+    const user = userEvent.setup();
+    const command = toolNode({
+      key: 'tool:expanded-summary-baseline',
+      callId: 'call-expanded-summary-baseline',
+      name: 'run_terminal_command',
+      nativeName: 'run_terminal_command',
+      summary: '确认主机身份、系统类型、日志目录位置与失败服务列表，定位日志来源',
+      state: 'succeeded',
+      durationMs: 1000,
+      input: { command: 'cat /etc/os-release' },
+      output: { exitCode: 0, stdout: 'NAME="TencentOS Server"\n', stderr: '' },
+      error: null,
+    });
+
+    const { container } = render(<AiConversationNodeList nodes={[command]} />);
+    const trigger = container.querySelector<HTMLButtonElement>('.ai-tool-row')!;
+    const main = trigger.querySelector<HTMLElement>('.ai-tool-row-main')!;
+    const title = trigger.querySelector<HTMLElement>('.ai-disclosure-title')!;
+    const summary = trigger.querySelector<HTMLElement>('.ai-disclosure-summary')!;
+
+    await user.click(trigger);
+
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(main).toHaveClass('block');
+    expect(summary).toHaveClass('inline');
+    expect(getComputedStyle(main).fontSize).toBe(getComputedStyle(title).fontSize);
+    expect(getComputedStyle(main).fontSize).toBe(getComputedStyle(summary).fontSize);
+    expect(getComputedStyle(main).lineHeight).toBe(getComputedStyle(summary).lineHeight);
+  });
 });

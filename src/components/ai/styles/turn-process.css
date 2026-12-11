@@ -51,6 +51,11 @@
   translate: 0 1px;
 }
 
+.ai-tool-row-main {
+  font-size: 13px;
+  line-height: 24px;
+}
+
 .ai-disclosure-title {
   color: var(--ai-text-secondary);
   font-size: 13px;
