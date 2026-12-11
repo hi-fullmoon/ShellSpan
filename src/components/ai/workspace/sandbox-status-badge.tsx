@@ -19,7 +19,10 @@ import {
   hasSandboxPtyPolicyDrifted,
   useSessionSandboxDomainsStore,
 } from '@/lib/terminal/sandbox-terminal';
+import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
+import { useAppStore } from '@/stores/appStore';
+import { useFocusStore } from '@/stores/focusStore';
 import type { LocalSandboxPtyBinding, SandboxMode, SandboxPolicy } from '@/types';
 import type { AgentSessionTarget } from '@/types/agent-session';
 
@@ -62,11 +65,22 @@ export function SandboxStatusBadge({
   const sessionSandboxDomains = useSessionSandboxDomainsStore((state) => (
     sessionId ? (state.domainsBySession[sessionId] ?? EMPTY_SANDBOX_DOMAINS) : EMPTY_SANDBOX_DOMAINS
   ));
+  const activeSection = useAppStore((state) => state.activeSection);
+  const focusEnabled = useFocusStore((state) => state.enabled);
+  const terminalPanelOpen = useAiPanelStore((state) => state.panelOpenBySection.terminal);
+  const workbenchPanelOpen = useAiPanelStore((state) => state.panelOpenBySection.workbench);
+  const surfaceKey = `${activeSection}:${focusEnabled}:${terminalPanelOpen}:${workbenchPanelOpen}`;
   const [loadedRemotePolicy, setLoadedRemotePolicy] = useState<SandboxPolicy | null>(null);
   const [workspaceInfo, setWorkspaceInfo] = useState<SandboxWorkspaceSourceInfo | null>(null);
   const [open, setOpen] = useState(false);
+  const [prevSurfaceKey, setPrevSurfaceKey] = useState(surfaceKey);
   const [copiedPath, setCopiedPath] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+
+  if (prevSurfaceKey !== surfaceKey) {
+    setPrevSurfaceKey(surfaceKey);
+    if (open) setOpen(false);
+  }
 
   useEffect(() => () => {
     if (copyTimerRef.current !== null) {
@@ -207,7 +221,7 @@ export function SandboxStatusBadge({
   };
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover key={surfaceKey} open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
           <button

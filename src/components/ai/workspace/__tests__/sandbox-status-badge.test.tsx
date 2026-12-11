@@ -1,21 +1,30 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SectionNav } from '@/components/titlebar/section-nav';
 import type { AiConversationNode } from '@/lib/ai/conversation-node';
 import * as tauri from '@/lib/ipc/tauri';
 import * as sandboxTerminal from '@/lib/terminal/sandbox-terminal';
 import { initI18n } from '@/locales';
+import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { useAppStore } from '@/stores/appStore';
+import { useFocusStore } from '@/stores/focusStore';
 import { AiConversation } from '../ai-conversation';
 import { AiSessionHeader } from '../ai-session-header';
 import { SandboxStatusBadge } from '../sandbox-status-badge';
 
 const initialAiSettings = useAiSettingsStore.getState();
+const initialAiPanel = useAiPanelStore.getState();
+const initialFocus = useFocusStore.getState();
 
 describe('SandboxStatusBadge', () => {
   afterEach(() => {
+    cleanup();
     useAiSettingsStore.setState(initialAiSettings, true);
+    useAiPanelStore.setState(initialAiPanel, true);
+    useFocusStore.setState(initialFocus, true);
+    useAppStore.setState({ activeSection: 'workbench' });
   });
 
   it('renders nothing for unsandboxed sessions', () => {
@@ -423,5 +432,95 @@ describe('SandboxStatusBadge', () => {
     expect(screen.queryByRole('button', { name: /Allow evil\.example\.com/i })).not.toBeInTheDocument();
 
     appendSpy.mockRestore();
+  });
+
+  it('unmounts the popover immediately when switching top tabs so it cannot jump to the viewport corner', async () => {
+    useAppStore.setState({ locale: 'en-US', activeSection: 'terminal' });
+    useAiPanelStore.setState({ panelOpenBySection: { workbench: false, terminal: true } });
+    await initI18n('en-US');
+    const user = userEvent.setup();
+
+    function Host() {
+      const activeSection = useAppStore((state) => state.activeSection);
+      return (
+        <div>
+          <SectionNav />
+          <aside hidden={activeSection !== 'terminal'}>
+            <SandboxStatusBadge
+              remoteSandboxMode="guardedOps"
+              target={{
+                kind: 'remote',
+                targetId: 'remote-2',
+                sessionId: 'term-3',
+                rootPath: '/opt/apps/project',
+                remoteSandboxRequired: true,
+              }}
+            />
+          </aside>
+        </div>
+      );
+    }
+
+    render(<Host />);
+
+    await user.click(screen.getByRole('button', { name: /SSH Guarded Ops/i }));
+    expect(await screen.findByText('Agent Sandbox Posture')).toBeInTheDocument();
+
+    const workbenchTab = screen.getByRole('button', { name: 'Workbench' });
+    fireEvent.pointerDown(workbenchTab, { pointerId: 1, pointerType: 'mouse', button: 0 });
+
+    expect(useAppStore.getState().activeSection).toBe('workbench');
+    expect(screen.queryByText('Agent Sandbox Posture')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-slot="popover-content"]')).toBeNull();
+
+    // Returning to Terminal keeps the popover closed and lets the user reopen it cleanly.
+    act(() => {
+      useAppStore.setState({ activeSection: 'terminal' });
+    });
+    expect(screen.queryByText('Agent Sandbox Posture')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /SSH Guarded Ops/i }));
+    expect(await screen.findByText('Agent Sandbox Posture')).toBeInTheDocument();
+  });
+
+  it('unmounts the popover immediately when closing the AI panel or toggling focus mode', async () => {
+    useAppStore.setState({ locale: 'en-US', activeSection: 'terminal' });
+    useAiPanelStore.setState({ panelOpenBySection: { workbench: false, terminal: true } });
+    await initI18n('en-US');
+    const user = userEvent.setup();
+
+    render(
+      <SandboxStatusBadge
+        remoteSandboxMode="guardedOps"
+        target={{
+          kind: 'remote',
+          targetId: 'remote-2',
+          sessionId: 'term-3',
+          rootPath: '/opt/apps/project',
+          remoteSandboxRequired: true,
+        }}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: /SSH Guarded Ops/i }));
+    expect(await screen.findByText('Agent Sandbox Posture')).toBeInTheDocument();
+
+    act(() => {
+      useFocusStore.setState({ enabled: true });
+    });
+    expect(screen.queryByText('Agent Sandbox Posture')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-slot="popover-content"]')).toBeNull();
+
+    act(() => {
+      useFocusStore.setState({ enabled: false });
+    });
+    await user.click(screen.getByRole('button', { name: /SSH Guarded Ops/i }));
+    expect(await screen.findByText('Agent Sandbox Posture')).toBeInTheDocument();
+
+    act(() => {
+      useAiPanelStore.getState().setOpen(false, 'terminal');
+    });
+    expect(screen.queryByText('Agent Sandbox Posture')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-slot="popover-content"]')).toBeNull();
   });
 });
