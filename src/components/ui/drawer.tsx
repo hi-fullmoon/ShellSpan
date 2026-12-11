@@ -59,7 +59,7 @@ function DrawerContent({
       <DialogPrimitive.Popup
         data-slot="drawer-content"
         className={cn(
-          "fixed top-0 right-0 z-50 flex h-full w-[360px] max-w-[90vw] flex-col gap-2 rounded-l-xl border-l border-app-border bg-background p-4 shadow-[var(--shadow-dialog)] outline-none transition-opacity duration-150 data-starting-style:opacity-0 data-ending-style:opacity-0",
+          "fixed top-0 right-0 z-50 flex h-full w-[360px] max-w-[90vw] flex-col gap-2 rounded-l-xl border-l border-app-border bg-background p-4 shadow-[var(--shadow-dialog)] outline-none transition-opacity duration-150 data-starting-style:opacity-0 data-ending-style:opacity-0 data-[nested-dialog-open]:after:pointer-events-none data-[nested-dialog-open]:after:absolute data-[nested-dialog-open]:after:inset-0 data-[nested-dialog-open]:after:rounded-[inherit] data-[nested-dialog-open]:after:bg-black/20 data-[nested-dialog-open]:after:backdrop-blur-[1px] data-[nested-dialog-open]:after:content-['']",
           className
         )}
         {...props}
