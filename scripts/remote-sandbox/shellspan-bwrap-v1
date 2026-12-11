@@ -89,55 +89,112 @@ def read_request():
     return obj
 
 
+class DiagnosticError(ValueError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
 def trusted_dir(path):
-    meta = os.lstat(path)
+    try:
+        meta = os.lstat(path)
+    except OSError as error:
+        raise DiagnosticError("untrustedDeployDirs", "deployment directory missing") from error
     if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != 0 or meta.st_mode & 0o022:
-        raise ValueError("deployment directories must be owned and writable only by root")
+        raise DiagnosticError("untrustedDeployDirs", "deployment directories must be owned and writable only by root")
 
 
 def package_manager():
     try:
-        distro = platform.freedesktop_os_release().get("ID")
+        release = platform.freedesktop_os_release()
     except OSError:
         return None
-    if distro in ("debian", "ubuntu"):
-        command = "apt-get"
-    elif distro == "alpine":
-        command = "apk"
-    elif distro in ("fedora", "rhel", "centos", "rocky", "almalinux"):
-        command = "dnf"
-    elif distro in ("opensuse-leap", "opensuse-tumbleweed", "sles"):
-        command = "zypper"
-    elif distro == "arch":
-        command = "pacman"
-    else:
+    tokens = []
+    distro = release.get("ID")
+    if distro:
+        tokens.append(distro.lower())
+    tokens.extend(part.lower() for part in release.get("ID_LIKE", "").split() if part)
+    command = None
+    for token in tokens:
+        if token in ("debian", "ubuntu"):
+            command = "apt-get"
+            break
+        if token == "alpine":
+            command = "apk"
+            break
+        if token in (
+            "fedora", "rhel", "centos", "rocky", "almalinux",
+            "tencentos", "opencloudos", "alinux", "anolis", "amzn", "ol",
+        ):
+            command = "dnf"
+            break
+        if token in ("opensuse-leap", "opensuse-tumbleweed", "sles", "suse"):
+            command = "zypper"
+            break
+        if token == "arch":
+            command = "pacman"
+            break
+    if not command:
         return None
     return command if any(os.access(base + "/" + command, os.X_OK) for base in
                           ("/usr/bin", "/usr/sbin", "/bin", "/sbin")) else None
 
 
 def validate_workspace(path, mode):
-    if os.getuid() == 0 or mode not in ("readOnly", "workspaceWrite"):
-        raise ValueError("unsupported account or policy")
+    if os.getuid() == 0:
+        raise DiagnosticError("rootAccountUnsupported", "root account is not supported")
+    if mode not in ("readOnly", "workspaceWrite"):
+        raise DiagnosticError("invalidWorkspacePath", "unsupported policy mode")
     if not isinstance(path, str) or not re.fullmatch(re.escape(WORKSPACES) + r"/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", path):
-        raise ValueError("invalid workspace path")
+        raise DiagnosticError("invalidWorkspacePath", "invalid workspace path")
     for directory in ("/srv", WORKSPACES, "/var", "/var/lib", BASE, ROOTFS):
         trusted_dir(directory)
-    if not stat.S_ISDIR(os.lstat(path).st_mode):
-        raise ValueError("workspace must be a real directory")
+    try:
+        workspace_meta = os.lstat(path)
+    except OSError as error:
+        raise DiagnosticError("invalidWorkspacePath", "workspace directory does not exist") from error
+    if not stat.S_ISDIR(workspace_meta.st_mode):
+        raise DiagnosticError("invalidWorkspacePath", "workspace must be a real directory")
     # Bind mounts are recursive. Require a distinct filesystem root with no
     # nested mounts so pre-existing hard links and submounts stay in scope.
     if os.stat(path).st_dev == os.stat(WORKSPACES).st_dev:
-        raise ValueError("the workspace needs its own mounted filesystem")
-    mounts = json.loads(subprocess.run([
-        "findmnt", "--json", "--submounts", "--mountpoint", path,
-        "--output", "TARGET,FSROOT,OPTIONS",
-    ], env=ENV, timeout=3, capture_output=True, check=True).stdout)["filesystems"]
+        raise DiagnosticError("workspaceNotDedicatedMount", "the workspace needs its own mounted filesystem")
+    try:
+        mounts = json.loads(subprocess.run([
+            "findmnt", "--json", "--submounts", "--mountpoint", path,
+            "--output", "TARGET,FSROOT,OPTIONS",
+        ], env=ENV, timeout=3, capture_output=True, check=True).stdout)["filesystems"]
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        raise DiagnosticError("workspaceMountOptionsInvalid", "workspace mount verification failed") from error
     if (len(mounts) != 1 or mounts[0]["target"] != path or mounts[0]["fsroot"] != "/"
             or mounts[0].get("children") or not {"nodev", "nosuid"} <= set(mounts[0]["options"].split(","))):
-        raise ValueError("workspace mount must be nodev,nosuid and have no submounts")
+        raise DiagnosticError("workspaceMountOptionsInvalid", "workspace mount must be nodev,nosuid and have no submounts")
     if not os.path.isfile(OUTSIDE) or not os.access(OUTSIDE, os.R_OK):
-        raise ValueError("deploy the readable host boundary witness")
+        raise DiagnosticError("outsideWitnessMissing", "deploy the readable host boundary witness")
+
+
+def validate_rootfs(rootfs=ROOTFS):
+    if not os.path.lexists(rootfs + "/bin/sh") or not os.path.lexists(rootfs + "/usr/bin/python3"):
+        raise DiagnosticError("rootfsIncomplete", "sandbox rootfs is missing /bin/sh or /usr/bin/python3")
+    try:
+        resolve_sftp_server(rootfs)
+    except ValueError as error:
+        raise DiagnosticError("rootfsIncomplete", str(error)) from error
+
+
+def classify_bwrap_stderr(stderr_bytes):
+    text = stderr_bytes[:4096].decode("utf-8", errors="ignore").lower()
+    if any(marker in text for marker in (
+        "creating new namespace",
+        "operation not permitted",
+        "permission denied",
+        "userns",
+        "unprivileged_userns",
+        "setgroups",
+        "eperm",
+    )):
+        return "userNamespaceUnavailable"
+    return "sandboxLaunchFailed"
 
 
 class ScmpArgCmp(ctypes.Structure):
@@ -156,7 +213,10 @@ def syscall_filter(output):
     # libseccomp compiles a filter for the current Linux architecture. All
     # external communication stays on the three SSH stdio streams; anonymous
     # AF_UNIX socketpair is permitted for in-sandbox IPC (e.g. Python asyncio).
-    lib = ctypes.CDLL("libseccomp.so.2")
+    try:
+        lib = ctypes.CDLL("libseccomp.so.2")
+    except OSError as error:
+        raise DiagnosticError("seccompUnavailable", "libseccomp.so.2 is unavailable") from error
     lib.seccomp_init.argtypes = [ctypes.c_uint32]
     lib.seccomp_init.restype = ctypes.c_void_p
     lib.seccomp_syscall_resolve_name.argtypes = [ctypes.c_char_p]
@@ -172,7 +232,7 @@ def syscall_filter(output):
     lib.seccomp_release.argtypes = [ctypes.c_void_p]
     context = lib.seccomp_init(0x7FFF0000)  # SCMP_ACT_ALLOW
     if not context:
-        raise RuntimeError("seccomp initialization failed")
+        raise DiagnosticError("seccompUnavailable", "seccomp initialization failed")
     try:
         deny_action = 0x50000 | errno.EPERM
         for name in (
@@ -183,14 +243,14 @@ def syscall_filter(output):
         ):
             number = lib.seccomp_syscall_resolve_name(name)
             if number != -1 and lib.seccomp_rule_add(context, deny_action, number, 0) != 0:
-                raise RuntimeError("seccomp rule installation failed")
+                raise DiagnosticError("seccompUnavailable", "seccomp rule installation failed")
         socketpair_nr = lib.seccomp_syscall_resolve_name(b"socketpair")
         if socketpair_nr != -1:
             non_unix = ScmpArgCmp(0, SCMP_CMP_NE, socket.AF_UNIX, 0)
             if lib.seccomp_rule_add_array(context, deny_action, socketpair_nr, 1, ctypes.byref(non_unix)) != 0:
-                raise RuntimeError("seccomp socketpair rule installation failed")
+                raise DiagnosticError("seccompUnavailable", "seccomp socketpair rule installation failed")
         if lib.seccomp_export_bpf(context, output.fileno()) != 0:
-            raise RuntimeError("seccomp export failed")
+            raise DiagnosticError("seccompUnavailable", "seccomp export failed")
         output.seek(0)
     finally:
         lib.seccomp_release(context)
@@ -345,21 +405,32 @@ def run():
               netNamespace=os.readlink("/proc/self/ns/net") if linux else None)
         return
     workspace, mode = request.get("workspace"), request.get("mode")
-    validate_workspace(workspace, mode)
     if kind == "probe":
-        name = ".shellspan-probe-" + uuid.uuid4().hex
-        path = probe_target(workspace, name)
-        argv = ["/usr/bin/python3", "-I", "-c", PROBE, workspace, mode, OUTSIDE,
-                os.readlink("/proc/self/ns/pid"), os.readlink("/proc/self/ns/net"), name]
-        process = launch(workspace, mode, argv, stdin=subprocess.DEVNULL,
-                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         try:
-            stdout, _ = process.communicate(timeout=10)
+            validate_workspace(workspace, mode)
+            validate_rootfs()
+            name = ".shellspan-probe-" + uuid.uuid4().hex
+            path = probe_target(workspace, name)
+            argv = ["/usr/bin/python3", "-I", "-c", PROBE, workspace, mode, OUTSIDE,
+                    os.readlink("/proc/self/ns/pid"), os.readlink("/proc/self/ns/net"), name]
+            process = launch(workspace, mode, argv, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except DiagnosticError as error:
+            reply(type="probe", passed=[], reason=error.code)
+            return
+        try:
+            stdout, stderr = process.communicate(timeout=10)
         finally:
             stop(process)
             remove_probe(path)
-        reply(type="probe", passed=stdout.decode("ascii").splitlines())
-    elif kind == "sftp":
+        passed = stdout.decode("ascii", errors="ignore").splitlines()
+        if "sandboxStart" not in passed:
+            reply(type="probe", passed=passed, reason=classify_bwrap_stderr(stderr or b""))
+        else:
+            reply(type="probe", passed=passed)
+        return
+    validate_workspace(workspace, mode)
+    if kind == "sftp":
         args = [resolve_sftp_server(), "-e", "-d", workspace, "-u", "077"]
         if mode == "readOnly":
             args.append("-R")

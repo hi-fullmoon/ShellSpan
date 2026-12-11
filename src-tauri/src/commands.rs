@@ -5257,6 +5257,61 @@ pub(crate) async fn deploy_profile_sandbox(
 }
 
 #[tauri::command]
+pub(crate) async fn stage_profile_sandbox_deploy_script(
+    app: AppHandle,
+    db: State<'_, Database>,
+    credentials: State<'_, crate::keychain::CredentialManager>,
+    preflights: State<'_, PreflightCancellationRegistry>,
+    profile_id: String,
+    binding: String,
+    policy: crate::remote_sandbox::Policy,
+    operation_id: String,
+) -> Result<crate::remote_sandbox::StagedDeployScriptResult, String> {
+    policy.validate()?;
+    if !policy.uses_l3_subsystem() {
+        return Err("SANDBOX_DEPLOY_REQUIRES_BUBBLEWRAP_MODE".into());
+    }
+    if operation_id.is_empty()
+        || operation_id.len() > 128
+        || !operation_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
+    {
+        return Err("invalid sandbox stage script operation id".into());
+    }
+    let db = db.inner().clone();
+    let credentials = credentials.inner().clone();
+    let known_hosts = crate::known_hosts::known_hosts_path(&app)?;
+    let flag = preflights.register(operation_id.clone())?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let saved = db.profile_sandbox(&profile_id)?;
+        if saved.binding != binding {
+            return Err("SANDBOX_POLICY_CHANGED".to_owned());
+        }
+        let trusted_keys = crate::remote_sandbox::trust_snapshot(&known_hosts)?;
+        let connection = crate::agent_runtime::connection_for_saved_profile(
+            &profile_id,
+            &saved.host,
+            saved.port,
+            &saved.username,
+            &db,
+            &credentials,
+        )?;
+        let staged =
+            crate::remote_sandbox::stage_deploy_script(connection, &policy, &known_hosts, flag)?;
+        if db.profile_sandbox(&profile_id)?.binding != binding
+            || crate::remote_sandbox::trust_snapshot(&known_hosts)? != trusted_keys
+        {
+            return Err("SANDBOX_POLICY_CHANGED".into());
+        }
+        Ok(staged)
+    })
+    .await;
+    let _ = preflights.remove(&operation_id);
+    result.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub(crate) async fn create_profile_sandbox_workspace(
     app: AppHandle,
     db: State<'_, Database>,
