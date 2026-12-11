@@ -1135,4 +1135,129 @@ describe('sandbox installation copy', () => {
       );
     });
   });
+
+  it('distinguishes non-writable existing lightweight workspace from missing directory, replaces stale L3 path on lightweight switch, and offers user home presets', async () => {
+    const user = userEvent.setup();
+    const tauri = await import('@/lib/ipc/tauri');
+
+    // 1. Saved L3 default path on non-root account switches cleanly to /home/admin when toggling to lightweight
+    vi.mocked(tauri.invokeGetProfileSandbox).mockResolvedValueOnce({
+      binding: 'binding',
+      policy: { mode: 'workspaceWrite', workspace: '/srv/shellspan-workspaces/default', strictL3: true },
+      username: 'admin',
+    });
+    vi.mocked(tauri.invokeTestProfileSandbox).mockResolvedValueOnce({
+      ssh: { operationId: 'test', status: 'passed', checkedAt: 0, steps: [] },
+      steps: [
+        ['linux', 'passed'],
+        ['bubblewrap', 'passed'],
+        ['sandboxStart', 'passed'],
+        ['workspaceRead', 'passed'],
+        ['workspaceWrite', 'failed'],
+        ['networkIsolation', 'passed'],
+      ],
+      protocolVersion: null,
+      passed: false,
+      cancelled: false,
+      packageMissing: false,
+      installCommand: null,
+    });
+
+    render(<ConnectionSandboxDialog profileId="profile" />);
+    await user.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+    const strictCheckbox = await screen.findByTestId('connection-sandbox-strict-l3');
+    await user.click(strictCheckbox);
+
+    const workspaceInput = screen.getByLabelText('connection.sandbox.workspace');
+    expect(workspaceInput).toHaveValue('/home/admin');
+    expect(screen.getByTestId('connection-sandbox-lightweight-presets')).toHaveTextContent('/home/admin');
+    expect(screen.getByTestId('connection-sandbox-lightweight-presets')).toHaveTextContent('/home/admin/workspace');
+
+    // Change to a root-owned directory and test -> read passes, write fails -> shows not-writable remediation instead of create-directory
+    fireEvent.change(workspaceInput, { target: { value: '/srv/shellspan-workspaces/default' } });
+    await user.click(screen.getByRole('button', { name: 'connection.sandbox.test' }));
+
+    const report = await screen.findByTestId('connection-sandbox-report');
+    expect(report).toHaveTextContent('connection.sandbox.report.workspaceNotWritable');
+    const remediation = screen.getByTestId('connection-sandbox-workspace-remediation');
+    expect(remediation).toHaveTextContent('connection.sandbox.workspaceNotWritableHintWithUser');
+    expect(screen.queryByTestId('connection-sandbox-create-workspace')).not.toBeInTheDocument();
+    expect(screen.getByTestId('connection-sandbox-edit-workspace')).toBeInTheDocument();
+
+    // One-click "Use /home/admin" fills the writable home path and clears the failed report
+    await user.click(screen.getByTestId('connection-sandbox-use-home-workspace'));
+    expect(workspaceInput).toHaveValue('/home/admin');
+    expect(screen.queryByTestId('connection-sandbox-report')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeEnabled();
+  });
+
+  it('surfaces executorOutdated with primary redeploy action and shows su fallback hint when staging script', async () => {
+    const user = userEvent.setup();
+    const tauri = await import('@/lib/ipc/tauri');
+    const previousProfiles = useProfileStore.getState().profiles;
+    useProfileStore.setState({
+      profiles: [{
+        id: 'profile',
+        name: 'TencentOS',
+        host: '10.0.0.3',
+        port: 22,
+        username: 'admin',
+        authMethod: 'key',
+        createdAt: 0,
+        updatedAt: 0,
+      } satisfies ConnectionProfile],
+    });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+
+    try {
+      vi.mocked(tauri.invokeGetProfileSandbox).mockResolvedValueOnce({
+        binding: 'binding',
+        policy: { mode: 'workspaceWrite', workspace: '/srv/shellspan-workspaces/default', strictL3: true },
+        username: 'admin',
+      });
+      vi.mocked(tauri.invokeTestProfileSandbox).mockResolvedValueOnce({
+        ssh: { operationId: 'test', status: 'passed', checkedAt: 0, steps: [] },
+        steps: [
+          ['executorProtocol', 'passed'],
+          ['linux', 'passed'],
+          ['bubblewrap', 'passed'],
+          ['sandboxStart', 'failed'],
+          ['workspaceRead', 'blocked'],
+        ],
+        protocolVersion: 1,
+        passed: false,
+        cancelled: false,
+        packageMissing: false,
+        installCommand: null,
+        failureReason: 'executorOutdated',
+        deployScript: '#!/usr/bin/env sh\n# Subsystem shellspan-bwrap-v1',
+      });
+      vi.mocked(tauri.invokeStageProfileSandboxDeployScript).mockResolvedValueOnce({
+        remotePath: '/tmp/shellspan-sandbox-setup.aB3x9K',
+        command: 'sudo sh /tmp/shellspan-sandbox-setup.aB3x9K',
+        requiresSudo: true,
+        fallbackCommand: "su - root -c 'sh /tmp/shellspan-sandbox-setup.aB3x9K'",
+      });
+
+      render(<ConnectionSandboxDialog profileId="profile" />);
+      await user.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+      await user.click(await screen.findByRole('button', { name: 'connection.sandbox.test' }));
+
+      expect(await screen.findByTestId('connection-sandbox-failure-reason')).toHaveTextContent(
+        'connection.sandbox.failureReason.executorOutdated',
+      );
+      const deployBtn = screen.getByTestId('connection-sandbox-deploy-now');
+      expect(deployBtn).toHaveAttribute('data-variant', 'default');
+      expect(deployBtn).toHaveTextContent('connection.sandbox.redeployNow');
+
+      vi.mocked(toast.success).mockClear();
+      await user.click(screen.getByTestId('connection-sandbox-script-open-terminal'));
+      await waitFor(() => {
+        expect(toast.success).toHaveBeenCalledWith('connection.sandbox.stagedScriptOpeningTerminalWithFallback');
+      });
+    } finally {
+      useProfileStore.setState({ profiles: previousProfiles });
+    }
+  });
 });

@@ -262,7 +262,19 @@ export function ConnectionSandboxDialog({
   const isGuardedOps = mode === 'guardedOps';
   const isSandboxMode = mode === 'workspaceWrite' || mode === 'readOnly';
   const effectiveStrictL3 = mode === 'readOnly' || (mode === 'workspaceWrite' && strictL3);
-  const isRootAccount = (saved?.username ?? profile?.username ?? '').trim().toLowerCase() === 'root';
+  const sshUsername = (saved?.username ?? profile?.username ?? '').trim();
+  const isRootAccount = sshUsername.toLowerCase() === 'root';
+  const safeNonRootUsername = !isRootAccount && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(sshUsername)
+    ? sshUsername
+    : null;
+  const suggestedLightweightHome = safeNonRootUsername
+    ? `/home/${safeNonRootUsername}`
+    : isRootAccount
+      ? '/root'
+      : null;
+  const lightweightPresets = suggestedLightweightHome
+    ? [suggestedLightweightHome, `${suggestedLightweightHome}/workspace`]
+    : [];
   const l3BlockedByRoot = effectiveStrictL3 && isRootAccount;
 
   const parsedDomains = parseCommaSeparatedDomains(customDomainsText);
@@ -431,12 +443,42 @@ export function ConnectionSandboxDialog({
     }
   };
 
+  const focusWorkspaceInput = (selectText = false) => {
+    const focusInput = () => {
+      const input = workspaceInputRef.current;
+      if (!input) return;
+      if (typeof input.scrollIntoView === 'function') {
+        input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      input.focus();
+      if (selectText && typeof input.select === 'function') {
+        input.select();
+      }
+    };
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(focusInput);
+    } else {
+      focusInput();
+    }
+  };
+
   const handleStrictL3Toggle = (checked: boolean) => {
     setStrictL3(checked);
     if (!checked && mode === 'readOnly') {
       setMode('workspaceWrite');
     }
     clearReport();
+    if (!checked && isStrictL3Workspace(workspace.trim())) {
+      if (suggestedLightweightHome) {
+        setWorkspace(suggestedLightweightHome);
+        workspaceAutoFilled.current = true;
+      } else if (workspaceAutoFilled.current) {
+        setWorkspace('');
+        workspaceAutoFilled.current = false;
+      }
+      focusWorkspaceInput();
+      return;
+    }
     if (workspace.trim() === '' || workspaceAutoFilled.current) {
       const nextWorkspace = initialWorkspaceForMode('workspaceWrite', checked);
       setWorkspace(nextWorkspace);
@@ -575,15 +617,31 @@ export function ConnectionSandboxDialog({
         copied = false;
       }
       if (copied) {
-        toast.success(t('connection.sandbox.stagedScriptOpeningTerminal', {
-          path: staged.remotePath,
-          command: staged.command,
-        }));
+        toast.success(
+          staged.fallbackCommand
+            ? t('connection.sandbox.stagedScriptOpeningTerminalWithFallback', {
+                path: staged.remotePath,
+                command: staged.command,
+                fallback: staged.fallbackCommand,
+              })
+            : t('connection.sandbox.stagedScriptOpeningTerminal', {
+                path: staged.remotePath,
+                command: staged.command,
+              }),
+        );
       } else {
-        toast.info(t('connection.sandbox.stagedScriptCopyFailedOpeningTerminal', {
-          path: staged.remotePath,
-          command: staged.command,
-        }));
+        toast.info(
+          staged.fallbackCommand
+            ? t('connection.sandbox.stagedScriptCopyFailedOpeningTerminalWithFallback', {
+                path: staged.remotePath,
+                command: staged.command,
+                fallback: staged.fallbackCommand,
+              })
+            : t('connection.sandbox.stagedScriptCopyFailedOpeningTerminal', {
+                path: staged.remotePath,
+                command: staged.command,
+              }),
+        );
       }
       activeStageScript.current = null;
       stageScriptCancelled.current = false;
@@ -642,13 +700,16 @@ export function ConnectionSandboxDialog({
   const workspaceReadFailed = report?.steps.some(
     ([step, status]) => step === 'workspaceRead' && status === 'failed',
   );
-  const workspaceFailed = report?.steps.some(
-    ([step, status]) => (step === 'workspaceRead' || step === 'workspaceWrite') && status === 'failed',
+  const workspaceWriteFailed = report?.steps.some(
+    ([step, status]) => step === 'workspaceWrite' && status === 'failed',
   );
+  const workspaceWriteOnlyFailed = Boolean(!workspaceReadFailed && workspaceWriteFailed);
+  const workspaceFailed = Boolean(workspaceReadFailed || workspaceWriteFailed);
   const reportKey = report?.cancelled ? 'cancelled' : report?.passed ? 'passed'
     : report?.packageMissing ? 'missing' : sandboxStarted === 'failed' ? 'startFailed'
-      : workspaceFailed ? 'workspaceUnavailable'
-        : sandboxStarted === 'passed' ? 'policyFailed' : 'unavailable';
+      : workspaceWriteOnlyFailed ? 'workspaceNotWritable'
+        : workspaceFailed ? 'workspaceUnavailable'
+          : sandboxStarted === 'passed' ? 'policyFailed' : 'unavailable';
 
   return (
     <>
@@ -788,7 +849,11 @@ export function ConnectionSandboxDialog({
                         ? defaultWorkspaceForMode(mode, false)
                         : effectiveStrictL3
                           ? defaultWorkspaceForMode(mode, true)
-                          : t('connection.sandbox.workspacePlaceholderLightweight')
+                          : suggestedLightweightHome
+                            ? t('connection.sandbox.workspacePlaceholderLightweightWithHome', {
+                                path: `${suggestedLightweightHome}/project`,
+                              })
+                            : t('connection.sandbox.workspacePlaceholderLightweight')
                     }
                     value={workspace}
                     disabled={!ready}
@@ -803,6 +868,31 @@ export function ConnectionSandboxDialog({
                     <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                       <span className="text-[11px] text-muted-foreground">{t('connection.sandbox.quickPaths')}</span>
                       {CLIENT_READ_ONLY_PRESETS.map((preset) => (
+                        <Button
+                          key={preset}
+                          type="button"
+                          size="xs"
+                          variant={selectedPath === preset ? 'secondary' : 'outline'}
+                          disabled={!ready}
+                          className="h-6 px-2 font-mono text-[11px]"
+                          onClick={() => {
+                            workspaceAutoFilled.current = false;
+                            setWorkspace(preset);
+                            clearReport();
+                          }}
+                        >
+                          {preset}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                  {mode === 'workspaceWrite' && !effectiveStrictL3 && lightweightPresets.length > 0 && (
+                    <div
+                      className="flex flex-wrap items-center gap-1.5 pt-0.5"
+                      data-testid="connection-sandbox-lightweight-presets"
+                    >
+                      <span className="text-[11px] text-muted-foreground">{t('connection.sandbox.quickPaths')}</span>
+                      {lightweightPresets.map((preset) => (
                         <Button
                           key={preset}
                           type="button"
@@ -1356,7 +1446,20 @@ export function ConnectionSandboxDialog({
                       )}
                       {showWorkspaceRemediation && (
                         <div className="flex flex-col gap-2" data-testid="connection-sandbox-workspace-remediation">
-                          <p className="text-muted-foreground">{t('connection.sandbox.workspaceMissingHint')}</p>
+                          <p className="text-muted-foreground">
+                            {workspaceWriteOnlyFailed
+                              ? (
+                                  safeNonRootUsername
+                                    ? t('connection.sandbox.workspaceNotWritableHintWithUser', {
+                                        workspace: selectedPath,
+                                        username: safeNonRootUsername,
+                                      })
+                                    : t('connection.sandbox.workspaceNotWritableHint', {
+                                        workspace: selectedPath,
+                                      })
+                                )
+                              : t('connection.sandbox.workspaceMissingHint')}
+                          </p>
                           <div className="flex flex-wrap items-center gap-2">
                             {workspaceReadFailed && (
                               <Button
@@ -1368,6 +1471,35 @@ export function ConnectionSandboxDialog({
                                 onClick={() => setCreateWorkspaceConfirmOpen(true)}
                               >
                                 {t('connection.sandbox.createWorkspaceNow')}
+                              </Button>
+                            )}
+                            {workspaceWriteOnlyFailed && suggestedLightweightHome && selectedPath !== suggestedLightweightHome && (
+                              <Button
+                                type="button"
+                                variant="default"
+                                size="sm"
+                                disabled={!ready}
+                                data-testid="connection-sandbox-use-home-workspace"
+                                onClick={() => {
+                                  setWorkspace(suggestedLightweightHome);
+                                  workspaceAutoFilled.current = false;
+                                  clearReport();
+                                  focusWorkspaceInput();
+                                }}
+                              >
+                                {t('connection.sandbox.useHomeWorkspace', { path: suggestedLightweightHome })}
+                              </Button>
+                            )}
+                            {workspaceWriteOnlyFailed && (
+                              <Button
+                                type="button"
+                                variant={suggestedLightweightHome && selectedPath !== suggestedLightweightHome ? 'outline' : 'default'}
+                                size="sm"
+                                disabled={!ready}
+                                data-testid="connection-sandbox-edit-workspace"
+                                onClick={() => focusWorkspaceInput(true)}
+                              >
+                                {t('connection.sandbox.editWorkspacePath')}
                               </Button>
                             )}
                             <Button
@@ -1475,7 +1607,7 @@ export function ConnectionSandboxDialog({
                                 {!manualPrereqOnly && (
                                   <Button
                                     type="button"
-                                    variant={executorAndBwrapReady ? 'outline' : 'default'}
+                                    variant={executorAndBwrapReady && startFailureReason !== 'executorOutdated' ? 'outline' : 'default'}
                                     size="sm"
                                     disabled={!ready || !effectiveStrictL3 || !valid}
                                     data-testid="connection-sandbox-deploy-now"
