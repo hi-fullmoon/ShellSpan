@@ -927,7 +927,7 @@ export function ConnectionSandboxDialog({
                     )}
                     <AlertDescription
                       className={cn(
-                        'min-w-0 flex-1 text-pretty leading-4.5',
+                        'min-w-0 flex-1 leading-4.5',
                         deployResult.succeeded || deployResult.cancelled || isFinishedCheckSteps
                           ? 'text-current'
                           : 'text-foreground',
@@ -1196,9 +1196,13 @@ export function ConnectionSandboxDialog({
                       {report.deployScript && (
                         <div className="flex flex-col gap-2">
                           <p className="text-muted-foreground">{t('connection.sandbox.deployScriptHint')}</p>
-                          <details className="overflow-hidden rounded-md border border-border bg-background">
-                            <summary className="cursor-pointer p-2 text-xs font-medium text-foreground">
-                              {t('connection.sandbox.deployScriptSummary')}
+                          <details className="group overflow-hidden rounded-md border border-border bg-background">
+                            <summary className="flex cursor-pointer list-none items-center gap-1 p-2 text-xs font-medium text-foreground transition-colors select-none hover:bg-muted/30 [&::-webkit-details-marker]:hidden">
+                              <ChevronRightIcon
+                                aria-hidden="true"
+                                className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
+                              />
+                              <span className="truncate">{t('connection.sandbox.deployScriptSummary')}</span>
                             </summary>
                             <pre className="max-h-44 overflow-auto px-2 pb-2 whitespace-pre-wrap break-all font-mono text-[11px] leading-4 text-foreground">
                               {report.deployScript}

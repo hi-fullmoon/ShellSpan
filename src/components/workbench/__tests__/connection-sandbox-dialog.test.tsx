@@ -61,11 +61,13 @@ describe('sandbox installation copy', () => {
 
     const deployNow = await screen.findByTestId('connection-sandbox-deploy-now');
     const copyScript = screen.getByRole('button', { name: 'connection.sandbox.copyDeployScript' });
-    const summary = screen.getByText('connection.sandbox.deployScriptSummary');
-    const details = summary.closest('details');
+    const summary = screen.getByText('connection.sandbox.deployScriptSummary').closest('summary');
+    const details = summary?.closest('details');
     const pre = details?.querySelector('pre');
+    expect(details).toHaveClass('group');
     expect(details).not.toHaveClass('p-2');
-    expect(summary).toHaveClass('p-2');
+    expect(summary).toHaveClass('list-none', 'gap-1', 'p-2');
+    expect(summary?.querySelector('svg')).toHaveClass('lucide-chevron-right', 'group-open:rotate-90');
     expect(pre).toHaveClass('overflow-auto', 'px-2', 'pb-2');
     expect(deployNow.querySelector('svg')).toBeNull();
     expect(copyScript.querySelector('svg')).toBeNull();
@@ -201,6 +203,7 @@ describe('sandbox installation copy', () => {
     expect(resultAlert).toHaveAttribute('data-size', 'sm');
     expect(resultAlert).toHaveClass('bg-app-warning/10', 'overflow-hidden', 'p-0');
     expect(resultAlert).toHaveTextContent('connection.sandbox.deployFinishedCheckSteps');
+    expect(resultAlert.querySelector('[data-slot="alert-description"]')).not.toHaveClass('text-pretty', 'text-balance');
     expect(resultAlert.querySelector('p')).toBeNull();
 
     const summary = screen.getByText('connection.sandbox.deployOutputSummary').closest('summary');
