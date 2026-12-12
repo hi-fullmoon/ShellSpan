@@ -1030,6 +1030,57 @@ describe('AgentSessionAdapter', () => {
     adapter.dispose();
   });
 
+  it('projects preserved permissionMode from reconnect events and falls back to requestApproval for legacy events', async () => {
+    const base = agentSessionEventFixture[0]!;
+    const reconnectedTarget = {
+      kind: 'remote' as const,
+      targetId: 'terminal-new',
+      sessionId: 'terminal-new',
+      host: 'example.com',
+      port: 22,
+      username: 'user',
+    };
+    const events: AgentSessionEvent[] = [
+      base,
+      sessionEvent(1, { type: 'session/permission_changed', data: { mode: 'operator' } }),
+      sessionEvent(2, {
+        type: 'session/terminal_reconnected',
+        data: { previousSessionId: 'terminal-a', target: reconnectedTarget, permissionMode: 'operator' },
+      }),
+    ];
+    const adapter = createAgentSessionAdapter(agentDependencies(events));
+    const preserved = await adapter.open('session-fixture');
+    expect(preserved.snapshot.value.header.permissionMode).toBe('operator');
+
+    const cappedEvents: AgentSessionEvent[] = [
+      base,
+      sessionEvent(1, { type: 'session/permission_changed', data: { mode: 'operator' } }),
+      sessionEvent(2, {
+        type: 'session/terminal_reconnected',
+        data: { previousSessionId: 'terminal-a', target: reconnectedTarget, permissionMode: 'scopedAutopilot' },
+      }),
+    ];
+    const cappedAdapter = createAgentSessionAdapter(agentDependencies(cappedEvents));
+    const capped = await cappedAdapter.open('session-fixture');
+    expect(capped.snapshot.value.header.permissionMode).toBe('scopedAutopilot');
+
+    const legacyEvents: AgentSessionEvent[] = [
+      base,
+      sessionEvent(1, { type: 'session/permission_changed', data: { mode: 'operator' } }),
+      sessionEvent(2, {
+        type: 'session/terminal_reconnected',
+        data: { previousSessionId: 'terminal-a', target: reconnectedTarget },
+      }),
+    ];
+    const legacyAdapter = createAgentSessionAdapter(agentDependencies(legacyEvents));
+    const legacy = await legacyAdapter.open('session-fixture');
+    expect(legacy.snapshot.value.header.permissionMode).toBe('requestApproval');
+
+    adapter.dispose();
+    cappedAdapter.dispose();
+    legacyAdapter.dispose();
+  });
+
   it('clears pending setting when reverted back to committed header value', async () => {
     const base = agentSessionEventFixture[0]!;
     const events: AgentSessionEvent[] = [

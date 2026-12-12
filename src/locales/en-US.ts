@@ -3174,6 +3174,7 @@ export default {
   'ai.workspace.reconnectIntegrationUnavailable': 'Terminal integration is unavailable on this connection, so visible commands cannot resume. Reconnect the terminal and try again. Your history and draft are preserved.',
   'ai.workspace.reconnectNativeResourcesUnavailable': 'This ShellSpan build is missing usable Linux terminal resources for this connection. Use a build that includes the required SSH resources, then reconnect to continue. Your history and draft are preserved.',
   'ai.workspace.reconnectSourceActive': 'The earlier terminal is still available. Continue there, or disconnect it before verifying the current connection. Your history and draft are preserved.',
+  'ai.workspace.reconnectPermissionReset': 'Terminal rebound. Session permission reset to "{mode}".',
   'ai.workspace.tokenBudget.title': 'This task reached its cumulative model token limit',
   'ai.error.taskTokenBudgetExceeded': 'This task reached its cumulative model usage limit of {maximum} estimated tokens.',
   'ai.error.taskBudgetCheckpointUnavailable': 'The task continuation summary could not be saved. Review the existing conversation before continuing.',

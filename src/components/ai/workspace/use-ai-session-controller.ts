@@ -71,7 +71,7 @@ import {
 } from '@/lib/app-actions/types';
 import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
-import { useAiSettingsStore } from '@/stores/aiSettingsStore';
+import { flushAiSettingsPreferences, useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { useTerminalAgentExecution } from '@/hooks/useTerminalAgentExecution';
 import { useAiDraftStore } from '@/stores/aiDraftStore';
 import { useAgentQuestionStore } from '@/stores/agentQuestionStore';
@@ -280,6 +280,12 @@ function permissionModeForUi(mode: AgentSessionPermissionMode | undefined): Agen
   if (mode === 'scopedAutopilot') return 'autoApproveReadOnly';
   if (mode === 'operator') return 'fullAccess';
   return 'requestApproval';
+}
+
+function permissionModeLabelKey(mode: AgentSessionPermissionMode) {
+  if (mode === 'scopedAutopilot') return 'agent.permission.autoApproveReadOnly' as const;
+  if (mode === 'operator') return 'agent.permission.fullAccessSelected' as const;
+  return 'agent.permission.requestApproval' as const;
 }
 
 function needsVolatileApprovalArguments(approval: AiPendingApproval): boolean {
@@ -1574,11 +1580,13 @@ export function useAiSessionController({
       || !canVerifyTerminalContinuation(current.snapshot.value, activeTerminal)) return;
     const terminalId = activeTerminal.sessionId;
     const previousId = current.snapshot.value.header.target!.sessionId;
+    const previousPermission = current.snapshot.value.header.permissionMode;
     terminalReconnectPending.current = true;
     setTerminalReconnectBusy(true);
     dispatch({ type: 'error.dismissed' });
     const reconnect = adapter.reconnectTerminal;
     const restore = async (): Promise<AiSessionView> => {
+      await flushAiSettingsPreferences().catch(() => undefined);
       for (let attempt = 0; ; attempt++) {
         try { return await reconnect(current.summary.id, previousId, terminalId); }
         catch (error: unknown) {
@@ -1598,6 +1606,13 @@ export function useAiSessionController({
       viewRef.current = updated;
       setView(updated);
       dispatch({ type: 'error.dismissed' });
+      const nextPermission = updated.snapshot.value.header.permissionMode;
+      if (previousPermission && nextPermission && nextPermission !== previousPermission) {
+        toast.info(
+          t('ai.workspace.reconnectPermissionReset', { mode: t(permissionModeLabelKey(nextPermission)) }),
+          { id: `reconnect-permission:${current.summary.id}:${terminalId}` },
+        );
+      }
     }).catch((error: unknown) => {
       const state = useTerminalStore.getState();
       const selected = focusMode ? useFocusStore.getState().targetSessionId : state.activeSessionId;

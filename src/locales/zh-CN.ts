@@ -3172,6 +3172,7 @@ export default {
   'ai.workspace.reconnectIntegrationUnavailable': '当前连接的终端集成不可用，无法继续使用可视命令。请重新连接终端后重试，历史记录和草稿已保留。',
   'ai.workspace.reconnectNativeResourcesUnavailable': '当前 ShellSpan 安装包缺少可用于此连接的 Linux 原生终端资源。请使用包含相应 SSH 资源的安装包，重新连接后继续。历史记录和草稿已保留。',
   'ai.workspace.reconnectSourceActive': '旧终端仍然可用。请回到旧终端继续，或先断开旧连接后再验证当前连接。历史记录和草稿已保留。',
+  'ai.workspace.reconnectPermissionReset': '已重新绑定终端，当前会话权限已恢复为「{mode}」。',
   'ai.workspace.tokenBudget.title': '本任务已达到累计模型用量上限',
   'ai.error.taskTokenBudgetExceeded': '本任务已达到累计模型用量上限（{maximum} 个估算令牌）。',
   'ai.error.taskBudgetCheckpointUnavailable': '未能保存任务续跑摘要，请检查已有会话记录后再继续。',

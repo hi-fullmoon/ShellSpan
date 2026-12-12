@@ -490,7 +490,7 @@ function deriveSessionMetadata(
     if (event.type === 'session/execution_surface_changed') header.executionSurface = event.data.surface;
     if (event.type === 'session/terminal_reconnected') {
       header.target = event.data.target;
-      header.permissionMode = 'requestApproval';
+      header.permissionMode = event.data.permissionMode ?? 'requestApproval';
       recovery = { status: 'none' };
     }
     if (event.type === 'tool/execution') {
@@ -1030,8 +1030,8 @@ export function createAgentSessionAdapter(
       // Reopening belongs to the explicit reconnect action, never to background
       // file/skill discovery that may finish after a terminal was closed.
       const entry = ensureEntry(sessionId);
-      // Reconnecting a terminal resets permissionMode to requestApproval on the backend;
-      // drop any deferred permission change so it cannot override that security reset.
+      // Reconnecting a terminal determines permissionMode on the backend;
+      // drop any deferred permission change so it cannot override that decision.
       const pending = pendingSettingsBySession.get(sessionId);
       if (pending?.permissionMode) {
         const next: PendingSessionSettings = { ...pending, permissionMode: undefined };
