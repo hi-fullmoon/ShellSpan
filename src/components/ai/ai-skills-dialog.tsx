@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftIcon,
   CopyPlusIcon,
   EyeIcon,
   PenLineIcon,
@@ -296,6 +297,7 @@ export function AiSkillsDialog({
                     }}
                     disabled={busy}
                   >
+                    <ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />
                     {t('settings.ai.skills.back')}
                   </Button>
                   <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border/60" />

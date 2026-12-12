@@ -153,7 +153,10 @@ describe('AiSkillsDialog', () => {
     expect(moveToTrashButton).toHaveAttribute('data-variant', 'destructiveSoft');
     expect(moveToTrashButton.querySelector('svg')).toBeNull();
     expect(saveButton.querySelector('svg')).toBeNull();
-    expect(backButton.querySelector('svg')).toBeNull();
+    const backIcon = backButton.querySelector('svg');
+    expect(backIcon).not.toBeNull();
+    expect(backIcon).toHaveAttribute('data-icon', 'inline-start');
+    expect(backIcon).toHaveAttribute('aria-hidden', 'true');
     await user.click(saveButton);
 
     expect(await screen.findByText('redactionRequired: remove secret')).toBeVisible();
