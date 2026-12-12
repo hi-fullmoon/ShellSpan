@@ -57,6 +57,7 @@ pnpm check:llm:catalog
 - Card 的主要操作优先放入标题右侧的 `CardAction`。仅当操作语义确实属于底部确认区时使用 `CardFooter`；无状态、无结果的空 `CardContent` 不应产生大块留白。次要且低频的信息（如历史记录）若持续挤占主流程空间，优先放入 Dialog/Drawer。
 - 一次性成功或失败（保存、刷新、构建请求、上传请求、列表加载等）使用 Toast，并在展示后清理错误状态、防止 Strict Mode 或重复渲染造成重复通知。需要持续查看或会阻塞流程的状态（恢复门禁、审批状态、构建/预检/上传/执行结果）保留在对应上下文的 Alert；确认操作使用 Dialog。不要同时用 Toast 和 Alert 重复呈现同一错误。
 - 左对齐的正文说明、弹框描述（`DialogDescription` / `AlertDialogDescription`）与提示条（`AlertDescription`）必须使用自然换行，不得使用 `text-balance`、`text-pretty` 或 `text-wrap: balance/pretty`（WebKit 在中英混排下会整段缩宽，造成右侧大片留白）；引入或更新 shadcn 组件模板时需同步检查并清理。
+- 禁止使用原生 HTML `title` 属性实现悬浮提示（包括按钮、截断文本、路径和图标等）；需要悬浮提示时统一使用共享 `Tooltip` 组件，无障碍名称使用 `aria-label`，避免系统原生提示框与设计体系不一致。
 - UI 修复必须增加就近回归测试，至少覆盖可读 label、控件尺寸、滚动/高度结构、CardAction 位置、Toast 去重或响应式结构中的相关项；布局类问题还应在代表性窗口尺寸下进行一次实际渲染检查。
 
 ### Tauri 与 Rust
