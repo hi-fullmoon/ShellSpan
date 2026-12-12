@@ -19,9 +19,13 @@ interface TerminalConversationSurface {
   readonly surface: AgentExecutionSurface;
 }
 
+type AgentApprovalLoginIdentity = Readonly<Omit<AgentApprovalTarget, 'sessionId'>>;
+
 interface TerminalAgentPreference {
   mode: AgentPermissionMode;
   modeExplicit?: boolean;
+  reconnectElevatedTarget?: AgentApprovalLoginIdentity;
+  restoreElevationOnConnect?: boolean;
   surface: AgentExecutionSurface;
   surfaceExplicit?: boolean;
   reconnectingSurface?: AgentExecutionSurface;
@@ -51,6 +55,33 @@ function targetFromSession(session: TerminalSession): Readonly<AgentApprovalTarg
     port: session.port,
     username: session.username,
   });
+}
+
+function loginIdentityFromTarget(target: AgentApprovalTarget): AgentApprovalLoginIdentity {
+  return Object.freeze({
+    kind: target.kind,
+    ...(target.profileId ? { profileId: target.profileId } : {}),
+    host: target.host,
+    port: target.port,
+    username: target.username,
+  });
+}
+
+function loginIdentityFromSession(session: TerminalSession): AgentApprovalLoginIdentity {
+  return loginIdentityFromTarget(targetFromSession(session));
+}
+
+function sameLoginIdentity(
+  identity: AgentApprovalLoginIdentity,
+  session: TerminalSession | undefined,
+): boolean {
+  if (!session) return false;
+  const live = loginIdentityFromSession(session);
+  return live.kind === identity.kind
+    && live.profileId === identity.profileId
+    && live.host === identity.host
+    && live.port === identity.port
+    && live.username === identity.username;
 }
 
 function sameTarget(
@@ -154,7 +185,16 @@ export const useAgentPermissionStore = create<AgentPermissionState>()((set, get)
           [sessionId]: {
             ...existing,
             mode: nextPrefMode,
-            ...(isFullAccess ? {} : { modeExplicit: true }),
+            ...(isFullAccess
+              ? {
+                reconnectElevatedTarget: loginIdentityFromTarget(target),
+                restoreElevationOnConnect: undefined,
+              }
+              : {
+                modeExplicit: true,
+                reconnectElevatedTarget: undefined,
+                restoreElevationOnConnect: undefined,
+              }),
             surface: get().getExecutionSurface(sessionId),
           },
         },
@@ -181,15 +221,51 @@ export const useAgentPermissionStore = create<AgentPermissionState>()((set, get)
     return changed ? { preferences: nextPreferences } : state;
   }),
   resetSession: (sessionId) => set((state) => {
-    if (!(sessionId in state.bindings)) return state;
+    const existingPref = state.preferences[sessionId];
+    const hasElevation = Boolean(existingPref?.reconnectElevatedTarget || existingPref?.restoreElevationOnConnect);
+    if (!(sessionId in state.bindings) && !hasElevation) return state;
     const { [sessionId]: _removed, ...bindings } = state.bindings;
-    return { bindings };
+    return {
+      bindings,
+      ...(hasElevation && existingPref
+        ? {
+          preferences: {
+            ...state.preferences,
+            [sessionId]: {
+              ...existingPref,
+              reconnectElevatedTarget: undefined,
+              restoreElevationOnConnect: undefined,
+            },
+          },
+        }
+        : {}),
+    };
   }),
-  resetAll: () => set({ bindings: {} }),
+  resetAll: () => set((state) => {
+    const nextPreferences: Record<string, TerminalAgentPreference> = {};
+    let preferencesChanged = false;
+    for (const [sessionId, preference] of Object.entries(state.preferences)) {
+      if (!preference) continue;
+      if (preference.reconnectElevatedTarget || preference.restoreElevationOnConnect) {
+        preferencesChanged = true;
+        nextPreferences[sessionId] = {
+          ...preference,
+          reconnectElevatedTarget: undefined,
+          restoreElevationOnConnect: undefined,
+        };
+      } else {
+        nextPreferences[sessionId] = preference;
+      }
+    }
+    return {
+      bindings: {},
+      ...(preferencesChanged ? { preferences: nextPreferences } : {}),
+    };
+  }),
 }));
 
-// Target bindings remain connection-scoped. New connected instances use the
-// remembered preference rather than reusing a previous target binding.
+// Target bindings remain connection-scoped, while same-login in-place reconnects
+// carry forward the user's explicit terminal permission choice once reconnected.
 const unsubscribeTerminalStore = useTerminalStore.subscribe((terminalState, previous) => {
   if (terminalState.sessions === previous.sessions) return;
   const permissionState = useAgentPermissionStore.getState();
@@ -199,22 +275,45 @@ const unsubscribeTerminalStore = useTerminalStore.subscribe((terminalState, prev
   for (const session of terminalState.sessions) {
     const current = permissionState.preferences[session.sessionId];
     if (current) {
-      nextPreferences[session.sessionId] = current;
+      if (current.reconnectElevatedTarget && !sameLoginIdentity(current.reconnectElevatedTarget, session)) {
+        preferencesChanged = true;
+        nextPreferences[session.sessionId] = {
+          ...current,
+          reconnectElevatedTarget: undefined,
+          restoreElevationOnConnect: undefined,
+        };
+      } else {
+        nextPreferences[session.sessionId] = current;
+      }
       continue;
     }
     preferencesChanged = true;
     const predecessorId = session.replacesSessionId;
     const predecessor = predecessorId ? previous.sessions.find(item => item.sessionId === predecessorId) : undefined;
     const previousPreference = predecessor ? permissionState.preferences[predecessor.sessionId] : undefined;
-    // Keep the last mode during reconnect. The replacement still needs its own
-    // validated conversation binding and capability state once connected.
+    const sameIdentityPredecessor = Boolean(
+      predecessor && sameLoginIdentity(loginIdentityFromSession(predecessor), session),
+    );
+    const inheritedElevation = sameIdentityPredecessor
+      && previousPreference?.reconnectElevatedTarget
+      && sameLoginIdentity(previousPreference.reconnectElevatedTarget, session)
+      ? previousPreference.reconnectElevatedTarget
+      : undefined;
+    // Keep the last mode during same-identity in-place reconnect. The replacement still
+    // needs its own connected target binding and backend validation once connected.
     const reconnectingSurface = session.reconnecting && predecessor
       ? permissionState.conversationSurfaces[predecessor.sessionId]?.surface
         ?? (remoteGlibcMismatch(predecessor.integrationReason) || windowsPowerShell7Unavailable(predecessor.integrationReason)
           ? 'direct' : previousPreference?.reconnectingSurface)
       : undefined;
     nextPreferences[session.sessionId] = {
-      mode: defaults.agentPermissionMode,
+      mode: sameIdentityPredecessor && previousPreference?.modeExplicit
+        ? previousPreference.mode
+        : defaults.agentPermissionMode,
+      ...(sameIdentityPredecessor && previousPreference?.modeExplicit ? { modeExplicit: true } : {}),
+      ...(inheritedElevation
+        ? { reconnectElevatedTarget: inheritedElevation, restoreElevationOnConnect: true }
+        : {}),
       surface: previousPreference?.surface ?? defaults.agentExecutionSurface,
       ...(previousPreference?.surfaceExplicit ? { surfaceExplicit: true } : {}),
       reconnectingSurface,
@@ -236,6 +335,27 @@ const unsubscribeTerminalStore = useTerminalStore.subscribe((terminalState, prev
     if (sameTarget(binding.target, session)) {
       nextBindings[sessionId] = binding;
     } else {
+      bindingsChanged = true;
+    }
+  }
+  for (const session of terminalState.sessions) {
+    if (session.status !== 'connected') continue;
+    const preference = nextPreferences[session.sessionId];
+    if (!preference?.restoreElevationOnConnect) continue;
+    preferencesChanged = true;
+    nextPreferences[session.sessionId] = {
+      ...preference,
+      restoreElevationOnConnect: undefined,
+    };
+    if (
+      preference.reconnectElevatedTarget
+      && sameLoginIdentity(preference.reconnectElevatedTarget, session)
+      && !nextBindings[session.sessionId]
+    ) {
+      nextBindings[session.sessionId] = Object.freeze({
+        mode: 'fullAccess',
+        target: targetFromSession(session),
+      });
       bindingsChanged = true;
     }
   }

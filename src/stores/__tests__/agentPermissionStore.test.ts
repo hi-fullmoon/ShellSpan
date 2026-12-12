@@ -174,13 +174,35 @@ describe('connection-instance Agent permissions', () => {
     expect(useAgentPermissionStore.getState().bindings).not.toHaveProperty('session-b');
   });
 
-  it('drops fullAccess binding after reconnect and requires fresh elevation', () => {
+  it('preserves fullAccess and explicit composer choices across same-login in-place reconnects, including multi-hop drops', () => {
     connectSession('session-old');
     useAgentPermissionStore.getState().setMode('session-old', 'fullAccess');
 
+    // Disconnect clears the active binding immediately while disconnected.
+    useTerminalStore.getState().setStatus('session-old', {
+      sessionId: 'session-old',
+      status: 'disconnected',
+    });
+    expect(useAgentPermissionStore.getState().bindings).not.toHaveProperty('session-old');
+    expect(useAgentPermissionStore.getState().getMode('session-old')).toBe('autoApproveReadOnly');
+
+    // First reconnect attempt fails before connecting, then a second attempt succeeds.
     useTerminalStore.getState().reconnectSession('session-old', {
+      sessionId: 'session-mid',
+      title: 'replacement-1',
+      host: 'server.example.com',
+      port: 22,
+      username: 'operator',
+    }, 'profile-1');
+    useTerminalStore.getState().setStatus('session-mid', {
+      sessionId: 'session-mid',
+      status: 'disconnected',
+    });
+    expect(useAgentPermissionStore.getState().bindings).not.toHaveProperty('session-mid');
+
+    useTerminalStore.getState().reconnectSession('session-mid', {
       sessionId: 'session-new',
-      title: 'replacement',
+      title: 'replacement-2',
       host: 'server.example.com',
       port: 22,
       username: 'operator',
@@ -191,7 +213,60 @@ describe('connection-instance Agent permissions', () => {
     });
 
     expect(useAgentPermissionStore.getState().bindings).not.toHaveProperty('session-old');
-    expect(useAgentPermissionStore.getState().getMode('session-new')).toBe('autoApproveReadOnly');
+    expect(useAgentPermissionStore.getState().getMode('session-new')).toBe('fullAccess');
+    expect(useAgentPermissionStore.getState().getBinding('session-new')?.target.sessionId).toBe('session-new');
+
+    // Explicit non-fullAccess override also survives same-login in-place reconnect.
+    useAgentPermissionStore.getState().setMode('session-new', 'requestApproval');
+    useTerminalStore.getState().reconnectSession('session-new', {
+      sessionId: 'session-final',
+      title: 'replacement-3',
+      host: 'server.example.com',
+      port: 22,
+      username: 'operator',
+    }, 'profile-1');
+    useTerminalStore.getState().setStatus('session-final', {
+      sessionId: 'session-final',
+      status: 'connected',
+    });
+    expect(useAgentPermissionStore.getState().getMode('session-final')).toBe('requestApproval');
+    expect(useAgentPermissionStore.getState().getBinding('session-final')).toBeUndefined();
+  });
+
+  it('drops fullAccess elevation on reconnect when target identity changes or after explicit reset', () => {
+    connectSession('session-old');
+    useAgentPermissionStore.getState().setMode('session-old', 'fullAccess');
+
+    useTerminalStore.getState().reconnectSession('session-old', {
+      sessionId: 'session-other-host',
+      title: 'other',
+      host: 'other.example.com',
+      port: 22,
+      username: 'operator',
+    }, 'profile-2');
+    useTerminalStore.getState().setStatus('session-other-host', {
+      sessionId: 'session-other-host',
+      status: 'connected',
+    });
+    expect(useAgentPermissionStore.getState().getMode('session-other-host')).toBe('autoApproveReadOnly');
+    expect(useAgentPermissionStore.getState().getBinding('session-other-host')).toBeUndefined();
+
+    connectSession('session-reset');
+    useAgentPermissionStore.getState().setMode('session-reset', 'fullAccess');
+    useAgentPermissionStore.getState().resetSession('session-reset');
+    useTerminalStore.getState().reconnectSession('session-reset', {
+      sessionId: 'session-reset-next',
+      title: 'replacement',
+      host: 'server.example.com',
+      port: 22,
+      username: 'operator',
+    }, 'profile-1');
+    useTerminalStore.getState().setStatus('session-reset-next', {
+      sessionId: 'session-reset-next',
+      status: 'connected',
+    });
+    expect(useAgentPermissionStore.getState().getMode('session-reset-next')).toBe('autoApproveReadOnly');
+    expect(useAgentPermissionStore.getState().getBinding('session-reset-next')).toBeUndefined();
   });
 
   it('drops a binding if identity changes in place and rejects elevation while disconnected', () => {
