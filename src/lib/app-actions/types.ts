@@ -11,6 +11,7 @@ export type AppActionSource = 'user' | 'shortcut' | 'palette' | 'agent' | 'deepL
 export interface AppActionDispatchContext {
   readonly source: AppActionSource;
   readonly actionId?: string;
+  readonly linkActionId?: string;
   readonly requiresFocus?: boolean;
 }
 

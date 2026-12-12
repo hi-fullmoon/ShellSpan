@@ -6,7 +6,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useFocusStore } from '@/stores/focusStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useSftpStore } from '@/stores/sftpStore';
-import { useTerminalStore } from '@/stores/terminalStore';
+import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import { useToastStore } from '@/stores/toastStore';
 import { useWorkbenchToolsStore } from '@/stores/workbenchToolsStore';
 import type { PortForwardKind } from '@/types';
@@ -22,6 +22,143 @@ import {
   type ConnectionProfileDraft,
   type PortForwardRuleDraft,
 } from './types';
+
+const MAX_LINKED_TERMINAL_ACTIONS = 256;
+const linkedTerminalByActionId = new Map<string, string>();
+const inFlightConnectCountByActionId = new Map<string, number>();
+const terminalLinkListeners = new Set<() => void>();
+let terminalLinkVersion = 0;
+let terminalStoreLinkSubscribed = false;
+
+function notifyTerminalLinkListeners(): void {
+  terminalLinkVersion += 1;
+  for (const listener of terminalLinkListeners) {
+    listener();
+  }
+}
+
+function findTerminalSessionById(
+  sessions: readonly TerminalSession[],
+  targetId: string,
+): TerminalSession | undefined {
+  return sessions.find((session) => session.sessionId === targetId)
+    ?? sessions.find((session) => session.replacesSessionId === targetId)
+    ?? sessions.find((session) => Boolean(session.replacedSessionIds?.includes(targetId)));
+}
+
+function ensureTerminalLinkSubscription(): void {
+  if (terminalStoreLinkSubscribed) return;
+  terminalStoreLinkSubscribed = true;
+  useTerminalStore.subscribe((state) => {
+    if (linkedTerminalByActionId.size === 0) return;
+    let changed = false;
+    for (const [actionId, trackedId] of linkedTerminalByActionId.entries()) {
+      const matched = findTerminalSessionById(state.sessions, trackedId);
+      if (matched && matched.sessionId !== trackedId) {
+        linkedTerminalByActionId.set(actionId, matched.sessionId);
+        changed = true;
+      }
+    }
+    if (changed) {
+      notifyTerminalLinkListeners();
+    }
+  });
+}
+
+export function linkAppActionToTerminal(actionId: string, terminalSessionId: string): void {
+  if (!actionId || !terminalSessionId) return;
+  ensureTerminalLinkSubscription();
+  if (linkedTerminalByActionId.get(actionId) === terminalSessionId) return;
+  linkedTerminalByActionId.delete(actionId);
+  linkedTerminalByActionId.set(actionId, terminalSessionId);
+  if (linkedTerminalByActionId.size > MAX_LINKED_TERMINAL_ACTIONS) {
+    const oldest = linkedTerminalByActionId.keys().next().value;
+    if (oldest !== undefined) linkedTerminalByActionId.delete(oldest);
+  }
+  notifyTerminalLinkListeners();
+}
+
+export function subscribeAppActionTerminalLinks(listener: () => void): () => void {
+  ensureTerminalLinkSubscription();
+  terminalLinkListeners.add(listener);
+  return () => {
+    terminalLinkListeners.delete(listener);
+  };
+}
+
+export function getAppActionTerminalLinksVersion(): number {
+  return terminalLinkVersion;
+}
+
+export function resetAppActionTerminalLinks(): void {
+  inFlightConnectCountByActionId.clear();
+  if (linkedTerminalByActionId.size === 0) return;
+  linkedTerminalByActionId.clear();
+  notifyTerminalLinkListeners();
+}
+
+export function resolveConnectTerminalTarget(
+  profileId: string,
+  actionId?: string,
+  sessions: readonly TerminalSession[] = useTerminalStore.getState().sessions,
+): { readonly session: TerminalSession | null; readonly hasRecordedLink: boolean } {
+  if (actionId && linkedTerminalByActionId.has(actionId)) {
+    const trackedId = linkedTerminalByActionId.get(actionId)!;
+    return {
+      session: findTerminalSessionById(sessions, trackedId) ?? null,
+      hasRecordedLink: true,
+    };
+  }
+  for (let index = sessions.length - 1; index >= 0; index -= 1) {
+    if (sessions[index].profileId === profileId) {
+      return {
+        session: sessions[index],
+        hasRecordedLink: false,
+      };
+    }
+  }
+  return { session: null, hasRecordedLink: false };
+}
+
+function focusTerminalSession(
+  target: TerminalSession,
+  source: AppActionDispatchContext['source'],
+  exitedFocusMode: boolean,
+): AppActionDispatchResult {
+  const terminal = useTerminalStore.getState();
+  const app = useAppStore.getState();
+  const focus = useFocusStore.getState();
+  const alreadyInView = !exitedFocusMode
+    && !app.settingsDialogOpen
+    && app.activeSection === 'terminal'
+    && terminal.activeSessionId === target.sessionId
+    && (!focus.enabled || focus.terminalOpen);
+  terminal.setActiveSession(target.sessionId);
+  if (focus.enabled && !focus.terminalOpen) {
+    focus.setTerminalOpen(true);
+  }
+  app.setActiveSection('terminal');
+  if (source !== 'agent') {
+    requestAnimationFrame(() => {
+      const currentApp = useAppStore.getState();
+      if (
+        currentApp.settingsDialogOpen
+        || currentApp.activeSection !== 'terminal'
+        || useTerminalStore.getState().activeSessionId !== target.sessionId
+      ) {
+        return;
+      }
+      const currentFocus = useFocusStore.getState();
+      if (currentFocus.enabled && !currentFocus.terminalOpen) {
+        return;
+      }
+      terminalRegistry.get(target.sessionId)?.focus();
+    });
+  }
+  return alreadyInView
+    ? { status: 'applied', exitedFocusMode, alreadyInView: true, targetLabel: target.title }
+    : { status: 'applied', exitedFocusMode };
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -142,8 +279,7 @@ export function dispatchAppAction(
     }
     case 'focusTerminal': {
       const terminal = useTerminalStore.getState();
-      const target = terminal.sessions.find((session) => session.sessionId === action.terminalSessionId)
-        ?? terminal.sessions.find((session) => Boolean(session.replacedSessionIds?.includes(action.terminalSessionId)));
+      const target = findTerminalSessionById(terminal.sessions, action.terminalSessionId);
       if (!target) {
         return {
           status: 'targetNotFound',
@@ -151,40 +287,26 @@ export function dispatchAppAction(
           detail: `Terminal session ${action.terminalSessionId} not found`,
         };
       }
-      const app = useAppStore.getState();
-      const focus = useFocusStore.getState();
-      const alreadyInView = !exitedFocusMode
-        && !app.settingsDialogOpen
-        && app.activeSection === 'terminal'
-        && terminal.activeSessionId === target.sessionId
-        && (!focus.enabled || focus.terminalOpen);
-      terminal.setActiveSession(target.sessionId);
-      if (focus.enabled && !focus.terminalOpen) {
-        focus.setTerminalOpen(true);
-      }
-      app.setActiveSection('terminal');
-      if (context.source !== 'agent') {
-        requestAnimationFrame(() => {
-          const currentApp = useAppStore.getState();
-          if (
-            currentApp.settingsDialogOpen
-            || currentApp.activeSection !== 'terminal'
-            || useTerminalStore.getState().activeSessionId !== target.sessionId
-          ) {
-            return;
-          }
-          const currentFocus = useFocusStore.getState();
-          if (currentFocus.enabled && !currentFocus.terminalOpen) {
-            return;
-          }
-          terminalRegistry.get(target.sessionId)?.focus();
-        });
-      }
-      return alreadyInView
-        ? { status: 'applied', exitedFocusMode, alreadyInView: true, targetLabel: target.title }
-        : { status: 'applied', exitedFocusMode };
+      return focusTerminalSession(target, context.source, exitedFocusMode);
     }
     case 'connectTerminalProfile': {
+      const linkKey = context.linkActionId ?? context.actionId;
+      if (context.source === 'user') {
+        const { session: existing } = resolveConnectTerminalTarget(action.profileId, linkKey);
+        if (existing) {
+          if (linkKey && !linkedTerminalByActionId.has(linkKey)) {
+            linkAppActionToTerminal(linkKey, existing.sessionId);
+          }
+          return focusTerminalSession(existing, context.source, exitedFocusMode);
+        }
+        if (linkKey && (inFlightConnectCountByActionId.get(linkKey) ?? 0) > 0) {
+          const focus = useFocusStore.getState();
+          if (focus.enabled && !focus.terminalOpen) {
+            focus.setTerminalOpen(true);
+          }
+          return { status: 'applied', exitedFocusMode };
+        }
+      }
       const profile = useProfileStore.getState().getProfile(action.profileId);
       if (!profile) {
         return {
@@ -197,11 +319,40 @@ export function dispatchAppAction(
       if (focus.enabled && !focus.terminalOpen) {
         focus.setTerminalOpen(true);
       }
+      let connectStarted = false;
+      let connectEnded = false;
       document.dispatchEvent(new CustomEvent('shellspan:connect-profile', {
         detail: {
           profileId: action.profileId,
           target: 'terminal',
           initialDirectory: action.initialDirectory,
+          onConnectStart: linkKey
+            ? () => {
+                if (connectStarted) return;
+                connectStarted = true;
+                inFlightConnectCountByActionId.set(
+                  linkKey,
+                  (inFlightConnectCountByActionId.get(linkKey) ?? 0) + 1,
+                );
+              }
+            : undefined,
+          onConnectEnd: linkKey
+            ? () => {
+                if (!connectStarted || connectEnded) return;
+                connectEnded = true;
+                const remaining = (inFlightConnectCountByActionId.get(linkKey) ?? 1) - 1;
+                if (remaining <= 0) {
+                  inFlightConnectCountByActionId.delete(linkKey);
+                } else {
+                  inFlightConnectCountByActionId.set(linkKey, remaining);
+                }
+              }
+            : undefined,
+          onAttemptStarted: linkKey
+            ? (attemptId: string) => {
+                linkAppActionToTerminal(linkKey, attemptId);
+              }
+            : undefined,
         },
       }));
       return { status: 'applied', exitedFocusMode };

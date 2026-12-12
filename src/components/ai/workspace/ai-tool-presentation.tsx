@@ -1,4 +1,4 @@
-import { memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react';
+import { memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode, type RefObject } from 'react';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { applyPatch, diffLines, parsePatch } from 'diff';
 import {
@@ -59,9 +59,15 @@ import { renderTerminalTranscript } from '@/lib/terminal/terminal-output-buffer'
 import { cn } from '@/lib/utils';
 import type { LocaleKey } from '@/locales';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
+import { useTerminalStore } from '@/stores/terminalStore';
 import { useToastStore } from '@/stores/toastStore';
 import { useLinkedAgentSessionStatus } from '@/hooks/useLinkedAgentSessionStatus';
-import { dispatchAppAction } from '@/lib/app-actions/registry';
+import {
+  dispatchAppAction,
+  getAppActionTerminalLinksVersion,
+  resolveConnectTerminalTarget,
+  subscribeAppActionTerminalLinks,
+} from '@/lib/app-actions/registry';
 import type { AppUiAction } from '@/types/agent-app-action';
 import type { AgentSessionRuntimeStatus } from '@/types/agent-session';
 import {
@@ -2719,6 +2725,7 @@ export function AiToolGroupRow({
 
 function extractAppActionFromToolOutput(node: ToolNode): {
   readonly action: AppUiAction;
+  readonly actionId: string | null;
   readonly labelKey: LocaleKey;
   readonly linkedSessionId: string | null;
   readonly initialSessionStatus: AgentSessionRuntimeStatus | null;
@@ -2735,6 +2742,9 @@ function extractAppActionFromToolOutput(node: ToolNode): {
   const record = asRecord(node.output);
   const action = asRecord(record?.action);
   if (!action || typeof action.type !== 'string') return null;
+  const actionId = typeof record?.actionId === 'string' && record.actionId.length > 0
+    ? record.actionId
+    : null;
   const labelKey: LocaleKey = node.name === 'app_propose_action' || action.type === 'openProposalDraft'
     ? 'ai.workspace.appAction.openDraft'
     : node.name === 'app_session' || action.type === 'openAgentSession'
@@ -2750,6 +2760,7 @@ function extractAppActionFromToolOutput(node: ToolNode): {
     : null;
   return {
     action: action as unknown as AppUiAction,
+    actionId,
     labelKey,
     linkedSessionId,
     initialSessionStatus,
@@ -2771,21 +2782,48 @@ function notifyAppActionToast(message: string, variant: 'info' | 'error'): void 
   toastStore.addToast(message, variant);
 }
 
+const NOOP_APP_ACTION_SUBSCRIBE = () => () => {};
+const ZERO_APP_ACTION_SNAPSHOT = () => 0;
+
 function AppActionInlineBar({
   action,
+  actionId,
   labelKey,
   linkedSessionId,
   initialSessionStatus,
 }: {
   readonly action: AppUiAction;
+  readonly actionId: string | null;
   readonly labelKey: LocaleKey;
   readonly linkedSessionId: string | null;
   readonly initialSessionStatus: AgentSessionRuntimeStatus | null;
 }) {
   const { t } = useI18n();
   const liveStatus = useLinkedAgentSessionStatus(linkedSessionId, initialSessionStatus);
+  const isConnectTerminalAction = action.type === 'connectTerminalProfile';
+  const terminalSessions = useTerminalStore((state) => (
+    isConnectTerminalAction ? state.sessions : null
+  ));
+  useSyncExternalStore(
+    isConnectTerminalAction ? subscribeAppActionTerminalLinks : NOOP_APP_ACTION_SUBSCRIBE,
+    isConnectTerminalAction ? getAppActionTerminalLinksVersion : ZERO_APP_ACTION_SNAPSHOT,
+    isConnectTerminalAction ? getAppActionTerminalLinksVersion : ZERO_APP_ACTION_SNAPSHOT,
+  );
+  const connectTerminalTarget = isConnectTerminalAction
+    ? resolveConnectTerminalTarget(action.profileId, actionId ?? undefined, terminalSessions ?? undefined)
+    : null;
+  const effectiveLabelKey: LocaleKey = connectTerminalTarget
+    ? (connectTerminalTarget.session
+      ? 'ai.workspace.appAction.goToTerminal'
+      : connectTerminalTarget.hasRecordedLink
+        ? 'ai.workspace.appAction.reconnectTerminal'
+        : 'ai.workspace.appAction.openTerminal')
+    : labelKey;
   const handleClick = () => {
-    const result = dispatchAppAction(action, { source: 'user' });
+    const result = dispatchAppAction(action, {
+      source: 'user',
+      linkActionId: actionId ?? undefined,
+    });
     if (result.status === 'targetNotFound') {
       notifyAppActionToast(
         t(action.type === 'focusTerminal' ? 'appAction.terminalNotFound' : 'appAction.targetNotFound'),
@@ -2799,7 +2837,7 @@ function AppActionInlineBar({
     }
     if (result.status === 'applied' && result.alreadyInView) {
       notifyAppActionToast(
-        action.type === 'focusTerminal' && result.targetLabel
+        (action.type === 'focusTerminal' || action.type === 'connectTerminalProfile') && result.targetLabel
           ? t('appAction.alreadyFocusedTerminal', { title: result.targetLabel })
           : t('appAction.alreadyInView'),
         'info',
@@ -2827,7 +2865,7 @@ function AppActionInlineBar({
         className="ai-tool-app-action shrink-0"
         onClick={handleClick}
       >
-        <span>{t(labelKey)}</span>
+        <span>{t(effectiveLabelKey)}</span>
         <ArrowUpRightIcon aria-hidden="true" />
       </Button>
     </div>
@@ -3058,6 +3096,7 @@ function StandardAiToolRow({
             {trigger}
             <AppActionInlineBar
               action={appActionCard.action}
+              actionId={appActionCard.actionId}
               labelKey={appActionCard.labelKey}
               linkedSessionId={appActionCard.linkedSessionId}
               initialSessionStatus={appActionCard.initialSessionStatus}

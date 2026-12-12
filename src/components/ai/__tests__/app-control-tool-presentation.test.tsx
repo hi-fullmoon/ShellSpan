@@ -4,9 +4,11 @@ import { AiToolRow } from '@/components/ai/workspace/ai-tool-presentation';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { OPEN_AGENT_SESSION_EVENT, OPEN_CONNECTION_DRAFT_EVENT } from '@/lib/app-actions/types';
+import { linkAppActionToTerminal, resetAppActionTerminalLinks } from '@/lib/app-actions/registry';
 import type { AiConversationNodeOf } from '@/lib/ai/conversation-node';
 import { initI18n } from '@/locales';
 import { useAppStore } from '@/stores/appStore';
+import { useProfileStore } from '@/stores/profileStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { useToastStore } from '@/stores/toastStore';
 
@@ -57,6 +59,7 @@ describe('App control tool presentation', () => {
   });
 
   beforeEach(() => {
+    resetAppActionTerminalLinks();
     useAppStore.setState({
       activeSection: 'terminal',
       activeWorkbenchTab: 'connections',
@@ -511,5 +514,146 @@ describe('App control tool presentation', () => {
     fireEvent.mouseEnter(trigger);
     fireEvent.focus(trigger);
     expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
+  });
+
+  it('focuses the linked terminal for app_terminal connectProfile and reconnects only after it is closed', async () => {
+    const previousLocale = useAppStore.getState().locale;
+    const focusSpy = vi.fn();
+    const registrySpy = vi.spyOn(terminalRegistry, 'get').mockReturnValue({
+      focus: focusSpy,
+    } as never);
+    const originalRaf = window.requestAnimationFrame;
+    window.requestAnimationFrame = (callback) => {
+      callback(0);
+      return 1;
+    };
+    const connectListener = vi.fn((event: Event) => {
+      const detail = (event as CustomEvent<{
+        profileId?: string;
+        onAttemptStarted?: (attemptId: string) => void;
+      }>).detail;
+      useTerminalStore.getState().beginConnectionAttempt({
+        title: '175.178.66.45',
+        host: '175.178.66.45',
+        port: 22,
+        username: 'admin',
+        profileId: detail.profileId,
+      }, 'term-admin-reconnected');
+      detail.onAttemptStarted?.('term-admin-reconnected');
+    });
+    document.addEventListener('shellspan:connect-profile', connectListener);
+
+    try {
+      await act(async () => {
+        useAppStore.setState({ locale: 'en-US' });
+        await initI18n('en-US');
+      });
+      useProfileStore.setState({
+        profiles: [
+          {
+            id: 'prof-admin',
+            name: '175.178.66.45',
+            host: '175.178.66.45',
+            port: 22,
+            username: 'admin',
+            authMethod: 'password',
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ],
+        initialized: true,
+      });
+      useTerminalStore.setState({
+        sessions: [
+          {
+            sessionId: 'term-root',
+            title: '175.178.66.45',
+            host: '175.178.66.45',
+            port: 22,
+            username: 'root',
+            profileId: 'prof-root',
+            status: 'connected',
+          },
+          {
+            sessionId: 'term-admin',
+            title: '175.178.66.45',
+            host: '175.178.66.45',
+            port: 22,
+            username: 'admin',
+            profileId: 'prof-admin',
+            status: 'connected',
+          },
+        ],
+        activeSessionId: 'term-root',
+      });
+      linkAppActionToTerminal('app-act-admin', 'term-admin');
+
+      render(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-app-connect-admin',
+            name: 'app_terminal',
+            title: 'Manage ShellSpan terminal',
+            input: { action: 'openProfile', profileId: 'prof-admin' },
+            output: {
+              actionId: 'app-act-admin',
+              cardId: 'app-card-admin',
+              cardKind: 'terminal',
+              title: 'Connect SSH terminal',
+              subtitle: '175.178.66.45 (admin@175.178.66.45:22)',
+              action: {
+                type: 'connectTerminalProfile',
+                profileId: 'prof-admin',
+              },
+            },
+            summary: 'Dispatched terminal action: Connect SSH terminal (175.178.66.45)',
+          })}
+        />,
+      );
+
+      // Linked terminal is open: button says "Go to terminal" and focuses it instead of opening a new connection.
+      const goToButton = screen.getByRole('button', { name: /^Go to terminal$/ });
+      fireEvent.click(goToButton);
+      expect(connectListener).not.toHaveBeenCalled();
+      expect(useTerminalStore.getState().activeSessionId).toBe('term-admin');
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+
+      // Clicking again while already active shows deduplicated feedback and still does not reconnect.
+      fireEvent.click(goToButton);
+      fireEvent.click(goToButton);
+      expect(connectListener).not.toHaveBeenCalled();
+      expect(useToastStore.getState().toasts).toEqual([
+        expect.objectContaining({
+          variant: 'info',
+          message: 'Focused terminal: 175.178.66.45',
+        }),
+      ]);
+
+      // Closing the linked terminal switches the button to "Reconnect" (and localized "重新连接" in zh-CN).
+      act(() => {
+        useTerminalStore.getState().removeSession('term-admin');
+      });
+      const reconnectButton = screen.getByRole('button', { name: /^Reconnect$/ });
+      await act(async () => {
+        useAppStore.setState({ locale: 'zh-CN' });
+        await initI18n('zh-CN');
+      });
+      expect(screen.getByRole('button', { name: /^重新连接$/ })).toBe(reconnectButton);
+      fireEvent.click(reconnectButton);
+      expect(connectListener).toHaveBeenCalledTimes(1);
+
+      // Once reconnected and re-linked, the button returns to "前往终端" and stops reconnecting.
+      const reLinkedButton = screen.getByRole('button', { name: /^前往终端$/ });
+      fireEvent.click(reLinkedButton);
+      expect(connectListener).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => {
+        useAppStore.setState({ locale: previousLocale });
+        await initI18n(previousLocale);
+      });
+      window.requestAnimationFrame = originalRaf;
+      document.removeEventListener('shellspan:connect-profile', connectListener);
+      registrySpy.mockRestore();
+    }
   });
 });

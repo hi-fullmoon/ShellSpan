@@ -227,6 +227,9 @@ const Workbench: React.FC<WorkbenchProps> = ({
         profileId?: string;
         target?: 'terminal' | 'sftp';
         initialDirectory?: string;
+        onConnectStart?: () => void;
+        onConnectEnd?: () => void;
+        onAttemptStarted?: (attemptId: string) => void;
         locationRequest?: import('@/stores/sftpStore').SftpLocationRequest;
       }>).detail;
       const profile = detail?.profileId
@@ -241,7 +244,13 @@ const Workbench: React.FC<WorkbenchProps> = ({
           detail.locationRequest ?? detail.initialDirectory,
         );
       } else {
-        void connect(profile, { initialDirectory: detail.initialDirectory });
+        detail.onConnectStart?.();
+        void connect(profile, {
+          initialDirectory: detail.initialDirectory,
+          onAttemptStarted: detail.onAttemptStarted,
+        }).finally(() => {
+          detail.onConnectEnd?.();
+        });
       }
     };
     document.addEventListener('shellspan:connect-profile', handleConnectProfile);

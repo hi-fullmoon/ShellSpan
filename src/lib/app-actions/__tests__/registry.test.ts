@@ -1,7 +1,11 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initI18n } from '@/locales';
 import { AppActionDedupeSet } from '../dedupe';
-import { dispatchAppAction } from '../registry';
+import {
+  dispatchAppAction,
+  resetAppActionTerminalLinks,
+  resolveConnectTerminalTarget,
+} from '../registry';
 import {
   OPEN_AGENT_SESSION_EVENT,
   OPEN_CONNECTION_DRAFT_EVENT,
@@ -35,6 +39,7 @@ describe('app-actions registry', () => {
   });
 
   beforeEach(() => {
+    resetAppActionTerminalLinks();
     useAppStore.setState({
       activeSection: 'terminal',
       activeWorkbenchTab: 'connections',
@@ -338,5 +343,233 @@ describe('app-actions registry', () => {
     expect(useWorkbenchToolsStore.getState().pendingAgentSecurityRequest).toMatchObject({
       profileId: SAMPLE_PROFILE.id,
     });
+  });
+
+  it('links connectTerminalProfile across attempt resolution and reconnect, focuses while open, and reconnects after close', () => {
+    const dedupe = new AppActionDedupeSet();
+    const focusSpy = vi.fn();
+    const registrySpy = vi.spyOn(terminalRegistry, 'get').mockReturnValue({
+      focus: focusSpy,
+    } as never);
+    const originalRaf = window.requestAnimationFrame;
+    window.requestAnimationFrame = (callback) => {
+      callback(0);
+      return 1;
+    };
+
+    const connectDetails: Array<{
+      profileId?: string;
+      onAttemptStarted?: (attemptId: string) => void;
+    }> = [];
+    const connectListener = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        profileId?: string;
+        onAttemptStarted?: (attemptId: string) => void;
+      }>).detail;
+      connectDetails.push(detail);
+      const attemptIndex = connectDetails.length;
+      const attemptId = `attempt-${attemptIndex}`;
+      useTerminalStore.getState().beginConnectionAttempt({
+        title: SAMPLE_PROFILE.name,
+        host: SAMPLE_PROFILE.host,
+        port: SAMPLE_PROFILE.port,
+        username: SAMPLE_PROFILE.username,
+        profileId: SAMPLE_PROFILE.id,
+      }, attemptId);
+      detail.onAttemptStarted?.(attemptId);
+    };
+    document.addEventListener('shellspan:connect-profile', connectListener);
+
+    try {
+      // Another existing session for the same profile must not stop agent from opening a new tab.
+      useTerminalStore.setState({
+        sessions: [
+          {
+            sessionId: 'term-existing',
+            title: SAMPLE_PROFILE.name,
+            host: SAMPLE_PROFILE.host,
+            port: SAMPLE_PROFILE.port,
+            username: SAMPLE_PROFILE.username,
+            profileId: SAMPLE_PROFILE.id,
+            status: 'connected',
+          },
+        ],
+        activeSessionId: 'term-existing',
+      });
+
+      const agentOpen = dispatchAppAction(
+        { type: 'connectTerminalProfile', profileId: SAMPLE_PROFILE.id },
+        { source: 'agent', actionId: 'act-connect-link' },
+        dedupe,
+      );
+      expect(agentOpen.status).toBe('applied');
+      expect(connectDetails).toHaveLength(1);
+
+      // Resolve pending attempt -> real session -> auto-reconnected session.
+      useTerminalStore.getState().resolveConnectionAttempt(
+        'attempt-1',
+        {
+          sessionId: 'term-linked-1',
+          title: SAMPLE_PROFILE.name,
+          host: SAMPLE_PROFILE.host,
+          port: SAMPLE_PROFILE.port,
+          username: SAMPLE_PROFILE.username,
+        },
+        SAMPLE_PROFILE.id,
+      );
+      useTerminalStore.getState().reconnectSession(
+        'term-linked-1',
+        {
+          sessionId: 'term-linked-2',
+          title: SAMPLE_PROFILE.name,
+          host: SAMPLE_PROFILE.host,
+          port: SAMPLE_PROFILE.port,
+          username: SAMPLE_PROFILE.username,
+        },
+        SAMPLE_PROFILE.id,
+      );
+
+      // Switch away and click as user -> focuses term-linked-2 without opening another connection.
+      useTerminalStore.getState().setActiveSession('term-existing');
+      useAppStore.setState({ activeSection: 'workbench' });
+      const focused = dispatchAppAction(
+        { type: 'connectTerminalProfile', profileId: SAMPLE_PROFILE.id },
+        { source: 'user', linkActionId: 'act-connect-link' },
+        dedupe,
+      );
+      expect(focused).toEqual({ status: 'applied', exitedFocusMode: false });
+      expect(connectDetails).toHaveLength(1);
+      expect(useAppStore.getState().activeSection).toBe('terminal');
+      expect(useTerminalStore.getState().activeSessionId).toBe('term-linked-2');
+
+      // Clicking again while already active reports alreadyInView instead of connecting.
+      const focusedAgain = dispatchAppAction(
+        { type: 'connectTerminalProfile', profileId: SAMPLE_PROFILE.id },
+        { source: 'user', linkActionId: 'act-connect-link' },
+        dedupe,
+      );
+      expect(focusedAgain).toEqual({
+        status: 'applied',
+        exitedFocusMode: false,
+        alreadyInView: true,
+        targetLabel: SAMPLE_PROFILE.name,
+      });
+      expect(connectDetails).toHaveLength(1);
+
+      // Close the linked tab while term-existing remains open -> target is closed, so user click reconnects.
+      useTerminalStore.getState().removeSession('term-linked-2');
+      expect(resolveConnectTerminalTarget(SAMPLE_PROFILE.id, 'act-connect-link')).toEqual({
+        session: null,
+        hasRecordedLink: true,
+      });
+
+      const reconnected = dispatchAppAction(
+        { type: 'connectTerminalProfile', profileId: SAMPLE_PROFILE.id },
+        { source: 'user', linkActionId: 'act-connect-link' },
+        dedupe,
+      );
+      expect(reconnected).toEqual({ status: 'applied', exitedFocusMode: false });
+      expect(connectDetails).toHaveLength(2);
+      expect(resolveConnectTerminalTarget(SAMPLE_PROFILE.id, 'act-connect-link').session?.sessionId).toBe('attempt-2');
+
+      // Clicking again focuses the newly started attempt instead of spawning a third connection.
+      const focusedAttempt = dispatchAppAction(
+        { type: 'connectTerminalProfile', profileId: SAMPLE_PROFILE.id },
+        { source: 'user', linkActionId: 'act-connect-link' },
+        dedupe,
+      );
+      expect(focusedAttempt.status).toBe('applied');
+      expect(connectDetails).toHaveLength(2);
+    } finally {
+      window.requestAnimationFrame = originalRaf;
+      document.removeEventListener('shellspan:connect-profile', connectListener);
+      registrySpy.mockRestore();
+    }
+  });
+
+  it('reuses an open matching profile session when no prior in-memory action link exists', () => {
+    const dedupe = new AppActionDedupeSet();
+    const connectListener = vi.fn();
+    document.addEventListener('shellspan:connect-profile', connectListener);
+    try {
+      useAppStore.setState({ activeSection: 'workbench' });
+      useTerminalStore.setState({
+        sessions: [
+          {
+            sessionId: 'term-restored',
+            title: SAMPLE_PROFILE.name,
+            host: SAMPLE_PROFILE.host,
+            port: SAMPLE_PROFILE.port,
+            username: SAMPLE_PROFILE.username,
+            profileId: SAMPLE_PROFILE.id,
+            status: 'connected',
+          },
+        ],
+        activeSessionId: null,
+      });
+
+      const result = dispatchAppAction(
+        { type: 'connectTerminalProfile', profileId: SAMPLE_PROFILE.id },
+        { source: 'user', linkActionId: 'act-restored-history' },
+        dedupe,
+      );
+      expect(result).toEqual({ status: 'applied', exitedFocusMode: false });
+      expect(connectListener).not.toHaveBeenCalled();
+      expect(useAppStore.getState().activeSection).toBe('terminal');
+      expect(useTerminalStore.getState().activeSessionId).toBe('term-restored');
+      expect(resolveConnectTerminalTarget(SAMPLE_PROFILE.id, 'act-restored-history')).toEqual({
+        session: expect.objectContaining({ sessionId: 'term-restored' }),
+        hasRecordedLink: true,
+      });
+    } finally {
+      document.removeEventListener('shellspan:connect-profile', connectListener);
+    }
+  });
+
+  it('suppresses duplicate connectTerminalProfile dispatches while a connection is in flight and allows retry after it ends', () => {
+    const dedupe = new AppActionDedupeSet();
+    const endCallbacks: Array<() => void> = [];
+    const connectListener = vi.fn((event: Event) => {
+      const detail = (event as CustomEvent<{
+        onConnectStart?: () => void;
+        onConnectEnd?: () => void;
+      }>).detail;
+      detail.onConnectStart?.();
+      if (detail.onConnectEnd) {
+        endCallbacks.push(detail.onConnectEnd);
+      }
+    });
+    document.addEventListener('shellspan:connect-profile', connectListener);
+    try {
+      // First click starts connecting (e.g. awaiting keychain/password before beginConnectionAttempt).
+      const first = dispatchAppAction(
+        { type: 'connectTerminalProfile', profileId: SAMPLE_PROFILE.id },
+        { source: 'user', linkActionId: 'act-in-flight' },
+        dedupe,
+      );
+      expect(first).toEqual({ status: 'applied', exitedFocusMode: false });
+      expect(connectListener).toHaveBeenCalledTimes(1);
+
+      // Second click during the async window must not trigger a duplicate connection.
+      const second = dispatchAppAction(
+        { type: 'connectTerminalProfile', profileId: SAMPLE_PROFILE.id },
+        { source: 'user', linkActionId: 'act-in-flight' },
+        dedupe,
+      );
+      expect(second).toEqual({ status: 'applied', exitedFocusMode: false });
+      expect(connectListener).toHaveBeenCalledTimes(1);
+
+      // Once the cancelled/failed connect settles without creating a session, retrying is allowed.
+      endCallbacks[0]?.();
+      const retry = dispatchAppAction(
+        { type: 'connectTerminalProfile', profileId: SAMPLE_PROFILE.id },
+        { source: 'user', linkActionId: 'act-in-flight' },
+        dedupe,
+      );
+      expect(retry).toEqual({ status: 'applied', exitedFocusMode: false });
+      expect(connectListener).toHaveBeenCalledTimes(2);
+    } finally {
+      document.removeEventListener('shellspan:connect-profile', connectListener);
+    }
   });
 });
