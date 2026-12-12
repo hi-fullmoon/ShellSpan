@@ -1085,6 +1085,9 @@
               },
               "target": {
                 "$ref": "#/$defs/sessionTarget"
+              },
+              "permissionMode": {
+                "$ref": "#/$defs/permissionMode"
               }
             }
           }

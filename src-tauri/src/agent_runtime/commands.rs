@@ -1160,13 +1160,16 @@ pub(crate) async fn agent_runtime_reconnect_terminal(
     }
     let runtime = runtime.inner().clone();
     let sessions = sessions.inner().clone();
+    let database = app.state::<crate::db::Database>().inner().clone();
     tokio::task::spawn_blocking(move || {
         configure_runtime(&app, &runtime)?;
+        let default_permission_mode = super::runtime::load_default_agent_permission_mode(&database);
         runtime.reconnect_terminal(
             &sessions,
             &input.session_id,
             &input.previous_session_id,
             &input.terminal_session_id,
+            default_permission_mode,
         )
     })
     .await

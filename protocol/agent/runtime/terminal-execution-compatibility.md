@@ -370,13 +370,18 @@ or terminal workspace field to restore. Existing persisted
 `executionSurface = boundTerminal` values now select the frozen user terminal;
 they do not by themselves authorize rebinding an old Agent Session. The dedicated
 reconnect command additionally verifies backend transport ancestry and live
-identity, requires stopped work and released terminal ownership, and records the rebind
-with reset approval policy in the original conversation. It never replays work.
+identity, requires stopped work and released terminal ownership, and records the
+rebind with its resolved permission mode (preserving session permission on
+verified in-place reconnect, capping at the user's configured default when
+ancestry is absent, and invalidating prior approvals) in the original
+conversation. It never replays work.
 
 Restoring a stopped conversation does not require an execution-result form.
 Unknown outcomes remain attached to their original tool rows after interruption,
-cancellation, reconnect and restart. Rebinding preserves that evidence, resets
-approval policy and never submits terminal input or resumes the old tool queue.
+cancellation, reconnect and restart. Rebinding preserves that evidence,
+invalidates prior approvals (preserving session permission only on verified
+in-place reconnect and capping cold restores at the configured default) and
+never submits terminal input or resumes the old tool queue.
 Only a new user message starts another turn. Discussion and authorized
 non-mutating tools remain available, including sensitive reads under their
 normal approval rules. While an earlier outcome remains unknown, the runtime

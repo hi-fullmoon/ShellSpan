@@ -179,7 +179,13 @@ fn unknown_execution_restores_the_same_conversation_without_confirmation_or_repl
             ..before.header.target.clone().unwrap()
         };
         let rebound = store
-            .reconnect_terminal("session-1", "original-terminal", replacement)
+            .reconnect_terminal(
+                "session-1",
+                "original-terminal",
+                replacement,
+                false,
+                AgentSessionPermissionMode::RequestApproval,
+            )
             .unwrap();
         assert_eq!(rebound.header.session_id, before.header.session_id);
         assert_eq!(rebound.header.task_id, before.header.task_id);

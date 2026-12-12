@@ -473,7 +473,15 @@ pending native-input recovery, and for visible execution must have a trusted
 ready prompt. Only settled root
 Sessions with empty inboxes, settled children and reconciled native effects may
 rebind. The target's explicit project root and all conversation events remain;
-the target/transport IDs change and permission resets to `requestApproval`.
+the target/transport IDs change and `session/terminal_reconnected` records the
+resulting `permissionMode`. When broker-verified transport ancestry proves an
+in-place reconnect of the same terminal, the session preserves its existing
+permission mode. When ancestry is absent (for example after an application
+restart or explicit same-login restore), permission is capped by the user's
+configured default permission mode (`min(previousMode, defaultMode)`): temporary
+session-only elevations drop back to the user's default baseline while explicit
+narrower session restrictions are never silently widened. Legacy reconnect
+events without `permissionMode` replay as `requestApproval`.
 Old approvals, leases and process handles never authorize the new target.
 Pinned file/Skills directory identity remains unchanged; its transport target
 advances with the reconnect event, and Skills catalogs are observed afresh.

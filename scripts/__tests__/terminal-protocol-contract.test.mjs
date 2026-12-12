@@ -105,6 +105,10 @@ describe('terminal execution protocol contract', () => {
       type: 'session/terminal_reconnected', data: { previousSessionId: 'old',
         target: { kind: 'remote', targetId: 'terminal-new', sessionId: 'new', host: 'example.com', port: 22, username: 'user', rootPath: '/srv' } } };
     expect(validate(event), validator.errorsText(validate.errors)).toBe(true);
+    expect(validate({ ...event, data: { ...event.data, permissionMode: 'operator' } }), validator.errorsText(validate.errors)).toBe(true);
+    expect(validate({ ...event, data: { ...event.data, permissionMode: 'scopedAutopilot' } }), validator.errorsText(validate.errors)).toBe(true);
+    expect(validate({ ...event, data: { ...event.data, permissionMode: 'requestApproval' } }), validator.errorsText(validate.errors)).toBe(true);
+    expect(validate({ ...event, data: { ...event.data, permissionMode: 'fullAccess' } })).toBe(false);
     expect(validate({ ...event, data: { target: event.data.target } })).toBe(false);
     expect(validate({ ...event, data: { ...event.data, approved: true } })).toBe(false);
     expect(validate({ ...event, data: { ...event.data, target: { ...event.data.target, kind: 'process' } } })).toBe(false);

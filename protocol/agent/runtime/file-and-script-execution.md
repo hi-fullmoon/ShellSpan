@@ -47,7 +47,10 @@ Local files live under
 `{dataRoot}/tmp/{shortId}`, where `shortId` is the first 16 hexadecimal characters
 of the session/initial-target SHA-256 digest. The immutable `session/created`
 target supplies this storage identity. A verified terminal reconnect updates
-the live execution target and resets approval; it preserves this original
+the live execution target and applies the reconnect permission policy (keeping
+the session mode on verified in-place reconnect, or capping at the configured
+default on cold/cross-connection restore while invalidating prior approvals); it
+preserves this original
 scratch identity, file paths and process pins. The current header must still
 match the request, and only transport/target IDs may differ from the storage
 owner: login, credentials and file/project roots cannot change this way.

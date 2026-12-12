@@ -340,7 +340,13 @@ async fn scratch_reconnected_process_uses_original_files_and_current_termination
     );
     let restored = scenario
         .runtime
-        .reconnect_terminal(&scenario.transport, session, &owner.session_id, TERMINAL)
+        .reconnect_terminal(
+            &scenario.transport,
+            session,
+            &owner.session_id,
+            TERMINAL,
+            AgentSessionPermissionMode::RequestApproval,
+        )
         .unwrap();
     let current = restored.header.target.clone().unwrap();
     assert_eq!(current.session_id, TERMINAL);

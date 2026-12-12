@@ -222,7 +222,7 @@ async function verify() {
         'Focus still reported its reconnected target as closed');
       const persisted = await invokeGetAgentRuntimeSession({ sessionId: agentId });
       assert(persisted.header.taskId === before.header.taskId && persisted.header.goal === before.header.goal, 'Reconnect replaced task context');
-      assert(persisted.header.permissionMode === 'requestApproval', 'Reconnect retained old execution authorization');
+      assert(persisted.header.permissionMode === 'operator', 'In-place reconnect dropped existing execution authorization');
       const committed = await invokeGetCommittedAgentRuntimeEvents({ sessionId: agentId, limit: 100 });
       assert(committed.events.filter(event => event.type === 'session/terminal_reconnected').length === attempt + 1,
         `Unexpected reconnect events: before=${disconnected.eventCount}, after=${persisted.eventCount}, types=${committed.events.map(event => event.type).join(',')}`);
@@ -405,7 +405,10 @@ async function verify() {
     assert(agent!.composer.draft === 'Keep this draft through terminal reconnect', 'Verified restore discarded the draft');
     const rebound = await invokeGetAgentRuntimeSession({ sessionId: agentId });
     assert(rebound.header.taskId === before.header.taskId && rebound.header.goal === before.header.goal, 'Explicit restore replaced the task');
-    assert(rebound.header.permissionMode === 'requestApproval', 'Explicit restore retained prior authorization');
+    assert(
+      rebound.header.permissionMode === 'scopedAutopilot' || rebound.header.permissionMode === 'requestApproval',
+      `Explicit restore retained prior temporary full access: ${String(rebound.header.permissionMode)}`,
+    );
     const verifiedEvents = await invokeGetCommittedAgentRuntimeEvents({ sessionId: agentId, limit: 100 });
     assert(verifiedEvents.events.filter(event => event.type === 'session/terminal_reconnected').length === expectedReconnects + 1,
       'Explicit verification did not record exactly one durable rebind');

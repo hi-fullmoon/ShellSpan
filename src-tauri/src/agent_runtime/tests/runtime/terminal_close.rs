@@ -253,7 +253,8 @@ async fn terminal_close_blocks_admission_and_stops_durable_tasks_on_both_surface
                 &crate::models::SessionManager::default(),
                 "bound",
                 previous,
-                replacement
+                replacement,
+                AgentSessionPermissionMode::RequestApproval,
             )
             .unwrap_err()
             .starts_with("TERMINAL_RECONNECT_BUSY"));
@@ -547,4 +548,114 @@ async fn assert_terminal_close_captures_pty_tail(recovery_required: bool) {
     // acceptance observer does; do not weaken that byte comparison.
     assert!(captured.captured_bytes.is_empty() && captured.frames.is_empty());
     runtime.close_terminal(&sessions, terminal).await.unwrap();
+}
+
+#[test]
+fn reconnect_permission_policy_preserves_ancestry_and_caps_cold_restore_by_default_mode() {
+    use AgentSessionPermissionMode as Mode;
+
+    // In-place reconnect with verified transport ancestry preserves session permission.
+    for previous in [Mode::RequestApproval, Mode::ScopedAutopilot, Mode::Operator] {
+        for default_mode in [Mode::RequestApproval, Mode::ScopedAutopilot, Mode::Operator] {
+            assert_eq!(
+                resolve_reconnected_permission_mode(Some(previous), true, default_mode),
+                previous
+            );
+        }
+    }
+
+    // Cold restore / cross-connection rebind caps temporary elevation at the configured default
+    // without silently widening narrower session permissions.
+    assert_eq!(
+        resolve_reconnected_permission_mode(Some(Mode::Operator), false, Mode::Operator),
+        Mode::Operator
+    );
+    assert_eq!(
+        resolve_reconnected_permission_mode(Some(Mode::Operator), false, Mode::ScopedAutopilot),
+        Mode::ScopedAutopilot
+    );
+    assert_eq!(
+        resolve_reconnected_permission_mode(Some(Mode::Operator), false, Mode::RequestApproval),
+        Mode::RequestApproval
+    );
+    assert_eq!(
+        resolve_reconnected_permission_mode(Some(Mode::ScopedAutopilot), false, Mode::Operator),
+        Mode::ScopedAutopilot
+    );
+    assert_eq!(
+        resolve_reconnected_permission_mode(
+            Some(Mode::ScopedAutopilot),
+            false,
+            Mode::RequestApproval
+        ),
+        Mode::RequestApproval
+    );
+    assert_eq!(
+        resolve_reconnected_permission_mode(Some(Mode::RequestApproval), false, Mode::Operator),
+        Mode::RequestApproval
+    );
+    assert_eq!(
+        resolve_reconnected_permission_mode(None, true, Mode::Operator),
+        Mode::RequestApproval
+    );
+    assert_eq!(
+        resolve_reconnected_permission_mode(None, false, Mode::Operator),
+        Mode::RequestApproval
+    );
+}
+
+#[test]
+fn load_default_agent_permission_mode_matches_ai_preferences_contract() {
+    use AgentSessionPermissionMode as Mode;
+
+    let root = tempfile::tempdir().unwrap();
+    let database = crate::db::Database::open(&root.path().join("prefs.db")).unwrap();
+
+    // Unset default matches frontend default (autoApproveReadOnly -> ScopedAutopilot).
+    assert_eq!(
+        load_default_agent_permission_mode(&database),
+        Mode::ScopedAutopilot
+    );
+
+    // Explicit requestApproval default.
+    database
+        .save_preferences(&[(
+            "ai.agentPermissionMode".into(),
+            "\"requestApproval\"".into(),
+        )])
+        .unwrap();
+    assert_eq!(
+        load_default_agent_permission_mode(&database),
+        Mode::RequestApproval
+    );
+
+    // Unconfirmed legacy fullAccess falls back to ScopedAutopilot.
+    database
+        .save_preferences(&[
+            ("ai.agentPermissionMode".into(), "\"fullAccess\"".into()),
+            (
+                "ai.agentPermissionFullAccessConfirmed".into(),
+                "false".into(),
+            ),
+        ])
+        .unwrap();
+    assert_eq!(
+        load_default_agent_permission_mode(&database),
+        Mode::ScopedAutopilot
+    );
+
+    // Confirmed fullAccess resolves to Operator.
+    database
+        .save_preferences(&[
+            ("ai.agentPermissionMode".into(), "\"fullAccess\"".into()),
+            (
+                "ai.agentPermissionFullAccessConfirmed".into(),
+                "true".into(),
+            ),
+        ])
+        .unwrap();
+    assert_eq!(
+        load_default_agent_permission_mode(&database),
+        Mode::Operator
+    );
 }

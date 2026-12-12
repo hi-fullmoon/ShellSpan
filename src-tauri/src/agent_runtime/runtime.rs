@@ -1571,6 +1571,7 @@ impl AgentRuntime {
         session_id: &str,
         previous_session_id: &str,
         terminal_session_id: &str,
+        default_permission_mode: super::AgentSessionPermissionMode,
     ) -> Result<AgentSessionSnapshot, String> {
         // Close and start publish terminal ownership under this lock. Do not move
         // a conversation while an old close can still cancel its selected Agents.
@@ -1671,10 +1672,17 @@ impl AgentRuntime {
                         session_id,
                         previous_session_id,
                         target,
+                        replacement,
+                        default_permission_mode,
                     )
                 } else {
-                    self.sessions
-                        .reconnect_terminal(session_id, previous_session_id, target)
+                    self.sessions.reconnect_terminal(
+                        session_id,
+                        previous_session_id,
+                        target,
+                        replacement,
+                        default_permission_mode,
+                    )
                 }
             },
         )
@@ -3753,6 +3761,31 @@ impl AgentRuntime {
         payload: AgentSessionEventPayload,
     ) -> Result<AgentSessionEvent, String> {
         self.sessions.append(session_id, turn_id, step_id, payload)
+    }
+}
+
+#[cfg(test)]
+pub(crate) use super::session::resolve_reconnected_permission_mode;
+
+pub(crate) fn load_default_agent_permission_mode(
+    database: &crate::db::Database,
+) -> super::AgentSessionPermissionMode {
+    let Ok(entries) = database.load_preferences() else {
+        return super::AgentSessionPermissionMode::RequestApproval;
+    };
+    let permission_mode = entries
+        .iter()
+        .find(|(key, _)| key == "ai.agentPermissionMode")
+        .and_then(|(_, value)| serde_json::from_str::<String>(value).ok());
+    let full_access_confirmed = entries
+        .iter()
+        .find(|(key, _)| key == "ai.agentPermissionFullAccessConfirmed")
+        .and_then(|(_, value)| serde_json::from_str::<bool>(value).ok())
+        == Some(true);
+    match permission_mode.as_deref() {
+        Some("requestApproval") => super::AgentSessionPermissionMode::RequestApproval,
+        Some("fullAccess") if full_access_confirmed => super::AgentSessionPermissionMode::Operator,
+        _ => super::AgentSessionPermissionMode::ScopedAutopilot,
     }
 }
 

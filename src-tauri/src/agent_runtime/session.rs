@@ -770,8 +770,17 @@ impl AgentSessionStore {
         session_id: &str,
         previous_session_id: &str,
         target: AgentSessionTarget,
+        same_transport_ancestry: bool,
+        default_permission_mode: AgentSessionPermissionMode,
     ) -> Result<AgentSessionSnapshot, String> {
-        self.reconnect_terminal_inner(session_id, previous_session_id, target, false)
+        self.reconnect_terminal_inner(
+            session_id,
+            previous_session_id,
+            target,
+            same_transport_ancestry,
+            default_permission_mode,
+            false,
+        )
     }
 
     pub(crate) fn reconnect_terminal_settling_orphaned_turn(
@@ -779,8 +788,17 @@ impl AgentSessionStore {
         session_id: &str,
         previous_session_id: &str,
         target: AgentSessionTarget,
+        same_transport_ancestry: bool,
+        default_permission_mode: AgentSessionPermissionMode,
     ) -> Result<AgentSessionSnapshot, String> {
-        self.reconnect_terminal_inner(session_id, previous_session_id, target, true)
+        self.reconnect_terminal_inner(
+            session_id,
+            previous_session_id,
+            target,
+            same_transport_ancestry,
+            default_permission_mode,
+            true,
+        )
     }
 
     fn reconnect_terminal_inner(
@@ -788,6 +806,8 @@ impl AgentSessionStore {
         session_id: &str,
         previous_session_id: &str,
         target: AgentSessionTarget,
+        same_transport_ancestry: bool,
+        default_permission_mode: AgentSessionPermissionMode,
         settle_orphaned_turn: bool,
     ) -> Result<AgentSessionSnapshot, String> {
         let mut inner = self.lock_configured()?;
@@ -798,6 +818,11 @@ impl AgentSessionStore {
         if record.header.target.as_ref() == Some(&target) {
             return record.snapshot();
         }
+        let permission_mode = resolve_reconnected_permission_mode(
+            record.header.permission_mode,
+            same_transport_ancestry,
+            default_permission_mode,
+        );
         let mut descendants = vec![session_id.to_owned()];
         let mut visited = HashSet::new();
         while let Some(parent) = descendants.pop() {
@@ -826,6 +851,7 @@ impl AgentSessionStore {
             AgentSessionEventPayload::SessionTerminalReconnected {
                 previous_session_id: previous_session_id.into(),
                 target,
+                permission_mode: Some(permission_mode),
             },
         ));
         let (events, publisher) = append_payloads_locked(&mut inner, session_id, payloads)?;
@@ -4320,6 +4346,7 @@ fn validate_event_transition(
     if let AgentSessionEventPayload::SessionTerminalReconnected {
         previous_session_id,
         target,
+        ..
     } = &event.payload
     {
         let old = record
@@ -5303,9 +5330,14 @@ fn apply_event(record: &mut AgentSessionRecord, event: &AgentSessionEvent) -> Re
         AgentSessionEventPayload::SessionExecutionSurfaceChanged { surface } => {
             record.header.execution_surface = *surface;
         }
-        AgentSessionEventPayload::SessionTerminalReconnected { target, .. } => {
+        AgentSessionEventPayload::SessionTerminalReconnected {
+            target,
+            permission_mode,
+            ..
+        } => {
             record.header.target = Some(target.clone());
-            record.header.permission_mode = Some(AgentSessionPermissionMode::RequestApproval);
+            record.header.permission_mode =
+                Some(permission_mode.unwrap_or(AgentSessionPermissionMode::RequestApproval));
         }
         AgentSessionEventPayload::SessionProjectRootBound { root } => {
             if let Some(target) = record.header.target.as_mut() {
@@ -5327,6 +5359,29 @@ fn apply_event(record: &mut AgentSessionRecord, event: &AgentSessionEvent) -> Re
         _ => {}
     }
     Ok(())
+}
+
+fn permission_mode_rank(mode: AgentSessionPermissionMode) -> u8 {
+    match mode {
+        AgentSessionPermissionMode::RequestApproval => 0,
+        AgentSessionPermissionMode::ScopedAutopilot => 1,
+        AgentSessionPermissionMode::Operator => 2,
+    }
+}
+
+pub(crate) fn resolve_reconnected_permission_mode(
+    previous: Option<AgentSessionPermissionMode>,
+    same_transport_ancestry: bool,
+    default_mode: AgentSessionPermissionMode,
+) -> AgentSessionPermissionMode {
+    let current = previous.unwrap_or(AgentSessionPermissionMode::RequestApproval);
+    if same_transport_ancestry
+        || permission_mode_rank(current) <= permission_mode_rank(default_mode)
+    {
+        current
+    } else {
+        default_mode
+    }
 }
 
 fn validate_event_payload(event: &AgentSessionEvent) -> Result<(), String> {

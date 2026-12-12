@@ -29,7 +29,13 @@ fn terminal_reconnect_preserves_conversation_and_replays_the_new_target() {
         ..target()
     };
     let after = store
-        .reconnect_terminal("reconnect-agent", "terminal-1", replacement.clone())
+        .reconnect_terminal(
+            "reconnect-agent",
+            "terminal-1",
+            replacement.clone(),
+            false,
+            AgentSessionPermissionMode::RequestApproval,
+        )
         .unwrap();
     assert_eq!(after.header.session_id, before.header.session_id);
     assert_eq!(after.header.task_id, before.header.task_id);
@@ -55,7 +61,13 @@ fn terminal_reconnect_preserves_conversation_and_replays_the_new_target() {
         AgentSurfaceMessage::User { content, .. } if content.contains("Never replay a previous command"))));
     assert_eq!(
         store
-            .reconnect_terminal("reconnect-agent", "terminal-1", replacement)
+            .reconnect_terminal(
+                "reconnect-agent",
+                "terminal-1",
+                replacement,
+                false,
+                AgentSessionPermissionMode::RequestApproval,
+            )
             .unwrap(),
         after
     );
@@ -148,7 +160,13 @@ fn terminal_reconnect_and_continue_preserve_unfinished_task_plan_on_disk() {
         ..target()
     };
     let rebound = store
-        .reconnect_terminal("reconnect-plan", "terminal-1", replacement.clone())
+        .reconnect_terminal(
+            "reconnect-plan",
+            "terminal-1",
+            replacement.clone(),
+            false,
+            AgentSessionPermissionMode::RequestApproval,
+        )
         .unwrap();
     assert_eq!(rebound.task.plan.as_ref(), Some(&plan));
     store.resume("reconnect-plan").unwrap();
@@ -224,10 +242,22 @@ fn terminal_reconnect_rejects_pending_work_and_changed_roots_without_mutation() 
         ..replacement.clone()
     };
     assert!(store
-        .reconnect_terminal("reconnect-agent", "terminal-1", changed_root)
+        .reconnect_terminal(
+            "reconnect-agent",
+            "terminal-1",
+            changed_root,
+            false,
+            AgentSessionPermissionMode::RequestApproval,
+        )
         .is_err());
     assert!(store
-        .reconnect_terminal("reconnect-agent", "unrelated", replacement.clone())
+        .reconnect_terminal(
+            "reconnect-agent",
+            "unrelated",
+            replacement.clone(),
+            false,
+            AgentSessionPermissionMode::RequestApproval,
+        )
         .is_err());
     assert_eq!(store.snapshot("reconnect-agent").unwrap(), before);
     store
@@ -239,13 +269,25 @@ fn terminal_reconnect_rejects_pending_work_and_changed_roots_without_mutation() 
         .unwrap();
     let pending = store.snapshot("reconnect-agent").unwrap();
     assert!(store
-        .reconnect_terminal("reconnect-agent", "terminal-1", replacement.clone())
+        .reconnect_terminal(
+            "reconnect-agent",
+            "terminal-1",
+            replacement.clone(),
+            false,
+            AgentSessionPermissionMode::RequestApproval,
+        )
         .is_err());
     assert_eq!(store.snapshot("reconnect-agent").unwrap(), pending);
     store.cancel("reconnect-agent").unwrap();
     let cancelled = store.snapshot("reconnect-agent").unwrap();
     let rebound = store
-        .reconnect_terminal("reconnect-agent", "terminal-1", replacement.clone())
+        .reconnect_terminal(
+            "reconnect-agent",
+            "terminal-1",
+            replacement.clone(),
+            false,
+            AgentSessionPermissionMode::RequestApproval,
+        )
         .unwrap();
     assert_eq!(rebound.status, cancelled.status);
     assert!(rebound.ended);
@@ -268,7 +310,9 @@ fn terminal_reconnect_rejects_pending_work_and_changed_roots_without_mutation() 
                 session_id: "terminal-3".into(),
                 target_id: "target-3".into(),
                 ..replacement
-            }
+            },
+            false,
+            AgentSessionPermissionMode::RequestApproval,
         )
         .is_err());
     assert_eq!(store.snapshot("reconnect-agent").unwrap(), running);
@@ -331,7 +375,13 @@ fn terminal_reconnect_preserves_pinned_filesystem_scope_for_paths_and_skills() {
         ..original
     };
     store
-        .reconnect_terminal("reconnect-files", "terminal-1", replacement.clone())
+        .reconnect_terminal(
+            "reconnect-files",
+            "terminal-1",
+            replacement.clone(),
+            false,
+            AgentSessionPermissionMode::RequestApproval,
+        )
         .unwrap();
     let scope = file_references::current_bound_scope(&store.all_events("reconnect-files").unwrap())
         .unwrap();
@@ -499,6 +549,8 @@ fn terminal_reconnect_settles_orphaned_interrupted_model_stream_without_replay()
             "reconnect-interrupted",
             "terminal-1",
             replacement.clone(),
+            false,
+            AgentSessionPermissionMode::RequestApproval,
         )
         .unwrap();
     assert_eq!(rebound.header.target, Some(replacement));
@@ -602,11 +654,132 @@ fn terminal_reconnect_does_not_settle_orphaned_turn_with_in_flight_execution() {
         ..target()
     };
     let error = store
-        .reconnect_terminal_settling_orphaned_turn("reconnect-inflight", "terminal-1", replacement)
+        .reconnect_terminal_settling_orphaned_turn(
+            "reconnect-inflight",
+            "terminal-1",
+            replacement,
+            false,
+            AgentSessionPermissionMode::RequestApproval,
+        )
         .unwrap_err();
     assert!(
         error.starts_with("TERMINAL_RECONNECT_RECOVERY_REQUIRED:"),
         "unexpected error: {error}"
     );
     assert_eq!(store.snapshot("reconnect-inflight").unwrap(), before);
+}
+
+#[test]
+fn terminal_reconnect_records_resolved_permission_and_replays_legacy_events() {
+    let (root, store) = configured();
+    store
+        .create(CreateAgentSessionRequest {
+            session_id: "reconnect-preserved".into(),
+            task_id: "reconnect-preserved-task".into(),
+            goal: "Inspect the project".into(),
+            parent_session_id: None,
+            continued_from_session_id: None,
+            target: Some(target()),
+            permission_mode: Some(AgentSessionPermissionMode::Operator),
+            execution_surface: AgentExecutionSurface::Direct,
+            success_criteria: vec![],
+            capability_scope: None,
+            subagent: None,
+        })
+        .unwrap();
+    let replacement = AgentSessionTarget {
+        session_id: "terminal-2".into(),
+        target_id: "target-2".into(),
+        ..target()
+    };
+    // Verified in-place reconnect keeps Operator even when default mode is RequestApproval.
+    let preserved = store
+        .reconnect_terminal(
+            "reconnect-preserved",
+            "terminal-1",
+            replacement.clone(),
+            true,
+            AgentSessionPermissionMode::RequestApproval,
+        )
+        .unwrap();
+    assert_eq!(
+        preserved.header.permission_mode,
+        Some(AgentSessionPermissionMode::Operator)
+    );
+    let restored = AgentSessionStore::default();
+    restored.configure(root.path().to_path_buf()).unwrap();
+    assert_eq!(
+        restored
+            .snapshot("reconnect-preserved")
+            .unwrap()
+            .header
+            .permission_mode,
+        Some(AgentSessionPermissionMode::Operator)
+    );
+
+    // Cold restore without ancestry keeps Operator when user default is Operator,
+    // and caps at ScopedAutopilot when user default is ScopedAutopilot.
+    let cold_same_default = AgentSessionTarget {
+        session_id: "terminal-3".into(),
+        target_id: "target-3".into(),
+        ..replacement.clone()
+    };
+    assert_eq!(
+        store
+            .reconnect_terminal(
+                "reconnect-preserved",
+                "terminal-2",
+                cold_same_default.clone(),
+                false,
+                AgentSessionPermissionMode::Operator,
+            )
+            .unwrap()
+            .header
+            .permission_mode,
+        Some(AgentSessionPermissionMode::Operator)
+    );
+    let cold_capped = AgentSessionTarget {
+        session_id: "terminal-4".into(),
+        target_id: "target-4".into(),
+        ..cold_same_default
+    };
+    assert_eq!(
+        store
+            .reconnect_terminal(
+                "reconnect-preserved",
+                "terminal-3",
+                cold_capped.clone(),
+                false,
+                AgentSessionPermissionMode::ScopedAutopilot,
+            )
+            .unwrap()
+            .header
+            .permission_mode,
+        Some(AgentSessionPermissionMode::ScopedAutopilot)
+    );
+
+    let legacy_replacement = AgentSessionTarget {
+        session_id: "terminal-5".into(),
+        target_id: "target-5".into(),
+        ..cold_capped
+    };
+    let legacy_payload: AgentSessionEventPayload = serde_json::from_value(serde_json::json!({
+        "type": "session/terminal_reconnected",
+        "data": {
+            "previousSessionId": "terminal-4",
+            "target": legacy_replacement,
+        }
+    }))
+    .unwrap();
+    store
+        .append("reconnect-preserved", None, None, legacy_payload)
+        .unwrap();
+    assert_eq!(
+        store
+            .snapshot("reconnect-preserved")
+            .unwrap()
+            .header
+            .permission_mode,
+        Some(AgentSessionPermissionMode::RequestApproval)
+    );
 }

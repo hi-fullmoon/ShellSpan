@@ -111,6 +111,7 @@ pub(super) fn validate_session_lifecycle_payload(event: &AgentSessionEvent) -> R
         Payload::SessionTerminalReconnected {
             previous_session_id,
             target,
+            ..
         } => {
             require_scope(event, false, false)?;
             validate_identifier(previous_session_id, "previousSessionId")?;

@@ -807,6 +807,8 @@ pub(crate) enum AgentSessionEventPayload {
     SessionTerminalReconnected {
         previous_session_id: String,
         target: AgentSessionTarget,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        permission_mode: Option<AgentSessionPermissionMode>,
     },
     #[serde(rename = "session/project_root_bound")]
     SessionProjectRootBound { root: String },
