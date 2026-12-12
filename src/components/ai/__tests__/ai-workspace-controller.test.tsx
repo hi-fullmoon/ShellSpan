@@ -2281,6 +2281,53 @@ it('shares an explicitly frozen cold Session between paths and Skills and never 
   expect(agent.listFileReferences).toHaveBeenCalledWith(cold.summary.id,'',expect.any(AbortSignal));
 });
 
+it('opens the managed sandbox terminal before the first submission of a cold Skills Session', async () => {
+  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+  connectedLocalTerminal();
+  const base = runningAgentView('agent-cold-sandbox', 'terminal-local');
+  const cold: AiSessionView = {
+    ...base,
+    summary: { ...base.summary, status: 'idle' },
+    snapshot: {
+      ...base.snapshot,
+      value: {
+        ...base.snapshot.value,
+        status: 'idle',
+        header: {
+          ...base.snapshot.value.header,
+          executionSurface: 'boundTerminal',
+          target: { kind: 'local', targetId: 'terminal-terminal-local', sessionId: 'terminal-local', localSandboxRequired: 'macNono' },
+        },
+      },
+    },
+  };
+  setNativeRoute('route-default', 'route-model', 7);
+  const previewSpy = vi.spyOn(tauri, 'isLocalAgentSandboxPreview').mockResolvedValue(false);
+  const openSpy = vi.spyOn(tauri, 'invokeOpenLocalSandboxTerminal').mockResolvedValue({
+    sessionId: 'sandbox-term-1', title: 'zsh', host: 'local', port: 0, username: 'local',
+  });
+  const agent = adapter({
+    create: vi.fn(async () => cold),
+    listSkills: vi.fn(async () => ({ sessionId: cold.summary.id, status: 'fresh' as const, revision: null, entries: [], diagnostics: [] })),
+    submit: vi.fn(async (sessionId, input) => ({ sessionId: sessionId!, mode: input.mode, clientOperationId: input.clientOperationId })),
+  });
+  try {
+    const { result } = renderHook(() => useAiSessionController({ scope: 'terminal', adapter: agent }));
+    await waitFor(() => expect(result.current.canSubmitAgent).toBe(true));
+    await act(async () => { await result.current.listSkills('/chosen'); });
+    expect(openSpy).not.toHaveBeenCalled();
+    act(() => { result.current.setDraft('create a skill'); result.current.submit('primary'); });
+    await waitFor(() => expect(agent.submit).toHaveBeenCalledWith(cold.summary.id, expect.anything()));
+    expect(openSpy).toHaveBeenCalledWith(cold.summary.id, 120, 30, undefined);
+    expect(agent.create).toHaveBeenCalledTimes(1);
+    expect(useTerminalStore.getState().sessions.find((session) => session.sessionId === 'sandbox-term-1')?.title)
+      .toBe(t('terminal.sandbox.tabTitle', { shell: 'zsh' }));
+  } finally {
+    openSpy.mockRestore();
+    previewSpy.mockRestore();
+  }
+});
+
 it('freezes the current interactive shell directory for the first path query', async () => {
   connectedTerminal();
   const cold = runningAgentView();

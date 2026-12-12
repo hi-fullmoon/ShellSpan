@@ -167,8 +167,10 @@ export function useTerminalAgentExecution(
     || windowsPowerShell7Fallback
     || terminalIntegrationUnavailable
     ? 'direct'
+    // A sandbox session opens a dedicated PTY tab for visible commands, so it
+    // stays Direct until the user explicitly picks Visible command here.
     : localSandboxSupportsVisiblePty && !preference?.surfaceExplicit
-      ? 'boundTerminal'
+      ? 'direct'
       : preference?.surface ?? defaultSurface;
   const reconnectingSurface = terminal?.reconnecting ? preference?.reconnectingSurface : undefined;
   return {

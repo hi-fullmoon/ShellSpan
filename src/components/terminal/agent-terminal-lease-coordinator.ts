@@ -10,6 +10,7 @@ import {
   invokeTakeoverAgentTerminal,
 } from '@/lib/ipc/tauri';
 import { createLogger } from '@/lib/logger';
+import { findManagedSandboxTerminal } from '@/lib/terminal/sandbox-terminal';
 import { terminalRegistry, type TerminalController } from './registry/terminal-registry';
 import { agentTerminalLeaseState, type AgentTerminalLeaseView } from './agent-terminal-lease-state';
 import type { AgentSessionEvent, AgentTerminalLeaseEvent, LiveTerminalManualHandoff, TerminalManualHandoff } from '@/types/agent-session';
@@ -61,6 +62,10 @@ export async function refreshTerminalIntegrationState(sessionId: string): Promis
   } catch (error) {
     logger.warn(`Failed to read terminal integration state ${sessionId}`, error);
   }
+}
+
+function isManagedSandboxTerminalOf(sessionId: string, agentSessionId: string): boolean {
+  return findManagedSandboxTerminal(agentSessionId)?.sessionId === sessionId;
 }
 
 interface ActiveLeaseResources {
@@ -602,9 +607,13 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
       }
 
       const frozenSurface = turnSurfaces.get(lease.agentSessionId);
+      // The backend only routes a sandbox Agent to its own managed PTY. A restart
+      // replaces that PTY mid-turn, so the frozen surface follows the lease.
+      const leaseInOwnSandbox = isManagedSandboxTerminalOf(lease.sessionId, lease.agentSessionId);
       if (
         currentTurns.has(lease.agentSessionId)
         && (!frozenSurface || frozenSurface.sessionId !== lease.sessionId)
+        && !leaseInOwnSandbox
       ) {
         try {
           await invokeAgentTerminalLeaseReady({
@@ -693,7 +702,7 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
       };
       activeLeases.set(lease.sessionId, active);
       turnSurfaces.set(lease.agentSessionId, {
-        sessionId: frozenSurface?.sessionId ?? lease.sessionId,
+        sessionId: leaseInOwnSandbox ? lease.sessionId : (frozenSurface?.sessionId ?? lease.sessionId),
         operationId: lease.operationId,
         ...(currentTurns.get(lease.agentSessionId)
           ? { turnId: currentTurns.get(lease.agentSessionId) }
@@ -876,7 +885,11 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
             parentId = parent.header.parentSessionId;
           }
           rootSessionOwners.set(event.sessionId, rootAgentSessionId);
-          const sessionId = snapshot.header.target?.sessionId;
+          // macOS sandbox sessions run visible commands in their managed sandbox PTY,
+          // never in the source terminal recorded on the target.
+          const sessionId = snapshot.header.target?.localSandboxRequired === 'macNono'
+            ? findManagedSandboxTerminal(event.sessionId)?.sessionId
+            : snapshot.header.target?.sessionId;
           if (sessionId) {
             const current = agentTerminalLeaseState.get(sessionId);
             if (current?.agentSessionId === event.sessionId && current.rootAgentSessionId !== rootAgentSessionId) {

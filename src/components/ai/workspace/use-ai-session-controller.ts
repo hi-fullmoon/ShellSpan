@@ -1114,6 +1114,16 @@ export function useAiSessionController({
         frozenInput = base;
         const cold = payload.sessionId === null ? await coldSkillSession.current : null;
         if (cold) queue.bindSession(cold.summary.id);
+        if (
+          cold
+          && cold.snapshot.value.header.target?.localSandboxRequired === 'macNono'
+          && cold.snapshot.value.header.executionSurface === 'boundTerminal'
+        ) {
+          await ensureManagedSandboxTerminal(cold.summary.id, {
+            insertAfterId: activeTerminalId ?? undefined,
+            formatTitle: (shell) => t('terminal.sandbox.tabTitle', { shell }),
+          });
+        }
         const create = await creating;
         if (
           payload.sessionId === null

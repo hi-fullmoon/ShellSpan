@@ -18,7 +18,7 @@ import type {
   AgentSessionSnapshot,
   AgentTerminalLeaseEvent,
 } from '@/types/agent-session';
-import type { TerminalIntegrationStateEvent } from '@/types';
+import type { SessionPtyInfo, TerminalIntegrationStateEvent } from '@/types';
 import {
   invokeGetAgentRuntimeSession,
   invokeAgentTerminalLeaseReady,
@@ -555,6 +555,130 @@ describe('TerminalControllerLayer', () => {
     await expect(controller.writeUserInput('blocked between commands')).resolves.toBe(false);
     coordinator.handleSession(turnEvent('turn/end'));
     await expect(controller.writeUserInput('accepted after turn')).resolves.toBe(true);
+    coordinator.dispose();
+  });
+
+  it('binds a macOS sandbox turn to its managed sandbox terminal instead of the source terminal', async () => {
+    const sourceController = seedController('source-local');
+    const sandboxController = seedController('sandbox-pty');
+    act(() => {
+      addSession('source-local');
+      useTerminalStore.getState().addSession({
+        sessionId: 'sandbox-pty', title: 'sandbox-pty', host: 'local', port: 0, username: 'u',
+        ptyInfo: {
+          sandboxBinding: { agentSessionId: 'agent-1' },
+        } as SessionPtyInfo,
+      });
+      useTerminalStore.getState().setStatus('source-local', { sessionId: 'source-local', status: 'connected' });
+      useTerminalStore.getState().setStatus('sandbox-pty', { sessionId: 'sandbox-pty', status: 'connected' });
+    });
+    vi.mocked(invokeGetAgentRuntimeSession).mockResolvedValue({
+      header: {
+        taskId: 'task-1',
+        executionSurface: 'boundTerminal',
+        target: { sessionId: 'source-local', localSandboxRequired: 'macNono' },
+      },
+    } as AgentSessionSnapshot);
+    const coordinator = createAgentTerminalLeaseCoordinator();
+
+    coordinator.handleSession(turnEvent('turn/start'));
+    await vi.waitFor(() => expect(agentTerminalLeaseState.get('sandbox-pty')).toMatchObject({
+      terminalOwned: false,
+      operationId: 'turn:turn-1',
+    }));
+    expect(agentTerminalLeaseState.get('source-local')).toBeUndefined();
+    await expect(sourceController.writeUserInput('source stays usable')).resolves.toBe(true);
+    await expect(sandboxController.writeUserInput('sandbox locked for the turn')).resolves.toBe(false);
+
+    await coordinator.handle(leaseEvent('operation-1', 'acquired', { sessionId: 'sandbox-pty' }).payload);
+    expect(invokeAgentTerminalLeaseReady).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 'sandbox-pty',
+      operationId: 'operation-1',
+      terminalConnected: true,
+    }));
+    expect(agentTerminalLeaseState.get('sandbox-pty')).toMatchObject({ operationId: 'operation-1' });
+
+    coordinator.handleSession(turnEvent('turn/end'));
+    coordinator.dispose();
+  });
+
+  it('moves a macOS sandbox turn to the replacement PTY after a mid-turn restart', async () => {
+    seedController('source-local');
+    seedController('sandbox-pty');
+    const replacementController = seedController('sandbox-pty-2');
+    const addSandbox = (id: string) => {
+      useTerminalStore.getState().addSession({
+        sessionId: id, title: id, host: 'local', port: 0, username: 'u',
+        ptyInfo: { sandboxBinding: { agentSessionId: 'agent-1' } } as SessionPtyInfo,
+      });
+      useTerminalStore.getState().setStatus(id, { sessionId: id, status: 'connected' });
+    };
+    act(() => {
+      addSession('source-local');
+      addSandbox('sandbox-pty');
+    });
+    vi.mocked(invokeGetAgentRuntimeSession).mockResolvedValue({
+      header: {
+        taskId: 'task-1',
+        executionSurface: 'boundTerminal',
+        target: { sessionId: 'source-local', localSandboxRequired: 'macNono' },
+      },
+    } as AgentSessionSnapshot);
+    const coordinator = createAgentTerminalLeaseCoordinator();
+    coordinator.handleSession(turnEvent('turn/start'));
+    await vi.waitFor(() => expect(agentTerminalLeaseState.get('sandbox-pty')).toBeDefined());
+
+    act(() => {
+      addSandbox('sandbox-pty-2');
+      useTerminalStore.getState().removeSession('sandbox-pty');
+    });
+    await coordinator.handle(leaseEvent('operation-2', 'acquired', { sessionId: 'sandbox-pty-2' }).payload);
+
+    expect(invokeAgentTerminalLeaseReady).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 'sandbox-pty-2',
+      operationId: 'operation-2',
+      terminalConnected: true,
+    }));
+    expect(agentTerminalLeaseState.get('sandbox-pty-2')).toMatchObject({ operationId: 'operation-2' });
+    expect(agentTerminalLeaseState.get('sandbox-pty')).toBeUndefined();
+    await coordinator.handle(leaseEvent('operation-2', 'released', { sessionId: 'sandbox-pty-2' }).payload);
+    await expect(replacementController.writeUserInput('still locked until turn end')).resolves.toBe(false);
+    coordinator.handleSession(turnEvent('turn/end'));
+    await expect(replacementController.writeUserInput('accepted after turn')).resolves.toBe(true);
+    coordinator.dispose();
+  });
+
+  it('accepts a macOS sandbox lease when the sandbox PTY opened after turn start', async () => {
+    seedController('source-local');
+    seedController('sandbox-pty');
+    act(() => addSession('source-local'));
+    vi.mocked(invokeGetAgentRuntimeSession).mockResolvedValue({
+      header: {
+        taskId: 'task-1',
+        executionSurface: 'boundTerminal',
+        target: { sessionId: 'source-local', localSandboxRequired: 'macNono' },
+      },
+    } as AgentSessionSnapshot);
+    const coordinator = createAgentTerminalLeaseCoordinator();
+    coordinator.handleSession(turnEvent('turn/start'));
+    await vi.waitFor(() => expect(invokeGetAgentRuntimeSession).toHaveBeenCalled());
+    expect(agentTerminalLeaseState.get('source-local')).toBeUndefined();
+
+    act(() => {
+      useTerminalStore.getState().addSession({
+        sessionId: 'sandbox-pty', title: 'sandbox-pty', host: 'local', port: 0, username: 'u',
+        ptyInfo: { sandboxBinding: { agentSessionId: 'agent-1' } } as SessionPtyInfo,
+      });
+      useTerminalStore.getState().setStatus('sandbox-pty', { sessionId: 'sandbox-pty', status: 'connected' });
+    });
+    await coordinator.handle(leaseEvent('operation-1', 'acquired', { sessionId: 'sandbox-pty' }).payload);
+
+    expect(invokeAgentTerminalLeaseReady).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 'sandbox-pty',
+      operationId: 'operation-1',
+      terminalConnected: true,
+    }));
+    coordinator.handleSession(turnEvent('turn/end'));
     coordinator.dispose();
   });
 

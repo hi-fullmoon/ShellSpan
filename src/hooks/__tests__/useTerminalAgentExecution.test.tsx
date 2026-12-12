@@ -93,7 +93,7 @@ describe('useTerminalAgentExecution', () => {
     expect(result.current.localSandboxKind).toBeUndefined();
   });
 
-  it('defaults macOS local sandbox with visible PTY support to boundTerminal while respecting explicit direct preference', async () => {
+  it('defaults macOS local sandbox with visible PTY support to direct while respecting an explicit visible command choice', async () => {
     invokeLocalSandboxStatus.mockResolvedValue({
       supported: true,
       supportsVisiblePty: true,
@@ -101,7 +101,7 @@ describe('useTerminalAgentExecution', () => {
     });
     useAiSettingsStore.setState({
       agentSandboxEnabled: true,
-      agentExecutionSurface: 'direct',
+      agentExecutionSurface: 'boundTerminal',
     });
 
     const session: TerminalSession = {
@@ -120,14 +120,14 @@ describe('useTerminalAgentExecution', () => {
       expect(result.current.sandboxChecking).toBe(false);
       expect(result.current.localSandboxSupportsVisiblePty).toBe(true);
     });
-    expect(result.current.creationSurface).toBe('boundTerminal');
-    expect(result.current.executionSurface).toBe('boundTerminal');
-
-    act(() => {
-      useAgentPermissionStore.getState().setExecutionSurface(session.sessionId, 'direct');
-    });
     expect(result.current.creationSurface).toBe('direct');
     expect(result.current.executionSurface).toBe('direct');
+
+    act(() => {
+      useAgentPermissionStore.getState().setExecutionSurface(session.sessionId, 'boundTerminal');
+    });
+    expect(result.current.creationSurface).toBe('boundTerminal');
+    expect(result.current.executionSurface).toBe('boundTerminal');
   });
 
   it('allows opting out of local sandbox for a new session while preserving canToggleLocalSandbox', async () => {
