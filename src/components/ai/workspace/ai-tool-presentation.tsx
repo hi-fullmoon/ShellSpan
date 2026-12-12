@@ -1138,9 +1138,11 @@ function ReadSurface({ node, showCopyActions, showInput, scrollable, headerActio
   const preview = bounded(output);
   const lines = preview.split('\n');
   const viewportRef = useRef<HTMLPreElement>(null);
+  // The row summary already shows the path; a metadata-only result needs no repeated title.
+  const showHeader = Boolean(headerAction) || (showInput && !metadataSummary);
   return (
     <div className="ai-read-block my-1 ml-1 min-w-0 max-w-[calc(100%-4px)] overflow-hidden" data-ai-tool-view="read">
-      {(showInput || Boolean(headerAction)) && (
+      {showHeader && (
         <ToolSurfaceHeader title={label}>
           {headerAction}
         </ToolSurfaceHeader>
@@ -1148,7 +1150,7 @@ function ReadSurface({ node, showCopyActions, showInput, scrollable, headerActio
       <div className="ai-tool-content-region relative min-w-0" data-ai-copy-region>
         {showCopyActions && output && <AiToolCopyButton text={output} label={t('ai.workspace.tool.copyOutput')} className="top-1 right-3.5" />}
         {metadataSummary ? (
-          <div className="px-3.5 pt-1 pb-3 text-xs text-muted-foreground" data-ai-read-metadata="">
+          <div className={cn('px-3.5 pb-3 text-xs text-muted-foreground', showHeader ? 'pt-1' : 'pt-3')} data-ai-read-metadata="">
             {metadataSummary}
           </div>
         ) : emptyNotice ? (
@@ -2528,7 +2530,11 @@ function IoSurface({ node, showCopyActions, scrollable, showInput = true, header
 
 function TrashSurface({ node, showCopyActions, scrollable, showInput, headerAction }: { readonly node: ToolNode; readonly showCopyActions: boolean; readonly scrollable: boolean; readonly showInput: boolean; readonly headerAction?: ReactNode }) {
   if (node.state !== 'succeeded') return <IoSurface node={node} compact={false} showCopyActions={showCopyActions} scrollable={scrollable} showInput={showInput} headerAction={headerAction} />;
-  return <AiTrashRecoveryNotice />;
+  return (
+    <div className="my-1 ml-1 min-w-0 max-w-[calc(100%-4px)]" data-ai-tool-view="trash">
+      <AiTrashRecoveryNotice />
+    </div>
+  );
 }
 
 export function AiTrashRecoveryNotice() {

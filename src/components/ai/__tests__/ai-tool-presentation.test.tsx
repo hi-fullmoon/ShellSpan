@@ -381,6 +381,9 @@ describe('AI tool presentation', () => {
     expect(screen.getByText(locale === 'zh-CN'
       ? '已移入系统回收站。请在系统回收站中恢复；当前不支持应用内一键撤销。'
       : 'Moved to the system trash. Restore it there; in-app undo is not available.')).toBeVisible();
+    const trashSurface = document.querySelector('[data-ai-tool-view="trash"]');
+    expect(trashSurface).toHaveClass('my-1', 'ml-1', 'min-w-0', 'max-w-[calc(100%-4px)]');
+    expect(trashSurface?.querySelector('[data-slot="alert"]')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /撤销删除|Undo deletion/u })).not.toBeInTheDocument();
   });
 
@@ -794,6 +797,8 @@ describe('AI tool presentation', () => {
     expect(container.querySelector('[data-ai-read-metadata]')).toHaveTextContent(
       locale === 'zh-CN' ? '仅读取元信息 · 2.0 KB · 二进制 · 0644' : 'Metadata only · 2.0 KB · Binary · 0644',
     );
+    expect(container.querySelector('[data-ai-tool-view="read"] .ai-tool-surface-header')).not.toBeInTheDocument();
+    expect(container.querySelector('[data-ai-read-metadata]')).toHaveClass('pt-3');
     expect(container.textContent).not.toContain('"encoding"');
 
     rerender(<AiToolExpandedContent node={{
