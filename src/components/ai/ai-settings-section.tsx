@@ -729,7 +729,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
         >
           <Button
             className="w-full @min-[32rem]:w-auto"
-            variant="destructiveSoft"
+            variant="soft"
             size="sm"
             disabled={agentActionBusy}
             onClick={() => setClearAgentOpen(true)}

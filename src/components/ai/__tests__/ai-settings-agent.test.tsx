@@ -188,7 +188,9 @@ describe('Agent Session settings', () => {
 
   it('cancels then archives sessions through the typed runtime commands', async () => {
     render(<AiSettingsSection />);
-    fireEvent.click(screen.getByRole('button', { name: 'settings.ai.agent.clearSessions' }));
+    const triggerButton = screen.getByRole('button', { name: 'settings.ai.agent.clearSessions' });
+    expect(triggerButton).toHaveAttribute('data-variant', 'soft');
+    fireEvent.click(triggerButton);
     const confirmButton = screen.getByRole('button', { name: 'settings.ai.agent.clearConfirm' });
     const cancelButton = screen.getByRole('button', { name: 'common.cancel' });
     const dialog = screen.getByRole('alertdialog');
