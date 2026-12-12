@@ -815,9 +815,9 @@ export function AiComposerSeat({
                   }}
                 />
                 {mode === 'ask' ? (
-                  <span className="ai-composer-mode-note flex min-w-0 items-center gap-[4px] overflow-hidden text-ellipsis whitespace-nowrap">
+                  <span className="ai-composer-mode-note flex min-w-0 items-center gap-1 overflow-hidden">
                     <ShieldCheckIcon aria-hidden="true" />
-                    {t('ai.workbench.capabilityNote')}
+                    <span className="min-w-0 truncate">{t('ai.workbench.capabilityNote')}</span>
                   </span>
                 ) : permissionControl}
                 {mode === 'agent' && executionSurfaceControl}
