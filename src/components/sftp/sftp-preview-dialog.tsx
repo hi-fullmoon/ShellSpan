@@ -700,14 +700,14 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDivElement>(null);
   const [wrap, setWrap] = useState(false);
-  const [showLineNumbers, setShowLineNumbers] = useState(false);
+  const [showLineNumbers, setShowLineNumbers] = useState(true);
   const [maximized, setMaximized] = useState(false);
   const [showSwitchSpinner, setShowSwitchSpinner] = useState(false);
 
   useEffect(() => {
     if (!open) {
       setWrap(false);
-      setShowLineNumbers(false);
+      setShowLineNumbers(true);
       setMaximized(false);
     }
   }, [open]);

@@ -30,6 +30,14 @@ const toBase64 = (bytes: Uint8Array): string => {
   return btoa(binary);
 };
 
+const getPreviewSourceText = (): string => {
+  const pre = document.querySelector('pre');
+  if (pre) return pre.textContent ?? '';
+  return Array.from(document.querySelectorAll('[data-slot="sftp-preview-line-numbers"] code'))
+    .map((node) => node.textContent ?? '')
+    .join('\n');
+};
+
 describe('SftpPreviewDialog', () => {
   it('confirms text copying inside the toolbar and resets for another file', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -84,7 +92,8 @@ describe('SftpPreviewDialog', () => {
     expect(screen.getByText('readme.txt')).toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'readme.txt' })).toHaveAccessibleDescription('/srv/readme.txt');
     expect(screen.getByText('2 lines')).toBeInTheDocument();
-    expect(document.querySelector('pre')).toHaveTextContent(/first\s+second/);
+    expect(getPreviewSourceText()).toMatch(/first\s+second/);
+    expect(Array.from(document.querySelectorAll('[data-slot="sftp-preview-line-number"]')).map((node) => node.textContent)).toEqual(['1', '2']);
     const metadata = document.querySelector('[data-slot="dialog-header"] [data-slot="sftp-preview-metadata"]');
     const typeBadge = metadata?.querySelector('[data-variant="secondary"]');
     expect(typeBadge).toHaveTextContent(/^TXT$/);
@@ -143,14 +152,14 @@ describe('SftpPreviewDialog', () => {
       />,
     );
 
-    expect(document.querySelector('pre')?.textContent).toBe(source);
+    expect(getPreviewSourceText()).toBe(source);
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
     expect(document.querySelector('[data-slot="sftp-preview-metadata"]')).toHaveTextContent('JSON');
     expect(screen.getByRole('button', { name: 'sftp.preview.copyContent' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.toggleWrap' }));
-    expect(document.querySelector('pre')).toHaveClass('whitespace-pre-wrap');
-    expect(document.querySelector('pre')?.textContent).toBe(source);
+    expect(document.querySelector('[data-slot="sftp-preview-line-numbers"] code')).toHaveClass('whitespace-pre-wrap');
+    expect(getPreviewSourceText()).toBe(source);
   });
 
   it('labels readable files without an extension by their preview kind', () => {
@@ -166,7 +175,7 @@ describe('SftpPreviewDialog', () => {
 
     expect(document.querySelector('[data-slot="sftp-preview-metadata"]')).toHaveTextContent('sftp.preview.kind.text');
     expect(screen.queryByText('sftp.preview.kind.unavailable')).not.toBeInTheDocument();
-    expect(document.querySelector('pre')?.textContent).toBe(source);
+    expect(getPreviewSourceText()).toBe(source);
   });
 
   it('renders a ZIP archive as a file listing', () => {
@@ -412,7 +421,7 @@ describe('SftpPreviewDialog', () => {
     );
 
     expect(screen.getByText('sftp.preview.partial')).toBeInTheDocument();
-    expect(document.querySelector('pre')).toHaveTextContent(/first\s+second/);
+    expect(getPreviewSourceText()).toMatch(/first\s+second/);
   });
 
   it('changes the image layout size instead of applying a transform when zooming', () => {
@@ -569,9 +578,18 @@ describe('SftpPreviewDialog', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.toggleLineNumbers' }));
+    const lineNumbersButton = screen.getByRole('button', { name: 'sftp.preview.toggleLineNumbers' });
+    expect(lineNumbersButton).toHaveAttribute('aria-pressed', 'true');
     const lineNumbers = Array.from(document.querySelectorAll('[data-slot="sftp-preview-line-number"]')).map((node) => node.textContent);
     expect(lineNumbers).toEqual(['1', '2', '3']);
+
+    fireEvent.click(lineNumbersButton);
+    expect(lineNumbersButton).toHaveAttribute('aria-pressed', 'false');
+    expect(document.querySelectorAll('[data-slot="sftp-preview-line-number"]')).toHaveLength(0);
+
+    fireEvent.click(lineNumbersButton);
+    expect(lineNumbersButton).toHaveAttribute('aria-pressed', 'true');
+    expect(Array.from(document.querySelectorAll('[data-slot="sftp-preview-line-number"]')).map((node) => node.textContent)).toEqual(['1', '2', '3']);
 
     fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.findInFile' }));
     const searchInput = screen.getByRole('searchbox', { name: 'sftp.preview.findInFile' });
@@ -658,6 +676,8 @@ describe('SftpPreviewDialog', () => {
     );
 
     expect(document.querySelector('[data-slot="sftp-preview-language"]')).toHaveTextContent('TypeScript');
+    expect(screen.getByRole('button', { name: 'sftp.preview.toggleLineNumbers' })).toHaveAttribute('aria-pressed', 'true');
+    expect(document.querySelectorAll('[data-slot="sftp-preview-line-number"]')).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.toggleLineNumbers' }));
     fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.toggleWrap' }));
     fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.maximize' }));
@@ -671,10 +691,22 @@ describe('SftpPreviewDialog', () => {
       />,
     );
 
-    expect(screen.getByRole('button', { name: 'sftp.preview.toggleLineNumbers' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'sftp.preview.toggleLineNumbers' })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByRole('button', { name: 'sftp.preview.toggleWrap' })).toHaveAttribute('aria-pressed', 'true');
-    expect(document.querySelectorAll('[data-slot="sftp-preview-line-number"]')).toHaveLength(3);
+    expect(document.querySelectorAll('[data-slot="sftp-preview-line-number"]')).toHaveLength(0);
     expect(screen.getByRole('dialog')).toHaveAttribute('data-maximized', 'true');
+
+    rerender(<SftpPreviewDialog open={false} onClose={vi.fn()} />);
+    rerender(
+      <SftpPreviewDialog
+        open
+        content={response({ path: '/srv/b.ts', name: 'b.ts', content: 'export const c = 3;\nexport const d = 4;\n' })}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'sftp.preview.toggleLineNumbers' })).toHaveAttribute('aria-pressed', 'true');
+    expect(document.querySelectorAll('[data-slot="sftp-preview-line-number"]')).toHaveLength(3);
   });
 
   it('shows a focused error state with retry and omits loading badge for extensionless targets', () => {
@@ -882,17 +914,24 @@ describe('SftpPreviewDialog', () => {
     const toolbarRow = document.querySelector('[data-slot="sftp-preview-toolbar"] > div');
     expect(toolbarRow).toHaveClass('px-3');
     expect(toolbarRow).not.toHaveClass('px-4', '@min-xl/preview:px-6');
-    expect(document.querySelector('pre')).toHaveClass('px-3');
+    expect(document.querySelector('[data-slot="sftp-preview-line-numbers"] code')).toHaveClass('px-3');
 
     const lineNumbersButton = screen.getByRole('button', { name: 'sftp.preview.toggleLineNumbers' });
     const wrapButton = screen.getByRole('button', { name: 'sftp.preview.toggleWrap' });
     const formatButton = screen.getByRole('button', { name: 'sftp.preview.formatJson' });
     const findButton = screen.getByRole('button', { name: 'sftp.preview.findInFile' });
 
-    for (const button of [lineNumbersButton, wrapButton, formatButton, findButton]) {
+    expect(lineNumbersButton).toHaveAttribute('aria-pressed', 'true');
+    expect(lineNumbersButton).toHaveClass('bg-primary/12', 'text-primary');
+    for (const button of [wrapButton, formatButton, findButton]) {
       expect(button).toHaveAttribute('aria-pressed', 'false');
       expect(button).not.toHaveClass('bg-primary/12');
     }
+
+    fireEvent.click(lineNumbersButton);
+    expect(lineNumbersButton).toHaveAttribute('aria-pressed', 'false');
+    expect(lineNumbersButton).not.toHaveClass('bg-primary/12');
+    expect(document.querySelector('pre')).toHaveClass('px-3');
 
     fireEvent.click(lineNumbersButton);
     fireEvent.click(wrapButton);
@@ -927,5 +966,41 @@ describe('SftpPreviewDialog', () => {
     fireEvent.click(checkerboardButton);
     expect(checkerboardButton).toHaveAttribute('aria-pressed', 'true');
     expect(checkerboardButton).toHaveClass('bg-primary/12', 'text-primary');
+  });
+
+  it('uses default-width scrollbars with extended minimum thumb length in text previews', async () => {
+    render(
+      <SftpPreviewDialog
+        open
+        content={response({ path: '/srv/pnpm-lock.yaml', name: 'pnpm-lock.yaml', content: 'a: 1\nb: 2' })}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const scrollArea = document.querySelector('[data-slot="sftp-preview-surface"] [data-slot="scroll-area"]');
+    const viewport = scrollArea?.querySelector('[data-slot="scroll-area-viewport"]');
+    expect(viewport).not.toBeNull();
+    Object.defineProperties(viewport!, {
+      clientHeight: { configurable: true, value: 400 },
+      scrollHeight: { configurable: true, value: 40000 },
+      clientWidth: { configurable: true, value: 600 },
+      scrollWidth: { configurable: true, value: 1200 },
+    });
+    fireEvent.scroll(viewport!);
+
+    await waitFor(() => {
+      const verticalScrollbar = scrollArea?.querySelector('[data-slot="scroll-area-scrollbar"][data-orientation="vertical"]');
+      const horizontalScrollbar = scrollArea?.querySelector('[data-slot="scroll-area-scrollbar"][data-orientation="horizontal"]');
+      expect(verticalScrollbar).toHaveClass('w-2.5', 'p-0.5');
+      expect(verticalScrollbar).not.toHaveClass('w-1');
+      expect(horizontalScrollbar).toHaveClass('h-2.5', 'p-0.5');
+      expect(horizontalScrollbar).not.toHaveClass('h-1');
+    });
+
+    expect(scrollArea).toHaveClass(
+      '[&>[data-slot=scroll-area-scrollbar][data-orientation=vertical]]:py-2',
+      '[&>[data-slot=scroll-area-scrollbar][data-orientation=vertical]>[data-slot=scroll-area-thumb]]:my-1',
+      '[&>[data-slot=scroll-area-scrollbar][data-orientation=vertical]>[data-slot=scroll-area-thumb]]:before:-inset-y-2.5',
+    );
   });
 });

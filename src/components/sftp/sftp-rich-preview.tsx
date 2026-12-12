@@ -369,7 +369,7 @@ function TextPreviewBody({
   lineCount,
   fileName,
   wrap,
-  showLineNumbers = false,
+  showLineNumbers = true,
   showFind = false,
   findQuery = '',
   caseSensitive = false,
@@ -565,7 +565,7 @@ function useTextPreviewControls(
   preferences?: TextPreviewPreferences,
 ) {
   const [localWrap, setLocalWrap] = useState(false);
-  const [localShowLineNumbers, setLocalShowLineNumbers] = useState(false);
+  const [localShowLineNumbers, setLocalShowLineNumbers] = useState(true);
   const [showFind, setShowFind] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [caseSensitive, setCaseSensitive] = useState(false);

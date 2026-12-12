@@ -130,11 +130,11 @@ try {
               await dialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
               if (!image) {
                 const code = dialog.locator('code[data-highlighted="true"]');
-                await code.waitFor({ timeout: 15000 });
-                assert.equal(await code.textContent(), file.content, 'Highlighting preserves the source exactly');
+                await code.first().waitFor({ timeout: 15000 });
+                assert.equal(await code.evaluateAll(nodes => nodes.map(node => node.textContent).join('\n')), file.content, 'Highlighting preserves the source exactly');
                 assert.equal(await code.locator('script, img, iframe').count(), 0, 'Source markup is never rendered as live elements');
                 const token = code.locator(json ? '.hljs-attr' : '.hljs-keyword').first();
-                assert.notEqual(await token.evaluate(element => getComputedStyle(element).color), await code.evaluate(element => getComputedStyle(element).color), 'Syntax tokens have a visible theme color');
+                assert.notEqual(await token.evaluate(element => getComputedStyle(element).color), await code.first().evaluate(element => getComputedStyle(element).color), 'Syntax tokens have a visible theme color');
                 assert.equal(await token.evaluate(element => getComputedStyle(element).userSelect), 'text', 'Highlighted tokens remain selectable');
                 if (!json) assert.ok(await code.locator('.hljs-tag').count() > 0, 'TSX includes JSX highlighting');
               }
@@ -296,7 +296,7 @@ try {
               for (const action of actions) {
                 await page.mouse.move(0, 0);
                 const button = dialog.getByRole('button', { name: labels[action], exact: true });
-                await waitForBackground(button, false);
+                await waitForBackground(button, action === 'lineNumbers');
                 assert.equal(await button.evaluate(element => getComputedStyle(element).borderTopWidth), '0px', `${action} has no persistent border`);
                 const bounds = await button.boundingBox();
                 assert.equal(bounds.width, 24, `${action} uses the shared icon button width`);
@@ -347,15 +347,19 @@ try {
                 await reset.click();
                 assert.equal((await picture.boundingBox()).width, baseline.width);
               } else {
-                assert.equal(await contentViewport.locator('pre').evaluate(element => getComputedStyle(element).paddingTop), '8px',
+                assert.equal(await contentViewport.locator('[data-slot="sftp-preview-line-numbers"]').evaluate(element => getComputedStyle(element).paddingTop), '8px',
                   'The first code line has 8px of space inside the preview');
                 const lineCount = file.content.split('\n').length;
                 assert.ok(await toolbar.getByText(locale === 'zh-CN' ? `${lineCount} 行` : `${lineCount} lines`, { exact: true }).isVisible());
                 const wrap = dialog.getByRole('button', { name: labels.wrap, exact: true });
-                const highlightedBeforeWrap = await dialog.locator('code').innerHTML();
+                const highlightedBeforeWrap = await dialog.locator('code').evaluateAll(nodes => nodes.map(node => node.innerHTML));
                 const workersBeforeWrap = workerCount;
                 if (json) {
-                  assert.equal(await dialog.locator('pre').textContent(), file.content, 'JSON preserves the original indentation and content');
+                  assert.equal(
+                    await dialog.locator('[data-slot="sftp-preview-line-numbers"] code').evaluateAll(nodes => nodes.map(node => node.textContent).join('\n')),
+                    file.content,
+                    'JSON preserves the original indentation and content',
+                  );
                   assert.equal(await dialog.getByRole('table').count(), 0, 'JSON opens as source instead of a table');
                   assert.equal(await dialog.getByRole('tab').count(), 0, 'JSON needs no preview/source tab switch');
                 }
@@ -368,8 +372,8 @@ try {
                 await waitForBackground(wrap, true);
                 await page.mouse.move(0, 0);
                 await waitForBackground(wrap, true);
-                assert.ok(await dialog.locator('pre').evaluate(element => getComputedStyle(element).whiteSpace === 'pre-wrap'));
-                assert.equal(await dialog.locator('code').innerHTML(), highlightedBeforeWrap, 'Wrapping preserves the highlighted tokens');
+                assert.ok(await dialog.locator('[data-slot="sftp-preview-line-numbers"] code').first().evaluate(element => getComputedStyle(element).whiteSpace === 'pre-wrap'));
+                assert.deepEqual(await dialog.locator('code').evaluateAll(nodes => nodes.map(node => node.innerHTML)), highlightedBeforeWrap, 'Wrapping preserves the highlighted tokens');
                 assert.equal(workerCount, workersBeforeWrap, 'Wrapping does not start another highlighting worker');
                 const headerBefore = await dialog.locator('[data-slot="dialog-header"]').boundingBox();
                 const viewport = dialog.locator('[data-slot="scroll-area-viewport"]');
@@ -384,8 +388,9 @@ try {
                   await dialog.getByRole('button', { name: labels.copy, exact: true }).click();
                   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), file.content, 'Copying highlighted source returns the original file');
                   if (!json) {
-                    await dialog.getByRole('button', { name: labels.lineNumbers, exact: true }).click();
-                    assert.equal(await dialog.locator('[data-slot="sftp-preview-line-number"]').count(), lineCount, 'Line numbers render alongside wrapped code');
+                    const lineNumbersButton = dialog.getByRole('button', { name: labels.lineNumbers, exact: true });
+                    assert.equal(await lineNumbersButton.getAttribute('aria-pressed'), 'true');
+                    assert.equal(await dialog.locator('[data-slot="sftp-preview-line-number"]').count(), lineCount, 'Line numbers render by default alongside wrapped code');
                     await dialog.getByRole('button', { name: labels.find, exact: true }).click();
                     const findInput = dialog.getByRole('searchbox', { name: labels.find, exact: true });
                     await findInput.fill('variant');
@@ -396,7 +401,10 @@ try {
                     assert.ok(firstLineBounds.y >= findBarBounds.y + findBarBounds.height, 'Floating find bar clears the first code line');
                     await page.screenshot({ path: join(artifacts, 'chromium-zh-CN-light-1280-text-find-lines.png') });
                     await page.keyboard.press('Escape');
-                    await dialog.getByRole('button', { name: labels.lineNumbers, exact: true }).click();
+                    await lineNumbersButton.click();
+                    assert.equal(await dialog.locator('[data-slot="sftp-preview-line-number"]').count(), 0, 'Line numbers can be hidden');
+                    await lineNumbersButton.click();
+                    assert.equal(await dialog.locator('[data-slot="sftp-preview-line-number"]').count(), lineCount, 'Line numbers can be shown again');
                   }
                 }
               }
@@ -516,7 +524,7 @@ try {
               assert.equal(await toolbar.count(), 1, 'Switching to source keeps a single preview toolbar');
               await surface.locator('[role="tabpanel"][inert]').waitFor({ state: 'hidden' });
               const sourceViewport = surface.getByRole('tabpanel', { name: sourceLabel, exact: true }).locator('[data-slot="scroll-area-viewport"]');
-              const source = sourceViewport.locator('pre');
+              const source = sourceViewport.locator('[data-slot="sftp-preview-line-numbers"]');
               assert.ok(Math.abs((await sourceViewport.boundingBox()).y - contentTop) < 1, 'The source viewport starts immediately below the toolbar');
               assert.equal(await source.evaluate(element => getComputedStyle(element).paddingTop), '8px',
                 'The source tab keeps 8px of space inside the preview');
@@ -524,7 +532,7 @@ try {
               await wrap.focus();
               await page.keyboard.press('Space');
               assert.equal(await wrap.getAttribute('aria-pressed'), 'true');
-              assert.equal(await source.textContent(), file.content);
+              assert.equal(await source.locator('code').evaluateAll(nodes => nodes.map(node => node.textContent).join('\n')), file.content);
               assert.deepEqual(await surface.boundingBox(), surfaceBounds, 'Source and rendered content share the same panel bounds');
               assert.deepEqual(await header.boundingBox(), headerBounds);
               await dialog.focus();
@@ -549,14 +557,14 @@ try {
           await dialog.waitFor();
           await dialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
           const metadata = dialog.locator('[data-slot="sftp-preview-metadata"]');
-          assert.equal(await dialog.locator('pre').textContent(), file.content);
+          assert.equal(await dialog.locator('[data-slot="sftp-preview-line-numbers"] code').evaluateAll(nodes => nodes.map(node => node.textContent).join('\n')), file.content);
           if (file.truncated) {
             const partial = metadata.locator('[data-slot="badge"][data-preview-partial="true"]');
             const badgeBounds = await partial.boundingBox();
             const metadataBounds = await metadata.boundingBox();
             assert.ok(badgeBounds.x >= metadataBounds.x && badgeBounds.x + badgeBounds.width <= metadataBounds.x + metadataBounds.width + 1, `Partial-preview status stays visible in ${engine.name()} ${locale}, badge width ${badgeBounds.width}px and metadata width ${metadataBounds.width}px`);
             assert.equal(await metadata.locator('[data-slot="badge"]:not([data-preview-partial="true"])').getAttribute('title'), null, 'File type badges do not render native title tooltips');
-            await dialog.locator('code[data-highlighted="true"]').waitFor();
+            await dialog.locator('code[data-highlighted="true"]').first().waitFor();
           } else {
             assert.equal(await metadata.getByText(locale === 'zh-CN' ? '文本' : 'Text', { exact: true }).count(), 1, 'Extensionless readable files have a readable type label');
           }

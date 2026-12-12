@@ -9,8 +9,39 @@ import { cn } from '@/lib/utils';
 export const sftpPreviewContentClassName = 'min-h-0 flex-1';
 export const sftpPreviewToolbarToggleActiveClassName = 'bg-primary/12 text-primary hover:bg-primary/18 hover:text-primary';
 
-export function SftpPreviewScrollArea({ className, size = 'thin', ...props }: ComponentProps<typeof ScrollArea>) {
-  return <ScrollArea className={cn(sftpPreviewContentClassName, className)} size={size} {...props} />;
+const sftpPreviewScrollbarClassName = [
+  // Base UI clamps thumb size to 16px, which feels tiny on multi-thousand-line files.
+  // Adding 8px track padding + 4px thumb margin (padding = 2 * margin keeps Base UI's
+  // track-click formula centered) and extending the visual ::before pill by 10px on each
+  // end raises the minimum visual thumb length to 36px while keeping 2px track insets.
+  '[&>[data-slot=scroll-area-scrollbar][data-orientation=vertical]]:py-2',
+  '[&>[data-slot=scroll-area-scrollbar][data-orientation=horizontal]]:px-2',
+  '[&>[data-slot=scroll-area-scrollbar][data-orientation=vertical]>[data-slot=scroll-area-thumb]]:my-1',
+  '[&>[data-slot=scroll-area-scrollbar][data-orientation=horizontal]>[data-slot=scroll-area-thumb]]:mx-1',
+  '[&>[data-slot=scroll-area-scrollbar]>[data-slot=scroll-area-thumb]]:bg-transparent',
+  '[&>[data-slot=scroll-area-scrollbar]>[data-slot=scroll-area-thumb]]:hover:bg-transparent',
+  '[&>[data-slot=scroll-area-scrollbar]>[data-slot=scroll-area-thumb]]:active:bg-transparent',
+  '[&>[data-slot=scroll-area-scrollbar]>[data-slot=scroll-area-thumb]]:before:content-[""]',
+  '[&>[data-slot=scroll-area-scrollbar]>[data-slot=scroll-area-thumb]]:before:absolute',
+  '[&>[data-slot=scroll-area-scrollbar]>[data-slot=scroll-area-thumb]]:before:rounded-full',
+  '[&>[data-slot=scroll-area-scrollbar]>[data-slot=scroll-area-thumb]]:before:transition-colors',
+  '[&>[data-slot=scroll-area-scrollbar]>[data-slot=scroll-area-thumb]]:before:bg-app-text-soft/35',
+  '[&>[data-slot=scroll-area-scrollbar]>[data-slot=scroll-area-thumb]]:hover:before:bg-app-text-soft/55',
+  '[&>[data-slot=scroll-area-scrollbar]>[data-slot=scroll-area-thumb]]:active:before:bg-app-text-soft/70',
+  '[&>[data-slot=scroll-area-scrollbar][data-orientation=vertical]>[data-slot=scroll-area-thumb]]:before:inset-x-0',
+  '[&>[data-slot=scroll-area-scrollbar][data-orientation=vertical]>[data-slot=scroll-area-thumb]]:before:-inset-y-2.5',
+  '[&>[data-slot=scroll-area-scrollbar][data-orientation=horizontal]>[data-slot=scroll-area-thumb]]:before:inset-y-0',
+  '[&>[data-slot=scroll-area-scrollbar][data-orientation=horizontal]>[data-slot=scroll-area-thumb]]:before:-inset-x-2.5',
+].join(' ');
+
+export function SftpPreviewScrollArea({ className, size = 'default', ...props }: ComponentProps<typeof ScrollArea>) {
+  return (
+    <ScrollArea
+      className={cn(sftpPreviewContentClassName, size === 'default' && sftpPreviewScrollbarClassName, className)}
+      size={size}
+      {...props}
+    />
+  );
 }
 
 export function SftpPreviewToolbar({ children, size = 'default' }: { children: ReactNode; size?: 'default' | 'sm' }) {
