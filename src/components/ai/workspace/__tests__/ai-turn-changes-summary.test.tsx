@@ -745,4 +745,60 @@ describe('AiTurnChangesSummary', () => {
     expect(dialog.querySelectorAll('[data-ai-turn-changes-file-body]')).toHaveLength(0);
     expect(screen.queryByTestId('turn-changes-toggle-all')).not.toBeInTheDocument();
   });
+
+  it('uses a frameless InputGroup search bar, flush ScrollArea, and keyboard navigation in the jump-to-file popover', () => {
+    const tools = Array.from({ length: 8 }, (_, idx) => makeTool({
+      key: `tool:jump-${idx}`,
+      callId: `call-jump-${idx}`,
+      input: {
+        path: `/root/todo-app/file-${idx}.ts`,
+        old_string: `const a = ${idx};\n`,
+        new_string: `const a = ${idx + 1};\n`,
+      },
+    }));
+    const process = makeProcess({
+      children: tools,
+      childKeys: tools.map((tool) => tool.key),
+    });
+    const { container } = render(
+      <div className="ai-panel-shell relative">
+        <AiTurnChangesSummary process={process} />
+      </div>,
+    );
+
+    fireEvent.click(container.querySelector<HTMLButtonElement>('.ai-turn-changes-trigger')!);
+    fireEvent.click(screen.getByRole('button', { name: 'View changes in /root/todo-app/file-0.ts' }));
+
+    fireEvent.click(screen.getByTestId('turn-changes-jump-trigger'));
+
+    const popover = document.querySelector<HTMLElement>('.ai-turn-changes-jump-popover');
+    expect(popover).not.toBeNull();
+    expect(popover).toHaveClass('p-0', 'gap-0', 'overflow-hidden');
+    expect(popover?.querySelector('.ai-turn-changes-jump-search[data-slot="input-group"]')).not.toBeNull();
+    expect(popover?.querySelector('[data-slot="turn-changes-jump-separator"] [data-slot="separator"]')).not.toBeNull();
+    expect(popover?.querySelector('ul')).toHaveClass('p-1.5', 'group-data-[has-overflow-y]/scroll-area:pr-3');
+
+    const searchInput = screen.getByRole('searchbox', { name: 'Filter by file name or path…' });
+    const items = popover!.querySelectorAll<HTMLButtonElement>('.ai-turn-changes-jump-item');
+    expect(items).toHaveLength(8);
+
+    fireEvent.keyDown(searchInput, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0], { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(items[1]);
+    fireEvent.keyDown(items[1], { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0], { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(searchInput);
+
+    fireEvent.change(searchInput, { target: { value: 'does-not-exist' } });
+    expect(screen.getByRole('status')).toHaveTextContent('No matching files');
+
+    fireEvent.keyDown(searchInput, { key: 'Escape' });
+    expect(searchInput).toHaveValue('');
+    expect(popover?.querySelectorAll('.ai-turn-changes-jump-item')).toHaveLength(8);
+
+    const foundationCss = readFileSync('src/components/ai/styles/foundation.css', 'utf8');
+    expect(foundationCss).toContain('.ai-turn-changes-jump-popover');
+  });
 });

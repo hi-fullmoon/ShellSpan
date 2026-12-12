@@ -16,9 +16,10 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Input } from '@/components/ui/input';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
 import type { AiConversationNode, AiConversationNodeOf } from '@/lib/ai/conversation-node';
@@ -639,6 +640,7 @@ function TurnReviewFileJumpMenu({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
 
   const filteredFiles = useMemo(() => {
     const trimmed = query.trim().toLowerCase();
@@ -674,9 +676,14 @@ function TurnReviewFileJumpMenu({
     onJumpToFile(path);
   };
 
+  const focusListItem = (index: number) => {
+    const items = listRef.current?.querySelectorAll<HTMLButtonElement>('.ai-turn-changes-jump-item');
+    items?.[index]?.focus();
+  };
+
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
-      <Tooltip>
+      <Tooltip disabled={open}>
         <TooltipTrigger
           render={(
             <PopoverTrigger
@@ -694,33 +701,58 @@ function TurnReviewFileJumpMenu({
         </TooltipTrigger>
         <TooltipContent>{t('ai.workspace.turnChanges.jumpToFile')}</TooltipContent>
       </Tooltip>
-      <PopoverContent align="end" className="w-80 gap-2 p-2">
-        <Input
-          ref={inputRef}
-          type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && filteredFiles.length > 0) {
-              event.preventDefault();
-              handleSelect(filteredFiles[0].path);
-            }
-          }}
-          placeholder={t('ai.workspace.turnChanges.filterPlaceholder')}
-          aria-label={t('ai.workspace.turnChanges.filterPlaceholder')}
-          className="h-8 text-xs"
-        />
+      <PopoverContent
+        align="end"
+        sideOffset={8}
+        className="ai-turn-changes-jump-popover w-80 max-w-[calc(100vw-1rem)] gap-0 overflow-hidden p-0"
+      >
+        <div className="shrink-0 px-1.5 py-1" data-slot="turn-changes-jump-search">
+          <InputGroup variant="transparent" className="ai-turn-changes-jump-search h-[30px]">
+            <InputGroupAddon className="py-0 pr-0 pl-2 [&>svg:not([class*='size-'])]:size-3.5">
+              <SearchIcon aria-hidden="true" />
+            </InputGroupAddon>
+            <InputGroupInput
+              ref={inputRef}
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === 'Enter' && filteredFiles.length > 0) {
+                  event.preventDefault();
+                  handleSelect(filteredFiles[0].path);
+                } else if (event.key === 'ArrowDown' && filteredFiles.length > 0) {
+                  event.preventDefault();
+                  focusListItem(0);
+                } else if (event.key === 'Escape' && query) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setQuery('');
+                }
+              }}
+              placeholder={t('ai.workspace.turnChanges.filterPlaceholder')}
+              aria-label={t('ai.workspace.turnChanges.filterPlaceholder')}
+              className="h-7 min-w-0 pr-2 pl-1"
+            />
+          </InputGroup>
+        </div>
+        <div className="shrink-0 px-2" data-slot="turn-changes-jump-separator">
+          <Separator />
+        </div>
         {filteredFiles.length === 0 ? (
-          <div className="px-2 py-3 text-center text-xs text-muted-foreground">
+          <div role="status" className="px-3 py-6 text-center text-xs text-muted-foreground">
             {t('ai.workspace.turnChanges.noMatchingFiles')}
           </div>
         ) : (
           <ScrollArea
-            className="flex max-h-64 min-h-0 flex-col overflow-hidden"
+            className="flex max-h-64 min-h-0 w-full flex-col overflow-hidden"
             viewportRender={<div className="max-h-64 min-h-0 flex-1" />}
           >
-            <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-              {filteredFiles.map((file) => {
+            <ul
+              ref={listRef}
+              className="m-0 flex min-w-0 list-none flex-col gap-0.5 p-1.5 group-data-[has-overflow-y]/scroll-area:pr-3"
+            >
+              {filteredFiles.map((file, index) => {
                 const { basename, directory } = splitFilePath(file.path);
                 return (
                   <li key={file.path} className="min-w-0">
@@ -728,6 +760,16 @@ function TurnReviewFileJumpMenu({
                       type="button"
                       className="ai-turn-changes-jump-item flex h-8 w-full min-w-0 items-center justify-between gap-2 px-2 text-left text-xs"
                       onClick={() => handleSelect(file.path)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'ArrowDown') {
+                          event.preventDefault();
+                          focusListItem(Math.min(index + 1, filteredFiles.length - 1));
+                        } else if (event.key === 'ArrowUp') {
+                          event.preventDefault();
+                          if (index === 0) inputRef.current?.focus();
+                          else focusListItem(index - 1);
+                        }
+                      }}
                     >
                       <span className="flex min-w-0 flex-1 items-center gap-1.5">
                         <span className={cn('flex items-center gap-1', directory ? 'max-w-[65%] shrink-0' : 'min-w-0')}>
