@@ -2749,6 +2749,7 @@ export default {
   'ai.workspace.tool.title.code': 'Code',
   'ai.workspace.tool.title.plan': 'Update task plan',
   'ai.workspace.tool.title.skill': 'Load Skill',
+  'ai.workspace.tool.title.proposeSkill': 'Propose Skill',
   'ai.workspace.tool.title.appInspect': 'Inspect workspace',
   'ai.workspace.tool.title.appNavigate': 'Navigate app',
   'ai.workspace.tool.title.appPropose': 'Prepare form draft',

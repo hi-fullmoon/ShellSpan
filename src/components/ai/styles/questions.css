@@ -1,5 +1,6 @@
 .ai-question-panel,
-.ai-approval-panel {
+.ai-approval-panel,
+.ai-skill-proposal-panel {
   border-radius: 22px;
   background: var(--ai-surface);
   box-shadow: var(--ai-elevation-soft);
@@ -23,12 +24,14 @@
 }
 
 .ai-question-panel-header,
-.ai-approval-panel-header {
+.ai-approval-panel-header,
+.ai-skill-proposal-panel-header {
   background: var(--ai-surface);
 }
 
 .ai-question-panel-title,
-.ai-approval-panel-title {
+.ai-approval-panel-title,
+.ai-skill-proposal-panel-title {
   color: var(--ai-text);
   font-size: 17px;
   font-weight: 600;
@@ -40,7 +43,8 @@
 }
 
 .ai-question-panel-header [data-slot='card-description'],
-.ai-approval-panel-header [data-slot='card-description'] {
+.ai-approval-panel-header [data-slot='card-description'],
+.ai-skill-proposal-panel-header [data-slot='card-description'] {
   color: var(--ai-text-secondary);
   font-size: 14px;
   line-height: 20px;
@@ -212,7 +216,8 @@
 }
 
 .ai-question-panel-footer,
-.ai-approval-panel-footer {
+.ai-approval-panel-footer,
+.ai-skill-proposal-panel-footer {
   border-top-color: transparent;
   background: var(--ai-surface);
 }
@@ -227,7 +232,8 @@
 }
 
 .ai-question-footer-actions [data-slot='button'],
-.ai-approval-panel-footer [data-slot='button'] {
+.ai-approval-panel-footer [data-slot='button'],
+.ai-skill-proposal-panel [data-slot='button'] {
   border-radius: 10px;
 }
 
@@ -238,12 +244,14 @@
 
 @container ai-workspace (max-width: 420px) {
   .ai-question-panel,
-  .ai-approval-panel {
+  .ai-approval-panel,
+  .ai-skill-proposal-panel {
     border-radius: 14px;
   }
 }
 
-.ai-approval-command {
+.ai-approval-command,
+.ai-skill-proposal-preview {
   border: 1px solid var(--ai-border-soft);
   border-radius: var(--ai-content-radius);
   background: var(--ai-code-block);

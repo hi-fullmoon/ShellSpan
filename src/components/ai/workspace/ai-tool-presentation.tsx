@@ -609,6 +609,7 @@ function toolTitle(
   t: ReturnType<typeof useI18n>['t'],
 ): string {
   if (node.name === 'skill' || node.nativeName === 'skill') return t('ai.workspace.tool.title.skill');
+  if (node.name === 'propose_skill' || node.nativeName === 'propose_skill') return t('ai.workspace.tool.title.proposeSkill');
   if (node.name === 'app_inspect' || node.nativeName === 'app_inspect') return t('ai.workspace.tool.title.appInspect');
   if (node.name === 'app_navigate' || node.nativeName === 'app_navigate') return t('ai.workspace.tool.title.appNavigate');
   if (node.name === 'app_propose_action' || node.nativeName === 'app_propose_action') return t('ai.workspace.tool.title.appPropose');

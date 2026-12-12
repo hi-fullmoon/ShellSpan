@@ -1,11 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookPlusIcon,
-  CheckIcon,
-  FileDiffIcon,
   InfoIcon,
-  PenLineIcon,
-  RotateCcwIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -31,7 +27,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ScrollArea } from '@/components/ui/scroll-area';
+import { ScrollArea, ScrollAreaContent } from '@/components/ui/scroll-area';
 import {
   Select,
   SelectContent,
@@ -46,6 +42,7 @@ import { useToast } from '@/hooks/useToast';
 import { MarkdownContent } from '../assistant-message-content';
 import { AiContentTitle } from './ai-content-title';
 import { AiSubmissionButtonLabel } from './ai-submission-button-label';
+import { AI_CONTENT_CODE_CLASS } from './ai-style-classes';
 import {
   skillProposalKey,
   type AgentSkillProposalView,
@@ -293,7 +290,7 @@ export function AiSkillProposalPanel({
   );
 
   const previewExcerpt = useMemo(() => {
-    const lines = instructions.trim().split('\n').slice(0, 4).join('\n');
+    const lines = instructions.trim().split('\n').filter((line) => line.trim()).slice(0, 4).join('\n');
     return lines.length > 260 ? `${lines.slice(0, 260)}…` : lines;
   }, [instructions]);
 
@@ -376,29 +373,30 @@ export function AiSkillProposalPanel({
     <>
       <Card
         size="sm"
-        radius="compact"
-        variant="outline"
         data-slot="ai-skill-proposal-card"
-        className="w-full min-w-0"
+        className="ai-skill-proposal-panel grid min-h-0 max-h-[min(560px,60dvh)] w-full min-w-0 shrink-0 grid-rows-[auto_minmax(0,1fr)_auto] gap-0 py-0"
       >
-        <CardHeader>
-          <CardTitle className="flex min-w-0 flex-wrap items-center gap-1">
-            <BookPlusIcon className="size-4 shrink-0 text-primary" aria-hidden="true" />
-            <AiContentTitle>
-              {isUpdate
-                ? t('ai.workspace.skillProposal.titleUpdate')
-                : t('ai.workspace.skillProposal.titleCreate')}
-            </AiContentTitle>
-            <Badge variant="secondary" className="font-mono text-xs">
-              /{name.trim() || proposal.name}
-            </Badge>
-            <Badge variant="secondary" className={cn('text-xs', BADGE_TONES.sky)}>
-              {scopeBadgeLabel}
-            </Badge>
-          </CardTitle>
-          {proposal.summary && (
-            <CardDescription>{proposal.summary}</CardDescription>
-          )}
+        <CardHeader className="ai-skill-proposal-panel-header shrink-0 gap-2 px-4 py-3">
+          <div className="flex min-w-0 items-start gap-1">
+            <span className="flex h-[22px] w-6 shrink-0 items-center justify-center text-primary" aria-hidden="true">
+              <BookPlusIcon className="size-4" />
+            </span>
+            <div className="flex min-w-0 flex-col gap-1">
+              <CardTitle className="ai-skill-proposal-panel-title">
+                <AiContentTitle>
+                  {isUpdate
+                    ? t('ai.workspace.skillProposal.titleUpdate')
+                    : t('ai.workspace.skillProposal.titleCreate')}
+                </AiContentTitle>
+              </CardTitle>
+              <CardDescription className="flex min-w-0 flex-wrap items-center gap-1">
+                <code className="min-w-0 font-mono break-all">/{name.trim() || proposal.name}</code>
+                <Badge variant="secondary" size="sm" className={cn('shrink-0', BADGE_TONES.sky)}>
+                  {scopeBadgeLabel}
+                </Badge>
+              </CardDescription>
+            </div>
+          </div>
           <CardAction>
             <Button
               type="button"
@@ -410,107 +408,119 @@ export function AiSkillProposalPanel({
               }}
               disabled={busyAction !== null}
             >
-              {inspection.existingContent ? (
-                <FileDiffIcon className="size-3.5" aria-hidden="true" />
-              ) : (
-                <PenLineIcon className="size-3.5" aria-hidden="true" />
-              )}
-              <span>
-                {inspection.existingContent
-                  ? t('ai.workspace.skillProposal.reviewDiff')
-                  : t('ai.workspace.skillProposal.reviewEdit')}
-              </span>
+              {inspection.existingContent
+                ? t('ai.workspace.skillProposal.reviewDiff')
+                : t('ai.workspace.skillProposal.reviewEdit')}
             </Button>
           </CardAction>
         </CardHeader>
 
-        <CardContent className="flex flex-col gap-2">
-          <div className="text-xs text-muted-foreground">{description}</div>
+        <ScrollArea className="flex min-h-0 min-w-0 flex-col" viewportRender={<div className="h-auto min-h-0 flex-1" />}>
+          <ScrollAreaContent style={{ minWidth: 0 }}>
+            <CardContent className="flex min-w-0 flex-col gap-3 px-4 pb-2">
+              {proposal.summary && (
+                <p className="line-clamp-2 break-words text-sm" data-slot="ai-skill-proposal-summary">{proposal.summary}</p>
+              )}
 
-          {previewExcerpt && (
-            <pre className="max-h-28 overflow-hidden rounded-md bg-muted/50 px-2.5 py-2 font-mono text-xs whitespace-pre-wrap text-foreground/90">
-              {previewExcerpt}
-            </pre>
-          )}
-
-          {proposal.scopeDowngradeReason && (
-            <Alert variant="info" size="sm">
-              <InfoIcon aria-hidden="true" />
-              <AlertDescription>{t('ai.workspace.skillProposal.notice.scopeDowngraded')}</AlertDescription>
-            </Alert>
-          )}
-
-          {inspection.overwritesBuiltin && (
-            <Alert variant="warning" size="sm">
-              <TriangleAlertIcon aria-hidden="true" />
-              <AlertDescription>{t('ai.workspace.skillProposal.notice.overwritesBuiltin')}</AlertDescription>
-            </Alert>
-          )}
-
-          {inspection.shadowedByWorkspace && (
-            <Alert variant="warning" size="sm">
-              <TriangleAlertIcon aria-hidden="true" />
-              <AlertDescription>{t('ai.workspace.skillProposal.notice.shadowedByWorkspace')}</AlertDescription>
-            </Alert>
-          )}
-
-          {serverBlockingIssues.map((issue, idx) => (
-            <Alert key={`${issue.code}-${idx}`} variant="destructive" size="sm">
-              <TriangleAlertIcon aria-hidden="true" />
-              <AlertDescription>{issue.message}</AlertDescription>
-            </Alert>
-          ))}
-
-          {submitError && (
-            <Alert variant="destructive" size="sm" role="alert">
-              <TriangleAlertIcon aria-hidden="true" />
-              <AlertDescription>{submitError}</AlertDescription>
-            </Alert>
-          )}
-
-          {revisionOpen && (
-            <div className="flex flex-col gap-2 pt-1">
-              <Textarea
-                value={revisionNote}
-                onChange={(event) => setRevisionNote(event.target.value)}
-                placeholder={t('ai.workspace.skillProposal.revisionPlaceholder')}
-                rows={2}
-                disabled={busyAction !== null}
-              />
-              <div className="flex items-center justify-end gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setRevisionOpen(false)}
-                  disabled={busyAction !== null}
-                >
-                  {t('common.cancel')}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => void handleRequestRevision()}
-                  disabled={busyAction !== null || !revisionNote.trim()}
-                >
-                  <RotateCcwIcon className="size-3.5" aria-hidden="true" />
-                  <AiSubmissionButtonLabel
-                    label={t('ai.workspace.skillProposal.sendRevision')}
-                    busy={busyAction === 'requestRevision'}
-                    busyLabel={t('ai.workspace.question.submitting')}
-                  />
-                </Button>
+              <div className="flex min-w-0 flex-col gap-1">
+                <p className="text-xs font-medium text-muted-foreground">
+                  {t('ai.workspace.skillProposal.field.description')}
+                </p>
+                <p className="line-clamp-3 break-words text-sm" data-slot="ai-skill-proposal-description">{description}</p>
               </div>
-            </div>
-          )}
-        </CardContent>
 
-        <CardFooter className="flex flex-wrap items-center justify-end gap-2">
+              {previewExcerpt && (
+                <div className="flex min-w-0 flex-col gap-1">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    {t('ai.workspace.skillProposal.field.instructions')}
+                  </p>
+                  <div className="ai-skill-proposal-preview min-w-0 overflow-hidden" data-slot="ai-skill-proposal-preview">
+                    <pre className={cn(AI_CONTENT_CODE_CLASS, 'whitespace-pre-wrap [overflow-wrap:anywhere]')}>
+                      <code className="line-clamp-4">{previewExcerpt}</code>
+                    </pre>
+                  </div>
+                </div>
+              )}
+
+              {proposal.scopeDowngradeReason && (
+                <Alert variant="info" size="sm">
+                  <InfoIcon aria-hidden="true" />
+                  <AlertDescription>{t('ai.workspace.skillProposal.notice.scopeDowngraded')}</AlertDescription>
+                </Alert>
+              )}
+
+              {inspection.overwritesBuiltin && (
+                <Alert variant="warning" size="sm">
+                  <TriangleAlertIcon aria-hidden="true" />
+                  <AlertDescription>{t('ai.workspace.skillProposal.notice.overwritesBuiltin')}</AlertDescription>
+                </Alert>
+              )}
+
+              {inspection.shadowedByWorkspace && (
+                <Alert variant="warning" size="sm">
+                  <TriangleAlertIcon aria-hidden="true" />
+                  <AlertDescription>{t('ai.workspace.skillProposal.notice.shadowedByWorkspace')}</AlertDescription>
+                </Alert>
+              )}
+
+              {serverBlockingIssues.map((issue, idx) => (
+                <Alert key={`${issue.code}-${idx}`} variant="destructive" size="sm">
+                  <TriangleAlertIcon aria-hidden="true" />
+                  <AlertDescription>{issue.message}</AlertDescription>
+                </Alert>
+              ))}
+
+              {submitError && (
+                <Alert variant="destructive" size="sm" role="alert">
+                  <TriangleAlertIcon aria-hidden="true" />
+                  <AlertDescription>{submitError}</AlertDescription>
+                </Alert>
+              )}
+
+              {revisionOpen && (
+                <div className="flex flex-col gap-2 pt-1">
+                  <Textarea
+                    value={revisionNote}
+                    onChange={(event) => setRevisionNote(event.target.value)}
+                    placeholder={t('ai.workspace.skillProposal.revisionPlaceholder')}
+                    rows={2}
+                    disabled={busyAction !== null}
+                  />
+                  <div className="flex items-center justify-end gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setRevisionOpen(false)}
+                      disabled={busyAction !== null}
+                    >
+                      {t('common.cancel')}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void handleRequestRevision()}
+                      disabled={busyAction !== null || !revisionNote.trim()}
+                    >
+                      <AiSubmissionButtonLabel
+                        label={t('ai.workspace.skillProposal.sendRevision')}
+                        busy={busyAction === 'requestRevision'}
+                        busyLabel={t('ai.workspace.question.submitting')}
+                      />
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </ScrollAreaContent>
+        </ScrollArea>
+
+        <CardFooter className="ai-skill-proposal-panel-footer shrink-0 flex-wrap justify-end gap-2 px-4 pt-2 pb-3">
           <Button
             type="button"
             size="sm"
-            variant="ghost"
+            variant="outline"
             onClick={() => void handleCancel()}
             disabled={!onResolve || busyAction !== null}
           >
@@ -524,8 +534,7 @@ export function AiSkillProposalPanel({
               onClick={() => setRevisionOpen(true)}
               disabled={!onResolve || busyAction !== null}
             >
-              <RotateCcwIcon className="size-3.5" aria-hidden="true" />
-              <span>{t('ai.workspace.skillProposal.requestRevision')}</span>
+              {t('ai.workspace.skillProposal.requestRevision')}
             </Button>
           )}
           <Button
@@ -534,7 +543,6 @@ export function AiSkillProposalPanel({
             onClick={() => void handleSave()}
             disabled={!onResolve || busyAction !== null || hasBlockingIssues}
           >
-            <CheckIcon className="size-3.5" aria-hidden="true" />
             <AiSubmissionButtonLabel
               label={
                 isUpdate
@@ -568,7 +576,7 @@ export function AiSkillProposalPanel({
 
           <div className="min-h-0 flex-1">
             <ScrollArea className="h-full">
-              <div className="flex flex-col gap-3 px-4 py-1">
+              <div className="flex min-h-full flex-col gap-3 px-4 py-1" data-slot="ai-skill-proposal-dialog-body">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="flex flex-col gap-1.5">
                     <Label htmlFor={`skill-proposal-scope-${identity.proposalId}`}>
@@ -716,8 +724,7 @@ export function AiSkillProposalPanel({
                 {editorTab === 'edit' && (
                   <Textarea
                     id={`skill-proposal-body-${identity.proposalId}`}
-                    rows={14}
-                    className="font-mono text-xs"
+                    className="min-h-48 flex-1 basis-0 resize-none font-mono text-xs"
                     value={instructions}
                     onChange={(event) => {
                       setInstructions(event.target.value);
@@ -730,7 +737,7 @@ export function AiSkillProposalPanel({
                 {editorTab === 'diff' && inspection.existingContent && (
                   <div
                     data-slot="ai-skill-proposal-diff"
-                    className="rounded-md border bg-muted/30 p-2 font-mono text-xs"
+                    className="min-h-48 flex-1 basis-0 overflow-auto rounded-md border bg-muted/30 p-2 font-mono text-xs"
                   >
                     {diffLines.map((line, index) => (
                       <div
@@ -751,7 +758,10 @@ export function AiSkillProposalPanel({
                 )}
 
                 {editorTab === 'preview' && (
-                  <div className="rounded-md border bg-muted/20 p-3 text-sm">
+                  <div
+                    data-slot="ai-skill-proposal-preview-pane"
+                    className="min-h-48 flex-1 basis-0 overflow-auto rounded-md border bg-muted/20 p-3 text-sm"
+                  >
                     <MarkdownContent
                       copyLabel={t('common.copy')}
                       copiedLabel={t('common.copied')}
@@ -779,7 +789,6 @@ export function AiSkillProposalPanel({
               onClick={() => void handleSave()}
               disabled={!onResolve || busyAction !== null || hasBlockingIssues}
             >
-              <CheckIcon className="size-4" aria-hidden="true" />
               <AiSubmissionButtonLabel
                 label={
                   isUpdate

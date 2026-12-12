@@ -315,6 +315,9 @@ const LOCAL_SANDBOX_ALLOWED_TOOLS: &[&str] = &[
     "edit_file",
     "apply_patch",
     "trash_file",
+    "skill",
+    "propose_skill",
+    "update_plan",
 ];
 
 fn rollback_created_local_sandbox(

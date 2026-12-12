@@ -2747,6 +2747,7 @@ export default {
   'ai.workspace.tool.title.code': '运行代码',
   'ai.workspace.tool.title.plan': '更新任务计划',
   'ai.workspace.tool.title.skill': '加载技能',
+  'ai.workspace.tool.title.proposeSkill': '起草技能',
   'ai.workspace.tool.title.appInspect': '查看工作区状态',
   'ai.workspace.tool.title.appNavigate': '跳转应用页面',
   'ai.workspace.tool.title.appPropose': '生成配置草稿',

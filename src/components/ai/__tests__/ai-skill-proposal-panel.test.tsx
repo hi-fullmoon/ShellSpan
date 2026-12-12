@@ -69,6 +69,24 @@ describe('AiSkillProposalSeat', () => {
     expect(screen.getByText('/deploy-orders')).toBeVisible();
     expect(screen.getByText('Global')).toBeVisible();
 
+    // Docked panel shares the approval/question panel shell: bounded height, only the body scrolls on overflow.
+    expect(card).toHaveClass('ai-skill-proposal-panel', 'grid', 'min-h-0', 'max-h-[min(560px,60dvh)]', 'grid-rows-[auto_minmax(0,1fr)_auto]');
+    expect(card?.querySelector('[data-slot="card-header"]')).toHaveClass('ai-skill-proposal-panel-header', 'shrink-0');
+    expect(card?.querySelector('[data-slot="scroll-area"] [data-slot="card-content"]')).not.toBeNull();
+    expect(card?.querySelector('[data-slot="card-footer"]')).toHaveClass('ai-skill-proposal-panel-footer', 'shrink-0');
+    expect(card?.querySelector('[data-slot="ai-skill-proposal-summary"]')).toHaveClass('line-clamp-2');
+    expect(card?.querySelector('[data-slot="ai-skill-proposal-description"]')).toHaveClass('line-clamp-3');
+    expect(card?.querySelector('[data-slot="ai-skill-proposal-summary"]')).toHaveTextContent('Distilled from this deployment session');
+    // Preview clamps whole lines instead of clipping text mid-line with a fixed height.
+    const preview = card?.querySelector('[data-slot="ai-skill-proposal-preview"]');
+    expect(preview?.querySelector('pre')?.className).not.toMatch(/max-h-/);
+    expect(preview?.querySelector('code')).toHaveClass('line-clamp-4');
+    expect(preview?.querySelector('code')?.textContent).toBe('# Deploy Orders\n1. Check disk space\n2. Reload systemd');
+    // Text buttons in the card carry no decorative icons.
+    const footer = card?.querySelector('[data-slot="card-footer"]');
+    expect(footer?.querySelector('svg')).toBeNull();
+    expect(card?.querySelector('[data-slot="card-action"] svg')).toBeNull();
+
     await user.click(screen.getByRole('button', { name: 'Save skill' }));
     await waitFor(() => expect(onResolve).toHaveBeenCalledTimes(1));
     expect(onResolve.mock.calls[0]?.[0]).toMatchObject({
@@ -103,6 +121,7 @@ describe('AiSkillProposalSeat', () => {
     expect(footer).not.toBeNull();
     expect(footer).toHaveClass('shrink-0');
     expect(footer?.className).not.toContain('border-t');
+    expect(footer?.querySelector('svg')).toBeNull();
 
     // Readable i18n label in Select trigger instead of raw 'user'.
     expect(dialog).toHaveTextContent('User global (~/.shellspan/skills)');

@@ -347,6 +347,24 @@ describe('AI tool presentation', () => {
     if (locale === 'zh-CN') expect(screen.queryByText('Load Skill')).not.toBeInTheDocument();
   });
 
+  it.each(['zh-CN', 'en-US'] as const)('localizes the propose_skill tool title in %s', async (locale) => {
+    useAppStore.setState({ locale });
+    await initI18n(locale);
+    const proposeNode: AiConversationNodeOf<'tool'> = {
+      ...node,
+      name: 'propose_skill',
+      nativeName: 'propose_skill',
+      title: 'Propose skill',
+      summary: 'Troubleshoot Nginx 502 errors',
+      state: 'succeeded',
+    };
+    render(<AiToolRow node={proposeNode} />);
+    const title = locale === 'zh-CN' ? '起草技能' : 'Propose Skill';
+    expect(screen.getByText(title)).toBeVisible();
+    expect(screen.getByRole('button', { name: new RegExp(`^${title}:`) })).toBeVisible();
+    if (locale === 'zh-CN') expect(screen.queryByText('Propose skill')).not.toBeInTheDocument();
+  });
+
   it.each(['zh-CN', 'en-US'] as const)('shows system-trash recovery without promising in-app undo in %s', async (locale) => {
     useAppStore.setState({ locale });
     await initI18n(locale);
