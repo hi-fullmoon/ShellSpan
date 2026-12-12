@@ -3,7 +3,6 @@ import {
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
-  AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -24,13 +23,14 @@ export const CompactAlertDialogContent: React.FC<CompactAlertDialogContentProps>
   />
 );
 
-export const CompactAlertDialogHeader: React.FC<React.ComponentProps<typeof AlertDialogHeader>> = ({
+export const CompactAlertDialogHeader: React.FC<React.ComponentProps<'div'>> = ({
   className,
   ...props
 }) => (
-  <AlertDialogHeader
+  <div
+    data-slot="alert-dialog-header"
     className={cn(
-      'flex shrink-0 flex-row items-center gap-3 border-b border-app-border/60 px-4 py-3 text-left',
+      'flex shrink-0 flex-row items-center gap-3 px-4 pt-4 pb-1.5 text-left',
       className,
     )}
     {...props}
@@ -67,7 +67,7 @@ export const CompactAlertDialogBody: React.FC<React.ComponentProps<'div'>> = ({
   >
     <div
       data-slot="compact-alert-dialog-body"
-      className={cn('flex min-w-0 flex-col gap-3 px-4 py-3', className)}
+      className={cn('flex min-w-0 flex-col gap-3 px-4 pt-1 pb-3', className)}
       {...props}
     />
   </ScrollArea>

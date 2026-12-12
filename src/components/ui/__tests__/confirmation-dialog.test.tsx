@@ -37,10 +37,15 @@ describe('ConfirmationDialog', () => {
       'flex-row',
       'items-center',
       'gap-3',
-      'border-b',
       'px-4',
-      'py-3',
+      'pt-4',
+      'pb-1.5',
       'text-left',
+    );
+    expect(header).not.toHaveClass(
+      'border-b',
+      'has-data-[slot=alert-dialog-media]:gap-x-4',
+      'sm:group-data-[size=default]/alert-dialog-content:place-items-start',
     );
     expect(scrollArea).toHaveClass(
       '[&_[data-slot=scroll-area-viewport]]:max-h-[inherit]',
@@ -48,20 +53,24 @@ describe('ConfirmationDialog', () => {
     );
     expect(dialog.querySelector('[data-slot="alert-dialog-footer"]')).toHaveClass('px-4', 'pb-4', 'pt-2');
     expect(screen.getByRole('heading', { name: 'Confirm action' })).toHaveClass(
-      'self-center',
       'flex-1',
       'text-sm',
       'leading-5',
     );
+    expect(screen.getByRole('heading', { name: 'Confirm action' })).not.toHaveClass('self-center');
     expect(confirmButton).toHaveClass('bg-destructive', 'h-8');
     expect(cancelButton).toHaveClass('h-8');
     expect(dialog.querySelector('[data-slot="alert-dialog-media"]')).toHaveClass(
+      'size-8',
+      'shrink-0',
+      'rounded-lg',
       'bg-destructive/10',
       'text-destructive',
       'ring-destructive/20',
     );
     const description = dialog.querySelector('[data-slot="alert-dialog-description"]');
-    expect(description).toHaveClass('wrap-anywhere');
+    expect(description).toHaveClass('wrap-anywhere', 'text-muted-foreground');
+    expect(description).not.toHaveClass('text-app-text');
     expect(description).not.toHaveClass('break-all');
     expect(description).not.toHaveClass('text-balance');
     expect(description).not.toHaveClass('md:text-pretty');

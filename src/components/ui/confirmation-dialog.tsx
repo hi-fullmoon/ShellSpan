@@ -73,7 +73,7 @@ export const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
           {media && (
             <AlertDialogMedia
               className={cn(
-                'mb-0',
+                "mb-0 size-8 shrink-0 rounded-lg *:[svg:not([class*='size-'])]:size-4",
                 mediaVariant === 'warning'
                   && 'bg-app-warning/10 text-app-warning ring-1 ring-inset ring-app-warning/20',
                 mediaVariant === 'destructive'
@@ -83,12 +83,12 @@ export const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
               {media}
             </AlertDialogMedia>
           )}
-          <CompactAlertDialogTitle className={cn(media && 'self-center')}>
+          <CompactAlertDialogTitle>
             {title}
           </CompactAlertDialogTitle>
         </CompactAlertDialogHeader>
         <CompactAlertDialogBody>
-          <CompactAlertDialogDescription className="block min-w-0 max-w-full wrap-anywhere text-app-text">
+          <CompactAlertDialogDescription className="block min-w-0 max-w-full wrap-anywhere">
             {description}
           </CompactAlertDialogDescription>
           {children}
