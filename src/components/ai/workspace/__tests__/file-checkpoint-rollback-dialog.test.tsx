@@ -271,8 +271,8 @@ describe('FileCheckpointRollbackDialog', () => {
     fireEvent.click(await screen.findByTestId('file-checkpoint-rollback-trigger'));
     await waitFor(() => expect(invokePreviewFileCheckpoint).toHaveBeenCalledWith('session-race', 'cp-1'));
 
-    fireEvent.click(await screen.findByText('/tmp/second.conf'));
-    expect(await screen.findByText(/-second-new/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByText('second.conf'));
+    expect(await screen.findByText('second-new')).toBeInTheDocument();
 
     resolveFirstPreview({
       checkpointId: 'cp-1',
@@ -288,7 +288,7 @@ describe('FileCheckpointRollbackDialog', () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.queryByTestId('file-checkpoint-conflict-alert')).toBeNull();
-    expect(screen.getByText(/-second-new/)).toBeInTheDocument();
+    expect(screen.getByText('second-new')).toBeInTheDocument();
   });
 
   it('does not refetch checkpoints when translator or count callback identity changes', async () => {
@@ -365,8 +365,8 @@ describe('FileCheckpointRollbackDialog', () => {
 
     fireEvent.click(trigger);
     const diffViewer = await screen.findByTestId('file-checkpoint-diff-viewer');
-    expect(diffViewer.querySelectorAll('[data-diff-line="removed"]')).toHaveLength(1);
-    expect(diffViewer.querySelectorAll('[data-diff-line="added"]')).toHaveLength(1);
+    expect(diffViewer.querySelectorAll('[data-diff="removed"]')).toHaveLength(1);
+    expect(diffViewer.querySelectorAll('[data-diff="added"]')).toHaveLength(1);
     expect(screen.getByTestId('file-checkpoint-diff-stats')).toHaveTextContent('+1-1');
 
     const selectAllBtn = screen.getByRole('button', { name: 'ai.checkpointRollback.selectAll' });
@@ -439,7 +439,7 @@ describe('FileCheckpointRollbackDialog', () => {
     fireEvent.click(await screen.findByTestId('file-checkpoint-rollback-trigger'));
     expect(await screen.findByTestId('file-checkpoint-conflict-alert')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('/tmp/clean.conf'));
+    fireEvent.click(screen.getByText('clean.conf'));
     const restoreBtn = screen.getByRole('button', { name: 'ai.checkpointRollback.restore' });
     expect(restoreBtn).toBeDisabled();
     expect(screen.queryByTestId('file-checkpoint-conflict-alert')).not.toBeInTheDocument();
@@ -456,11 +456,11 @@ describe('FileCheckpointRollbackDialog', () => {
       truncated: false,
       unifiedDiff: '@@ -1 +1 @@\n-clean-new\n+orig\n',
     });
-    expect(await screen.findByText(/-clean-new/)).toBeInTheDocument();
+    expect(await screen.findByText('clean-new')).toBeInTheDocument();
     expect(restoreBtn).toBeEnabled();
 
     fireEvent.click(screen.getByRole('button', { name: 'ai.checkpointRollback.refresh' }));
-    expect(await screen.findByText(/-refreshed/)).toBeInTheDocument();
+    expect(await screen.findByText('refreshed')).toBeInTheDocument();
   });
 
   it('keeps dialog mounted with empty state when snapshots disappear and reports forced batch conflicts', async () => {
@@ -524,5 +524,76 @@ describe('FileCheckpointRollbackDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'ai.checkpointRollback.refresh' }));
     const emptyStates = await screen.findAllByText('ai.checkpointRollback.empty');
     expect(emptyStates.length).toBeGreaterThan(0);
+  });
+
+  it('renders clean syntax-highlighted diff without unified headers, with hunk gaps and spacious dialog frame', async () => {
+    const cp = {
+      checkpointId: 'cp-ts-1',
+      taskId: 'task-1',
+      targetId: 'remote-1',
+      targetKind: 'remote' as const,
+      targetPath: '/srv/shellspan-workspaces/default/app.ts',
+      originalSha256: 'sha-ts',
+      originalByteLength: 120,
+      createdAtUnixMs: 1_700_000_000_000,
+      expiresAtUnixMs: 1_700_604_800_000,
+    };
+    invokeListFileCheckpoints.mockResolvedValue([cp]);
+    invokePreviewFileCheckpoint.mockResolvedValue({
+      checkpointId: 'cp-ts-1',
+      targetPath: '/srv/shellspan-workspaces/default/app.ts',
+      targetKind: 'remote',
+      existedBefore: true,
+      currentExists: true,
+      unchanged: false,
+      modifiedAfterAgent: false,
+      isBinary: false,
+      truncated: false,
+      unifiedDiff: [
+        '--- original',
+        '+++ modified',
+        '@@ -1,3 +1,3 @@',
+        '--- sql style comment',
+        '-const value = 42;',
+        '+const value = 7;',
+        ' export default value;',
+        '@@ -12,2 +12,2 @@',
+        ' // tail',
+        '-export const enabled = false;',
+        '+export const enabled = true;',
+        '',
+      ].join('\n'),
+    });
+
+    render(<FileCheckpointRollbackDialog sessionId="session-styled-diff" />);
+    fireEvent.click(await screen.findByTestId('file-checkpoint-rollback-trigger'));
+
+    const diffViewer = await screen.findByTestId('file-checkpoint-diff-viewer');
+    const dialog = document.querySelector('[data-slot="file-checkpoint-rollback-dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog).toHaveClass('ai-checkpoint-rollback-dialog', '@container');
+    expect(dialog?.querySelector('[title]')).toBeNull();
+
+    const footer = dialog?.querySelector('[data-slot="dialog-footer"]');
+    expect(footer).not.toBeNull();
+    expect(footer?.className).not.toContain('border-t');
+
+    // Unified metadata headers are stripped while in-hunk lines starting with "-- " are preserved.
+    expect(diffViewer.textContent).not.toContain('--- original');
+    expect(diffViewer.textContent).not.toContain('+++ modified');
+    expect(diffViewer.textContent).not.toContain('@@ -1,3');
+    expect(diffViewer.querySelectorAll('[data-diff="removed"]')).toHaveLength(3);
+    expect(diffViewer.querySelectorAll('[data-diff="added"]')).toHaveLength(2);
+    expect(diffViewer.querySelectorAll('[data-diff="gap"]')).toHaveLength(1);
+    expect(diffViewer.querySelector('.ai-diff-code .hljs-keyword')).not.toBeNull();
+
+    // Code cells strip leading +/- diff sigils while line numbers stay in their gutter.
+    const removedCodes = [...diffViewer.querySelectorAll('[data-diff="removed"] .ai-diff-code')].map(
+      (node) => node.textContent,
+    );
+    expect(removedCodes).toEqual(['-- sql style comment', 'const value = 42;', 'export const enabled = false;']);
+    const firstRemovedLineNum = diffViewer.querySelector('[data-diff="removed"] .ai-diff-line-number');
+    expect(firstRemovedLineNum?.textContent).toBe('1');
+    expect(screen.getByTestId('file-checkpoint-diff-stats')).toHaveTextContent('+2-3');
   });
 });

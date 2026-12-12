@@ -1724,6 +1724,7 @@ const DiffFileSection = memo(function DiffFileSection({
   copyAction,
   headerAction,
   maxInitialRows,
+  fillHeight = false,
 }: {
   readonly hunk: GroupedDiffFile;
   readonly index: number;
@@ -1738,6 +1739,7 @@ const DiffFileSection = memo(function DiffFileSection({
   readonly copyAction?: ReactNode;
   readonly headerAction?: ReactNode;
   readonly maxInitialRows?: number;
+  readonly fillHeight?: boolean;
 }) {
   const { t } = useI18n();
   const [foldReveals, setFoldReveals] = useState<Readonly<Record<string, FoldRevealState>>>(() => ({}));
@@ -1781,7 +1783,7 @@ const DiffFileSection = memo(function DiffFileSection({
   void highlightVersion;
 
   return (
-    <section className="min-w-0 max-w-full shrink-0">
+    <section className={cn('min-w-0 max-w-full', fillHeight ? 'flex min-h-0 flex-1 flex-col' : 'shrink-0')}>
       {(!hideHeader || filesCount > 1) && (
         <ToolSurfaceHeader title={hunk.path} className={showInput ? undefined : 'min-h-8'}>
           {hunk.exact && totalsKnown && <span className="ai-diff-counts shrink-0">
@@ -1791,8 +1793,16 @@ const DiffFileSection = memo(function DiffFileSection({
           {index === 0 && headerAction}
         </ToolSurfaceHeader>
       )}
-      <AiToolContentRegion text={showCopyActions && index === 0 ? copyText : undefined} label={t('ai.workspace.tool.copyOutput')}>
-        <ToolScrollArea className="ai-diff-content max-h-65 min-w-0 max-w-full" viewportClassName={showInput ? TOOL_OUTPUT_FADE_CLASS : undefined} scrollable={scrollable}>
+      <AiToolContentRegion
+        className={fillHeight ? 'flex min-h-0 flex-1 flex-col' : undefined}
+        text={showCopyActions && index === 0 ? copyText : undefined}
+        label={t('ai.workspace.tool.copyOutput')}
+      >
+        <ToolScrollArea
+          className={cn('ai-diff-content min-w-0 max-w-full', fillHeight ? 'min-h-0 flex-1 max-h-none' : 'max-h-65')}
+          viewportClassName={showInput ? TOOL_OUTPUT_FADE_CLASS : undefined}
+          scrollable={scrollable}
+        >
           {!hunk.exact && <div className="px-2.5 py-1 text-xs text-muted-foreground" data-diff-simplified>
             {t('ai.workspace.tool.diffSimplified')}
           </div>}
@@ -1939,6 +1949,185 @@ const DiffFileSection = memo(function DiffFileSection({
   );
 });
 
+function buildGroupedDiffFiles(model: DiffModel): readonly GroupedDiffFile[] {
+  const hunks = model.hunks.map((hunk) => {
+    if (hunk.lineNumbersKnown === false) {
+      return {
+        ...hunk,
+        lines: hunk.lines.map((line): NumberedDiffLine => ({ ...line, number: null })),
+      };
+    }
+    let oldNumber = hunk.oldStart ?? 1;
+    let newNumber = hunk.newStart ?? 1;
+    return {
+      ...hunk,
+      lines: hunk.lines.map((line): NumberedDiffLine => {
+        const number = line.kind === 'removed' ? oldNumber : newNumber;
+        if (line.kind !== 'added') oldNumber += 1;
+        if (line.kind !== 'removed') newNumber += 1;
+        return { ...line, number };
+      }),
+    };
+  });
+  const grouped = new Map<string, {
+    path: string;
+    exact: boolean;
+    added: number;
+    removed: number;
+    segments: (readonly NumberedDiffLine[])[];
+  }>();
+  for (const hunk of hunks) {
+    const added = hunk.lines.filter((line) => line.kind === 'added').length;
+    const removed = hunk.lines.filter((line) => line.kind === 'removed').length;
+    const previous = grouped.get(hunk.path);
+    if (previous) {
+      previous.exact = previous.exact && hunk.exact;
+      previous.added += added;
+      previous.removed += removed;
+      previous.segments.push(hunk.lines);
+    } else {
+      grouped.set(hunk.path, {
+        path: hunk.path,
+        exact: hunk.exact,
+        added,
+        removed,
+        segments: [hunk.lines],
+      });
+    }
+  }
+  return [...grouped.values()];
+}
+
+const UNIFIED_HUNK_HEADER_RE = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+
+export interface AiUnifiedDiffSummary {
+  readonly model: DiffModel;
+  readonly addedCount: number;
+  readonly removedCount: number;
+}
+
+export function parseUnifiedDiffModel(path: string, unifiedDiff: string): AiUnifiedDiffSummary {
+  const rawLines = unifiedDiff.replace(/\r\n/g, '\n').split('\n');
+  if (rawLines.length > 1 && rawLines[rawLines.length - 1] === '') {
+    rawLines.pop();
+  }
+  const hunks: DiffHunk[] = [];
+  let currentLines: DiffLine[] = [];
+  let currentOldStart = 1;
+  let currentNewStart = 1;
+  let hasHunk = false;
+  let addedCount = 0;
+  let removedCount = 0;
+
+  const flushHunk = () => {
+    if (currentLines.length === 0) return;
+    hunks.push({
+      path,
+      exact: true,
+      oldStart: currentOldStart,
+      newStart: currentNewStart,
+      lines: currentLines,
+    });
+    currentLines = [];
+  };
+
+  for (const raw of rawLines) {
+    const hunkMatch = UNIFIED_HUNK_HEADER_RE.exec(raw);
+    if (hunkMatch) {
+      flushHunk();
+      currentOldStart = Number.parseInt(hunkMatch[1], 10);
+      currentNewStart = Number.parseInt(hunkMatch[2], 10);
+      hasHunk = true;
+      continue;
+    }
+    if (raw.startsWith('\\ ')) {
+      continue;
+    }
+    if (
+      !hasHunk
+      && (
+        raw.startsWith('--- ')
+        || raw.startsWith('+++ ')
+        || raw.startsWith('diff --git ')
+        || raw.startsWith('index ')
+      )
+    ) {
+      continue;
+    }
+    if (!hasHunk && raw === '') {
+      continue;
+    }
+    hasHunk = true;
+    if (raw.startsWith('+')) {
+      addedCount += 1;
+      currentLines.push({ kind: 'added', text: raw.slice(1) });
+    } else if (raw.startsWith('-')) {
+      removedCount += 1;
+      currentLines.push({ kind: 'removed', text: raw.slice(1) });
+    } else if (raw.startsWith(' ')) {
+      currentLines.push({ kind: 'context', text: raw.slice(1) });
+    } else {
+      currentLines.push({ kind: 'context', text: raw });
+    }
+  }
+  flushHunk();
+
+  return {
+    model: { hunks, totalsKnown: true },
+    addedCount,
+    removedCount,
+  };
+}
+
+export const AiDiffModelView = memo(function AiDiffModelView({
+  model,
+  foldContext = true,
+  scrollable = true,
+  maxInitialRows,
+  className,
+  testId,
+}: {
+  readonly model: DiffModel;
+  readonly foldContext?: boolean;
+  readonly scrollable?: boolean;
+  readonly maxInitialRows?: number;
+  readonly className?: string;
+  readonly testId?: string;
+}) {
+  const files = useMemo(() => buildGroupedDiffFiles(model), [model]);
+  if (files.length === 0) return null;
+  return (
+    <div
+      className={cn(
+        'ai-diff-block flex min-w-0 flex-col gap-px overflow-hidden w-full max-w-full',
+        scrollable && 'min-h-0 flex-1',
+        className,
+      )}
+      data-ai-tool-view="diff"
+      data-embedded=""
+      data-testid={testId}
+    >
+      {files.map((hunk, index) => (
+        <DiffFileSection
+          key={`${hunk.path}:${index}`}
+          hunk={hunk}
+          index={index}
+          filesCount={files.length}
+          totalsKnown={model.totalsKnown}
+          foldContext={foldContext}
+          hideHeader
+          showInput={false}
+          showCopyActions={false}
+          copyText=""
+          scrollable={scrollable}
+          maxInitialRows={maxInitialRows}
+          fillHeight={scrollable}
+        />
+      ))}
+    </div>
+  );
+});
+
 const DiffSurface = memo(function DiffSurface({
   node,
   compact,
@@ -1966,58 +2155,14 @@ const DiffSurface = memo(function DiffSurface({
 }) {
   const { t } = useI18n();
   const currentModel = useMemo(() => model ?? diffModel(node), [model, node]);
-  const hunks = useMemo(() => currentModel.hunks.map((hunk) => {
-    if (hunk.lineNumbersKnown === false) {
-      return {
-        ...hunk,
-        lines: hunk.lines.map((line): NumberedDiffLine => ({ ...line, number: null })),
-      };
-    }
-    let oldNumber = hunk.oldStart ?? 1;
-    let newNumber = hunk.newStart ?? 1;
-    return { ...hunk, lines: hunk.lines.map((line): NumberedDiffLine => {
-      const number = line.kind === 'removed' ? oldNumber : newNumber;
-      if (line.kind !== 'added') oldNumber += 1;
-      if (line.kind !== 'removed') newNumber += 1;
-      return { ...line, number };
-    }) };
-  }), [currentModel]);
-  const files = useMemo((): readonly GroupedDiffFile[] => {
-    const grouped = new Map<string, {
-      path: string;
-      exact: boolean;
-      added: number;
-      removed: number;
-      segments: (readonly NumberedDiffLine[])[];
-    }>();
-    for (const hunk of hunks) {
-      const added = hunk.lines.filter((line) => line.kind === 'added').length;
-      const removed = hunk.lines.filter((line) => line.kind === 'removed').length;
-      const previous = grouped.get(hunk.path);
-      if (previous) {
-        previous.exact = previous.exact && hunk.exact;
-        previous.added += added;
-        previous.removed += removed;
-        previous.segments.push(hunk.lines);
-      } else {
-        grouped.set(hunk.path, {
-          path: hunk.path,
-          exact: hunk.exact,
-          added,
-          removed,
-          segments: [hunk.lines],
-        });
-      }
-    }
-    return [...grouped.values()];
-  }, [hunks]);
+  const files = useMemo(() => buildGroupedDiffFiles(currentModel), [currentModel]);
   const copyText = useMemo(
     () => firstString(asRecord(node.output), ['diff', 'patch', 'unified_diff'])
       ?? firstString(asRecord(node.input), ['patch', 'diff'])
       ?? outputText(node),
     [node],
   );
-  if (hunks.length === 0) {
+  if (currentModel.hunks.length === 0) {
     if (node.output === null && (node.state === 'preparing' || node.state === 'running')) {
       const pendingPath = toolFilePath(node);
       const hasPendingHeader = !hideHeader && (Boolean(pendingPath) || Boolean(headerAction));
