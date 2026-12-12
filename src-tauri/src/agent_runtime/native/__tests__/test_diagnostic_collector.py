@@ -132,6 +132,24 @@ class DiagnosticCollectorTests(unittest.TestCase):
                 server.server_close()
                 worker.join()
 
+    def test_proc_meminfo_available_bytes_parser(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("diagnostic_collector_test_mod", COLLECTOR)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(
+            module.parse_proc_meminfo_available_bytes("MemTotal: 4000000 kB\nMemAvailable:   2048000 kB\n"),
+            2048000 * 1024,
+        )
+        self.assertIsNone(module.parse_proc_meminfo_available_bytes("MemTotal: 4000000 kB\nMemFree: 1000 kB\n"))
+        self.assertIsNone(module.parse_proc_meminfo_available_bytes("MemAvailable: invalid kB\n"))
+        memory_result = collect("inspect_host", {"fields": ["memory"]})
+        self.assertEqual(memory_result["status"], "ok")
+        mem_obs = memory_result["data"]["observations"]["memory"]["data"]
+        self.assertGreater(mem_obs["totalBytes"], 0)
+        if platform.system() == "Linux":
+            self.assertGreater(mem_obs["availableBytes"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

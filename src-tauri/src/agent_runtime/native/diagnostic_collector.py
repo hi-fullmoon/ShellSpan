@@ -101,6 +101,18 @@ def observation(fn):
     return result
 
 
+def parse_proc_meminfo_available_bytes(text):
+    for line in text.splitlines():
+        if line.startswith("MemAvailable:"):
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                unit = parts[2].lower() if len(parts) >= 3 else "kb"
+                scale = {"b": 1, "kb": 1024, "mb": 1024 ** 2, "gb": 1024 ** 3}.get(unit)
+                if scale is not None:
+                    return int(parts[1]) * scale
+    return None
+
+
 def inspect_host(args):
     def memory():
         if platform.system() == "Darwin":
@@ -110,8 +122,19 @@ def inspect_host(args):
         total = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
         if total <= 0:
             raise CollectionError("unsupported", "physical memory metric unavailable")
-        return {"totalBytes": total, "availableBytes": None,
-                "limitations": ["host physical memory; cgroup limits and available memory are not inferred"]}
+        available = None
+        if platform.system() == "Linux":
+            try:
+                with open("/proc/meminfo", "r", encoding="utf-8", errors="replace") as handle:
+                    available = parse_proc_meminfo_available_bytes(handle.read(16384))
+            except OSError:
+                available = None
+        limitations = (
+            ["host physical memory from /proc/meminfo; cgroup limits are not inferred"]
+            if available is not None
+            else ["host physical memory; cgroup limits and available memory are not inferred"]
+        )
+        return {"totalBytes": total, "availableBytes": available, "limitations": limitations}
 
     def disk():
         usage = shutil.disk_usage("/")
