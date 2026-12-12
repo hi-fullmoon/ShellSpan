@@ -1095,7 +1095,10 @@ describe('SftpPane', () => {
     const bookmarksTrigger = screen.getByRole('menuitem', { name: 'sftp.bookmarks' });
     fireEvent.click(bookmarksTrigger);
     const bookmarkItem = await screen.findByRole('menuitem', { name: '/remote/logs' });
-    expect(bookmarkItem.closest('[data-slot="dropdown-menu-sub-content"]')).toHaveClass('w-auto', 'min-w-36', 'max-w-52');
+    const bookmarksSubContent = bookmarkItem.closest('[data-slot="dropdown-menu-sub-content"]');
+    expect(bookmarksSubContent).toHaveClass('w-auto', 'min-w-36', 'max-w-52');
+    expect(bookmarksSubContent?.parentElement).toHaveAttribute('data-side', 'left');
+    expect(bookmarksSubContent?.parentElement?.style.transform).toContain('-8px');
 
     vi.mocked(invokeListRemoteDirectory).mockClear();
     fireEvent.click(bookmarkItem);

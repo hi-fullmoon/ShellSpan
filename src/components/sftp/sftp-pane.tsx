@@ -972,7 +972,6 @@ export const SftpPane = React.forwardRef<HTMLDivElement, SftpPaneProps>(
                   </DropdownMenuSubTrigger>
                   <DropdownMenuSubContent
                     side="left"
-                    sideOffset={4}
                     className="max-h-[min(320px,calc(100vh-1rem))] w-auto min-w-36 max-w-52 overflow-x-hidden overflow-y-auto"
                   >
                     {path && (
