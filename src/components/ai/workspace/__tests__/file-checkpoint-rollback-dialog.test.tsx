@@ -375,10 +375,13 @@ describe('FileCheckpointRollbackDialog', () => {
     expect(selectAllBtn.querySelector('svg')).toBeNull();
     expect(refreshBtn.querySelector('svg')).toBeNull();
     expect(restoreBtn.querySelector('svg')).toBeNull();
+    expect(restoreBtn).toHaveAttribute('data-variant', 'default');
 
     fireEvent.click(selectAllBtn);
     const batchBtn = await screen.findByTestId('file-checkpoint-batch-restore');
     expect(batchBtn.querySelector('svg')).toBeNull();
+    expect(batchBtn).toHaveAttribute('data-variant', 'default');
+    expect(restoreBtn).toHaveAttribute('data-variant', 'soft');
   });
 
   it('disables single restore while switching previews and refreshes diff on refresh click', async () => {
@@ -595,5 +598,92 @@ describe('FileCheckpointRollbackDialog', () => {
     const firstRemovedLineNum = diffViewer.querySelector('[data-diff="removed"] .ai-diff-line-number');
     expect(firstRemovedLineNum?.textContent).toBe('1');
     expect(screen.getByTestId('file-checkpoint-diff-stats')).toHaveTextContent('+2-3');
+  });
+
+  it('caches viewed previews for instant switching and uses inline header spinner instead of full-pane loading', async () => {
+    const cp1 = {
+      checkpointId: 'cp-cache-1',
+      taskId: 'task-1',
+      targetId: 'remote-1',
+      targetKind: 'remote' as const,
+      targetPath: '/srv/app/first.conf',
+      originalSha256: 'sha-1',
+      originalByteLength: 20,
+      createdAtUnixMs: 1_700_000_000_000,
+      expiresAtUnixMs: 1_700_604_800_000,
+    };
+    const cp2 = {
+      ...cp1,
+      checkpointId: 'cp-cache-2',
+      targetPath: '/srv/app/second.conf',
+    };
+    invokeListFileCheckpoints.mockResolvedValue([cp1, cp2]);
+
+    let resolveSecond!: (value: unknown) => void;
+    invokePreviewFileCheckpoint
+      .mockResolvedValueOnce({
+        checkpointId: 'cp-cache-1',
+        targetPath: '/srv/app/first.conf',
+        targetKind: 'remote',
+        existedBefore: true,
+        currentExists: true,
+        unchanged: false,
+        modifiedAfterAgent: false,
+        isBinary: false,
+        truncated: false,
+        unifiedDiff: '@@ -1 +1 @@\n-first-curr\n+first-orig\n',
+      })
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveSecond = resolve;
+      }))
+      .mockResolvedValueOnce({
+        checkpointId: 'cp-cache-1',
+        targetPath: '/srv/app/first.conf',
+        targetKind: 'remote',
+        existedBefore: true,
+        currentExists: true,
+        unchanged: false,
+        modifiedAfterAgent: false,
+        isBinary: false,
+        truncated: false,
+        unifiedDiff: '@@ -1 +1 @@\n-first-refreshed\n+first-orig\n',
+      });
+
+    render(<FileCheckpointRollbackDialog sessionId="session-cache" />);
+    fireEvent.click(await screen.findByTestId('file-checkpoint-rollback-trigger'));
+    expect(await screen.findByText('first-curr')).toBeInTheDocument();
+
+    // Switching to an uncached item shows a quiet inline header spinner instead of blanking the pane.
+    fireEvent.click(screen.getByText('second.conf'));
+    expect(screen.getByTestId('file-checkpoint-preview-inline-spinner')).toBeInTheDocument();
+    expect(screen.queryByText('ai.checkpointRollback.previewLoading')).toBeNull();
+    expect(screen.getByText('first-curr')).toBeInTheDocument();
+
+    resolveSecond({
+      checkpointId: 'cp-cache-2',
+      targetPath: '/srv/app/second.conf',
+      targetKind: 'remote',
+      existedBefore: true,
+      currentExists: true,
+      unchanged: false,
+      modifiedAfterAgent: false,
+      isBinary: false,
+      truncated: false,
+      unifiedDiff: '@@ -1 +1 @@\n-second-curr\n+second-orig\n',
+    });
+    expect(await screen.findByText('second-curr')).toBeInTheDocument();
+    expect(screen.queryByTestId('file-checkpoint-preview-inline-spinner')).toBeNull();
+    expect(invokePreviewFileCheckpoint).toHaveBeenCalledTimes(2);
+
+    // Switching back to cp1 uses the in-session cache with zero extra RPC calls or spinner.
+    fireEvent.click(screen.getByText('first.conf'));
+    expect(screen.getByText('first-curr')).toBeInTheDocument();
+    expect(screen.queryByTestId('file-checkpoint-preview-inline-spinner')).toBeNull();
+    expect(invokePreviewFileCheckpoint).toHaveBeenCalledTimes(2);
+
+    // Explicit refresh invalidates cache and reloads cp1.
+    fireEvent.click(screen.getByRole('button', { name: 'ai.checkpointRollback.refresh' }));
+    expect(await screen.findByText('first-refreshed')).toBeInTheDocument();
+    expect(invokePreviewFileCheckpoint).toHaveBeenCalledTimes(3);
   });
 });

@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/dialog';
 import { PanelEmptyState, PanelLoadingState } from '@/components/ui/empty-state';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
 import { useToast } from '@/hooks/useToast';
@@ -160,20 +161,37 @@ export function FileCheckpointRollbackDialog({
   const [batchConfirm, setBatchConfirm] = useState<BatchConfirmState | null>(null);
   const listRequestSeqRef = useRef(0);
   const previewRequestSeqRef = useRef(0);
+  const previewCacheRef = useRef<Map<string, FileCheckpointDiffPreview>>(new Map());
   const activeIdRef = useRef<string | null>(null);
   activeIdRef.current = activeId;
 
-  const loadPreview = useCallback(async (checkpointId: string) => {
+  useEffect(() => {
+    previewCacheRef.current.clear();
+  }, [sessionId]);
+
+  const loadPreview = useCallback(async (
+    checkpointId: string,
+    options?: { readonly force?: boolean },
+  ) => {
     const seq = ++previewRequestSeqRef.current;
     setActiveId(checkpointId);
-    setPreview(null);
+    if (!options?.force) {
+      const cached = previewCacheRef.current.get(checkpointId);
+      if (cached) {
+        setPreview(cached);
+        setPreviewLoading(false);
+        return;
+      }
+    }
     setPreviewLoading(true);
     try {
       const next = await invokePreviewFileCheckpoint(sessionId, checkpointId);
       if (seq !== previewRequestSeqRef.current) return;
+      previewCacheRef.current.set(checkpointId, next);
       setPreview(next);
     } catch (error) {
       if (seq !== previewRequestSeqRef.current) return;
+      previewCacheRef.current.delete(checkpointId);
       setPreview(null);
       const raw = error instanceof Error ? error.message : String(error);
       const translated = aiErrorMessage(raw, tRef.current);
@@ -235,6 +253,8 @@ export function FileCheckpointRollbackDialog({
       return;
     }
     lastHandledOpenNonceRef.current = openRequest.nonce;
+    previewCacheRef.current.clear();
+    setPreview(null);
     setOpen(true);
     const matchedLocal = findMatchingCheckpointId(checkpoints, openRequest.focusPaths);
     if (matchedLocal) setActiveId(matchedLocal);
@@ -249,15 +269,18 @@ export function FileCheckpointRollbackDialog({
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
     if (nextOpen) {
+      previewCacheRef.current.clear();
+      setPreview(null);
       void loadList(true);
     }
   };
 
   const handleRefresh = useCallback(async () => {
+    previewCacheRef.current.clear();
     const previousActiveId = activeIdRef.current;
     const nextActiveId = await loadList(true);
     if (nextActiveId && nextActiveId === previousActiveId) {
-      await loadPreview(nextActiveId);
+      await loadPreview(nextActiveId, { force: true });
     }
   }, [loadList, loadPreview]);
 
@@ -270,6 +293,13 @@ export function FileCheckpointRollbackDialog({
     if (!activePreview || activePreview.unchanged || activePreview.isBinary) return null;
     return parseUnifiedDiffModel(activePreview.targetPath, activePreview.unifiedDiff);
   }, [activePreview]);
+
+  const staleDiff = useMemo<AiUnifiedDiffSummary | null>(() => {
+    if (!previewLoading || !preview || preview.unchanged || preview.isBinary) {
+      return null;
+    }
+    return parseUnifiedDiffModel(preview.targetPath, preview.unifiedDiff);
+  }, [preview, previewLoading]);
 
   const toggleSelection = (checkpointId: string, checked: boolean) => {
     setSelectedIds((prev) => (
@@ -303,8 +333,9 @@ export function FileCheckpointRollbackDialog({
       } else {
         showSuccess(t('ai.checkpointRollback.unchangedNotice', { path: target.targetPath }));
       }
+      previewCacheRef.current.clear();
       await loadList(false);
-      await loadPreview(target.checkpointId);
+      await loadPreview(target.checkpointId, { force: true });
     } catch (error) {
       const raw = error instanceof Error ? error.message : String(error);
       const normalizedRaw = raw.trim().replace(/^Error:\s*/, '');
@@ -343,9 +374,10 @@ export function FileCheckpointRollbackDialog({
       } else if (result.restored.length > 0 && result.conflicts.length > 0) {
         showSuccess(t('ai.checkpointRollback.batchSuccess', { count: result.restored.length }));
       }
+      previewCacheRef.current.clear();
       const nextActiveId = await loadList(false);
       if (nextActiveId) {
-        await loadPreview(nextActiveId);
+        await loadPreview(nextActiveId, { force: true });
       }
       if (result.conflicts.length > 0 && !conflictOverwrite) {
         setSelectedIds(result.conflicts);
@@ -420,9 +452,9 @@ export function FileCheckpointRollbackDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(140px,34%)_minmax(0,1fr)] @min-[44rem]:grid-cols-[19.5rem_minmax(0,1fr)] @min-[44rem]:grid-rows-1">
-            <aside className="flex min-h-0 min-w-0 flex-col border-b-[0.5px] border-border/50 bg-muted/15 @min-[44rem]:border-r-[0.5px] @min-[44rem]:border-b-0">
-              <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border/50 px-3.5">
+          <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(160px,36%)_minmax(0,1fr)] @min-[44rem]:grid-cols-[20.5rem_minmax(0,1fr)] @min-[44rem]:grid-rows-1">
+            <aside className="flex min-h-0 min-w-0 flex-col border-b-[0.5px] border-border/50 bg-muted/20 @min-[44rem]:border-r-[0.5px] @min-[44rem]:border-b-0">
+              <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border/50 pl-5 pr-3">
                 <span className="truncate text-xs font-medium tabular-nums text-muted-foreground">
                   {selectedIds.length > 0
                     ? t('ai.checkpointRollback.selectedCount', {
@@ -445,7 +477,7 @@ export function FileCheckpointRollbackDialog({
                 )}
               </div>
               <ScrollArea className="min-h-0 flex-1">
-                <div className="flex flex-col gap-1 p-2">
+                <div className="flex flex-col gap-1 px-2.5 py-2 group-data-[has-overflow-y]/scroll-area:pr-4">
                   {loading && checkpoints.length === 0 ? (
                     <p className="p-3 text-center text-xs text-muted-foreground">
                       {t('ai.checkpointRollback.loading')}
@@ -458,16 +490,18 @@ export function FileCheckpointRollbackDialog({
                     const { fileName, dirPath } = splitCheckpointPath(item.targetPath);
                     const timeLabel = formatCheckpointTime(item.createdAtUnixMs, locale);
                     const isModified = Boolean(item.originalSha256);
+                    const isRestored = Boolean(item.restoredAtUnixMs);
 
                     return (
                       <div
                         key={item.checkpointId}
                         data-active={selected || undefined}
                         className={cn(
-                          'flex items-start gap-2 rounded-lg px-2.5 py-2 transition-colors',
+                          'flex items-start gap-2.5 rounded-lg px-2.5 py-2 transition-colors',
                           selected
-                            ? 'bg-card shadow-2xs ring-1 ring-border/60'
-                            : 'hover:bg-accent/60',
+                            ? 'bg-app-tab-active text-app-tab-accent'
+                            : 'hover:bg-accent',
+                          isRestored && !selected && 'opacity-70',
                         )}
                       >
                         <Checkbox
@@ -486,38 +520,47 @@ export function FileCheckpointRollbackDialog({
                           <span className="flex min-w-0 items-center justify-between gap-2">
                             <span className="flex min-w-0 items-center gap-1">
                               <CheckpointFileIcon path={item.targetPath} />
-                              <span className="min-w-0 truncate text-[13px] font-medium text-foreground">
+                              <span
+                                className={cn(
+                                  'min-w-0 truncate text-[13px] leading-5',
+                                  selected ? 'font-semibold text-foreground' : 'font-medium text-foreground/90',
+                                )}
+                              >
                                 {fileName}
                               </span>
                             </span>
                             {timeLabel && (
-                              <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                              <span className="shrink-0 font-mono text-[11px] leading-5 tabular-nums text-muted-foreground">
                                 {timeLabel}
                               </span>
                             )}
                           </span>
-                          {dirPath && (
-                            <span className="truncate font-mono text-[11px] leading-4 text-muted-foreground">
-                              {dirPath}
+                          <span className="flex min-w-0 items-center justify-between gap-2">
+                            <span className="min-w-0 flex-1 truncate font-mono text-[11px] leading-4 text-muted-foreground">
+                              {dirPath || '\u00a0'}
                             </span>
-                          )}
-                          <span className="flex flex-wrap items-center gap-1 pt-0.5">
-                            <Badge
-                              variant="outline"
-                              size="sm"
-                              className={cn(
-                                isModified
-                                  ? 'border-app-warning/35 bg-app-warning/10 text-app-warning'
-                                  : 'border-app-success/35 bg-app-success/10 text-app-success',
+                            <span className="flex shrink-0 items-center gap-1.5 text-[11px] leading-4">
+                              {isRestored && (
+                                <span className="rounded bg-background/80 px-1.5 py-0.5 text-[10px] leading-none font-medium text-muted-foreground">
+                                  {t('ai.checkpointRollback.badgeRestored')}
+                                </span>
                               )}
-                            >
-                              {t(isModified ? 'ai.checkpointRollback.badgeModified' : 'ai.checkpointRollback.badgeCreated')}
-                            </Badge>
-                            {item.restoredAtUnixMs && (
-                              <Badge variant="secondary" size="sm">
-                                {t('ai.checkpointRollback.badgeRestored')}
-                              </Badge>
-                            )}
+                              <span
+                                className={cn(
+                                  'inline-flex items-center gap-1 font-medium',
+                                  isModified ? 'text-app-warning' : 'text-app-success',
+                                )}
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={cn(
+                                    'size-1.5 shrink-0 rounded-full',
+                                    isModified ? 'bg-app-warning' : 'bg-app-success',
+                                  )}
+                                />
+                                {t(isModified ? 'ai.checkpointRollback.badgeModified' : 'ai.checkpointRollback.badgeCreated')}
+                              </span>
+                            </span>
                           </span>
                         </button>
                       </div>
@@ -544,6 +587,13 @@ export function FileCheckpointRollbackDialog({
                     )}
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
+                    {previewLoading && preview && (
+                      <Spinner
+                        className="size-3.5 text-muted-foreground"
+                        aria-label={t('ai.checkpointRollback.previewLoading')}
+                        data-testid="file-checkpoint-preview-inline-spinner"
+                      />
+                    )}
                     {!previewLoading && parsedDiff && (parsedDiff.addedCount > 0 || parsedDiff.removedCount > 0) && (
                       <span
                         className="ai-turn-changes-counts inline-flex shrink-0 items-center gap-1.5 font-mono text-xs font-medium tabular-nums"
@@ -576,7 +626,24 @@ export function FileCheckpointRollbackDialog({
               )}
 
               {previewLoading ? (
-                <PanelLoadingState label={t('ai.checkpointRollback.previewLoading')} />
+                !preview ? (
+                  <PanelLoadingState label={t('ai.checkpointRollback.previewLoading')} />
+                ) : staleDiff ? (
+                  <div
+                    className="pointer-events-none flex min-h-0 flex-1 flex-col opacity-50 transition-opacity duration-150"
+                    aria-busy="true"
+                  >
+                    <AiDiffModelView
+                      key={`stale:${preview.checkpointId}`}
+                      model={staleDiff.model}
+                      foldContext
+                      scrollable
+                      maxInitialRows={CHECKPOINT_DIFF_INITIAL_ROWS}
+                    />
+                  </div>
+                ) : (
+                  <div className="min-h-0 flex-1" aria-busy="true" />
+                )
               ) : !activePreview ? (
                 <PanelEmptyState
                   size="sm"
@@ -625,7 +692,7 @@ export function FileCheckpointRollbackDialog({
           <DialogFooter className="mx-0 mb-0 shrink-0 flex-row items-center justify-between gap-2 px-5 pb-4 pt-3 sm:justify-between">
             <Button
               type="button"
-              variant="outline"
+              variant="soft"
               size="sm"
               disabled={loading || restoring}
               onClick={() => void handleRefresh()}
@@ -633,22 +700,15 @@ export function FileCheckpointRollbackDialog({
               {t('ai.checkpointRollback.refresh')}
             </Button>
             <div className="flex flex-wrap items-center justify-end gap-2">
-              {selectedIds.length > 0 && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={restoring}
-                  data-testid="file-checkpoint-batch-restore"
-                  onClick={() => setBatchConfirm({ checkpointIds: selectedIds, conflictOverwrite: false })}
-                >
-                  {t('ai.checkpointRollback.batchRestore', { count: selectedIds.length })}
-                </Button>
-              )}
               <Button
                 type="button"
-                variant={activePreview?.modifiedAfterAgent ? 'destructive' : 'default'}
+                variant={
+                  selectedIds.length > 0
+                    ? activePreview?.modifiedAfterAgent ? 'destructiveSoft' : 'soft'
+                    : activePreview?.modifiedAfterAgent ? 'destructive' : 'default'
+                }
                 size="sm"
+                className="rounded-lg"
                 disabled={!activeCheckpoint || restoring || previewLoading || Boolean(activePreview?.unchanged)}
                 onClick={() => {
                   if (activeCheckpoint) {
@@ -661,6 +721,19 @@ export function FileCheckpointRollbackDialog({
               >
                 {t(restoring ? 'ai.checkpointRollback.restoring' : 'ai.checkpointRollback.restore')}
               </Button>
+              {selectedIds.length > 0 && (
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  className="rounded-lg"
+                  disabled={restoring}
+                  data-testid="file-checkpoint-batch-restore"
+                  onClick={() => setBatchConfirm({ checkpointIds: selectedIds, conflictOverwrite: false })}
+                >
+                  {t('ai.checkpointRollback.batchRestore', { count: selectedIds.length })}
+                </Button>
+              )}
             </div>
           </DialogFooter>
         </DialogContent>
