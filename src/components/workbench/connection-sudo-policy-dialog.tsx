@@ -1,10 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   ChevronRightIcon,
-  ChevronsDownUpIcon,
-  ChevronsUpDownIcon,
   InfoIcon,
-  PlusIcon,
   SparklesIcon,
   Trash2Icon,
   TriangleAlertIcon,
@@ -203,7 +200,7 @@ export function ConnectionSudoPolicyDialog({
       }
       focusAfterRender.current = null;
     }
-  }, [open, saving, draft, expandedKeys]);
+  }, [open, saving, draft, expandedKeys, runnerEnabled]);
 
   const isRootProfile = policy?.username.trim().toLowerCase() === 'root';
 
@@ -428,6 +425,21 @@ export function ConnectionSudoPolicyDialog({
     }
   };
 
+  const enableRunnerFromBanner = () => {
+    if (isRootProfile || saving) return;
+    focusAfterRender.current = `${id}-runner-port`;
+    setRunnerEnabled(true);
+  };
+
+  const clearAllOperations = () => {
+    if (saving) return;
+    setDraft([]);
+    setExpandedKeys(new Set());
+    if (isRootProfile) {
+      setRunnerEnabled(false);
+    }
+  };
+
   const host = policy?.host.includes(':') ? `[${policy.host}]` : policy?.host;
 
   return (
@@ -447,7 +459,7 @@ export function ConnectionSudoPolicyDialog({
           {triggerLabel ?? t('connection.sudo.manage')}
         </DialogTrigger>
       )}
-      <CompactDialogContent className="h-[min(640px,calc(100dvh-2rem))] max-w-xl" showCloseButton={false}>
+      <CompactDialogContent className="max-h-[min(640px,calc(100dvh-2rem))] max-w-xl" showCloseButton={false}>
         <CompactDialogHeader
           title={t('connection.sudo.manage')}
           description={policy
@@ -471,8 +483,6 @@ export function ConnectionSudoPolicyDialog({
             </div>
           ) : (
             <form id={id} noValidate className="@container/sudo-dialog flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-              <p className="text-xs text-muted-foreground">{t('connection.sudo.description')}</p>
-
               {policy.managedByOtherProfile && !(runnerEnabled && draft.length > 0) && (
                 <Alert variant="warning" size="sm" role="alert" data-testid="connection-sudo-other-profile-alert">
                   <TriangleAlertIcon aria-hidden="true" />
@@ -506,13 +516,8 @@ export function ConnectionSudoPolicyDialog({
                       variant="soft"
                       className="shrink-0 bg-app-warning/15 text-app-warning hover:bg-app-warning/25 active:bg-app-warning/30"
                       disabled={saving}
-                      onClick={() => {
-                        setDraft([]);
-                        setExpandedKeys(new Set());
-                        setRunnerEnabled(false);
-                      }}
+                      onClick={clearAllOperations}
                     >
-                      <Trash2Icon data-icon="inline-start" aria-hidden="true" />
                       {t('connection.sudo.clearAll')}
                     </Button>
                   </div>
@@ -520,7 +525,7 @@ export function ConnectionSudoPolicyDialog({
                     {t('connection.sudo.rootOperationsBlocked')}
                   </AlertDescription>
                 </Alert>
-              ) : isRootProfile && (
+              ) : isRootProfile ? (
                 <Alert
                   variant="info"
                   size="sm"
@@ -531,283 +536,58 @@ export function ConnectionSudoPolicyDialog({
                   <InfoIcon aria-hidden="true" />
                   <AlertDescription>{t('connection.sudo.rootProfileUnsupported')}</AlertDescription>
                 </Alert>
-              )}
-
-              <section className="flex flex-col gap-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <h3 className="text-xs font-medium text-foreground">{t('connection.sudo.operationsHeading')}</h3>
-                    {draft.length > 0 && (
-                      <Badge variant="secondary" size="sm" className="tabular-nums">
-                        {draft.length}
-                      </Badge>
-                    )}
+              ) : !runnerEnabled && draft.length > 0 && (
+                <Alert
+                  variant="default"
+                  size="sm"
+                  role="alert"
+                  data-testid="connection-sudo-runner-draft-notice"
+                  className="flex flex-col gap-1.5 border-app-warning/30 bg-app-warning/[0.06] px-3 py-2.5 text-foreground"
+                >
+                  <div className="flex min-w-0 items-center gap-1">
+                    <TriangleAlertIcon
+                      aria-hidden="true"
+                      className="size-3.5 shrink-0 text-app-warning"
+                    />
+                    <AlertTitle className="text-xs leading-4 font-medium text-foreground">
+                      {t('connection.sudo.runnerDraftBlockedTitle')}
+                    </AlertTitle>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    {draft.length > 1 && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="rounded-lg text-muted-foreground hover:text-foreground"
-                        disabled={saving}
-                        onClick={toggleAllExpanded}
-                      >
-                        {hasExpandedOperations ? (
-                          <ChevronsDownUpIcon data-icon="inline-start" aria-hidden="true" />
-                        ) : (
-                          <ChevronsUpDownIcon data-icon="inline-start" aria-hidden="true" />
-                        )}
-                        {t(hasExpandedOperations ? 'connection.sudo.collapseAll' : 'connection.sudo.expandAll')}
-                      </Button>
-                    )}
+                  <AlertDescription className="pl-[18px] text-xs leading-5 text-muted-foreground">
+                    {t('connection.sudo.runnerDraftHint')}
+                  </AlertDescription>
+                  <div className="flex flex-wrap items-center gap-1.5 pl-[18px] pt-0.5">
                     <Button
                       type="button"
+                      size="xs"
                       variant="soft"
-                      size="sm"
-                      disabled={saving || isRootProfile || draft.length >= MAX_OPERATIONS}
-                      onClick={addBlankOperation}
+                      className="bg-app-warning/15 text-app-warning hover:bg-app-warning/25 active:bg-app-warning/30"
+                      disabled={saving}
+                      onClick={enableRunnerFromBanner}
                     >
-                      <PlusIcon data-icon="inline-start" aria-hidden="true" />
-                      {t('connection.sudo.add')}
+                      {t('connection.sudo.enableRunner')}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={saving}
+                      onClick={clearAllOperations}
+                    >
+                      {t('connection.sudo.clearAll')}
                     </Button>
                   </div>
-                </div>
+                </Alert>
+              )}
 
-                {draft.length === 0 ? (
-                  <div className="flex flex-col gap-2.5 rounded-lg border border-dashed border-app-border px-3 py-3">
-                    <p className="text-xs text-muted-foreground">{t('connection.sudo.empty')}</p>
-                    {!isRootProfile && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                          <SparklesIcon aria-hidden="true" className="size-3" />
-                          <span>{t('connection.sudo.presetsLabel')}</span>
-                        </span>
-                        {SUDO_PRESETS.map((preset) => (
-                          <Button
-                            key={preset.baseId}
-                            type="button"
-                            size="xs"
-                            variant="secondary"
-                            disabled={saving}
-                            onClick={() => addPreset(preset)}
-                          >
-                            {t(preset.labelKey)}
-                          </Button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div
-                    className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card"
-                    data-testid="connection-sudo-operations-list"
-                  >
-                    {draft.map((operation, index) => {
-                      const isOpen = expandedKeys.has(operation.key);
-                      const err = operationErrors[index];
-                      const showLabelError = (submitted || operation.label.length > 0) && err?.labelError !== null;
-                      const showCommandError = (submitted || operation.command.length > 0) && err?.commandError !== null;
-                      const showIdError = (submitted || operation.id.length > 0) && err?.idError !== null;
-                      const hasVisibleError = showLabelError || showCommandError || showIdError;
-                      const displayLabel = operation.label.trim() || t('connection.sudo.operation', { index: index + 1 });
-                      const displayId = operation.id.trim();
-                      const displayCommand = operation.command.trim();
-
-                      const commandErrorKey = err?.commandError === 'notAbsolute'
-                        ? 'connection.sudo.inline.commandAbsolute'
-                        : err?.commandError === 'privilegeProgram'
-                          ? 'connection.sudo.inline.commandNoSudo'
-                          : err?.commandError === 'shellSyntax'
-                            ? 'connection.sudo.inline.commandNoShell'
-                            : 'connection.sudo.inline.commandRequired';
-
-                      const idErrorKey = err?.idError === 'duplicate'
-                        ? 'connection.sudo.inline.idDuplicate'
-                        : 'connection.sudo.inline.idFormat';
-
-                      return (
-                        <Collapsible
-                          key={operation.key}
-                          open={isOpen}
-                          onOpenChange={(nextOpen) => toggleExpanded(operation.key, nextOpen)}
-                          className="@container/sudo-op"
-                          data-testid={`connection-sudo-operation-${index}`}
-                        >
-                          <div
-                            className={cn(
-                              'flex items-start gap-1 pr-2 transition-colors',
-                              isOpen ? 'bg-muted/30' : 'hover:bg-muted/30',
-                            )}
-                            data-testid={`connection-sudo-operation-header-${index}`}
-                          >
-                            <CollapsibleTrigger
-                              type="button"
-                              className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1 gap-y-0.5 py-2 pr-1 pl-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                            >
-                              <ChevronRightIcon
-                                aria-hidden="true"
-                                className={cn(
-                                  'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
-                                  isOpen && 'rotate-90',
-                                )}
-                              />
-                              <div className="flex h-6 min-w-0 items-center gap-1.5">
-                                <span
-                                  className={cn(
-                                    'truncate text-xs leading-4 font-medium',
-                                    operation.label.trim() ? 'text-foreground' : 'text-muted-foreground',
-                                  )}
-                                >
-                                  {displayLabel}
-                                </span>
-                                {displayId && (
-                                  <Badge
-                                    variant="secondary"
-                                    size="sm"
-                                    className="max-w-36 shrink-0 truncate font-mono font-normal text-muted-foreground"
-                                  >
-                                    {displayId}
-                                  </Badge>
-                                )}
-                                {!isOpen && hasVisibleError && (
-                                  <Badge variant="destructive" size="sm">
-                                    {t('connection.sudo.needsAttention')}
-                                  </Badge>
-                                )}
-                              </div>
-                              {!isOpen && (
-                                <code
-                                  className={cn(
-                                    'col-start-2 block truncate pb-0.5 font-mono text-[11px] leading-4',
-                                    displayCommand ? 'text-muted-foreground' : 'italic text-muted-foreground/70',
-                                  )}
-                                >
-                                  {displayCommand || t('connection.sudo.commandEmpty')}
-                                </code>
-                              )}
-                            </CollapsibleTrigger>
-                            <div className="flex shrink-0 items-center py-2">
-                              <Tooltip>
-                                <TooltipTrigger
-                                  render={
-                                    <Button
-                                      size="icon-xs"
-                                      type="button"
-                                      variant="ghost"
-                                      className="shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                                      disabled={saving}
-                                      aria-label={t('connection.sudo.removeOperation', { index: index + 1 })}
-                                      onClick={() => removeOperation(operation.key)}
-                                    />
-                                  }
-                                >
-                                  <Trash2Icon aria-hidden="true" />
-                                </TooltipTrigger>
-                                <TooltipContent>{t('connection.sudo.remove')}</TooltipContent>
-                              </Tooltip>
-                            </div>
-                          </div>
-
-                          <CollapsibleContent className="border-t border-border/60 bg-background/50 px-3 py-2.5">
-                            <FieldGroup className="grid grid-cols-1 gap-2.5 @min-[26rem]/sudo-op:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-                              <Field data-invalid={showLabelError || undefined} data-disabled={saving || undefined}>
-                                <FieldLabel htmlFor={`${id}-${operation.key}-label`}>
-                                  {t('connection.sudo.field.label')}
-                                </FieldLabel>
-                                <Input
-                                  id={`${id}-${operation.key}-label`}
-                                  value={operation.label}
-                                  onChange={(event) => update(operation.key, 'label', event.target.value)}
-                                  placeholder={t('connection.sudo.field.labelPlaceholder')}
-                                  aria-invalid={showLabelError || undefined}
-                                  disabled={saving}
-                                  autoComplete="off"
-                                  maxLength={120}
-                                />
-                                <FieldError>
-                                  {showLabelError ? t('connection.sudo.inline.labelRequired') : null}
-                                </FieldError>
-                              </Field>
-
-                              <Field data-invalid={showIdError || undefined} data-disabled={saving || undefined}>
-                                <div className="flex items-center gap-1">
-                                  <FieldLabel htmlFor={`${id}-${operation.key}-id`}>
-                                    {t('connection.sudo.field.id')}
-                                  </FieldLabel>
-                                  <Tooltip>
-                                    <TooltipTrigger
-                                      render={
-                                        <button
-                                          type="button"
-                                          className="inline-flex items-center text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                          aria-label={t('connection.sudo.field.idHint')}
-                                        />
-                                      }
-                                    >
-                                      <InfoIcon aria-hidden="true" className="size-3" />
-                                    </TooltipTrigger>
-                                    <TooltipContent>{t('connection.sudo.field.idHint')}</TooltipContent>
-                                  </Tooltip>
-                                </div>
-                                <Input
-                                  id={`${id}-${operation.key}-id`}
-                                  value={operation.id}
-                                  onChange={(event) => update(operation.key, 'id', event.target.value)}
-                                  placeholder={t('connection.sudo.field.idPlaceholder')}
-                                  aria-invalid={showIdError || undefined}
-                                  className="font-mono text-xs"
-                                  disabled={saving}
-                                  autoComplete="off"
-                                  spellCheck={false}
-                                  maxLength={64}
-                                />
-                                <FieldError>
-                                  {showIdError ? t(idErrorKey) : null}
-                                </FieldError>
-                              </Field>
-
-                              <Field
-                                className="col-span-full"
-                                data-invalid={showCommandError || undefined}
-                                data-disabled={saving || undefined}
-                              >
-                                <FieldLabel htmlFor={`${id}-${operation.key}-command`}>
-                                  {t('connection.sudo.field.command')}
-                                </FieldLabel>
-                                <Input
-                                  id={`${id}-${operation.key}-command`}
-                                  value={operation.command}
-                                  onChange={(event) => update(operation.key, 'command', event.target.value)}
-                                  placeholder={t('connection.sudo.field.commandPlaceholder')}
-                                  aria-invalid={showCommandError || undefined}
-                                  className="font-mono text-xs"
-                                  disabled={saving}
-                                  autoComplete="off"
-                                  spellCheck={false}
-                                  maxLength={2048}
-                                />
-                                <FieldError>
-                                  {showCommandError ? t(commandErrorKey) : null}
-                                </FieldError>
-                              </Field>
-                            </FieldGroup>
-                          </CollapsibleContent>
-                        </Collapsible>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-
-              <Card size="sm" radius="compact" variant="outline">
-                <CardHeader>
+              <Card size="sm" radius="compact" variant="outline" data-testid="connection-sudo-runner-card">
+                <CardHeader className="gap-x-3">
                   <CardTitle>
                     <label htmlFor={`${id}-runner`} className="cursor-pointer">
                       {t('connection.sudo.runnerEnabled')}
                     </label>
                   </CardTitle>
-                  <CardDescription className="text-xs">{t('connection.sudo.runnerHint')}</CardDescription>
+                  <CardDescription className="text-xs leading-5">{t('connection.sudo.runnerHint')}</CardDescription>
                   <CardAction>
                     <Switch
                       id={`${id}-runner`}
@@ -818,91 +598,348 @@ export function ConnectionSudoPolicyDialog({
                     />
                   </CardAction>
                 </CardHeader>
-                {(runnerEnabled || (!isRootProfile && draft.length > 0)) && (
-                  <CardContent className="flex flex-col gap-2.5">
-                    {!runnerEnabled && !isRootProfile && draft.length > 0 && (
-                      <Alert variant="info" size="sm" role="note" data-testid="connection-sudo-runner-draft-notice">
-                        <InfoIcon aria-hidden="true" />
-                        <AlertDescription>{t('connection.sudo.runnerDraftHint')}</AlertDescription>
-                      </Alert>
-                    )}
-                    {runnerEnabled && draft.length === 0 && (
-                      <Alert variant="warning" size="sm" role="alert" data-testid="connection-sudo-runner-empty-alert">
-                        <TriangleAlertIcon aria-hidden="true" />
-                        <AlertDescription>{t('connection.sudo.runnerEmptyWarning')}</AlertDescription>
-                      </Alert>
-                    )}
-                    {runnerEnabled && (
-                      <FieldGroup className="gap-2">
-                        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-2">
-                          <Field>
-                            <FieldLabel htmlFor={`${id}-runner-port`}>{t('connection.sudo.runnerPort')}</FieldLabel>
-                            <Input
-                              id={`${id}-runner-port`}
-                              type="number"
-                              min={1}
-                              max={65535}
-                              disabled={saving}
-                              aria-invalid={(submitted || runner.port.length > 0) && runnerErrors.port !== null ? true : undefined}
-                              placeholder={t('connection.sudo.runnerPortPlaceholder')}
-                              value={runner.port}
-                              onChange={(event) => setRunner({ ...runner, port: event.target.value })}
-                            />
-                            {(submitted || runner.port.length > 0) && runnerErrors.port && (
-                              <p role="alert" className="text-xs text-destructive">
-                                {runnerErrors.port === 'samePort'
-                                  ? t('connection.sudo.inline.runnerSamePort', { port: policy.port })
-                                  : t('connection.sudo.inline.runnerPortInvalid')}
-                              </p>
-                            )}
-                          </Field>
-                          <Field>
-                            <FieldLabel htmlFor={`${id}-runner-user`}>{t('connection.sudo.runnerUser')}</FieldLabel>
-                            <Input
-                              id={`${id}-runner-user`}
-                              autoComplete="off"
-                              disabled={saving}
-                              maxLength={32}
-                              aria-invalid={(submitted || runner.username.length > 0) && runnerErrors.username !== null ? true : undefined}
-                              placeholder={t('connection.sudo.runnerUserPlaceholder')}
-                              value={runner.username}
-                              onChange={(event) => setRunner({ ...runner, username: event.target.value })}
-                            />
-                            {(submitted || runner.username.length > 0) && runnerErrors.username && (
-                              <p role="alert" className="text-xs text-destructive">
-                                {runnerErrors.username === 'root'
-                                  ? t('connection.sudo.inline.runnerUserRoot')
-                                  : runnerErrors.username === 'sameUser'
-                                    ? t('connection.sudo.inline.runnerSameUser', { username: policy.username })
-                                    : t('connection.sudo.inline.runnerUserInvalid')}
-                              </p>
-                            )}
-                          </Field>
-                        </div>
+                {runnerEnabled && (
+                  <CardContent>
+                    <FieldGroup className="gap-2">
+                      <div className="grid grid-cols-1 gap-2 @min-[24rem]/sudo-dialog:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
                         <Field>
-                          <FieldLabel htmlFor={`${id}-runner-key`}>{t('connection.sudo.runnerKey')}</FieldLabel>
+                          <FieldLabel htmlFor={`${id}-runner-port`}>{t('connection.sudo.runnerPort')}</FieldLabel>
                           <Input
-                            id={`${id}-runner-key`}
-                            autoComplete="off"
-                            spellCheck={false}
-                            className="font-mono text-xs"
+                            id={`${id}-runner-port`}
+                            type="number"
+                            min={1}
+                            max={65535}
                             disabled={saving}
-                            maxLength={50}
-                            aria-invalid={(submitted || runner.hostKeySha256.length > 0) && runnerErrors.hostKeySha256 !== null ? true : undefined}
-                            placeholder={t('connection.sudo.runnerKeyPlaceholder')}
-                            value={runner.hostKeySha256}
-                            onChange={(event) => setRunner({ ...runner, hostKeySha256: event.target.value })}
+                            aria-invalid={(submitted || runner.port.length > 0) && runnerErrors.port !== null ? true : undefined}
+                            placeholder={t('connection.sudo.runnerPortPlaceholder')}
+                            value={runner.port}
+                            onChange={(event) => setRunner({ ...runner, port: event.target.value })}
                           />
-                          {(submitted || runner.hostKeySha256.length > 0) && runnerErrors.hostKeySha256 && (
+                          {(submitted || runner.port.length > 0) && runnerErrors.port && (
                             <p role="alert" className="text-xs text-destructive">
-                              {t('connection.sudo.inline.runnerKeyInvalid')}
+                              {runnerErrors.port === 'samePort'
+                                ? t('connection.sudo.inline.runnerSamePort', { port: policy.port })
+                                : t('connection.sudo.inline.runnerPortInvalid')}
                             </p>
                           )}
                         </Field>
-                      </FieldGroup>
-                    )}
+                        <Field>
+                          <FieldLabel htmlFor={`${id}-runner-user`}>{t('connection.sudo.runnerUser')}</FieldLabel>
+                          <Input
+                            id={`${id}-runner-user`}
+                            autoComplete="off"
+                            disabled={saving}
+                            maxLength={32}
+                            aria-invalid={(submitted || runner.username.length > 0) && runnerErrors.username !== null ? true : undefined}
+                            placeholder={t('connection.sudo.runnerUserPlaceholder')}
+                            value={runner.username}
+                            onChange={(event) => setRunner({ ...runner, username: event.target.value })}
+                          />
+                          {(submitted || runner.username.length > 0) && runnerErrors.username && (
+                            <p role="alert" className="text-xs text-destructive">
+                              {runnerErrors.username === 'root'
+                                ? t('connection.sudo.inline.runnerUserRoot')
+                                : runnerErrors.username === 'sameUser'
+                                  ? t('connection.sudo.inline.runnerSameUser', { username: policy.username })
+                                  : t('connection.sudo.inline.runnerUserInvalid')}
+                            </p>
+                          )}
+                        </Field>
+                      </div>
+                      <Field>
+                        <FieldLabel htmlFor={`${id}-runner-key`}>{t('connection.sudo.runnerKey')}</FieldLabel>
+                        <Input
+                          id={`${id}-runner-key`}
+                          autoComplete="off"
+                          spellCheck={false}
+                          className="font-mono text-xs"
+                          disabled={saving}
+                          maxLength={50}
+                          aria-invalid={(submitted || runner.hostKeySha256.length > 0) && runnerErrors.hostKeySha256 !== null ? true : undefined}
+                          placeholder={t('connection.sudo.runnerKeyPlaceholder')}
+                          value={runner.hostKeySha256}
+                          onChange={(event) => setRunner({ ...runner, hostKeySha256: event.target.value })}
+                        />
+                        {(submitted || runner.hostKeySha256.length > 0) && runnerErrors.hostKeySha256 && (
+                          <p role="alert" className="text-xs text-destructive">
+                            {t('connection.sudo.inline.runnerKeyInvalid')}
+                          </p>
+                        )}
+                      </Field>
+                    </FieldGroup>
                   </CardContent>
                 )}
+              </Card>
+
+              <Card size="sm" radius="compact" variant="outline" data-testid="connection-sudo-operations-card">
+                <CardHeader className="gap-x-3 gap-y-1.5 has-data-[slot=card-action]:grid-cols-1 @min-[24rem]/sudo-dialog:gap-y-1 @min-[24rem]/sudo-dialog:has-data-[slot=card-action]:grid-cols-[1fr_auto]">
+                  <CardTitle className="flex items-center gap-1.5 self-center">
+                    <span>{t('connection.sudo.operationsHeading')}</span>
+                    {draft.length > 0 && (
+                      <Badge variant="secondary" size="sm" className="tabular-nums">
+                        {draft.length}
+                      </Badge>
+                    )}
+                  </CardTitle>
+                  <CardDescription className="col-span-full text-xs leading-5">{t('connection.sudo.description')}</CardDescription>
+                  <CardAction className="col-start-1 row-span-1 row-start-3 flex flex-wrap items-center gap-1.5 justify-self-start @min-[24rem]/sudo-dialog:col-start-2 @min-[24rem]/sudo-dialog:row-start-1 @min-[24rem]/sudo-dialog:self-center @min-[24rem]/sudo-dialog:justify-self-end">
+                    {draft.length > 1 && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="rounded-lg text-muted-foreground hover:text-foreground"
+                        disabled={saving}
+                        onClick={toggleAllExpanded}
+                      >
+                        {t(hasExpandedOperations ? 'connection.sudo.collapseAll' : 'connection.sudo.expandAll')}
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="soft"
+                      size="sm"
+                      disabled={saving || isRootProfile || draft.length >= MAX_OPERATIONS}
+                      onClick={addBlankOperation}
+                    >
+                      {t('connection.sudo.add')}
+                    </Button>
+                  </CardAction>
+                </CardHeader>
+
+                <CardContent className="flex flex-col gap-2.5">
+                  {runnerEnabled && draft.length === 0 && (
+                    <Alert variant="warning" size="sm" role="alert" data-testid="connection-sudo-runner-empty-alert">
+                      <TriangleAlertIcon aria-hidden="true" />
+                      <AlertDescription>{t('connection.sudo.runnerEmptyWarning')}</AlertDescription>
+                    </Alert>
+                  )}
+
+                  {draft.length === 0 ? (
+                    <div className="flex flex-col gap-2.5 rounded-lg border border-dashed border-app-border px-3 py-3">
+                      <p className="text-xs text-muted-foreground">{t('connection.sudo.empty')}</p>
+                      {!isRootProfile && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                            <SparklesIcon aria-hidden="true" className="size-3" />
+                            <span>{t('connection.sudo.presetsLabel')}</span>
+                          </span>
+                          {SUDO_PRESETS.map((preset) => (
+                            <Button
+                              key={preset.baseId}
+                              type="button"
+                              size="xs"
+                              variant="secondary"
+                              disabled={saving}
+                              onClick={() => addPreset(preset)}
+                            >
+                              {t(preset.labelKey)}
+                            </Button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-background/40"
+                      data-testid="connection-sudo-operations-list"
+                    >
+                      {draft.map((operation, index) => {
+                        const isOpen = expandedKeys.has(operation.key);
+                        const err = operationErrors[index];
+                        const showLabelError = (submitted || operation.label.length > 0) && err?.labelError !== null;
+                        const showCommandError = (submitted || operation.command.length > 0) && err?.commandError !== null;
+                        const showIdError = (submitted || operation.id.length > 0) && err?.idError !== null;
+                        const hasVisibleError = showLabelError || showCommandError || showIdError;
+                        const displayLabel = operation.label.trim() || t('connection.sudo.operation', { index: index + 1 });
+                        const displayId = operation.id.trim();
+                        const displayCommand = operation.command.trim();
+
+                        const commandErrorKey = err?.commandError === 'notAbsolute'
+                          ? 'connection.sudo.inline.commandAbsolute'
+                          : err?.commandError === 'privilegeProgram'
+                            ? 'connection.sudo.inline.commandNoSudo'
+                            : err?.commandError === 'shellSyntax'
+                              ? 'connection.sudo.inline.commandNoShell'
+                              : 'connection.sudo.inline.commandRequired';
+
+                        const idErrorKey = err?.idError === 'duplicate'
+                          ? 'connection.sudo.inline.idDuplicate'
+                          : 'connection.sudo.inline.idFormat';
+
+                        return (
+                          <Collapsible
+                            key={operation.key}
+                            open={isOpen}
+                            onOpenChange={(nextOpen) => toggleExpanded(operation.key, nextOpen)}
+                            className="@container/sudo-op"
+                            data-testid={`connection-sudo-operation-${index}`}
+                          >
+                            <div
+                              className={cn(
+                                'flex items-start gap-1 pr-2 transition-colors',
+                                isOpen ? 'bg-muted/30' : 'hover:bg-muted/30',
+                              )}
+                              data-testid={`connection-sudo-operation-header-${index}`}
+                            >
+                              <CollapsibleTrigger
+                                type="button"
+                                className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1 gap-y-0.5 py-2 pr-1 pl-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                              >
+                                <ChevronRightIcon
+                                  aria-hidden="true"
+                                  className={cn(
+                                    'size-3.5 shrink-0 text-muted-foreground transition-transform duration-150',
+                                    isOpen && 'rotate-90',
+                                  )}
+                                />
+                                <div className="flex h-6 min-w-0 items-center gap-1.5">
+                                  <span
+                                    className={cn(
+                                      'truncate text-xs leading-4 font-medium',
+                                      operation.label.trim() ? 'text-foreground' : 'text-muted-foreground',
+                                    )}
+                                  >
+                                    {displayLabel}
+                                  </span>
+                                  {displayId && (
+                                    <Badge
+                                      variant="secondary"
+                                      size="sm"
+                                      className="max-w-36 shrink-0 truncate font-mono font-normal text-muted-foreground"
+                                    >
+                                      {displayId}
+                                    </Badge>
+                                  )}
+                                  {!isOpen && hasVisibleError && (
+                                    <Badge variant="destructive" size="sm">
+                                      {t('connection.sudo.needsAttention')}
+                                    </Badge>
+                                  )}
+                                </div>
+                                {!isOpen && (
+                                  <code
+                                    className={cn(
+                                      'col-start-2 block truncate pb-0.5 font-mono text-[11px] leading-4',
+                                      displayCommand ? 'text-muted-foreground' : 'italic text-muted-foreground/70',
+                                    )}
+                                  >
+                                    {displayCommand || t('connection.sudo.commandEmpty')}
+                                  </code>
+                                )}
+                              </CollapsibleTrigger>
+                              <div className="flex shrink-0 items-center py-2">
+                                <Tooltip>
+                                  <TooltipTrigger
+                                    render={
+                                      <Button
+                                        size="icon-xs"
+                                        type="button"
+                                        variant="ghost"
+                                        className="shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                                        disabled={saving}
+                                        aria-label={t('connection.sudo.removeOperation', { index: index + 1 })}
+                                        onClick={() => removeOperation(operation.key)}
+                                      />
+                                    }
+                                  >
+                                    <Trash2Icon aria-hidden="true" />
+                                  </TooltipTrigger>
+                                  <TooltipContent>{t('connection.sudo.remove')}</TooltipContent>
+                                </Tooltip>
+                              </div>
+                            </div>
+
+                            <CollapsibleContent className="border-t border-border/60 bg-background/50 px-3 py-2.5">
+                              <FieldGroup className="grid grid-cols-1 gap-2.5 @min-[26rem]/sudo-op:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+                                <Field data-invalid={showLabelError || undefined} data-disabled={saving || undefined}>
+                                  <FieldLabel htmlFor={`${id}-${operation.key}-label`}>
+                                    {t('connection.sudo.field.label')}
+                                  </FieldLabel>
+                                  <Input
+                                    id={`${id}-${operation.key}-label`}
+                                    value={operation.label}
+                                    onChange={(event) => update(operation.key, 'label', event.target.value)}
+                                    placeholder={t('connection.sudo.field.labelPlaceholder')}
+                                    aria-invalid={showLabelError || undefined}
+                                    disabled={saving}
+                                    autoComplete="off"
+                                    maxLength={120}
+                                  />
+                                  <FieldError>
+                                    {showLabelError ? t('connection.sudo.inline.labelRequired') : null}
+                                  </FieldError>
+                                </Field>
+
+                                <Field data-invalid={showIdError || undefined} data-disabled={saving || undefined}>
+                                  <div className="flex items-center gap-1">
+                                    <FieldLabel htmlFor={`${id}-${operation.key}-id`}>
+                                      {t('connection.sudo.field.id')}
+                                    </FieldLabel>
+                                    <Tooltip>
+                                      <TooltipTrigger
+                                        render={
+                                          <button
+                                            type="button"
+                                            className="inline-flex items-center text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                            aria-label={t('connection.sudo.field.idHint')}
+                                          />
+                                        }
+                                      >
+                                        <InfoIcon aria-hidden="true" className="size-3" />
+                                      </TooltipTrigger>
+                                      <TooltipContent>{t('connection.sudo.field.idHint')}</TooltipContent>
+                                    </Tooltip>
+                                  </div>
+                                  <Input
+                                    id={`${id}-${operation.key}-id`}
+                                    value={operation.id}
+                                    onChange={(event) => update(operation.key, 'id', event.target.value)}
+                                    placeholder={t('connection.sudo.field.idPlaceholder')}
+                                    aria-invalid={showIdError || undefined}
+                                    className="font-mono text-xs"
+                                    disabled={saving}
+                                    autoComplete="off"
+                                    spellCheck={false}
+                                    maxLength={64}
+                                  />
+                                  <FieldError>
+                                    {showIdError ? t(idErrorKey) : null}
+                                  </FieldError>
+                                </Field>
+
+                                <Field
+                                  className="col-span-full"
+                                  data-invalid={showCommandError || undefined}
+                                  data-disabled={saving || undefined}
+                                >
+                                  <FieldLabel htmlFor={`${id}-${operation.key}-command`}>
+                                    {t('connection.sudo.field.command')}
+                                  </FieldLabel>
+                                  <Input
+                                    id={`${id}-${operation.key}-command`}
+                                    value={operation.command}
+                                    onChange={(event) => update(operation.key, 'command', event.target.value)}
+                                    placeholder={t('connection.sudo.field.commandPlaceholder')}
+                                    aria-invalid={showCommandError || undefined}
+                                    className="font-mono text-xs"
+                                    disabled={saving}
+                                    autoComplete="off"
+                                    spellCheck={false}
+                                    maxLength={2048}
+                                  />
+                                  <FieldError>
+                                    {showCommandError ? t(commandErrorKey) : null}
+                                  </FieldError>
+                                </Field>
+                              </FieldGroup>
+                            </CollapsibleContent>
+                          </Collapsible>
+                        );
+                      })}
+                    </div>
+                  )}
+                </CardContent>
               </Card>
             </form>
           )}

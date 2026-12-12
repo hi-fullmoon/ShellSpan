@@ -72,7 +72,7 @@ describe('ConnectionSudoPolicyDialog', () => {
     );
   });
 
-  it('inserts quick templates and shows draft notice until the restricted runner is enabled', async () => {
+  it('inserts quick templates and shows warning banner with quick recovery actions until runner is enabled', async () => {
     render(<ConnectionSudoPolicyDialog profileId="profile-1" />);
 
     fireEvent.click(screen.getByRole('button', { name: 'connection.sudo.manage' }));
@@ -81,7 +81,64 @@ describe('ConnectionSudoPolicyDialog', () => {
     expect(screen.getByLabelText('connection.sudo.field.label')).toHaveValue('connection.sudo.preset.nginxTest');
     expect(screen.getByLabelText('connection.sudo.field.command')).toHaveValue('/usr/sbin/nginx -t');
     expect(screen.getByLabelText('connection.sudo.field.id')).toHaveValue('check-nginx');
-    expect(screen.getByTestId('connection-sudo-runner-draft-notice')).toBeInTheDocument();
+
+    const warningBanner = screen.getByTestId('connection-sudo-runner-draft-notice');
+    expect(warningBanner).toHaveAttribute('role', 'alert');
+    expect(warningBanner).toHaveTextContent('connection.sudo.runnerDraftBlockedTitle');
+    expect(warningBanner).toHaveTextContent('connection.sudo.runnerDraftHint');
+    expect(warningBanner.querySelector('[data-slot="alert-description"]')).not.toHaveClass('text-pretty', 'text-balance');
+
+    const runnerCard = screen.getByTestId('connection-sudo-runner-card');
+    const operationsCard = screen.getByTestId('connection-sudo-operations-card');
+    expect(
+      Boolean(runnerCard.compareDocumentPosition(operationsCard) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+    expect(runnerCard.querySelector('[data-slot="card-content"]')).toBeNull();
+
+    expect(screen.getByRole('button', { name: 'connection.sudo.enableRunner' }).querySelector('svg')).toBeNull();
+    expect(screen.getByRole('button', { name: 'connection.sudo.clearAll' }).querySelector('svg')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'connection.sudo.enableRunner' }));
+    expect(screen.getByRole('switch', { name: 'connection.sudo.runnerEnabled' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByTestId('connection-sudo-runner-draft-notice')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByLabelText('connection.sudo.runnerPort')).toHaveFocus();
+    });
+  });
+
+  it('allows one-click clearing of saved draft operations from the warning banner to restore normal Agent tools', async () => {
+    tauriMocks.getPolicy.mockResolvedValueOnce({
+      profileBinding: 'binding',
+      host: '175.178.66.45',
+      port: 22,
+      username: 'admin',
+      revision: 2,
+      runner: null,
+      operations: [
+        { id: 'check-service', label: '查看服务状态', command: '/usr/bin/systemctl status nginx' },
+      ],
+    });
+
+    render(<ConnectionSudoPolicyDialog profileId="profile-1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'connection.sudo.manage' }));
+
+    const warningBanner = await screen.findByTestId('connection-sudo-runner-draft-notice');
+    expect(warningBanner).toHaveTextContent('connection.sudo.runnerDraftBlockedTitle');
+
+    fireEvent.click(screen.getByRole('button', { name: 'connection.sudo.clearAll' }));
+    expect(screen.queryByTestId('connection-sudo-runner-draft-notice')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('connection-sudo-operations-list')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(tauriMocks.savePolicy).toHaveBeenCalledWith(
+        'profile-1',
+        expect.objectContaining({
+          runner: null,
+          operations: [],
+        }),
+      );
+    });
   });
 
   it('auto-generates operation IDs from label or command and shows inline validation errors', async () => {
@@ -284,12 +341,12 @@ describe('ConnectionSudoPolicyDialog', () => {
 
     expect(expandAllButton).toHaveAttribute('data-variant', 'ghost');
     expect(expandAllButton.className).toContain('h-8');
-    expect(expandAllButton.className).toContain('gap-1');
     expect(expandAllButton.className).toContain('text-muted-foreground');
+    expect(expandAllButton.querySelector('svg')).toBeNull();
 
     expect(addButton).toHaveAttribute('data-variant', 'soft');
     expect(addButton.className).toContain('h-8');
-    expect(addButton.className).toContain('gap-1');
+    expect(addButton.querySelector('svg')).toBeNull();
   });
 
   it('auto-expands and focuses an invalid collapsed operation on save and badges errors when collapsed', async () => {
