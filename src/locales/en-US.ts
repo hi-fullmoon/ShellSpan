@@ -2774,6 +2774,8 @@ export default {
   'ai.workspace.appAction.openDraft': 'Open draft form',
   'ai.workspace.appAction.openSession': 'Open session',
   'ai.workspace.appAction.openTerminal': 'Open terminal',
+  'ai.workspace.appAction.goToTerminal': 'Go to terminal',
+  'ai.workspace.appAction.reconnectTerminal': 'Reconnect',
   'ai.workspace.appAction.sessionStatus.idle': 'Ready',
   'ai.workspace.appAction.sessionStatus.running': 'Running',
   'ai.workspace.appAction.sessionStatus.waiting': 'Waiting',

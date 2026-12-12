@@ -2772,6 +2772,8 @@ export default {
   'ai.workspace.appAction.openDraft': '打开草稿表单',
   'ai.workspace.appAction.openSession': '前往会话',
   'ai.workspace.appAction.openTerminal': '打开终端',
+  'ai.workspace.appAction.goToTerminal': '前往终端',
+  'ai.workspace.appAction.reconnectTerminal': '重新连接',
   'ai.workspace.appAction.sessionStatus.idle': '待启动',
   'ai.workspace.appAction.sessionStatus.running': '运行中',
   'ai.workspace.appAction.sessionStatus.waiting': '等待确认',
