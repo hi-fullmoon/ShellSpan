@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPatch } from 'diff';
 import {
   BookPlusIcon,
   InfoIcon,
@@ -25,6 +26,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { PanelEmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ScrollArea, ScrollAreaContent } from '@/components/ui/scroll-area';
@@ -43,6 +45,7 @@ import { MarkdownContent } from '../assistant-message-content';
 import { AiContentTitle } from './ai-content-title';
 import { AiSubmissionButtonLabel } from './ai-submission-button-label';
 import { AI_CONTENT_CODE_CLASS } from './ai-style-classes';
+import { AiDiffModelView, parseUnifiedDiffModel } from './ai-tool-presentation';
 import {
   skillProposalKey,
   type AgentSkillProposalView,
@@ -61,11 +64,6 @@ export interface AiSkillProposalPanelProps {
   readonly onInspectTarget?: (input: InspectSkillTargetInput) => Promise<SkillTargetInspection>;
 }
 
-interface DiffLine {
-  readonly kind: 'context' | 'add' | 'remove';
-  readonly text: string;
-}
-
 function buildRenderedPreview(
   name: string,
   description: string,
@@ -76,44 +74,6 @@ function buildRenderedPreview(
   const normalizedDescription = description.trim().replace(/\s+/g, ' ');
   const body = instructions.replace(/^[\r\n]+/, '');
   return `---\nname: ${name}\ndescription: ${JSON.stringify(normalizedDescription)}\nuser-invocable: ${userInvocable}\ndisable-model-invocation: ${disableModelInvocation}\n---\n\n${body}${body.endsWith('\n') ? '' : '\n'}`;
-}
-
-function computeLineDiff(beforeText: string, afterText: string): readonly DiffLine[] {
-  const a = beforeText.replace(/\r\n/g, '\n').split('\n');
-  const b = afterText.replace(/\r\n/g, '\n').split('\n');
-  if (a.length * b.length > 250_000) {
-    return [
-      ...a.map((text): DiffLine => ({ kind: 'remove', text })),
-      ...b.map((text): DiffLine => ({ kind: 'add', text })),
-    ];
-  }
-  const m = a.length;
-  const n = b.length;
-  const dp: Uint32Array[] = Array.from({ length: m + 1 }, () => new Uint32Array(n + 1));
-  for (let i = m - 1; i >= 0; i--) {
-    for (let j = n - 1; j >= 0; j--) {
-      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-    }
-  }
-  const lines: DiffLine[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < m && j < n) {
-    if (a[i] === b[j]) {
-      lines.push({ kind: 'context', text: a[i] });
-      i++;
-      j++;
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-      lines.push({ kind: 'remove', text: a[i] });
-      i++;
-    } else {
-      lines.push({ kind: 'add', text: b[j] });
-      j++;
-    }
-  }
-  while (i < m) lines.push({ kind: 'remove', text: a[i++] });
-  while (j < n) lines.push({ kind: 'add', text: b[j++] });
-  return lines;
 }
 
 function validateLocalDraft(name: string, description: string, instructions: string): readonly string[] {
@@ -284,10 +244,12 @@ export function AiSkillProposalPanel({
     () => buildRenderedPreview(name.trim() || proposal.name, description, instructions, userInvocable, disableModelInvocation),
     [description, disableModelInvocation, instructions, name, proposal.name, userInvocable],
   );
-  const diffLines = useMemo(
-    () => (inspection.existingContent ? computeLineDiff(inspection.existingContent, renderedAfter) : []),
-    [inspection.existingContent, renderedAfter],
-  );
+  const parsedDiff = useMemo(() => {
+    if (!inspection.existingContent) return null;
+    const before = inspection.existingContent.replace(/\r\n/g, '\n');
+    const patch = createPatch('SKILL.md', before, renderedAfter, '', '', { context: Number.MAX_SAFE_INTEGER });
+    return parseUnifiedDiffModel('SKILL.md', patch);
+  }, [inspection.existingContent, renderedAfter]);
 
   const previewExcerpt = useMemo(() => {
     const lines = instructions.trim().split('\n').filter((line) => line.trim()).slice(0, 4).join('\n');
@@ -558,7 +520,7 @@ export function AiSkillProposalPanel({
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent
-          className="flex h-[min(86vh,760px)] max-w-2xl flex-col gap-0 overflow-hidden p-0"
+          className="ai-skill-proposal-dialog flex h-[min(86vh,760px)] max-w-2xl flex-col gap-0 overflow-hidden p-0"
           data-slot="ai-skill-proposal-dialog"
         >
           <DialogHeader className="shrink-0 pl-4 pr-10 pt-4 pb-3">
@@ -725,7 +687,7 @@ export function AiSkillProposalPanel({
                 {editorTab === 'edit' && (
                   <Textarea
                     id={`skill-proposal-body-${identity.proposalId}`}
-                    className="min-h-48 flex-1 basis-0 resize-none font-mono text-[13px] leading-6"
+                    className="min-h-48 flex-1 basis-0 resize-none font-mono text-sm leading-6"
                     value={instructions}
                     onChange={(event) => {
                       setInstructions(event.target.value);
@@ -735,26 +697,16 @@ export function AiSkillProposalPanel({
                   />
                 )}
 
-                {editorTab === 'diff' && inspection.existingContent && (
+                {editorTab === 'diff' && parsedDiff && (
                   <div
                     data-slot="ai-skill-proposal-diff"
-                    className="min-h-48 flex-1 basis-0 overflow-auto rounded-md border bg-muted/30 p-2 font-mono text-[13px] leading-6"
+                    className="flex min-h-48 flex-1 basis-0 flex-col overflow-hidden rounded-md border bg-card"
                   >
-                    {diffLines.map((line, index) => (
-                      <div
-                        key={index}
-                        className={cn(
-                          'px-1.5 whitespace-pre-wrap',
-                          line.kind === 'add' && 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
-                          line.kind === 'remove' && 'bg-destructive/15 text-destructive',
-                        )}
-                      >
-                        <span className="inline-block w-4 select-none opacity-60">
-                          {line.kind === 'add' ? '+' : line.kind === 'remove' ? '-' : ' '}
-                        </span>
-                        {line.text || ' '}
-                      </div>
-                    ))}
+                    {parsedDiff.addedCount > 0 || parsedDiff.removedCount > 0 ? (
+                      <AiDiffModelView model={parsedDiff.model} foldContext scrollable />
+                    ) : (
+                      <PanelEmptyState size="sm" title={t('ai.workspace.skillProposal.diffNoChanges')} />
+                    )}
                   </div>
                 )}
 

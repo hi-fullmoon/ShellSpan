@@ -188,7 +188,7 @@
   font: inherit;
 }
 
-:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog) .ai-diff-block {
+:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog, .ai-skill-proposal-dialog) .ai-diff-block {
   max-width: 100%;
   margin: 0;
   border: 0;
@@ -196,7 +196,7 @@
   background: transparent;
 }
 
-:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog) .ai-diff-content {
+:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog, .ai-skill-proposal-dialog) .ai-diff-content {
   max-height: none;
   container-type: inline-size;
 }
@@ -205,51 +205,51 @@
   overflow-x: auto;
 }
 
-:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog) .ai-diff-body {
+:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog, .ai-skill-proposal-dialog) .ai-diff-body {
   padding-block: 0;
   background: transparent;
 }
 
-:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog) .ai-diff-fold-bar {
+:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog, .ai-skill-proposal-dialog) .ai-diff-fold-bar {
   position: sticky;
   left: 0;
   width: calc(100cqi - 4.5ch - 22px);
   max-width: 100%;
 }
 
-:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog) .ai-diff-body [data-diff='removed'],
-:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog) .ai-diff-body [data-diff='added'] {
+:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog, .ai-skill-proposal-dialog) .ai-diff-body [data-diff='removed'],
+:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog, .ai-skill-proposal-dialog) .ai-diff-body [data-diff='added'] {
   background: transparent;
 }
 
-:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog) .ai-diff-line-number,
-:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog) .ai-diff-fold-gutter {
+:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog, .ai-skill-proposal-dialog) .ai-diff-line-number,
+:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog, .ai-skill-proposal-dialog) .ai-diff-fold-gutter {
   min-width: 4.5ch;
   padding-inline: 12px 10px;
   border-right: 0;
   color: var(--ai-text-muted);
 }
 
-:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog) .ai-diff-body [data-diff] .ai-diff-line-number {
+:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog, .ai-skill-proposal-dialog) .ai-diff-body [data-diff] .ai-diff-line-number {
   color: var(--ai-text-muted);
 }
 
-:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog) .ai-diff-code {
+:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog, .ai-skill-proposal-dialog) .ai-diff-code {
   border-left: 3px solid transparent;
   padding-inline: 12px 16px;
 }
 
-:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog) .ai-diff-fold-cell,
-:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog) .ai-diff-gap-cell {
+:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog, .ai-skill-proposal-dialog) .ai-diff-fold-cell,
+:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog, .ai-skill-proposal-dialog) .ai-diff-gap-cell {
   border-left: 3px solid transparent;
 }
 
-:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog) .ai-diff-body [data-diff='removed'] .ai-diff-code {
+:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog, .ai-skill-proposal-dialog) .ai-diff-body [data-diff='removed'] .ai-diff-code {
   border-left-color: var(--ai-error);
   background: color-mix(in srgb, var(--ai-error) 10%, transparent);
 }
 
-:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog) .ai-diff-body [data-diff='added'] .ai-diff-code {
+:is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog, .ai-skill-proposal-dialog) .ai-diff-body [data-diff='added'] .ai-diff-code {
   border-left-color: var(--ai-success);
   background: color-mix(in srgb, var(--ai-success) 10%, transparent);
 }

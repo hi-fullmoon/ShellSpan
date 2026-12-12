@@ -115,7 +115,7 @@ describe('AiSkillProposalSeat', () => {
 
     await user.click(screen.getByRole('button', { name: 'Review Diff / Edit' }));
     const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveClass('flex', 'flex-col');
+    expect(dialog).toHaveClass('ai-skill-proposal-dialog', 'flex', 'flex-col');
 
     const footer = dialog.querySelector('[data-slot="dialog-footer"]');
     expect(footer).not.toBeNull();
@@ -129,12 +129,14 @@ describe('AiSkillProposalSeat', () => {
     expect(diff).not.toBeNull();
     // Editor area fills the remaining dialog height and scrolls internally.
     expect(dialog.querySelector('[data-slot="ai-skill-proposal-dialog-body"]')).toHaveClass('flex', 'min-h-full', 'flex-col');
-    expect(diff).toHaveClass('min-h-48', 'flex-1', 'basis-0', 'overflow-auto', 'text-[13px]', 'leading-6');
+    expect(diff).toHaveClass('min-h-48', 'flex-1', 'basis-0', 'overflow-hidden', 'flex-col');
+    // Reuses the shared diff viewer used by tool results and checkpoint rollback.
+    expect(diff?.querySelector('[data-ai-tool-view="diff"]')).not.toBeNull();
     expect(dialog.querySelector('[data-slot="toggle-group"]')).toHaveAttribute('data-variant', 'surface');
 
     await user.click(within(dialog).getByRole('button', { name: /^Edit$/ }));
     const editor = dialog.querySelector('textarea[id^="skill-proposal-body"]');
-    expect(editor).toHaveClass('min-h-48', 'flex-1', 'basis-0', 'resize-none', 'font-mono', 'text-[13px]', 'leading-6');
+    expect(editor).toHaveClass('min-h-48', 'flex-1', 'basis-0', 'resize-none', 'font-mono', 'text-sm', 'leading-6');
     expect(editor).not.toHaveAttribute('rows');
   });
 
