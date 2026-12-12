@@ -4,6 +4,8 @@
 .ai-completion-popup,
 .ai-turn-stat-panel,
 .ai-turn-changes-dialog,
+.ai-turn-changes-jump-popover,
+.ai-checkpoint-rollback-dialog,
 .ai-subagent-popover,
 .ai-active-tasks-popover,
 .ai-remote-security-popover {

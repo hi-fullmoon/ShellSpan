@@ -2,6 +2,7 @@ vi.mock('@tauri-apps/api/core', async () => ({ invoke: (await import('@/tests/ll
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@/tests/composer-editor-user';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
 
 import { AiWorkspaceController } from '@/components/ai/workspace/ai-workspace-controller';
 import { encodeDocumentMessage } from '@/lib/ai/document-message';
@@ -2702,6 +2703,98 @@ describe('Queue mutation controller', () => {
       expect(screen.getByRole('button', { name: t('connection.sudo.manage') })).toBeInTheDocument();
     } finally {
       useProfileStore.setState({ profiles: prevProfiles });
+    }
+  });
+
+  it('notifies with a deduplicated readable toast only when terminal reconnect changes permission mode', async () => {
+    const infoSpy = vi.spyOn(toast, 'info').mockImplementation(() => '');
+    try {
+      const makeView = (sessionId: string, terminalId: string, mode: 'operator' | 'scopedAutopilot' | 'requestApproval'): AiSessionView => {
+        const base = runningAgentView(sessionId, terminalId);
+        return {
+          ...base,
+          status: 'idle',
+          summary: { ...base.summary, status: 'idle' },
+          snapshot: {
+            kind: 'agent',
+            value: {
+              ...base.snapshot.value,
+              status: 'idle',
+              ended: false,
+              header: {
+                ...base.snapshot.value.header,
+                executionSurface: 'direct',
+                permissionMode: mode,
+              },
+            },
+          },
+        };
+      };
+
+      // Case 1: In-place reconnect preserves full access without firing a reset toast.
+      useTerminalStore.setState({
+        activeSessionId: 'terminal-reconnected',
+        sessions: [{
+          sessionId: 'terminal-reconnected',
+          replacesSessionId: 'terminal-old',
+          brokerReplacedSessionIds: ['terminal-old'],
+          title: 'prod',
+          host: 'example.test',
+          port: 22,
+          username: 'tester',
+          status: 'connected',
+        }],
+      });
+      const beforePreserved = makeView('agent-preserved', 'terminal-old', 'operator');
+      const afterPreserved = makeView('agent-preserved', 'terminal-reconnected', 'operator');
+      const reconnectPreserved = vi.fn(async () => afterPreserved);
+      const preservedAdapter = adapter({
+        list: vi.fn(async () => ({ sessions: [beforePreserved.summary] })),
+        open: vi.fn(async () => beforePreserved),
+        reconnectTerminal: reconnectPreserved,
+      });
+      const preservedHook = renderHook(() => useAiSessionController({ scope: 'terminal', adapter: preservedAdapter }));
+      act(() => preservedHook.result.current.openSession(beforePreserved.summary));
+      await waitFor(() => expect(reconnectPreserved).toHaveBeenCalledWith('agent-preserved', 'terminal-old', 'terminal-reconnected'));
+      await waitFor(() => expect(preservedHook.result.current.selectedPermission).toBe('fullAccess'));
+      expect(infoSpy).not.toHaveBeenCalled();
+      preservedHook.unmount();
+
+      // Case 2: Cold restore / cross-connection rebind lowers permission and reports a deduplicated readable toast.
+      useTerminalStore.setState({
+        activeSessionId: 'terminal-fresh',
+        sessions: [{
+          sessionId: 'terminal-fresh',
+          title: 'prod',
+          host: 'example.test',
+          port: 22,
+          username: 'tester',
+          status: 'connected',
+        }],
+      });
+      const beforeReset = makeView('agent-reset', 'terminal-old', 'operator');
+      const afterReset = makeView('agent-reset', 'terminal-fresh', 'scopedAutopilot');
+      const reconnectReset = vi.fn(async () => afterReset);
+      const resetAdapter = adapter({
+        list: vi.fn(async () => ({ sessions: [beforeReset.summary] })),
+        open: vi.fn(async () => beforeReset),
+        reconnectTerminal: reconnectReset,
+      });
+      const resetHook = renderHook(() => useAiSessionController({ scope: 'terminal', adapter: resetAdapter }));
+      act(() => resetHook.result.current.openSession(beforeReset.summary));
+      await waitFor(() => expect(resetHook.result.current.view?.summary.id).toBe('agent-reset'));
+      await waitFor(() => expect(resetHook.result.current.continueOnReconnectedTerminal).toBeTruthy());
+      act(() => resetHook.result.current.continueOnReconnectedTerminal?.());
+      await waitFor(() => expect(reconnectReset).toHaveBeenCalledWith('agent-reset', 'terminal-old', 'terminal-fresh'));
+      await waitFor(() => expect(resetHook.result.current.selectedPermission).toBe('autoApproveReadOnly'));
+      expect(infoSpy).toHaveBeenCalledTimes(1);
+      expect(infoSpy).toHaveBeenCalledWith(
+        t('ai.workspace.reconnectPermissionReset', { mode: t('agent.permission.autoApproveReadOnly') }),
+        { id: 'reconnect-permission:agent-reset:terminal-fresh' },
+      );
+      resetHook.unmount();
+    } finally {
+      infoSpy.mockRestore();
     }
   });
 });

@@ -195,18 +195,86 @@ try {
         { timeout: 3000 },
       );
 
-      // Verify jump-to-file popover scrolls for 30 files and filters/jumps properly.
+      // Verify jump-to-file popover scrolls for 30 files, keeps scrollbar flush to the popover edge without overlapping counts, and filters/jumps properly.
       await page.getByTestId('turn-changes-jump-trigger').click();
-      const jumpViewport = page.locator('[data-slot="popover-content"] [data-slot="scroll-area-viewport"]');
+      const jumpPopover = page.locator('.ai-turn-changes-jump-popover');
+      const jumpViewport = jumpPopover.locator('[data-slot="scroll-area-viewport"]');
       await jumpViewport.waitFor();
-      const jumpMetrics = await jumpViewport.evaluate((el) => ({
-        clientHeight: el.clientHeight,
-        scrollHeight: el.scrollHeight,
-      }));
+      await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running'));
+      const jumpLayout = await jumpPopover.evaluate((popover) => {
+        const popoverRect = popover.getBoundingClientRect();
+        const popoverStyle = getComputedStyle(popover);
+        const searchGroup = popover.querySelector('.ai-turn-changes-jump-search');
+        const searchStyle = getComputedStyle(searchGroup);
+        const searchInput = popover.querySelector('input[type="search"]');
+        const searchInputStyle = getComputedStyle(searchInput);
+        const separator = popover.querySelector('[data-slot="separator"]');
+        const separatorRect = separator.getBoundingClientRect();
+        const scrollArea = popover.querySelector('[data-slot="scroll-area"]');
+        const viewport = popover.querySelector('[data-slot="scroll-area-viewport"]');
+        const scrollbar = popover.querySelector('[data-slot="scroll-area-scrollbar"][data-orientation="vertical"]');
+        const scrollbarRect = scrollbar.getBoundingClientRect();
+        const firstItem = popover.querySelector('.ai-turn-changes-jump-item');
+        const firstItemRect = firstItem.getBoundingClientRect();
+        const firstCounts = firstItem.querySelector('.ai-turn-changes-counts');
+        const firstCountsRect = firstCounts.getBoundingClientRect();
+        const addedColor = getComputedStyle(firstItem.querySelector('[data-diff-count="added"]')).color;
+        const removedColor = getComputedStyle(firstItem.querySelector('[data-diff-count="removed"]')).color;
+        const basenameColor = getComputedStyle(firstItem.querySelector('.ai-turn-changes-basename')).color;
+        const dirColor = getComputedStyle(firstItem.querySelector('.ai-turn-changes-dir')).color;
+        return {
+          popoverPadding: popoverStyle.padding,
+          popoverRight: popoverRect.right,
+          searchFocused: document.activeElement === searchInput,
+          searchBorder: searchStyle.borderWidth,
+          searchShadow: searchStyle.boxShadow,
+          searchOutline: searchStyle.outlineStyle,
+          searchInputOutline: searchInputStyle.outlineStyle,
+          searchFontSize: searchInputStyle.fontSize,
+          separatorInsetLeft: Math.round(separatorRect.left - popoverRect.left),
+          separatorInsetRight: Math.round(popoverRect.right - separatorRect.right),
+          hasOverflowY: scrollArea.hasAttribute('data-has-overflow-y'),
+          clientHeight: viewport.clientHeight,
+          scrollHeight: viewport.scrollHeight,
+          scrollbarRightGap: Math.abs(popoverRect.right - scrollbarRect.right),
+          scrollbarLeft: scrollbarRect.left,
+          firstItemRight: firstItemRect.right,
+          firstCountsRight: firstCountsRect.right,
+          addedColor,
+          removedColor,
+          basenameColor,
+          dirColor,
+        };
+      });
+      assert.equal(jumpLayout.popoverPadding, '0px', `${context}: jump popover must use full-bleed scroll surface`);
+      assert.equal(jumpLayout.searchFocused, true, `${context}: opening jump menu focuses search input`);
+      assert.equal(jumpLayout.searchBorder, '0px', `${context}: jump search input must be frameless`);
+      assert.equal(jumpLayout.searchShadow, 'none', `${context}: jump search input must not show focus halo`);
+      assert.equal(jumpLayout.searchOutline, 'none', `${context}: jump search group must not show focus outline`);
+      assert.equal(jumpLayout.searchInputOutline, 'none', `${context}: jump search input must not show focus outline`);
+      assert.equal(jumpLayout.searchFontSize, '13px', `${context}: jump search input uses 13px font size`);
+      assert.equal(jumpLayout.separatorInsetLeft, 8, `${context}: separator inset left matches model menu`);
+      assert.equal(jumpLayout.separatorInsetRight, 8, `${context}: separator inset right matches model menu`);
+      assert.equal(jumpLayout.hasOverflowY, true, `${context}: 30-file jump list reports vertical overflow`);
       assert.ok(
-        jumpMetrics.clientHeight > 0 && jumpMetrics.clientHeight <= 260 && jumpMetrics.scrollHeight > jumpMetrics.clientHeight,
-        `${context}: jump menu list should scroll within max-h-64 (client=${jumpMetrics.clientHeight}, scroll=${jumpMetrics.scrollHeight})`,
+        jumpLayout.clientHeight > 0 && jumpLayout.clientHeight <= 260 && jumpLayout.scrollHeight > jumpLayout.clientHeight,
+        `${context}: jump menu list should scroll within max-h-64 (client=${jumpLayout.clientHeight}, scroll=${jumpLayout.scrollHeight})`,
       );
+      assert.ok(
+        jumpLayout.scrollbarRightGap <= 1,
+        `${context}: jump menu scrollbar must sit flush against popover right edge (gap=${jumpLayout.scrollbarRightGap})`,
+      );
+      assert.ok(
+        jumpLayout.firstItemRight <= jumpLayout.scrollbarLeft + 0.5,
+        `${context}: jump item row must stay clear of vertical scrollbar (itemRight=${jumpLayout.firstItemRight}, scrollbarLeft=${jumpLayout.scrollbarLeft})`,
+      );
+      assert.ok(
+        jumpLayout.firstCountsRight < jumpLayout.scrollbarLeft - 4,
+        `${context}: diff counts must never overlap vertical scrollbar (countsRight=${jumpLayout.firstCountsRight}, scrollbarLeft=${jumpLayout.scrollbarLeft})`,
+      );
+      assert.notEqual(jumpLayout.addedColor, jumpLayout.basenameColor, `${context}: added count inherits semantic green token`);
+      assert.notEqual(jumpLayout.removedColor, jumpLayout.basenameColor, `${context}: removed count inherits semantic red token`);
+      assert.notEqual(jumpLayout.dirColor, jumpLayout.basenameColor, `${context}: directory inherits muted text token`);
       const filterInput = page.locator('[data-slot="popover-content"] input[type="search"]');
       await filterInput.fill('service-29');
       await filterInput.press('Enter');
