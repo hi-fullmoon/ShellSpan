@@ -314,10 +314,14 @@ async fn assemble_fresh_step_request(
                 .vim_bridge_available(snapshot.header.target.as_ref()),
         ),
     );
+    let context_window = crate::llm::catalog::resolve(&ctx.model.provider)
+        .ok()
+        .map(|definition| definition.context_window);
     scope_current_task_context(ctx.sessions, &snapshot, &mut assembly)?;
-    ctx.tools.sync_terminal_execution_context(
+    ctx.tools.sync_terminal_execution_context_for_window(
         &snapshot.header,
         &snapshot.surface,
+        context_window,
         &mut assembly,
     )?;
     append_current_task_plan_context(ctx.sessions, &snapshot, ctx.turn_id, &mut assembly)?;

@@ -56,6 +56,16 @@ async fn idle_skill(runtime: &AgentRuntime, session: &str) {
     .unwrap()
     .unwrap();
 }
+fn skill_provider(context_window: u64) -> AiProviderConfig {
+    AiProviderConfig {
+        model_definition: Some(crate::llm::catalog::fixture_definition(
+            AiProviderKind::Ollama,
+            context_window,
+        )),
+        ..provider()
+    }
+}
+
 fn skill_call(name: &str) -> ModelToolCall {
     ModelToolCall {
         call_id: "skill-call".into(),
@@ -253,7 +263,9 @@ async fn skill_runtime_slash_model_complete_large_body_and_replay() {
     runtime
         .followup("skills", "user".into(), "/user-only and /user-only".into())
         .unwrap();
-    runtime.start("skills", provider(), None).unwrap();
+    runtime
+        .start("skills", skill_provider(65_536), None)
+        .unwrap();
     idle_skill(&runtime, "skills").await;
     assert_eq!(
         model.request_count(),
@@ -502,7 +514,7 @@ async fn skill_real_runtime_http_wire_catalog_slash_and_model_tool_body() {
             AiProviderConfig {
                 model_definition: Some(crate::llm::catalog::fixture_definition(
                     AiProviderKind::OpenAiCompatible,
-                    32768,
+                    65_536,
                 )),
                 id: "skills-http".into(),
                 profile: "generic".into(),
@@ -660,7 +672,7 @@ async fn skill_sensitive_complete_body_is_rejected_and_budget_blocks_oversized_f
         ),
         // Keep the fixed system and tool instructions within budget so that
         // loading the skill is what makes the first request too large.
-        ("budget", "long instruction ".repeat(4000), 20480),
+        ("budget", "long instruction ".repeat(4000), 24_576),
     ] {
         let model = FakeAdapter::new(vec![reply("done", &[])]);
         let (_storage, runtime) = configured(model.clone());

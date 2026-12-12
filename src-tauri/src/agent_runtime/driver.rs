@@ -1054,8 +1054,16 @@ async fn apply_pre_step_hooks(
             tools.vim_bridge_available(snapshot.header.target.as_ref()),
         ),
     );
+    let context_window = crate::llm::catalog::resolve(&model.provider)
+        .ok()
+        .map(|definition| definition.context_window);
     scope_current_task_context(sessions, &snapshot, &mut assembly)?;
-    tools.sync_terminal_execution_context(&snapshot.header, &snapshot.surface, &mut assembly)?;
+    tools.sync_terminal_execution_context_for_window(
+        &snapshot.header,
+        &snapshot.surface,
+        context_window,
+        &mut assembly,
+    )?;
     append_current_task_plan_context(sessions, &snapshot, turn_id, &mut assembly)?;
     let mut request = ModelRequest::from_surface(
         "pre-step-budget".into(),

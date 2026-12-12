@@ -269,6 +269,10 @@ pub(crate) trait NativeToolRuntime: Send + Sync {
         true
     }
 
+    fn has_enabled_mcp_servers(&self, _target: &AgentSessionTarget) -> bool {
+        true
+    }
+
     fn terminal_execution_capabilities(
         &self,
         _transport_session_id: &str,
@@ -338,6 +342,22 @@ pub(crate) trait NativeToolRuntime: Send + Sync {
         Ok(())
     }
 }
+
+pub(crate) const CHILD_MANAGEMENT_TOOL_NAMES: &[&str] = &[
+    "send_child_input",
+    "retry_child_agent",
+    "inspect_child_agent",
+    "cancel_child_agent",
+];
+
+pub(crate) const FLEET_TOOL_NAMES: &[&str] = &[
+    "fleet_plan",
+    "fleet_start",
+    "fleet_pause",
+    "fleet_resume",
+    "fleet_abort",
+    "fleet_reconcile",
+];
 
 pub(crate) const ORCHESTRATION_TOOL_NAMES: &[&str] = &[
     "spawn_one_shot_agent",
@@ -591,6 +611,12 @@ impl NativeToolRuntime for NativeToolRuntimeSlot {
     fn agent_sandbox_enabled(&self) -> bool {
         self.runtime()
             .map(|runtime| runtime.agent_sandbox_enabled())
+            .unwrap_or(true)
+    }
+
+    fn has_enabled_mcp_servers(&self, target: &AgentSessionTarget) -> bool {
+        self.runtime()
+            .map(|runtime| runtime.has_enabled_mcp_servers(target))
             .unwrap_or(true)
     }
 
@@ -1007,10 +1033,21 @@ impl AgentToolPipeline {
                 .is_some_and(|state| state.input_recovery_required)
     }
 
+    #[cfg(test)]
     pub(crate) fn sync_terminal_execution_context(
         &self,
         header: &super::AgentSessionHeader,
         surface: &super::AgentSurfaceSnapshot,
+        assembly: &mut super::prompt::ModelInputAssembly,
+    ) -> Result<(), String> {
+        self.sync_terminal_execution_context_for_window(header, surface, None, assembly)
+    }
+
+    pub(crate) fn sync_terminal_execution_context_for_window(
+        &self,
+        header: &super::AgentSessionHeader,
+        surface: &super::AgentSurfaceSnapshot,
+        context_window: Option<u64>,
         assembly: &mut super::prompt::ModelInputAssembly,
     ) -> Result<(), String> {
         super::prompt::apply_ui_locale_context(
@@ -1068,6 +1105,29 @@ impl AgentToolPipeline {
                 ),
                 source: super::AgentMessageSource::runtime("execution-observation-only".into()),
             });
+        }
+        if let Some(target) = &header.target {
+            if !self.native.has_enabled_mcp_servers(target) {
+                assembly.tools.retain(|tool| tool.name != "call_mcp_tool");
+            }
+        }
+        let has_fleet = self.sessions.has_fleet(&header.session_id).unwrap_or(false);
+        let has_children = self
+            .sessions
+            .has_child_sessions(&header.session_id)
+            .unwrap_or(false);
+        if !has_fleet {
+            if let Some(inspector) = self.app_inspector.get() {
+                if inspector
+                    .list_profiles()
+                    .is_ok_and(|profiles| profiles.len() < 2)
+                {
+                    super::prompt::prune_fleet_tools(header, assembly);
+                }
+            }
+        }
+        if context_window.is_some_and(super::budget::uses_compact_prompt_profile) {
+            super::prompt::apply_compact_context_profile(header, assembly, has_fleet, has_children);
         }
         // Policies above may prune tools or rewrite schemas; re-render the
         // tool-dependent prompt so it matches the final request.

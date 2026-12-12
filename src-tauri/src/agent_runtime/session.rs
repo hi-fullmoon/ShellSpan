@@ -1354,6 +1354,26 @@ impl AgentSessionStore {
         execution_observation_only_locked(&inner, record)
     }
 
+    pub(crate) fn has_child_sessions(&self, parent_session_id: &str) -> Result<bool, String> {
+        let inner = self.lock_configured()?;
+        Ok(inner
+            .sessions
+            .values()
+            .any(|child| child.header.parent_session_id.as_deref() == Some(parent_session_id)))
+    }
+
+    pub(crate) fn has_fleet(&self, session_id: &str) -> Result<bool, String> {
+        let inner = self.lock_configured()?;
+        let record = inner
+            .sessions
+            .get(session_id)
+            .ok_or("Agent session was not found")?;
+        if let Some(cached) = record.snapshot_cache.get() {
+            return Ok(cached.task.fleet.is_some());
+        }
+        Ok(derive_task(&record.events).fleet.is_some())
+    }
+
     pub(crate) fn claimed_step(
         &self,
         session_id: &str,

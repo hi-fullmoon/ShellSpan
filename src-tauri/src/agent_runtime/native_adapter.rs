@@ -306,6 +306,21 @@ impl NativeToolRuntime for NativeToolAdapter {
             .is_ok()
     }
 
+    fn has_enabled_mcp_servers(&self, target: &AgentSessionTarget) -> bool {
+        if target.kind != "local" || target.local_sandbox_required.is_some() {
+            return false;
+        }
+        let Some(root) = target
+            .cwd
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            return false;
+        };
+        super::native::has_enabled_mcp_server_native(std::path::Path::new(root))
+    }
+
     fn preferred_ui_locale(&self) -> Option<String> {
         self.services
             .database

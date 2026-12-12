@@ -6,6 +6,11 @@ use super::{ModelMessage, ModelRequest};
 
 const COMPACTION_THRESHOLD_PERCENT: u64 = 85;
 const COMPACTION_TARGET_PERCENT: u64 = 60;
+pub(crate) const COMPACT_CONTEXT_WINDOW_MAX_TOKENS: u64 = 32_768;
+
+pub(crate) fn uses_compact_prompt_profile(context_window: u64) -> bool {
+    context_window <= COMPACT_CONTEXT_WINDOW_MAX_TOKENS
+}
 
 /// Size-only evidence tying an estimate to a request's routed model configuration.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -356,5 +361,211 @@ mod tests {
         assert!(budget.compaction_target_tokens < budget.compaction_threshold_tokens);
         assert!(budget.compaction_threshold_tokens < budget.context_window);
         assert!(budget.requires_compaction());
+    }
+
+    fn format_budget_hotspots(request: &ModelRequest) -> String {
+        let mut tool_sizes: Vec<(String, u64)> = request
+            .tools
+            .iter()
+            .map(|tool| {
+                let bytes = serde_json::to_vec(tool)
+                    .map(|value| value.len() as u64)
+                    .unwrap_or(0);
+                (tool.name.clone(), estimate_tokens(bytes))
+            })
+            .collect();
+        tool_sizes.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let top_tools = tool_sizes
+            .into_iter()
+            .take(10)
+            .map(|(name, tokens)| format!("{name}={tokens}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let mut section_sizes: Vec<(String, u64)> = request
+            .system_prompt
+            .split("\n\n## ")
+            .map(|section| {
+                let title = section
+                    .lines()
+                    .next()
+                    .unwrap_or("section")
+                    .trim_start_matches("## ")
+                    .to_string();
+                (title, estimate_tokens(section.len() as u64))
+            })
+            .collect();
+        section_sizes.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let top_sections = section_sizes
+            .into_iter()
+            .take(5)
+            .map(|(title, tokens)| format!("{title}={tokens}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        format!("topTools=[{top_tools}]; topSections=[{top_sections}]")
+    }
+
+    fn sample_header(
+        kind: &str,
+        target_id: &str,
+        profile_id: Option<&str>,
+        cwd: Option<&str>,
+        surface: crate::agent_runtime::AgentExecutionSurface,
+    ) -> crate::agent_runtime::AgentSessionHeader {
+        crate::agent_runtime::AgentSessionHeader {
+            model_selection: None,
+            session_id: format!("budget-{target_id}"),
+            task_id: format!("task-{target_id}"),
+            goal: "Budget audit".into(),
+            title: None,
+            parent_session_id: None,
+            continued_from_session_id: None,
+            target: Some(crate::agent_runtime::AgentSessionTarget {
+                kind: kind.into(),
+                target_id: target_id.into(),
+                session_id: "terminal".into(),
+                label: None,
+                profile_id: profile_id.map(str::to_string),
+                host: (kind == "remote").then(|| "example.test".into()),
+                port: (kind == "remote").then_some(22),
+                username: (kind == "remote").then(|| "ops".into()),
+                cwd: cwd.map(str::to_string),
+                root_path: None,
+                local_root: None,
+                remote_sandbox_required: None,
+                local_sandbox_required: None,
+            }),
+            permission_mode: Some(
+                crate::agent_runtime::AgentSessionPermissionMode::ScopedAutopilot,
+            ),
+            execution_surface: surface,
+            success_criteria: vec![],
+            capability_scope: None,
+            subagent: None,
+            created_at_unix_ms: 0,
+        }
+    }
+
+    #[test]
+    fn fixed_prompt_and_tool_budget_stays_within_target_ceilings() {
+        let cases = [
+            (
+                "local-direct-standard",
+                sample_header(
+                    "local",
+                    "local-target",
+                    None,
+                    Some("/workspace"),
+                    crate::agent_runtime::AgentExecutionSurface::Direct,
+                ),
+                65_536u64,
+                false,
+                12_800u64,
+            ),
+            (
+                "local-direct-compact",
+                sample_header(
+                    "local",
+                    "local-compact",
+                    None,
+                    Some("/workspace"),
+                    crate::agent_runtime::AgentExecutionSurface::Direct,
+                ),
+                32_768u64,
+                true,
+                10_200u64,
+            ),
+            (
+                "remote-direct-standard",
+                sample_header(
+                    "remote",
+                    "remote-target",
+                    Some("profile-1"),
+                    Some("/srv/app"),
+                    crate::agent_runtime::AgentExecutionSurface::Direct,
+                ),
+                65_536u64,
+                false,
+                12_800u64,
+            ),
+            (
+                "workbench-ask",
+                sample_header(
+                    "workbench",
+                    "workbench-ai",
+                    None,
+                    None,
+                    crate::agent_runtime::AgentExecutionSurface::Direct,
+                ),
+                32_768u64,
+                true,
+                6_500u64,
+            ),
+        ];
+
+        for (label, header, context_window, compact, max_fixed_tokens) in cases {
+            let candidate_tools = if label == "workbench-ask" {
+                crate::agent_runtime::default_model_tools()
+                    .into_iter()
+                    .filter(|tool| {
+                        crate::agent_runtime::user_questions::is_question_tool(&tool.name)
+                            || crate::agent_runtime::app_actions::is_app_control_tool(&tool.name)
+                            || matches!(
+                                tool.name.as_str(),
+                                crate::agent_runtime::tool_output::READ_TOOL_RESULT | "update_plan"
+                            )
+                    })
+                    .collect()
+            } else {
+                crate::agent_runtime::default_model_tools()
+            };
+            let mut assembly = crate::agent_runtime::assemble_model_input(&header, candidate_tools);
+            if label == "workbench-ask" {
+                assert!(assembly
+                    .system_prompt
+                    .contains("ShellSpan Ask Assistant in the Workbench"));
+            }
+            if compact {
+                assembly.tools.retain(|tool| tool.name != "call_mcp_tool");
+                crate::agent_runtime::prompt::apply_compact_context_profile(
+                    &header,
+                    &mut assembly,
+                    false,
+                    false,
+                );
+                crate::agent_runtime::prompt::refresh_tool_dependent_context(
+                    &header,
+                    &mut assembly,
+                );
+            }
+            let request = ModelRequest {
+                request_id: label.into(),
+                surface_generation: 0,
+                system_prompt: assembly.system_prompt,
+                messages: vec![],
+                tools: assembly.tools,
+                tool_choice: Default::default(),
+            };
+            let budget = estimate_model_surface_budget(&provider(context_window), &request)
+                .unwrap_or_else(|error| panic!("{label}: {error}"));
+            let fixed = budget
+                .system_tokens
+                .saturating_add(budget.tool_schema_tokens);
+            assert!(
+                fixed <= max_fixed_tokens,
+                "{label} fixed budget {fixed} tokens (system={}, tools={}) exceeded ceiling {max_fixed_tokens}; {}",
+                budget.system_tokens,
+                budget.tool_schema_tokens,
+                format_budget_hotspots(&request),
+            );
+            if compact {
+                assert!(
+                    fixed < budget.compaction_target_tokens,
+                    "{label} fixed budget {fixed} must stay below compaction target {}",
+                    budget.compaction_target_tokens,
+                );
+            }
+        }
     }
 }

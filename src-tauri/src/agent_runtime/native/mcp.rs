@@ -74,6 +74,48 @@ struct DiscoveredToolNative {
     input_schema: Value,
 }
 
+pub(crate) fn has_enabled_mcp_server_native(workspace_root: &Path) -> bool {
+    let Ok(root) = canonical_workspace_root(workspace_root) else {
+        return false;
+    };
+    let Some(root_str) = root.to_str() else {
+        return false;
+    };
+    let Ok(reader) = super::scoped_read::LocalScopedReader::open(root_str) else {
+        return false;
+    };
+    let Ok(file) = reader.open_regular_file(".shellspan/mcp.json") else {
+        return false;
+    };
+    let Ok(metadata) = file.metadata() else {
+        return false;
+    };
+    if !metadata.is_file() || metadata.len() > MAX_CONFIG_BYTES {
+        return false;
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    if file
+        .take(MAX_CONFIG_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.len() as u64 > MAX_CONFIG_BYTES
+    {
+        return false;
+    }
+    let Ok(config) = serde_json::from_slice::<McpConfigFileNative>(&bytes) else {
+        return false;
+    };
+    config.version == 1
+        && config.servers.len() <= MAX_SERVERS
+        && config.servers.iter().any(|server| {
+            server.enabled
+                && server
+                    .tool_policies
+                    .values()
+                    .any(|policy| !matches!(policy, McpToolPolicyNative::Disabled))
+        })
+}
+
 pub(super) fn load_mcp_server_native(
     workspace_root: &Path,
     server_id: &str,
@@ -1144,5 +1186,34 @@ printf '{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"leak
         let serialized = serde_json::to_string(&result).unwrap();
         assert!(!serialized.contains(secret), "{serialized}");
         assert!(serialized.contains("[REDACTED]"), "{serialized}");
+    }
+
+    #[test]
+    fn has_enabled_mcp_server_native_checks_workspace_config() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(!has_enabled_mcp_server_native(root.path()));
+
+        let config_dir = root.path().join(".shellspan");
+        fs::create_dir_all(&config_dir).unwrap();
+        fs::write(
+            config_dir.join("mcp.json"),
+            r#"{"version":1,"servers":[{"id":"disabled-srv","transport":"stdio","command":"/bin/echo","enabled":false}]}"#,
+        )
+        .unwrap();
+        assert!(!has_enabled_mcp_server_native(root.path()));
+
+        fs::write(
+            config_dir.join("mcp.json"),
+            r#"{"version":1,"servers":[{"id":"enabled-no-tools","transport":"stdio","command":"/bin/echo","enabled":true,"toolPolicies":{"echo":"disabled"}}]}"#,
+        )
+        .unwrap();
+        assert!(!has_enabled_mcp_server_native(root.path()));
+
+        fs::write(
+            config_dir.join("mcp.json"),
+            r#"{"version":1,"servers":[{"id":"enabled-srv","transport":"stdio","command":"/bin/echo","enabled":true,"toolPolicies":{"echo":"readOnly"}}]}"#,
+        )
+        .unwrap();
+        assert!(has_enabled_mcp_server_native(root.path()));
     }
 }
