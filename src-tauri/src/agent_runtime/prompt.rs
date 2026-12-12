@@ -462,14 +462,8 @@ fn target_has_native_file_access(target: &AgentSessionTarget) -> bool {
 fn tool_available_on_target(name: &str, header: &AgentSessionHeader) -> bool {
     let target = header.target.as_ref();
     match name {
-        // Only the live root Agent may ask the user; children report upward.
         super::user_questions::ACTION_TOOL_NAME => {
-            header.parent_session_id.is_none()
-                && header.subagent.is_none()
-                && super::user_questions::supports_user_action(header)
-        }
-        super::user_questions::TOOL_NAME => {
-            header.parent_session_id.is_none() && header.subagent.is_none()
+            super::user_questions::supports_user_action(header)
         }
         super::skill_proposals::TOOL_NAME => {
             header.parent_session_id.is_none() && header.subagent.is_none()
@@ -1369,7 +1363,7 @@ fn tools_prompt(tools: &[AgentRequestToolSchema]) -> String {
 fn runtime_capabilities_prompt(header: &AgentSessionHeader) -> String {
     if let Some(subagent) = &header.subagent {
         format!(
-            "{RUNTIME_CAPABILITIES} This is a {:?} child Agent at delegation depth {}; its inherited target, tool, token, turn, and timeout budgets are hard limits. Child Agents cannot ask the user directly; report unresolved user decisions to the parent.",
+            "{RUNTIME_CAPABILITIES} This is a {:?} child Agent at delegation depth {}; its inherited target, tool, token, turn, and timeout budgets are hard limits. While it runs under a live parent Agent, it cannot ask the user directly; report unresolved user decisions to the parent.",
             subagent.role, subagent.depth,
         )
     } else {
@@ -2617,18 +2611,23 @@ mod tests {
     }
 
     #[test]
-    fn child_sessions_do_not_receive_user_question_tools() {
+    fn child_question_guidance_depends_on_live_parent_not_history() {
+        // A historical child can be resumed as a live root, so the tool stays
+        // available and the guidance states when delegation rejects it.
         let mut child = header();
         child.capability_scope = None;
         child.parent_session_id = Some("session-parent".into());
         let assembly = assemble_model_input(&child, crate::agent_runtime::default_model_tools());
-        for name in [
-            super::super::user_questions::TOOL_NAME,
-            super::super::user_questions::ACTION_TOOL_NAME,
-        ] {
-            assert!(!assembly.tools.iter().any(|tool| tool.name == name));
-        }
-        assert!(!assembly.system_prompt.contains("## User questions"));
+        assert!(assembly
+            .tools
+            .iter()
+            .any(|tool| tool.name == super::super::user_questions::TOOL_NAME));
+        assert!(assembly
+            .system_prompt
+            .contains("while this session runs as a delegated child of a live parent Agent"));
+        assert!(!assembly
+            .system_prompt
+            .contains("child Agents must report the unresolved decision"));
     }
 
     #[test]
