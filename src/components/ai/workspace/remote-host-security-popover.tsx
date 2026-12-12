@@ -355,7 +355,9 @@ export function RemoteHostSecurityPopover({
             </PopoverDescription>
           </PopoverHeader>
 
-          <Separator className="opacity-70" />
+          <div className="shrink-0 px-1" data-slot="remote-security-separator">
+            <Separator className="opacity-70" />
+          </div>
 
           <div className="flex flex-col gap-0.5 p-1">
             <Button

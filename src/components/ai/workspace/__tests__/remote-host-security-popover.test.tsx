@@ -101,6 +101,10 @@ describe('RemoteHostSecurityPopover', () => {
     const popover = document.querySelector('[data-slot="popover-content"]');
     expect(popover).toHaveClass('ai-remote-security-popover');
 
+    const separatorWrapper = popover?.querySelector('[data-slot="remote-security-separator"]');
+    expect(separatorWrapper).toHaveClass('px-1');
+    expect(separatorWrapper?.querySelector('[data-slot="separator"]')).toBeInTheDocument();
+
     const sandboxRow = screen.getByRole('button', { name: t('connection.sandbox.manage') });
     const sudoRow = screen.getByRole('button', { name: t('connection.sudo.manage') });
     expect(sandboxRow).toHaveAttribute('data-slot', 'remote-security-sandbox-row');
