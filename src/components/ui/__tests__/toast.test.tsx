@@ -145,6 +145,27 @@ describe('Toaster', () => {
     expect(iconSvg).toHaveClass('text-ring');
   });
 
+  it('uses a restrained soft style for toast action buttons', async () => {
+    const onClick = vi.fn();
+    const id = useToastStore.getState().addToast('Exported', 'success', 3000, {
+      label: 'Reveal in Finder',
+      onClick,
+    });
+    render(<Toaster />);
+
+    const toastEl = await screen.findByTestId(id);
+    const actionButton = toastEl.querySelector<HTMLButtonElement>('[data-button]');
+    expect(actionButton).not.toBeNull();
+    expect(actionButton).toHaveTextContent('Reveal in Finder');
+    expect(actionButton).toHaveClass(
+      'ml-2!',
+      'bg-foreground/[0.06]!',
+      'text-foreground!',
+      'hover:bg-foreground/[0.11]!',
+      'active:bg-foreground/[0.14]!',
+    );
+  });
+
   it('generates unique ids for each toast', () => {
     const id1 = useToastStore.getState().addToast('One', 'info', 1000);
     const id2 = useToastStore.getState().addToast('Two', 'info', 1000);

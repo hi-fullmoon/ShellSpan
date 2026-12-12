@@ -96,6 +96,8 @@ const Toaster = ({ ...props }: ToasterProps) => {
               'w-fit! min-w-48! max-w-[var(--width)]! gap-1! px-4! py-1.5! text-sm! shadow-[var(--shadow-toast)]!',
             icon: 'mx-0! mt-[3px]! self-start!',
             title: 'font-normal!',
+            actionButton:
+              'ml-2! rounded-sm! bg-foreground/[0.06]! text-foreground! hover:bg-foreground/[0.11]! active:bg-foreground/[0.14]! transition-colors! focus-visible:shadow-none! focus-visible:ring-2! focus-visible:ring-ring/50!',
           },
         }}
         {...props}
