@@ -98,6 +98,30 @@
     }
 
     #[test]
+    fn semantic_summary_accepts_historical_field_and_a_single_json_fence() {
+        let sections = |constraint_key: &str| {
+            serde_json::json!({
+                constraint_key: ["Keep API stable"],
+                "completedWork": ["None recorded"],
+                "unfinishedWork": ["None recorded"],
+                "keyDecisionsAndReasons": ["None recorded"],
+                "relatedFilesSymbolsCommands": ["None recorded"],
+                "todosAndBlockers": ["None recorded"],
+                "nextSteps": ["None recorded"],
+            })
+            .to_string()
+        };
+        for key in ["historicalUserConstraints", "latestUserConstraints"] {
+            let plain = SemanticSummary::parse(&sections(key)).unwrap();
+            assert_eq!(plain.historical_user_constraints, vec!["Keep API stable"]);
+            let fenced = format!("```json\n{}\n```", sections(key));
+            let parsed = SemanticSummary::parse(&fenced).unwrap();
+            assert_eq!(parsed.historical_user_constraints, vec!["Keep API stable"]);
+        }
+        assert!(SemanticSummary::parse("```json\nnot json\n```").is_err());
+    }
+
+    #[test]
     #[ignore = "requires a real read-only session ledger in SHELLSPAN_CURRENT_TASK_AUDIT_LOG"]
     fn historical_current_task_audit() {
         let path = std::env::var("SHELLSPAN_CURRENT_TASK_AUDIT_LOG").unwrap();
@@ -161,7 +185,7 @@
                 // A syntactically valid semantic result carrying the old observed
                 // instruction cannot overwrite canonical current user input.
                 let semantic = SemanticSummary {
-                    latest_user_constraints: vec![header.goal.clone()],
+                    historical_user_constraints: vec![header.goal.clone()],
                     completed_work: checkpoint.completed_work.clone(),
                     unfinished_work: checkpoint.unfinished_work.clone(),
                     key_decisions_and_reasons: checkpoint.key_decisions_and_reasons.clone(),
@@ -2209,7 +2233,7 @@
             summary_mode: "extractive fallback".into(),
         };
         let semantic = SemanticSummary {
-            latest_user_constraints: vec!["SEMANTIC_CONSTRAINT_TOKEN".into()],
+            historical_user_constraints: vec!["SEMANTIC_CONSTRAINT_TOKEN".into()],
             completed_work: vec!["SEMANTIC_COMPLETED_CLAIM".into()],
             unfinished_work: vec!["SEMANTIC_UNFINISHED_CLAIM".into()],
             key_decisions_and_reasons: vec!["SEMANTIC_DECISION_CLAIM".into()],

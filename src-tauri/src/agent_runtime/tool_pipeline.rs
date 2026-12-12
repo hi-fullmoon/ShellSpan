@@ -1069,6 +1069,9 @@ impl AgentToolPipeline {
                 source: super::AgentMessageSource::runtime("execution-observation-only".into()),
             });
         }
+        // Policies above may prune tools or rewrite schemas; re-render the
+        // tool-dependent prompt so it matches the final request.
+        super::prompt::refresh_tool_dependent_context(header, assembly);
         if header.execution_surface != super::AgentExecutionSurface::BoundTerminal {
             super::prompt::supersede_bound_terminal_execution_context(header, surface, assembly);
             return Ok(());
