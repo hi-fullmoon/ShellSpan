@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { EyeIcon, RefreshCwIcon, SearchIcon, Trash2Icon } from 'lucide-react';
+import { ArrowLeftIcon, EyeIcon, RefreshCwIcon, SearchIcon, Trash2Icon } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
@@ -240,6 +240,7 @@ export function AiSessionRecordsDialog({ onOpenChange }: {
           <div className="flex min-h-0 flex-1 flex-col">
             <div className="flex min-w-0 shrink-0 items-center gap-2 border-b-[0.5px] border-border/50 px-5 py-2.5">
               <Button variant="ghost" size="sm" onClick={closeView} aria-label={t('settings.ai.records.back')}>
+                <ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />
                 {t('settings.ai.records.back')}
               </Button>
               <span className="min-w-0 flex-1 truncate text-sm font-medium">{view?.summary.title ?? recordTitle(selected)}</span>

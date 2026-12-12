@@ -119,7 +119,11 @@ describe('AI conversation record management', () => {
     expect(screen.getByTestId('conversation-transcript').parentElement)
       .toHaveClass('ai-session-records-detail', 'flex', 'flex-col', 'min-h-0', 'flex-1');
     const backButton = screen.getByRole('button', { name: 'settings.ai.records.back' });
-    expect(backButton.querySelector('svg')).toBeNull();
+    expect(backButton).toHaveClass('gap-1');
+    const backIcon = backButton.querySelector('svg');
+    expect(backIcon).not.toBeNull();
+    expect(backIcon).toHaveAttribute('data-icon', 'inline-start');
+    expect(backIcon).toHaveAttribute('aria-hidden', 'true');
     fireEvent.click(backButton);
     expect(mocks.dispose).toHaveBeenCalled();
     expect(screen.getByText('Workbench conversation')).toBeInTheDocument();
