@@ -169,6 +169,9 @@ fn is_restricted_sudo(preparation: &NativeToolPreparation) -> bool {
 }
 
 fn requires_runner_dispatch_journal(preparation: &NativeToolPreparation) -> bool {
+    if preparation.call.native_name.as_deref() != Some("exec_command") {
+        return false;
+    }
     #[cfg(windows)]
     if preparation.call.arguments["sandboxExecutor"] == super::native::windows_sandbox::EXECUTOR {
         return true;
@@ -3220,10 +3223,12 @@ impl AgentToolPipeline {
         preparation: &NativeToolPreparation,
         result: &mut NativeToolResult,
     ) -> Result<Option<AgentScopedPayload>, String> {
-        if !matches!(
-            preparation.call.arguments["sandboxExecutor"].as_str(),
-            Some("macNono" | "nonoMacAcceptance" | "windowsAppContainer")
-        ) {
+        if preparation.call.native_name.as_deref() != Some("exec_command")
+            || !matches!(
+                preparation.call.arguments["sandboxExecutor"].as_str(),
+                Some("macNono" | "nonoMacAcceptance" | "windowsAppContainer")
+            )
+        {
             return Ok(None);
         }
         let events = self.sessions.all_events(&request.session_id)?;
@@ -3923,6 +3928,11 @@ mod ephemeral_terminal_result_tests {
             exclusive: false,
         };
         assert!(requires_runner_dispatch_journal(&preparation));
+
+        let mut file_preparation = preparation;
+        file_preparation.call.name = "list_directory".into();
+        file_preparation.call.native_name = Some("list_directory".into());
+        assert!(!requires_runner_dispatch_journal(&file_preparation));
     }
 
     #[test]
