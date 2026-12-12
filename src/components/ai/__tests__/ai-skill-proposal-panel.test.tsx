@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AiSkillProposalSeat } from '../workspace/ai-skill-proposal-panel';
@@ -125,7 +125,17 @@ describe('AiSkillProposalSeat', () => {
 
     // Readable i18n label in Select trigger instead of raw 'user'.
     expect(dialog).toHaveTextContent('User global (~/.shellspan/skills)');
-    expect(dialog.querySelector('[data-slot="ai-skill-proposal-diff"]')).not.toBeNull();
+    const diff = dialog.querySelector('[data-slot="ai-skill-proposal-diff"]');
+    expect(diff).not.toBeNull();
+    // Editor area fills the remaining dialog height and scrolls internally.
+    expect(dialog.querySelector('[data-slot="ai-skill-proposal-dialog-body"]')).toHaveClass('flex', 'min-h-full', 'flex-col');
+    expect(diff).toHaveClass('min-h-48', 'flex-1', 'basis-0', 'overflow-auto', 'text-[13px]', 'leading-6');
+    expect(dialog.querySelector('[data-slot="toggle-group"]')).toHaveAttribute('data-variant', 'surface');
+
+    await user.click(within(dialog).getByRole('button', { name: /^Edit$/ }));
+    const editor = dialog.querySelector('textarea[id^="skill-proposal-body"]');
+    expect(editor).toHaveClass('min-h-48', 'flex-1', 'basis-0', 'resize-none', 'font-mono', 'text-[13px]', 'leading-6');
+    expect(editor).not.toHaveAttribute('rows');
   });
 
   it('blocks saving when redaction issue is present and supports revision request & cancel', async () => {

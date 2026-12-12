@@ -704,18 +704,19 @@ export function AiSkillProposalPanel({
                         setEditorTab(picked);
                       }
                     }}
-                    size="sm"
-                    variant="outline"
+                    spacing={0.5}
+                    variant="surface"
+                    className="h-7 shrink-0 rounded-lg"
                   >
-                    <ToggleGroupItem value="edit">
+                    <ToggleGroupItem value="edit" className="h-6 rounded-md px-2.5 text-xs">
                       {t('ai.workspace.skillProposal.tab.edit')}
                     </ToggleGroupItem>
                     {inspection.existingContent && (
-                      <ToggleGroupItem value="diff">
+                      <ToggleGroupItem value="diff" className="h-6 rounded-md px-2.5 text-xs">
                         {t('ai.workspace.skillProposal.tab.diff')}
                       </ToggleGroupItem>
                     )}
-                    <ToggleGroupItem value="preview">
+                    <ToggleGroupItem value="preview" className="h-6 rounded-md px-2.5 text-xs">
                       {t('ai.workspace.skillProposal.tab.preview')}
                     </ToggleGroupItem>
                   </ToggleGroup>
@@ -724,7 +725,7 @@ export function AiSkillProposalPanel({
                 {editorTab === 'edit' && (
                   <Textarea
                     id={`skill-proposal-body-${identity.proposalId}`}
-                    className="min-h-48 flex-1 basis-0 resize-none font-mono text-xs"
+                    className="min-h-48 flex-1 basis-0 resize-none font-mono text-[13px] leading-6"
                     value={instructions}
                     onChange={(event) => {
                       setInstructions(event.target.value);
@@ -737,7 +738,7 @@ export function AiSkillProposalPanel({
                 {editorTab === 'diff' && inspection.existingContent && (
                   <div
                     data-slot="ai-skill-proposal-diff"
-                    className="min-h-48 flex-1 basis-0 overflow-auto rounded-md border bg-muted/30 p-2 font-mono text-xs"
+                    className="min-h-48 flex-1 basis-0 overflow-auto rounded-md border bg-muted/30 p-2 font-mono text-[13px] leading-6"
                   >
                     {diffLines.map((line, index) => (
                       <div
