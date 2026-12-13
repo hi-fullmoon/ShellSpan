@@ -969,6 +969,7 @@ export interface AgentActivityRequest {
   readonly startedAt: number;
   readonly firstReasoningAt?: number;
   readonly firstTextAt?: number;
+  readonly firstToolCallAt?: number;
   readonly completedAt?: number;
   readonly interruptedAt?: number;
   readonly ttftMs?: number;
