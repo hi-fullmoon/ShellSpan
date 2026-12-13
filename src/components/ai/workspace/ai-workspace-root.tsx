@@ -889,6 +889,9 @@ export function AiWorkspaceRoot({
       nodes: conversationNodes,
       userLabel: t('ai.message.user'),
       assistantLabel: t('ai.message.assistant'),
+      questionLabel: t('ai.workspace.question.historyTitle'),
+      answerLabel: t('ai.workspace.question.answer'),
+      cancelledLabel: t('ai.workspace.question.cancelled'),
     });
     if (!markdown) return;
     const fileName = exportConversationFileName(resolvedTitle);
