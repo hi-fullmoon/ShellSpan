@@ -57,10 +57,14 @@ function withRequestTiming(
   terminalAt?: number,
   interrupted = false,
 ): AgentActivityRequest {
-  const firstResponseAt = [request.firstReasoningAt, request.firstTextAt]
+  const firstResponseAt = [request.firstReasoningAt, request.firstTextAt, request.firstToolCallAt]
     .filter((value): value is number => value !== undefined)
     .sort((left, right) => left - right)[0];
-  const reasoningEnd = request.firstTextAt ?? terminalAt;
+  const firstPostReasoningAt = [request.firstTextAt, request.firstToolCallAt]
+    .filter((value): value is number => value !== undefined
+      && (request.firstReasoningAt === undefined || value >= request.firstReasoningAt))
+    .sort((left, right) => left - right)[0];
+  const reasoningEnd = firstPostReasoningAt ?? terminalAt;
   return {
     ...request,
     ...(terminalAt === undefined
@@ -964,16 +968,21 @@ function createActivityProjection() {
         const currentLocation = requestLocation.get(event.data.requestId);
         const existingRequest = currentLocation ? currentLocation.step.requests[currentLocation.index] : undefined;
         const setsReasoning = Boolean(event.data.reasoningDelta) && existingRequest?.firstReasoningAt === undefined;
-        const setsText = Boolean(event.data.textDelta) && existingRequest?.firstTextAt === undefined;
-        if (!setsReasoning && !setsText && !event.data.usage) break;
+        const hasVisibleText = Boolean(event.data.textDelta?.trim());
+        const setsText = hasVisibleText && existingRequest?.firstTextAt === undefined;
+        const setsToolCall = Boolean(event.data.toolCallDelta) && existingRequest?.firstToolCallAt === undefined;
+        if (!setsReasoning && !setsText && !setsToolCall && !event.data.usage) break;
         updateActivityRequest(event.data.requestId, event, (request) => (
           withRequestTiming({
             ...request,
             ...(request.firstReasoningAt === undefined && event.data.reasoningDelta
               ? { firstReasoningAt: event.timeUnixMs }
               : {}),
-            ...(request.firstTextAt === undefined && event.data.textDelta
+            ...(request.firstTextAt === undefined && hasVisibleText
               ? { firstTextAt: event.timeUnixMs }
+              : {}),
+            ...(request.firstToolCallAt === undefined && event.data.toolCallDelta
+              ? { firstToolCallAt: event.timeUnixMs }
               : {}),
             ...(event.data.usage ? { usage: event.data.usage } : {}),
           })

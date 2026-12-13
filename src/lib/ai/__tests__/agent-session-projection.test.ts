@@ -522,4 +522,74 @@ describe('Agent committed Activity projection', () => {
     const toolNode = activity.nodes.find((node) => node.kind === 'tool' && node.key.includes('call-xyz'));
     expect(toolNode?.label).toBe('edit_file');
   });
+
+  it('tracks firstToolCallAt for reasoning duration and tool-only TTFT while ignoring whitespace text deltas', () => {
+    const base = agentSessionEventFixture[0];
+    const v = base.version;
+    const events = [
+      { ...base, seq: 0, timeUnixMs: 1_000 },
+      { version: v, sessionId: base.sessionId, seq: 1, timeUnixMs: 1_010, turnId: 'turn-1', stepId: null, type: 'turn/start', data: {} },
+      { version: v, sessionId: base.sessionId, seq: 2, timeUnixMs: 1_020, turnId: 'turn-1', stepId: 'step-1', type: 'step/start', data: {} },
+      { version: v, sessionId: base.sessionId, seq: 3, timeUnixMs: 1_100, turnId: 'turn-1', stepId: 'step-1', type: 'request/start', data: {
+        requestId: 'req-1', headerRequestId: 'req-1', providerId: 'minimax', model: 'MiniMax-M3.1-Flash', reason: 'initial', series: 'main', attempt: 1,
+      } },
+      { version: v, sessionId: base.sessionId, seq: 4, timeUnixMs: 1_250, turnId: 'turn-1', stepId: 'step-1', type: 'assistant/chunk', data: {
+        requestId: 'req-1', reasoningDelta: 'Inspect workspace first.',
+      } },
+      { version: v, sessionId: base.sessionId, seq: 5, timeUnixMs: 1_400, turnId: 'turn-1', stepId: 'step-1', type: 'assistant/chunk', data: {
+        requestId: 'req-1', textDelta: '\n\n\n',
+      } },
+      { version: v, sessionId: base.sessionId, seq: 6, timeUnixMs: 1_650, turnId: 'turn-1', stepId: 'step-1', type: 'assistant/chunk', data: {
+        requestId: 'req-1', toolCallDelta: { index: 0 },
+      } },
+      { version: v, sessionId: base.sessionId, seq: 7, timeUnixMs: 3_100, turnId: 'turn-1', stepId: 'step-1', type: 'assistant/message', data: {
+        messageId: 'msg-1',
+        content: [
+          { type: 'reasoning', text: 'Inspect workspace first.' },
+          { type: 'toolCall', call: { callId: 'call-1', name: 'read_file', arguments: { path: '/' }, effect: 'read' } },
+        ],
+        usage: {},
+        stopReason: 'toolCalls',
+        interrupted: false,
+      } },
+      { version: v, sessionId: base.sessionId, seq: 8, timeUnixMs: 3_200, turnId: 'turn-1', stepId: 'step-2', type: 'step/start', data: {} },
+      { version: v, sessionId: base.sessionId, seq: 9, timeUnixMs: 3_300, turnId: 'turn-1', stepId: 'step-2', type: 'request/start', data: {
+        requestId: 'req-2', headerRequestId: 'req-1', providerId: 'minimax', model: 'MiniMax-M3.1-Flash', reason: 'toolContinuation', series: 'main', attempt: 1,
+      } },
+      { version: v, sessionId: base.sessionId, seq: 10, timeUnixMs: 3_620, turnId: 'turn-1', stepId: 'step-2', type: 'assistant/chunk', data: {
+        requestId: 'req-2', toolCallDelta: { index: 0 },
+      } },
+      { version: v, sessionId: base.sessionId, seq: 11, timeUnixMs: 4_100, turnId: 'turn-1', stepId: 'step-2', type: 'assistant/message', data: {
+        messageId: 'msg-2',
+        content: [
+          { type: 'toolCall', call: { callId: 'call-2', name: 'run_terminal_command', arguments: { command: 'ls' }, effect: 'execute' } },
+        ],
+        usage: {},
+        stopReason: 'toolCalls',
+        interrupted: false,
+      } },
+    ] as unknown as typeof agentSessionEventFixture;
+
+    const activity = projectAgentActivity(events);
+    const firstRequest = activity.turns[0]?.steps[0]?.requests[0];
+    const secondRequest = activity.turns[0]?.steps[1]?.requests[0];
+
+    expect(firstRequest).toMatchObject({
+      firstReasoningAt: 1_250,
+      firstToolCallAt: 1_650,
+      ttftMs: 150,
+      reasoningDurationMs: 400,
+      llmDurationMs: 2_000,
+    });
+    expect(firstRequest?.firstTextAt).toBeUndefined();
+
+    expect(secondRequest).toMatchObject({
+      firstToolCallAt: 3_620,
+      ttftMs: 320,
+      llmDurationMs: 800,
+    });
+    expect(secondRequest?.firstReasoningAt).toBeUndefined();
+    expect(secondRequest?.firstTextAt).toBeUndefined();
+    expect(secondRequest?.reasoningDurationMs).toBeUndefined();
+  });
 });
