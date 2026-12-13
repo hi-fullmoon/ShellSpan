@@ -4930,6 +4930,77 @@ fn execution_surface_switch_is_durable_and_preserves_queued_input() {
     );
 }
 
+#[test]
+fn local_sandbox_execution_surface_switch_matches_platform_visible_pty_support() {
+    let (_root, runtime) = configured(FakeAdapter::new(vec![]));
+    let create_sandbox = |session_id: &str, kind: crate::agent_runtime::LocalSandboxKind| {
+        let workspace = format!("/tmp/shellspan-sandbox-{session_id}");
+        runtime
+            .create_session(CreateAgentSessionRequest {
+                session_id: session_id.into(),
+                task_id: format!("task-{session_id}"),
+                goal: "verify local sandbox execution surface switch".into(),
+                parent_session_id: None,
+                continued_from_session_id: None,
+                target: Some(AgentSessionTarget {
+                    kind: "local".into(),
+                    target_id: "target-local".into(),
+                    session_id: "terminal-local".into(),
+                    label: Some("Local".into()),
+                    profile_id: None,
+                    host: None,
+                    port: None,
+                    username: None,
+                    cwd: Some(workspace.clone()),
+                    root_path: None,
+                    local_root: Some(workspace),
+                    remote_sandbox_required: None,
+                    local_sandbox_required: Some(kind),
+                }),
+                permission_mode: Some(AgentSessionPermissionMode::RequestApproval),
+                execution_surface: AgentExecutionSurface::Direct,
+                success_criteria: vec!["surface switch respects sandbox capability".into()],
+                capability_scope: None,
+                subagent: None,
+            })
+            .unwrap();
+    };
+
+    create_sandbox(
+        "mac-sandbox-surface",
+        crate::agent_runtime::LocalSandboxKind::MacNono,
+    );
+    let mac_result =
+        runtime.set_execution_surface("mac-sandbox-surface", AgentExecutionSurface::BoundTerminal);
+    if crate::agent_runtime::LocalSandboxKind::MacNono.supports_visible_pty() {
+        let switched = mac_result.unwrap();
+        assert_eq!(
+            switched.header.execution_surface,
+            AgentExecutionSurface::BoundTerminal
+        );
+        let restored = runtime
+            .set_execution_surface("mac-sandbox-surface", AgentExecutionSurface::Direct)
+            .unwrap();
+        assert_eq!(
+            restored.header.execution_surface,
+            AgentExecutionSurface::Direct
+        );
+    } else {
+        assert_eq!(mac_result.unwrap_err(), "MAC_SANDBOX_DIRECT_REQUIRED");
+    }
+
+    create_sandbox(
+        "win-sandbox-surface",
+        crate::agent_runtime::LocalSandboxKind::WindowsAppContainer,
+    );
+    assert_eq!(
+        runtime
+            .set_execution_surface("win-sandbox-surface", AgentExecutionSurface::BoundTerminal)
+            .unwrap_err(),
+        "WINDOWS_SANDBOX_DIRECT_REQUIRED"
+    );
+}
+
 #[tokio::test]
 async fn execution_surface_switch_waits_for_the_active_driver() {
     let model = FakeAdapter::new(vec![FakeScript::Wait {

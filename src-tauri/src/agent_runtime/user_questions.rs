@@ -427,11 +427,11 @@ pub(crate) fn question_queue(events: &[AgentSessionEvent]) -> Option<(String, St
 
 pub(crate) fn schema() -> Value {
     let mut schema = json!({"type":"object","additionalProperties":false,"required":["questions"],"properties":{
-        "questions":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"object","additionalProperties":false,"required":["id","question"],"properties":{
+        "questions":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"object","additionalProperties":false,"required":["id","question"],"dependentRequired":{"decision_key":["decision_context"],"decision_context":["decision_key"]},"properties":{
             "id":{"type":"string","minLength":1,"maxLength":64},"question":{"type":"string","minLength":1,"maxLength":2048},
             "header":{"type":"string","minLength":1,"maxLength":128},"multi_select":{"type":"boolean"},
-            "decision_key":{"type":"string","minLength":1,"maxLength":128},
-            "decision_context":{"type":"string","minLength":1,"maxLength":2048},
+            "decision_key":{"type":"string","minLength":1,"maxLength":128,"description":"Optional stable key for reusing a decision across steps. Must be paired with decision_context; omit both when not tracking a reusable decision."},
+            "decision_context":{"type":"string","minLength":1,"maxLength":2048,"description":"Required whenever decision_key is provided (and must be omitted if decision_key is omitted). Summarizes the target/prerequisites under which the decision applies."},
             "input_kind":{"type":"string","enum":["non_sensitive"],"description":"Only non-sensitive information is supported. Never request passwords or other credentials."},
             "options":{"type":"array","minItems":2,"maxItems":7,"items":{"type":"object","additionalProperties":false,"required":["label"],"properties":{
                 "label":{"type":"string","minLength":1,"maxLength":256},"description":{"type":"string","minLength":1,"maxLength":1024}

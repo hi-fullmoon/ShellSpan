@@ -590,7 +590,7 @@ fn workspace_prompt(
                         super::LocalSandboxKind::WindowsAppContainer => "Windows AppContainer",
                     };
                     prompt.push_str(&format!(
-                        " This session runs inside a managed local {backend} sandbox. Outbound network access is blocked, writes are confined to the managed workspace and private temporary directory, and background commands, terminal handoff, privilege escalation, HTTP probes, and MCP tools are disabled. Do not retry network downloads or accesses outside the workspace after a sandbox denial. If the workspace was imported from a local project, edits stay isolated in this managed copy until the user reviews and applies them."
+                        " This session runs inside a managed local {backend} sandbox. Outbound network access is blocked, local port binding/listening (such as TCP bind/listen on 127.0.0.1 or localhost) is also blocked, writes are confined to the managed workspace and private temporary directory, and background commands, terminal handoff, privilege escalation, HTTP probes, and MCP tools are disabled. For server or HTTP tests inside this sandbox, prefer in-process handler invocation or mocked request/response tests instead of listening on a TCP port. Do not retry network downloads, port binding, or accesses outside the workspace after a sandbox denial. If the workspace was imported from a local project, edits stay isolated in this managed copy until the user reviews and applies them."
                     ));
                 }
             }
@@ -3164,5 +3164,30 @@ mod tests {
             .tools
             .iter()
             .any(|t| t.name == "call_mcp_tool"));
+        assert!(sandboxed_assembly
+            .system_prompt
+            .contains("local port binding/listening"));
+        assert!(sandboxed_assembly
+            .system_prompt
+            .contains("in-process handler invocation"));
+    }
+
+    #[test]
+    fn ask_user_question_schema_declares_decision_pair_requirement() {
+        let schema = crate::agent_runtime::user_questions::schema();
+        let item = &schema["properties"]["questions"]["items"];
+        assert_eq!(
+            item["dependentRequired"],
+            serde_json::json!({
+                "decision_key": ["decision_context"],
+                "decision_context": ["decision_key"]
+            })
+        );
+        assert!(item["properties"]["decision_key"]["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("decision_context")));
+        assert!(item["properties"]["decision_context"]["description"]
+            .as_str()
+            .is_some_and(|text| text.contains("decision_key")));
     }
 }

@@ -1941,14 +1941,10 @@ impl AgentRuntime {
             }
             if let Some(target) = &snapshot.header.target {
                 if let Some(kind) = target.local_sandbox_required {
-                    if surface != super::AgentExecutionSurface::Direct {
-                        let code = match kind {
-                            super::LocalSandboxKind::WindowsAppContainer => {
-                                "WINDOWS_SANDBOX_DIRECT_REQUIRED"
-                            }
-                            super::LocalSandboxKind::MacNono => "MAC_SANDBOX_DIRECT_REQUIRED",
-                        };
-                        return Err(code.into());
+                    if surface != super::AgentExecutionSurface::Direct
+                        && !kind.supports_visible_pty()
+                    {
+                        return Err(kind.direct_required_error().into());
                     }
                 }
                 if let Some(effective_terminal_id) =

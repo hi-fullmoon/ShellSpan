@@ -438,8 +438,10 @@ impl NativeToolRuntime for NativeToolAdapter {
             if !cfg!(windows) {
                 return Err("WINDOWS_SANDBOX_UNAVAILABLE".into());
             }
-            if request.execution_surface != super::AgentExecutionSurface::Direct
-                || !is_local_sandbox_tool(&request.model_call.name)
+            if request.execution_surface != super::AgentExecutionSurface::Direct {
+                return Err("WINDOWS_SANDBOX_DIRECT_REQUIRED".into());
+            }
+            if !is_local_sandbox_tool(&request.model_call.name)
                 || request.model_call.arguments["background"] == true
                 || request.model_call.arguments["handoffToUser"] == true
                 || request
@@ -452,7 +454,7 @@ impl NativeToolRuntime for NativeToolAdapter {
                     &request.model_call.arguments,
                 )
             {
-                return Err("WINDOWS_SANDBOX_DIRECT_REQUIRED".into());
+                return Err("LOCAL_SANDBOX_OPERATION_UNSUPPORTED".into());
             }
         }
         if mac_sandbox {
@@ -462,11 +464,14 @@ impl NativeToolRuntime for NativeToolAdapter {
                         .into(),
                 );
             }
-            let visible_pty_allowed = cfg!(target_arch = "aarch64")
+            let visible_pty_allowed = super::LocalSandboxKind::MacNono.supports_visible_pty()
                 && request.execution_surface == super::AgentExecutionSurface::BoundTerminal;
-            if (!visible_pty_allowed
-                && request.execution_surface != super::AgentExecutionSurface::Direct)
-                || !is_local_sandbox_tool(&request.model_call.name)
+            if !visible_pty_allowed
+                && request.execution_surface != super::AgentExecutionSurface::Direct
+            {
+                return Err("MAC_SANDBOX_DIRECT_REQUIRED".into());
+            }
+            if !is_local_sandbox_tool(&request.model_call.name)
                 || request.model_call.arguments["background"] == true
                 || (!visible_pty_allowed && request.model_call.arguments["handoffToUser"] == true)
                 || request
@@ -479,7 +484,7 @@ impl NativeToolRuntime for NativeToolAdapter {
                     &request.model_call.arguments,
                 )
             {
-                return Err("MAC_SANDBOX_DIRECT_REQUIRED".into());
+                return Err("LOCAL_SANDBOX_OPERATION_UNSUPPORTED".into());
             }
         }
         #[cfg(all(
