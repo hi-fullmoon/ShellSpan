@@ -454,5 +454,14 @@ describe('appStore', () => {
         ['terminalSideTabCollapsed', 'false'],
       ]),
     );
+
+    vi.useRealTimers();
+    mocks.loadPreferences.mockResolvedValue([
+      ['terminalTabPosition', JSON.stringify('right')],
+    ]);
+
+    await useAppStore.getState().hydrateFromDb();
+
+    expect(useAppStore.getState().terminalTabPosition).toBe('left');
   });
 });

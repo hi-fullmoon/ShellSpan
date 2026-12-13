@@ -262,7 +262,7 @@ export const MIN_TERMINAL_SIDE_TAB_WIDTH = 128;
 export const MAX_TERMINAL_SIDE_TAB_WIDTH = 360;
 
 export function normalizeTerminalTabPosition(value: unknown): TerminalTabPosition {
-  return value === 'left' || value === 'right' || value === 'top' ? value : 'top';
+  return value === 'left' || value === 'right' ? 'left' : 'top';
 }
 
 export function normalizeTerminalSideTabWidth(value: unknown): number {

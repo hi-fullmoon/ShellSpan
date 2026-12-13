@@ -103,7 +103,7 @@ const Terminal: React.FC = () => {
   const restoreWorkspace = useAppStore((state) => state.restoreWorkspace);
   const activeSection = useAppStore((state) => state.activeSection);
   const terminalTabPosition = useAppStore((state) => state.terminalTabPosition);
-  const isSideTabBar = terminalTabPosition === 'left' || terminalTabPosition === 'right';
+  const isSideTabBar = terminalTabPosition === 'left';
   const { connect, openLocal } = useConnectSession();
 
   const [newSessionDialogOpen, setNewSessionDialogOpen] = useState(false);
@@ -1264,9 +1264,7 @@ const Terminal: React.FC = () => {
         data-tab-position={terminalTabPosition}
         className={cn(
           'flex min-h-0 flex-1',
-          terminalTabPosition === 'left' && 'flex-row',
-          terminalTabPosition === 'right' && 'flex-row-reverse',
-          terminalTabPosition === 'top' && 'flex-col',
+          isSideTabBar ? 'flex-row' : 'flex-col',
         )}
       >
         {sessions.length > 0 && !split && !isSideTabBar && (
@@ -1285,7 +1283,6 @@ const Terminal: React.FC = () => {
         )}
         {sessions.length > 0 && isSideTabBar && (
           <TerminalSideTabBar
-            position={terminalTabPosition}
             sessions={sessions}
             activeSessionId={activeSessionId}
             groups={sideGroups}

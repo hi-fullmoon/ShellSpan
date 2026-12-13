@@ -838,15 +838,16 @@ describe('SettingsPanel', () => {
     expect(trigger).toHaveTextContent('terminal.tab.position.top');
 
     await user.click(trigger);
+    expect(screen.queryByRole('option', { name: 'terminal.tab.position.right' })).toBeNull();
     await user.click(await screen.findByRole('option', { name: 'terminal.tab.position.left' }));
 
     expect(useAppStore.getState().terminalTabPosition).toBe('left');
     expect(trigger).toHaveTextContent('terminal.tab.position.left');
 
     await user.click(trigger);
-    await user.click(await screen.findByRole('option', { name: 'terminal.tab.position.right' }));
+    await user.click(await screen.findByRole('option', { name: 'terminal.tab.position.top' }));
 
-    expect(useAppStore.getState().terminalTabPosition).toBe('right');
-    expect(trigger).toHaveTextContent('terminal.tab.position.right');
+    expect(useAppStore.getState().terminalTabPosition).toBe('top');
+    expect(trigger).toHaveTextContent('terminal.tab.position.top');
   });
 });

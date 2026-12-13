@@ -239,6 +239,7 @@ interface TerminalState {
   setClosed: (sessionId: string, event: ClosedEvent) => void;
   setIntegrationState: (event: TerminalIntegrationStateEvent) => void;
   updateTitle: (sessionId: string, title: string) => void;
+  updateBaseTitle: (sessionId: string, baseTitle: string) => void;
   setOscTitle: (sessionId: string, title: string) => void;
   toggleReadOnly: (sessionId: string) => void;
   setRecording: (sessionId: string, recording?: TerminalRecordingStatus) => void;
@@ -669,6 +670,24 @@ export const useTerminalStore = create<TerminalState>()((set) => ({
       });
       return changed ? { sessions } : state;
     }),
+  updateBaseTitle: (sessionId, baseTitle) =>
+    set((state) => {
+      let changed = false;
+      const sessions = state.sessions.map((session) => {
+        if (session.sessionId !== sessionId) return session;
+        const nextTitle = session.manualTitle ?? baseTitle;
+        if (session.baseTitle === baseTitle && (session.manualTitle !== undefined || session.title === nextTitle)) {
+          return session;
+        }
+        changed = true;
+        return {
+          ...session,
+          baseTitle,
+          ...(session.manualTitle === undefined ? { title: nextTitle } : {}),
+        };
+      });
+      return changed ? { sessions } : state;
+    }),
   setOscTitle: (sessionId, title) => set((state) => {
     const oscTitle = cleanTerminalTitle(title, 256) || undefined;
     const target = state.sessions.find((session) => session.sessionId === sessionId);
@@ -748,8 +767,10 @@ function computeRefreshedTabTitles(sessions: TerminalSession[]): TerminalSession
     const custom = session.profileId && preferences.terminalTabTitleOverrides[session.profileId] !== undefined
       ? preferences.terminalTabTitleCustomOverrides[session.profileId] === true
       : preferences.terminalTabTitleCustom;
-    const title = session.manualTitle ?? formatTabTitle(template,
-      resolveTabTitleValues({ ...session, titleIndex: index }, profile), custom);
+    const title = session.ptyInfo?.sandboxBinding
+      ? (session.manualTitle ?? baseTitle)
+      : (session.manualTitle ?? formatTabTitle(template,
+          resolveTabTitleValues({ ...session, titleIndex: index }, profile), custom));
     if (title === session.title && baseTitle === session.baseTitle && index === session.titleIndex) return session;
     changed = true;
     return { ...session, title, baseTitle, titleIndex: index };

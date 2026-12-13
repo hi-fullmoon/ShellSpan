@@ -305,7 +305,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     [t],
   );
   const terminalTabPositionItems = useMemo(
-    () => (['top', 'left', 'right'] as const).map((position) => ({
+    () => (['top', 'left'] as const).map((position) => ({
       value: position,
       label: t(`terminal.tab.position.${position}`),
     })),
