@@ -564,7 +564,7 @@ export function useAiSessionController({
       Math.max(1_024, Math.floor(modelInputTokens)),
     );
     const content = truncateAiContext(snapshot.content, maxBytes);
-    if (!content) return undefined;
+    if (!content.trim()) return undefined;
     const previous = [...(boundView?.snapshot.value.surface.messages ?? [])]
       .reverse()
       .find((message) => message.role === 'user'
