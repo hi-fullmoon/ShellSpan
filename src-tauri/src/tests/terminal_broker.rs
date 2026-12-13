@@ -2412,6 +2412,55 @@ fn phase3_rollout_dependencies_and_rollback_are_frozen_and_fail_safe() {
 }
 
 #[test]
+fn effective_local_shell_integration_respects_environment_before_runtime_configuration() {
+    let broker = TerminalSessionBroker::default();
+    assert!(broker
+        .effective_local_shell_integration_enabled_with_env(|_| Err(std::env::VarError::NotPresent))
+        .unwrap());
+    assert!(!broker
+        .effective_local_shell_integration_enabled_with_env(|name| {
+            if name == TERMINAL_SHELL_INTEGRATION_ENVIRONMENT_VARIABLE {
+                Ok("0".into())
+            } else {
+                Err(std::env::VarError::NotPresent)
+            }
+        })
+        .unwrap());
+    assert!(!broker
+        .effective_local_shell_integration_enabled_with_env(|name| {
+            if name == TERMINAL_BROKER_ENVIRONMENT_VARIABLE {
+                Ok("0".into())
+            } else {
+                Err(std::env::VarError::NotPresent)
+            }
+        })
+        .unwrap());
+    assert!(broker
+        .effective_local_shell_integration_enabled_with_env(|name| {
+            if name == TERMINAL_SHELL_INTEGRATION_ENVIRONMENT_VARIABLE {
+                Ok("invalid".into())
+            } else {
+                Err(std::env::VarError::NotPresent)
+            }
+        })
+        .is_err());
+
+    broker
+        .apply_trusted_phase3_rollout(
+            true,
+            TerminalBrokerRolloutSource::Test,
+            false,
+            TerminalBrokerRolloutSource::Test,
+            true,
+            TerminalBrokerRolloutSource::Test,
+        )
+        .unwrap();
+    assert!(!broker
+        .effective_local_shell_integration_enabled_with_env(|_| Ok("1".into()))
+        .unwrap());
+}
+
+#[test]
 fn command_capture_is_scoped_bounded_and_does_not_truncate_display() {
     let broker = ready_phase3_broker();
     broker.observe_raw_output("transport-1", b"before").unwrap();

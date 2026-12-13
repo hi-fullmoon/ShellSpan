@@ -1209,6 +1209,42 @@ impl TerminalSessionBroker {
         Ok(self.lock()?.shell_integration_rollout.enabled)
     }
 
+    pub(crate) fn effective_local_shell_integration_enabled(&self) -> Result<bool, String> {
+        self.effective_local_shell_integration_enabled_with_env(|name| std::env::var(name))
+    }
+
+    pub(crate) fn effective_local_shell_integration_enabled_with_env(
+        &self,
+        env_var: impl Fn(&str) -> Result<String, std::env::VarError>,
+    ) -> Result<bool, String> {
+        let state = self.lock()?;
+        let broker_enabled = if state.rollout.source == TerminalBrokerRolloutSource::Default {
+            rollout_value_from_environment_result(
+                TERMINAL_BROKER_ENVIRONMENT_VARIABLE,
+                env_var(TERMINAL_BROKER_ENVIRONMENT_VARIABLE),
+                TERMINAL_BROKER_DEFAULT_ENABLED,
+            )?
+            .0
+        } else {
+            state.rollout.enabled
+        };
+        if !broker_enabled {
+            return Ok(false);
+        }
+        let integration_enabled =
+            if state.shell_integration_rollout.source == TerminalBrokerRolloutSource::Default {
+                rollout_value_from_environment_result(
+                    TERMINAL_SHELL_INTEGRATION_ENVIRONMENT_VARIABLE,
+                    env_var(TERMINAL_SHELL_INTEGRATION_ENVIRONMENT_VARIABLE),
+                    TERMINAL_SHELL_INTEGRATION_DEFAULT_ENABLED,
+                )?
+                .0
+            } else {
+                state.shell_integration_rollout.enabled
+            };
+        Ok(integration_enabled)
+    }
+
     pub(crate) fn interactive_tools_enabled(&self) -> Result<bool, String> {
         Ok(self.lock()?.interactive_tools_rollout.enabled)
     }
