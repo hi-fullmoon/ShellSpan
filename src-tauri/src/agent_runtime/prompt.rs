@@ -3173,16 +3173,10 @@ mod tests {
     }
 
     #[test]
-    fn ask_user_question_schema_declares_decision_pair_requirement() {
+    fn ask_user_question_schema_describes_decision_pair_without_nonstandard_keywords() {
         let schema = crate::agent_runtime::user_questions::schema();
         let item = &schema["properties"]["questions"]["items"];
-        assert_eq!(
-            item["dependentRequired"],
-            serde_json::json!({
-                "decision_key": ["decision_context"],
-                "decision_context": ["decision_key"]
-            })
-        );
+        assert!(item.get("dependentRequired").is_none());
         assert!(item["properties"]["decision_key"]["description"]
             .as_str()
             .is_some_and(|text| text.contains("decision_context")));

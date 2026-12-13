@@ -427,7 +427,7 @@ pub(crate) fn question_queue(events: &[AgentSessionEvent]) -> Option<(String, St
 
 pub(crate) fn schema() -> Value {
     let mut schema = json!({"type":"object","additionalProperties":false,"required":["questions"],"properties":{
-        "questions":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"object","additionalProperties":false,"required":["id","question"],"dependentRequired":{"decision_key":["decision_context"],"decision_context":["decision_key"]},"properties":{
+        "questions":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"object","additionalProperties":false,"required":["id","question"],"properties":{
             "id":{"type":"string","minLength":1,"maxLength":64},"question":{"type":"string","minLength":1,"maxLength":2048},
             "header":{"type":"string","minLength":1,"maxLength":128},"multi_select":{"type":"boolean"},
             "decision_key":{"type":"string","minLength":1,"maxLength":128,"description":"Optional stable key for reusing a decision across steps. Must be paired with decision_context; omit both when not tracking a reusable decision."},
