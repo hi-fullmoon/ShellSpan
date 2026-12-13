@@ -280,6 +280,8 @@ export default {
   'ai.workspace.skillProposal.reviewDiff': 'Review Diff / Edit',
   'ai.workspace.skillProposal.requestRevision': 'Request changes',
   'ai.workspace.skillProposal.sendRevision': 'Send feedback',
+  'ai.workspace.skillProposal.revisionLabel': 'Revision notes',
+  'ai.workspace.skillProposal.revisionHint': 'Enter to send · Shift+Enter for newline',
   'ai.workspace.skillProposal.revisionPlaceholder': 'Describe what to adjust (do not include passwords or secrets)…',
   'ai.workspace.skillProposal.saveCreate': 'Save skill',
   'ai.workspace.skillProposal.saveUpdate': 'Update skill',

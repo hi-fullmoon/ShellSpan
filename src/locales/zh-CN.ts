@@ -280,6 +280,8 @@ export default {
   'ai.workspace.skillProposal.reviewDiff': '查看 Diff / 编辑',
   'ai.workspace.skillProposal.requestRevision': '让 Agent 修改',
   'ai.workspace.skillProposal.sendRevision': '发送修改意见',
+  'ai.workspace.skillProposal.revisionLabel': '修改意见',
+  'ai.workspace.skillProposal.revisionHint': 'Enter 发送 · Shift+Enter 换行',
   'ai.workspace.skillProposal.revisionPlaceholder': '输入需要补充或调整的内容（请勿包含密码或密钥）…',
   'ai.workspace.skillProposal.saveCreate': '保存技能',
   'ai.workspace.skillProposal.saveUpdate': '更新技能',

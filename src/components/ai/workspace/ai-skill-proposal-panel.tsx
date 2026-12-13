@@ -27,7 +27,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { PanelEmptyState } from '@/components/ui/empty-state';
+import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { InputGroup, InputGroupTextarea } from '@/components/ui/input-group';
 import { Label } from '@/components/ui/label';
 import { ScrollArea, ScrollAreaContent } from '@/components/ui/scroll-area';
 import {
@@ -141,6 +143,7 @@ export function AiSkillProposalPanel({
   );
   const [revisionOpen, setRevisionOpen] = useState(false);
   const [revisionNote, setRevisionNote] = useState('');
+  const revisionInputRef = useRef<HTMLTextAreaElement>(null);
   const [busyAction, setBusyAction] = useState<'save' | 'requestRevision' | 'cancel' | null>(null);
   const busyActionRef = useRef(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -223,6 +226,18 @@ export function AiSkillProposalPanel({
     proposal.workspaceAllowed,
     scope,
   ]);
+
+  useEffect(() => {
+    if (!revisionOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      const input = revisionInputRef.current;
+      if (!input) return;
+      input.focus({ preventScroll: true });
+      const end = input.value.length;
+      input.setSelectionRange(end, end);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [revisionOpen]);
 
   const isUneditedInitial =
     scope === proposal.scope
@@ -438,83 +453,131 @@ export function AiSkillProposalPanel({
                   <AlertDescription>{submitError}</AlertDescription>
                 </Alert>
               )}
-
-              {revisionOpen && (
-                <div className="flex flex-col gap-2 pt-1">
-                  <Textarea
-                    value={revisionNote}
-                    onChange={(event) => setRevisionNote(event.target.value)}
-                    placeholder={t('ai.workspace.skillProposal.revisionPlaceholder')}
-                    rows={2}
-                    disabled={busyAction !== null}
-                  />
-                  <div className="flex items-center justify-end gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setRevisionOpen(false)}
-                      disabled={busyAction !== null}
-                    >
-                      {t('common.cancel')}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => void handleRequestRevision()}
-                      disabled={busyAction !== null || !revisionNote.trim()}
-                    >
-                      <AiSubmissionButtonLabel
-                        label={t('ai.workspace.skillProposal.sendRevision')}
-                        busy={busyAction === 'requestRevision'}
-                        busyLabel={t('ai.workspace.question.submitting')}
-                      />
-                    </Button>
-                  </div>
-                </div>
-              )}
             </CardContent>
           </ScrollAreaContent>
         </ScrollArea>
 
-        <CardFooter className="ai-skill-proposal-panel-footer shrink-0 flex-wrap justify-end gap-2 px-4 pt-2 pb-3">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => void handleCancel()}
-            disabled={!onResolve || busyAction !== null}
-          >
-            {t('common.cancel')}
-          </Button>
-          {!revisionOpen && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setRevisionOpen(true)}
-              disabled={!onResolve || busyAction !== null}
-            >
-              {t('ai.workspace.skillProposal.requestRevision')}
-            </Button>
+        <CardFooter
+          className={cn(
+            'ai-skill-proposal-panel-footer shrink-0 px-4 pb-3',
+            revisionOpen ? 'flex-col items-stretch gap-2 pt-1' : 'flex-wrap justify-end gap-2 pt-2',
           )}
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => void handleSave()}
-            disabled={!onResolve || busyAction !== null || hasBlockingIssues}
-          >
-            <AiSubmissionButtonLabel
-              label={
-                isUpdate
-                  ? t('ai.workspace.skillProposal.saveUpdate')
-                  : t('ai.workspace.skillProposal.saveCreate')
-              }
-              busy={busyAction === 'save'}
-              busyLabel={t('ai.workspace.skillProposal.saving')}
-            />
-          </Button>
+        >
+          {revisionOpen ? (
+            <>
+              <Field className="gap-0" data-slot="ai-skill-proposal-revision">
+                <FieldLabel
+                  htmlFor={`skill-proposal-revision-${identity.proposalId}`}
+                  className="sr-only"
+                >
+                  {t('ai.workspace.skillProposal.revisionLabel')}
+                </FieldLabel>
+                <InputGroup
+                  variant="transparent"
+                  className="ai-panel-note-input ai-skill-proposal-revision-input h-auto min-h-0 items-start"
+                  onClick={(event) => {
+                    if (event.target === event.currentTarget) {
+                      revisionInputRef.current?.focus();
+                    }
+                  }}
+                >
+                  <InputGroupTextarea
+                    ref={revisionInputRef}
+                    id={`skill-proposal-revision-${identity.proposalId}`}
+                    className="ai-panel-note-textarea ai-skill-proposal-revision-textarea min-h-[54px] max-h-28 w-full flex-1 resize-none overflow-y-auto px-3 py-2 [field-sizing:content]"
+                    value={revisionNote}
+                    onChange={(event) => {
+                      setRevisionNote(event.target.value);
+                      setSubmitError(null);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                      if (event.key === 'Escape' && busyAction === null) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setRevisionOpen(false);
+                        return;
+                      }
+                      if (event.key === 'Enter' && !event.shiftKey) {
+                        event.preventDefault();
+                        if (busyAction === null && revisionNote.trim()) {
+                          void handleRequestRevision();
+                        }
+                      }
+                    }}
+                    placeholder={t('ai.workspace.skillProposal.revisionPlaceholder')}
+                    rows={2}
+                    disabled={busyAction !== null}
+                  />
+                </InputGroup>
+              </Field>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="ai-panel-note-hint @max-[380px]/ai-workspace:hidden">
+                  {t('ai.workspace.skillProposal.revisionHint')}
+                </span>
+                <div className="ml-auto flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setRevisionOpen(false)}
+                    disabled={busyAction !== null}
+                  >
+                    {t('common.back')}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => void handleRequestRevision()}
+                    disabled={!onResolve || busyAction !== null || !revisionNote.trim()}
+                  >
+                    <AiSubmissionButtonLabel
+                      label={t('ai.workspace.skillProposal.sendRevision')}
+                      busy={busyAction === 'requestRevision'}
+                      busyLabel={t('ai.workspace.question.submitting')}
+                    />
+                  </Button>
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void handleCancel()}
+                disabled={!onResolve || busyAction !== null}
+              >
+                {t('common.cancel')}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setRevisionOpen(true)}
+                disabled={!onResolve || busyAction !== null}
+              >
+                {t('ai.workspace.skillProposal.requestRevision')}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void handleSave()}
+                disabled={!onResolve || busyAction !== null || hasBlockingIssues}
+              >
+                <AiSubmissionButtonLabel
+                  label={
+                    isUpdate
+                      ? t('ai.workspace.skillProposal.saveUpdate')
+                      : t('ai.workspace.skillProposal.saveCreate')
+                  }
+                  busy={busyAction === 'save'}
+                  busyLabel={t('ai.workspace.skillProposal.saving')}
+                />
+              </Button>
+            </>
+          )}
         </CardFooter>
       </Card>
 
@@ -601,6 +664,7 @@ export function AiSkillProposalPanel({
                   </div>
                   <Textarea
                     id={`skill-proposal-desc-${identity.proposalId}`}
+                    className="resize-none"
                     rows={2}
                     value={description}
                     onChange={(event) => {

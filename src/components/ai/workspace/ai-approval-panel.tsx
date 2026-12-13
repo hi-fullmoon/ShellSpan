@@ -498,44 +498,6 @@ export function AiApprovalPanel({
               </AlertDescription>
             </Alert>
 
-            {rejectNoteOpen && (
-              <Field className="gap-1.5" data-invalid={rejectNoteTooLong || undefined} data-slot="ai-approval-reject-note">
-                <FieldLabel htmlFor={`${approval.approvalId}-reject-note`} className="text-xs text-muted-foreground">
-                  {t('ai.workspace.approval.rejectNoteLabel')}
-                </FieldLabel>
-                <InputGroup className="ai-question-custom-group min-h-[34px] items-start">
-                  <InputGroupTextarea
-                    ref={rejectNoteRef}
-                    id={`${approval.approvalId}-reject-note`}
-                    className="ai-question-custom-input min-h-[34px] max-h-24 resize-none px-2.5 py-[7px] text-xs leading-relaxed"
-                    rows={2}
-                    disabled={pending}
-                    value={rejectNote}
-                    aria-invalid={rejectNoteTooLong || undefined}
-                    maxLength={MAX_REJECT_NOTE_BYTES}
-                    placeholder={t('ai.workspace.approval.rejectNotePlaceholder')}
-                    onChange={(event) => setRejectNote(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Escape') {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        setRejectNoteOpen(false);
-                        requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
-                        return;
-                      }
-                      if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                        event.preventDefault();
-                        submitRejectWithNote();
-                      }
-                    }}
-                  />
-                </InputGroup>
-                {rejectNoteTooLong && (
-                  <FieldError>{t('ai.workspace.approval.rejectNoteTooLong')}</FieldError>
-                )}
-              </Field>
-            )}
-
             {!volatileArgumentsMissing && approval.arguments !== undefined && approval.arguments !== null && (
               <Collapsible open={parametersOpen} onOpenChange={setParametersOpen}>
                 <CollapsibleTrigger
@@ -569,27 +531,83 @@ export function AiApprovalPanel({
         </ScrollAreaContent>
       </ScrollArea>
 
-      <CardFooter className="ai-approval-panel-footer shrink-0 flex-wrap justify-end gap-2 px-4 pt-2 pb-3">
+      <CardFooter
+        className={cn(
+          'ai-approval-panel-footer shrink-0 px-4 pb-3',
+          rejectNoteOpen ? 'flex-col items-stretch gap-2 pt-1' : 'flex-wrap justify-end gap-2 pt-2',
+        )}
+      >
         {rejectNoteOpen ? (
           <>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={pending}
-              onClick={() => setRejectNoteOpen(false)}
-            >
-              {t('ai.workspace.approval.rejectBack')}
-            </Button>
-            <Button
-              size="sm"
-              variant="default"
-              disabled={pending || rejectNoteTooLong}
-              aria-busy={decision === 'reject' || undefined}
-              onClick={submitRejectWithNote}
-              aria-label={t('ai.workspace.approval.rejectSubmit')}
-            >
-              <AiSubmissionButtonLabel label={t('ai.workspace.approval.rejectSubmit')} busy={decision === 'reject'} />
-            </Button>
+            <Field className="gap-1" data-invalid={rejectNoteTooLong || undefined} data-slot="ai-approval-reject-note">
+              <FieldLabel htmlFor={`${approval.approvalId}-reject-note`} className="sr-only">
+                {t('ai.workspace.approval.rejectNoteLabel')}
+              </FieldLabel>
+              <InputGroup
+                variant="transparent"
+                className="ai-panel-note-input h-auto min-h-0 items-start"
+                onClick={(event) => {
+                  if (event.target === event.currentTarget) {
+                    rejectNoteRef.current?.focus();
+                  }
+                }}
+              >
+                <InputGroupTextarea
+                  ref={rejectNoteRef}
+                  id={`${approval.approvalId}-reject-note`}
+                  className="ai-panel-note-textarea min-h-[54px] max-h-28 w-full flex-1 resize-none overflow-y-auto px-3 py-2 [field-sizing:content]"
+                  rows={2}
+                  disabled={pending}
+                  value={rejectNote}
+                  aria-invalid={rejectNoteTooLong || undefined}
+                  maxLength={MAX_REJECT_NOTE_BYTES}
+                  placeholder={t('ai.workspace.approval.rejectNotePlaceholder')}
+                  onChange={(event) => setRejectNote(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                    if (event.key === 'Escape') {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setRejectNoteOpen(false);
+                      requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
+                      return;
+                    }
+                    if (event.key === 'Enter' && !event.shiftKey) {
+                      event.preventDefault();
+                      submitRejectWithNote();
+                    }
+                  }}
+                />
+              </InputGroup>
+              {rejectNoteTooLong && (
+                <FieldError>{t('ai.workspace.approval.rejectNoteTooLong')}</FieldError>
+              )}
+            </Field>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="ai-panel-note-hint @max-[380px]/ai-workspace:hidden">
+                {t('ai.workspace.skillProposal.revisionHint')}
+              </span>
+              <div className="ml-auto flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={pending}
+                  onClick={() => setRejectNoteOpen(false)}
+                >
+                  {t('ai.workspace.approval.rejectBack')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="default"
+                  disabled={pending || rejectNoteTooLong}
+                  aria-busy={decision === 'reject' || undefined}
+                  onClick={submitRejectWithNote}
+                  aria-label={t('ai.workspace.approval.rejectSubmit')}
+                >
+                  <AiSubmissionButtonLabel label={t('ai.workspace.approval.rejectSubmit')} busy={decision === 'reject'} />
+                </Button>
+              </div>
+            </div>
           </>
         ) : (
           <>

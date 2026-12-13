@@ -530,40 +530,6 @@ export function AiQuestionPanel({
                     </span>
                   </div>
                 </Field>
-                {changePlanOpen && (
-                  <Field className="gap-1.5" data-invalid={actionNoteTooLong || undefined}>
-                    <FieldLabel htmlFor={`${question.identity.questionRequestId}-action-note`} className="text-xs text-muted-foreground">
-                      {t('ai.workspace.question.actionNoteLabel')}
-                    </FieldLabel>
-                    <InputGroup className="ai-question-custom-group min-h-[34px] items-start">
-                      <InputGroupTextarea
-                        ref={actionNoteInputRef}
-                        id={`${question.identity.questionRequestId}-action-note`}
-                        className="ai-question-custom-input min-h-[34px] max-h-24 resize-none px-2.5 py-[7px] text-xs leading-relaxed"
-                        rows={2}
-                        disabled={editingLocked}
-                        value={actionNote}
-                        aria-invalid={actionNoteTooLong || undefined}
-                        maxLength={2048}
-                        placeholder={t('ai.workspace.question.actionNotePlaceholder')}
-                        onChange={(event) => setActionNote(event.target.value)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                            event.preventDefault();
-                            if (!pending && onAnswer && !actionNoteTooLong) {
-                              void submit('change_plan', question.answers, actionNote);
-                            }
-                          }
-                        }}
-                      />
-                    </InputGroup>
-                    {actionNoteTooLong && (
-                      <FieldError>
-                        {t('ai.workspace.question.actionNoteTooLong')}
-                      </FieldError>
-                    )}
-                  </Field>
-                )}
               </div>
             </FieldGroup> : <FieldGroup className="ai-question-list gap-0">
               <FieldSet
@@ -743,6 +709,72 @@ export function AiQuestionPanel({
               </pre>}
             </FieldError>}
           </CardContent>
+          {userAction && !showRecovery && changePlanOpen ? (
+            <CardFooter className="ai-question-panel-footer shrink-0 flex-col items-stretch gap-2 px-4 pt-1 pb-3 @max-[421px]/ai-workspace:px-2.5">
+              <Field className="gap-1" data-invalid={actionNoteTooLong || undefined} data-slot="ai-question-action-note">
+                <FieldLabel htmlFor={`${question.identity.questionRequestId}-action-note`} className="sr-only">
+                  {t('ai.workspace.question.actionNoteLabel')}
+                </FieldLabel>
+                <InputGroup
+                  variant="transparent"
+                  className="ai-panel-note-input h-auto min-h-0 items-start"
+                  onClick={(event) => {
+                    if (event.target === event.currentTarget) {
+                      actionNoteInputRef.current?.focus();
+                    }
+                  }}
+                >
+                  <InputGroupTextarea
+                    ref={actionNoteInputRef}
+                    id={`${question.identity.questionRequestId}-action-note`}
+                    className="ai-panel-note-textarea min-h-[54px] max-h-28 w-full flex-1 resize-none overflow-y-auto px-3 py-2 [field-sizing:content]"
+                    rows={2}
+                    disabled={editingLocked}
+                    value={actionNote}
+                    aria-invalid={actionNoteTooLong || undefined}
+                    maxLength={2048}
+                    placeholder={t('ai.workspace.question.actionNotePlaceholder')}
+                    onChange={(event) => setActionNote(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                      if (event.key === 'Escape' && !pending) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setChangePlanOpen(false);
+                        return;
+                      }
+                      if (event.key === 'Enter' && !event.shiftKey) {
+                        event.preventDefault();
+                        if (!pending && onAnswer && !actionNoteTooLong) {
+                          void submit('change_plan', question.answers, actionNote);
+                        }
+                      }
+                    }}
+                  />
+                </InputGroup>
+                {actionNoteTooLong && (
+                  <FieldError>
+                    {t('ai.workspace.question.actionNoteTooLong')}
+                  </FieldError>
+                )}
+              </Field>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="ai-panel-note-hint @max-[380px]/ai-workspace:hidden">
+                  {t('ai.workspace.skillProposal.revisionHint')}
+                </span>
+                <div className="ai-question-footer-actions ml-auto flex shrink-0 items-center gap-1.5">
+                  <Button type="button" variant="outline" size="sm" disabled={pending}
+                    onClick={() => setChangePlanOpen(false)}>
+                    {t('ai.workspace.question.actionChangePlanBack')}
+                  </Button>
+                  <Button type="button" size="sm" disabled={pending || !onAnswer || actionNoteTooLong}
+                    onClick={() => void submit('change_plan', question.answers, actionNote)}>
+                    <SubmitButtonLabel label={t('ai.workspace.question.actionChangePlanSubmit')} busy={submitting === 'change_plan'} />
+                  </Button>
+                </div>
+              </div>
+            </CardFooter>
+          ) : (
           <CardFooter className="ai-question-panel-footer min-h-12 shrink-0 justify-between gap-2.5 px-3.5 pt-1.5 pb-[7px] @max-[421px]/ai-workspace:flex-wrap @max-[421px]/ai-workspace:px-2.5">
             {!userAction && question.questions.length > 1 && <div className="ai-question-pagination flex shrink-0 items-center gap-0.5">
               <Button
@@ -789,16 +821,7 @@ export function AiQuestionPanel({
                 </Button> : (!submissionIssue || submissionIssue.retry) && <Button type="button" size="sm" disabled={pending || !onAnswer} onClick={() => void submit('retry')}>
                   <SubmitButtonLabel label={t('ai.workspace.question.retry')} busy={submitting === 'retry'} />
                 </Button>}
-              </> : userAction ? (changePlanOpen ? <>
-                <Button type="button" variant="outline" size="sm" disabled={pending}
-                  onClick={() => setChangePlanOpen(false)}>
-                  {t('ai.workspace.question.actionChangePlanBack')}
-                </Button>
-                <Button type="button" size="sm" disabled={pending || !onAnswer || actionNoteTooLong}
-                  onClick={() => void submit('change_plan', question.answers, actionNote)}>
-                  <SubmitButtonLabel label={t('ai.workspace.question.actionChangePlanSubmit')} busy={submitting === 'change_plan'} />
-                </Button>
-              </> : <>
+              </> : userAction ? <>
                 <Button type="button" variant="outline" size="sm" disabled={pending || !onAnswer}
                   onClick={() => void submit('cancelled', question.answers)}>
                   <SubmitButtonLabel label={t('ai.workspace.question.actionCancel')} busy={submitting === 'cancelled'} />
@@ -811,7 +834,7 @@ export function AiQuestionPanel({
                   onClick={() => void submit('completed', question.answers)}>
                   <SubmitButtonLabel label={t('ai.workspace.question.actionComplete')} busy={submitting === 'completed'} />
                 </Button>
-              </>) : <>
+              </> : <>
               <Button
                 className="min-w-[68px] @max-[421px]/ai-workspace:min-w-auto"
                 type="button"
@@ -846,6 +869,7 @@ export function AiQuestionPanel({
               </>}
             </div>
           </CardFooter>
+          )}
         </>
       )}
     </Card>

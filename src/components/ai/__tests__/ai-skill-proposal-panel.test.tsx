@@ -135,6 +135,7 @@ describe('AiSkillProposalSeat', () => {
     expect(dialog.querySelector('[data-slot="toggle-group"]')).toHaveAttribute('data-variant', 'surface');
 
     await user.click(within(dialog).getByRole('button', { name: /^Edit$/ }));
+    expect(dialog.querySelector('textarea[id^="skill-proposal-desc"]')).toHaveClass('resize-none');
     const editor = dialog.querySelector('textarea[id^="skill-proposal-body"]');
     expect(editor).toHaveClass('min-h-48', 'flex-1', 'basis-0', 'resize-none', 'font-mono', 'text-sm', 'leading-6');
     expect(editor).not.toHaveAttribute('rows');
@@ -162,8 +163,16 @@ describe('AiSkillProposalSeat', () => {
     expect(screen.getByRole('button', { name: 'Save skill' })).toBeDisabled();
 
     await user.click(screen.getByRole('button', { name: 'Request changes' }));
+    const revisionInput = screen.getByLabelText('Revision notes');
+    expect(revisionInput.closest('[data-slot="input-group"]')).toHaveClass('ai-skill-proposal-revision-input');
+    expect(revisionInput).toHaveClass('resize-none');
+    // Footer switches cleanly into revision mode without stacking duplicate Cancel rows.
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save skill' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Back' })).toBeVisible();
+
     await user.type(
-      screen.getByPlaceholderText(/Describe what to adjust/),
+      revisionInput,
       'Remove the token and add rollback check',
     );
     await user.click(screen.getByRole('button', { name: 'Send feedback' }));
@@ -176,6 +185,31 @@ describe('AiSkillProposalSeat', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(onResolve).toHaveBeenCalledTimes(2));
     expect(onResolve.mock.calls[1]?.[0]).toMatchObject({ action: 'cancel' });
+  });
+
+  it('supports Escape to return and Enter to submit revision feedback', async () => {
+    const user = userEvent.setup();
+    const onResolve = vi.fn<(input: ResolveSkillProposalInput) => Promise<void>>(async () => undefined);
+    render(<AiSkillProposalSeat proposal={makeProposal()} onResolve={onResolve} />);
+
+    await user.click(screen.getByRole('button', { name: 'Request changes' }));
+    const revisionInput = screen.getByLabelText('Revision notes');
+    await user.type(revisionInput, 'Keep draft{Shift>}{Enter}{/Shift}second line');
+    expect(onResolve).not.toHaveBeenCalled();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByLabelText('Revision notes')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Save skill' })).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Request changes' }));
+    const reopenedInput = screen.getByLabelText('Revision notes');
+    expect(reopenedInput).toHaveValue('Keep draft\nsecond line');
+    await user.type(reopenedInput, '{Enter}');
+    await waitFor(() => expect(onResolve).toHaveBeenCalledTimes(1));
+    expect(onResolve.mock.calls[0]?.[0]).toMatchObject({
+      action: 'requestRevision',
+      note: 'Keep draft\nsecond line',
+    });
   });
 
   it('shows save failure in contextual alert without duplicating a toast', async () => {
