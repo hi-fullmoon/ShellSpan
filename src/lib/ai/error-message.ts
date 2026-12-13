@@ -61,6 +61,8 @@ export function aiErrorMessage(message: string, t: (key: LocaleKey, values?: Rec
   if (code === 'SANDBOX_TOOL_UNAVAILABLE') return t('ai.error.sandboxToolUnavailable');
   if (code === 'SANDBOX_WORKSPACE_MISMATCH') return t('ai.error.sandboxWorkspaceMismatch');
   if (code === 'MAC_SANDBOX_PREVIEW_DIRECT_ONLY' || code === 'MAC_SANDBOX_DIRECT_REQUIRED' || code === 'WINDOWS_SANDBOX_DIRECT_REQUIRED') return t('ai.error.localSandboxDirectRequired');
+  if (code === 'LOCAL_SANDBOX_OPERATION_UNSUPPORTED') return t('ai.error.localSandboxOperationUnsupported');
+  if (code === 'LOCAL_SANDBOX_VISIBLE_PTY_UNAVAILABLE' || code === 'LOCAL_SANDBOX_VISIBLE_PTY_UNSUPPORTED') return t('ai.error.localSandboxVisiblePtyUnavailable');
   if (code === 'MAC_SANDBOX_PREVIEW_MANAGED_ROOT_REQUIRED' || code === 'MAC_SANDBOX_MANAGED_ROOT_REQUIRED' || code === 'WINDOWS_SANDBOX_MANAGED_ROOT_REQUIRED') return t('ai.error.localSandboxManagedRoot');
   if (code === 'MAC_SANDBOX_START_FAILED' || code === 'WINDOWS_SANDBOX_START_FAILED') return t('ai.error.localSandboxStartFailed');
   if (code === 'LOCAL_SANDBOX_UNAVAILABLE' || code === 'LOCAL_SANDBOX_LAUNCHER_UNAVAILABLE' || code === 'WINDOWS_SANDBOX_UNAVAILABLE') return t('ai.error.localSandboxUnavailable');
