@@ -47,6 +47,108 @@ export const useSessionSandboxDomainsStore = create<SessionSandboxDomainsState>(
   }),
 }));
 
+export type SandboxTerminalVisualState = 'running' | 'drifted' | 'disabled' | 'disconnected';
+
+interface SandboxSessionTitlesState {
+  readonly titlesBySession: Readonly<Record<string, string>>;
+  readonly setSessionTitle: (agentSessionId: string, title: string) => void;
+  readonly clearAll: () => void;
+}
+
+export const useSandboxSessionTitleStore = create<SandboxSessionTitlesState>()((set) => ({
+  titlesBySession: {},
+  setSessionTitle: (agentSessionId, title) => set((state) => (
+    state.titlesBySession[agentSessionId] === title
+      ? state
+      : { titlesBySession: { ...state.titlesBySession, [agentSessionId]: title } }
+  )),
+  clearAll: () => set({ titlesBySession: {} }),
+}));
+
+export function isManagedSandboxSession(
+  session: Pick<TerminalSession, 'ptyInfo'> | null | undefined,
+): boolean {
+  return Boolean(session?.ptyInfo?.sandboxBinding);
+}
+
+export function getKnownSandboxSessionTitle(agentSessionId: string): string | undefined {
+  return useSandboxSessionTitleStore.getState().titlesBySession[agentSessionId];
+}
+
+export function syncManagedSandboxTerminalTitle(
+  agentSessionId: string,
+  rawTitle: string | null | undefined,
+): void {
+  const title = rawTitle?.trim();
+  if (!agentSessionId || !title) return;
+  useSandboxSessionTitleStore.getState().setSessionTitle(agentSessionId, title);
+  const store = useTerminalStore.getState();
+  for (const session of store.sessions) {
+    if (session.ptyInfo?.sandboxBinding?.agentSessionId === agentSessionId) {
+      store.updateBaseTitle(session.sessionId, title);
+    }
+  }
+}
+
+export function syncManagedSandboxTerminalTitles(
+  entries: readonly { readonly id: string; readonly title?: string | null }[],
+): void {
+  if (entries.length === 0) return;
+  const currentTitles = useSandboxSessionTitleStore.getState().titlesBySession;
+  let titlesChanged = false;
+  const nextTitles: Record<string, string> = { ...currentTitles };
+  for (const entry of entries) {
+    const title = entry.title?.trim();
+    if (!entry.id || !title) continue;
+    if (nextTitles[entry.id] !== title) {
+      nextTitles[entry.id] = title;
+      titlesChanged = true;
+    }
+  }
+  if (titlesChanged) {
+    useSandboxSessionTitleStore.setState({ titlesBySession: nextTitles });
+  }
+  const store = useTerminalStore.getState();
+  for (const session of store.sessions) {
+    const agentSessionId = session.ptyInfo?.sandboxBinding?.agentSessionId;
+    if (!agentSessionId) continue;
+    const title = nextTitles[agentSessionId];
+    if (title) {
+      store.updateBaseTitle(session.sessionId, title);
+    }
+  }
+}
+
+export function resolveSandboxTerminalVisualState(
+  session: Pick<TerminalSession, 'status' | 'ptyInfo'>,
+  options: {
+    readonly sandboxEnabled: boolean;
+    readonly liveNetworkMode: AgentSandboxNetworkMode;
+    readonly liveAllowlist: readonly string[];
+    readonly sessionExtraDomains?: readonly string[];
+  },
+): SandboxTerminalVisualState {
+  if (session.status === 'disconnected' || session.status === 'error') {
+    return 'disconnected';
+  }
+  if (!options.sandboxEnabled) {
+    return 'disabled';
+  }
+  const binding = session.ptyInfo?.sandboxBinding;
+  if (
+    binding
+    && hasSandboxPtyPolicyDrifted(
+      binding,
+      options.liveNetworkMode,
+      options.liveAllowlist,
+      options.sessionExtraDomains ?? EMPTY_SANDBOX_DOMAINS,
+    )
+  ) {
+    return 'drifted';
+  }
+  return 'running';
+}
+
 export function notifySandboxSyncUpdated(sessionId: string): void {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new CustomEvent(SANDBOX_SYNC_UPDATED_EVENT, { detail: sessionId }));
@@ -200,7 +302,10 @@ export async function ensureManagedSandboxTerminal(
       options?.rows ?? 30,
       options?.replacesSessionId,
     );
-    const title = options?.formatTitle ? options.formatTitle(summary.title) : summary.title;
+    const knownTitle = summary.ptyInfo?.sandboxBinding
+      ? getKnownSandboxSessionTitle(agentSessionId)
+      : undefined;
+    const title = knownTitle ?? (options?.formatTitle ? options.formatTitle(summary.title) : summary.title);
     const titledSummary: SessionSummary = { ...summary, title };
     const store = useTerminalStore.getState();
     store.addSession(titledSummary, undefined, {

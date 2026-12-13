@@ -523,4 +523,49 @@ describe('SandboxStatusBadge', () => {
     expect(screen.queryByText('Agent Sandbox Posture')).not.toBeInTheDocument();
     expect(document.querySelector('[data-slot="popover-content"]')).toBeNull();
   });
+
+  it('uses structured popover header, tooltip-backed path and icon actions without native title, and a text-only terminal action button', async () => {
+    useAppStore.setState({ locale: 'zh-CN' });
+    await initI18n('zh-CN');
+    const tauriSpy = vi.spyOn(tauri, 'isTauriRuntime').mockReturnValue(true);
+    const infoSpy = vi.spyOn(tauri, 'invokeSandboxWorkspaceInfo').mockResolvedValue({
+      sourceRoot: '/Users/demo/Developer/ShellSpan',
+      skippedCount: 0,
+    });
+    const user = userEvent.setup();
+    const fullPath = '/Users/demo/.shellspan/sandboxes/76a89ce70123456789abcdef01234567/workspace';
+
+    render(
+      <SandboxStatusBadge
+        sessionId="agent-structured"
+        target={{
+          kind: 'local',
+          targetId: 'local-1',
+          sessionId: 'term-1',
+          cwd: fullPath,
+          localSandboxRequired: 'macNono',
+        }}
+        onOpenSandboxTerminal={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: /macOS nono/i }));
+    const popover = await screen.findByText('Agent 沙箱态势');
+    expect(popover.closest('[data-slot="popover-title"]')).not.toBeNull();
+    expect(popover.closest('[data-slot="popover-header"]')).not.toBeNull();
+
+    const sourceRow = await screen.findByTestId('sandbox-status-source');
+    expect(sourceRow).toHaveTextContent('/Users/demo/Developer/ShellSpan');
+    expect(sourceRow.querySelector('[title]')).toBeNull();
+
+    const workspaceBlock = document.querySelector('[data-slot="sandbox-status-workspace"]');
+    expect(workspaceBlock).not.toBeNull();
+    expect(workspaceBlock?.querySelector('[title]')).toBeNull();
+
+    const openTerminalButton = screen.getByRole('button', { name: '打开沙箱终端' });
+    expect(openTerminalButton.querySelector('svg')).toBeNull();
+
+    tauriSpy.mockRestore();
+    infoSpy.mockRestore();
+  });
 });

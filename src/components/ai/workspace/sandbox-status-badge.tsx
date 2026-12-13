@@ -1,9 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CheckIcon, CopyIcon, FolderOpenIcon, ShieldCheckIcon, TerminalIcon } from 'lucide-react';
+import { CheckIcon, CopyIcon, FolderOpenIcon, ShieldCheckIcon } from 'lucide-react';
 import { BADGE_TONES, Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import {
+  Popover,
+  PopoverContent,
+  PopoverHeader,
+  PopoverTitle,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import { Separator } from '@/components/ui/separator';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
 import { useToast } from '@/hooks/useToast';
 import {
@@ -237,93 +250,160 @@ export function SandboxStatusBadge({
           <span className="hidden truncate @min-[360px]/ai-workspace:inline">{t('ai.sandboxStatus.badge')}</span>
         </Badge>
       </PopoverTrigger>
-      <PopoverContent side="bottom" align="start" sideOffset={8} className="w-72 p-3 text-xs">
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-1 font-medium text-foreground">
-            <ShieldCheckIcon className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-            <span>{t('ai.sandboxStatus.title')}</span>
-          </div>
-          <dl className="flex flex-col gap-1.5 text-muted-foreground">
-            <div className="flex items-start justify-between gap-2">
-              <dt className="shrink-0">{t('ai.sandboxStatus.backendLabel')}</dt>
-              <dd className="text-right font-medium text-foreground">{backendLabel}</dd>
-            </div>
-            <div className="flex items-start justify-between gap-2">
-              <dt className="shrink-0">{t('ai.sandboxStatus.networkLabel')}</dt>
-              <dd className="text-right text-foreground">{networkLabel}</dd>
-            </div>
-            {localKind && workspaceInfo && (
-              <div className="flex items-start justify-between gap-2" data-testid="sandbox-status-source">
-                <dt className="shrink-0">{t('ai.sandboxStatus.sourceLabel')}</dt>
-                <dd
-                  className="min-w-0 truncate text-right text-foreground"
-                >
-                  {workspaceInfo.sourceRoot ?? t('ai.sandboxStatus.blankWorkspace')}
-                </dd>
+      <PopoverContent
+        side="bottom"
+        align="start"
+        sideOffset={8}
+        collisionPadding={8}
+        className="w-76 max-w-[calc(100vw-1rem)] gap-0 overflow-hidden p-0 text-xs"
+      >
+        <TooltipProvider>
+          <PopoverHeader className="flex-row items-center gap-1 px-3 py-2">
+            <PopoverTitle className="flex min-w-0 items-center gap-1 text-xs font-medium leading-4 text-foreground">
+              <ShieldCheckIcon aria-hidden="true" className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span className="truncate">{t('ai.sandboxStatus.title')}</span>
+            </PopoverTitle>
+          </PopoverHeader>
+
+          <Separator className="opacity-70" />
+
+          <div className="flex flex-col gap-2 px-3 py-2.5">
+            <dl className="flex flex-col gap-1.5 text-xs">
+              <div className="flex items-baseline justify-between gap-3">
+                <dt className="shrink-0 text-muted-foreground">{t('ai.sandboxStatus.backendLabel')}</dt>
+                <dd className="min-w-0 text-right font-medium text-foreground">{backendLabel}</dd>
               </div>
-            )}
-            {workspacePath && (
-              <div className="flex flex-col gap-0.5">
-                <dt>{t('ai.sandboxStatus.workspaceLabel')}</dt>
-                <dd className="flex items-center gap-1 rounded bg-muted px-1.5 py-1 font-mono text-[11px] text-foreground">
-                  <span className="min-w-0 flex-1 break-all">
-                    {displayWorkspacePath}
-                  </span>
-                  {localKind && isTauriRuntime() && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      className="size-5 shrink-0 text-muted-foreground hover:text-foreground"
-                      aria-label={t('ai.sandboxStatus.revealWorkspace')}
-                      onClick={handleRevealWorkspacePath}
-                    >
-                      <FolderOpenIcon aria-hidden="true" className="size-3" />
-                    </Button>
+              <div className="flex items-baseline justify-between gap-3">
+                <dt className="shrink-0 text-muted-foreground">{t('ai.sandboxStatus.networkLabel')}</dt>
+                <dd className="min-w-0 text-right leading-snug text-foreground">{networkLabel}</dd>
+              </div>
+              {localKind && workspaceInfo && (
+                <div className="flex items-baseline justify-between gap-3" data-testid="sandbox-status-source">
+                  <dt className="shrink-0 text-muted-foreground">{t('ai.sandboxStatus.sourceLabel')}</dt>
+                  {workspaceInfo.sourceRoot ? (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={(
+                          <dd className="min-w-0 truncate text-right font-mono text-[11px] text-foreground" />
+                        )}
+                      >
+                        {workspaceInfo.sourceRoot}
+                      </TooltipTrigger>
+                      <TooltipContent side="top" className="font-mono text-[11px]">
+                        {workspaceInfo.sourceRoot}
+                      </TooltipContent>
+                    </Tooltip>
+                  ) : (
+                    <dd className="min-w-0 text-right leading-snug text-foreground">
+                      {t('ai.sandboxStatus.blankWorkspace')}
+                    </dd>
                   )}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    className="size-5 shrink-0 text-muted-foreground hover:text-foreground"
-                    aria-label={t(copiedPath ? 'ai.sandboxStatus.workspacePathCopied' : 'ai.sandboxStatus.copyWorkspacePath')}
-                    onClick={handleCopyWorkspacePath}
-                  >
-                    {copiedPath ? (
-                      <CheckIcon aria-hidden="true" className="size-3 text-emerald-600 dark:text-emerald-400" />
-                    ) : (
-                      <CopyIcon aria-hidden="true" className="size-3" />
+                </div>
+              )}
+            </dl>
+
+            {workspacePath && (
+              <div
+                className="flex flex-col gap-1"
+                data-slot="sandbox-status-workspace"
+              >
+                <span className="text-xs text-muted-foreground">
+                  {t('ai.sandboxStatus.workspaceLabel')}
+                </span>
+                <div className="flex items-center gap-1 rounded-md border border-border/60 bg-muted/50 py-0.5 pl-2 pr-0.5">
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={(
+                        <span className="min-w-0 flex-1 truncate font-mono text-[11px] leading-5 text-foreground" />
+                      )}
+                    >
+                      {displayWorkspacePath}
+                    </TooltipTrigger>
+                    <TooltipContent side="top" className="font-mono text-[11px]">
+                      {workspacePath}
+                    </TooltipContent>
+                  </Tooltip>
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    {localKind && isTauriRuntime() && (
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={(
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              className="text-muted-foreground hover:text-foreground"
+                              aria-label={t('ai.sandboxStatus.revealWorkspace')}
+                              onClick={handleRevealWorkspacePath}
+                            />
+                          )}
+                        >
+                          <FolderOpenIcon aria-hidden="true" />
+                        </TooltipTrigger>
+                        <TooltipContent side="top">
+                          {t('ai.sandboxStatus.revealWorkspace')}
+                        </TooltipContent>
+                      </Tooltip>
                     )}
-                  </Button>
-                </dd>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={(
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            className="text-muted-foreground hover:text-foreground"
+                            aria-label={t(copiedPath ? 'ai.sandboxStatus.workspacePathCopied' : 'ai.sandboxStatus.copyWorkspacePath')}
+                            onClick={handleCopyWorkspacePath}
+                          />
+                        )}
+                      >
+                        {copiedPath ? (
+                          <CheckIcon aria-hidden="true" className="text-emerald-600 dark:text-emerald-400" />
+                        ) : (
+                          <CopyIcon aria-hidden="true" />
+                        )}
+                      </TooltipTrigger>
+                      <TooltipContent side="top">
+                        {t(copiedPath ? 'ai.sandboxStatus.workspacePathCopied' : 'ai.sandboxStatus.copyWorkspacePath')}
+                      </TooltipContent>
+                    </Tooltip>
+                  </div>
+                </div>
               </div>
             )}
-          </dl>
-          <p className="text-[11px] leading-relaxed text-muted-foreground">
-            {boundaryHint}
-          </p>
-          {boundPolicyDrifted && (
-            <p className="text-[11px] leading-relaxed text-amber-600 dark:text-amber-400" data-testid="sandbox-status-drift-hint">
-              {t('ai.sandboxStatus.policyDriftHint')}
-            </p>
-          )}
-          {onOpenSandboxTerminal && (
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              className="w-full justify-center gap-1"
-              disabled={openSandboxTerminalDisabled}
-              onClick={() => {
-                setOpen(false);
-                onOpenSandboxTerminal();
-              }}
-            >
-              <TerminalIcon aria-hidden="true" className="size-3 shrink-0" />
-              <span>{t('ai.sandboxStatus.openSandboxTerminal')}</span>
-            </Button>
-          )}
-        </div>
+
+            <div className="flex flex-col gap-1.5">
+              <p className="text-[11px] leading-snug text-muted-foreground">
+                {boundaryHint}
+              </p>
+              {boundPolicyDrifted && (
+                <p
+                  className="rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-1 text-[11px] leading-snug text-amber-700 dark:text-amber-300"
+                  data-testid="sandbox-status-drift-hint"
+                >
+                  {t('ai.sandboxStatus.policyDriftHint')}
+                </p>
+              )}
+            </div>
+
+            {onOpenSandboxTerminal && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="w-full"
+                disabled={openSandboxTerminalDisabled}
+                onClick={() => {
+                  setOpen(false);
+                  onOpenSandboxTerminal();
+                }}
+              >
+                {t('ai.sandboxStatus.openSandboxTerminal')}
+              </Button>
+            )}
+          </div>
+        </TooltipProvider>
       </PopoverContent>
     </Popover>
   );

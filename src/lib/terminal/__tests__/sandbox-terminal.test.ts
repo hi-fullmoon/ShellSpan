@@ -19,9 +19,14 @@ import {
   findManagedSandboxTerminal,
   hasSandboxPtyPolicyDrifted,
   normalizeSandboxDomainRule,
+  resolveSandboxTerminalVisualState,
   restartManagedSandboxTerminalIfOpen,
+  syncManagedSandboxTerminalTitle,
+  syncManagedSandboxTerminalTitles,
+  useSandboxSessionTitleStore,
   validateSandboxAllowlistInput,
 } from '@/lib/terminal/sandbox-terminal';
+import { useAppStore } from '@/stores/appStore';
 import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import type { SessionSummary } from '@/types';
@@ -55,6 +60,7 @@ describe('ensureManagedSandboxTerminal', () => {
     isTauriRuntime.mockReturnValue(true);
     useTerminalStore.setState({ sessions: [], activeSessionId: null });
     useAgentPermissionStore.setState({ preferences: {}, conversationSurfaces: {} });
+    useSandboxSessionTitleStore.getState().clearAll();
   });
 
   it('opens a managed sandbox terminal tab, binds its conversation surface, and reuses it', async () => {
@@ -173,5 +179,75 @@ describe('sandbox allowlist validation and policy drift detection', () => {
     expect(hasSandboxPtyPolicyDrifted(binding, 'devRegistries', ['a.example.com', 'b.example.com'])).toBe(true);
     expect(hasSandboxPtyPolicyDrifted(binding, 'customAllowlist', ['a.example.com'], ['b.example.com'])).toBe(false);
     expect(hasSandboxPtyPolicyDrifted(binding, 'customAllowlist', ['a.example.com', 'b.example.com'], ['session.example.com'])).toBe(true);
+  });
+
+  it('syncs AI session titles to managed sandbox terminals while preserving manual titles and ignoring SSH templates', async () => {
+    useTerminalStore.setState({ sessions: [], activeSessionId: null });
+    useSandboxSessionTitleStore.getState().clearAll();
+    const previousTemplate = useAppStore.getState().terminalTabTitleTemplate;
+    const previousCustom = useAppStore.getState().terminalTabTitleCustom;
+    useAppStore.setState({
+      terminalTabTitleTemplate: '{user}@{host}',
+      terminalTabTitleCustom: true,
+    });
+    try {
+      const summary = sandboxSummary('sandbox-term-1', 'agent-1');
+      invokeOpenLocalSandboxTerminal.mockResolvedValueOnce(summary);
+
+      syncManagedSandboxTerminalTitle('agent-1', 'Write demo poem');
+      await ensureManagedSandboxTerminal('agent-1', {
+        formatTitle: (shell) => `Sandbox · ${shell}`,
+      });
+      expect(useTerminalStore.getState().sessions.find((s) => s.sessionId === 'sandbox-term-1')?.title)
+        .toBe('Write demo poem');
+
+      syncManagedSandboxTerminalTitles([{ id: 'agent-1', title: 'Updated poem session' }]);
+      expect(useTerminalStore.getState().sessions.find((s) => s.sessionId === 'sandbox-term-1')?.title)
+        .toBe('Updated poem session');
+
+      useTerminalStore.getState().updateTitle('sandbox-term-1', 'User pinned name');
+      syncManagedSandboxTerminalTitle('agent-1', 'Another AI title');
+      expect(useTerminalStore.getState().sessions.find((s) => s.sessionId === 'sandbox-term-1')?.title)
+        .toBe('User pinned name');
+    } finally {
+      useAppStore.setState({
+        terminalTabTitleTemplate: previousTemplate,
+        terminalTabTitleCustom: previousCustom,
+      });
+      useTerminalStore.setState({ sessions: [], activeSessionId: null });
+      useSandboxSessionTitleStore.getState().clearAll();
+    }
+  });
+
+  it('resolves sandbox visual states across running, drifted, disabled, and disconnected sessions', () => {
+    const summary = sandboxSummary('sandbox-term-1', 'agent-1');
+    const base = { status: 'connected' as const, ptyInfo: summary.ptyInfo };
+    expect(
+      resolveSandboxTerminalVisualState(base, {
+        sandboxEnabled: true,
+        liveNetworkMode: 'blocked',
+        liveAllowlist: [],
+      }),
+    ).toBe('running');
+    expect(
+      resolveSandboxTerminalVisualState(base, {
+        sandboxEnabled: true,
+        liveNetworkMode: 'devRegistries',
+        liveAllowlist: [],
+      }),
+    ).toBe('drifted');
+    expect(
+      resolveSandboxTerminalVisualState(base, {
+        sandboxEnabled: false,
+        liveNetworkMode: 'blocked',
+        liveAllowlist: [],
+      }),
+    ).toBe('disabled');
+    expect(
+      resolveSandboxTerminalVisualState(
+        { ...base, status: 'disconnected' },
+        { sandboxEnabled: true, liveNetworkMode: 'blocked', liveAllowlist: [] },
+      ),
+    ).toBe('disconnected');
   });
 });
