@@ -581,7 +581,7 @@ impl NativeToolRuntime for NativeToolAdapter {
                 &request.session_id,
                 &request.task_id,
                 &request.scratch_target,
-                current_unix_ms().saturating_add(native_approval_ttl_ms()),
+                current_unix_ms().saturating_add(native_approval_ttl_ms(&request.session_id)),
                 scratch_scope,
                 reservation,
                 &services,
@@ -762,7 +762,8 @@ impl NativeToolRuntime for NativeToolAdapter {
                 },
                 requires_approval: request.permission_mode != AgentSessionPermissionMode::Operator,
                 prompt: prepared.native_prompt.clone(),
-                expires_at_unix_ms: current_unix_ms().saturating_add(native_approval_ttl_ms()),
+                expires_at_unix_ms: current_unix_ms()
+                    .saturating_add(native_approval_ttl_ms(&request.session_id)),
                 idempotency: NativeToolIdempotency::No,
                 parallel: false,
                 exclusive: true,
@@ -891,7 +892,7 @@ impl NativeToolRuntime for NativeToolAdapter {
                 tool_name: native_name.clone(),
                 arguments,
                 target,
-                ttl_ms: Some(native_approval_ttl_ms()),
+                ttl_ms: Some(native_approval_ttl_ms(&request.session_id)),
             },
             sessions,
             database,
@@ -951,7 +952,8 @@ impl NativeToolRuntime for NativeToolAdapter {
                 json!(super::native::MAC_SANDBOX_ACCEPTANCE_EXECUTOR);
             call.arguments["connectionPolicyBinding"] = json!(digest);
         }
-        let expires_at_unix_ms = current_unix_ms().saturating_add(native_approval_ttl_ms());
+        let expires_at_unix_ms =
+            current_unix_ms().saturating_add(native_approval_ttl_ms(&request.session_id));
         let preparation = NativeToolPreparation {
             token: token.clone(),
             call,

@@ -33,34 +33,63 @@ use ephemeral::{
 pub(crate) const DEFAULT_NATIVE_APPROVAL_TTL_MS: u64 = 60_000;
 
 #[cfg(all(test, unix))]
-static TEST_NATIVE_APPROVAL_TTL_MS: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(DEFAULT_NATIVE_APPROVAL_TTL_MS);
+static TEST_NATIVE_APPROVAL_TTL_MS: std::sync::LazyLock<Mutex<HashMap<String, u64>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
-pub(crate) fn native_approval_ttl_ms() -> u64 {
+pub(crate) fn native_approval_ttl_ms(session_id: &str) -> u64 {
     #[cfg(all(test, unix))]
     {
-        TEST_NATIVE_APPROVAL_TTL_MS.load(std::sync::atomic::Ordering::Relaxed)
+        TEST_NATIVE_APPROVAL_TTL_MS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(session_id)
+            .copied()
+            .unwrap_or(DEFAULT_NATIVE_APPROVAL_TTL_MS)
     }
     #[cfg(not(all(test, unix)))]
     {
+        let _ = session_id;
         DEFAULT_NATIVE_APPROVAL_TTL_MS
     }
 }
 
 #[cfg(all(test, unix))]
-pub(crate) struct NativeApprovalTtlGuard(u64);
+pub(crate) struct NativeApprovalTtlGuard {
+    session_id: String,
+    previous: Option<u64>,
+}
 
 #[cfg(all(test, unix))]
 impl Drop for NativeApprovalTtlGuard {
     fn drop(&mut self) {
-        TEST_NATIVE_APPROVAL_TTL_MS.store(self.0, std::sync::atomic::Ordering::Relaxed);
+        let mut overrides = TEST_NATIVE_APPROVAL_TTL_MS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match self.previous {
+            Some(previous) => {
+                overrides.insert(self.session_id.clone(), previous);
+            }
+            None => {
+                overrides.remove(&self.session_id);
+            }
+        }
     }
 }
 
 #[cfg(all(test, unix))]
-pub(crate) fn override_native_approval_ttl_for_test(ttl_ms: u64) -> NativeApprovalTtlGuard {
-    let previous = TEST_NATIVE_APPROVAL_TTL_MS.swap(ttl_ms, std::sync::atomic::Ordering::Relaxed);
-    NativeApprovalTtlGuard(previous)
+pub(crate) fn override_native_approval_ttl_for_test(
+    session_id: impl Into<String>,
+    ttl_ms: u64,
+) -> NativeApprovalTtlGuard {
+    let session_id = session_id.into();
+    let previous = TEST_NATIVE_APPROVAL_TTL_MS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(session_id.clone(), ttl_ms);
+    NativeApprovalTtlGuard {
+        session_id,
+        previous,
+    }
 }
 const MAX_INLINE_TOOL_DATA_BYTES: usize = 8 * 1024;
 const DEFAULT_PARALLEL_TOOL_CALLS: usize = 4;
@@ -2514,7 +2543,8 @@ impl AgentToolPipeline {
             effect: Some(effect),
             target: Some(target.clone()),
         };
-        let expires_at_unix_ms = current_unix_ms().saturating_add(native_approval_ttl_ms());
+        let expires_at_unix_ms =
+            current_unix_ms().saturating_add(native_approval_ttl_ms(&entry.session_id));
         if entry
             .with_input_admission(|| {
                 self.sessions.append_batch(
@@ -2606,7 +2636,8 @@ impl AgentToolPipeline {
         for call in &calls {
             self.ensure_capability(entry, &call.name, effect, &target.target_id)?;
         }
-        let expires_at_unix_ms = current_unix_ms().saturating_add(native_approval_ttl_ms());
+        let expires_at_unix_ms =
+            current_unix_ms().saturating_add(native_approval_ttl_ms(&entry.session_id));
         let mut admitted = Vec::with_capacity(calls.len());
         for call in calls {
             let recorded = RecordedToolCall {
