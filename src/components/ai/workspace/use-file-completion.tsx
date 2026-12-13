@@ -282,8 +282,8 @@ export function useFileCompletion({ text, update, query, listDirectories, scopeK
         </Field>
         {error && <AiErrorNotice title={t('ai.workspace.recovery.title')}>{errorText(error)}</AiErrorNotice>}
         <DialogFooter className="flex-row justify-end">
-          <DialogClose render={<Button variant="outline" />}>{t('common.cancel')}</DialogClose>
-          <Button disabled={binding || !root.trim()} onClick={() => void confirmRoot()}>
+          <DialogClose render={<Button variant="outline" size="sm" />}>{t('common.cancel')}</DialogClose>
+          <Button size="sm" disabled={binding || !root.trim()} onClick={() => void confirmRoot()}>
             {binding && <Spinner data-icon="inline-start" />}
             {t('ai.workspace.files.bind')}
           </Button>

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { readdir } from 'node:fs/promises';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 import userEvent from '@/tests/composer-editor-user';
 import { initI18n } from '@/locales';
@@ -16,13 +16,14 @@ async function listProjectFiles(): Promise<FileReferenceList> {
     scope: null, status: 'ready', code: null, excluded: 0 };
 }
 
-function FileCompletion() {
+function FileCompletion({ needsRoot = false }: { needsRoot?: boolean }) {
   const [text, setText] = useState('');
   const anchor = useRef<HTMLDivElement>(null);
-  const completion = useFileCompletion({ text, update: setText, query: listProjectFiles, disabled: false });
+  const completion = useFileCompletion({ text, update: setText, query: listProjectFiles, needsRoot, disabled: false });
   return <div ref={anchor}>
     <AiComposerEditor {...completion.editorProps} value={text} onChange={setText} placeholder="" commandNames={[]} />
     <AiCompletionPopover anchor={anchor} onDismiss={completion.dismiss}>{completion.panel}</AiCompletionPopover>
+    {completion.dialog}
   </div>;
 }
 
@@ -46,4 +47,21 @@ it.each([
   const icon = notice.querySelector(':scope > svg');
   expect(icon).toHaveAttribute('aria-hidden', 'true');
   expect(icon).not.toHaveAttribute('class', expect.stringContaining('mt-'));
+});
+
+it('uses compact sm footer buttons in the choose project root dialog', async () => {
+  useAppStore.setState({ locale: 'en-US' });
+  await initI18n('en-US');
+  const user = userEvent.setup();
+  render(<FileCompletion needsRoot />);
+  await user.type(screen.getByRole('textbox'), '@');
+  await user.click(await screen.findByRole('button', { name: 'Choose project directory' }));
+  const dialog = await screen.findByRole('dialog');
+  const footer = dialog.querySelector('[data-slot="dialog-footer"]');
+  expect(footer).not.toBeNull();
+  const buttons = within(footer as HTMLElement).getAllByRole('button');
+  expect(buttons).toHaveLength(2);
+  for (const button of buttons) {
+    expect(button).toHaveClass('h-8', 'text-xs');
+  }
 });

@@ -157,18 +157,22 @@
 }
 
 .ai-active-tasks-trigger {
-  background: color-mix(in srgb, var(--ai-accent) 9%, transparent);
+  background: transparent;
   color: var(--ai-text);
   font-weight: 500;
-}
-
-.ai-active-tasks-trigger[data-attention='waiting'] {
-  background: color-mix(in srgb, var(--ai-warning) 13%, transparent);
 }
 
 .ai-active-tasks-trigger:is(:hover, [aria-expanded='true'], [data-popup-open]):not(:disabled) {
   background: var(--accent);
   color: var(--ai-text);
+}
+
+.ai-active-tasks-trigger[data-attention='waiting'] {
+  background: color-mix(in srgb, var(--ai-warning) 12%, transparent);
+}
+
+.ai-active-tasks-trigger[data-attention='waiting']:is(:hover, [aria-expanded='true'], [data-popup-open]):not(:disabled) {
+  background: color-mix(in srgb, var(--ai-warning) 18%, transparent);
 }
 
 .ai-active-tasks-popover {

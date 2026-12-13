@@ -212,6 +212,14 @@ describe('Session Browser rename', () => {
     await user.hover(screen.getByRole('treeitem'));
     await user.click(screen.getByRole('button', { name: 'More actions for Original title' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Rename session' }));
+    const renameDialog = await screen.findByRole('alertdialog');
+    const renameFooter = renameDialog.querySelector('[data-slot="alert-dialog-footer"]');
+    expect(renameFooter).not.toBeNull();
+    const renameFooterButtons = within(renameFooter as HTMLElement).getAllByRole('button');
+    expect(renameFooterButtons).toHaveLength(2);
+    for (const button of renameFooterButtons) {
+      expect(button).toHaveClass('h-8', 'text-xs');
+    }
     const input = screen.getByRole('textbox', { name: 'Session title' });
     await user.clear(input);
     await user.type(input, 'Committed title');

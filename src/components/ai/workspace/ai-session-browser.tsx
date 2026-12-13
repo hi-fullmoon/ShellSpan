@@ -541,8 +541,9 @@ export function AiSessionBrowser({
             </Field>
           </FieldGroup>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={renamingId !== null}>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogCancel size="sm" disabled={renamingId !== null}>{t('common.cancel')}</AlertDialogCancel>
             <AlertDialogAction
+              size="sm"
               disabled={!renameTarget || !renameValue.trim() || renamingId !== null}
               onClick={() => {
                 if (!renameTarget) return;

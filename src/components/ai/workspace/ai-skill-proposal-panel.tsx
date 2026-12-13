@@ -795,6 +795,7 @@ export function AiSkillProposalPanel({
           <DialogFooter className="shrink-0 px-4 py-3">
             <Button
               type="button"
+              size="sm"
               variant="ghost"
               onClick={() => setDialogOpen(false)}
               disabled={busyAction !== null}
@@ -803,6 +804,7 @@ export function AiSkillProposalPanel({
             </Button>
             <Button
               type="button"
+              size="sm"
               onClick={() => void handleSave()}
               disabled={!onResolve || busyAction !== null || hasBlockingIssues}
             >

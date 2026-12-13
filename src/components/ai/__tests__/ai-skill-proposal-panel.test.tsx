@@ -122,6 +122,11 @@ describe('AiSkillProposalSeat', () => {
     expect(footer).toHaveClass('shrink-0');
     expect(footer?.className).not.toContain('border-t');
     expect(footer?.querySelector('svg')).toBeNull();
+    const footerButtons = footer ? within(footer as HTMLElement).getAllByRole('button') : [];
+    expect(footerButtons).toHaveLength(2);
+    for (const button of footerButtons) {
+      expect(button).toHaveClass('h-8', 'text-xs');
+    }
 
     // Readable i18n label in Select trigger instead of raw 'user'.
     expect(dialog).toHaveTextContent('User global (~/.shellspan/skills)');
