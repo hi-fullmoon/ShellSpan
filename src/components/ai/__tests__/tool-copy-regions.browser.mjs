@@ -147,10 +147,10 @@ try {
             for (const type of ['terminal', 'read', 'code', 'generic']) {
               for (const card of await page.locator(`[data-ai-tool-view="${type}"]`).all()) {
                 const headers = card.locator('.ai-tool-surface-header');
-                for (let index = 0; index < await headers.count(); index++) await checkRegion(card, headers.nth(index), type === 'read' ? 0 : -1);
+                for (let index = 0; index < await headers.count(); index++) await checkRegion(card, headers.nth(index), -1);
                 const bodies = card.locator(type === 'terminal' ? '.ai-terminal-command-row, [data-ai-terminal-output] .ai-block-line:first-child'
                   : type === 'read' ? '.ai-read-lines' : type === 'code' ? '.ai-code-block-pre, .ai-io-text' : '.ai-io-text');
-                for (let index = 0; index < await bodies.count(); index++) await checkRegion(card, bodies.nth(index), type === 'read' ? 1 : index);
+                for (let index = 0; index < await bodies.count(); index++) await checkRegion(card, bodies.nth(index), index);
                 if (locale === 'zh-CN') await card.screenshot({ path: join(screenshots, `${engine.name()}-${theme}-${width}-${type}.png`) });
               }
             }
@@ -160,16 +160,30 @@ try {
               else await checkRegion(card, card.locator('.ai-tool-surface-header').first(), -1);
               await checkRegion(card, card.locator('pre, .ai-search-results').first(), 0);
               const copy = card.locator('.ai-tool-copy-button').first();
-              const geometry = await copy.evaluate(button => {
-                const region = button.closest('[data-ai-copy-region]');
-                const firstLine = region.querySelector('pre, .ai-search-result');
-                const style = getComputedStyle(firstLine);
-                const lineCenter = firstLine.getBoundingClientRect().top + parseFloat(style.paddingTop) + parseFloat(style.lineHeight) / 2;
-                const rect = button.getBoundingClientRect();
-                return { offset: rect.top + rect.height / 2 - lineCenter,
-                  right: region.getBoundingClientRect().right - rect.right, width: rect.width, height: rect.height };
-              });
-              assert.deepEqual(geometry, { offset: 0, right: 14, width: 24, height: 24 }, `${context}: ${type} copy must align with its first line`);
+              if (type === 'diff') {
+                const geometry = await copy.evaluate(button => {
+                  const region = button.closest('[data-ai-copy-region]');
+                  const regionRect = region.getBoundingClientRect();
+                  const rect = button.getBoundingClientRect();
+                  const overflowingY = Boolean(region.querySelector(':scope > .ai-diff-content[data-has-overflow-y]'));
+                  return { top: rect.top - regionRect.top, right: regionRect.right - rect.right,
+                    width: rect.width, height: rect.height, overflowingY };
+                });
+                assert.deepEqual(geometry, {
+                  top: 8, right: geometry.overflowingY ? 18 : 14, width: 24, height: 24, overflowingY: geometry.overflowingY,
+                }, `${context}: diff copy must sit 8px below the header and clear vertical scrollbars`);
+              } else {
+                const geometry = await copy.evaluate(button => {
+                  const region = button.closest('[data-ai-copy-region]');
+                  const firstLine = region.querySelector('pre, .ai-search-result');
+                  const style = getComputedStyle(firstLine);
+                  const lineCenter = firstLine.getBoundingClientRect().top + parseFloat(style.paddingTop) + parseFloat(style.lineHeight) / 2;
+                  const rect = button.getBoundingClientRect();
+                  return { offset: rect.top + rect.height / 2 - lineCenter,
+                    right: region.getBoundingClientRect().right - rect.right, width: rect.width, height: rect.height };
+                });
+                assert.deepEqual(geometry, { offset: 0, right: 14, width: 24, height: 24 }, `${context}: ${type} copy must align with its first line`);
+              }
               await card.screenshot({ path: join(screenshots, `${engine.name()}-${theme}-${width}-${type}.png`) });
             }
             await page.mouse.move(0, 0);

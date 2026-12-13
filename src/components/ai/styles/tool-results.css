@@ -100,8 +100,31 @@
   --ai-copy-first-line-center: calc(var(--ai-code-line-height) / 2);
 }
 
-.ai-tool-content-region:has(> .ai-diff-content) {
-  --ai-copy-first-line-center: calc(1px + var(--ai-code-line-height) / 2);
+.ai-tool-content-region:has(> .ai-diff-content) > .ai-tool-copy-button {
+  top: calc(var(--spacing) * 2);
+  translate: none;
+}
+
+.ai-tool-content-region:has(> .ai-diff-content .ai-diff-lines > :only-child):not(:has([data-diff-simplified])) > .ai-tool-copy-button {
+  top: 50%;
+  translate: 0 -50%;
+}
+
+.ai-tool-content-region:has(> .ai-tool-copy-button):not(:has([data-diff-simplified])) .ai-diff-lines > :only-child > :is(.ai-diff-line-number, .ai-diff-code) {
+  padding-block: 5px;
+}
+
+.ai-tool-content-region:has(> .ai-diff-content[data-has-overflow-x] .ai-diff-lines > :only-child):not(:has([data-diff-simplified])) > .ai-tool-copy-button {
+  top: 5px;
+  translate: none;
+}
+
+.ai-tool-content-region:has(> .ai-tool-copy-button):not(:has([data-diff-simplified])) > .ai-diff-content[data-has-overflow-x] .ai-diff-lines > :only-child > :is(.ai-diff-line-number, .ai-diff-code) {
+  padding-bottom: 14px;
+}
+
+.ai-tool-content-region:has(> .ai-diff-content[data-has-overflow-y]) > .ai-tool-copy-button {
+  right: 18px;
 }
 
 .ai-tool-content-region:has(.ai-web-content > .ai-web-answer:first-child) {

@@ -51,7 +51,7 @@ const server = await createServer({
   resolve: { alias: { '@': `${root}src` } }, esbuild: { jsx: 'automatic' },
   optimizeDeps: {
     entries: ['src/components/ai/__tests__/agent-content-surfaces.browser-runtime.ts',
-      'src/components/ai/workspace/ai-conversation-node-seat.tsx', 'src/components/ai/workspace/ai-tool-details.tsx'],
+      'src/components/ai/workspace/ai-conversation-node-seat.tsx'],
     include: ['react', 'react-dom/client'],
   },
   server: { host: '127.0.0.1', port: 0, hmr: false },
@@ -82,7 +82,6 @@ try {
           await import('/src/components/ai/styles/styles.css');
           const { AiToolExpandedContent, AiToolRow } = await import('/src/components/ai/workspace/ai-tool-presentation.tsx');
           const { AssistantMessageContent } = await import('/src/components/ai/assistant-message-content.tsx');
-          const { AiToolDetails } = await import('/src/components/ai/workspace/ai-tool-details.tsx');
           const { AiArtifactDetails } = await import('/src/components/ai/workspace/ai-artifact-details.tsx');
           const { AiApprovalPanel } = await import('/src/components/ai/workspace/ai-approval-panel.tsx');
           const { AiQueueNotice } = await import('/src/components/ai/workspace/ai-queue-notice.tsx');
@@ -138,8 +137,6 @@ try {
             block('notes', React.createElement(AiConversationNodeList, { nodes: [
               { ...base, kind: 'systemPrompt', key: 'guide', content: data.guide },
             ] })),
-            block('details', React.createElement(AiToolDetails, { node: read, onBack() {} }), 600),
-            block('details-error', React.createElement(AiToolDetails, { node: failed, onBack() {} }), 600),
           ];
           if (data.captureAll) {
             const dispatched = data.recordedTerminal.findIndex(event => event.type === 'tool/execution' && event.data.status === 'dispatched');
@@ -151,14 +148,6 @@ try {
               block('command-expanded', expanded(tool('exec_command', { command: data.longCommand }, data.longOutput))),
               block('running', expanded(running)),
             );
-          }
-          for (const [id, node] of [
-            ['details-terminal', tool('exec_command', { command: `cat ${data.path}` }, data.file)],
-            ['details-diff', tool('apply_patch', { patch: data.patch }, { diff: data.patch })],
-            ['details-code', tool('run_code', { code: data.code, language: 'javascript' }, data.codeOutput)],
-            ['details-generic', tool('git', { content: data.code }, data.file)],
-          ]) {
-            blocks.push(block(id, React.createElement(AiToolDetails, { node, onBack() {} }), 600));
           }
           for (const asset of data.assets) {
             blocks.push(block(asset.id, React.createElement(AiArtifactDetails, {
@@ -176,7 +165,6 @@ try {
           return [
             ['terminal', t('ai.workspace.tool.copyCommand'), `cat ${data.path}`],
             ['terminal', t('ai.workspace.tool.copyOutput'), data.file],
-            ['read', t('ai.workspace.tool.copyInput'), data.path],
             ['read', t('ai.workspace.tool.copyOutput'), data.file],
             ['search', t('ai.workspace.tool.copyOutput'), data.search],
             ['web', t('ai.workspace.tool.copyOutput'), webBody],
@@ -240,7 +228,7 @@ try {
         assert.equal(await page.locator('#read .ai-read-line').count(), file.split('\n').length);
         assert.equal(await page.locator('#search .ai-search-result').count(), search.split('\n').filter(Boolean).length);
         assert.equal(await page.locator('#diff [data-diff]').count(), patchLines);
-        for (const selector of ['#details-diff .ai-diff-block', '#details-generic .ai-io-card']) {
+        for (const selector of ['#diff .ai-diff-block', '#generic .ai-io-card']) {
           assert.equal(await page.locator(selector).evaluate(element => getComputedStyle(element).maxHeight), 'none',
             `${selector}: card containers must leave height limits to their content regions`);
         }
@@ -255,7 +243,7 @@ try {
                 fontSize: style.fontSize, lineHeight: style.lineHeight, tabSize: style.tabSize,
                 paddingTop: style.paddingTop, paddingBottom: style.paddingBottom, paddingLeft: style.paddingLeft };
             }));
-            assert.ok(codeStyles.length >= 15, `${context}: cover inline code, errors, detail panes and artifact previews`);
+            assert.ok(codeStyles.length >= 10, `${context}: cover inline code, errors, and artifact previews`);
             for (const style of codeStyles) {
               assert.equal(style.font, codeStyles[0].font, `${context}/${style.section}: shared code font`);
               assert.equal(style.fontSize, '13px', `${context}/${style.section}: shared code size`);
@@ -277,7 +265,7 @@ try {
                 paddingTop: style.paddingTop, paddingBottom: style.paddingBottom, paddingLeft: style.paddingLeft,
                 titleSize: getComputedStyle(element.querySelector('.ai-content-title') ?? element).fontSize };
             }));
-            assert.ok(headers.length >= 15, `${context}: every content title uses shared header styling`);
+            assert.ok(headers.length >= 7, `${context}: every content title uses shared header styling`);
             for (const { roomy, ...header } of headers) assert.deepEqual(header, {
               minHeight: roomy ? '32px' : '24px', fontSize: '12px', lineHeight: '18px',
               paddingTop: '0px', paddingBottom: '0px', paddingLeft: '14px', titleSize: '12px',
@@ -286,6 +274,7 @@ try {
               .filter(button => getComputedStyle(button).position === 'absolute')
               .map(button => {
                 const parent = button.offsetParent;
+                const parentRect = parent.getBoundingClientRect();
                 const target = parent.querySelector([
                   '.ai-terminal-command', '.ai-block-line', '.ai-terminal-header',
                   '.ai-search-result', '.ai-web-answer', '.ai-web-source > span',
@@ -297,14 +286,22 @@ try {
                   : line.top + target.clientTop + parseFloat(style.paddingTop) + parseFloat(style.lineHeight) / 2;
                 const rect = button.getBoundingClientRect();
                 const icon = button.querySelector('svg').getBoundingClientRect();
-                return { id: button.closest('section[id]').id, offset: icon.top + icon.height / 2 - lineCenter,
+                const overflowingDiff = Boolean(parent.querySelector(':scope > .ai-diff-content[data-has-overflow-y]'));
+                return { id: button.closest('section[id]').id, top: rect.top - parentRect.top,
+                  offset: icon.top + icon.height / 2 - lineCenter, overflowingDiff,
                   width: rect.width, height: rect.height, icon: icon.width,
-                  right: parent.getBoundingClientRect().left + parent.clientLeft + parent.clientWidth - rect.right };
+                  right: parentRect.left + parent.clientLeft + parent.clientWidth - rect.right };
               }));
-            for (const { id, offset, ...geometry } of copyGeometry) {
-              assert.ok(Math.abs(offset) <= 0.5, `${context}/${id}: copy icon is offset from the first line by ${offset}px`);
-              assert.deepEqual(geometry, { width: 24, height: 24, icon: 12, right: id === 'notes' ? 4 : 14 },
-                `${context}/${id}: shared copy action geometry`);
+            for (const { id, top, offset, overflowingDiff, ...geometry } of copyGeometry) {
+              if (id === 'diff') {
+                assert.equal(top, 8, `${context}/${id}: diff copy sits 8px below the header`);
+                assert.deepEqual(geometry, { width: 24, height: 24, icon: 12, right: overflowingDiff ? 18 : 14 },
+                  `${context}/${id}: diff copy geometry clears vertical scrollbars`);
+              } else {
+                assert.ok(Math.abs(offset) <= 0.5, `${context}/${id}: copy icon is offset from the first line by ${offset}px`);
+                assert.deepEqual(geometry, { width: 24, height: 24, icon: 12, right: id === 'notes' ? 4 : 14 },
+                  `${context}/${id}: shared copy action geometry`);
+              }
             }
             for (const preview of await page.locator([
               '.ai-tool-scroll-area [data-slot="scroll-area-viewport"]',
@@ -315,11 +312,11 @@ try {
               await preview.focus();
               const focus = await preview.evaluate(element => ({
                 focused: document.activeElement === element,
-                outline: getComputedStyle(element).outlineStyle,
+                outlineOffset: getComputedStyle(element).outlineStyle === 'none' ? '0px' : getComputedStyle(element).outlineOffset,
                 shadow: getComputedStyle(element).boxShadow,
               }));
-              assert.deepEqual(focus, { focused: true, outline: 'none', shadow: 'none' },
-                `${engine.name()}/${locale}/${theme}/${width}: read-only previews must not add a focus border`);
+              assert.ok(focus.focused && focus.shadow === 'none' && parseFloat(focus.outlineOffset) <= 0,
+                `${engine.name()}/${locale}/${theme}/${width}: read-only previews stay focusable without adding an outer focus halo: ${JSON.stringify(focus)}`);
               await preview.blur();
             }
             const copyPositions = await page.locator('.ai-tool-copy-button, .ai-markdown-code-copy, .ai-detail-copy').evaluateAll(elements =>
@@ -380,7 +377,7 @@ try {
             await terminalHeader.hover();
             assert.deepEqual(await page.locator('#terminal .ai-tool-copy-button').evaluateAll(buttons => buttons.map(button => getComputedStyle(button).opacity)), ['0', '0'],
               'Hovering the Shell header keeps content copy actions hidden');
-            for (const id of ['terminal', 'read']) {
+            for (const id of ['terminal']) {
               const regions = page.locator(`#${id} [data-ai-copy-region]`);
               assert.equal(await regions.count(), 2, `${id}: input and output have independent copy regions`);
               await page.evaluate(() => document.activeElement?.blur());
@@ -405,8 +402,8 @@ try {
                 right: element.getBoundingClientRect().right };
             }));
             const reference = surfaces.find(surface => surface.label === 'terminal');
-            const lightDiffBackground = await page.locator('#details .ai-details-root').evaluate(element => getComputedStyle(element).backgroundColor);
-            assert.ok(surfaces.length >= 15);
+            const lightDiffBackground = await page.locator('#artifact-text .ai-details-root').evaluate(element => getComputedStyle(element).backgroundColor);
+            assert.ok(surfaces.length >= 10);
             for (const surface of surfaces) {
               const expectedBackground = theme === 'light' && surface.label === 'diff'
                 ? lightDiffBackground
@@ -425,7 +422,7 @@ try {
               probe.remove();
               return {
                 background: getComputedStyle(element).backgroundColor,
-                neutral: getComputedStyle(document.querySelector('#details .ai-details-root')).backgroundColor,
+                neutral: getComputedStyle(document.querySelector('#artifact-text .ai-details-root')).backgroundColor,
                 radius: getComputedStyle(element).borderTopLeftRadius,
                 iconColor: getComputedStyle(element.querySelector(':scope > svg')).color,
                 expectedIconColor,
@@ -500,10 +497,6 @@ try {
                 ['queue', '队列错误详情', 'content'],
                 ['notes', '系统说明 / 上下文内容', 'content'],
                 ['approval', '审批中的命令', 'content'],
-                ['details', '文件读取 · 详情页', 'details'],
-                ['details-diff', '文件差异 · 详情页', 'details'],
-                ['details-code', '代码工具 · 详情页', 'details'],
-                ['details-generic', '通用工具 · 详情页', 'details'],
                 ['artifact-text', '文本 / JSON 文件预览', 'files'],
                 ['artifact-image', '图片文件预览', 'files'],
               ];

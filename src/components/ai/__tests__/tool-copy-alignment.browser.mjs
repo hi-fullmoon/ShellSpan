@@ -107,35 +107,34 @@ try {
               const positions = await page.locator('.ai-tool-copy-button').evaluateAll(buttons => buttons.map(button => {
                 const card = button.closest('[data-ai-tool-view]').getBoundingClientRect();
                 const copy = button.getBoundingClientRect();
-                return { inset: card.right - copy.right, right: copy.right, width: copy.width, height: copy.height };
+                const overflowDiff = Boolean(button.closest('.ai-tool-content-region')?.querySelector(':scope > .ai-diff-content[data-has-overflow-y]'));
+                return { inset: card.right - copy.right, right: copy.right, width: copy.width, height: copy.height, overflowDiff };
               }));
               assert.ok(positions.length >= 9, `${context}: all result types must be measured`);
+              const baseInset = positions.find(position => !position.overflowDiff).inset;
               for (const position of positions) {
-                assert.ok(Math.abs(position.inset - positions[0].inset) < 1, `${context}: copy positions differ: ${JSON.stringify(positions)}`);
+                const expectedInset = position.overflowDiff ? baseInset + 4 : baseInset;
+                assert.ok(Math.abs(position.inset - expectedInset) < 1, `${context}: copy positions differ: ${JSON.stringify(positions)}`);
                 assert.ok(position.right <= width && position.width === 24 && position.height === 24, `${context}: copy buttons must fit`);
               }
               const read = page.locator('[data-ai-tool-view="read"]');
-              const inputCopy = read.getByRole('button', { name: locale === 'zh-CN' ? '复制输入' : 'Copy input', exact: true });
               const outputCopy = read.getByRole('button', { name: locale === 'zh-CN' ? '复制输出' : 'Copy output', exact: true });
               const opacity = button => button.evaluate(element => getComputedStyle(element).opacity);
               assert.equal(await read.locator('.ai-tool-surface-header').count(), 1, `${context}: read results must have no output heading row`);
+              assert.equal(await read.locator('.ai-tool-copy-button').count(), 1, `${context}: read results expose only the content copy button`);
               await read.locator('.ai-tool-surface-header').hover();
-              assert.equal(await opacity(inputCopy), '1', `${context}: path hover must show its copy button`);
               assert.equal(await opacity(outputCopy), '0', `${context}: path hover must not reveal the output action`);
               await read.locator('.ai-read-lines').hover({ position: { x: 30, y: 20 } });
-              assert.equal(await opacity(inputCopy), '0', `${context}: content hover must not reveal the path action`);
               assert.equal(await opacity(outputCopy), '1', `${context}: content hover must show its copy button`);
               if (locale === 'zh-CN' && scenario === 'long') await read.screenshot({ path: join(screenshots, `${engine.name()}-${theme}-${width}-read.png`) });
               await page.mouse.move(0, 0);
-              for (const [button, expected] of [[inputCopy, data[scenario].path], [outputCopy, data[scenario].file]]) {
-                await button.focus();
-                assert.equal(await opacity(button), '1', `${context}: keyboard focus must reveal the copy action`);
-                if (engine === chromium) {
-                  await button.press('Enter');
-                  await page.waitForFunction(expected => navigator.clipboard.readText().then(text => text === expected), expected);
-                }
-                await button.blur();
+              await outputCopy.focus();
+              assert.equal(await opacity(outputCopy), '1', `${context}: keyboard focus must reveal the copy action`);
+              if (engine === chromium) {
+                await outputCopy.press('Enter');
+                await page.waitForFunction(expected => navigator.clipboard.readText().then(text => text === expected), data[scenario].file);
               }
+              await outputCopy.blur();
               const readBody = read.locator('.ai-read-lines');
               const readFade = read.locator('.ai-native-code-fade');
               assert.equal(await readBody.evaluate(element => getComputedStyle(element).whiteSpace), 'pre', context);

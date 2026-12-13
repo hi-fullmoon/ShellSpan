@@ -848,6 +848,72 @@ describe('AI tool presentation', () => {
     expect(groupBody).toHaveClass('ml-2', 'max-w-[calc(100%-8px)]');
     expect(groupBody).not.toHaveClass('ml-[22px]', 'max-w-[calc(100%-22px)]');
   });
+
+  it('shows preparation validation failures as failed while keeping policy and approval rejections as rejected', async () => {
+    useAppStore.setState({ locale: 'zh-CN' });
+    await initI18n('zh-CN');
+
+    const preparationFailure: AiConversationNodeOf<'tool'> = {
+      ...node,
+      key: 'tool:prep-fail',
+      name: 'write_file',
+      state: 'rejected',
+      input: { path: '/workspace/src/store.js', content: 'export const x = 1;\n' },
+      summary: 'write_file digest precondition failed (expected aaa, actual bbb)',
+      error: null,
+      output: {
+        code: 'TOOL_PREPARATION_REJECTED',
+        phase: 'preparation',
+        execution: 'notStarted',
+        executed: false,
+      },
+    };
+    const { container, rerender } = render(<AiToolRow node={preparationFailure} />);
+    expect(container.querySelector('.ai-tool-meta')).toHaveTextContent('失败');
+    expect(container.querySelector('.ai-tool-meta')).not.toHaveTextContent('已拒绝');
+
+    const policyDenial: AiConversationNodeOf<'tool'> = {
+      ...preparationFailure,
+      key: 'tool:policy-denied',
+      summary: 'Local symlink traversal is denied',
+    };
+    rerender(<AiToolRow node={policyDenial} />);
+    expect(container.querySelector('.ai-tool-meta')).toHaveTextContent('已拒绝');
+
+    const approvalRejection: AiConversationNodeOf<'tool'> = {
+      ...preparationFailure,
+      key: 'tool:approval-rejected',
+      approval: {
+        approvalId: 'apr-1',
+        requestId: 'req-1',
+        status: 'rejected',
+        risk: 'stateChange',
+        prompt: 'Write file?',
+        reason: 'userDenied',
+        expiresAtUnixMs: null,
+      },
+    };
+    rerender(<AiToolRow node={approvalRejection} />);
+    expect(container.querySelector('.ai-tool-meta')).toHaveTextContent('已拒绝');
+  });
+
+  it.each(['zh-CN', 'en-US'] as const)('localizes failed ask_user_question rows as Question instead of generic tool in %s', async (locale) => {
+    useAppStore.setState({ locale });
+    await initI18n(locale);
+
+    const failedQuestion: AiConversationNodeOf<'tool'> = {
+      ...node,
+      key: 'tool:failed-question',
+      name: 'ask_user_question',
+      state: 'failed',
+      summary: 'decision_key and decision_context must be supplied together',
+      error: null,
+      output: null,
+    };
+    const { container } = render(<AiToolRow node={failedQuestion} />);
+    expect(container.querySelector('.ai-disclosure-title')).toHaveTextContent(locale === 'zh-CN' ? '提问' : 'Question');
+    expect(container.querySelector('.ai-tool-meta')).toHaveTextContent(locale === 'zh-CN' ? '失败' : 'Failed');
+  });
 });
 
 afterAll(() => {

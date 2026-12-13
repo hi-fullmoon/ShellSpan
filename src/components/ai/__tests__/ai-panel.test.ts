@@ -52,6 +52,28 @@ describe('AI panel shell divider contract', () => {
     expect(toolResultsCss).toMatch(/:root:not\(\[data-theme='dark'\]\)\s+\.ai-diff-block\s*\{\s*--ai-code-block:\s*var\(--ai-surface\);\s*\}/);
   });
 
+  it('insets diff copy buttons below the header, clears vertical scrollbars, and centers single-line diffs', () => {
+    const toolResultsCss = readFileSync('src/components/ai/styles/tool-results.css', 'utf8');
+    expect(toolResultsCss).toMatch(
+      /\.ai-tool-content-region:has\(>\s*\.ai-diff-content\)\s*>\s*\.ai-tool-copy-button\s*\{\s*top:\s*calc\(var\(--spacing\)\s*\*\s*2\);\s*translate:\s*none;\s*\}/,
+    );
+    expect(toolResultsCss).toMatch(
+      /\.ai-tool-content-region:has\(>\s*\.ai-diff-content\s+\.ai-diff-lines\s*>\s*:only-child\):not\(:has\(\[data-diff-simplified\]\)\)\s*>\s*\.ai-tool-copy-button\s*\{\s*top:\s*50%;\s*translate:\s*0 -50%;\s*\}/,
+    );
+    expect(toolResultsCss).toMatch(
+      /\.ai-tool-content-region:has\(>\s*\.ai-tool-copy-button\):not\(:has\(\[data-diff-simplified\]\)\)\s+\.ai-diff-lines\s*>\s*:only-child\s*>\s*:is\(\.ai-diff-line-number,\s*\.ai-diff-code\)\s*\{\s*padding-block:\s*5px;\s*\}/,
+    );
+    expect(toolResultsCss).toMatch(
+      /\.ai-tool-content-region:has\(>\s*\.ai-diff-content\[data-has-overflow-x\]\s+\.ai-diff-lines\s*>\s*:only-child\):not\(:has\(\[data-diff-simplified\]\)\)\s*>\s*\.ai-tool-copy-button\s*\{\s*top:\s*5px;\s*translate:\s*none;\s*\}/,
+    );
+    expect(toolResultsCss).toMatch(
+      /\.ai-tool-content-region:has\(>\s*\.ai-tool-copy-button\):not\(:has\(\[data-diff-simplified\]\)\)\s*>\s*\.ai-diff-content\[data-has-overflow-x\]\s+\.ai-diff-lines\s*>\s*:only-child\s*>\s*:is\(\.ai-diff-line-number,\s*\.ai-diff-code\)\s*\{\s*padding-bottom:\s*14px;\s*\}/,
+    );
+    expect(toolResultsCss).toMatch(
+      /\.ai-tool-content-region:has\(>\s*\.ai-diff-content\[data-has-overflow-y\]\)\s*>\s*\.ai-tool-copy-button\s*\{\s*right:\s*18px;\s*\}/,
+    );
+  });
+
   it('restores Markdown list markers after Tailwind preflight while keeping task lists unbulleted', () => {
     const transcriptCss = readFileSync('src/components/ai/styles/transcript.css', 'utf8');
     expect(transcriptCss).toMatch(/\.ai-assistant-markdown\s+ul\s*\{\s*list-style-type:\s*disc;\s*\}/);
