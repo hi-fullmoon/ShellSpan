@@ -16,8 +16,10 @@ import { useI18n } from '@/hooks/useI18n';
 import type { LocaleKey } from '@/locales';
 import {
   resolveTerminalSurfacePresentation,
+  terminalIntegrationUnavailableKind,
   type RealTerminalPresentationState,
   type RemoteGlibcMismatch,
+  type TerminalIntegrationUnavailableKind,
   type TerminalSurfaceRuntimeFallbackSignal,
   type WindowsPowerShell7Unavailable,
 } from '@/lib/terminal/terminal-surface-semantics';
@@ -65,12 +67,20 @@ const DIRECT_FALLBACK_COPY = {
   description: 'agent.executionSurface.v1.directFallbackDescription',
 } as const;
 
+const UNAVAILABLE_REASON_DESCRIPTION: Record<TerminalIntegrationUnavailableKind, LocaleKey> = {
+  startupTimedOut: 'agent.executionSurface.v1.nativeSshStartupTimedOut',
+  controlClosed: 'agent.executionSurface.v1.controlChannelClosedDescription',
+  unsupportedShell: 'agent.executionSurface.v1.unsupportedShellDescription',
+  capabilityUnavailable: 'agent.executionSurface.v1.nativeCapabilityUnavailableDescription',
+};
+
 export interface AgentExecutionSurfaceSelectorProps {
   readonly disabled?: boolean;
   readonly disabledReason?: string;
   readonly surface: AgentExecutionSurface;
   readonly realTerminalState?: RealTerminalPresentationState;
   readonly nativeStartupTimedOut?: boolean;
+  readonly integrationReason?: string;
   readonly glibcMismatch?: RemoteGlibcMismatch | null;
   readonly windowsPowerShell7Fallback?: WindowsPowerShell7Unavailable | null;
   readonly sandboxDirectOnly?: 'local' | 'remote';
@@ -87,6 +97,7 @@ export function AgentExecutionSurfaceSelector({
   surface,
   realTerminalState = 'unavailable',
   nativeStartupTimedOut = false,
+  integrationReason,
   glibcMismatch,
   windowsPowerShell7Fallback,
   sandboxDirectOnly,
@@ -108,6 +119,9 @@ export function AgentExecutionSurfaceSelector({
   const realTerminalCopy = REAL_TERMINAL_STATE_COPY[presentation.realTerminalState];
   const visibleAvailable = !sandboxDirectOnly
     && (sandboxVisiblePty || presentation.realTerminalState === 'ready');
+  const unavailableKind = nativeStartupTimedOut
+    ? 'startupTimedOut'
+    : terminalIntegrationUnavailableKind(integrationReason);
   const realTerminalDescription = sandboxDirectOnly
     ? t(sandboxDirectOnly === 'local' ? 'ai.error.localSandboxDirectRequired' : 'ai.error.sandboxDirectRequired')
     : sandboxVisiblePty
@@ -125,7 +139,7 @@ export function AgentExecutionSurfaceSelector({
               minimum: windowsPowerShell7Fallback.minimum,
             })
             : t('agent.executionSurface.v1.windowsPowerShell7Untrusted')
-        : t(nativeStartupTimedOut ? 'agent.executionSurface.v1.nativeSshStartupTimedOut' : realTerminalCopy.description);
+        : t(unavailableKind ? UNAVAILABLE_REASON_DESCRIPTION[unavailableKind] : realTerminalCopy.description);
   const currentStateDescription = presentation.state === 'directFallback'
     ? t(DIRECT_FALLBACK_COPY.description)
     : surface === 'boundTerminal'

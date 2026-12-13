@@ -20,6 +20,8 @@ const translations = vi.hoisted<Record<string, string>>(() => ({
   'agent.executionSurface.v1.sandboxReadyDescription': 'Runs visibly inside an isolated managed sandbox terminal with interactive handoff and diff syncback.',
   'agent.executionSurface.v1.busyDescription': 'This terminal is running a foreground program. Wait for the prompt to return, or use Direct.',
   'agent.executionSurface.v1.unavailableDescription': 'Visible command is unavailable for this terminal. Choose Direct instead.',
+  'agent.executionSurface.v1.controlChannelClosedDescription': 'Terminal integration channel closed. Reconnect the terminal to restore visible commands, or choose Direct.',
+  'agent.executionSurface.v1.unsupportedShellDescription': 'Visible command is not supported in this shell. Choose Direct instead.',
   'agent.executionSurface.v1.directFallbackDescription': 'The runtime fell back to Direct because visible command could not be used.',
 }));
 
@@ -175,6 +177,28 @@ describe('AgentExecutionSurfaceSelector', () => {
     );
     await user.click(visibleOption);
     expect(onSurfaceChange).toHaveBeenCalledWith('boundTerminal');
+  });
+
+  it('surfaces granular unavailable integration reasons on the trigger and option description', async () => {
+    render(
+      <AgentExecutionSurfaceSelector
+        surface="boundTerminal"
+        realTerminalState="unavailable"
+        integrationReason="nativeControlClosed"
+      />,
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Command execution: Visible command' });
+    expect(trigger).toHaveAttribute(
+      'aria-description',
+      'Terminal integration channel closed. Reconnect the terminal to restore visible commands, or choose Direct.',
+    );
+
+    await userEvent.click(trigger);
+    expect(await screen.findByRole('menuitemradio', { name: 'Visible command' })).toHaveAttribute(
+      'aria-description',
+      'Terminal integration channel closed. Reconnect the terminal to restore visible commands, or choose Direct.',
+    );
   });
 
 });

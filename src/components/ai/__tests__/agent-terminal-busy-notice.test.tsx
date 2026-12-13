@@ -272,4 +272,63 @@ describe('terminal busy feedback', () => {
     />);
     expect(screen.getByRole('button', { name: t('ai.workspace.terminalRecovery.stopping') })).toBeDisabled();
   });
+
+  it('offers stop-and-switch-Direct when unavailable while a turn is running', async () => {
+    let stops = 0;
+    const { rerender } = render(<AgentTerminalBusyNotice
+      disabled
+      state="unavailable"
+      onSwitchDirect={() => undefined}
+      onStopAndSwitchDirect={() => { stops++; }}
+    />);
+    expect(screen.getByRole('status')).toHaveTextContent(t('agent.executionSurface.v1.unavailableRunningDescription'));
+    const button = screen.getByRole('button', { name: t('agent.executionSurface.v1.stopAndSwitchDirect') });
+    expect(button).toBeEnabled();
+    await userEvent.click(button);
+    expect(stops).toBe(1);
+
+    rerender(<AgentTerminalBusyNotice
+      disabled
+      state="unavailable"
+      stoppingForSwitchDirect
+      onSwitchDirect={() => undefined}
+      onStopAndSwitchDirect={() => { stops++; }}
+    />);
+    expect(screen.getByRole('button', { name: t('ai.workspace.terminalRecovery.stopping') })).toBeDisabled();
+  });
+
+  it('explains granular integration unavailable reasons in both idle and running states', () => {
+    const { rerender } = render(<AgentTerminalBusyNotice
+      disabled={false}
+      state="unavailable"
+      integrationReason="nativeControlClosed"
+      onSwitchDirect={() => undefined}
+    />);
+    expect(screen.getByRole('status')).toHaveTextContent(t('agent.executionSurface.v1.controlChannelClosedDescription'));
+
+    rerender(<AgentTerminalBusyNotice
+      disabled
+      state="unavailable"
+      integrationReason="nativeControlClosed"
+      onStopAndSwitchDirect={() => undefined}
+    />);
+    expect(screen.getByRole('status')).toHaveTextContent(t('agent.executionSurface.v1.controlChannelClosedRunningDescription'));
+    expect(screen.getByRole('button', { name: t('agent.executionSurface.v1.stopAndSwitchDirect') })).toBeEnabled();
+
+    rerender(<AgentTerminalBusyNotice
+      disabled={false}
+      state="unavailable"
+      integrationReason="unsupportedShell"
+      onSwitchDirect={() => undefined}
+    />);
+    expect(screen.getByRole('status')).toHaveTextContent(t('agent.executionSurface.v1.unsupportedShellDescription'));
+
+    rerender(<AgentTerminalBusyNotice
+      disabled={false}
+      state="unavailable"
+      integrationReason="nativeCapabilityMissing"
+      onSwitchDirect={() => undefined}
+    />);
+    expect(screen.getByRole('status')).toHaveTextContent(t('agent.executionSurface.v1.nativeCapabilityUnavailableDescription'));
+  });
 });
