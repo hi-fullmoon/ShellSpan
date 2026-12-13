@@ -1957,6 +1957,26 @@ describe('AiWorkspaceController', () => {
     clearTerminalOutput('terminal-1');
   });
 
+  it('omits whitespace-only terminal snapshots instead of failing submission', async () => {
+    connectedTerminal();
+    appendTerminalOutput('terminal-1', '\r\n\r\n   \r\n');
+    const view = runningAgentView();
+    const agent = adapter({
+      list: vi.fn(async () => ({ sessions: [view.summary] })),
+      open: vi.fn(async () => view),
+      submit: vi.fn(async (_sessionId, input) => ({
+        sessionId: view.summary.id, clientOperationId: input.clientOperationId, mode: input.mode,
+      })),
+    });
+    const { result } = renderHook(() => useAiSessionController({ scope: 'terminal', adapter: agent }));
+    await waitFor(() => expect(result.current.view?.summary.id).toBe(view.summary.id));
+    act(() => result.current.setDraft('Continue'));
+    act(() => result.current.submit('primary'));
+    await waitFor(() => expect(agent.submit).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(agent.submit).mock.calls[0]![1].terminalContext).toBeUndefined();
+    clearTerminalOutput('terminal-1');
+  });
+
   it('renders a historical Session execution surface from its frozen Header', async () => {
     connectedTerminal();
     const base = runningAgentView();

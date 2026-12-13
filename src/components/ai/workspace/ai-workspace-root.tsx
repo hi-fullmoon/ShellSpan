@@ -892,6 +892,11 @@ export function AiWorkspaceRoot({
       questionLabel: t('ai.workspace.question.historyTitle'),
       answerLabel: t('ai.workspace.question.answer'),
       cancelledLabel: t('ai.workspace.question.cancelled'),
+      actionStatusLabels: {
+        completed: t('ai.workspace.question.actionStatus.completed'),
+        change_plan: t('ai.workspace.question.actionStatus.change_plan'),
+        cancelled: t('ai.workspace.question.actionStatus.cancelled'),
+      },
     });
     if (!markdown) return;
     const fileName = exportConversationFileName(resolvedTitle);

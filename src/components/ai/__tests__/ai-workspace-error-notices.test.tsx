@@ -229,4 +229,26 @@ describe('localized workspace errors', () => {
     expect(checks).toBe(1);
     expect(retries).toBe(0);
   });
+
+  it.each(['zh-CN', 'en-US'] as const)('keeps terminal context mismatch retryable and localizes its tooltip in %s', async locale => {
+    useAppStore.setState({ locale });
+    await initI18n(locale);
+    const error = normalizeAiSessionError(new Error('TERMINAL_CONTEXT_TARGET_MISMATCH'));
+    expect(error.retryable).toBe(true);
+    const state = createAiComposerState({
+      phase: 'error',
+      lastError: error,
+      failedDrafts: [{ id: 'failed-terminal-context', content: '继续', mode: 'nextTurn', error }],
+    });
+    const retried: string[] = [];
+    render(<FailedMessageWorkspace composerState={state} onRetryFailedDraft={id => retried.push(id)} />);
+    const retry = screen.getByRole('button', { name: t('common.retry') });
+    expect(retry).toBeEnabled();
+    fireEvent.click(retry);
+    expect(retried).toEqual(['failed-terminal-context']);
+    const details = screen.getByText(t('ai.workspace.messageNotSent'));
+    await userEvent.setup().hover(details);
+    expect(await screen.findByText(t('ai.error.terminalContextTargetMismatch'))).toBeVisible();
+    expect(screen.queryByText('TERMINAL_CONTEXT_TARGET_MISMATCH')).not.toBeInTheDocument();
+  });
 });
