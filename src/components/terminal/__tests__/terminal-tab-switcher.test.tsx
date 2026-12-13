@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
+import { useAiPanelStore } from '@/stores/aiPanelStore';
+import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import type { TerminalSession } from '@/stores/terminalStore';
 import { TerminalTabSwitcher } from '../terminal-tab-switcher';
 
@@ -177,5 +179,68 @@ describe('TerminalTabSwitcher', () => {
     expect(options[1]).toHaveAttribute('data-variant', 'ghost');
     expect(options[1]).toHaveClass('bg-accent', 'text-accent-foreground');
     expect(options[0]).not.toHaveClass('bg-accent');
+  });
+
+  it('renders managed sandbox status/network metadata instead of user@local:0, supports workspace search, and syncs open AI panel', () => {
+    const previousAiPanel = useAiPanelStore.getState();
+    const previousAiSettings = useAiSettingsStore.getState();
+    useAiSettingsStore.setState({
+      agentSandboxEnabled: true,
+      agentSandboxNetworkMode: 'blocked',
+      agentSandboxNetworkAllowlist: [],
+    });
+    useAiPanelStore.setState({
+      panelOpenBySection: { workbench: false, terminal: true },
+      activeSessionByScope: { workbench: null, terminal: 'other-agent', focus: null },
+      pendingOpenSessionId: null,
+    });
+
+    const sandboxSession: TerminalSession = {
+      sessionId: 'sb-1',
+      title: 'Diagnose Nginx 502',
+      host: 'local',
+      port: 0,
+      username: 'demo',
+      status: 'connected',
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-nginx',
+          kind: 'macNono',
+          workspaceRoot: '/Users/demo/.shellspan/sandboxes/nginx-ws',
+          policyDigest: 'd1',
+          networkMode: 'blocked',
+        },
+      },
+    };
+    const onSelect = vi.fn();
+
+    try {
+      render(
+        <TerminalTabSwitcher
+          sessions={[...sessions, sandboxSession]}
+          activeSessionId="s1"
+          open
+          onOpenChange={vi.fn()}
+          onSelect={onSelect}
+        />,
+      );
+
+      const search = screen.getByRole('searchbox');
+      fireEvent.change(search, { target: { value: 'nginx-ws' } });
+
+      const sandboxOption = screen.getByRole('option');
+      expect(sandboxOption.querySelector('[data-terminal-sandbox-tab-icon]')).toHaveAttribute('data-sandbox-state', 'running');
+      expect(sandboxOption).toHaveTextContent('Diagnose Nginx 502');
+      expect(sandboxOption).toHaveTextContent('terminal.sandbox.stateRunning · ai.sandboxStatus.networkBlocked');
+      expect(sandboxOption).not.toHaveTextContent('demo@local:0');
+
+      fireEvent.click(sandboxOption);
+      expect(onSelect).toHaveBeenCalledWith('sb-1');
+      expect(useAiPanelStore.getState().pendingOpenSessionId).toBe('agent-nginx');
+    } finally {
+      useAiPanelStore.setState(previousAiPanel, true);
+      useAiSettingsStore.setState(previousAiSettings, true);
+    }
   });
 });

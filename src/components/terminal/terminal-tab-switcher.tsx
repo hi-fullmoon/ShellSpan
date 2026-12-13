@@ -29,6 +29,12 @@ import { cn } from '@/lib/utils';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import type { TerminalSession } from '@/stores/terminalStore';
 import type { SessionStatus } from '@/types';
+import { isManagedSandboxSession } from '@/lib/terminal/sandbox-terminal';
+import {
+  SandboxTabIcon,
+  syncAiPanelToSandboxSession,
+  useSandboxTabPresentation,
+} from './tab-bar-shared';
 
 export interface TerminalTabSwitcherProps {
   sessions: TerminalSession[];
@@ -55,15 +61,87 @@ const statusDotClass = (status: SessionStatus): string => {
 function matchesSession(session: TerminalSession, query: string): boolean {
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   if (terms.length === 0) return true;
+  const binding = session.ptyInfo?.sandboxBinding;
   const haystack = [
     session.title,
     session.host,
     session.username,
     String(session.port),
     session.status,
+    binding ? `sandbox ${binding.workspaceRoot}` : '',
   ].join(' ').toLocaleLowerCase();
   return terms.every((term) => haystack.includes(term));
 }
+
+interface TabSwitcherRowProps {
+  session: TerminalSession;
+  index: number;
+  selected: boolean;
+  current: boolean;
+  onHover: (index: number) => void;
+  onFocus: (index: number) => void;
+  onSelect: (session: TerminalSession) => void;
+}
+
+const TabSwitcherRow: React.FC<TabSwitcherRowProps> = ({
+  session,
+  index,
+  selected,
+  current,
+  onHover,
+  onFocus,
+  onSelect,
+}) => {
+  const { t } = useI18n();
+  const sandboxPresentation = useSandboxTabPresentation(session);
+  const disconnectedSandbox = sandboxPresentation.isSandbox && sandboxPresentation.visualState === 'disconnected';
+  return (
+    <Button
+      data-command-index={index}
+      role="option"
+      aria-selected={selected}
+      variant="ghost"
+      className={cn(
+        'h-auto w-full justify-start gap-2.5 rounded-lg px-3 py-2.5 text-left',
+        selected && 'bg-accent text-accent-foreground',
+        disconnectedSandbox && 'opacity-65',
+      )}
+      onMouseEnter={() => onHover(index)}
+      onFocus={() => onFocus(index)}
+      onClick={() => onSelect(session)}
+    >
+      {sandboxPresentation.isSandbox ? (
+        <SandboxTabIcon visualState={sandboxPresentation.visualState} className="size-3.5" />
+      ) : (
+        <span
+          aria-hidden="true"
+          className={cn('size-2 shrink-0 rounded-full', statusDotClass(session.status))}
+        />
+      )}
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-center gap-1">
+          <span className="truncate text-sm font-medium">{session.title}</span>
+          {current && (
+            <Badge variant="secondary" size="sm" className={BADGE_TONES.sky}>
+              {t('terminal.tabSwitcher.current')}
+            </Badge>
+          )}
+          {session.pinned && !current && (
+            <PinIcon className="size-3 shrink-0 text-muted-foreground" aria-label={t('terminal.tab.pin')} />
+          )}
+        </span>
+        <span className="truncate text-xs font-normal text-muted-foreground">
+          {sandboxPresentation.isSandbox
+            ? `${sandboxPresentation.stateLabel} · ${sandboxPresentation.networkLabel}`
+            : `${session.username}@${session.host}:${session.port}`}
+        </span>
+      </span>
+      <span className="flex w-5 shrink-0 items-center justify-end">
+        {selected && <Kbd aria-hidden="true">↵</Kbd>}
+      </span>
+    </Button>
+  );
+};
 
 export const TerminalTabSwitcher: React.FC<TerminalTabSwitcherProps> = ({
   sessions,
@@ -130,6 +208,9 @@ export const TerminalTabSwitcher: React.FC<TerminalTabSwitcherProps> = ({
     if (!session) return;
     onOpenChange(false);
     onSelect(session.sessionId);
+    if (isManagedSandboxSession(session)) {
+      syncAiPanelToSandboxSession(session);
+    }
   };
 
   return (
@@ -211,53 +292,21 @@ export const TerminalTabSwitcher: React.FC<TerminalTabSwitcherProps> = ({
             </div>
           ) : (
             <div ref={listRef} role="listbox" className="flex flex-col gap-1 px-4 py-3">
-              {filteredSessions.map((session, index) => {
-                const selected = index === activeIndex;
-                const current = session.sessionId === activeSessionId;
-                return (
-                  <Button
-                    key={session.sessionId}
-                    data-command-index={index}
-                    role="option"
-                    aria-selected={selected}
-                    variant="ghost"
-                    className={cn(
-                      'h-auto w-full justify-start gap-2.5 rounded-lg px-3 py-2.5 text-left',
-                      selected && 'bg-accent text-accent-foreground',
-                    )}
-                    onMouseEnter={() => {
-                      shouldScrollActiveRef.current = false;
-                      setActiveIndex(index);
-                    }}
-                    onFocus={() => setActiveIndex(index)}
-                    onClick={() => selectSession(session)}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={cn('size-2 shrink-0 rounded-full', statusDotClass(session.status))}
-                    />
-                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="flex min-w-0 items-center gap-1">
-                        <span className="truncate text-sm font-medium">{session.title}</span>
-                        {current && (
-                          <Badge variant="secondary" size="sm" className={BADGE_TONES.sky}>
-                            {t('terminal.tabSwitcher.current')}
-                          </Badge>
-                        )}
-                        {session.pinned && !current && (
-                          <PinIcon className="size-3 shrink-0 text-muted-foreground" aria-label={t('terminal.tab.pin')} />
-                        )}
-                      </span>
-                      <span className="truncate text-xs font-normal text-muted-foreground">
-                        {session.username}@{session.host}:{session.port}
-                      </span>
-                    </span>
-                    <span className="flex w-5 shrink-0 items-center justify-end">
-                      {selected && <Kbd aria-hidden="true">↵</Kbd>}
-                    </span>
-                  </Button>
-                );
-              })}
+              {filteredSessions.map((session, index) => (
+                <TabSwitcherRow
+                  key={session.sessionId}
+                  session={session}
+                  index={index}
+                  selected={index === activeIndex}
+                  current={session.sessionId === activeSessionId}
+                  onHover={(hoveredIndex) => {
+                    shouldScrollActiveRef.current = false;
+                    setActiveIndex(hoveredIndex);
+                  }}
+                  onFocus={setActiveIndex}
+                  onSelect={selectSession}
+                />
+              ))}
             </div>
           )}
         </ScrollArea>
