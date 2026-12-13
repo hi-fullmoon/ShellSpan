@@ -391,6 +391,221 @@ describe('AI chat projection', () => {
     });
   });
 
+  it('settles reasoning on toolCallDelta and excludes tool argument streaming from reasoning duration', () => {
+    const events = agentSessionBaselineScenarios.hello.events;
+    const reasoningIndexes = events.flatMap((event, index) => (
+      event.type === 'assistant/chunk' && event.data.reasoningDelta !== undefined ? [index] : []
+    ));
+    const firstReasoningEvent = events[reasoningIndexes[0]!]!;
+    const lastReasoningIndex = reasoningIndexes[reasoningIndexes.length - 1]!;
+    const lastReasoningEvent = events[lastReasoningIndex]!;
+    const prefix = events.slice(0, lastReasoningIndex + 1);
+    const whitespaceChunk: AgentSessionEvent = {
+      version: lastReasoningEvent.version,
+      sessionId: lastReasoningEvent.sessionId,
+      seq: lastReasoningEvent.seq + 1,
+      timeUnixMs: firstReasoningEvent.timeUnixMs + 300,
+      turnId: lastReasoningEvent.turnId,
+      stepId: lastReasoningEvent.stepId,
+      type: 'assistant/chunk',
+      data: { requestId: 'request-01', textDelta: '\n\n' },
+    };
+    const firstToolChunk: AgentSessionEvent = {
+      ...whitespaceChunk,
+      seq: whitespaceChunk.seq + 1,
+      timeUnixMs: firstReasoningEvent.timeUnixMs + 450,
+      data: { requestId: 'request-01', toolCallDelta: { index: 0 } },
+    };
+    const secondToolChunk: AgentSessionEvent = {
+      ...whitespaceChunk,
+      seq: firstToolChunk.seq + 1,
+      timeUnixMs: firstReasoningEvent.timeUnixMs + 1_200,
+      data: { requestId: 'request-01', toolCallDelta: { index: 1 } },
+    };
+    const committedMessage: AgentSessionEvent = {
+      ...whitespaceChunk,
+      seq: secondToolChunk.seq + 1,
+      timeUnixMs: firstReasoningEvent.timeUnixMs + 3_500,
+      type: 'assistant/message',
+      data: {
+        messageId: 'message-tool-1',
+        content: [
+          { type: 'reasoning', text: 'Read the frozen context. Answer directly.' },
+          {
+            type: 'toolCall',
+            call: { callId: 'call-1', name: 'write_file', arguments: { path: 'lyrics.txt' }, effect: 'stateChange' },
+          },
+        ],
+        usage: {},
+        stopReason: 'toolCalls',
+        interrupted: false,
+      },
+    };
+
+    const afterWhitespace = projectAgentChatNodes([...prefix, whitespaceChunk]);
+    expect(processChild(afterWhitespace, 'reasoning')).toMatchObject({
+      state: 'streaming',
+      durationMs: null,
+    });
+
+    const afterFirstTool = projectAgentChatNodes([...prefix, whitespaceChunk, firstToolChunk]);
+    expect(processChild(afterFirstTool, 'reasoning')).toMatchObject({
+      state: 'settled',
+      lastSeq: firstToolChunk.seq,
+      durationMs: 450,
+    });
+
+    const afterSecondTool = projectAgentChatNodes([
+      ...prefix,
+      whitespaceChunk,
+      firstToolChunk,
+      secondToolChunk,
+    ]);
+    expect(processChild(afterSecondTool, 'reasoning')).toMatchObject({
+      state: 'settled',
+      lastSeq: firstToolChunk.seq,
+      durationMs: 450,
+    });
+
+    const afterCommit = projectAgentChatNodes([
+      ...prefix,
+      whitespaceChunk,
+      firstToolChunk,
+      secondToolChunk,
+      committedMessage,
+    ]);
+    expect(processChild(afterCommit, 'reasoning')).toMatchObject({
+      state: 'completed',
+      lastSeq: committedMessage.seq,
+      durationMs: 450,
+    });
+  });
+
+  it('accumulates only active reasoning segments when reasoning reopens after text', () => {
+    const events = agentSessionBaselineScenarios.hello.events;
+    const firstReasoningIndex = events.findIndex(
+      (event) => event.type === 'assistant/chunk' && event.data.reasoningDelta !== undefined,
+    );
+    const firstReasoning = events[firstReasoningIndex]!;
+    const prefix = events.slice(0, firstReasoningIndex + 1);
+    const textChunk: AgentSessionEvent = {
+      version: firstReasoning.version,
+      sessionId: firstReasoning.sessionId,
+      seq: firstReasoning.seq + 1,
+      timeUnixMs: firstReasoning.timeUnixMs + 400,
+      turnId: firstReasoning.turnId,
+      stepId: firstReasoning.stepId,
+      type: 'assistant/chunk',
+      data: { requestId: 'request-01', textDelta: 'Working on it.' },
+    };
+    const reopenedReasoning: AgentSessionEvent = {
+      ...textChunk,
+      seq: textChunk.seq + 1,
+      timeUnixMs: firstReasoning.timeUnixMs + 2_400,
+      data: { requestId: 'request-01', reasoningDelta: ' Double check path.' },
+    };
+    const committed: AgentSessionEvent = {
+      ...textChunk,
+      seq: reopenedReasoning.seq + 1,
+      timeUnixMs: firstReasoning.timeUnixMs + 2_750,
+      type: 'assistant/message',
+      data: {
+        messageId: 'message-interleaved-1',
+        content: [
+          { type: 'reasoning', text: 'Read the frozen context. Double check path.' },
+          { type: 'text', text: 'Working on it.' },
+        ],
+        usage: {},
+        stopReason: 'stop',
+        interrupted: false,
+      },
+    };
+
+    const streamingAgain = projectAgentChatNodes([...prefix, textChunk, reopenedReasoning]);
+    expect(processChild(streamingAgain, 'reasoning')).toMatchObject({
+      state: 'streaming',
+      durationMs: null,
+    });
+
+    const finished = projectAgentChatNodes([...prefix, textChunk, reopenedReasoning, committed]);
+    expect(processChild(finished, 'reasoning')).toMatchObject({
+      state: 'completed',
+      durationMs: 750,
+    });
+  });
+
+  it('resets reasoning tracking after request/failure before a retry in the same step', () => {
+    const events = agentSessionBaselineScenarios.hello.events;
+    const firstReasoningIndex = events.findIndex(
+      (event) => event.type === 'assistant/chunk' && event.data.reasoningDelta !== undefined,
+    );
+    const firstReasoning = events[firstReasoningIndex]!;
+    const prefix = events.slice(0, firstReasoningIndex + 1);
+    const failure: AgentSessionEvent = {
+      version: firstReasoning.version,
+      sessionId: firstReasoning.sessionId,
+      seq: firstReasoning.seq + 1,
+      timeUnixMs: firstReasoning.timeUnixMs + 500,
+      turnId: firstReasoning.turnId,
+      stepId: firstReasoning.stepId,
+      type: 'request/failure',
+      data: {
+        requestId: 'request-01',
+        attempt: 1,
+        maxAttempts: 2,
+        cumulativeDelayMs: 0,
+        interrupted: false,
+        failure: { kind: 'transport', message: 'connection reset' },
+      },
+    };
+    const retryStart: AgentSessionEvent = {
+      ...failure,
+      seq: failure.seq + 1,
+      timeUnixMs: firstReasoning.timeUnixMs + 2_000,
+      type: 'request/start',
+      data: {
+        requestId: 'request-02',
+        headerRequestId: 'request-01',
+        providerId: 'openai',
+        model: 'gpt-5',
+        reason: 'retry',
+        series: { seriesId: 'series-1', requestIndex: 2, startsSeries: false },
+        attempt: 2,
+      },
+    };
+    const retryReasoning: AgentSessionEvent = {
+      ...failure,
+      seq: retryStart.seq + 1,
+      timeUnixMs: firstReasoning.timeUnixMs + 2_200,
+      type: 'assistant/chunk',
+      data: { requestId: 'request-02', reasoningDelta: 'Retry reasoning.' },
+    };
+    const retryTool: AgentSessionEvent = {
+      ...failure,
+      seq: retryReasoning.seq + 1,
+      timeUnixMs: firstReasoning.timeUnixMs + 2_550,
+      type: 'assistant/chunk',
+      data: { requestId: 'request-02', toolCallDelta: { index: 0 } },
+    };
+
+    const afterFailure = projectAgentChatNodes([...prefix, failure]);
+    expect(processChild(afterFailure, 'reasoning')).toBeUndefined();
+
+    const afterRetry = projectAgentChatNodes([
+      ...prefix,
+      failure,
+      retryStart,
+      retryReasoning,
+      retryTool,
+    ]);
+    expect(processChild(afterRetry, 'reasoning')).toMatchObject({
+      state: 'settled',
+      content: 'Retry reasoning.',
+      startedAtUnixMs: retryReasoning.timeUnixMs,
+      durationMs: 350,
+    });
+  });
+
   it('nests ordered tool, approval, retry, and failure diagnostics in Turn Process', () => {
     const toolNodes = projectAgentChatNodes(agentSessionEventFixture);
     const toolProcess = turnProcess(toolNodes, 'turn-1');

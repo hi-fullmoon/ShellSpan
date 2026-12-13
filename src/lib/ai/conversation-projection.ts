@@ -394,6 +394,28 @@ function createChatProjection() {
     return (nl === -1 ? trimmedStart : trimmedStart.slice(0, nl)).trimEnd();
   };
   const activeReasoningKeys = new Map<string, { readonly turnId: string | null; readonly stepId: string | null; readonly state: AiReasoningNode['state'] }>();
+  const reasoningTiming = new Map<string, { accumulatedMs: number; segmentStartedAt: number | null }>();
+
+  const settleReasoningDuration = (
+    key: string,
+    node: AiReasoningNode | undefined,
+    endUnixMs: number,
+    finalize: boolean,
+  ): number | null => {
+    const timing = reasoningTiming.get(key);
+    if (!timing) {
+      return node
+        ? (node.durationMs ?? (node.startedAtUnixMs !== undefined ? Math.max(0, endUnixMs - node.startedAtUnixMs) : null))
+        : null;
+    }
+    if (timing.segmentStartedAt !== null) {
+      timing.accumulatedMs += Math.max(0, endUnixMs - timing.segmentStartedAt);
+      timing.segmentStartedAt = null;
+    }
+    const durationMs = timing.accumulatedMs;
+    if (finalize) reasoningTiming.delete(key);
+    return durationMs;
+  };
 
   const upsertReasoning = (
     event: RuntimeEventLike,
@@ -410,11 +432,18 @@ function createChatProjection() {
     const previousReasoning = previous?.kind === 'reasoning' ? previous : undefined;
     const nextContent = replace ? content : `${previousReasoning?.content ?? ''}${content}`;
     const startedAtUnixMs = previousReasoning?.startedAtUnixMs ?? event.timeUnixMs;
-    const durationMs = state === 'streaming'
-      ? null
-      : previousReasoning
-        ? (previousReasoning.durationMs ?? Math.max(0, event.timeUnixMs - startedAtUnixMs))
-        : null;
+    let durationMs: number | null;
+    if (state === 'streaming') {
+      const timing = reasoningTiming.get(key);
+      if (!timing) {
+        reasoningTiming.set(key, { accumulatedMs: 0, segmentStartedAt: event.timeUnixMs });
+      } else if (timing.segmentStartedAt === null) {
+        timing.segmentStartedAt = event.timeUnixMs;
+      }
+      durationMs = null;
+    } else {
+      durationMs = settleReasoningDuration(key, previousReasoning, event.timeUnixMs, state !== 'settled');
+    }
     const summary = !replace && previousReasoning && previousReasoning.summary.length > 0 && previousReasoning.content.includes('\n')
       ? previousReasoning.summary
       : firstLineSummary(nextContent);
@@ -570,9 +599,7 @@ function createChatProjection() {
             ...node,
             lastSeq: event.seq,
             state: 'interrupted',
-            durationMs: node.durationMs ?? (
-              node.startedAtUnixMs !== undefined ? Math.max(0, event.timeUnixMs - node.startedAtUnixMs) : null
-            ),
+            durationMs: settleReasoningDuration(key, node, event.timeUnixMs, true),
           }
           : {
             ...node,
@@ -607,15 +634,14 @@ function createChatProjection() {
       const node = nodes?.get(key);
       if (!nodes || node?.kind !== 'reasoning') {
         activeReasoningKeys.delete(key);
+        reasoningTiming.delete(key);
         continue;
       }
       nodes.set(key, {
         ...node,
         lastSeq: event.seq,
         state,
-        durationMs: node.durationMs ?? (
-          node.startedAtUnixMs !== undefined ? Math.max(0, event.timeUnixMs - node.startedAtUnixMs) : null
-        ),
+        durationMs: settleReasoningDuration(key, node, event.timeUnixMs, state !== 'settled'),
       });
       if (tracked.turnId) dirtyTurns.add(tracked.turnId);
       if (state === 'settled') {
@@ -1025,6 +1051,8 @@ function createChatProjection() {
                 partialReason: event.data.failure.code === 'OUTPUT_LIMIT' ? 'outputLimit' : 'requestFailed' });
             } else if (node.kind === 'reasoning' && (node.state === 'streaming' || node.state === 'settled')) {
               nodes.delete(key);
+              activeReasoningKeys.delete(key);
+              reasoningTiming.delete(key);
             }
           }
         }
@@ -1049,6 +1077,9 @@ function createChatProjection() {
           // A later reasoning delta can still reopen the same node as streaming.
           if (event.data.textDelta.trim()) settleStreamingReasoning(event, 'settled');
           upsertAssistantText(event, event.data.requestId, event.data.textDelta, 'streaming');
+        }
+        if (event.data.toolCallDelta) {
+          settleStreamingReasoning(event, 'settled');
         }
         break;
       }
