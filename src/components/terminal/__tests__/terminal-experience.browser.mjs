@@ -841,17 +841,14 @@ try {
           const aura = element.parentElement.querySelector('[data-testid="agent-visible-terminal-aura"]');
           const auraStyle = aura ? getComputedStyle(aura) : null;
           const auraBefore = aura ? getComputedStyle(aura, '::before') : null;
-          const auraAfter = aura ? getComputedStyle(aura, '::after') : null;
           const auraShadow = auraStyle ? auraStyle.boxShadow : 'none';
-          const auraMask = auraStyle ? (auraStyle.maskImage || auraStyle.webkitMaskImage || '') : '';
           return {
             borderTopWidth,
             hasRadius: Number.parseFloat(borderRadius) >= 6,
             hasShadow: boxShadow !== 'none',
-            hasFeatheredAura: Boolean(
-              auraMask.includes('radial-gradient')
-              && auraBefore?.backgroundImage.includes('radial-gradient')
-              && auraAfter?.backgroundImage.includes('radial-gradient'),
+            hasFullPaneGradientAura: Boolean(
+              auraBefore?.backgroundImage.includes('linear-gradient')
+              && !auraBefore?.backgroundImage.includes('radial-gradient'),
             ),
             hasInsetShadow: auraShadow.includes('inset'),
           };
@@ -860,7 +857,7 @@ try {
           borderTopWidth: '1px',
           hasRadius: true,
           hasShadow: true,
-          hasFeatheredAura: true,
+          hasFullPaneGradientAura: true,
           hasInsetShadow: false,
         });
         await bar.screenshot({ animations: 'disabled', path: `${root}artifacts/tests/terminal-lease/zh-CN-wide.png` });
@@ -1763,18 +1760,19 @@ try {
         const canvas = createCanvas(workspaceShot.width, workspaceShot.height);
         const ctx = canvas.getContext('2d');
         ctx.drawImage(workspaceShot, 0, 0);
-        const sampleX = Math.round(auraBox.x - hostBox.x + auraBox.width / 2);
-        const bottomEdgeY = Math.round(auraBox.y - hostBox.y + auraBox.height) - 2;
-        const centerY = Math.round(auraBox.y - hostBox.y + auraBox.height / 2);
-        const [edgeR, , edgeB] = ctx.getImageData(sampleX, bottomEdgeY, 1, 1).data;
-        const [centerR, , centerB] = ctx.getImageData(sampleX, centerY, 1, 1).data;
+        const sampleX = Math.round(auraBox.x - hostBox.x + auraBox.width * 0.8);
+        const topY = Math.round(auraBox.y - hostBox.y) + 4;
+        const midY = Math.round(auraBox.y - hostBox.y + auraBox.height * 0.42);
+        const bottomY = Math.round(auraBox.y - hostBox.y + auraBox.height) - 4;
+        const [topR, , topB] = ctx.getImageData(sampleX, topY, 1, 1).data;
+        const [midR, , midB] = ctx.getImageData(sampleX, midY, 1, 1).data;
+        const [bottomR, , bottomB] = ctx.getImageData(sampleX, bottomY, 1, 1).data;
+        const topDelta = topB - topR;
+        const midDelta = midB - midR;
+        const bottomDelta = bottomB - bottomR;
         assert.ok(
-          centerB - centerR >= 8,
-          `aura-${theme}: interior must remain softly suffused by the feathered aurora (center=[${centerR},${centerB}])`,
-        );
-        assert.ok(
-          Math.abs(edgeB - edgeR) <= 3,
-          `aura-${theme}: outer edge must fade to transparent without a border seam (edge=[${edgeR},${edgeB}])`,
+          topDelta >= 16 && topDelta > midDelta && midDelta > bottomDelta,
+          `aura-${theme}: top-weighted gradient must soften smoothly downward (deltas=[${topDelta},${midDelta},${bottomDelta}])`,
         );
       }
       await page.evaluate((sessionId) => {

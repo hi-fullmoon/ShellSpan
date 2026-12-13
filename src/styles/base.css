@@ -53,147 +53,37 @@
   max-height: inherit;
 }
 
-@keyframes terminal-agent-glow-flow-primary {
+@keyframes terminal-agent-glow-breathe {
   0%,
   100% {
-    opacity: 0.72;
-    transform: translate3d(-12%, -2%, 0) scale3d(0.98, 1.04, 1);
-  }
-
-  12.5% {
-    opacity: 0.86;
-    transform: translate3d(-8.5%, -8%, 0) scale3d(1.02, 1.01, 1);
-  }
-
-  25% {
-    opacity: 0.96;
-    transform: translate3d(0%, -10%, 0) scale3d(1.06, 0.96, 1);
-  }
-
-  37.5% {
-    opacity: 0.9;
-    transform: translate3d(8.5%, -7%, 0) scale3d(1.04, 1.01, 1);
+    opacity: 0.66;
   }
 
   50% {
-    opacity: 0.76;
-    transform: translate3d(12%, 2%, 0) scale3d(1.01, 1.06, 1);
-  }
-
-  62.5% {
-    opacity: 0.88;
-    transform: translate3d(8.5%, 8%, 0) scale3d(0.98, 1.04, 1);
-  }
-
-  75% {
-    opacity: 0.96;
-    transform: translate3d(0%, 10%, 0) scale3d(0.96, 1.01, 1);
-  }
-
-  87.5% {
-    opacity: 0.84;
-    transform: translate3d(-8.5%, 7%, 0) scale3d(0.97, 1.03, 1);
+    opacity: 1;
   }
 }
 
-@keyframes terminal-agent-glow-flow-secondary {
-  0%,
-  100% {
-    opacity: 0.86;
-    transform: translate3d(12%, 2%, 0) scale3d(1.04, 0.97, 1);
-  }
-
-  12.5% {
-    opacity: 0.78;
-    transform: translate3d(8.5%, 8%, 0) scale3d(1.01, 1.02, 1);
-  }
-
-  25% {
-    opacity: 0.68;
-    transform: translate3d(0%, 10%, 0) scale3d(0.96, 1.06, 1);
-  }
-
-  37.5% {
-    opacity: 0.82;
-    transform: translate3d(-8.5%, 7%, 0) scale3d(0.99, 1.03, 1);
-  }
-
-  50% {
-    opacity: 0.94;
-    transform: translate3d(-12%, -2%, 0) scale3d(1.05, 0.98, 1);
-  }
-
-  62.5% {
-    opacity: 0.86;
-    transform: translate3d(-8.5%, -8%, 0) scale3d(1.02, 0.97, 1);
-  }
-
-  75% {
-    opacity: 0.74;
-    transform: translate3d(0%, -10%, 0) scale3d(0.98, 1.04, 1);
-  }
-
-  87.5% {
-    opacity: 0.82;
-    transform: translate3d(8.5%, -7%, 0) scale3d(1.01, 1.01, 1);
-  }
-}
-
-/* Soft flowing full-terminal aurora glow: counter-drifting translucent clouds
-   wash gently across the interior and feather to transparent before the pane
-   edges so there is no border or hard clipping seam. */
+/* Full-pane top-weighted monochrome gradient wash: radiates softly downward
+   from the top lease bar across the terminal with a gentle breathing pulse so
+   the active Agent state aligns with the user's focal area while staying crisp. */
 .agent-visible-terminal-aura {
   overflow: hidden;
-  -webkit-mask-image: radial-gradient(
-    ellipse 50% 50% at 50% 50%,
-    #000 32%,
-    rgb(0 0 0 / 44%) 68%,
-    transparent 97%
-  );
-  mask-image: radial-gradient(
-    ellipse 50% 50% at 50% 50%,
-    #000 32%,
-    rgb(0 0 0 / 44%) 68%,
-    transparent 97%
-  );
-}
-
-.agent-visible-terminal-aura::before,
-.agent-visible-terminal-aura::after {
-  content: '';
-  position: absolute;
-  inset: -24%;
-  will-change: opacity, transform;
 }
 
 .agent-visible-terminal-aura::before {
-  animation: terminal-agent-glow-flow-primary 8s linear infinite;
-  background:
-    radial-gradient(
-      ellipse 38% 36% at 36% 38%,
-      color-mix(in srgb, var(--terminal-agent-glow-highlight) 6.5%, transparent) 0%,
-      transparent 72%
-    ),
-    radial-gradient(
-      ellipse 40% 38% at 64% 62%,
-      color-mix(in srgb, var(--terminal-agent-glow) 6%, transparent) 0%,
-      transparent 72%
-    );
-}
-
-.agent-visible-terminal-aura::after {
-  animation: terminal-agent-glow-flow-secondary 11s linear infinite;
-  background:
-    radial-gradient(
-      ellipse 36% 35% at 64% 38%,
-      color-mix(in srgb, var(--terminal-agent-glow-secondary) 5.5%, transparent) 0%,
-      transparent 70%
-    ),
-    radial-gradient(
-      ellipse 38% 36% at 36% 62%,
-      color-mix(in srgb, var(--terminal-agent-glow-accent) 4.5%, transparent) 0%,
-      transparent 70%
-    );
+  content: '';
+  position: absolute;
+  inset: 0;
+  will-change: opacity;
+  animation: terminal-agent-glow-breathe 4s ease-in-out infinite;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--terminal-agent-glow) 15%, transparent) 0%,
+    color-mix(in srgb, var(--terminal-agent-glow) 8.5%, transparent) 38%,
+    color-mix(in srgb, var(--terminal-agent-glow) 3.5%, transparent) 72%,
+    color-mix(in srgb, var(--terminal-agent-glow) 1.5%, transparent) 100%
+  );
 }
 
 /* Vertical SplitPane dividers use -mt-px to overlap the preceding pane's bottom
@@ -204,39 +94,19 @@
 }
 
 [data-theme='dark'] .agent-visible-terminal-aura::before {
-  background:
-    radial-gradient(
-      ellipse 38% 36% at 36% 38%,
-      color-mix(in srgb, var(--terminal-agent-glow-highlight) 8%, transparent) 0%,
-      transparent 72%
-    ),
-    radial-gradient(
-      ellipse 40% 38% at 64% 62%,
-      color-mix(in srgb, var(--terminal-agent-glow) 7%, transparent) 0%,
-      transparent 72%
-    );
-}
-
-[data-theme='dark'] .agent-visible-terminal-aura::after {
-  background:
-    radial-gradient(
-      ellipse 36% 35% at 64% 38%,
-      color-mix(in srgb, var(--terminal-agent-glow-secondary) 6.5%, transparent) 0%,
-      transparent 70%
-    ),
-    radial-gradient(
-      ellipse 38% 36% at 36% 62%,
-      color-mix(in srgb, var(--terminal-agent-glow-accent) 5.5%, transparent) 0%,
-      transparent 70%
-    );
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--terminal-agent-glow) 17%, transparent) 0%,
+    color-mix(in srgb, var(--terminal-agent-glow) 9.5%, transparent) 38%,
+    color-mix(in srgb, var(--terminal-agent-glow) 4%, transparent) 72%,
+    color-mix(in srgb, var(--terminal-agent-glow) 1.5%, transparent) 100%
+  );
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-visible-terminal-aura::before,
-  .agent-visible-terminal-aura::after {
+  .agent-visible-terminal-aura::before {
     animation: none;
-    opacity: 0.84;
-    transform: none;
+    opacity: 0.85;
   }
 }
 

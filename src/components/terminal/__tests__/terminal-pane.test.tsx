@@ -335,33 +335,38 @@ describe('TerminalPane', () => {
     expect(screen.getByTestId('agent-visible-terminal-aura'))
       .toHaveClass('agent-visible-terminal-aura', 'pointer-events-none', 'absolute', 'inset-0');
     const lightAuraBlock = baseCss.match(/(?:^|\n)\.agent-visible-terminal-aura\s*\{[^}]+\}/)?.[0] ?? '';
-    const lightPrimaryCloud = Array.from(baseCss.matchAll(/(?:^|\n)\.agent-visible-terminal-aura::before\s*\{[^}]+\}/g), (m) => m[0]).join('\n');
-    const darkPrimaryCloud = baseCss.match(/\[data-theme='dark'\]\s+\.agent-visible-terminal-aura::before\s*\{[^}]+\}/)?.[0] ?? '';
-    const lightSecondaryCloud = Array.from(baseCss.matchAll(/(?:^|\n)\.agent-visible-terminal-aura::after\s*\{[^}]+\}/g), (m) => m[0]).join('\n');
-    const darkSecondaryCloud = baseCss.match(/\[data-theme='dark'\]\s+\.agent-visible-terminal-aura::after\s*\{[^}]+\}/)?.[0] ?? '';
-    const primaryFlowKeyframes = baseCss.match(/@keyframes\s+terminal-agent-glow-flow-primary\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const secondaryFlowKeyframes = baseCss.match(/@keyframes\s+terminal-agent-glow-flow-secondary\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const lightGradientBlock = Array.from(baseCss.matchAll(/(?:^|\n)\.agent-visible-terminal-aura::before\s*\{[^}]+\}/g), (m) => m[0]).join('\n');
+    const darkGradientBlock = baseCss.match(/\[data-theme='dark'\]\s+\.agent-visible-terminal-aura::before\s*\{[^}]+\}/)?.[0] ?? '';
+    const secondaryLayerBlock = baseCss.match(/\.agent-visible-terminal-aura::after\s*\{[^}]+\}/)?.[0] ?? '';
+    const breatheKeyframes = baseCss.match(/@keyframes\s+terminal-agent-glow-breathe\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
     const extractGlowMixPercents = (block: string) => Array.from(
-      block.matchAll(/var\(--terminal-agent-glow[^)]*\)\s+([\d.]+)%/g),
+      block.matchAll(/var\(--terminal-agent-glow\)\s+([\d.]+)%/g),
       (match) => Number(match[1]),
     );
     expect(lightAuraBlock).not.toContain('box-shadow');
     expect(lightAuraBlock).not.toContain('border');
-    expect(lightAuraBlock).toContain('mask-image: radial-gradient');
-    expect(lightPrimaryCloud).toContain('radial-gradient');
-    expect(darkPrimaryCloud).toContain('radial-gradient');
-    expect(lightSecondaryCloud).toContain('radial-gradient');
-    expect(darkSecondaryCloud).toContain('radial-gradient');
-    expect(lightPrimaryCloud).toContain('terminal-agent-glow-flow-primary');
-    expect(lightSecondaryCloud).toContain('terminal-agent-glow-flow-secondary');
-    expect(primaryFlowKeyframes).toContain('translate3d(');
-    expect(secondaryFlowKeyframes).toContain('translate3d(');
-    const lightMixes = [...extractGlowMixPercents(lightPrimaryCloud), ...extractGlowMixPercents(lightSecondaryCloud)];
-    const darkMixes = [...extractGlowMixPercents(darkPrimaryCloud), ...extractGlowMixPercents(darkSecondaryCloud)];
+    expect(secondaryLayerBlock).toBe('');
+    expect(lightGradientBlock).toContain('linear-gradient');
+    expect(lightGradientBlock).toContain('to bottom');
+    expect(lightGradientBlock).not.toContain('radial-gradient');
+    expect(darkGradientBlock).toContain('linear-gradient');
+    expect(darkGradientBlock).toContain('to bottom');
+    expect(darkGradientBlock).not.toContain('radial-gradient');
+    expect(lightGradientBlock).toContain('terminal-agent-glow-breathe');
+    expect(breatheKeyframes).toContain('opacity:');
+    expect(breatheKeyframes).not.toContain('translate3d(');
+    const lightMixes = extractGlowMixPercents(lightGradientBlock);
+    const darkMixes = extractGlowMixPercents(darkGradientBlock);
     expect(lightMixes.length).toBeGreaterThanOrEqual(4);
     expect(darkMixes.length).toBeGreaterThanOrEqual(4);
-    expect(Math.max(...lightMixes)).toBeLessThanOrEqual(7);
-    expect(Math.max(...darkMixes)).toBeLessThanOrEqual(8.5);
+    expect(lightMixes[0]).toBeGreaterThan(lightMixes[lightMixes.length - 1]);
+    expect(darkMixes[0]).toBeGreaterThan(darkMixes[darkMixes.length - 1]);
+    expect(lightMixes[lightMixes.length - 1]).toBeGreaterThan(0);
+    expect(darkMixes[darkMixes.length - 1]).toBeGreaterThan(0);
+    expect(Math.max(...lightMixes)).toBeGreaterThanOrEqual(12);
+    expect(Math.max(...lightMixes)).toBeLessThanOrEqual(20);
+    expect(Math.max(...darkMixes)).toBeGreaterThanOrEqual(14);
+    expect(Math.max(...darkMixes)).toBeLessThanOrEqual(22);
     expect(bar).not.toHaveTextContent('[Agent] $ echo [REDACTED]');
     expect(screen.getByRole('button', { name: 'terminal.agentLease.takeover' }))
       .toHaveAttribute('data-slot', 'button');
