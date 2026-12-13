@@ -548,7 +548,7 @@ function isPreparationValidationFailure(node: ToolNode): boolean {
   if (firstString(outputRecord, ['code']) !== 'TOOL_PREPARATION_REJECTED') return false;
   const diagnostic = `${node.error ?? ''} ${node.summary ?? ''}`.toLowerCase();
   if (
-    diagnostic.includes('agent_critical_operation_denied')
+    /\bagent_[a-z_]+_denied\b/.test(diagnostic)
     || diagnostic.includes('policy_denied')
     || diagnostic.includes('traversal is denied')
     || diagnostic.includes('escapes the frozen root')
