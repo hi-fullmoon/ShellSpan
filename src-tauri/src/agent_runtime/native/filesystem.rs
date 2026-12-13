@@ -373,8 +373,12 @@ fn validate_trash_file(call: &AgentToolCallNative) -> Result<PathBuf, String> {
     file.take(MAX_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| format!("Failed to verify trash file: {error}"))?;
-    if bytes.len() as u64 > MAX_FILE_BYTES || sha256_hex(&bytes) != arguments.expected_sha256 {
-        return Err("trash_file digest precondition failed; no file was moved. Read the current file before requesting deletion again.".into());
+    let actual_sha256 = sha256_hex(&bytes);
+    if bytes.len() as u64 > MAX_FILE_BYTES || actual_sha256 != arguments.expected_sha256 {
+        return Err(format!(
+            "trash_file digest precondition failed (expected {}, actual {}); no file was moved. Read the current file before requesting deletion again.",
+            arguments.expected_sha256, actual_sha256
+        ));
     }
     let rechecked = resolve_local_existing(&root, &arguments.path, false)?;
     let after = fs::symlink_metadata(&rechecked)
@@ -469,12 +473,14 @@ fn execute_read_file(
         MAX_FILE_BYTES,
     )?;
     let digest = sha256_hex(&bytes);
-    if arguments
+    if let Some(expected) = arguments
         .expected_sha256
         .as_deref()
-        .is_some_and(|expected| expected != digest)
+        .filter(|expected| *expected != digest)
     {
-        return Err("read_file digest precondition failed".into());
+        return Err(format!(
+            "read_file digest precondition failed (expected {expected}, actual {digest})"
+        ));
     }
     let offset = arguments.offset.unwrap_or(0);
     if offset > bytes.len() as u64 {
@@ -676,6 +682,7 @@ fn execute_write_file(
             &preview.path,
             &preview.after,
             preview.before_sha256.as_deref(),
+            true,
             context.database,
             context.credentials,
             context.known_hosts_path,
@@ -770,6 +777,7 @@ fn execute_apply_patch(
             &preview.path,
             &preview.after,
             Some(&preview.before_sha256),
+            false,
             context.database,
             context.credentials,
             context.known_hosts_path,
@@ -867,8 +875,11 @@ fn execute_transfer_file(
         TransferDirectionNative::Upload => {
             let local_source = resolve_local_existing(&local_root, &arguments.source_path, false)?;
             let bytes = read_local_bounded(&local_source, max_bytes, operation)?;
-            if sha256_hex(&bytes) != expected {
-                return Err("transfer_file source digest precondition failed".into());
+            let actual = sha256_hex(&bytes);
+            if actual != expected {
+                return Err(format!(
+                    "transfer_file source digest precondition failed (expected {expected}, actual {actual})"
+                ));
             }
             let remote_destination =
                 resolve_remote_path(sftp, &remote_root, &arguments.destination_path, true)?;
@@ -918,8 +929,11 @@ fn execute_transfer_file(
             let remote_source =
                 resolve_remote_path(sftp, &remote_root, &arguments.source_path, false)?;
             let bytes = read_remote_bounded(sftp, &remote_source, max_bytes, operation)?;
-            if sha256_hex(&bytes) != expected {
-                return Err("transfer_file source digest precondition failed".into());
+            let actual = sha256_hex(&bytes);
+            if actual != expected {
+                return Err(format!(
+                    "transfer_file source digest precondition failed (expected {expected}, actual {actual})"
+                ));
             }
             let local_destination =
                 resolve_local_destination(&local_root, &arguments.destination_path)?;
@@ -998,8 +1012,11 @@ fn validate_overwrite_precondition(
             let expected = arguments.destination_sha256.as_deref().ok_or_else(|| {
                 "Overwrite requires the destination digest precondition".to_string()
             })?;
-            if sha256_hex(content) != expected {
-                Err("Transfer destination digest precondition failed".into())
+            let actual = sha256_hex(content);
+            if actual != expected {
+                Err(format!(
+                    "Transfer destination digest precondition failed (expected {expected}, actual {actual})"
+                ))
             } else {
                 Ok(())
             }
@@ -1050,7 +1067,10 @@ fn compute_write_preview(
                 return Err("write_file destination does not exist".into());
             };
             if actual != precondition.sha256 {
-                return Err("write_file digest precondition failed".into());
+                return Err(format!(
+                    "write_file digest precondition failed (expected {}, actual {}); no file was changed. Verify the current file before retrying.",
+                    precondition.sha256, actual
+                ));
             }
         }
     }
@@ -1137,8 +1157,12 @@ fn compute_edit_call_preview(
         operation,
         MAX_FILE_BYTES,
     )?;
-    if sha256_hex(&before) != arguments.precondition.sha256 {
-        return Err("edit_file digest precondition failed; read the current file before editing again. No file was changed.".into());
+    let actual = sha256_hex(&before);
+    if actual != arguments.precondition.sha256 {
+        return Err(format!(
+            "edit_file digest precondition failed (expected {}, actual {}); read the current file before editing again. No file was changed.",
+            arguments.precondition.sha256, actual
+        ));
     }
     let text = std::str::from_utf8(&before)
         .map_err(|_| "edit_file only supports UTF-8 text files".to_string())?;
@@ -1198,7 +1222,10 @@ fn compute_patch_preview(
     )?;
     let before_sha256 = sha256_hex(&before);
     if before_sha256 != precondition.sha256 {
-        return Err("apply_patch digest precondition failed; no file was changed. Read the current file with read_file and rebuild the patch using its returned SHA-256; do not guess the digest.".into());
+        return Err(format!(
+            "apply_patch digest precondition failed (expected {}, actual {}); no file was changed. Read the current file with read_file and rebuild the patch using its returned SHA-256; do not guess the digest.",
+            precondition.sha256, before_sha256
+        ));
     }
     let before_text = std::str::from_utf8(&before)
         .map_err(|_| "apply_patch only supports UTF-8 text files".to_string())?;
@@ -1594,6 +1621,7 @@ fn restore_loaded_checkpoint_native(
                 &resolved_path,
                 original,
                 current_sha.as_deref(),
+                false,
                 database,
                 credentials,
                 known_hosts_path,
@@ -1878,7 +1906,7 @@ fn read_write_destination(
             cwd: Some(root), ..
         } => {
             let root = canonical_local_root(Path::new(root))?;
-            let path = resolve_local_destination(&root, requested_path)?;
+            let path = resolve_local_destination_with_options(&root, requested_path, true)?;
             let before = read_local_optional(&path, limit, operation)?;
             let metadata = local_metadata(&path)?;
             Ok((path.to_string_lossy().to_string(), before, metadata))
@@ -1984,11 +2012,13 @@ fn read_target_file(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_target_file(
     target: &AgentToolTargetNative,
     requested_path: &str,
     content: &[u8],
     expected_before: Option<&str>,
+    create_missing_parents: bool,
     database: &Database,
     credentials: &CredentialManager,
     known_hosts_path: &Path,
@@ -1999,8 +2029,19 @@ fn write_target_file(
             cwd: Some(root), ..
         } => {
             let root = canonical_local_root(Path::new(root))?;
-            let path = resolve_local_destination(&root, requested_path)?;
-            write_local_atomic(&root, &path, content, expected_before, operation)
+            let path = resolve_local_destination_with_options(
+                &root,
+                requested_path,
+                create_missing_parents,
+            )?;
+            write_local_atomic_with_options(
+                &root,
+                &path,
+                content,
+                expected_before,
+                create_missing_parents,
+                operation,
+            )
         }
         AgentToolTargetNative::Remote {
             root_path: Some(root),
@@ -2421,30 +2462,190 @@ fn resolve_local_search_path(root: &Path, requested: &str) -> Result<PathBuf, St
 }
 
 fn resolve_local_destination(root: &Path, requested: &str) -> Result<PathBuf, String> {
+    resolve_local_destination_with_options(root, requested, false)
+}
+
+fn resolve_local_destination_with_options(
+    root: &Path,
+    requested: &str,
+    allow_missing_parents: bool,
+) -> Result<PathBuf, String> {
     let candidate = local_candidate(root, requested)?;
     let parent = candidate
         .parent()
         .ok_or_else(|| "Local destination has no parent".to_string())?;
-    if Path::new(requested).is_absolute() {
-        ensure_absolute_no_symlink(parent)?;
+    let resolved_parent = if allow_missing_parents {
+        resolve_local_parent_allow_missing(root, parent, Path::new(requested).is_absolute())?
     } else {
-        ensure_no_local_symlink(root, parent, false)?;
-    }
-    let canonical_parent = fs::canonicalize(parent)
-        .map_err(|error| format!("Failed to canonicalize destination parent: {error}"))?;
-    if !canonical_parent.starts_with(root) {
-        return Err("Local destination escapes the frozen root".into());
-    }
+        if Path::new(requested).is_absolute() {
+            ensure_absolute_no_symlink(parent)?;
+        } else {
+            ensure_no_local_symlink(root, parent, false)?;
+        }
+        let canonical_parent = fs::canonicalize(parent)
+            .map_err(|error| format!("Failed to canonicalize destination parent: {error}"))?;
+        if !canonical_parent.starts_with(root) {
+            return Err("Local destination escapes the frozen root".into());
+        }
+        canonical_parent
+    };
     let name = candidate
         .file_name()
         .ok_or_else(|| "Local destination has no file name".to_string())?;
-    let destination = canonical_parent.join(name);
+    let destination = resolved_parent.join(name);
     if let Ok(metadata) = fs::symlink_metadata(&destination) {
         if metadata.file_type().is_symlink() || !metadata.is_file() {
             return Err("Local destination is not a regular file".into());
         }
     }
     Ok(destination)
+}
+
+fn resolve_local_parent_allow_missing(
+    root: &Path,
+    parent: &Path,
+    requested_absolute: bool,
+) -> Result<PathBuf, String> {
+    let mut deepest_existing = PathBuf::new();
+    let mut missing_tail = Vec::new();
+    if requested_absolute {
+        let mut current = PathBuf::new();
+        let mut root_seen = false;
+        let mut missing_started = false;
+        for component in parent.components() {
+            if missing_started {
+                match component {
+                    Component::Normal(part) => missing_tail.push(part.to_os_string()),
+                    _ => return Err("Local path traversal is denied".into()),
+                }
+                continue;
+            }
+            current.push(component.as_os_str());
+            if matches!(component, Component::RootDir) {
+                root_seen = true;
+            }
+            if !root_seen {
+                continue;
+            }
+            match fs::symlink_metadata(&current) {
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    return Err("Local symlink traversal is denied".into());
+                }
+                Ok(metadata) if !metadata.is_dir() => {
+                    return Err("Local destination parent is not a directory".into());
+                }
+                Ok(_) => {
+                    deepest_existing = current.clone();
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    match component {
+                        Component::Normal(part) => missing_tail.push(part.to_os_string()),
+                        _ => return Err("Local path traversal is denied".into()),
+                    }
+                    missing_started = true;
+                }
+                Err(error) => {
+                    return Err(format!("Failed to revalidate absolute local path: {error}"))
+                }
+            }
+        }
+        if deepest_existing.as_os_str().is_empty() {
+            return Err("Local destination escapes the frozen root".into());
+        }
+    } else {
+        if !parent.starts_with(root) {
+            return Err("Local destination escapes the frozen root".into());
+        }
+        let relative = parent
+            .strip_prefix(root)
+            .map_err(|_| "Local destination escapes the frozen root".to_string())?;
+        deepest_existing = root.to_path_buf();
+        let mut current = root.to_path_buf();
+        let mut missing_started = false;
+        for component in relative.components() {
+            if missing_started {
+                match component {
+                    Component::Normal(part) => missing_tail.push(part.to_os_string()),
+                    _ => return Err("Local path traversal is denied".into()),
+                }
+                continue;
+            }
+            match component {
+                Component::Normal(part) => current.push(part),
+                _ => return Err("Local path traversal is denied".into()),
+            }
+            match fs::symlink_metadata(&current) {
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    return Err("Local symlink traversal is denied".into());
+                }
+                Ok(metadata) if !metadata.is_dir() => {
+                    return Err("Local destination parent is not a directory".into());
+                }
+                Ok(_) => {
+                    deepest_existing = current.clone();
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    if let Component::Normal(part) = component {
+                        missing_tail.push(part.to_os_string());
+                    }
+                    missing_started = true;
+                }
+                Err(error) => return Err(format!("Failed to revalidate local path: {error}")),
+            }
+        }
+    }
+    let canonical_existing = fs::canonicalize(&deepest_existing)
+        .map_err(|error| format!("Failed to canonicalize destination parent: {error}"))?;
+    if !canonical_existing.starts_with(root) {
+        return Err("Local destination escapes the frozen root".into());
+    }
+    let mut resolved = canonical_existing;
+    for part in missing_tail {
+        resolved.push(part);
+    }
+    Ok(resolved)
+}
+
+fn ensure_local_parent_dirs(root: &Path, parent: &Path) -> Result<(), String> {
+    if !parent.starts_with(root) {
+        return Err("Local destination escapes the frozen root".into());
+    }
+    let relative = parent
+        .strip_prefix(root)
+        .map_err(|_| "Local destination escapes the frozen root".to_string())?;
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        match component {
+            Component::Normal(part) => current.push(part),
+            _ => return Err("Local path traversal is denied".into()),
+        }
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err("Local symlink traversal is denied".into());
+            }
+            Ok(metadata) if !metadata.is_dir() => {
+                return Err("Local destination parent is not a directory".into());
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if let Err(create_error) = fs::create_dir(&current) {
+                    if create_error.kind() != std::io::ErrorKind::AlreadyExists {
+                        return Err(format!(
+                            "Failed to create local destination directory: {create_error}"
+                        ));
+                    }
+                }
+                let metadata = fs::symlink_metadata(&current).map_err(|error| {
+                    format!("Failed to revalidate local destination directory: {error}")
+                })?;
+                if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                    return Err("Local symlink traversal is denied".into());
+                }
+            }
+            Err(error) => return Err(format!("Failed to revalidate local path: {error}")),
+        }
+    }
+    Ok(())
 }
 
 fn local_candidate(root: &Path, requested: &str) -> Result<PathBuf, String> {
@@ -2580,10 +2781,31 @@ fn write_local_atomic(
     expected_before: Option<&str>,
     operation: &FileOperationGuardNative,
 ) -> Result<(), String> {
+    write_local_atomic_with_options(
+        root,
+        destination,
+        content,
+        expected_before,
+        false,
+        operation,
+    )
+}
+
+fn write_local_atomic_with_options(
+    root: &Path,
+    destination: &Path,
+    content: &[u8],
+    expected_before: Option<&str>,
+    create_missing_parents: bool,
+    operation: &FileOperationGuardNative,
+) -> Result<(), String> {
     operation.ensure_active()?;
     let parent = destination
         .parent()
         .ok_or_else(|| "Local destination has no parent".to_string())?;
+    if create_missing_parents {
+        ensure_local_parent_dirs(root, parent)?;
+    }
     ensure_no_local_symlink(root, parent, false)?;
     let current = read_local_optional(destination, MAX_TRANSFER_BYTES, operation)?;
     match (expected_before, current.as_deref()) {
@@ -3693,10 +3915,10 @@ mod tests {
             "Overwrite requires the destination digest precondition"
         );
         overwrite.destination_sha256 = Some(sha256_hex(b"wrong"));
-        assert_eq!(
-            validate_overwrite_precondition(&overwrite, Some(content)).unwrap_err(),
-            "Transfer destination digest precondition failed"
-        );
+        let mismatch = validate_overwrite_precondition(&overwrite, Some(content)).unwrap_err();
+        assert!(mismatch.starts_with("Transfer destination digest precondition failed"));
+        assert!(mismatch.contains(&sha256_hex(b"wrong")));
+        assert!(mismatch.contains(&sha256_hex(content)));
         overwrite.destination_sha256 = Some(sha256_hex(content));
         validate_overwrite_precondition(&overwrite, Some(content)).unwrap();
     }
@@ -4035,7 +4257,9 @@ mod tests {
             Ok(_) => panic!("stale digest unexpectedly replaced an existing file"),
             Err(error) => error,
         };
-        assert_eq!(error, "write_file digest precondition failed");
+        assert!(error.starts_with("write_file digest precondition failed"));
+        assert!(error.contains(&"0".repeat(64)));
+        assert!(error.contains(&sha256_hex(b"replacement")));
         assert_eq!(fs::read_to_string(&path).unwrap(), "replacement");
 
         let empty_create = AgentToolCallNative {
@@ -5053,5 +5277,140 @@ mod tests {
             .list_for_task(runtime_root.path(), "task-fail")
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn write_file_creates_missing_nested_parent_directories_safely() {
+        let workspace = tempfile::tempdir().unwrap();
+        let runtime_root = tempfile::tempdir().unwrap();
+        let database = Database::open(&runtime_root.path().join("state.db")).unwrap();
+        let credentials = CredentialManager::in_memory_for_tests();
+        let checkpoints = CheckpointStoreNative::default();
+        let operations = FileOperationRegistryNative::default();
+        let known_hosts_path = runtime_root.path().join("known_hosts");
+        let canonical_root = canonical_local_root(workspace.path()).unwrap();
+        let target = AgentToolTargetNative::Local {
+            target_id: "local-nested".into(),
+            session_id: "session-nested".into(),
+            cwd: Some(canonical_root.to_string_lossy().into_owned()),
+        };
+
+        // Preview with relative nested path succeeds without creating directories yet.
+        let rel_call = AgentToolCallNative {
+            request_id: "req-rel".into(),
+            call_id: "call-rel".into(),
+            tool_name: "write_file".into(),
+            arguments: json!({
+                "path": "src/nested/store.js",
+                "content": "module.exports = {};\n",
+                "precondition": { "mustNotExist": true }
+            }),
+            target: target.clone(),
+            capability_id: "cap-1".into(),
+        };
+        let preview =
+            preview_file_call_native(&rel_call, &database, &credentials, &known_hosts_path, None)
+                .unwrap();
+        assert!(preview.summary.starts_with("Create "));
+        assert!(!canonical_root.join("src").exists());
+
+        let created = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task-nested",
+            call: &rel_call,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts_path,
+            checkpoint_root: runtime_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .unwrap();
+        assert_eq!(created.data["written"], true);
+        assert_eq!(
+            fs::read_to_string(canonical_root.join("src/nested/store.js")).unwrap(),
+            "module.exports = {};\n"
+        );
+
+        // Absolute path inside canonical root with missing nested parents also succeeds.
+        let abs_dest = canonical_root.join("test/unit/smoke.js");
+        let abs_call = AgentToolCallNative {
+            request_id: "req-abs".into(),
+            call_id: "call-abs".into(),
+            tool_name: "write_file".into(),
+            arguments: json!({
+                "path": abs_dest.to_string_lossy(),
+                "content": "console.log('ok');\n",
+                "precondition": { "mustNotExist": true }
+            }),
+            target: target.clone(),
+            capability_id: "cap-1".into(),
+        };
+        let abs_created = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task-nested",
+            call: &abs_call,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts_path,
+            checkpoint_root: runtime_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .unwrap();
+        assert_eq!(abs_created.data["written"], true);
+        assert_eq!(
+            fs::read_to_string(&abs_dest).unwrap(),
+            "console.log('ok');\n"
+        );
+
+        // Regular file acting as a parent segment is rejected.
+        fs::write(canonical_root.join("blocker"), "not a dir").unwrap();
+        let file_parent_call = AgentToolCallNative {
+            request_id: "req-file-parent".into(),
+            call_id: "call-file-parent".into(),
+            tool_name: "write_file".into(),
+            arguments: json!({
+                "path": "blocker/child.txt",
+                "content": "nope",
+                "precondition": { "mustNotExist": true }
+            }),
+            target: target.clone(),
+            capability_id: "cap-1".into(),
+        };
+        let err = preview_file_call_native(
+            &file_parent_call,
+            &database,
+            &credentials,
+            &known_hosts_path,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("not a directory"));
+
+        // Missing directory outside the frozen root is still rejected.
+        let outside = tempfile::tempdir().unwrap();
+        let outside_dest = canonical_local_root(outside.path())
+            .unwrap()
+            .join("missing/escape.txt");
+        let escape_call = AgentToolCallNative {
+            request_id: "req-escape".into(),
+            call_id: "call-escape".into(),
+            tool_name: "write_file".into(),
+            arguments: json!({
+                "path": outside_dest.to_string_lossy(),
+                "content": "escape",
+                "precondition": { "mustNotExist": true }
+            }),
+            target,
+            capability_id: "cap-1".into(),
+        };
+        let escape_err = preview_file_call_native(
+            &escape_call,
+            &database,
+            &credentials,
+            &known_hosts_path,
+            None,
+        )
+        .unwrap_err();
+        assert!(escape_err.contains("escapes the frozen root"));
     }
 }

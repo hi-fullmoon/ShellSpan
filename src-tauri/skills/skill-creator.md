@@ -19,7 +19,7 @@ Distill a verified, reusable workflow from the current conversation into a struc
 
 ## Submit through `propose_skill`
 
-- Default `scope` to `"user"` so the skill is stored locally in `~/.shellspan/skills/<name>/SKILL.md` and reusable across local and remote SSH sessions without modifying remote hosts.
+- Default `scope` to `"user"` so the skill is stored locally in ShellSpan's user skills directory (e.g. `~/.shellspan/skills/<name>/SKILL.md` in release builds, or the exact `savedPath` returned by `propose_skill`) and reusable across local and remote SSH sessions without modifying remote hosts. Always report the exact `savedPath` returned by `propose_skill` rather than guessing the directory.
 - Only use `scope: "workspace"` when the user explicitly asks to save into the bound local project repository (`.agents/skills/`).
 - Never use `write_file`, `edit_file`, `apply_patch`, or shell commands to write into `~/.shellspan/skills/` or `.agents/skills/`. Always call `propose_skill` and wait for the user's review.
 - If the user requests revisions (`revision_requested`), apply their feedback directly and call `propose_skill` again.

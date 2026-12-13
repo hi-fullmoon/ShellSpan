@@ -61,6 +61,7 @@ export interface SavedSkillMetadata {
   readonly scope: SkillProposalScope;
   readonly name: string;
   readonly relativePath: string;
+  readonly savedPath?: string | null;
   readonly fileHash: string;
   readonly editedByUser: boolean;
 }

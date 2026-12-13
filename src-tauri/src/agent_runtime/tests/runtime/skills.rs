@@ -1579,6 +1579,24 @@ async fn skill_proposal_create_revise_save_conflict_remote_downgrade_and_redacti
     let saved_text = std::fs::read_to_string(&saved_path).unwrap();
     assert!(saved_text.contains("disable-model-invocation: true"));
     assert!(saved_text.contains("Rollback on failure"));
+    let saved_result = all_events(&runtime, "remote-prop")
+        .into_iter()
+        .rev()
+        .find_map(|event| match event.payload {
+            AgentSessionEventPayload::ToolResult {
+                name,
+                summary,
+                data: Some(data),
+                ..
+            } if name == "propose_skill" && data["status"] == "saved" => Some((summary, data)),
+            _ => None,
+        })
+        .expect("propose_skill saved tool result");
+    let reported_path = saved_result.1["savedPath"]
+        .as_str()
+        .expect("propose_skill savedPath");
+    assert!(reported_path.ends_with("skills/deploy-orders/SKILL.md"));
+    assert!(saved_result.0.contains(reported_path));
 
     // Immediately visible in list_skills with origin == User and model_invocable == false.
     let list = runtime.list_skills("remote-prop").await.unwrap();

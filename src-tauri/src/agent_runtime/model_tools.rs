@@ -73,7 +73,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         ModelToolDefinition { name: super::skills::SKILL_TOOL.into(), description: "Load a currently listed Skill by exact name. Skill instructions never grant permission.".into(), input_schema: json!({"type":"object", "properties":{"name":{"type":"string", "pattern":"^[a-z0-9]+(?:-[a-z0-9]+)*$", "maxLength":64}}, "required":["name"], "additionalProperties":false}) },
         ModelToolDefinition {
             name: super::skill_proposals::TOOL_NAME.into(),
-            description: "Propose creating or updating a reusable Skill for human review (defaults to user global scope ~/.shellspan/skills/<name>/SKILL.md). Only call on user request or /skill-creator; never include secrets.".into(),
+            description: "Propose creating or updating a reusable Skill for human review (defaults to user global scope under ShellSpan's user skills directory; report the exact savedPath returned after saving). Only call on user request or /skill-creator; never include secrets.".into(),
             input_schema: super::skill_proposals::schema(),
         },
         ModelToolDefinition {
@@ -240,7 +240,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "write_file".into(),
-            description: "Atomically create/replace UTF-8 up to 128 KiB (instead of cat, echo, heredocs). New: precondition {mustNotExist:true}; replace: read_file first, precondition {sha256:<digest>}. Never combine these fields or add null fields. If asked to create a new file and it already exists, do not overwrite or truncate it without explicit user confirmation. Prefer apply_patch for existing files.".into(),
+            description: "Atomically create/replace UTF-8 up to 128 KiB (instead of cat, echo, heredocs). Automatically creates missing parent directories inside the frozen local workspace. New: precondition {mustNotExist:true}; replace: read_file first, precondition {sha256:<digest>}. Never combine these fields or add null fields. If asked to create a new file and it already exists, do not overwrite or truncate it without explicit user confirmation. Prefer apply_patch for existing files.".into(),
             input_schema: object_schema(
                 &["path", "content", "precondition"],
                 json!({

@@ -142,6 +142,8 @@ pub(crate) struct SavedSkillMetadata {
     pub(crate) scope: SkillProposalScope,
     pub(crate) name: String,
     pub(crate) relative_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) saved_path: Option<String>,
     pub(crate) file_hash: String,
     pub(crate) edited_by_user: bool,
 }
@@ -592,6 +594,21 @@ pub(crate) fn validate_draft(
     }
 }
 
+fn display_saved_skill_path(path: &Path) -> String {
+    if let Some(home) = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+    {
+        if let Ok(stripped) = path.strip_prefix(&home) {
+            let suffix = stripped.to_string_lossy().replace('\\', "/");
+            if !suffix.is_empty() {
+                return format!("~/{suffix}");
+            }
+        }
+    }
+    path.to_string_lossy().into_owned()
+}
+
 fn commit_skill_file_at(
     base_dir: &Path,
     guard_root: &Path,
@@ -600,7 +617,7 @@ fn commit_skill_file_at(
     rendered: &str,
     expected_base_hash: Option<&str>,
     conflict_missing_expected_msg: &str,
-) -> Result<(String, String), String> {
+) -> Result<(String, String, PathBuf), String> {
     let existing = read_existing_skill_at(base_dir, name)?;
     match (&existing, expected_base_hash) {
         (Some(item), Some(expected)) if item.hash != expected => {
@@ -661,7 +678,7 @@ fn commit_skill_file_at(
         let _ = fs::remove_file(&temp_file);
         return Err(err);
     }
-    Ok((relative_path, digest(rendered.as_bytes())))
+    Ok((relative_path, digest(rendered.as_bytes()), target_file))
 }
 
 fn write_skill_file(
@@ -671,7 +688,7 @@ fn write_skill_file(
     name: &str,
     rendered: &str,
     expected_base_hash: Option<&str>,
-) -> Result<(String, String), String> {
+) -> Result<(String, String, PathBuf), String> {
     if !valid_name(name) {
         return Err("invalid Skill name".into());
     }
@@ -796,7 +813,7 @@ pub(crate) fn save_user_skill(
     };
     let dir = user_skills_dir.ok_or("User skills directory is not configured")?;
     fs::create_dir_all(dir).map_err(|e| format!("failed to prepare user skills directory: {e}"))?;
-    let (relative_path, _) = commit_skill_file_at(
+    let (relative_path, _, _) = commit_skill_file_at(
         dir,
         dir,
         "user",
@@ -1103,21 +1120,32 @@ fn tool_result_payload(record: &SkillProposalRecord) -> AgentSessionEventPayload
                     SkillProposalScope::User => "user",
                     SkillProposalScope::Workspace => "workspace",
                 };
+                let saved_path = saved.and_then(|s| s.saved_path.as_deref());
+                let summary = match saved_path {
+                    Some(path) => format!(
+                        "Saved Skill '{name}' in {scope_str} scope at {path}. It is now available in the current session via /{name}."
+                    ),
+                    None => format!(
+                        "Saved Skill '{name}' in {scope_str} scope. It is now available in the current session via /{name}."
+                    ),
+                };
+                let mut data = json!({
+                    "status": "saved",
+                    "scope": scope_str,
+                    "name": name,
+                    "relativePath": saved.map(|s| s.relative_path.as_str()),
+                    "fileHash": saved.map(|s| s.file_hash.as_str()),
+                    "editedByUser": saved.map(|s| s.edited_by_user).unwrap_or(false),
+                });
+                if let (Some(map), Some(path)) = (data.as_object_mut(), saved_path) {
+                    map.insert("savedPath".into(), json!(path));
+                }
                 AgentSessionEventPayload::ToolResult {
                     call_id: record.identity.call_id.clone(),
                     name: TOOL_NAME.into(),
                     status: super::AgentToolResultStatus::Completed,
-                    summary: format!(
-                        "Saved Skill '{name}' in {scope_str} scope. It is now available in the current session via /{name}."
-                    ),
-                    data: Some(json!({
-                        "status": "saved",
-                        "scope": scope_str,
-                        "name": name,
-                        "relativePath": saved.map(|s| s.relative_path.as_str()),
-                        "fileHash": saved.map(|s| s.file_hash.as_str()),
-                        "editedByUser": saved.map(|s| s.edited_by_user).unwrap_or(false),
-                    })),
+                    summary,
+                    data: Some(data),
                     duration_ms: None,
                     evidence_refs: Vec::new(),
                 }
@@ -1466,7 +1494,7 @@ impl super::AgentToolPipeline {
                     None
                 };
                 let user_dir = self.skills.user_skills_dir();
-                let (relative_path, file_hash) = write_skill_file(
+                let (relative_path, file_hash, target_file) = write_skill_file(
                     &snapshot.header,
                     user_dir.as_deref(),
                     scope,
@@ -1485,6 +1513,7 @@ impl super::AgentToolPipeline {
                         scope,
                         name,
                         relative_path,
+                        saved_path: Some(display_saved_skill_path(&target_file)),
                         file_hash,
                         edited_by_user,
                     }),
