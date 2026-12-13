@@ -2109,12 +2109,17 @@ impl AgentRuntime {
             return Ok(None);
         };
         let snapshot = self.sessions.snapshot(session_id)?;
-        let bound_session_id = snapshot
-            .header
-            .target
-            .as_ref()
-            .map(|target| target.session_id.as_str());
-        if bound_session_id != Some(context.session_id.as_str()) {
+        let target = snapshot.header.target.as_ref();
+        let bound_session_id = target.map(|target| target.session_id.as_str());
+        let matches_target = bound_session_id == Some(context.session_id.as_str())
+            || (target.is_some_and(|target| target.requires_local_sandbox())
+                && self
+                    .terminal_broker()
+                    .local_sandbox_binding(&context.session_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|binding| binding.agent_session_id == session_id));
+        if !matches_target {
             return Err("TERMINAL_CONTEXT_TARGET_MISMATCH".into());
         }
         if context.version == 0
@@ -2139,6 +2144,20 @@ impl AgentRuntime {
             })
             .collect::<Vec<_>>()
             .join("\n");
+        let max_bytes = context.max_bytes as usize;
+        if context.content.len() > max_bytes {
+            let mut start = context.content.len() - max_bytes;
+            while start < context.content.len() && !context.content.is_char_boundary(start) {
+                start += 1;
+            }
+            if let Some(newline_offset) = context.content[start..].find('\n') {
+                let after_newline = start + newline_offset + 1;
+                if !context.content[after_newline..].trim().is_empty() {
+                    start = after_newline;
+                }
+            }
+            context.content = context.content[start..].to_string();
+        }
         if context.content.trim().is_empty()
             || crate::redaction::redact_sensitive_text(&context.content) != context.content
         {

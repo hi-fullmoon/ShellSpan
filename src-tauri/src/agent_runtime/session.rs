@@ -4513,13 +4513,13 @@ fn validate_event_transition(
     };
     for message in context_messages {
         if let Some(context) = &message.terminal_context {
-            if record
-                .header
-                .target
-                .as_ref()
-                .map(|target| target.session_id.as_str())
-                != Some(context.session_id.as_str())
-            {
+            let matches_target = match record.header.target.as_ref() {
+                Some(target) => {
+                    target.session_id == context.session_id || target.requires_local_sandbox()
+                }
+                None => false,
+            };
+            if !matches_target {
                 return Err("terminal context does not match the frozen Session target".into());
             }
         }

@@ -833,6 +833,179 @@ fn terminal_snapshot_must_match_the_frozen_target_before_inbox_commit() {
 }
 
 #[tokio::test]
+async fn managed_sandbox_terminal_snapshot_is_accepted_and_replayed_while_unbound_terminal_is_rejected(
+) {
+    let adapter = FakeAdapter::new(vec![reply("Sandbox output received.", &[])]);
+    let (root, runtime) = configured(adapter.clone());
+    runtime
+        .create_session(CreateAgentSessionRequest {
+            session_id: "sandbox-terminal-snapshot".into(),
+            task_id: "task-sandbox-terminal-snapshot".into(),
+            goal: "exercise sandbox terminal snapshot".into(),
+            parent_session_id: None,
+            continued_from_session_id: None,
+            target: Some(AgentSessionTarget {
+                kind: "local".into(),
+                target_id: "target-local".into(),
+                session_id: "host-zsh".into(),
+                label: Some("Local".into()),
+                profile_id: None,
+                host: None,
+                port: None,
+                username: None,
+                cwd: Some("/tmp/sandbox-workspace".into()),
+                root_path: None,
+                local_root: Some("/tmp/sandbox-workspace".into()),
+                remote_sandbox_required: None,
+                local_sandbox_required: Some(crate::agent_runtime::LocalSandboxKind::MacNono),
+            }),
+            permission_mode: Some(AgentSessionPermissionMode::RequestApproval),
+            execution_surface: crate::agent_runtime::AgentExecutionSurface::BoundTerminal,
+            success_criteria: vec!["sandbox terminal context accepted".into()],
+            capability_scope: None,
+            subagent: None,
+        })
+        .unwrap();
+
+    for transport_id in ["sandbox-pty", "other-sandbox-pty"] {
+        runtime
+            .attach_native_terminal_transport(
+                transport_id,
+                None,
+                crate::terminal_broker::TerminalTransportKind::LocalPty,
+                crate::terminal_broker::TerminalGeometry::new(80, 24),
+                crate::terminal_command::protocol::InputMode::Raw,
+            )
+            .unwrap();
+    }
+    runtime
+        .terminal_broker()
+        .attach_local_sandbox_binding(
+            "sandbox-pty",
+            crate::models::LocalSandboxPtyBinding {
+                agent_session_id: "sandbox-terminal-snapshot".into(),
+                kind: crate::agent_runtime::LocalSandboxKind::MacNono,
+                workspace_root: "/tmp/sandbox-workspace".into(),
+                policy_digest: "digest-1".into(),
+                network_mode:
+                    crate::agent_runtime::native::sandbox_proxy::SandboxNetworkMode::Blocked,
+                allowed_domains: Vec::new(),
+            },
+            None,
+        )
+        .unwrap();
+    runtime
+        .terminal_broker()
+        .attach_local_sandbox_binding(
+            "other-sandbox-pty",
+            crate::models::LocalSandboxPtyBinding {
+                agent_session_id: "other-agent".into(),
+                kind: crate::agent_runtime::LocalSandboxKind::MacNono,
+                workspace_root: "/tmp/other-sandbox-workspace".into(),
+                policy_digest: "digest-2".into(),
+                network_mode:
+                    crate::agent_runtime::native::sandbox_proxy::SandboxNetworkMode::Blocked,
+                allowed_domains: Vec::new(),
+            },
+            None,
+        )
+        .unwrap();
+
+    let rejected = runtime.followup_submission(
+        "sandbox-terminal-snapshot",
+        "rejected-question".into(),
+        "rejected-question".into(),
+        "Continue".into(),
+        Some(AgentTerminalContextSnapshot {
+            session_id: "other-sandbox-pty".into(),
+            version: 1,
+            max_lines: 200,
+            max_bytes: 32 * 1024,
+            content: "other sandbox output".into(),
+        }),
+    );
+    assert_eq!(rejected.unwrap_err(), "TERMINAL_CONTEXT_TARGET_MISMATCH");
+
+    runtime
+        .followup_submission(
+            "sandbox-terminal-snapshot",
+            "sandbox-question".into(),
+            "sandbox-question".into(),
+            "Continue".into(),
+            Some(AgentTerminalContextSnapshot {
+                session_id: "sandbox-pty".into(),
+                version: 1,
+                max_lines: 200,
+                max_bytes: 32 * 1024,
+                content: "sandbox workspace ready".into(),
+            }),
+        )
+        .unwrap();
+    runtime
+        .start("sandbox-terminal-snapshot", provider(), None)
+        .unwrap();
+    runtime
+        .await_idle("sandbox-terminal-snapshot")
+        .await
+        .unwrap();
+
+    let requests = adapter.requests.lock().unwrap();
+    assert!(requests[0].messages.iter().any(|message| matches!(
+        message,
+        ModelMessage::User { content } if content.contains("sandbox workspace ready")
+    )));
+    drop(requests);
+
+    let reloaded = AgentSessionStore::default();
+    reloaded.configure(root.path().to_path_buf()).unwrap();
+    let replayed = reloaded.snapshot("sandbox-terminal-snapshot").unwrap();
+    assert!(replayed.surface.messages.iter().any(|message| matches!(
+        message,
+        AgentSurfaceMessage::User { source, content, .. }
+            if source.producer_id == "shellspan.terminal-output.v1"
+                && source.metadata.get("sessionId").and_then(|v| v.as_str()) == Some("sandbox-pty")
+                && content.contains("sandbox workspace ready")
+    )));
+}
+
+#[test]
+fn terminal_snapshot_stays_within_max_bytes_when_redaction_expands_content() {
+    let (_root, runtime) = configured(FakeAdapter::new(vec![]));
+    create(&runtime, "terminal-snapshot-redaction-bound");
+    // Input is 24 bytes (within max_bytes = 24), but redacting `password=a`
+    // expands the text past 24 bytes unless truncated after redaction.
+    let content = "hello world\npassword=a\n$";
+    assert_eq!(content.len(), 24);
+    runtime
+        .followup_submission(
+            "terminal-snapshot-redaction-bound",
+            "question".into(),
+            "question".into(),
+            "Check output".into(),
+            Some(AgentTerminalContextSnapshot {
+                session_id: "terminal-local".into(),
+                version: 1,
+                max_lines: 200,
+                max_bytes: 24,
+                content: content.into(),
+            }),
+        )
+        .unwrap();
+    let session = runtime
+        .session("terminal-snapshot-redaction-bound")
+        .unwrap();
+    let stored = session
+        .inbox
+        .next_turn
+        .first()
+        .and_then(|item| item.terminal_context.as_ref())
+        .expect("redacted terminal snapshot is queued");
+    assert!(stored.content.len() <= 24);
+    assert!(!stored.content.contains("password=a"));
+    assert!(stored.content.contains("[REDACTED]"));
+}
+
+#[tokio::test]
 async fn request_snapshots_span_followups_and_restart_at_resume() {
     use super::super::AgentRequestSnapshotReason;
     let adapter = FakeAdapter::new(vec![reply("one", &[]), reply("two", &[])]);
