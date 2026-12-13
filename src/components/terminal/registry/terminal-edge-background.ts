@@ -35,6 +35,80 @@ function background(cell: IBufferCell | undefined, colors: TerminalColors): stri
   return inverse ? colors.foreground.css : colors.background.css;
 }
 
+const MIN_EDGE_RUN = 3;
+
+function filterIsolatedEdgeHighlights(
+  edge: string[],
+  defaultBg: string,
+  inwardBg: (index: number, depth: number) => string | undefined,
+  maxInwardDepth: number,
+  preferInwardFallback: boolean,
+): string[] {
+  const length = edge.length;
+  const minAlongRun = Math.min(MIN_EDGE_RUN, length);
+  const minInwardRun = Math.min(MIN_EDGE_RUN, maxInwardDepth);
+  let filtered: string[] | null = null;
+
+  for (let start = 0; start < length; ) {
+    const bg = edge[start];
+    let end = start + 1;
+    while (end < length && edge[end] === bg) end++;
+
+    if (bg !== defaultBg && end - start < minAlongRun) {
+      const before = start > 0 ? edge[start - 1] : undefined;
+      const beforePrev = start > 1 ? edge[start - 2] : undefined;
+      const after = end < length ? edge[end] : undefined;
+      const afterNext = end + 1 < length ? edge[end + 1] : undefined;
+
+      for (let index = start; index < end; index++) {
+        let inwardMatches = 1;
+        while (inwardMatches < minInwardRun && inwardBg(index, inwardMatches) === bg) {
+          inwardMatches++;
+        }
+        if (inwardMatches >= minInwardRun) continue;
+
+        const inward = inwardBg(index, inwardMatches);
+        const inwardNext = inwardBg(index, inwardMatches + 1);
+        const inwardContinuous = inward !== undefined && inward === inwardNext;
+        const beforeContinuous = before !== undefined && (before === after || before === beforePrev);
+        const afterContinuous = after !== undefined && after === afterNext;
+
+        let fallback: string;
+        if (preferInwardFallback) {
+          if (inwardContinuous) {
+            fallback = inward;
+          } else if (beforeContinuous) {
+            fallback = before;
+          } else if (afterContinuous) {
+            fallback = after;
+          } else {
+            fallback = inward ?? before ?? after ?? defaultBg;
+          }
+        } else if (beforeContinuous) {
+          fallback = before;
+        } else if (afterContinuous) {
+          fallback = after;
+        } else if (before !== undefined && before === inward) {
+          fallback = before;
+        } else if (after !== undefined && after === inward) {
+          fallback = after;
+        } else if (inwardContinuous) {
+          fallback = inward;
+        } else {
+          fallback = before ?? after ?? inward ?? defaultBg;
+        }
+
+        filtered ??= edge.slice();
+        filtered[index] = fallback;
+      }
+    }
+
+    start = end;
+  }
+
+  return filtered ?? edge;
+}
+
 function gradient(colors: string[], length: number, direction: string, offset = 0): string {
   const stops: string[] = [];
   let start = 0;
@@ -130,21 +204,31 @@ export function installTerminalEdgeBackground(terminal: Terminal): IDisposable {
     const bleedX = cols > 0 ? Math.min(2, innerWidth / cols / 2) : 0;
     const bleedY = rows > 0 ? Math.min(2, innerHeight / rows / 2) : 0;
     const colors = theme.colors;
+    const defaultBg = colors.background.css;
     const reusableCell = active.getNullCell();
+    const cellBg = (x: number, y: number): string | undefined => {
+      if (x < 0 || x >= cols || y < 0 || y >= rows) return undefined;
+      return background(active.getLine(active.viewportY + y)?.getCell(x, reusableCell), colors);
+    };
     const topLine = active.getLine(active.viewportY);
     const bottomLine = active.getLine(active.viewportY + rows - 1);
-    const horizontal = [
-      Array.from({ length: cols }, (_, x) => background(topLine?.getCell(x, reusableCell), colors)),
-      Array.from({ length: cols }, (_, x) => background(bottomLine?.getCell(x, reusableCell), colors)),
-    ];
-    const leftEdge = new Array<string>(rows);
-    const rightEdge = new Array<string>(rows);
+    const topRaw = Array.from({ length: cols }, (_, x) => background(topLine?.getCell(x, reusableCell), colors));
+    const bottomRaw = Array.from({ length: cols }, (_, x) => background(bottomLine?.getCell(x, reusableCell), colors));
+    const leftRaw = new Array<string>(rows);
+    const rightRaw = new Array<string>(rows);
     for (let y = 0; y < rows; y++) {
       const line = active.getLine(active.viewportY + y);
-      leftEdge[y] = background(line?.getCell(0, reusableCell), colors);
-      rightEdge[y] = background(line?.getCell(cols - 1, reusableCell), colors);
+      leftRaw[y] = background(line?.getCell(0, reusableCell), colors);
+      rightRaw[y] = background(line?.getCell(cols - 1, reusableCell), colors);
     }
-    const vertical = [leftEdge, rightEdge];
+    const horizontal = [
+      filterIsolatedEdgeHighlights(topRaw, defaultBg, (x, depth) => cellBg(x, depth), rows, false),
+      filterIsolatedEdgeHighlights(bottomRaw, defaultBg, (x, depth) => cellBg(x, rows - 1 - depth), rows, false),
+    ];
+    const vertical = [
+      filterIsolatedEdgeHighlights(leftRaw, defaultBg, (y, depth) => cellBg(depth, y), cols, true),
+      filterIsolatedEdgeHighlights(rightRaw, defaultBg, (y, depth) => cellBg(cols - 1 - depth, y), cols, true),
+    ];
     const paint = (index: number, x: number, y: number, width: number, height: number, fill: string) => {
       const w = Math.max(0, width);
       const h = Math.max(0, height);

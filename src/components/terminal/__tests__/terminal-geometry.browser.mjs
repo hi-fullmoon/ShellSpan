@@ -206,6 +206,11 @@ try {
         result.dim = terminal.buffer.active.getLine(0).getCell(0).isDim()
           && getComputedStyle(dimCell).backgroundColor === 'rgb(30, 30, 46)'
           && color('top') === getComputedStyle(dimCell).backgroundColor;
+        await write('\x1b[0m\x1b[2J\x1b[1;1H\x1b[48;2;0;170;204m{\x1b[0m\x1b[6;1H\x1b[48;2;0;170;204m}\x1b[0m');
+        const isolatedLight = color('left') === 'rgb(255, 255, 255)' && color('top') === 'rgb(255, 255, 255)';
+        await write('\x1b[0;48;2;30;30;46m\x1b[2J\x1b[1;1H\x1b[48;2;0;170;204m{\x1b[48;2;30;30;46m\x1b[6;1H\x1b[48;2;0;170;204m}\x1b[48;2;30;30;46m');
+        const isolatedDark = color('left') === 'rgb(30, 30, 46)' && color('top') === 'rgb(30, 30, 46)';
+        result.isolatedHighlight = isolatedLight && isolatedDark;
         container.style.display = 'none';
         await settle();
         result.hidden = getComputedStyle(edge('top')).display === 'none';
