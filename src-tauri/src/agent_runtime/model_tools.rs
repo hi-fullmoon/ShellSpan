@@ -113,7 +113,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "run_terminal_command".into(),
-            description: format!("Run a command on the frozen host via the selected execution surface (boundTerminal shares the real shell cwd/env/PTY; direct runs an independent proc-* process). Complete multiline scripts and heredocs require nativeScriptInput on boundTerminal. {BOUND_JOB_BACKGROUND_DESCRIPTION} No implicit direct fallback; approval and deny rules apply on both surfaces. Use write_file for generated files and read_file plus apply_patch for focused edits. Use probe_http for target-loopback HTTP. Clean up background services explicitly. Limits: 8192/2048 UTF-8 bytes (command/explanation); Child Agents share these limits.").into(),
+            description: format!("Run a command on the frozen host via the selected execution surface (boundTerminal shares the real shell cwd/env/PTY; direct runs an independent proc-* process). Complete multiline scripts and heredocs require nativeScriptInput on boundTerminal. {BOUND_JOB_BACKGROUND_DESCRIPTION} No implicit direct fallback; approval and deny rules apply on both surfaces. Cooperative terminal lifecycle is never security evidence or a sandbox. Use write_file for generated files and read_file plus apply_patch for focused edits. Use probe_http for target-loopback HTTP. Clean up background services explicitly. Limits: 8192/2048 UTF-8 bytes (command/explanation); Child Agents share these limits.").into(),
             input_schema: object_schema(
                 &["command", "explanation"],
                 json!({
