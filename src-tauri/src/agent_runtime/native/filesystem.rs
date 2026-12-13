@@ -373,8 +373,14 @@ fn validate_trash_file(call: &AgentToolCallNative) -> Result<PathBuf, String> {
     file.take(MAX_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| format!("Failed to verify trash file: {error}"))?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(
+            "trash_file digest precondition failed: file exceeds maximum verifiable size; no file was moved."
+                .into(),
+        );
+    }
     let actual_sha256 = sha256_hex(&bytes);
-    if bytes.len() as u64 > MAX_FILE_BYTES || actual_sha256 != arguments.expected_sha256 {
+    if actual_sha256 != arguments.expected_sha256 {
         return Err(format!(
             "trash_file digest precondition failed (expected {}, actual {}); no file was moved. Read the current file before requesting deletion again.",
             arguments.expected_sha256, actual_sha256
@@ -2516,8 +2522,12 @@ fn resolve_local_parent_allow_missing(
             if missing_started {
                 match component {
                     Component::Normal(part) => missing_tail.push(part.to_os_string()),
+                    Component::CurDir => {}
                     _ => return Err("Local path traversal is denied".into()),
                 }
+                continue;
+            }
+            if matches!(component, Component::CurDir) {
                 continue;
             }
             current.push(component.as_os_str());
@@ -2566,12 +2576,14 @@ fn resolve_local_parent_allow_missing(
             if missing_started {
                 match component {
                     Component::Normal(part) => missing_tail.push(part.to_os_string()),
+                    Component::CurDir => {}
                     _ => return Err("Local path traversal is denied".into()),
                 }
                 continue;
             }
             match component {
                 Component::Normal(part) => current.push(part),
+                Component::CurDir => continue,
                 _ => return Err("Local path traversal is denied".into()),
             }
             match fs::symlink_metadata(&current) {
@@ -2617,6 +2629,7 @@ fn ensure_local_parent_dirs(root: &Path, parent: &Path) -> Result<(), String> {
     for component in relative.components() {
         match component {
             Component::Normal(part) => current.push(part),
+            Component::CurDir => continue,
             _ => return Err("Local path traversal is denied".into()),
         }
         match fs::symlink_metadata(&current) {
@@ -5360,6 +5373,36 @@ mod tests {
         assert_eq!(
             fs::read_to_string(&abs_dest).unwrap(),
             "console.log('ok');\n"
+        );
+
+        // Relative path containing `.` segments (e.g. `./sub/./file.js`) also succeeds.
+        let dot_call = AgentToolCallNative {
+            request_id: "req-dot".into(),
+            call_id: "call-dot".into(),
+            tool_name: "write_file".into(),
+            arguments: json!({
+                "path": "./dot-dir/./nested/index.js",
+                "content": "module.exports = 42;\n",
+                "precondition": { "mustNotExist": true }
+            }),
+            target: target.clone(),
+            capability_id: "cap-1".into(),
+        };
+        let dot_created = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task-nested",
+            call: &dot_call,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts_path,
+            checkpoint_root: runtime_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .unwrap();
+        assert_eq!(dot_created.data["written"], true);
+        assert_eq!(
+            fs::read_to_string(canonical_root.join("dot-dir/nested/index.js")).unwrap(),
+            "module.exports = 42;\n"
         );
 
         // Regular file acting as a parent segment is rejected.
