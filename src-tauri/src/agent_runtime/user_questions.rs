@@ -672,6 +672,10 @@ impl super::AgentToolPipeline {
             pty_info.deferred_startup = None;
             pty_info.input_mode = Some(binding.input_mode);
             pty_info.native_display_binding = binding.native_display_binding;
+            pty_info.sandbox_binding = self
+                .native_engine
+                .terminal_broker()
+                .local_sandbox_binding(&session_id)?;
             let terminal = SessionSummary {
                 session_id,
                 title: state.identity.title,
@@ -715,14 +719,23 @@ impl super::AgentToolPipeline {
             return Ok(None);
         }
         let snapshot = self.sessions.snapshot(&owner)?;
-        if snapshot.ended
-            || snapshot.header.execution_surface != super::AgentExecutionSurface::BoundTerminal
-            || snapshot
-                .header
-                .target
-                .as_ref()
-                .is_none_or(|target| target.session_id != session_id)
-        {
+        let expected_terminal_id = snapshot
+            .header
+            .target
+            .as_ref()
+            .filter(|_| {
+                snapshot.header.execution_surface == super::AgentExecutionSurface::BoundTerminal
+            })
+            .map(|target| {
+                super::runtime::resolve_effective_bound_terminal_id(
+                    self.native_engine.terminal_broker(),
+                    &owner,
+                    target,
+                )
+            })
+            .transpose()?
+            .flatten();
+        if snapshot.ended || expected_terminal_id.as_deref() != Some(session_id) {
             return Ok(None);
         }
         self.sessions.read_events(&owner, |events| {
@@ -744,7 +757,7 @@ impl super::AgentToolPipeline {
         })
     }
 
-    fn commit_question_events(
+    pub(super) fn commit_question_events(
         &self,
         session_id: &str,
         mut payloads: Vec<super::AgentScopedPayload>,
@@ -771,12 +784,22 @@ impl super::AgentToolPipeline {
                 },
             });
             let header = self.sessions.snapshot(session_id)?.header;
-            if let Some(target) = header
+            if let Some(terminal_id) = header
                 .target
+                .as_ref()
                 .filter(|_| header.execution_surface == super::AgentExecutionSurface::BoundTerminal)
+                .map(|target| {
+                    super::runtime::resolve_effective_bound_terminal_id(
+                        self.native_engine.terminal_broker(),
+                        session_id,
+                        target,
+                    )
+                })
+                .transpose()?
+                .flatten()
             {
                 let publish = self.native_engine.with_terminal_manual_input(
-                    &target.session_id,
+                    &terminal_id,
                     session_id,
                     &header.task_id,
                     waiting,
@@ -1192,14 +1215,27 @@ impl super::AgentToolPipeline {
             if let Some((turn_id, step_id, _)) = question_queue(&events) {
                 if snapshot.header.execution_surface == super::AgentExecutionSurface::BoundTerminal
                 {
-                    if let Some(target) = snapshot.header.target {
+                    if let Some(terminal_id) = snapshot
+                        .header
+                        .target
+                        .as_ref()
+                        .map(|target| {
+                            super::runtime::resolve_effective_bound_terminal_id(
+                                self.native_engine.terminal_broker(),
+                                &entry.session_id,
+                                target,
+                            )
+                        })
+                        .transpose()?
+                        .flatten()
+                    {
                         if let Some(record) = records(&events).into_iter().rev().find(|record| {
                             record.identity.step_id == step_id
                                 && !record.cancelled
                                 && record.user_action().is_some()
                         }) {
                             self.native_engine.terminal_leases.with_manual_input(
-                                &target.session_id,
+                                &terminal_id,
                                 &entry.session_id,
                                 record.waiting(),
                                 || Ok(()),
