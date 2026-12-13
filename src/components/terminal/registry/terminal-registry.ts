@@ -40,6 +40,7 @@ import {
 import { formatTerminalNoticeLine, formatTerminalStatusLine, isTransportDisconnectMessage, normalizeTerminalStatusMessage, shouldDisableTerminalInput, shouldReconnectFromInput } from '@/lib/terminal/terminal';
 import { t } from '@/locales';
 import { createLogger } from '@/lib/logger';
+import { terminalWriteFailureMessageKey } from './terminal-write-failure';
 import {
   appendTerminalOutput,
   clearTerminalOutput,
@@ -519,7 +520,7 @@ class TerminalControllerImpl implements TerminalController {
     if (status === 'connected') {
       void this.writeUserInput(data, broadcast).catch((error) => {
         logger.error(`Failed to write input to session ${this.sessionId}`, error);
-        this.showWriteFailure();
+        this.showWriteFailure(error);
       });
       return;
     }
@@ -598,7 +599,7 @@ class TerminalControllerImpl implements TerminalController {
     const bytes = Uint8Array.from(data, (character) => character.charCodeAt(0) & 0xff);
     void this.writeUserBinaryInput(bytes, broadcast).catch((error) => {
       logger.error(`Failed to write binary input to session ${this.sessionId}`, error);
-      this.showWriteFailure();
+      this.showWriteFailure(error);
     });
   }
 
@@ -645,8 +646,8 @@ class TerminalControllerImpl implements TerminalController {
     };
   }
 
-  private showWriteFailure(): void {
-    const message = t('terminal.notice.writeFailedMessage');
+  private showWriteFailure(error: unknown): void {
+    const message = t(terminalWriteFailureMessageKey(error));
     const store = useToastStore.getState();
     if (!store.toasts.some(toast => toast.variant === 'error' && toast.message === message)) {
       store.addToast(message, 'error');
@@ -1494,7 +1495,7 @@ class TerminalControllerImpl implements TerminalController {
     } else {
       void this.writeUserInput(formatTerminalPasteData(this.terminal, sanitized), false).catch((error) => {
         logger.error(`Failed to write paste input to session ${this.sessionId}`, error);
-        this.showWriteFailure();
+        this.showWriteFailure(error);
       });
     }
     if (!broadcast) return;

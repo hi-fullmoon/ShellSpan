@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeAll, beforeEach, afterEach, vi } from 'vitest';
+import { describe, expect, it, beforeAll, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { TerminalSearchAddon } from '../terminal-search-addon';
@@ -11,6 +11,7 @@ import { terminalRegistry, type TerminalController } from '@/components/terminal
 import { useTerminalStore, type TerminalSession as TerminalSessionState } from '@/stores/terminalStore';
 import { useTerminalBroadcastStore } from '@/stores/terminalBroadcastStore';
 import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
+import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { agentTerminalLeaseState } from '../agent-terminal-lease-state';
 import baseCss from '../../../styles/base.css?raw';
@@ -224,6 +225,96 @@ describe('TerminalPane', () => {
     expect(container.querySelector('div.h-full.w-full.p-0')).toBeInTheDocument();
     expect(screen.queryByTestId('agent-terminal-lease-bar')).not.toBeInTheDocument();
     expect(screen.queryByTestId('agent-visible-terminal-aura')).not.toBeInTheDocument();
+  });
+
+  it('keeps the sandbox bar at a fixed header height with the workspace scope and network policy', () => {
+    const previousSettings = useAiSettingsStore.getState();
+    useAiSettingsStore.setState({ agentSandboxEnabled: true, agentSandboxNetworkMode: 'blocked', agentSandboxNetworkAllowlist: [] });
+    onTestFinished(() => useAiSettingsStore.setState(previousSettings, true));
+    const sandboxSession = makeSession({
+      host: 'local',
+      port: 0,
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-sandbox',
+          kind: 'macNono',
+          workspaceRoot: '/sandbox/workspace',
+          policyDigest: 'digest',
+          networkMode: 'blocked',
+        },
+      },
+    });
+    const view = render(<TerminalPane activeSession={sandboxSession} />);
+    const bar = view.container.querySelector('[data-terminal-sandbox-bar]');
+    expect(bar).toHaveTextContent('terminal.sandbox.bannerLabel · ai.sandboxStatus.networkBlocked');
+    expect(bar).toHaveClass('h-8', 'shrink-0', 'border-b-[0.5px]');
+    expect(bar).not.toHaveClass('py-1', 'flex-wrap');
+
+    view.rerender(<TerminalPane activeSession={{ ...sandboxSession, status: 'disconnected' }} />);
+    const restartBar = view.container.querySelector('[data-terminal-sandbox-bar]');
+    expect(restartBar).toContainElement(screen.getByRole('button', { name: 'terminal.sandbox.restart' }));
+    expect(restartBar).toHaveClass('h-8');
+  });
+
+  it('unifies fixed height and shared tooltips across terminal top status bars', async () => {
+    const previousSettings = useAiSettingsStore.getState();
+    useAiSettingsStore.setState({ agentSandboxEnabled: true, agentSandboxNetworkMode: 'devRegistries', agentSandboxNetworkAllowlist: [] });
+    onTestFinished(() => useAiSettingsStore.setState(previousSettings, true));
+    const driftedSandboxSession = makeSession({
+      host: 'local',
+      port: 0,
+      readOnly: true,
+      nativeRecoveryRequired: true,
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-sandbox',
+          kind: 'macNono',
+          workspaceRoot: '/sandbox/workspace',
+          policyDigest: 'digest',
+          networkMode: 'blocked',
+        },
+      },
+    });
+    const view = render(<TerminalPane activeSession={driftedSandboxSession} />);
+    const sandboxBar = view.container.querySelector<HTMLElement>('[data-terminal-sandbox-bar]');
+    const readOnlyBar = view.container.querySelector<HTMLElement>('[data-terminal-readonly-bar]');
+    const recoveryBar = view.container.querySelector<HTMLElement>('[data-terminal-recovery-bar]');
+
+    for (const bar of [sandboxBar, readOnlyBar, recoveryBar]) {
+      expect(bar).not.toBeNull();
+      expect(bar).toHaveClass('h-8', 'shrink-0', 'border-b-[0.5px]', 'border-border/50');
+      expect(bar).not.toHaveClass('py-1', 'flex-wrap');
+      expect(bar?.querySelector('[title]')).toBeNull();
+    }
+
+    const driftLabel = screen.getByText('terminal.sandbox.policyDriftBanner');
+    expect(driftLabel).toHaveClass('truncate');
+    await act(async () => {
+      driftLabel.focus();
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('tooltip')).toHaveTextContent('terminal.sandbox.policyDriftBanner');
+    });
+    await userEvent.keyboard('{Escape}');
+
+    view.rerender(
+      <TerminalPane
+        activeSession={makeSession({
+          integrationState: 'ready',
+          uncertainCommand: {
+            agentSessionId: 'agent-1',
+            operationId: 'op-1',
+            startObserved: true,
+          },
+        })}
+      />,
+    );
+    const foregroundBar = view.container.querySelector<HTMLElement>('[data-terminal-recovery-bar]');
+    expect(foregroundBar).toHaveClass('h-8', 'shrink-0', 'border-b-[0.5px]', 'border-border/50');
+    expect(foregroundBar).not.toHaveClass('py-1', 'flex-wrap');
+    expect(foregroundBar).toHaveTextContent('terminal.notice.foregroundProgramTakeoverRequired');
   });
 
   it('shows a floating Agent lease bar and perimeter aura while active', () => {

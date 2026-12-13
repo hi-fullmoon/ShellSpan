@@ -21,6 +21,7 @@ import {
   resolveTerminalTheme,
   terminalRegistry,
 } from '../registry/terminal-registry';
+import { terminalWriteFailureMessageKey } from '../registry/terminal-write-failure';
 import baseCss from '../../../styles/base.css?raw';
 
 // xterm + addons work in jsdom for write/buffer; fit yields 0x0 (harmless).
@@ -270,8 +271,17 @@ describe('terminalRegistry', () => {
       controller.simulateInput('x');controller.simulateInput('y');
       await act(async () => {await new Promise(resolve => setTimeout(resolve, 10));});
       expect(useToastStore.getState().toasts).toHaveLength(1);
-      expect(useToastStore.getState().toasts[0]).toMatchObject({variant: 'error', message: t('terminal.notice.writeFailedMessage')});
+      expect(useToastStore.getState().toasts[0]).toMatchObject({variant: 'error', message: t('terminal.notice.writeRecoveryRequired')});
     } finally {vi.mocked(ipc.invokeWriteSession).mockResolvedValue(undefined);}
+  });
+
+  it('maps backend PTY write rejection codes to localized user-facing copy', () => {
+    expect(terminalWriteFailureMessageKey(new Error('TERMINAL_INPUT_BLOCKED_BY_AGENT: leased')))
+      .toBe('terminal.notice.writeBlockedByAgent');
+    expect(terminalWriteFailureMessageKey(new Error('TERMINAL_INPUT_RECOVERY_REQUIRED: prompt changed')))
+      .toBe('terminal.notice.writeRecoveryRequired');
+    expect(terminalWriteFailureMessageKey(new Error('transport write failed')))
+      .toBe('terminal.notice.writeFailedMessage');
   });
 
   it('uses only backend ConPTY metadata and changes it after old output drains', async () => {

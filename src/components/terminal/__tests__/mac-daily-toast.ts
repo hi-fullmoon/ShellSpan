@@ -18,7 +18,7 @@ export async function runMacDailyToast(x:EditingContext,home:string){
  const offset=x.raw().length,before=acquired.brokerAfter.session?.nextInputSequence,attempt='TOAST_DIRECT_REJECT_'+x.token.slice(0,8);let rejection:unknown;
  try{await x.send(attempt,'actual production lease rejection');}catch(error){rejection=String(error);}
  assert(typeof rejection==='string'&&rejection.includes('TERMINAL_INPUT_BLOCKED_BY_AGENT'),'Actual production ordinary input was not refused by its lease');
- const message=t('terminal.notice.writeFailedMessage'),toastHistory:{at:number;toasts:ReturnType<typeof useToastStore.getState>['toasts']}[]=[];
+ const message=t('terminal.notice.writeBlockedByAgent'),toastHistory:{at:number;toasts:ReturnType<typeof useToastStore.getState>['toasts']}[]=[];
  assert(useToastStore.getState().toasts.length===0,'Toast feedback was already present before the rejected input');
  const stop=useToastStore.subscribe(state=>toastHistory.push({at:Date.now(),toasts:state.toasts.map(item=>({...item}))}));
  let released=false;

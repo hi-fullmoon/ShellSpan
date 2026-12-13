@@ -507,7 +507,23 @@ const TerminalPromptIndicator: React.FC<{
   </div>
 );
 
-export interface TerminalPaneProps {
+export const TERMINAL_TOP_STATUS_BAR_CLASS =
+  'flex h-8 shrink-0 items-center justify-between gap-1 border-b-[0.5px] border-border/50 bg-app-surface px-2.5 text-xs text-app-text';
+
+function TerminalStatusBarText({ text }: { readonly text: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span tabIndex={0} className="truncate" />}>
+        {text}
+      </TooltipTrigger>
+      <TooltipContent role="tooltip" side="bottom" align="start">
+        {text}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+interface TerminalPaneProps {
   activeSession: TerminalSessionState | null;
   isActive?: boolean;
   isVisible?: boolean;
@@ -1008,7 +1024,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           data-terminal-sandbox-bar
           data-sandbox-drifted={sandboxPolicyDrifted || undefined}
           data-sandbox-disabled={sandboxDisabled || undefined}
-          className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-app-border/50 bg-app-surface px-2.5 py-1 text-xs text-app-text"
+          className={TERMINAL_TOP_STATUS_BAR_CLASS}
         >
           <span className="flex min-w-0 items-center gap-1">
             {sandboxDisabled || sandboxPolicyDrifted ? (
@@ -1016,13 +1032,13 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
             ) : (
               <ShieldCheckIcon aria-hidden="true" className="size-3.5 shrink-0 text-app-success" />
             )}
-            <span className="truncate">
-              {sandboxDisabled
+            <TerminalStatusBarText
+              text={sandboxDisabled
                 ? t('terminal.sandbox.disabledBanner')
                 : sandboxPolicyDrifted
                   ? t('terminal.sandbox.policyDriftBanner')
                   : `${t('terminal.sandbox.bannerLabel')} · ${sandboxNetworkLabel}`}
-            </span>
+            />
           </span>
           <div className="flex shrink-0 items-center gap-1">
             {!sandboxDisabled && (
@@ -1045,13 +1061,18 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           </div>
         </div>
       )}
-      {activeSession?.readOnly && <div role="status" className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-app-border/50 bg-app-surface px-2.5 py-1 text-xs text-app-text">
-        <span className="flex items-center gap-1"><LockIcon aria-hidden="true" className="size-3.5 shrink-0 text-app-text-soft" />{t('terminal.inputLock.label')}</span>
-        <Button type="button" size="xs" variant="ghost" onClick={() => {
-          useTerminalStore.getState().toggleReadOnly(activeSession.sessionId);
-          focus();
-        }}>{t('terminal.inputLock.unlock')}</Button>
-      </div>}
+      {activeSession?.readOnly && (
+        <div role="status" data-terminal-readonly-bar className={TERMINAL_TOP_STATUS_BAR_CLASS}>
+          <span className="flex min-w-0 items-center gap-1">
+            <LockIcon aria-hidden="true" className="size-3.5 shrink-0 text-app-text-soft" />
+            <TerminalStatusBarText text={t('terminal.inputLock.label')} />
+          </span>
+          <Button type="button" size="xs" variant="ghost" className="shrink-0" onClick={() => {
+            useTerminalStore.getState().toggleReadOnly(activeSession.sessionId);
+            focus();
+          }}>{t('terminal.inputLock.unlock')}</Button>
+        </div>
+      )}
       {activeSession?.status === 'connected' && !activeSession.reconnecting && !activeLease && (
         activeSession.nativeRecoveryRequired
         || (
@@ -1059,9 +1080,12 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           && (activeSession.integrationState !== 'ready' || !activeSession.uncertainCommand.startObserved)
         )
       ) && (
-        <div role="status" data-terminal-recovery-bar className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-app-border/50 bg-app-surface px-2.5 py-1 text-xs text-app-text">
-          <span className="flex items-center gap-1"><TriangleAlertIcon aria-hidden="true" className="size-3.5 shrink-0 text-app-warning" />{t('terminal.notice.inputRecoveryRequired')}</span>
-          <Button type="button" size="xs" variant="ghost" onClick={() => {
+        <div role="status" data-terminal-recovery-bar className={TERMINAL_TOP_STATUS_BAR_CLASS}>
+          <span className="flex min-w-0 items-center gap-1">
+            <TriangleAlertIcon aria-hidden="true" className="size-3.5 shrink-0 text-app-warning" />
+            <TerminalStatusBarText text={t('terminal.notice.inputRecoveryRequired')} />
+          </span>
+          <Button type="button" size="xs" variant="ghost" className="shrink-0" onClick={() => {
             void reconnectSession(activeSession.sessionId);
           }}>{t('terminal.menu.reconnect')}</Button>
         </div>
@@ -1073,12 +1097,16 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         && !activeSession.foregroundHandoffActive
         && activeSession.integrationState === 'ready'
         && activeSession.uncertainCommand?.startObserved && (
-        <div role="status" data-terminal-recovery-bar className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-app-border/50 bg-app-surface px-2.5 py-1 text-xs text-app-text">
-          <span className="flex items-center gap-1"><TriangleAlertIcon aria-hidden="true" className="size-3.5 shrink-0 text-app-warning" />{t('terminal.notice.foregroundProgramTakeoverRequired')}</span>
+        <div role="status" data-terminal-recovery-bar className={TERMINAL_TOP_STATUS_BAR_CLASS}>
+          <span className="flex min-w-0 items-center gap-1">
+            <TriangleAlertIcon aria-hidden="true" className="size-3.5 shrink-0 text-app-warning" />
+            <TerminalStatusBarText text={t('terminal.notice.foregroundProgramTakeoverRequired')} />
+          </span>
           <Button
             type="button"
             size="xs"
             variant="ghost"
+            className="shrink-0"
             disabled={foregroundTakeoverPending}
             onClick={() => {
               void handleTakeoverUncertainForeground();
