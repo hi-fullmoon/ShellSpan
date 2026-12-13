@@ -2606,11 +2606,11 @@ describe('Queue mutation controller', () => {
 
     await waitFor(() => {
       const notice = container.querySelector('[data-slot="terminal-busy-notice"]');
-      expect(notice).toHaveTextContent(t('agent.executionSurface.v1.nativeSshStartupTimedOut'));
+      expect(notice).toHaveTextContent(t('agent.executionSurface.v1.nativeSshStartupTimedOutRunning'));
     });
     const runningNotice = container.querySelector('[data-slot="terminal-busy-notice"]');
     expect(runningNotice).not.toHaveTextContent(t('agent.executionSurface.v1.unavailableLockedDescription'));
-    expect(screen.getByRole('button', { name: t('agent.executionSurface.v1.switchDirect') })).toBeDisabled();
+    expect(screen.getByRole('button', { name: t('agent.executionSurface.v1.stopAndSwitchDirect') })).toBeEnabled();
     expect(screen.queryByRole('button', { name: t('ai.workspace.status.reconnect') })).not.toBeInTheDocument();
 
     act(() => publish?.(idleWithUncertainOutcome));
@@ -2619,6 +2619,140 @@ describe('Queue mutation controller', () => {
       expect(notice).toHaveTextContent(t('agent.executionSurface.v1.unavailableLockedDescription'));
     });
     expect(screen.getByRole('button', { name: t('ai.workspace.status.reconnect') })).toBeEnabled();
+  });
+
+  it('stops a running turn and switches to Direct when clicking stop-and-switch-Direct on an unavailable terminal', async () => {
+    connectedTerminal();
+    useTerminalStore.setState((state) => ({
+      sessions: state.sessions.map((session) => ({
+        ...session,
+        integrationState: 'unavailable',
+        integrationReason: 'nativeControlClosed',
+        promptReady: false,
+      })),
+    }));
+    const base = runningAgentView();
+    const runningBound: AiSessionView = {
+      ...base,
+      status: 'running',
+      summary: { ...base.summary, status: 'running' },
+      snapshot: {
+        kind: 'agent',
+        value: {
+          ...base.snapshot.value,
+          status: 'running',
+          header: { ...base.snapshot.value.header, executionSurface: 'boundTerminal' },
+        },
+      },
+    };
+    const idleBound: AiSessionView = {
+      ...runningBound,
+      status: 'idle',
+      summary: { ...runningBound.summary, status: 'idle' },
+      snapshot: {
+        kind: 'agent',
+        value: {
+          ...runningBound.snapshot.value,
+          status: 'idle',
+        },
+      },
+    };
+    let publish: ((view: AiSessionView) => void) | undefined;
+    const stop = vi.fn(async () => undefined);
+    const setExecutionSurface = vi.fn(async () => undefined);
+    const agent = adapter({
+      list: vi.fn(async () => ({ sessions: [runningBound.summary] })),
+      open: vi.fn(async () => runningBound),
+      subscribe: vi.fn((_id, listener) => {
+        publish = listener;
+        return () => undefined;
+      }),
+      stop,
+      setExecutionSurface,
+    });
+    render(<AiWorkspaceController scope="terminal" adapter={agent} />);
+
+    const button = await screen.findByRole('button', { name: t('agent.executionSurface.v1.stopAndSwitchDirect') });
+    expect(button).toBeEnabled();
+    await userEvent.click(button);
+
+    expect(stop).toHaveBeenCalledWith(runningBound.summary.id);
+    expect(setExecutionSurface).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: t('ai.workspace.terminalRecovery.stopping') })).toBeDisabled();
+
+    act(() => publish?.(idleBound));
+    await waitFor(() => {
+      expect(setExecutionSurface).toHaveBeenCalledWith(runningBound.summary.id, 'direct');
+    });
+  });
+
+  it('clears pending stop-and-switch-Direct when stop fails or uncertainNativeEffects remains after stopping', async () => {
+    connectedTerminal();
+    useTerminalStore.setState((state) => ({
+      sessions: state.sessions.map((session) => ({
+        ...session,
+        integrationState: 'unavailable',
+        integrationReason: 'nativeControlClosed',
+        promptReady: false,
+      })),
+    }));
+    const base = runningAgentView();
+    const runningBound: AiSessionView = {
+      ...base,
+      status: 'running',
+      summary: { ...base.summary, status: 'running' },
+      snapshot: {
+        kind: 'agent',
+        value: {
+          ...base.snapshot.value,
+          status: 'running',
+          header: { ...base.snapshot.value.header, executionSurface: 'boundTerminal' },
+        },
+      },
+    };
+    const idleUncertain: AiSessionView = {
+      ...runningBound,
+      status: 'idle',
+      summary: { ...runningBound.summary, status: 'idle' },
+      snapshot: {
+        kind: 'agent',
+        value: {
+          ...runningBound.snapshot.value,
+          status: 'idle',
+          uncertainNativeEffects: true,
+        },
+      },
+    };
+    let publish: ((view: AiSessionView) => void) | undefined;
+    const stop = vi.fn()
+      .mockRejectedValueOnce(new Error('stop failed'))
+      .mockResolvedValueOnce(undefined);
+    const setExecutionSurface = vi.fn(async () => undefined);
+    const agent = adapter({
+      list: vi.fn(async () => ({ sessions: [runningBound.summary] })),
+      open: vi.fn(async () => runningBound),
+      subscribe: vi.fn((_id, listener) => {
+        publish = listener;
+        return () => undefined;
+      }),
+      stop,
+      setExecutionSurface,
+    });
+    render(<AiWorkspaceController scope="terminal" adapter={agent} />);
+
+    // First attempt fails to stop: button must recover from "Stopping..." so user can retry.
+    await userEvent.click(await screen.findByRole('button', { name: t('agent.executionSurface.v1.stopAndSwitchDirect') }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: t('agent.executionSurface.v1.stopAndSwitchDirect') })).toBeEnabled();
+    });
+
+    // Second attempt stops, but uncertainNativeEffects remains: must NOT auto-switch to Direct.
+    await userEvent.click(screen.getByRole('button', { name: t('agent.executionSurface.v1.stopAndSwitchDirect') }));
+    act(() => publish?.(idleUncertain));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: t('ai.workspace.status.reconnect') })).toBeEnabled();
+    });
+    expect(setExecutionSurface).not.toHaveBeenCalled();
   });
 
   it('does not attach the active terminal reconnect button to a read-only history session from another host', async () => {

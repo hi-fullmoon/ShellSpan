@@ -114,7 +114,10 @@ export function AiWorkspaceController({
     return [...ids];
   }, [activeTerminal, focusMode, scope]);
   const activeTerminalStatus = activeTerminal?.status;
-  const nativeStartupTimedOut = activeTerminal?.integrationReason === 'nativeStartupTimedOut';
+  const activeTerminalIntegrationReason = activeTerminalStatus === 'connected'
+    ? activeTerminal?.integrationReason
+    : undefined;
+  const nativeStartupTimedOut = activeTerminalIntegrationReason === 'nativeStartupTimedOut';
   const terminalReconnecting = activeTerminal?.reconnecting ?? false;
   const activeTerminalNativeRecoveryRequired = activeTerminal?.nativeRecoveryRequired ?? false;
   const terminalRecovery = !controller.readOnlySession && terminalExecutionRecovery(controller.view);
@@ -146,12 +149,16 @@ export function AiWorkspaceController({
     || controller.composer.phase === 'stopping'
     || controller.view?.status === 'running'
     || controller.view?.status === 'waiting';
+  const switchDirectBlockedByGate = Boolean(
+    controller.view?.pendingApproval
+    || controller.view?.pendingQuestion
+    || controller.view?.pendingSkillProposal,
+  );
   const executionSurfaceLocked = modelSettingsLocked
     || (!configuringContinuation && (
       agentTurnActive
       || (controller.view
-        ? uncertainNativeEffects
-          || Boolean(controller.view.pendingApproval || controller.view.pendingQuestion || controller.view.pendingSkillProposal)
+        ? uncertainNativeEffects || switchDirectBlockedByGate
         : Boolean(controller.composer.sessionId))
     ));
   const realTerminalState = controller.realTerminalState;
@@ -162,6 +169,11 @@ export function AiWorkspaceController({
       ? realTerminalState
       : null;
   const [pendingReconnectTerminalId, setPendingReconnectTerminalId] = useState<string | null>(null);
+  const [pendingSwitchDirect, setPendingSwitchDirect] = useState<{
+    readonly terminalId: string;
+    readonly sessionId: string | null;
+  } | null>(null);
+  const activeSessionId = session?.header.sessionId ?? null;
   const reconnectActionDisabled = terminalReconnecting
     || controller.composer.phase === 'stopping'
     || Boolean(terminalRecovery && terminalRecovery.needsStop)
@@ -177,6 +189,58 @@ export function AiWorkspaceController({
   const stoppingForReconnect = Boolean(
     pendingReconnectTerminalId && pendingReconnectTerminalId === activeTerminalId,
   );
+  const canStopAndSwitchDirect = Boolean(
+    !focusMode
+    && scope === 'terminal'
+    && activeTerminalId
+    && activeSessionId
+    && controller.composer.sessionId
+    && !configuringContinuation
+    && !modelSettingsLocked
+    && !terminalNeedsRecovery
+    && controller.selectedExecutionSurface === 'boundTerminal'
+    && agentTurnActive
+    && !switchDirectBlockedByGate,
+  );
+  const stoppingForSwitchDirect = Boolean(
+    pendingSwitchDirect
+    && pendingSwitchDirect.terminalId === activeTerminalId
+    && pendingSwitchDirect.sessionId === activeSessionId,
+  );
+  const selectExecutionSurface = controller.selectExecutionSurface;
+  useEffect(() => {
+    if (!pendingSwitchDirect) return;
+    if (
+      pendingSwitchDirect.terminalId !== activeTerminalId
+      || pendingSwitchDirect.sessionId !== activeSessionId
+      || activeTerminalStatus !== 'connected'
+      || focusMode
+      || controller.selectedExecutionSurface !== 'boundTerminal'
+      || terminalNeedsRecovery
+      || controller.composer.phase === 'error'
+    ) {
+      setPendingSwitchDirect(null);
+      return;
+    }
+    if (agentTurnActive || controller.settingsBusy) return;
+    setPendingSwitchDirect(null);
+    if (executionSurfaceLocked || uncertainNativeEffects) return;
+    selectExecutionSurface('direct', { persistDefault: false });
+  }, [
+    pendingSwitchDirect,
+    activeTerminalId,
+    activeSessionId,
+    activeTerminalStatus,
+    focusMode,
+    controller.selectedExecutionSurface,
+    controller.settingsBusy,
+    controller.composer.phase,
+    terminalNeedsRecovery,
+    agentTurnActive,
+    executionSurfaceLocked,
+    uncertainNativeEffects,
+    selectExecutionSurface,
+  ]);
   useEffect(() => {
     if (!pendingReconnectTerminalId) return;
     if (
@@ -301,11 +365,17 @@ export function AiWorkspaceController({
       controller.stop();
     }
     : undefined;
+  const handleStopAndSwitchDirect = canStopAndSwitchDirect && activeTerminalId
+    ? () => {
+      if (stoppingForSwitchDirect || controller.composer.phase === 'stopping') return;
+      setPendingSwitchDirect({ terminalId: activeTerminalId, sessionId: activeSessionId });
+      controller.stop();
+    }
+    : undefined;
   const imageDraftVisible = Boolean(
     controller.imageDraft.draft?.images.length || controller.imageDraft.pendingFiles.length,
   );
   const openAiSettings = (): void => useAppStore.getState().openSettings('ai');
-  const activeSessionId = session?.header.sessionId ?? null;
   const [checkpointCount, setCheckpointCount] = useState(0);
   const [rollbackRequest, setRollbackRequest] = useState<FileCheckpointOpenRequest | null>(null);
   useEffect(() => {
@@ -462,12 +532,19 @@ export function AiWorkspaceController({
             <AgentExecutionSurfaceSelector
               surface={controller.selectedExecutionSurface}
               realTerminalState={realTerminalState}
-              nativeStartupTimedOut={activeTerminalStatus === 'connected' && nativeStartupTimedOut}
+              nativeStartupTimedOut={nativeStartupTimedOut}
+              integrationReason={activeTerminalIntegrationReason}
               glibcMismatch={controller.glibcMismatch}
               windowsPowerShell7Fallback={controller.windowsPowerShell7Fallback}
               sandboxDirectOnly={controller.sandboxDirectOnly}
               sandboxVisiblePty={controller.sandboxVisiblePty}
               disabled={executionSurfaceLocked}
+              disabledReason={agentTurnActive
+                && !configuringContinuation
+                && controller.selectedExecutionSurface === 'boundTerminal'
+                && realTerminalState === 'unavailable'
+                ? t('agent.executionSurface.runningSwitchHint')
+                : undefined}
               onSurfaceChange={controller.selectExecutionSurface}
             />
           )
@@ -527,7 +604,8 @@ export function AiWorkspaceController({
             context={controller.submissionContext}
             disabled={executionSurfaceLocked}
             state={noticeState}
-            nativeStartupTimedOut={activeTerminalStatus === 'connected' && nativeStartupTimedOut}
+            nativeStartupTimedOut={nativeStartupTimedOut}
+            integrationReason={activeTerminalIntegrationReason}
             glibcMismatch={controller.glibcMismatch}
             windowsPowerShell7Fallback={controller.windowsPowerShell7Fallback}
             focusMode={focusMode}
@@ -536,9 +614,12 @@ export function AiWorkspaceController({
             reconnectDisabled={reconnectActionDisabled}
             stopAndReconnectDisabled={terminalReconnecting || controller.composer.phase === 'stopping'}
             stoppingForReconnect={stoppingForReconnect || (canStopAndReconnect && controller.composer.phase === 'stopping')}
+            stopAndSwitchDirectDisabled={controller.composer.phase === 'stopping' || controller.settingsBusy}
+            stoppingForSwitchDirect={stoppingForSwitchDirect || (canStopAndSwitchDirect && controller.composer.phase === 'stopping')}
             onReconnectTerminal={handleReconnectTerminal}
             onStopAndReconnect={handleStopAndReconnect}
-            onSwitchDirect={focusMode || controller.selectedExecutionSurface === 'direct'
+            onStopAndSwitchDirect={handleStopAndSwitchDirect}
+            onSwitchDirect={focusMode || controller.selectedExecutionSurface === 'direct' || switchDirectBlockedByGate
               ? undefined : () => controller.selectExecutionSurface('direct', { persistDefault: false })} />
         : undefined}
       </>}

@@ -2774,13 +2774,6 @@ function extractAppActionFromToolOutput(node: ToolNode): {
   };
 }
 
-function sessionStatusBadgeVariant(
-  status: AgentSessionRuntimeStatus,
-): React.ComponentProps<typeof Badge>['variant'] {
-  if (status === 'failed') return 'destructive';
-  return 'outline';
-}
-
 function notifyAppActionToast(message: string, variant: 'info' | 'error'): void {
   const toastStore = useToastStore.getState();
   if (toastStore.toasts.some((toast) => toast.message === message && toast.variant === variant)) {
@@ -2852,18 +2845,18 @@ function AppActionInlineBar({
     }
   };
   return (
-    <div className="flex shrink-0 items-center gap-1.5" data-app-action-card="">
+    <div className="flex shrink-0 items-center gap-2" data-app-action-card="">
       {liveStatus && (
-        <Badge
-          variant={sessionStatusBadgeVariant(liveStatus)}
-          className={cn('h-5 px-1.5 text-[11px] font-normal', liveStatus !== 'failed' && 'text-muted-foreground')}
+        <span
+          className="ai-subagent-row-meta inline-flex shrink-0 items-center gap-1 whitespace-nowrap"
+          data-state={liveStatus}
           data-app-session-status={liveStatus}
         >
           {liveStatus === 'running' && (
-            <LoaderCircleIcon className="animate-spin" aria-hidden="true" />
+            <LoaderCircleIcon className="size-3 shrink-0 animate-spin" aria-hidden="true" />
           )}
           <span>{t(`ai.workspace.appAction.sessionStatus.${liveStatus}` as LocaleKey)}</span>
-        </Badge>
+        </span>
       )}
       <Button
         type="button"

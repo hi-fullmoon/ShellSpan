@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useFocusStore } from '@/stores/focusStore';
-import { ensureManagedSandboxTerminal, useSessionSandboxDomainsStore } from '@/lib/terminal/sandbox-terminal';
+import {
+  ensureManagedSandboxTerminal,
+  syncManagedSandboxTerminalTitles,
+  useSessionSandboxDomainsStore,
+} from '@/lib/terminal/sandbox-terminal';
 import { agentTerminalLeaseState, type AgentTerminalLeaseView } from '@/components/terminal/agent-terminal-lease-state';
 import { useTerminalTaskNavigation } from '@/components/terminal/agent-terminal-task-navigation';
 import { canSwitchFocusTarget } from '@/lib/ai/focus-target';
@@ -485,6 +489,16 @@ export function useAiSessionController({
   const [sessions, setSessions] = useState<readonly AiSessionSummary[]>([]);
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
+  useEffect(() => {
+    const entries: { readonly id: string; readonly title?: string | null }[] = sessions.map((item) => ({
+      id: item.id,
+      title: item.title,
+    }));
+    if (view?.summary.id) {
+      entries.push({ id: view.summary.id, title: view.summary.title });
+    }
+    syncManagedSandboxTerminalTitles(entries);
+  }, [sessions, view?.summary.id, view?.summary.title]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [sessionsError, setSessionsError] = useState<string | null>(null);
   const [archivingSessionId, setArchivingSessionId] = useState<string | null>(null);
@@ -1134,6 +1148,7 @@ export function useAiSessionController({
         ) {
           const created = await adapter.create(create);
           queue.bindSession(created.summary.id);
+          syncManagedSandboxTerminalTitles([created.summary]);
           await ensureManagedSandboxTerminal(created.summary.id, {
             insertAfterId: activeTerminalId ?? undefined,
             formatTitle: (shell) => t('terminal.sandbox.tabTitle', { shell }),

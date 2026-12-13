@@ -160,7 +160,10 @@ describe('App control tool presentation', () => {
         />,
       );
       const button = screen.getByRole('button', { name: /^Open session$/ });
-      expect(screen.getByText('Running')).toBeInTheDocument();
+      const statusEl = screen.getByText('Running').closest('[data-app-session-status="running"]');
+      expect(statusEl).not.toBeNull();
+      expect(statusEl).toHaveClass('ai-subagent-row-meta', 'gap-1');
+      expect(statusEl).not.toHaveAttribute('data-slot', 'badge');
       fireEvent.click(button);
       expect(sessionListener).toHaveBeenCalledTimes(1);
     } finally {
