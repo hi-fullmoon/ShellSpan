@@ -947,7 +947,7 @@ impl NativeToolEngine {
             return Err("WINDOWS_SANDBOX_DIRECT_REQUIRED".into());
         };
         if !is_allowed_local_sandbox_native_tool(call) {
-            return Err("WINDOWS_SANDBOX_DIRECT_REQUIRED".into());
+            return Err("LOCAL_SANDBOX_OPERATION_UNSUPPORTED".into());
         }
         crate::agent_runtime::native::windows_sandbox::Workspace::open(
             &self.checkpoint_root()?,
@@ -1015,10 +1015,12 @@ impl NativeToolEngine {
         };
         if call.tool_name == "terminal_execute" {
             if !context.bound_terminal_surface
-                || !cfg!(target_arch = "aarch64")
-                || call.arguments["background"] == true
+                || !crate::agent_runtime::LocalSandboxKind::MacNono.supports_visible_pty()
             {
                 return Err("MAC_SANDBOX_DIRECT_REQUIRED".into());
+            }
+            if call.arguments["background"] == true {
+                return Err("LOCAL_SANDBOX_OPERATION_UNSUPPORTED".into());
             }
             self.validate_mac_sandbox_visible_terminal(
                 &context.request.user_session_id,
@@ -1027,7 +1029,7 @@ impl NativeToolEngine {
                 database,
             )?;
         } else if !is_allowed_local_sandbox_native_tool(call) {
-            return Err("MAC_SANDBOX_DIRECT_REQUIRED".into());
+            return Err("LOCAL_SANDBOX_OPERATION_UNSUPPORTED".into());
         }
         let (data_dir, resource_dir) = self.mac_sandbox_paths()?;
         let network_policy =

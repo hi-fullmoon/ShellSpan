@@ -218,6 +218,22 @@ pub(crate) enum LocalSandboxKind {
     MacNono,
 }
 
+impl LocalSandboxKind {
+    pub(crate) const fn supports_visible_pty(self) -> bool {
+        match self {
+            Self::WindowsAppContainer => false,
+            Self::MacNono => cfg!(all(target_os = "macos", target_arch = "aarch64")),
+        }
+    }
+
+    pub(crate) const fn direct_required_error(self) -> &'static str {
+        match self {
+            Self::WindowsAppContainer => "WINDOWS_SANDBOX_DIRECT_REQUIRED",
+            Self::MacNono => "MAC_SANDBOX_DIRECT_REQUIRED",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", from = "AgentSessionTargetWire")]
 pub(crate) struct AgentSessionTarget {

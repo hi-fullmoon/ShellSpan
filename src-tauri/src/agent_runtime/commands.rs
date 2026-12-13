@@ -541,7 +541,7 @@ fn apply_connection_sandbox(
                 if let Some(scope) = request.capability_scope.as_mut() {
                     if scope.tool_names.iter().any(|name| !allowed(name)) {
                         rollback_created_local_sandbox(app, created_local_sandbox);
-                        return Err("WINDOWS_SANDBOX_DIRECT_REQUIRED".into());
+                        return Err("LOCAL_SANDBOX_OPERATION_UNSUPPORTED".into());
                     }
                 } else {
                     request.capability_scope = Some(super::AgentCapabilityScope {
@@ -568,7 +568,11 @@ fn apply_connection_sandbox(
             );
         }
         Some(super::LocalSandboxKind::MacNono) => {
-            if target.kind != "local" || target.target_id == "workbench-ai" {
+            if target.kind != "local"
+                || target.target_id == "workbench-ai"
+                || (request.execution_surface != super::AgentExecutionSurface::Direct
+                    && !super::LocalSandboxKind::MacNono.supports_visible_pty())
+            {
                 return Err(
                     "MAC_SANDBOX_DIRECT_REQUIRED: select a local terminal Agent session".into(),
                 );
@@ -615,7 +619,7 @@ fn apply_connection_sandbox(
                 if let Some(scope) = request.capability_scope.as_mut() {
                     if scope.tool_names.iter().any(|name| !allowed(name)) {
                         rollback_created_local_sandbox(app, created_local_sandbox);
-                        return Err("MAC_SANDBOX_DIRECT_REQUIRED".into());
+                        return Err("LOCAL_SANDBOX_OPERATION_UNSUPPORTED".into());
                     }
                 } else {
                     request.capability_scope = Some(super::AgentCapabilityScope {
@@ -700,6 +704,22 @@ pub(crate) struct LocalSandboxStatus {
     pub(crate) reason: Option<String>,
 }
 
+#[cfg(target_os = "macos")]
+fn mac_sandbox_visible_pty_available(app: &AppHandle) -> bool {
+    let shell_integration_enabled = app
+        .try_state::<AgentRuntime>()
+        .and_then(|runtime| {
+            runtime
+                .terminal_broker()
+                .effective_local_shell_integration_enabled()
+                .ok()
+        })
+        .unwrap_or(false);
+    super::LocalSandboxKind::MacNono.supports_visible_pty()
+        && shell_integration_enabled
+        && crate::terminal_command::artifacts::resource_root(app).is_ok()
+}
+
 #[tauri::command]
 pub(crate) fn agent_runtime_local_sandbox_status(app: AppHandle) -> LocalSandboxStatus {
     #[cfg(windows)]
@@ -731,8 +751,7 @@ pub(crate) fn agent_runtime_local_sandbox_status(app: AppHandle) -> LocalSandbox
         let data_dir = crate::shellspan_data_dir(&home);
         match super::native::mac_sandbox::probe_local_sandbox(&data_dir, resource_dir.as_deref()) {
             Ok(()) => {
-                let supports_visible_pty = cfg!(target_arch = "aarch64")
-                    && crate::terminal_command::artifacts::resource_root(&app).is_ok();
+                let supports_visible_pty = mac_sandbox_visible_pty_available(&app);
                 LocalSandboxStatus {
                     supported: true,
                     supports_visible_pty,
@@ -1387,15 +1406,19 @@ pub(crate) async fn agent_runtime_set_execution_surface(
             }
         }
         if let Some(target) = &snapshot.header.target {
-            if target.local_sandbox_required
-                == Some(super::event::LocalSandboxKind::WindowsAppContainer)
-            {
-                return Err("WINDOWS_SANDBOX_DIRECT_REQUIRED".into());
-            }
-            if target.local_sandbox_required == Some(super::event::LocalSandboxKind::MacNono)
-                && !cfg!(all(target_os = "macos", target_arch = "aarch64"))
-            {
-                return Err("MAC_SANDBOX_DIRECT_REQUIRED".into());
+            if let Some(kind) = target.local_sandbox_required {
+                if !kind.supports_visible_pty() {
+                    return Err(kind.direct_required_error().into());
+                }
+                #[cfg(target_os = "macos")]
+                if kind == super::event::LocalSandboxKind::MacNono
+                    && !mac_sandbox_visible_pty_available(&app)
+                {
+                    return Err(
+                        "LOCAL_SANDBOX_VISIBLE_PTY_UNAVAILABLE: managed sandbox visible terminal prerequisites are unavailable"
+                            .into(),
+                    );
+                }
             }
         }
         if let Some(target) = snapshot
