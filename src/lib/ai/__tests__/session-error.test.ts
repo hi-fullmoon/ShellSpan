@@ -20,7 +20,14 @@ describe('normalizeAiSessionError', () => {
     ['Session is already busy', 'conflict', true],
     ['Request cancelled', 'cancelled', false],
     ['Terminal session ended', 'terminal', false],
+    ['terminal Agent Session rejects followup', 'terminal', false],
     ['subagentBudgetExhausted: cumulative child budget is exhausted', 'terminal', false],
+    ['TERMINAL_CONTEXT_TARGET_MISMATCH', 'unknown', true],
+    ['TERMINAL_CONTEXT_LIMIT', 'unknown', true],
+    ['TERMINAL_CONTEXT_UNSAFE', 'unknown', true],
+    ['TERMINAL_CLOSE_IN_PROGRESS', 'unknown', true],
+    ["Terminal session 'term-1' was not found", 'unknown', true],
+    ['Operation suspended temporarily', 'unknown', true],
     ['Unexpected adapter failure', 'unknown', true],
   ] as const)('normalizes %s', (message, kind, retryable) => {
     expect(normalizeAiSessionError(new Error(message))).toEqual({ kind, message, retryable });

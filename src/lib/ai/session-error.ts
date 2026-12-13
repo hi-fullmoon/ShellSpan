@@ -55,7 +55,7 @@ export function normalizeAiSessionError(error: unknown): AiSessionError {
   if (/cancelled|canceled|abort/.test(text)) {
     return { kind: 'cancelled', message, retryable: false };
   }
-  if (/terminal|ended|completed session|closed session/.test(text)) {
+  if (/(?:^|\s)terminal (?:agent|parent|child|fleet|state|status)|\bended\b|completed session|closed session/.test(text)) {
     return { kind: 'terminal', message, retryable: false };
   }
   return { kind: 'unknown', message, retryable: true };
