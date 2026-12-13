@@ -542,6 +542,22 @@ function localizedAppControlSummary(
   return null;
 }
 
+function isPreparationValidationFailure(node: ToolNode): boolean {
+  if (node.state !== 'rejected' || node.approval?.status === 'rejected') return false;
+  const outputRecord = asRecord(node.output);
+  if (firstString(outputRecord, ['code']) !== 'TOOL_PREPARATION_REJECTED') return false;
+  const diagnostic = `${node.error ?? ''} ${node.summary ?? ''}`.toLowerCase();
+  if (
+    diagnostic.includes('agent_critical_operation_denied')
+    || diagnostic.includes('policy_denied')
+    || diagnostic.includes('traversal is denied')
+    || diagnostic.includes('escapes the frozen root')
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function toolDisplaySummary(node: ToolNode, t: ReturnType<typeof useI18n>['t']): string {
   if (node.recoveredByToolKey) return t('ai.workspace.tool.recoveredSummary');
   if (node.state === 'uncertain') return t('ai.workspace.tool.uncertain');
@@ -561,7 +577,7 @@ export function toolDisplaySummary(node: ToolNode, t: ReturnType<typeof useI18n>
     const inputSummary = toolInputSummary(node, variant)
       ?? (node.state === 'rejected' ? node.approval?.prompt?.split('\n')[0] : undefined);
     if (inputSummary) return inputSummary;
-    return t(node.state === 'rejected'
+    return t(node.state === 'rejected' && !isPreparationValidationFailure(node)
       ? 'ai.workspace.tool.rejected' : 'ai.workspace.tool.failureSummary');
   }
   return raw === 'Agent orchestration' ? t('ai.workspace.tool.title.orchestration') : raw;
@@ -610,6 +626,8 @@ function toolTitle(
 ): string {
   if (node.name === 'skill' || node.nativeName === 'skill') return t('ai.workspace.tool.title.skill');
   if (node.name === 'propose_skill' || node.nativeName === 'propose_skill') return t('ai.workspace.tool.title.proposeSkill');
+  if (node.name === 'ask_user_question' || node.nativeName === 'ask_user_question') return t('ai.workspace.question.historyTitle');
+  if (node.name === 'request_user_action' || node.nativeName === 'request_user_action') return t('ai.workspace.question.actionHistoryTitle');
   if (node.name === 'app_inspect' || node.nativeName === 'app_inspect') return t('ai.workspace.tool.title.appInspect');
   if (node.name === 'app_navigate' || node.nativeName === 'app_navigate') return t('ai.workspace.tool.title.appNavigate');
   if (node.name === 'app_propose_action' || node.nativeName === 'app_propose_action') return t('ai.workspace.tool.title.appPropose');
@@ -2892,8 +2910,19 @@ function StandardAiToolRow({
   const setOpen = (next: boolean) => setDisclosure({ open: next, recoveryKey: node.recoveredByToolKey });
   const subagentAction = subagentToolAction(node.name, node.nativeName);
   const subagentContext = subagentAction ? use(AiSubagentContext) : null;
-  const Icon = subagentAction ? BotIcon : node.name === 'trash_file' ? Trash2Icon : iconFor(variant);
-  const stateKey = `ai.workspace.tool.${node.state}` as LocaleKey;
+  const isQuestionTool = node.name === 'ask_user_question'
+    || node.nativeName === 'ask_user_question'
+    || node.name === 'request_user_action'
+    || node.nativeName === 'request_user_action';
+  const Icon = subagentAction
+    ? BotIcon
+    : node.name === 'trash_file'
+      ? Trash2Icon
+      : isQuestionTool
+        ? CircleHelpIcon
+        : iconFor(variant);
+  const displayState = isPreparationValidationFailure(node) ? 'failed' : node.state;
+  const stateKey = `ai.workspace.tool.${displayState}` as LocaleKey;
   const subagentSummary = (subagentAction === 'inspect' || subagentAction === 'cancel')
     && !node.recoveredByToolKey
     && node.state !== 'uncertain'
