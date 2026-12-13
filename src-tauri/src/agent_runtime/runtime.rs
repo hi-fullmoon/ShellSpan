@@ -311,6 +311,24 @@ impl Drop for CheckpointRestoreGuard {
     }
 }
 
+/// Resolves the terminal transport that an Agent turn is allowed to lock.
+/// macOS sandbox (`MacNono`) sessions execute visible commands exclusively in
+/// their managed sandbox PTY and must never lock the source host terminal.
+pub(super) fn resolve_effective_bound_terminal_id(
+    broker: &crate::terminal_broker::TerminalSessionBroker,
+    agent_session_id: &str,
+    target: &super::AgentSessionTarget,
+) -> Result<Option<String>, String> {
+    if target.local_sandbox_required == Some(super::event::LocalSandboxKind::MacNono) {
+        return Ok(broker
+            .active_sandbox_transports_for_agent(agent_session_id)?
+            .into_iter()
+            .next()
+            .map(|(transport_id, _)| transport_id));
+    }
+    Ok(Some(target.session_id.clone()))
+}
+
 fn terminal_turn_ancestors(
     sessions: &AgentSessionStore,
     snapshot: &AgentSessionSnapshot,
@@ -916,6 +934,14 @@ impl AgentRuntime {
             .observe_terminal_raw_output(session_id, bytes)
     }
 
+    pub(super) fn effective_bound_terminal_id(
+        &self,
+        agent_session_id: &str,
+        target: &super::AgentSessionTarget,
+    ) -> Result<Option<String>, String> {
+        resolve_effective_bound_terminal_id(self.terminal_broker(), agent_session_id, target)
+    }
+
     pub(crate) fn terminal_broker(&self) -> &crate::terminal_broker::TerminalSessionBroker {
         self.native_engine.terminal_broker()
     }
@@ -1518,20 +1544,63 @@ impl AgentRuntime {
                         == super::AgentExecutionSurface::BoundTerminal
                     {
                         if let Some(target) = &snapshot.header.target {
-                            if native_engine.terminal_turn_owner(&target.session_id).ok().flatten().as_deref() != Some(&event.session_id) {
-                                if let Err(error) = native_engine.release_terminal_turn(&event.session_id) {
-                                    log::warn!("Failed to clear previous Agent terminal turn guard: {error}");
+                            let effective_terminal = match resolve_effective_bound_terminal_id(
+                                native_engine.terminal_broker(),
+                                &event.session_id,
+                                target,
+                            ) {
+                                Ok(terminal_id) => terminal_id,
+                                Err(error) => {
+                                    log::warn!(
+                                        "Failed to resolve Agent terminal for the turn: {error}"
+                                    );
+                                    None
                                 }
-                            }
-                            let admitted = terminal_turn_ancestors(&sessions, &snapshot).and_then(|ancestors| {
-                                if ancestors.is_empty() {
-                                    native_engine.begin_terminal_turn(&target.session_id, &event.session_id)
-                                } else {
-                                    native_engine.begin_delegated_terminal_turn(&target.session_id, &event.session_id, &ancestors)
+                            };
+                            if let Some(terminal_id) = effective_terminal {
+                                if native_engine
+                                    .terminal_turn_owner(&terminal_id)
+                                    .ok()
+                                    .flatten()
+                                    .as_deref()
+                                    != Some(&event.session_id)
+                                {
+                                    if let Err(error) =
+                                        native_engine.release_terminal_turn(&event.session_id)
+                                    {
+                                        log::warn!(
+                                            "Failed to clear previous Agent terminal turn guard: {error}"
+                                        );
+                                    }
                                 }
-                            });
-                            if let Err(error) = admitted {
-                                log::warn!("Failed to lock Agent terminal for the turn: {error}");
+                                let admitted =
+                                    terminal_turn_ancestors(&sessions, &snapshot).and_then(
+                                        |ancestors| {
+                                            if ancestors.is_empty() {
+                                                native_engine.begin_terminal_turn(
+                                                    &terminal_id,
+                                                    &event.session_id,
+                                                )
+                                            } else {
+                                                native_engine.begin_delegated_terminal_turn(
+                                                    &terminal_id,
+                                                    &event.session_id,
+                                                    &ancestors,
+                                                )
+                                            }
+                                        },
+                                    );
+                                if let Err(error) = admitted {
+                                    log::warn!(
+                                        "Failed to lock Agent terminal for the turn: {error}"
+                                    );
+                                }
+                            } else if let Err(error) =
+                                native_engine.release_terminal_turn(&event.session_id)
+                            {
+                                log::warn!(
+                                    "Failed to clear previous Agent terminal turn guard: {error}"
+                                );
                             }
                         }
                     }
@@ -1882,10 +1951,18 @@ impl AgentRuntime {
                         return Err(code.into());
                     }
                 }
-                if self.native_engine.has_terminal_lease(&target.session_id)? {
-                    return Err(
-                        "EXECUTION_SURFACE_BUSY: wait for the terminal lease to be released".into(),
-                    );
+                if let Some(effective_terminal_id) =
+                    self.effective_bound_terminal_id(session_id, target)?
+                {
+                    if self
+                        .native_engine
+                        .has_terminal_lease(&effective_terminal_id)?
+                    {
+                        return Err(
+                            "EXECUTION_SURFACE_BUSY: wait for the terminal lease to be released"
+                                .into(),
+                        );
+                    }
                 }
             }
             if snapshot.header.execution_surface != surface {
@@ -2200,17 +2277,10 @@ impl AgentRuntime {
         let Some(target) = snapshot.header.target else {
             return Ok(None);
         };
-        let effective_terminal_id =
-            if target.local_sandbox_required == Some(super::event::LocalSandboxKind::MacNono) {
-                self.terminal_broker()
-                    .active_sandbox_transports_for_agent(session_id)?
-                    .into_iter()
-                    .next()
-                    .map(|(transport_id, _)| transport_id)
-                    .unwrap_or_else(|| target.session_id.clone())
-            } else {
-                target.session_id.clone()
-            };
+        let Some(effective_terminal_id) = self.effective_bound_terminal_id(session_id, &target)?
+        else {
+            return Ok(None);
+        };
         if self.terminal_turn_owner(&effective_terminal_id)?.as_deref() == Some(session_id) {
             return Ok(None);
         }
@@ -2244,17 +2314,10 @@ impl AgentRuntime {
         let Some(target) = snapshot.header.target else {
             return Ok(());
         };
-        let effective_terminal_id =
-            if target.local_sandbox_required == Some(super::event::LocalSandboxKind::MacNono) {
-                self.terminal_broker()
-                    .active_sandbox_transports_for_agent(session_id)?
-                    .into_iter()
-                    .next()
-                    .map(|(transport_id, _)| transport_id)
-                    .unwrap_or_else(|| target.session_id.clone())
-            } else {
-                target.session_id.clone()
-            };
+        let Some(effective_terminal_id) = self.effective_bound_terminal_id(session_id, &target)?
+        else {
+            return Ok(());
+        };
         let Some(owner) = self.terminal_turn_owner(&effective_terminal_id)? else {
             return Ok(());
         };

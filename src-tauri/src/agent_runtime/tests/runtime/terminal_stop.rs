@@ -355,3 +355,233 @@ async fn failed_child_native_stop_still_cancels_parent_and_sibling() {
         AgentSessionStatus::Cancelled
     );
 }
+
+#[test]
+fn mac_nono_turn_and_manual_handoff_never_lock_source_host_terminal() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = AgentRuntimeBuilder::new().build();
+    runtime.configure(root.path().to_path_buf()).unwrap();
+    runtime.set_event_publisher(Arc::new(|_| {})).unwrap();
+    runtime
+        .create_session(
+            serde_json::from_value(json!({
+                "sessionId": "mac-sandbox",
+                "taskId": "task-mac-sandbox",
+                "goal": "Run sandboxed checks without locking host terminal",
+                "target": {
+                    "kind": "local",
+                    "targetId": "host-zsh",
+                    "sessionId": "host-zsh",
+                    "cwd": "/tmp/sandbox-workspace",
+                    "localRoot": "/tmp/sandbox-workspace",
+                    "localSandboxRequired": "macNono",
+                },
+                "executionSurface": "boundTerminal",
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    runtime
+        .start("mac-sandbox", local_model_provider(), None)
+        .unwrap();
+
+    // Without a managed sandbox PTY open yet, reservation and TurnStart must not
+    // fall back to locking the unsandboxed host terminal.
+    assert!(runtime
+        .reserve_terminal_submission("mac-sandbox", "sub-1", false)
+        .unwrap()
+        .is_none());
+    assert_eq!(runtime.terminal_turn_owner("host-zsh").unwrap(), None);
+
+    runtime
+        .sessions
+        .append(
+            "mac-sandbox",
+            Some("turn-1".into()),
+            None,
+            AgentSessionEventPayload::TurnStart,
+        )
+        .unwrap();
+    assert_eq!(runtime.terminal_turn_owner("host-zsh").unwrap(), None);
+
+    // Asking and completing a manual user action must not attach a turn guard to
+    // the unsandboxed host terminal either.
+    runtime
+        .tools
+        .commit_question_events("mac-sandbox", vec![], Some(true))
+        .unwrap();
+    assert_eq!(runtime.terminal_turn_owner("host-zsh").unwrap(), None);
+    assert_eq!(
+        runtime
+            .native_engine
+            .terminal_leases
+            .manual_input_owner("host-zsh")
+            .unwrap(),
+        None
+    );
+
+    runtime
+        .tools
+        .commit_question_events("mac-sandbox", vec![], Some(false))
+        .unwrap();
+    assert_eq!(runtime.terminal_turn_owner("host-zsh").unwrap(), None);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_nono_turn_and_manual_handoff_lock_only_managed_sandbox_pty() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = AgentRuntimeBuilder::new().build();
+    runtime.configure(root.path().to_path_buf()).unwrap();
+    runtime.set_event_publisher(Arc::new(|_| {})).unwrap();
+    runtime
+        .create_session(
+            serde_json::from_value(json!({
+                "sessionId": "mac-sandbox",
+                "taskId": "task-mac-sandbox",
+                "goal": "Run sandboxed checks in managed sandbox PTY",
+                "target": {
+                    "kind": "local",
+                    "targetId": "host-zsh",
+                    "sessionId": "host-zsh",
+                    "cwd": "/tmp/sandbox-workspace",
+                    "localRoot": "/tmp/sandbox-workspace",
+                    "localSandboxRequired": "macNono",
+                },
+                "executionSurface": "boundTerminal",
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    runtime
+        .start("mac-sandbox", local_model_provider(), None)
+        .unwrap();
+
+    runtime
+        .attach_native_terminal_transport(
+            "host-zsh",
+            None,
+            crate::terminal_broker::TerminalTransportKind::LocalPty,
+            crate::terminal_broker::TerminalGeometry::new(80, 24),
+            crate::terminal_command::protocol::InputMode::Raw,
+        )
+        .unwrap();
+    runtime
+        .attach_native_terminal_transport(
+            "sandbox-zsh",
+            None,
+            crate::terminal_broker::TerminalTransportKind::LocalPty,
+            crate::terminal_broker::TerminalGeometry::new(80, 24),
+            crate::terminal_command::protocol::InputMode::Raw,
+        )
+        .unwrap();
+    runtime
+        .terminal_broker()
+        .attach_local_sandbox_binding(
+            "sandbox-zsh",
+            crate::models::LocalSandboxPtyBinding {
+                agent_session_id: "mac-sandbox".into(),
+                kind: crate::agent_runtime::LocalSandboxKind::MacNono,
+                workspace_root: "/tmp/sandbox-workspace".into(),
+                policy_digest: "digest-1".into(),
+                network_mode:
+                    crate::agent_runtime::native::sandbox_proxy::SandboxNetworkMode::Blocked,
+                allowed_domains: Vec::new(),
+            },
+            None,
+        )
+        .unwrap();
+
+    let mut reservation = runtime
+        .reserve_terminal_submission("mac-sandbox", "sub-1", false)
+        .unwrap()
+        .expect("managed sandbox PTY should be reserved");
+    reservation.committed = true;
+    drop(reservation);
+    assert_eq!(runtime.terminal_turn_owner("host-zsh").unwrap(), None);
+    assert_eq!(
+        runtime
+            .terminal_turn_owner("sandbox-zsh")
+            .unwrap()
+            .as_deref(),
+        Some("mac-sandbox")
+    );
+
+    // TurnStart must keep locking only the managed sandbox PTY, never host-zsh.
+    runtime
+        .sessions
+        .append(
+            "mac-sandbox",
+            Some("turn-1".into()),
+            None,
+            AgentSessionEventPayload::TurnStart,
+        )
+        .unwrap();
+    assert_eq!(runtime.terminal_turn_owner("host-zsh").unwrap(), None);
+    assert_eq!(
+        runtime
+            .terminal_turn_owner("sandbox-zsh")
+            .unwrap()
+            .as_deref(),
+        Some("mac-sandbox")
+    );
+
+    // Manual action toggles manual_input on sandbox-zsh and never locks host-zsh.
+    runtime
+        .tools
+        .commit_question_events("mac-sandbox", vec![], Some(true))
+        .unwrap();
+    assert_eq!(runtime.terminal_turn_owner("host-zsh").unwrap(), None);
+    assert_eq!(
+        runtime
+            .native_engine
+            .terminal_leases
+            .manual_input_owner("sandbox-zsh")
+            .unwrap()
+            .as_deref(),
+        Some("mac-sandbox")
+    );
+    assert_eq!(
+        runtime
+            .native_engine
+            .terminal_leases
+            .manual_input_owner("host-zsh")
+            .unwrap(),
+        None
+    );
+
+    runtime
+        .tools
+        .commit_question_events("mac-sandbox", vec![], Some(false))
+        .unwrap();
+    assert_eq!(runtime.terminal_turn_owner("host-zsh").unwrap(), None);
+    assert_eq!(
+        runtime
+            .terminal_turn_owner("sandbox-zsh")
+            .unwrap()
+            .as_deref(),
+        Some("mac-sandbox")
+    );
+    assert_eq!(
+        runtime
+            .native_engine
+            .terminal_leases
+            .manual_input_owner("sandbox-zsh")
+            .unwrap(),
+        None
+    );
+
+    runtime
+        .sessions
+        .append(
+            "mac-sandbox",
+            Some("turn-1".into()),
+            None,
+            AgentSessionEventPayload::TurnEnd {
+                reason: "completed".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(runtime.terminal_turn_owner("sandbox-zsh").unwrap(), None);
+    assert_eq!(runtime.terminal_turn_owner("host-zsh").unwrap(), None);
+}
