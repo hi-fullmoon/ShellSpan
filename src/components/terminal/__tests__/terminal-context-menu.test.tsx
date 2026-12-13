@@ -1067,4 +1067,48 @@ describe('TerminalContextMenu', () => {
 
     expect(screen.getByText('terminal.tab.closeBelowConfirmTitle')).toBeInTheDocument();
   });
+
+  it('scopes close-others and close-to-right to the same regular/sandbox bucket', async () => {
+    addSession('r1', 'Regular 1');
+    addSession('r2', 'Regular 2');
+    useTerminalStore.getState().addSession({
+      sessionId: 'sb1',
+      title: 'Sandbox 1',
+      host: 'local',
+      port: 0,
+      username: 'demo',
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-1',
+          kind: 'macNono',
+          workspaceRoot: '/tmp/ws-1',
+          policyDigest: 'd1',
+          networkMode: 'blocked',
+        },
+      },
+    });
+    const regularTarget = useTerminalStore.getState().sessions.find((s) => s.sessionId === 'r1')!;
+
+    render(
+      <TerminalContextMenu
+        open
+        x={10}
+        y={10}
+        session={regularTarget}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByText('terminal.tab.closeOthers'));
+    const dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).getByText('Regular 2')).toBeInTheDocument();
+    expect(within(dialog).queryByText('Sandbox 1')).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(within(dialog).getByText('common.close'));
+    });
+
+    expect(useTerminalStore.getState().sessions.map((s) => s.sessionId)).toEqual(['r1', 'sb1']);
+  });
 });

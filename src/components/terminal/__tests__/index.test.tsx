@@ -954,7 +954,7 @@ describe('Terminal', () => {
     expect(divider).not.toHaveClass('bg-app-border/15');
   });
 
-  it('renders a unified left/right side tab bar and groups split panes without per-pane tab strips', () => {
+  it('renders a unified left side tab bar and groups split panes without per-pane tab strips', () => {
     ['s1', 's2', 's3'].forEach((sessionId) => {
       useTerminalStore.getState().addSession({
         sessionId, title: `Server ${sessionId}`, host: 'h', port: 22, username: 'u',
@@ -982,14 +982,6 @@ describe('Terminal', () => {
     paneHeaders.forEach((header) => expect(header).toHaveClass('h-8'));
     expect(container.querySelector('[data-terminal-side-tab-header]')).toHaveClass('h-8');
     expect(container.querySelectorAll('[data-terminal-side-group]')).toHaveLength(2);
-
-    // Switching tab position to right keeps split panes intact and flips layout direction
-    act(() => {
-      useAppStore.getState().setTerminalTabPosition('right');
-    });
-    expect(container.querySelector('[data-terminal-workspace-body]')).toHaveClass('flex-row-reverse');
-    expect(container.querySelector('[data-terminal-side-tab-bar="right"]')).toBeInTheDocument();
-    expect(screen.getAllByTestId('terminal-pane')).toHaveLength(2);
 
     // Clicking a tab in the other split group focuses that group and activates the session
     const s2Tab = screen.getByRole('tab', { name: 'Server s2' });

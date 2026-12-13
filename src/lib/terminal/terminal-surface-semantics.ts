@@ -50,6 +50,31 @@ export function windowsPowerShell7Unavailable(
   return null;
 }
 
+export type TerminalIntegrationUnavailableKind =
+  | 'startupTimedOut'
+  | 'controlClosed'
+  | 'unsupportedShell'
+  | 'capabilityUnavailable';
+
+export function terminalIntegrationUnavailableKind(
+  reason: string | undefined,
+): TerminalIntegrationUnavailableKind | null {
+  switch (reason) {
+    case 'nativeStartupTimedOut':
+      return 'startupTimedOut';
+    case 'nativeControlClosed':
+    case 'controlChannelClosed':
+      return 'controlClosed';
+    case 'unsupportedShell':
+      return 'unsupportedShell';
+    case 'nativeCapabilityMissing':
+    case 'nativeProfileMismatch':
+      return 'capabilityUnavailable';
+    default:
+      return null;
+  }
+}
+
 export interface TerminalSurfacePresentation {
   /** Overall state shown for the currently selected execution surface. */
   readonly state: TerminalSurfacePresentationState;

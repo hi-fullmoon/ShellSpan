@@ -541,6 +541,17 @@ describe('TerminalPane', () => {
     expect(screen.getByRole('button', { name: 'terminal.agentLease.takeover' })).toBeEnabled();
   });
 
+  it('shows visibleCommandUnavailable instead of visibleCommandLabel when terminal integration is unavailable', () => {
+    setAgentLease({ terminalOwned: false });
+    render(<TerminalPane activeSession={makeSession({ integrationState: 'unavailable' })} />);
+
+    const bar = screen.getByTestId('agent-terminal-lease-bar');
+    expect(bar).toHaveTextContent('terminal.agentLease.turnRunning');
+    expect(bar).toHaveTextContent('terminal.agentLease.visibleCommandUnavailable');
+    expect(bar).not.toHaveTextContent('terminal.agentLease.visibleCommandLabel');
+    expect(screen.getByTestId('agent-terminal-lease-identity')).toHaveClass('text-app-warning');
+  });
+
   it('reports takeover failure once through a toast without replacing the lease hint', () => {
     setAgentLease({ takeoverFailed: true });
     render(<TerminalPane activeSession={makeSession()} />);

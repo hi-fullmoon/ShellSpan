@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   resolveTerminalSurfacePresentation,
   terminalConnectionPresentationState,
+  terminalIntegrationUnavailableKind,
   windowsPowerShell7Unavailable,
 } from '../terminal-surface-semantics';
 
@@ -68,5 +69,16 @@ describe('terminal surface semantics', () => {
     expect(windowsPowerShell7Unavailable('nativeProfileMismatch')).toBeNull();
     expect(windowsPowerShell7Unavailable('remoteGlibcTooOld:2.27:2.28')).toBeNull();
     expect(windowsPowerShell7Unavailable(undefined)).toBeNull();
+  });
+
+  it('classifies integration unavailable reasons consistently', () => {
+    expect(terminalIntegrationUnavailableKind('nativeStartupTimedOut')).toBe('startupTimedOut');
+    expect(terminalIntegrationUnavailableKind('nativeControlClosed')).toBe('controlClosed');
+    expect(terminalIntegrationUnavailableKind('controlChannelClosed')).toBe('controlClosed');
+    expect(terminalIntegrationUnavailableKind('unsupportedShell')).toBe('unsupportedShell');
+    expect(terminalIntegrationUnavailableKind('nativeCapabilityMissing')).toBe('capabilityUnavailable');
+    expect(terminalIntegrationUnavailableKind('nativeProfileMismatch')).toBe('capabilityUnavailable');
+    expect(terminalIntegrationUnavailableKind('remoteBoundTerminalDisabled')).toBeNull();
+    expect(terminalIntegrationUnavailableKind(undefined)).toBeNull();
   });
 });
