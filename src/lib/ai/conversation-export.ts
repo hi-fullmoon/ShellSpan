@@ -1,3 +1,4 @@
+import type { UserActionResponse } from '@/types/agent-question';
 import type { AiConversationNode, AiQuestionNode } from './conversation-node';
 import { decodeDocumentMessage } from './document-message';
 
@@ -9,14 +10,22 @@ export interface ConversationExportOptions {
   readonly questionLabel?: string;
   readonly answerLabel?: string;
   readonly cancelledLabel?: string;
+  readonly actionStatusLabels?: Partial<Record<UserActionResponse, string>>;
 }
+
+const DEFAULT_ACTION_STATUS_LABELS: Record<UserActionResponse, string> = {
+  completed: 'Completed',
+  change_plan: 'Plan updated',
+  cancelled: 'Cancelled',
+};
 
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 const ATX_HEADING_RE = /^(#{1,6})([ \t]+.*)$/;
 
 /** Shift ATX headings outside fenced code blocks so message headings stay nested under H2 turns. */
 export function shiftMarkdownHeadings(markdown: string, minHeadingLevel = 3): string {
-  const lines = markdown.split('\n');
+  const normalized = markdown.replace(/\r\n?/g, '\n');
+  const lines = normalized.split('\n');
   let activeFence: { char: string; length: number } | null = null;
   let minFound = Infinity;
 
@@ -40,7 +49,7 @@ export function shiftMarkdownHeadings(markdown: string, minHeadingLevel = 3): st
   }
 
   if (!Number.isFinite(minFound) || minFound >= minHeadingLevel) {
-    return markdown;
+    return normalized;
   }
 
   const shift = minHeadingLevel - minFound;
@@ -72,6 +81,7 @@ function formatQuestionSection(
   questionLabel: string,
   answerLabel: string,
   cancelledLabel: string,
+  actionStatusLabels: Partial<Record<UserActionResponse, string>>,
 ): string | null {
   const { question } = node;
   if (question.status === 'pending') return null;
@@ -105,8 +115,10 @@ function formatQuestionSection(
   }
 
   if (question.actionResponse) {
+    const statusLabel = actionStatusLabels[question.actionResponse]
+      ?? DEFAULT_ACTION_STATUS_LABELS[question.actionResponse];
     const note = question.actionNote?.trim();
-    lines.push(note ? `- ${answerLabel}: ${question.actionResponse} (${note})` : `- ${answerLabel}: ${question.actionResponse}`);
+    lines.push(note ? `- ${answerLabel}: ${statusLabel} (${note})` : `- ${answerLabel}: ${statusLabel}`);
   } else if (question.status === 'cancelled') {
     lines.push(`- ${cancelledLabel}`);
   }
@@ -124,6 +136,7 @@ export function formatConversationMarkdown({
   questionLabel = 'Question',
   answerLabel = 'Answer',
   cancelledLabel = 'Cancelled',
+  actionStatusLabels = DEFAULT_ACTION_STATUS_LABELS,
 }: ConversationExportOptions): string {
   const sections: string[] = [];
   const heading = title.trim();
@@ -142,7 +155,7 @@ export function formatConversationMarkdown({
         continue;
       }
       if (node.kind === 'question') {
-        const section = formatQuestionSection(node, questionLabel, answerLabel, cancelledLabel);
+        const section = formatQuestionSection(node, questionLabel, answerLabel, cancelledLabel, actionStatusLabels);
         if (section) sections.push(section);
         continue;
       }

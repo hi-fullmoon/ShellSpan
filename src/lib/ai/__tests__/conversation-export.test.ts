@@ -183,5 +183,54 @@ describe('conversation-export', () => {
     });
     expect(md).toContain('## AI 助手消息\n\nDone.\n\n### 交付物');
     expect(md).not.toContain('\n## 交付物');
+
+    // CRLF line endings also shift headings cleanly without breaking fenced code blocks.
+    const crlfShifted = shiftMarkdownHeadings('## 交付物\r\n\r\n```sh\r\n# keep\r\n```\r\n');
+    expect(crlfShifted).toContain('### 交付物');
+    expect(crlfShifted).toContain('# keep');
+  });
+
+  it('localizes user action responses instead of exposing raw enum values', () => {
+    const md = formatConversationMarkdown({
+      title: 'Action Export',
+      nodes: [
+        {
+          ...base,
+          kind: 'question',
+          key: 'q:action',
+          question: {
+            identity: {
+              sessionId: 'sess-1',
+              turnId: 'turn-1',
+              stepId: 'step-1',
+              requestId: 'req-1',
+              callId: 'call-a1',
+              questionRequestId: 'qreq-a1',
+            },
+            questions: [
+              { id: 'act', header: '手动操作', question: '请先安装依赖', multi_select: false },
+            ],
+            status: 'answered',
+            answers: [],
+            actionResponse: 'change_plan',
+            actionNote: '无 sudo 权限',
+            firstSeq: 1,
+            lastSeq: 2,
+            timestamp: '2026-11-22T12:00:01.000Z',
+          },
+        },
+      ],
+      userLabel: '你的消息',
+      assistantLabel: 'AI 助手消息',
+      questionLabel: '提问',
+      answerLabel: '你的回答',
+      actionStatusLabels: {
+        completed: '已完成',
+        change_plan: '已调整方案',
+        cancelled: '已取消',
+      },
+    });
+    expect(md).toContain('- 你的回答: 已调整方案 (无 sudo 权限)');
+    expect(md).not.toContain('change_plan');
   });
 });
