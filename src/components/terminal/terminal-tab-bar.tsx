@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, type WheelEvent as ReactWheelEvent } from 'react';
+import React, { useEffect, useMemo, useRef, useState, type WheelEvent as ReactWheelEvent } from 'react';
 import {
   DndContext,
   type DragEndEvent,
@@ -16,13 +16,15 @@ import { CSS } from '@dnd-kit/utilities';
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/hooks/useI18n';
-import { useAppStore } from '@/stores/appStore';
+import { usePlatform } from '@/hooks/usePlatform';
+import { getShortcutKeys } from '@/lib/shortcuts';
+import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { Button } from '@/components/ui/button';
 import { Kbd } from '@/components/ui/kbd';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { CircleDotIcon, Link2Icon, LockIcon, Minimize2Icon, PinIcon, RadioTowerIcon, ShieldCheckIcon, XIcon } from 'lucide-react';
+import { CircleDotIcon, Link2Icon, LockIcon, Minimize2Icon, PinIcon, PlusIcon, RadioTowerIcon, XIcon } from 'lucide-react';
 import { TrackpadSafePointerSensor } from '@/lib/trackpad-safe-pointer-sensor';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import type { TerminalSplitDirection } from './terminal-split';
@@ -30,12 +32,18 @@ import type { SessionStatus } from '@/types';
 import '@/components/ui/session-tab-bar.css';
 import { resolveTerminalTheme } from './registry/terminal-registry';
 import { useFocusStore } from '@/stores/focusStore';
+import { isManagedSandboxSession } from '@/lib/terminal/sandbox-terminal';
 import {
   DRAG_OVERLAY_CURSOR_GAP,
   escapeSessionTabAttr,
   resolveTabSessionById,
+  SandboxPopoverMenu,
+  SandboxTabIcon,
+  SandboxTabTooltipContent,
+  syncAiPanelToSandboxSession,
   TerminalTabActionsMenu,
   TerminalTabCloseDialog,
+  useSandboxTabPresentation,
   useTerminalTabCloseController,
   useTerminalTabDragEffects,
   useTerminalTabIndicators,
@@ -171,6 +179,7 @@ const SessionTab: React.FC<SessionTabProps> = ({
   const { t } = useI18n();
   const colorScheme = useAppStore((state) => state.terminalColorScheme);
   const colorOverrides = useAppStore((state) => state.terminalColorOverrides);
+  const sandboxPresentation = useSandboxTabPresentation(session);
   const {
     canCancel,
     hasAction,
@@ -180,6 +189,7 @@ const SessionTab: React.FC<SessionTabProps> = ({
     agentWaitingForUser,
     broadcastTarget,
   } = useTerminalTabIndicators(session, active);
+  const linkedIndicator = agentTarget || sandboxPresentation.linkedToActiveAi;
   const terminalTheme = colorScheme === 'app' ? colorOverrides : resolveTerminalTheme(colorScheme, colorOverrides);
   const tab = (
     <div
@@ -247,15 +257,17 @@ const SessionTab: React.FC<SessionTabProps> = ({
           className="pointer-events-none absolute right-0 top-1/2 z-10 h-6 w-0.5 -translate-y-1/2 rounded-full bg-app-primary"
         />
       )}
-      <div className={cn('flex min-w-0 flex-1 items-center gap-1', hasAction && 'mr-6')}>
+      <div
+        className={cn(
+          'flex min-w-0 flex-1 items-center gap-1',
+          hasAction && 'mr-6',
+          sandboxPresentation.isSandbox && sandboxPresentation.visualState === 'disconnected' && 'opacity-65',
+        )}
+      >
         {session.pendingConnection ? (
           <Spinner className="size-3 shrink-0 text-app-warning" />
-        ) : session.ptyInfo?.sandboxBinding ? (
-          <ShieldCheckIcon
-            aria-hidden="true"
-            data-terminal-sandbox-tab-icon
-            className="size-3 shrink-0 text-app-success"
-          />
+        ) : sandboxPresentation.isSandbox ? (
+          <SandboxTabIcon visualState={sandboxPresentation.visualState} />
         ) : (
           <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full ring-1 ring-app-bg/60', sessionStatusDotClass(session.status))} />
         )}
@@ -283,16 +295,32 @@ const SessionTab: React.FC<SessionTabProps> = ({
         {session.unreadCommand && <span role="img"
           aria-label={t(session.unreadCommand === 'failed' ? 'terminal.commandBlock.failed' : 'terminal.commandBlock.completed')}
           className={cn('size-2 shrink-0 rounded-full', session.unreadCommand === 'failed' ? 'bg-destructive' : 'bg-app-success')} />}
-        {agentTarget && (session.pinned || session.pendingConnection) && <span data-slot="focus-tab-target" role="img" aria-label={t('focus.agentTarget')} className="flex size-4 shrink-0 items-center justify-center text-app-success">
-          <Link2Icon aria-hidden="true" className="size-3" />
-        </span>}
+        {linkedIndicator && (session.pinned || session.pendingConnection) && (
+          <span
+            data-slot={agentTarget ? 'focus-tab-target' : 'sandbox-tab-linked'}
+            role="img"
+            aria-label={t(agentTarget ? 'focus.agentTarget' : 'terminal.sandbox.linkedToActiveAi')}
+            className="flex size-4 shrink-0 items-center justify-center text-app-success"
+          >
+            <Link2Icon aria-hidden="true" className="size-3" />
+          </span>
+        )}
       </div>
     </div>
   );
 
+  const renderedTab = sandboxPresentation.isSandbox && !dragPreview ? (
+    <Tooltip disabled={dragging}>
+      <TooltipTrigger render={tab} />
+      <TooltipContent side="bottom" className="py-1.5">
+        <SandboxTabTooltipContent title={session.title} presentation={sandboxPresentation} />
+      </TooltipContent>
+    </Tooltip>
+  ) : tab;
+
   return (
     <>
-      {tab}
+      {renderedTab}
       {hasAction && (
         <button
           type="button"
@@ -308,7 +336,7 @@ const SessionTab: React.FC<SessionTabProps> = ({
           }}
           className={cn(
             'session-tab-action group/close',
-            !canUnpin && !canCancel && !agentTarget && !agentActiveInBackground && (dragging || !active)
+            !canUnpin && !canCancel && !linkedIndicator && !agentActiveInBackground && (dragging || !active)
               && 'invisible group-hover/session-tab-slot:visible group-focus-within/session-tab-slot:visible',
           )}
         >
@@ -319,12 +347,17 @@ const SessionTab: React.FC<SessionTabProps> = ({
                   label={t('terminal.agentLease.turnRunning')}
                   className="group-hover/close:hidden group-focus-visible/close:hidden"
                 />
-              ) : agentTarget && !canCancel && (
-                <span data-slot="focus-tab-target" role="img" aria-label={t('focus.agentTarget')} className="flex size-4 items-center justify-center text-app-success group-hover/close:hidden group-focus-visible/close:hidden">
+              ) : linkedIndicator && !canCancel && (
+                <span
+                  data-slot={agentTarget ? 'focus-tab-target' : 'sandbox-tab-linked'}
+                  role="img"
+                  aria-label={t(agentTarget ? 'focus.agentTarget' : 'terminal.sandbox.linkedToActiveAi')}
+                  className="flex size-4 items-center justify-center text-app-success group-hover/close:hidden group-focus-visible/close:hidden"
+                >
                   <Link2Icon aria-hidden="true" className="size-3" />
                 </span>
               )}
-              <XIcon aria-hidden="true" className={cn('size-3', (agentActiveInBackground || agentTarget) && !canCancel && 'hidden group-hover/close:block group-focus-visible/close:block')} strokeWidth={1.5} />
+              <XIcon aria-hidden="true" className={cn('size-3', (agentActiveInBackground || linkedIndicator) && !canCancel && 'hidden group-hover/close:block group-focus-visible/close:block')} strokeWidth={1.5} />
             </>
           )}
         </button>
@@ -416,7 +449,12 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
   externalInsertIndex = null,
 }) => {
   const { t } = useI18n();
+  const platform = usePlatform();
   const terminalHideSingleTabBar = useAppStore((state) => state.terminalHideSingleTabBar);
+  const newTerminalBinding = useAppStore(
+    (state) => state.shortcuts.newTerminalTab ?? DEFAULT_SHORTCUTS.newTerminalTab,
+  );
+  const newTerminalShortcut = newTerminalBinding ? getShortcutKeys(newTerminalBinding, platform).join(' ') : '';
   const storeSessions = useTerminalStore((state) => state.sessions);
   const storeActiveSessionId = useTerminalStore((state) => state.activeSessionId);
   const sessions = controlledSessions ?? storeSessions;
@@ -445,8 +483,32 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
     closingSession,
     setClosingSessionId,
     handleCloseSession,
+    cleanupExitedSandboxes,
     confirmCloseSession,
   } = useTerminalTabCloseController({ sessions, activeSessionId, activeGroup });
+
+  const regularSessions = useMemo(
+    () => sessions.filter((session) => !isManagedSandboxSession(session)),
+    [sessions],
+  );
+  const sandboxSessions = useMemo(
+    () => sessions.filter((session) => isManagedSandboxSession(session)),
+    [sessions],
+  );
+  const activeSandboxSession = useMemo(
+    () => sandboxSessions.find((session) => session.sessionId === activeSessionId) ?? null,
+    [activeSessionId, sandboxSessions],
+  );
+  const displayedSessions = useMemo(
+    () => (activeSandboxSession ? [...regularSessions, activeSandboxSession] : regularSessions),
+    [activeSandboxSession, regularSessions],
+  );
+
+  const handleActivateSession = React.useCallback((sessionId: string) => {
+    (onTabActivate ?? setActiveSession)(sessionId);
+    const target = tabBarSessionsRef.current.find((session) => session.sessionId === sessionId);
+    syncAiPanelToSandboxSession(target);
+  }, [onTabActivate, setActiveSession]);
 
   const sensors = useSensors(
     useSensor(TrackpadSafePointerSensor, {
@@ -493,9 +555,7 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
   useTerminalTabPointerFallback({
     sessionsRef: tabBarSessionsRef,
     lastPointerDownTabRef,
-    onFallbackActivate: (tabId) => {
-      (onTabActivate ?? setActiveSession)(tabId);
-    },
+    onFallbackActivate: handleActivateSession,
   });
 
   const handleWheel = (event: ReactWheelEvent<HTMLDivElement>): void => {
@@ -608,7 +668,17 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
       return;
     }
 
-    const visibleTabs = tabs.filter((tab) => tab.dataset.sessionTab !== activeId);
+    const draggedSession = sessions.find((s) => s.sessionId === activeId);
+    if (sandboxSessions.length > 0 && isManagedSandboxSession(draggedSession)) {
+      setInsertIndex(null);
+      return;
+    }
+
+    const reorderableIds = new Set(regularSessions.map((s) => s.sessionId));
+    const visibleTabs = tabs.filter((tab) => (
+      tab.dataset.sessionTab !== activeId
+      && (sandboxSessions.length === 0 || reorderableIds.has(tab.dataset.sessionTab ?? ''))
+    ));
 
     let newInsertIndex = 0;
     for (let i = 0; i < visibleTabs.length; i++) {
@@ -627,8 +697,7 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
       }
     }
 
-    const draggedSession = sessions.find((s) => s.sessionId === activeId);
-    const pinnedCount = sessions.filter((s) => s.pinned).length;
+    const pinnedCount = (sandboxSessions.length > 0 ? regularSessions : sessions).filter((s) => s.pinned).length;
     const minInsertIndex = draggedSession?.pinned ? 0 : pinnedCount;
     setInsertIndex(Math.max(minInsertIndex, newInsertIndex));
   };
@@ -651,15 +720,32 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
         false);
     if (!splitHandled && insertIndex !== null) {
       const draggedSession = sessions.find((s) => s.sessionId === activeId);
-      const pinnedCount = sessions.filter((s) => s.pinned).length;
+      const reorderPool = sandboxSessions.length > 0 ? regularSessions : sessions;
+      const pinnedCount = reorderPool.filter((s) => s.pinned).length;
       // A pinned tab dropped into the unpinned region loses its pin.
       if (draggedSession?.pinned && insertIndex >= pinnedCount) {
         togglePin(activeId);
       }
+      let targetGlobalIndex = insertIndex;
+      if (sandboxSessions.length > 0) {
+        const remainingGlobal = sessions.filter((s) => s.sessionId !== activeId);
+        const remainingRegular = regularSessions.filter((s) => s.sessionId !== activeId);
+        if (insertIndex < remainingRegular.length) {
+          const anchor = remainingRegular[insertIndex];
+          const anchorIdx = remainingGlobal.findIndex((s) => s.sessionId === anchor.sessionId);
+          targetGlobalIndex = anchorIdx >= 0 ? anchorIdx : remainingGlobal.length;
+        } else if (remainingRegular.length > 0) {
+          const lastRegular = remainingRegular[remainingRegular.length - 1];
+          const lastIdx = remainingGlobal.findIndex((s) => s.sessionId === lastRegular.sessionId);
+          targetGlobalIndex = lastIdx >= 0 ? lastIdx + 1 : remainingGlobal.length;
+        } else {
+          targetGlobalIndex = 0;
+        }
+      }
       if (onTabReorder) {
-        onTabReorder(activeId, insertIndex);
+        onTabReorder(activeId, targetGlobalIndex);
       } else {
-        reorderSessions(activeId, insertIndex);
+        reorderSessions(activeId, targetGlobalIndex);
       }
     }
     finishDrag();
@@ -673,29 +759,43 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
   const draggingSession = draggingSessionId ? resolveTabSessionById(sessions, draggingSessionId) : null;
   const effectiveDraggingSessionId = draggingSession?.sessionId ?? draggingSessionId;
 
-  const visibleTabCount = sessions.length - (draggingSession ? 1 : 0);
-  const displayedInsertIndex = externalInsertIndex !== null ? externalInsertIndex : draggingSessionId ? insertIndex : null;
+  const reorderableVisibleSessions = sandboxSessions.length > 0 ? regularSessions : displayedSessions;
+  const draggedOriginalIndex = effectiveDraggingSessionId
+    ? reorderableVisibleSessions.findIndex((s) => s.sessionId === effectiveDraggingSessionId)
+    : -1;
+  const visibleTabCount = reorderableVisibleSessions.length - (draggedOriginalIndex >= 0 ? 1 : 0);
+  const displayedInsertIndex = externalInsertIndex !== null
+    ? Math.min(externalInsertIndex, visibleTabCount)
+    : draggingSessionId
+      ? insertIndex
+      : null;
   // Dropping back into the dragged tab's own slot is a no-op, so suppress the
   // indicator that would otherwise sit between the dragged tab and its right
   // neighbor.
-  const draggedOriginalIndex = effectiveDraggingSessionId ? sessions.findIndex((s) => s.sessionId === effectiveDraggingSessionId) : -1;
   const effectiveInsertIndex = displayedInsertIndex !== null && displayedInsertIndex === draggedOriginalIndex ? null : displayedInsertIndex;
 
   const focusEnabled = useFocusStore(state => state.enabled);
-  const shouldHide = !forceVisible && !focusEnabled && sessions.length === 1 && terminalHideSingleTabBar && !sessions[0]?.pendingConnection;
+  const shouldHide = !forceVisible
+    && !focusEnabled
+    && sessions.length === 1
+    && sandboxSessions.length === 0
+    && terminalHideSingleTabBar
+    && !sessions[0]?.pendingConnection;
   const activeTab = sessions.find((session) => session.sessionId === activeSessionId);
   const canCloseCurrent = Boolean(activeTab && !activeTab.pendingConnection && !activeTab.reconnecting);
   const splitTarget = activeTab && !activeTab.pendingConnection ? activeTab.sessionId : null;
+  const hasNewTabAction = !shouldHide && Boolean(onNewTabClick);
+  const hasTabActions = !shouldHide && ((paneZoom?.zoomed && Boolean(onArrangePanes)) || sandboxSessions.length > 0 || Boolean(onNewTabClick));
 
   return (
     <div
       ref={tabBarRef}
       data-terminal-tab-bar
       // Double-clicking empty tab bar space opens a new tab; ignore events
-      // coming from inside a tab itself.
+      // coming from inside a tab or an action button.
       onDoubleClick={(e) => {
         if (!onNewTabClick) return;
-        if ((e.target as HTMLElement).closest('[data-session-tab]')) return;
+        if ((e.target as HTMLElement).closest('[data-session-tab], button')) return;
         onNewTabClick();
       }}
       className={cn(
@@ -712,39 +812,47 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
         onDragEnd={handleDragEnd}
         onDragCancel={handleDragCancel}
       >
-        <SortableContext items={sessions.map((s) => s.sessionId)} strategy={() => null}>
-          <ScrollArea
-            viewportRef={scrollRef}
-            horizontal
-            vertical={false}
-            size="thin"
-            onWheel={handleWheel}
-            className="h-8 min-w-0 flex-1 [&>[data-slot=scroll-area-scrollbar]]:top-0 [&>[data-slot=scroll-area-scrollbar]]:z-30"
-          >
-            <div role="tablist" className="flex h-8 min-w-full items-center gap-0 p-0">
-              {sessions.map((session, index) => {
-                const isDragging = effectiveDraggingSessionId === session.sessionId;
-                const visibleIndex = isDragging ? -1 : index - (draggedOriginalIndex >= 0 && draggedOriginalIndex < index ? 1 : 0);
-                const isLastVisible = visibleIndex === visibleTabCount - 1;
-                const isActive = activeSessionId === session.sessionId;
+        <TooltipProvider delay={300}>
+          <SortableContext items={displayedSessions.map((s) => s.sessionId)} strategy={() => null}>
+            <ScrollArea
+              viewportRef={scrollRef}
+              horizontal
+              vertical={false}
+              size="thin"
+              onWheel={handleWheel}
+              className={cn(
+                'h-8 min-w-0 [&>[data-slot=scroll-area-scrollbar]]:top-0 [&>[data-slot=scroll-area-scrollbar]]:z-30',
+                hasNewTabAction ? 'flex-initial' : 'flex-1',
+              )}
+            >
+              <div role="tablist" className="flex h-8 min-w-full items-center gap-0 p-0">
+                {displayedSessions.map((session, index) => {
+                  const isSandboxSlot = sandboxSessions.length > 0 && isManagedSandboxSession(session);
+                  const isDragging = effectiveDraggingSessionId === session.sessionId;
+                  const visibleIndex = isSandboxSlot || isDragging
+                    ? -1
+                    : index - (draggedOriginalIndex >= 0 && draggedOriginalIndex < index ? 1 : 0);
+                  const isLastVisible = !isSandboxSlot && visibleIndex === visibleTabCount - 1;
+                  const isActive = activeSessionId === session.sessionId;
 
-                return (
-                  <SortableTab
-                    key={session.sessionId}
-                    session={session}
-                    active={isActive}
-                    onActivate={onTabActivate ?? setActiveSession}
-                    onContextMenu={(s, x, y) => onTabContextMenu?.(s, x, y)}
-                    onClose={handleCloseSession}
-                    onTogglePin={togglePin}
-                    showDropIndicatorLeft={effectiveInsertIndex !== null && visibleIndex >= 0 && effectiveInsertIndex === visibleIndex}
-                    showDropIndicatorRight={effectiveInsertIndex !== null && isLastVisible && effectiveInsertIndex === visibleTabCount}
-                  />
-                );
-              })}
-            </div>
-          </ScrollArea>
-        </SortableContext>
+                  return (
+                    <SortableTab
+                      key={session.sessionId}
+                      session={session}
+                      active={isActive}
+                      onActivate={handleActivateSession}
+                      onContextMenu={(s, x, y) => onTabContextMenu?.(s, x, y)}
+                      onClose={handleCloseSession}
+                      onTogglePin={togglePin}
+                      showDropIndicatorLeft={!isSandboxSlot && effectiveInsertIndex !== null && visibleIndex >= 0 && effectiveInsertIndex === visibleIndex}
+                      showDropIndicatorRight={!isSandboxSlot && effectiveInsertIndex !== null && isLastVisible && effectiveInsertIndex === visibleTabCount}
+                    />
+                  );
+                })}
+              </div>
+            </ScrollArea>
+          </SortableContext>
+        </TooltipProvider>
         {typeof document === 'undefined'
           ? null
           : createPortal(
@@ -766,8 +874,46 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
               document.body,
             )}
       </DndContext>
-      {!shouldHide && ((paneZoom?.zoomed && onArrangePanes) || onNewTabClick) && (
-        <div data-terminal-tab-actions className="relative flex h-8 shrink-0 items-center gap-1 px-1">
+      {hasTabActions && (
+        <div
+          data-terminal-tab-actions
+          className={cn(
+            'relative flex h-8 shrink-0 items-center gap-1 px-1',
+            hasNewTabAction && 'grow',
+          )}
+        >
+          {onNewTabClick && (
+            <TooltipProvider>
+              <Tooltip disabled={Boolean(draggingSessionId)}>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={t('terminal.newSession.title')}
+                      data-shortcut-action={activeGroup ? 'newTerminalTab' : undefined}
+                      data-shortcut-hint-placement={activeGroup ? 'center' : undefined}
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onDoubleClick={(event) => event.stopPropagation()}
+                      onClick={onNewTabClick}
+                      className="mr-auto shrink-0 text-app-text-soft hover:text-app-text"
+                    />
+                  }
+                >
+                  <PlusIcon aria-hidden="true" />
+                </TooltipTrigger>
+                <TooltipContent side="bottom">
+                  <span>{t('terminal.newSession.title')}</span>
+                  {newTerminalShortcut && (
+                    <Kbd className="in-data-[slot=tooltip-content]:bg-muted in-data-[slot=tooltip-content]:text-muted-foreground">
+                      {newTerminalShortcut}
+                    </Kbd>
+                  )}
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          )}
           {paneZoom?.zoomed && onArrangePanes && (
             <TooltipProvider>
               <Tooltip>
@@ -821,6 +967,13 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
               </Tooltip>
             </TooltipProvider>
           )}
+          <SandboxPopoverMenu
+            sandboxSessions={sandboxSessions}
+            activeSessionId={activeSessionId}
+            onSelect={handleActivateSession}
+            onClose={handleCloseSession}
+            onCleanupExited={() => cleanupExitedSandboxes(sandboxSessions)}
+          />
           {onNewTabClick && (
             <TerminalTabActionsMenu
               align="end"

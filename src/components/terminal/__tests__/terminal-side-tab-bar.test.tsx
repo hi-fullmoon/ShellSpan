@@ -10,6 +10,8 @@ import {
   DEFAULT_TERMINAL_SIDE_TAB_WIDTH,
   MIN_TERMINAL_SIDE_TAB_WIDTH,
 } from '@/stores/appStore';
+import { useAiPanelStore } from '@/stores/aiPanelStore';
+import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 
 const mockCloseTerminal = vi.fn().mockResolvedValue(true);
@@ -59,7 +61,6 @@ describe('TerminalSideTabBar', () => {
 
     const { container } = render(
       <TerminalSideTabBar
-        position="left"
         sessions={sessions}
         activeSessionId="s1"
         groups={null}
@@ -132,7 +133,6 @@ describe('TerminalSideTabBar', () => {
 
     const { container } = render(
       <TerminalSideTabBar
-        position="right"
         sessions={[s1, s2, s3]}
         activeSessionId="s1"
         groups={groups}
@@ -170,7 +170,6 @@ describe('TerminalSideTabBar', () => {
     useAppStore.setState({ terminalHideSingleTabBar: true });
     const { container } = render(
       <TerminalSideTabBar
-        position="left"
         sessions={[makeSession('s1', 'Solo')]}
         activeSessionId="s1"
         groups={null}
@@ -196,7 +195,6 @@ describe('TerminalSideTabBar', () => {
 
     render(
       <TerminalSideTabBar
-        position="left"
         sessions={[s1, s2]}
         activeSessionId="s1"
         groups={groups}
@@ -218,6 +216,11 @@ describe('TerminalSideTabBar', () => {
     expect(menu.getByRole('menuitem', { name: 'terminal.tab.unsplit' })).toBeInTheDocument();
     expect(menu.getByRole('menuitem', { name: 'terminal.tab.position' })).toBeInTheDocument();
 
+    await user.hover(menu.getByRole('menuitem', { name: 'terminal.tab.position' }));
+    expect(await screen.findByRole('menuitemradio', { name: 'terminal.tab.position.top' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitemradio', { name: 'terminal.tab.position.left' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitemradio', { name: 'terminal.tab.position.right' })).toBeNull();
+
     await user.click(menu.getByRole('menuitem', { name: 'terminal.tab.unsplit' }));
     expect(onUnsplit).toHaveBeenCalledTimes(1);
   });
@@ -235,7 +238,6 @@ describe('TerminalSideTabBar', () => {
 
     const { container } = render(
       <TerminalSideTabBar
-        position="left"
         sessions={[s1, s2]}
         activeSessionId="s2"
         groups={groups}
@@ -272,7 +274,6 @@ describe('TerminalSideTabBar', () => {
 
     render(
       <TerminalSideTabBar
-        position="left"
         sessions={sessions}
         activeSessionId="s1"
         groups={null}
@@ -350,9 +351,8 @@ describe('TerminalSideTabBar', () => {
       { id: 'second', index: 2, sessions: [disconnectedRemote, sandboxSession], activeSessionId: 's3', focused: false, zoomed: false },
     ];
 
-    const { container } = render(
+    const { container, rerender } = render(
       <TerminalSideTabBar
-        position="left"
         sessions={[pinnedRemote, localSession, disconnectedRemote, sandboxSession]}
         activeSessionId="s2"
         groups={groups}
@@ -373,7 +373,6 @@ describe('TerminalSideTabBar', () => {
     const tab1 = within(groupOne).getByRole('tab', { name: '175.178.66.45' });
     const tab2 = within(groupOne).getByRole('tab', { name: 'zsh · terminal.inputLock.label' });
     const tab3 = within(groupTwo).getByRole('tab', { name: '10.0.0.10' });
-    const tab4 = within(groupTwo).getByRole('tab', { name: 'sandbox' });
 
     expect(tab1.querySelector('[data-collapsed-tab-icon="remote"]')).toBeInTheDocument();
     expect(tab1.querySelector('[data-slot="collapsed-tab-meta"]')).toHaveAttribute('data-meta-kind', 'pinned');
@@ -385,6 +384,24 @@ describe('TerminalSideTabBar', () => {
     expect(tab3.querySelector('[data-slot="collapsed-tab-badge"]')).toHaveAttribute('data-badge-kind', 'disconnected');
     expect(tab3).toHaveAttribute('data-pane-active', 'true');
 
+    // Inactive sandbox is tucked into the collapsed sandbox popover trigger until active in its pane.
+    expect(within(groupTwo).queryByRole('tab', { name: 'sandbox' })).toBeNull();
+    expect(container.querySelector('[data-slot="terminal-sandbox-popover-trigger"]')).toBeInTheDocument();
+
+    rerender(
+      <TerminalSideTabBar
+        sessions={[pinnedRemote, localSession, disconnectedRemote, sandboxSession]}
+        activeSessionId="s2"
+        groups={[
+          groups[0],
+          { ...groups[1], activeSessionId: 's4' },
+        ]}
+        onNewTabClick={vi.fn()}
+        onTabActivate={vi.fn()}
+        onTabReorder={vi.fn()}
+      />,
+    );
+    const tab4 = within(container.querySelector<HTMLElement>('[data-terminal-side-group="second"]')!).getByRole('tab', { name: 'sandbox' });
     expect(tab4.querySelector('[data-collapsed-tab-icon="sandbox"]')).toBeInTheDocument();
     expect(tab4.querySelector('[data-slot="collapsed-tab-badge"]')).toHaveAttribute('data-badge-kind', 'unread');
   });
@@ -398,7 +415,6 @@ describe('TerminalSideTabBar', () => {
 
     const { container, rerender } = render(
       <TerminalSideTabBar
-        position="left"
         sessions={[s1, s2, s3]}
         activeSessionId="s1"
         groups={null}
@@ -474,7 +490,6 @@ describe('TerminalSideTabBar', () => {
 
     rerender(
       <TerminalSideTabBar
-        position="left"
         sessions={[s1, s2, s3]}
         activeSessionId="s1"
         groups={groups}
@@ -522,7 +537,6 @@ describe('TerminalSideTabBar', () => {
     const sessions = [makeSession('s1', 'local', { host: 'local', port: 0 })];
     render(
       <TerminalSideTabBar
-        position="left"
         sessions={sessions}
         activeSessionId="s1"
         groups={null}
@@ -552,7 +566,6 @@ describe('TerminalSideTabBar', () => {
 
     const { container } = render(
       <TerminalSideTabBar
-        position="left"
         sessions={sessions}
         activeSessionId="s1"
         groups={null}
@@ -582,12 +595,11 @@ describe('TerminalSideTabBar', () => {
     expect(onNewTabClick).toHaveBeenCalledWith();
   });
 
-  it('limits the resize divider overhang into the terminal pane to 2px on both left and right docks', () => {
+  it('limits the resize divider overhang into the terminal pane to 2px', () => {
     const sessions = [makeSession('s1', 'prod-web')];
 
-    const { rerender } = render(
+    render(
       <TerminalSideTabBar
-        position="left"
         sessions={sessions}
         activeSessionId="s1"
         groups={null}
@@ -600,21 +612,232 @@ describe('TerminalSideTabBar', () => {
     const leftDivider = screen.getByRole('separator', { name: 'terminal.tab.resizeSidebar' });
     expect(leftDivider).toHaveClass('before:w-2', 'before:-right-0.5');
     expect(leftDivider).not.toHaveClass('before:left-1/2', 'before:-translate-x-1/2', 'before:-left-0.5');
+  });
 
-    rerender(
+  it('keeps regular side tabs uncluttered, manages sandboxes via the footer popover, and exposes only the active sandbox slot', () => {
+    const previousAiPanel = useAiPanelStore.getState();
+    const previousAiSettings = useAiSettingsStore.getState();
+    useAiSettingsStore.setState({
+      agentSandboxEnabled: true,
+      agentSandboxNetworkMode: 'devRegistries',
+      agentSandboxNetworkAllowlist: [],
+    });
+    useAiPanelStore.setState({
+      panelOpenBySection: { workbench: false, terminal: true },
+      activeSessionByScope: { workbench: null, terminal: 'agent-1', focus: null },
+      pendingOpenSessionId: null,
+    });
+
+    const regular1 = makeSession('r1', '175.178.66.45');
+    const regular2 = makeSession('r2', 'zsh', { host: 'local', port: 0, username: '' });
+    const runningSandbox = makeSession('sb1', 'Write demo poem', {
+      host: 'local',
+      port: 0,
+      username: 'demo',
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-1',
+          kind: 'macNono',
+          workspaceRoot: '/tmp/ws-poem',
+          policyDigest: 'd1',
+          networkMode: 'devRegistries',
+        },
+      },
+    });
+    const driftedSandbox = makeSession('sb2', 'Inspect Nginx 502', {
+      host: 'local',
+      port: 0,
+      username: 'demo',
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-2',
+          kind: 'macNono',
+          workspaceRoot: '/tmp/ws-nginx',
+          policyDigest: 'd2',
+          networkMode: 'blocked',
+        },
+      },
+    });
+    const exitedSandbox = makeSession('sb3', 'Rename scripts', {
+      host: 'local',
+      port: 0,
+      username: 'demo',
+      status: 'disconnected',
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-3',
+          kind: 'macNono',
+          workspaceRoot: '/tmp/ws-rename',
+          policyDigest: 'd3',
+          networkMode: 'blocked',
+        },
+      },
+    });
+
+    const allSessions = [regular1, runningSandbox, regular2, driftedSandbox, exitedSandbox];
+    useTerminalStore.setState({
+      sessions: allSessions,
+      activeSessionId: 'r1',
+    });
+    const onTabActivate = vi.fn();
+
+    try {
+      const { container, rerender } = render(
+        <TerminalSideTabBar
+          sessions={allSessions}
+          activeSessionId="r1"
+          groups={null}
+          onNewTabClick={vi.fn()}
+          onTabActivate={onTabActivate}
+          onTabReorder={vi.fn()}
+        />,
+      );
+
+      // Header count reflects regular terminals only; main list shows only regular tabs while regular tab is active.
+      expect(container.querySelector('[data-terminal-side-regular-count]')).toHaveTextContent('2');
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['175.178.66.45', 'zsh']);
+
+      // Footer popover trigger displays sandbox count and drift attention dot.
+      const trigger = container.querySelector<HTMLButtonElement>('[data-slot="terminal-sandbox-popover-trigger"]')!;
+      expect(trigger).toBeInTheDocument();
+      expect(trigger).toHaveTextContent('3');
+      expect(trigger.querySelector('[data-slot="terminal-sandbox-attention-dot"]')).toBeInTheDocument();
+
+      // Opening popover lists all 3 sandboxes with their states, allows switching, and syncs open AI panel.
+      fireEvent.click(trigger);
+      const poemRow = document.querySelector<HTMLElement>('[data-sandbox-popover-item="sb1"]')!;
+      const nginxRow = document.querySelector<HTMLElement>('[data-sandbox-popover-item="sb2"]')!;
+      const renameRow = document.querySelector<HTMLElement>('[data-sandbox-popover-item="sb3"]')!;
+      expect(poemRow.querySelector('[data-terminal-sandbox-tab-icon]')).toHaveAttribute('data-sandbox-state', 'running');
+      expect(nginxRow.querySelector('[data-terminal-sandbox-tab-icon]')).toHaveAttribute('data-sandbox-state', 'drifted');
+      expect(renameRow.querySelector('[data-terminal-sandbox-tab-icon]')).toHaveAttribute('data-sandbox-state', 'disconnected');
+
+      fireEvent.click(within(nginxRow).getByRole('button', { name: /Inspect Nginx 502/ }));
+      expect(onTabActivate).toHaveBeenCalledWith(null, 'sb2');
+      expect(useAiPanelStore.getState().pendingOpenSessionId).toBe('agent-2');
+
+      // When sb2 becomes active, only sb2 appears as an inline slot after regular tabs.
+      rerender(
+        <TerminalSideTabBar
+          sessions={allSessions}
+          activeSessionId="sb2"
+          groups={null}
+          onNewTabClick={vi.fn()}
+          onTabActivate={onTabActivate}
+          onTabReorder={vi.fn()}
+        />,
+      );
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+        '175.178.66.45',
+        'zsh',
+        'Inspect Nginx 502',
+      ]);
+
+      // Cleanup button inside popover closes exited sandboxes directly without confirmation dialog.
+      fireEvent.click(trigger);
+      mockCloseTerminal.mockClear();
+      const cleanupBtn = document.querySelector<HTMLButtonElement>('[data-slot="terminal-sandbox-cleanup"]')!;
+      fireEvent.click(cleanupBtn);
+      expect(mockCloseTerminal).toHaveBeenCalledTimes(1);
+      expect(mockCloseTerminal).toHaveBeenCalledWith('sb3');
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+
+      // Collapsed icon sidebar keeps the compact popover trigger with its shield icon rendered.
+      act(() => {
+        useAppStore.setState({ terminalSideTabCollapsed: true });
+      });
+      const collapsedTrigger = container.querySelector<HTMLElement>('[data-slot="terminal-sandbox-popover-trigger"]')!;
+      expect(collapsedTrigger).toBeInTheDocument();
+      expect(collapsedTrigger.querySelector('[data-terminal-sandbox-tab-icon]')).toBeInTheDocument();
+
+      // Shortcut / context-menu close event closes exited sandbox directly without confirmation dialog.
+      mockCloseTerminal.mockClear();
+      act(() => {
+        document.dispatchEvent(new CustomEvent('shellspan:close-terminal-tab', { detail: { sessionId: 'sb3' } }));
+      });
+      expect(mockCloseTerminal).toHaveBeenCalledWith('sb3');
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    } finally {
+      useAiPanelStore.setState(previousAiPanel, true);
+      useAiSettingsStore.setState(previousAiSettings, true);
+    }
+  });
+
+  it('shows only each split pane active sandbox cleanly at the bottom of its pane and routes popover selection to the owning pane', () => {
+    const r1 = makeSession('r1', '175.178.66.45');
+    const r2 = makeSession('r2', 'zsh', { host: 'local', port: 0, username: '' });
+    const r3 = makeSession('r3', 'zsh', { host: 'local', port: 0, username: '' });
+    const sb1 = makeSession('sb1', 'Log triage', {
+      host: 'local',
+      port: 0,
+      username: 'demo',
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-1',
+          kind: 'macNono',
+          workspaceRoot: '/tmp/ws-1',
+          policyDigest: 'd1',
+          networkMode: 'blocked',
+        },
+      },
+    });
+    const sb2 = makeSession('sb2', 'Deploy check', {
+      host: 'local',
+      port: 0,
+      username: 'demo',
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-2',
+          kind: 'macNono',
+          workspaceRoot: '/tmp/ws-2',
+          policyDigest: 'd2',
+          networkMode: 'blocked',
+        },
+      },
+    });
+    const r4 = makeSession('r4', '175.178.66.45');
+
+    const groups: TerminalSideTabGroup[] = [
+      { id: 'first', index: 1, sessions: [r1, r2, sb1, r3], activeSessionId: 'sb1', focused: true, zoomed: false },
+      { id: 'second', index: 2, sessions: [r4, sb2], activeSessionId: 'r4', focused: false, zoomed: false },
+    ];
+    const onTabActivate = vi.fn();
+
+    const { container } = render(
       <TerminalSideTabBar
-        position="right"
-        sessions={sessions}
-        activeSessionId="s1"
-        groups={null}
+        sessions={[r1, r2, sb1, r3, r4, sb2]}
+        activeSessionId="sb1"
+        groups={groups}
         onNewTabClick={vi.fn()}
-        onTabActivate={vi.fn()}
+        onTabActivate={onTabActivate}
         onTabReorder={vi.fn()}
       />,
     );
 
-    const rightDivider = screen.getByRole('separator', { name: 'terminal.tab.resizeSidebar' });
-    expect(rightDivider).toHaveClass('before:w-2', 'before:-left-0.5');
-    expect(rightDivider).not.toHaveClass('before:left-1/2', 'before:-translate-x-1/2', 'before:-right-0.5');
+    // Top regular count is 4; pane 1 shows its 3 regular tabs + its active sandbox at the end (never interleaved).
+    expect(container.querySelector('[data-terminal-side-regular-count]')).toHaveTextContent('4');
+    const groupOne = container.querySelector<HTMLElement>('[data-terminal-side-group="first"]')!;
+    const groupTwo = container.querySelector<HTMLElement>('[data-terminal-side-group="second"]')!;
+
+    expect(groupOne.querySelector('[data-terminal-side-group-header="first"]')).toHaveTextContent('(3)');
+    expect(within(groupOne).getAllByRole('tab').map((el) => el.textContent))
+      .toEqual(['175.178.66.45', 'zsh', 'zsh', 'Log triage']);
+    // Pane 2 has an inactive sandbox (sb2), so only its regular tab appears inline.
+    expect(within(groupTwo).getAllByRole('tab').map((el) => el.textContent))
+      .toEqual(['175.178.66.45']);
+
+    // Footer popover lists both sandboxes with their owning pane label and activates sb2 in pane 2.
+    const trigger = container.querySelector<HTMLButtonElement>('[data-slot="terminal-sandbox-popover-trigger"]')!;
+    expect(trigger).toHaveTextContent('2');
+    fireEvent.click(trigger);
+    const sb2Row = document.querySelector<HTMLElement>('[data-sandbox-popover-item="sb2"]')!;
+    expect(sb2Row).toHaveTextContent('terminal.tab.paneGroup:2');
+    fireEvent.click(within(sb2Row).getByRole('button', { name: /Deploy check/ }));
+    expect(onTabActivate).toHaveBeenCalledWith('second', 'sb2');
   });
 });

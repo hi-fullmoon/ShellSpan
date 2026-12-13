@@ -24,7 +24,6 @@ import {
   PlusIcon,
   RadioTowerIcon,
   ServerIcon,
-  ShieldCheckIcon,
   TerminalIcon,
   XIcon,
 } from 'lucide-react';
@@ -50,12 +49,18 @@ import {
   TerminalAgentActiveIndicator,
   sessionStatusDotClass,
 } from './terminal-tab-bar';
+import { isManagedSandboxSession } from '@/lib/terminal/sandbox-terminal';
 import {
   DRAG_OVERLAY_CURSOR_GAP,
   escapeSessionTabAttr,
   resolveTabSessionById,
+  SandboxPopoverMenu,
+  SandboxTabIcon,
+  SandboxTabTooltipContent,
+  syncAiPanelToSandboxSession,
   TerminalTabActionsMenu,
   TerminalTabCloseDialog,
+  useSandboxTabPresentation,
   useTerminalTabCloseController,
   useTerminalTabDragEffects,
   useTerminalTabIndicators,
@@ -74,16 +79,16 @@ interface CollapsedSessionIconProps {
 
 const CollapsedSessionIcon: React.FC<CollapsedSessionIconProps> = ({ session, className }) => {
   const disconnected = session.status === 'disconnected' && !session.pendingConnection;
+  const sandboxPresentation = useSandboxTabPresentation(session);
   if (session.pendingConnection) {
     return <Spinner className={cn('size-3.5 shrink-0 text-app-warning', className)} />;
   }
-  if (session.ptyInfo?.sandboxBinding) {
+  if (sandboxPresentation.isSandbox) {
     return (
-      <ShieldCheckIcon
-        aria-hidden="true"
-        data-terminal-sandbox-tab-icon
-        data-collapsed-tab-icon="sandbox"
-        className={cn('size-3.5 shrink-0 text-app-success', disconnected && 'opacity-55', className)}
+      <SandboxTabIcon
+        visualState={sandboxPresentation.visualState}
+        collapsed
+        className={className}
       />
     );
   }
@@ -120,7 +125,6 @@ export interface TerminalSideTabGroup {
 }
 
 export interface TerminalSideTabBarProps {
-  position: 'left' | 'right';
   sessions: TerminalSession[];
   activeSessionId: string | null;
   groups: TerminalSideTabGroup[] | null;
@@ -175,6 +179,7 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
   onTogglePin,
 }) => {
   const { t } = useI18n();
+  const sandboxPresentation = useSandboxTabPresentation(session);
   const {
     canCancel,
     hasAction,
@@ -184,8 +189,9 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
     agentWaitingForUser,
     broadcastTarget,
   } = useTerminalTabIndicators(session, active);
+  const linkedIndicator = agentTarget || sandboxPresentation.linkedToActiveAi;
   const showTrailingIndicatorInActionSlot = !canUnpin && !canCancel
-    && (agentActiveInBackground || agentTarget || Boolean(session.unreadCommand));
+    && (agentActiveInBackground || linkedIndicator || Boolean(session.unreadCommand));
 
   const tab = (
     <div
@@ -249,15 +255,17 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
           className="pointer-events-none absolute inset-x-1.5 -bottom-px z-10 h-0.5 rounded-full bg-app-primary"
         />
       )}
-      <div className={cn('flex min-w-0 flex-1 items-center gap-1', hasAction && !dragPreview && 'pr-5')}>
+      <div
+        className={cn(
+          'flex min-w-0 flex-1 items-center gap-1',
+          hasAction && !dragPreview && 'pr-5',
+          sandboxPresentation.isSandbox && sandboxPresentation.visualState === 'disconnected' && 'opacity-65',
+        )}
+      >
         {session.pendingConnection ? (
           <Spinner className="size-3 shrink-0 text-app-warning" />
-        ) : session.ptyInfo?.sandboxBinding ? (
-          <ShieldCheckIcon
-            aria-hidden="true"
-            data-terminal-sandbox-tab-icon
-            className="size-3 shrink-0 text-app-success"
-          />
+        ) : sandboxPresentation.isSandbox ? (
+          <SandboxTabIcon visualState={sandboxPresentation.visualState} />
         ) : (
           <span
             aria-hidden="true"
@@ -308,11 +316,11 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
             className={cn('size-1.5 shrink-0 rounded-full', session.unreadCommand === 'failed' ? 'bg-destructive' : 'bg-app-success')}
           />
         )}
-        {agentTarget && (session.pinned || session.pendingConnection) && (
+        {linkedIndicator && (session.pinned || session.pendingConnection) && (
           <span
-            data-slot="focus-tab-target"
+            data-slot={agentTarget ? 'focus-tab-target' : 'sandbox-tab-linked'}
             role="img"
-            aria-label={t('focus.agentTarget')}
+            aria-label={t(agentTarget ? 'focus.agentTarget' : 'terminal.sandbox.linkedToActiveAi')}
             className="flex size-4 shrink-0 items-center justify-center text-app-success"
           >
             <Link2Icon aria-hidden="true" className="size-3" />
@@ -322,9 +330,18 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
     </div>
   );
 
+  const renderedTab = sandboxPresentation.isSandbox && !dragPreview ? (
+    <Tooltip disabled={dragging}>
+      <TooltipTrigger render={tab} />
+      <TooltipContent side="right" className="py-1.5">
+        <SandboxTabTooltipContent title={session.title} presentation={sandboxPresentation} />
+      </TooltipContent>
+    </Tooltip>
+  ) : tab;
+
   return (
     <>
-      {tab}
+      {renderedTab}
       {hasAction && !dragPreview && (
         <button
           type="button"
@@ -351,11 +368,11 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
                   label={t('terminal.agentLease.turnRunning')}
                   className="group-hover/session-tab-slot:hidden group-focus-within/session-tab-slot:hidden"
                 />
-              ) : agentTarget && !canCancel ? (
+              ) : linkedIndicator && !canCancel ? (
                 <span
-                  data-slot="focus-tab-target"
+                  data-slot={agentTarget ? 'focus-tab-target' : 'sandbox-tab-linked'}
                   role="img"
-                  aria-label={t('focus.agentTarget')}
+                  aria-label={t(agentTarget ? 'focus.agentTarget' : 'terminal.sandbox.linkedToActiveAi')}
                   className="flex size-4 items-center justify-center text-app-success group-hover/session-tab-slot:hidden group-focus-within/session-tab-slot:hidden"
                 >
                   <Link2Icon aria-hidden="true" className="size-3" />
@@ -452,7 +469,6 @@ const SideSortableTab: React.FC<SideSortableTabProps> = ({
 
 interface CollapsedSortableTabProps {
   session: TerminalSession;
-  position: 'left' | 'right';
   paneIndex: number | null;
   active: boolean;
   paneActive?: boolean;
@@ -465,7 +481,6 @@ interface CollapsedSortableTabProps {
 
 const CollapsedSortableTab: React.FC<CollapsedSortableTabProps> = ({
   session,
-  position,
   paneIndex,
   active,
   paneActive = false,
@@ -476,6 +491,7 @@ const CollapsedSortableTab: React.FC<CollapsedSortableTabProps> = ({
   onContextMenu,
 }) => {
   const { t } = useI18n();
+  const sandboxPresentation = useSandboxTabPresentation(session);
   const {
     agentTarget,
     agentActiveInBackground,
@@ -511,7 +527,7 @@ const CollapsedSortableTab: React.FC<CollapsedSortableTabProps> = ({
     ? 'broadcast'
     : session.readOnly
       ? 'readonly'
-      : agentTarget
+      : agentTarget || sandboxPresentation.linkedToActiveAi
         ? 'focus'
         : session.pinned
           ? 'pinned'
@@ -661,23 +677,29 @@ const CollapsedSortableTab: React.FC<CollapsedSortableTabProps> = ({
           )}
         </TooltipTrigger>
         <TooltipContent
-          side={position === 'left' ? 'right' : 'left'}
+          side="right"
           className="flex-col items-start gap-0.5 py-1.5"
         >
-          <div className="flex max-w-56 items-center gap-1">
-            <span
-              aria-hidden="true"
-              className={cn('size-1.5 shrink-0 rounded-full', sessionStatusDotClass(session.status))}
-            />
-            <span className="truncate font-medium">{session.title}</span>
-            {session.pinned && (
-              <PinIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
-            )}
-          </div>
-          {tooltipMeta && (
-            <div className="max-w-56 truncate text-[11px] text-muted-foreground">
-              {tooltipMeta}
-            </div>
+          {sandboxPresentation.isSandbox ? (
+            <SandboxTabTooltipContent title={session.title} presentation={sandboxPresentation} />
+          ) : (
+            <>
+              <div className="flex max-w-56 items-center gap-1">
+                <span
+                  aria-hidden="true"
+                  className={cn('size-1.5 shrink-0 rounded-full', sessionStatusDotClass(session.status))}
+                />
+                <span className="truncate font-medium">{session.title}</span>
+                {session.pinned && (
+                  <PinIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+                )}
+              </div>
+              {tooltipMeta && (
+                <div className="max-w-56 truncate text-[11px] text-muted-foreground">
+                  {tooltipMeta}
+                </div>
+              )}
+            </>
           )}
         </TooltipContent>
       </Tooltip>
@@ -690,8 +712,18 @@ interface SideDropTarget {
   insertIndex: number;
 }
 
+function displayedPaneSessions(
+  paneSessions: TerminalSession[],
+  paneActiveSessionId: string | null,
+): TerminalSession[] {
+  const regular = paneSessions.filter((session) => !isManagedSandboxSession(session));
+  const activeSandbox = paneSessions.find(
+    (session) => session.sessionId === paneActiveSessionId && isManagedSandboxSession(session),
+  );
+  return activeSandbox ? [...regular, activeSandbox] : regular;
+}
+
 export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
-  position,
   sessions,
   activeSessionId,
   groups,
@@ -748,15 +780,46 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
     closingSession,
     setClosingSessionId,
     handleCloseSession,
+    cleanupExitedSandboxes,
     confirmCloseSession,
   } = useTerminalTabCloseController({ sessions, activeSessionId });
+
+  const regularSessions = useMemo(
+    () => sessions.filter((session) => !isManagedSandboxSession(session)),
+    [sessions],
+  );
+  const sandboxSessions = useMemo(
+    () => sessions.filter((session) => isManagedSandboxSession(session)),
+    [sessions],
+  );
+  const displayedUnsplitSessions = useMemo(
+    () => displayedPaneSessions(sessions, activeSessionId),
+    [activeSessionId, sessions],
+  );
+  const paneLabelBySessionId = useMemo<Readonly<Record<string, string>> | undefined>(() => {
+    if (!groups) return undefined;
+    const labels: Record<string, string> = {};
+    for (const group of groups) {
+      const label = t('terminal.tab.paneGroup', { index: group.index });
+      for (const session of group.sessions) {
+        if (isManagedSandboxSession(session)) {
+          labels[session.sessionId] = label;
+        }
+      }
+    }
+    return labels;
+  }, [groups, t]);
+
+  const handleActivateTab = React.useCallback((slot: TerminalGroupSlot | null, sessionId: string) => {
+    onTabActivate(slot, sessionId);
+    const target = sessionsRef.current.find((session) => session.sessionId === sessionId);
+    syncAiPanelToSandboxSession(target);
+  }, [onTabActivate]);
 
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
-  const onTabActivateRef = useRef(onTabActivate);
-  onTabActivateRef.current = onTabActivate;
   const lastPointerDownTabRef = useRef<string | null>(null);
 
   const sensors = useSensors(
@@ -779,15 +842,21 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
 
   const allSortableIds = useMemo(() => (
     groups
-      ? groups.flatMap((group) => group.sessions.map((session) => session.sessionId))
-      : sessions.map((session) => session.sessionId)
-  ), [groups, sessions]);
+      ? groups.flatMap((group) => (
+          displayedPaneSessions(group.sessions, group.activeSessionId).map((session) => session.sessionId)
+        ))
+      : displayedUnsplitSessions.map((session) => session.sessionId)
+  ), [displayedUnsplitSessions, groups]);
 
   const findSlotForSession = (sessionId: string): TerminalGroupSlot | null => {
     const currentGroups = groupsRef.current;
     if (!currentGroups) return null;
     return currentGroups.find((group) => group.sessions.some((s) => s.sessionId === sessionId))?.id ?? null;
   };
+
+  const handleSelectSandboxFromPopover = React.useCallback((sessionId: string) => {
+    handleActivateTab(findSlotForSession(sessionId), sessionId);
+  }, [handleActivateTab]);
 
   useEffect(() => {
     const container = scrollRef.current;
@@ -813,7 +882,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
     sessionsRef,
     lastPointerDownTabRef,
     onFallbackActivate: (tabId) => {
-      onTabActivateRef.current(findSlotForSession(tabId), tabId);
+      handleActivateTab(findSlotForSession(tabId), tabId);
     },
   });
 
@@ -968,15 +1037,34 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
         setDropTarget(null);
         return;
       }
-      const tabs = Array.from(matchedNode.querySelectorAll<HTMLElement>('[data-session-tab]'));
       const crossGroup = sourceSlot !== null && sourceSlot !== targetSlot;
-      const nextIndex = computeVerticalInsertIndex(tabs, activeId, targetGroup.sessions, compareY, crossGroup);
+      const draggedSession = sessions.find((s) => s.sessionId === activeId);
+      const targetRegular = targetGroup.sessions.filter((s) => !isManagedSandboxSession(s));
+      const targetHasSandboxes = targetRegular.length !== targetGroup.sessions.length;
+      if (!crossGroup && targetHasSandboxes && isManagedSandboxSession(draggedSession)) {
+        setDropTarget(null);
+        return;
+      }
+      const reorderPool = targetHasSandboxes ? targetRegular : targetGroup.sessions;
+      const reorderIds = new Set(reorderPool.map((s) => s.sessionId));
+      const tabs = Array.from(matchedNode.querySelectorAll<HTMLElement>('[data-session-tab]'))
+        .filter((tab) => !targetHasSandboxes || reorderIds.has(tab.dataset.sessionTab ?? ''));
+      const nextIndex = computeVerticalInsertIndex(tabs, activeId, reorderPool, compareY, crossGroup);
       setDropTarget({ slot: targetSlot, insertIndex: nextIndex });
       return;
     }
 
-    const tabs = Array.from(container.querySelectorAll<HTMLElement>('[data-session-tab]'));
-    const nextIndex = computeVerticalInsertIndex(tabs, activeId, sessions, compareY, false);
+    const draggedSession = sessions.find((s) => s.sessionId === activeId);
+    if (sandboxSessions.length > 0 && isManagedSandboxSession(draggedSession)) {
+      setDropTarget(null);
+      return;
+    }
+
+    const reorderPool = sandboxSessions.length > 0 ? regularSessions : sessions;
+    const reorderIds = new Set(reorderPool.map((s) => s.sessionId));
+    const tabs = Array.from(container.querySelectorAll<HTMLElement>('[data-session-tab]'))
+      .filter((tab) => sandboxSessions.length === 0 || reorderIds.has(tab.dataset.sessionTab ?? ''));
+    const nextIndex = computeVerticalInsertIndex(tabs, activeId, reorderPool, compareY, false);
     setDropTarget({ slot: null, insertIndex: nextIndex });
   };
 
@@ -998,17 +1086,58 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
 
     if (!splitHandled && dropTarget) {
       if (groups && sourceSlot && dropTarget.slot && dropTarget.slot !== sourceSlot) {
-        onTabMoveToGroup?.(activeId, sourceSlot, dropTarget.slot, dropTarget.insertIndex);
+        const targetGroup = groups.find((g) => g.id === dropTarget.slot);
+        let mappedCrossIndex = dropTarget.insertIndex;
+        if (targetGroup) {
+          const draggedSession = sessions.find((s) => s.sessionId === activeId);
+          const targetRegular = targetGroup.sessions.filter((s) => !isManagedSandboxSession(s));
+          const targetHasSandboxes = targetRegular.length !== targetGroup.sessions.length;
+          if (targetHasSandboxes) {
+            if (isManagedSandboxSession(draggedSession)) {
+              mappedCrossIndex = targetGroup.sessions.length;
+            } else if (dropTarget.insertIndex < targetRegular.length) {
+              const anchor = targetRegular[dropTarget.insertIndex];
+              const anchorIdx = targetGroup.sessions.findIndex((s) => s.sessionId === anchor.sessionId);
+              mappedCrossIndex = anchorIdx >= 0 ? anchorIdx : targetGroup.sessions.length;
+            } else if (targetRegular.length > 0) {
+              const lastRegular = targetRegular[targetRegular.length - 1];
+              const lastIdx = targetGroup.sessions.findIndex((s) => s.sessionId === lastRegular.sessionId);
+              mappedCrossIndex = lastIdx >= 0 ? lastIdx + 1 : targetGroup.sessions.length;
+            } else {
+              mappedCrossIndex = 0;
+            }
+          }
+        }
+        onTabMoveToGroup?.(activeId, sourceSlot, dropTarget.slot, mappedCrossIndex);
       } else {
-        const targetSessions = groups && dropTarget.slot
+        const scopeSessions = groups && dropTarget.slot
           ? (groups.find((g) => g.id === dropTarget.slot)?.sessions ?? sessions)
           : sessions;
-        const draggedSession = targetSessions.find((s) => s.sessionId === activeId);
-        const pinnedCount = targetSessions.filter((s) => s.pinned).length;
+        const scopeRegular = scopeSessions.filter((s) => !isManagedSandboxSession(s));
+        const hasScopeSandboxes = scopeRegular.length !== scopeSessions.length;
+        const reorderPool = hasScopeSandboxes ? scopeRegular : scopeSessions;
+        const draggedSession = reorderPool.find((s) => s.sessionId === activeId);
+        const pinnedCount = reorderPool.filter((s) => s.pinned).length;
         if (draggedSession?.pinned && dropTarget.insertIndex >= pinnedCount) {
           togglePin(activeId);
         }
-        onTabReorder(sourceSlot, activeId, dropTarget.insertIndex);
+        let mappedInsertIndex = dropTarget.insertIndex;
+        if (hasScopeSandboxes) {
+          const remainingScope = scopeSessions.filter((s) => s.sessionId !== activeId);
+          const remainingRegular = scopeRegular.filter((s) => s.sessionId !== activeId);
+          if (dropTarget.insertIndex < remainingRegular.length) {
+            const anchor = remainingRegular[dropTarget.insertIndex];
+            const anchorIdx = remainingScope.findIndex((s) => s.sessionId === anchor.sessionId);
+            mappedInsertIndex = anchorIdx >= 0 ? anchorIdx : remainingScope.length;
+          } else if (remainingRegular.length > 0) {
+            const lastRegular = remainingRegular[remainingRegular.length - 1];
+            const lastIdx = remainingScope.findIndex((s) => s.sessionId === lastRegular.sessionId);
+            mappedInsertIndex = lastIdx >= 0 ? lastIdx + 1 : remainingScope.length;
+          } else {
+            mappedInsertIndex = 0;
+          }
+        }
+        onTabReorder(sourceSlot, activeId, mappedInsertIndex);
       }
     }
     finishDrag();
@@ -1030,7 +1159,12 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
     />
   );
 
-  const shouldHide = !groups && !focusEnabled && sessions.length === 1 && terminalHideSingleTabBar && !sessions[0]?.pendingConnection;
+  const shouldHide = !groups
+    && !focusEnabled
+    && sessions.length === 1
+    && sandboxSessions.length === 0
+    && terminalHideSingleTabBar
+    && !sessions[0]?.pendingConnection;
   if (shouldHide) return confirmDialog;
 
   const activeTab = sessions.find((session) => session.sessionId === activeSessionId);
@@ -1039,8 +1173,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
 
   const renderActionsMenu = (): React.ReactNode => (
     <TerminalTabActionsMenu
-      align={position === 'left' ? 'start' : 'end'}
-      subContentSide={position === 'right' ? 'left' : 'right'}
+      align="start"
       splitTarget={splitTarget}
       canCloseCurrent={canCloseCurrent}
       activeTabSessionId={activeTab?.sessionId ?? null}
@@ -1067,12 +1200,15 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
     const sourceSlot = dragSourceSlotRef.current;
     const isTargetList = dropTarget !== null && dropTarget.slot === slot;
     const isSourceList = effectiveDraggingSessionId !== null && sourceSlot === slot;
+    const regularList = listSessions.filter((s) => !isManagedSandboxSession(s));
+    const hasSandboxItem = regularList.length !== listSessions.length;
+    const reorderPool = hasSandboxItem ? regularList : listSessions;
     const draggedOriginalIndex = isSourceList && effectiveDraggingSessionId
-      ? listSessions.findIndex((s) => s.sessionId === effectiveDraggingSessionId)
+      ? reorderPool.findIndex((s) => s.sessionId === effectiveDraggingSessionId)
       : -1;
-    const visibleTabCount = listSessions.length - (draggedOriginalIndex >= 0 ? 1 : 0);
+    const visibleTabCount = reorderPool.length - (draggedOriginalIndex >= 0 ? 1 : 0);
     const effectiveInsertIndex = isTargetList
-      && !(isSourceList && dropTarget.insertIndex === draggedOriginalIndex)
+      && !(isSourceList && draggedOriginalIndex >= 0 && dropTarget.insertIndex === draggedOriginalIndex)
       ? dropTarget.insertIndex
       : null;
 
@@ -1083,11 +1219,12 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
         className="flex flex-col gap-0.5"
       >
         {listSessions.map((session, index) => {
+          const isSandboxSlot = hasSandboxItem && isManagedSandboxSession(session);
           const isDragging = effectiveDraggingSessionId === session.sessionId;
-          const visibleIndex = isDragging
+          const visibleIndex = isSandboxSlot || isDragging
             ? -1
             : index - (draggedOriginalIndex >= 0 && draggedOriginalIndex < index ? 1 : 0);
-          const isLastVisible = visibleIndex === visibleTabCount - 1;
+          const isLastVisible = !isSandboxSlot && visibleIndex === visibleTabCount - 1;
           const isFocusedActive = slot === null
             ? activeSessionId === session.sessionId
             : groupFocused && groupActiveSessionId === session.sessionId;
@@ -1099,21 +1236,18 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
               session={session}
               active={isFocusedActive}
               paneActive={isPaneActive}
-              onActivate={(sessionId) => onTabActivate(slot, sessionId)}
+              onActivate={(sessionId) => handleActivateTab(slot, sessionId)}
               onContextMenu={(s, x, y) => onTabContextMenu?.(s, x, y, slot)}
               onClose={handleCloseSession}
               onTogglePin={togglePin}
-              showDropIndicatorTop={effectiveInsertIndex !== null && visibleIndex >= 0 && effectiveInsertIndex === visibleIndex}
-              showDropIndicatorBottom={effectiveInsertIndex !== null && isLastVisible && effectiveInsertIndex === visibleTabCount}
+              showDropIndicatorTop={!isSandboxSlot && effectiveInsertIndex !== null && visibleIndex >= 0 && effectiveInsertIndex === visibleIndex}
+              showDropIndicatorBottom={!isSandboxSlot && effectiveInsertIndex !== null && isLastVisible && effectiveInsertIndex === visibleTabCount}
             />
           );
         })}
       </div>
     );
   };
-
-  const ExpandIcon = position === 'right' ? ChevronsLeftIcon : ChevronsRightIcon;
-  const CollapseIcon = position === 'right' ? ChevronsRightIcon : ChevronsLeftIcon;
 
   const renderCollapsedSessionList = (
     listSessions: TerminalSession[],
@@ -1125,12 +1259,15 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
     const sourceSlot = dragSourceSlotRef.current;
     const isTargetList = dropTarget !== null && dropTarget.slot === slot;
     const isSourceList = effectiveDraggingSessionId !== null && sourceSlot === slot;
+    const regularList = listSessions.filter((s) => !isManagedSandboxSession(s));
+    const hasSandboxItem = regularList.length !== listSessions.length;
+    const reorderPool = hasSandboxItem ? regularList : listSessions;
     const draggedOriginalIndex = isSourceList && effectiveDraggingSessionId
-      ? listSessions.findIndex((s) => s.sessionId === effectiveDraggingSessionId)
+      ? reorderPool.findIndex((s) => s.sessionId === effectiveDraggingSessionId)
       : -1;
-    const visibleTabCount = listSessions.length - (draggedOriginalIndex >= 0 ? 1 : 0);
+    const visibleTabCount = reorderPool.length - (draggedOriginalIndex >= 0 ? 1 : 0);
     const effectiveInsertIndex = isTargetList
-      && !(isSourceList && dropTarget.insertIndex === draggedOriginalIndex)
+      && !(isSourceList && draggedOriginalIndex >= 0 && dropTarget.insertIndex === draggedOriginalIndex)
       ? dropTarget.insertIndex
       : null;
 
@@ -1141,11 +1278,12 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
         className="flex w-full flex-col items-center gap-1"
       >
         {listSessions.map((session, index) => {
+          const isSandboxSlot = hasSandboxItem && isManagedSandboxSession(session);
           const isDragging = effectiveDraggingSessionId === session.sessionId;
-          const visibleIndex = isDragging
+          const visibleIndex = isSandboxSlot || isDragging
             ? -1
             : index - (draggedOriginalIndex >= 0 && draggedOriginalIndex < index ? 1 : 0);
-          const isLastVisible = visibleIndex === visibleTabCount - 1;
+          const isLastVisible = !isSandboxSlot && visibleIndex === visibleTabCount - 1;
           const isFocusedActive = slot === null
             ? activeSessionId === session.sessionId
             : groupFocused && groupActiveSessionId === session.sessionId;
@@ -1163,14 +1301,13 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
               )}
               <CollapsedSortableTab
                 session={session}
-                position={position}
                 paneIndex={paneIndex}
                 active={isFocusedActive}
                 paneActive={isPaneActive}
                 anyDragging={Boolean(effectiveDraggingSessionId)}
-                showDropIndicatorTop={effectiveInsertIndex !== null && visibleIndex >= 0 && effectiveInsertIndex === visibleIndex}
-                showDropIndicatorBottom={effectiveInsertIndex !== null && isLastVisible && effectiveInsertIndex === visibleTabCount}
-                onActivate={(sessionId) => onTabActivate(slot, sessionId)}
+                showDropIndicatorTop={!isSandboxSlot && effectiveInsertIndex !== null && visibleIndex >= 0 && effectiveInsertIndex === visibleIndex}
+                showDropIndicatorBottom={!isSandboxSlot && effectiveInsertIndex !== null && isLastVisible && effectiveInsertIndex === visibleTabCount}
+                onActivate={(sessionId) => handleActivateTab(slot, sessionId)}
                 onContextMenu={(s, x, y) => onTabContextMenu?.(s, x, y, slot)}
               />
             </React.Fragment>
@@ -1184,12 +1321,9 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
     return (
       <aside
         ref={sidebarRef}
-        data-terminal-side-tab-bar={position}
+        data-terminal-side-tab-bar="left"
         data-collapsed="true"
-        className={cn(
-          'flex h-full w-9 shrink-0 flex-col items-center bg-muted/35 select-none',
-          position === 'left' ? 'border-r-[0.5px] border-border/50' : 'border-l-[0.5px] border-border/50',
-        )}
+        className="flex h-full w-9 shrink-0 flex-col items-center border-r-[0.5px] border-border/50 bg-muted/35 select-none"
       >
         <TooltipProvider delay={180}>
           <div
@@ -1208,9 +1342,9 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
                   />
                 )}
               >
-                <ExpandIcon aria-hidden="true" className="text-muted-foreground" />
+                <ChevronsRightIcon aria-hidden="true" className="text-muted-foreground" />
               </TooltipTrigger>
-              <TooltipContent side={position === 'left' ? 'right' : 'left'}>
+              <TooltipContent side="right">
                 {t('terminal.tab.expandSidebar')}
               </TooltipContent>
             </Tooltip>
@@ -1234,24 +1368,27 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
                   }}
                 >
                   {groups ? (
-                    groups.map((group, groupIdx) => (
-                      <React.Fragment key={group.id}>
-                        {groupIdx > 0 && <div className="my-0.5 h-[0.5px] w-4 bg-border/60" />}
-                        <div
-                          data-terminal-side-group={group.id}
-                          data-focused={group.focused ? 'true' : undefined}
-                          className={cn(
-                            'flex w-full flex-col items-center gap-1 px-1 py-0.5 transition-colors',
-                            dropTarget?.slot === group.id && dragSourceSlotRef.current !== group.id && 'bg-app-primary/8',
-                          )}
-                        >
-                          {renderCollapsedSessionList(group.sessions, group.id, group.index, group.activeSessionId, group.focused)}
-                        </div>
-                      </React.Fragment>
-                    ))
+                    groups.map((group, groupIdx) => {
+                      const displayedGroup = displayedPaneSessions(group.sessions, group.activeSessionId);
+                      return (
+                        <React.Fragment key={group.id}>
+                          {groupIdx > 0 && <div className="my-0.5 h-[0.5px] w-4 bg-border/60" />}
+                          <div
+                            data-terminal-side-group={group.id}
+                            data-focused={group.focused ? 'true' : undefined}
+                            className={cn(
+                              'flex w-full flex-col items-center gap-1 px-1 py-0.5 transition-colors',
+                              dropTarget?.slot === group.id && dragSourceSlotRef.current !== group.id && 'bg-app-primary/8',
+                            )}
+                          >
+                            {renderCollapsedSessionList(displayedGroup, group.id, group.index, group.activeSessionId, group.focused)}
+                          </div>
+                        </React.Fragment>
+                      );
+                    })
                   ) : (
                     <div className="w-full px-1">
-                      {renderCollapsedSessionList(sessions, null, null, activeSessionId, true)}
+                      {renderCollapsedSessionList(displayedUnsplitSessions, null, null, activeSessionId, true)}
                     </div>
                   )}
                   <Tooltip disabled={Boolean(effectiveDraggingSessionId)}>
@@ -1271,7 +1408,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
                     >
                       <PlusIcon aria-hidden="true" className="text-muted-foreground" />
                     </TooltipTrigger>
-                    <TooltipContent side={position === 'left' ? 'right' : 'left'}>
+                    <TooltipContent side="right">
                       {t('terminal.newSession.title')}
                     </TooltipContent>
                   </Tooltip>
@@ -1304,6 +1441,15 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
                 )}
           </DndContext>
           <div className="flex shrink-0 flex-col items-center gap-1 pb-1.5 pt-1">
+            <SandboxPopoverMenu
+              layout="side-collapsed"
+              sandboxSessions={sandboxSessions}
+              activeSessionId={activeSessionId}
+              paneLabelBySessionId={paneLabelBySessionId}
+              onSelect={handleSelectSandboxFromPopover}
+              onClose={handleCloseSession}
+              onCleanupExited={() => cleanupExitedSandboxes(sandboxSessions)}
+            />
             {renderActionsMenu()}
           </div>
         </TooltipProvider>
@@ -1327,8 +1473,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
       className={cn(
         RESIZABLE_HANDLE_CLASS_NAME,
         splitPaneDividerClassName('horizontal', 'default'),
-        'relative w-[0.5px] shrink-0 cursor-col-resize touch-none before:absolute before:inset-y-0 before:w-2',
-        position === 'left' ? 'before:-right-0.5' : 'before:-left-0.5',
+        'relative w-[0.5px] shrink-0 cursor-col-resize touch-none before:absolute before:inset-y-0 before:-right-0.5 before:w-2',
       )}
       onPointerEnter={() => { if (!resizeDragRef.current) setSeparatorState('hover'); }}
       onPointerLeave={() => { if (!resizeDragRef.current) setSeparatorState(undefined); }}
@@ -1346,9 +1491,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
       onPointerMove={(e) => {
         if (resizeDragRef.current?.pointerId !== e.pointerId) return;
         const delta = e.clientX - resizeDragRef.current.startX;
-        const rawWidth = position === 'left'
-          ? resizeDragRef.current.startWidth + delta
-          : resizeDragRef.current.startWidth - delta;
+        const rawWidth = resizeDragRef.current.startWidth + delta;
         const clamped = Math.round(Math.min(MAX_TERMINAL_SIDE_TAB_WIDTH, Math.max(MIN_TERMINAL_SIDE_TAB_WIDTH, rawWidth)));
         resizeDragRef.current.currentWidth = clamped;
         setPreviewSideWidth(clamped);
@@ -1380,7 +1523,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
         const delta = e.key === 'ArrowRight' ? 12 : e.key === 'ArrowLeft' ? -12 : 0;
         if (delta !== 0) {
           e.preventDefault();
-          setSideWidth(sideWidth + (position === 'left' ? delta : -delta));
+          setSideWidth(sideWidth + delta);
         } else if (e.key === 'Home') {
           e.preventDefault();
           setSideWidth(MIN_TERMINAL_SIDE_TAB_WIDTH);
@@ -1396,7 +1539,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
     <>
       <aside
         ref={sidebarRef}
-        data-terminal-side-tab-bar={position}
+        data-terminal-side-tab-bar="left"
         data-collapsed="false"
         style={{ width: effectiveSideWidth }}
         className="flex h-full shrink-0 flex-col bg-muted/35 select-none"
@@ -1409,9 +1552,14 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
             <span className="truncate text-xs font-medium text-muted-foreground">
               {t('section.terminal')}
             </span>
-            <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/70">
-              {sessions.length}
-            </span>
+            {(regularSessions.length > 0 || sandboxSessions.length === 0) && (
+              <span
+                data-terminal-side-regular-count
+                className="shrink-0 text-[11px] tabular-nums text-muted-foreground/70"
+              >
+                {regularSessions.length}
+              </span>
+            )}
           </div>
           <TooltipProvider>
             <div className="flex shrink-0 items-center gap-0.5">
@@ -1446,7 +1594,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
                     />
                   )}
                 >
-                  <CollapseIcon aria-hidden="true" className="text-muted-foreground" />
+                  <ChevronsLeftIcon aria-hidden="true" className="text-muted-foreground" />
                 </TooltipTrigger>
                 <TooltipContent side="bottom">{t('terminal.tab.collapseSidebar')}</TooltipContent>
               </Tooltip>
@@ -1463,69 +1611,80 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
           onDragEnd={handleDragEnd}
           onDragCancel={handleDragCancel}
         >
-          <SortableContext items={allSortableIds} strategy={() => null}>
-            <ScrollArea
-              viewportRef={scrollRef}
-              vertical
-              horizontal={false}
-              size="thin"
-              className="min-h-0 flex-1"
-            >
-              <div
-                className="flex min-h-full flex-col gap-1 p-1"
-                onDoubleClick={(e) => {
-                  if ((e.target as HTMLElement).closest('[data-session-tab], [data-terminal-side-group-header], button')) return;
-                  onNewTabClick();
-                }}
+          <TooltipProvider delay={300}>
+            <SortableContext items={allSortableIds} strategy={() => null}>
+              <ScrollArea
+                viewportRef={scrollRef}
+                vertical
+                horizontal={false}
+                size="thin"
+                className="min-h-0 flex-1"
               >
-                {groups ? (
-                  groups.map((group) => (
-                    <div
-                      key={group.id}
-                      data-terminal-side-group={group.id}
-                      data-focused={group.focused ? 'true' : undefined}
-                      className={cn(
-                        'flex flex-col gap-0.5 rounded-md transition-colors',
-                        dropTarget?.slot === group.id && dragSourceSlotRef.current !== group.id && 'bg-app-primary/8',
-                      )}
-                    >
-                      <div
-                        data-terminal-side-group-header={group.id}
-                        className="group/side-group flex h-5 items-center justify-between gap-1"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onFocusGroup?.(group.id)}
+                <div
+                  className="flex min-h-full flex-col gap-1 p-1"
+                  onDoubleClick={(e) => {
+                    if ((e.target as HTMLElement).closest('[data-session-tab], [data-terminal-side-group-header], button')) return;
+                    onNewTabClick();
+                  }}
+                >
+                  {groups ? (
+                    groups.map((group, groupIdx) => {
+                      const groupRegularCount = group.sessions.filter((s) => !isManagedSandboxSession(s)).length;
+                      const displayedGroup = displayedPaneSessions(group.sessions, group.activeSessionId);
+                      return (
+                        <div
+                          key={group.id}
+                          data-terminal-side-group={group.id}
+                          data-focused={group.focused ? 'true' : undefined}
                           className={cn(
-                            'flex min-w-0 flex-1 items-center gap-1 rounded px-1 py-0.5 text-left text-[11px] font-medium transition-colors',
-                            group.focused
-                              ? 'text-foreground'
-                              : 'text-muted-foreground/80 hover:text-foreground',
+                            'flex flex-col gap-0.5 rounded-md transition-colors',
+                            groupIdx > 0 && 'mt-0.5 border-t-[0.5px] border-border/50 pt-1.5',
+                            dropTarget?.slot === group.id && dragSourceSlotRef.current !== group.id && 'bg-app-primary/8',
                           )}
                         >
-                          <span className="truncate">{t('terminal.tab.paneGroup', { index: group.index })}</span>
-                          <span className="shrink-0 tabular-nums text-muted-foreground/60">({group.sessions.length})</span>
-                        </button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-xs"
-                          aria-label={t('terminal.newSession.title')}
-                          onClick={() => onNewTabClick(group.id)}
-                          className="size-5 opacity-0 transition-opacity group-focus-within/side-group:opacity-100 group-hover/side-group:opacity-100"
-                        >
-                          <PlusIcon aria-hidden="true" className="size-3 text-muted-foreground" />
-                        </Button>
-                      </div>
-                      {renderSessionList(group.sessions, group.id, group.activeSessionId, group.focused)}
-                    </div>
-                  ))
-                ) : (
-                  renderSessionList(sessions, null, activeSessionId, true)
-                )}
-              </div>
-            </ScrollArea>
-          </SortableContext>
+                          <div
+                            data-terminal-side-group-header={group.id}
+                            className="group/side-group flex h-5 items-center justify-between gap-1"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => onFocusGroup?.(group.id)}
+                              className={cn(
+                                'flex min-w-0 flex-1 items-center gap-1 rounded px-1 py-0.5 text-left text-[11px] font-medium transition-colors',
+                                group.focused
+                                  ? 'text-foreground'
+                                  : 'text-muted-foreground/80 hover:text-foreground',
+                              )}
+                            >
+                              <span className="truncate">{t('terminal.tab.paneGroup', { index: group.index })}</span>
+                              {(groupRegularCount > 0 || groupRegularCount === group.sessions.length) && (
+                                <span className="shrink-0 tabular-nums text-muted-foreground/60">
+                                  ({groupRegularCount})
+                                </span>
+                              )}
+                            </button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              aria-label={t('terminal.newSession.title')}
+                              onClick={() => onNewTabClick(group.id)}
+                              className="size-5 opacity-0 transition-opacity group-focus-within/side-group:opacity-100 group-hover/side-group:opacity-100"
+                            >
+                              <PlusIcon aria-hidden="true" className="size-3 text-muted-foreground" />
+                            </Button>
+                          </div>
+                          {renderSessionList(displayedGroup, group.id, group.activeSessionId, group.focused)}
+                        </div>
+                      );
+                    })
+                  ) : (
+                    renderSessionList(displayedUnsplitSessions, null, activeSessionId, true)
+                  )}
+                </div>
+              </ScrollArea>
+            </SortableContext>
+          </TooltipProvider>
           {typeof document === 'undefined'
             ? null
             : createPortal(
@@ -1547,6 +1706,22 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
                 document.body,
               )}
         </DndContext>
+        {sandboxSessions.length > 0 && (
+          <div
+            data-terminal-side-sandbox-footer
+            className="shrink-0 border-t-[0.5px] border-border/50 p-1"
+          >
+            <SandboxPopoverMenu
+              layout="side"
+              sandboxSessions={sandboxSessions}
+              activeSessionId={activeSessionId}
+              paneLabelBySessionId={paneLabelBySessionId}
+              onSelect={handleSelectSandboxFromPopover}
+              onClose={handleCloseSession}
+              onCleanupExited={() => cleanupExitedSandboxes(sandboxSessions)}
+            />
+          </div>
+        )}
         {confirmDialog}
       </aside>
       {resizeHandle}

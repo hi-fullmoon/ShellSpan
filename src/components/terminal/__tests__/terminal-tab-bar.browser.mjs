@@ -374,7 +374,7 @@ try {
         { activeIndex: 0, scrollLeft: 100, expectOpen: true },
         { activeIndex: 0, scrollLeft: 216, expectOpen: false },
         { activeIndex: 2, scrollLeft: 0, expectOpen: false },
-        { activeIndex: 2, scrollLeft: 80, expectOpen: true },
+        { activeIndex: 2, scrollLeft: 120, expectOpen: true },
       ];
       for (const scenario of scrollScenarios) {
         await page.evaluate(async ({ activeIndex, scrollLeft }) => {

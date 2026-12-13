@@ -20,6 +20,7 @@ import { agentTerminalLeaseState } from './agent-terminal-lease-state';
 import { useAppStore } from '@/stores/appStore';
 import { useFocusStore } from '@/stores/focusStore';
 import { useToast } from '@/hooks/useToast';
+import { isManagedSandboxSession } from '@/lib/terminal/sandbox-terminal';
 import { getTerminalMenuDirectory, openTerminalSftpPath, revealTerminalCurrentDirectory } from '@/lib/terminal/terminal-current-directory';
 
 const TAB_COLORS = [
@@ -133,20 +134,21 @@ export const TerminalContextMenu: React.FC<TerminalContextMenuProps> = ({
 
   const target = session ?? renameTarget ?? confirmationTarget ?? reconnectConfirmTarget;
   const orderedIds = confirmationOrder ?? orderedSessionIds ?? sessions.map((s) => s.sessionId);
-  const isUnpinned = (sessionId: string): boolean => {
+  const targetIsSandbox = isManagedSandboxSession(target);
+  const isClosablePeer = (sessionId: string): boolean => {
     const found = sessions.find((s) => s.sessionId === sessionId);
-    return Boolean(found && !found.pinned);
+    return Boolean(found && !found.pinned && isManagedSandboxSession(found) === targetIsSandbox);
   };
 
   const closeOthersIds = target
-    ? orderedIds.filter((id) => id !== target.sessionId && isUnpinned(id))
+    ? orderedIds.filter((id) => id !== target.sessionId && isClosablePeer(id))
     : [];
 
   const closeToRightIds = (() => {
     if (!target) return [];
     const idx = orderedIds.indexOf(target.sessionId);
     if (idx === -1) return [];
-    return orderedIds.slice(idx + 1).filter(isUnpinned);
+    return orderedIds.slice(idx + 1).filter(isClosablePeer);
   })();
 
   useEffect(() => {
@@ -199,7 +201,9 @@ export const TerminalContextMenu: React.FC<TerminalContextMenuProps> = ({
   };
 
   const handleCopyInfo = (): void => {
-    void writeClipboardText(`${target.username}@${target.host}:${target.port}`)
+    const text = target.ptyInfo?.sandboxBinding?.workspaceRoot
+      ?? `${target.username}@${target.host}:${target.port}`;
+    void writeClipboardText(text)
       .catch(() => showError(t('terminal.feedback.copyFailed')));
     onClose();
   };

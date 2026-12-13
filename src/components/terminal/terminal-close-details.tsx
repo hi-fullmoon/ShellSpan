@@ -11,11 +11,23 @@ function SessionCloseDetails({ session }: { session: TerminalSession }) {
     : liveSession.status !== 'connected' ? `terminal.status.${liveSession.status}` as const
       : liveSession.integrationState !== 'ready' || liveSession.promptReady === undefined ? 'terminal.tab.closeStateUnknown'
         : liveSession.promptReady ? 'terminal.tab.closeStateReady' : 'terminal.tab.closeStateBusy';
+  const sandboxBinding = liveSession.ptyInfo?.sandboxBinding;
   return (
     <li className="flex min-w-0 flex-col gap-1 text-sm">
       <span className="break-all">{liveSession.title}</span>
-      <span className="break-all text-xs text-app-text-soft">{liveSession.username}@{liveSession.host}:{liveSession.port}</span>
-      <span className="text-xs text-app-text-soft">{t(statusKey)}</span>
+      {sandboxBinding ? (
+        <>
+          <span className="break-all text-xs text-app-text-soft">
+            {t('ai.sandboxStatus.workspaceLabel')}: {sandboxBinding.workspaceRoot}
+          </span>
+          <span className="text-xs text-app-text-soft">{t('terminal.sandbox.closeWarning')}</span>
+        </>
+      ) : (
+        <>
+          <span className="break-all text-xs text-app-text-soft">{liveSession.username}@{liveSession.host}:{liveSession.port}</span>
+          <span className="text-xs text-app-text-soft">{t(statusKey)}</span>
+        </>
+      )}
     </li>
   );
 }

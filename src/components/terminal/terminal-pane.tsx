@@ -129,6 +129,7 @@ const AgentTerminalStatusBar: React.FC<{
   lease: AgentTerminalLeaseView;
   inputLocked: boolean;
   recoveryRequired?: boolean;
+  visibleCommandUnavailable?: boolean;
   searchOpen?: boolean;
   escapeConfirmPending?: boolean;
   offsetStorageRef?: React.MutableRefObject<FloatingBarOffset>;
@@ -136,6 +137,7 @@ const AgentTerminalStatusBar: React.FC<{
   lease,
   inputLocked,
   recoveryRequired = false,
+  visibleCommandUnavailable = false,
   searchOpen = false,
   escapeConfirmPending = false,
   offsetStorageRef,
@@ -285,16 +287,19 @@ const AgentTerminalStatusBar: React.FC<{
     : null;
   const modeLabel = recoveryRequired
     ? t('terminal.agentLease.recoveryReconnectHint')
-    : t('terminal.agentLease.visibleCommandLabel');
+    : visibleCommandUnavailable
+      ? t('terminal.agentLease.visibleCommandUnavailable')
+      : t('terminal.agentLease.visibleCommandLabel');
+  const warningIdentity = recoveryRequired || visibleCommandUnavailable;
   const workspaceLabel = t(ownerWorkspace === 'focus' ? 'terminal.occupancy.focus' : 'terminal.occupancy.terminal');
   const inputLabel = inputLocked ? t('terminal.agentLease.inputLockedLabel') : null;
   const identity = (
     <span className={cn(
       'grid size-5 shrink-0 place-items-center rounded-md',
-      recoveryRequired ? 'bg-app-warning/15 text-app-warning' : 'bg-app-surface-muted/60 text-app-primary/80',
+      warningIdentity ? 'bg-app-warning/15 text-app-warning' : 'bg-app-surface-muted/60 text-app-primary/80',
     )}
       data-testid="agent-terminal-lease-identity">
-      {recoveryRequired
+      {warningIdentity
         ? <TriangleAlertIcon aria-hidden="true" className="size-3" />
         : <TerminalIcon aria-hidden="true" className="size-3" />}
     </span>
@@ -1120,6 +1125,13 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         <AgentTerminalStatusBar
           lease={activeLease}
           inputLocked={inputLocked}
+          visibleCommandUnavailable={Boolean(
+            activeSession?.status === 'connected'
+            && !activeSession.reconnecting
+            && !activeSession.nativeRecoveryRequired
+            && activeSession.integrationState === 'unavailable'
+            && !activeLease.terminalOwned,
+          )}
         />
       )}
       <div className="relative min-h-0 flex-1"
@@ -1140,6 +1152,13 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
                 activeSession?.status === 'connected'
                 && activeSession.nativeRecoveryRequired
                 && !activeSession.reconnecting,
+              )}
+              visibleCommandUnavailable={Boolean(
+                activeSession?.status === 'connected'
+                && !activeSession.reconnecting
+                && !activeSession.nativeRecoveryRequired
+                && activeSession.integrationState === 'unavailable'
+                && !activeLease.terminalOwned,
               )}
               offsetStorageRef={floatingLeaseBarOffsetRef}
             />

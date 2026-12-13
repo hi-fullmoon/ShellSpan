@@ -5,6 +5,7 @@ import { TerminalTabBar } from '../terminal-tab-bar';
 import { useTerminalBroadcastStore } from '@/stores/terminalBroadcastStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { useAppStore } from '@/stores/appStore';
+import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { useFocusStore } from '@/stores/focusStore';
 import { agentTerminalLeaseState } from '../agent-terminal-lease-state';
 import { resolveTerminalTheme } from '../registry/terminal-registry';
@@ -377,8 +378,49 @@ describe('TerminalTabBar', () => {
 
     const actions = container.querySelector('[data-terminal-tab-actions]');
     expect(actions).toBeInTheDocument();
-    expect(actions).toHaveClass('relative', 'h-8', 'px-1');
+    expect(actions).toHaveClass('relative', 'h-8', 'px-1', 'grow', 'shrink-0');
+    expect(within(actions as HTMLElement).getByRole('button', { name: 'terminal.newSession.title' })).toBeInTheDocument();
     expect(within(actions as HTMLElement).getByRole('button', { name: 'terminal.tab.moreActions' })).toBeInTheDocument();
+  });
+
+  it('renders a visible new-tab button immediately after the tabs when onNewTabClick is provided', async () => {
+    addSession('s1', 'A');
+    const onNewTabClick = vi.fn();
+    const { container, rerender } = render(<TerminalTabBar onNewTabClick={onNewTabClick} />);
+
+    const scrollArea = container.querySelector<HTMLElement>('[data-slot="scroll-area"]')!;
+    const actions = container.querySelector<HTMLElement>('[data-terminal-tab-actions]')!;
+    const newTabButton = screen.getByRole('button', { name: 'terminal.newSession.title' });
+    const moreActionsButton = screen.getByRole('button', { name: 'terminal.tab.moreActions' });
+
+    expect(scrollArea).toHaveClass('flex-initial', 'min-w-0');
+    expect(scrollArea).not.toHaveClass('flex-1');
+    expect(actions).toHaveClass('grow', 'shrink-0');
+    expect(scrollArea.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(newTabButton).toHaveClass('mr-auto', 'shrink-0');
+    expect(newTabButton).not.toHaveAttribute('title');
+    expect(newTabButton).toHaveAttribute('data-shortcut-action', 'newTerminalTab');
+    expect(newTabButton.compareDocumentPosition(moreActionsButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(newTabButton);
+    expect(onNewTabClick).toHaveBeenCalledTimes(1);
+
+    // Double-clicking the empty trailing region inside actions opens a new tab.
+    fireEvent.doubleClick(actions);
+    expect(onNewTabClick).toHaveBeenCalledTimes(2);
+
+    // Double-clicking the button itself does not trigger the bar's empty-space handler.
+    fireEvent.doubleClick(newTabButton);
+    expect(onNewTabClick).toHaveBeenCalledTimes(2);
+
+    // Inactive split groups omit the global shortcut hint badge.
+    rerender(<TerminalTabBar activeGroup={false} onNewTabClick={onNewTabClick} />);
+    expect(screen.getByRole('button', { name: 'terminal.newSession.title' })).not.toHaveAttribute('data-shortcut-action');
+
+    // Without onNewTabClick, the tab list keeps flexing to fill the bar.
+    rerender(<TerminalTabBar />);
+    expect(screen.queryByRole('button', { name: 'terminal.newSession.title' })).not.toBeInTheDocument();
+    expect(container.querySelector<HTMLElement>('[data-slot="scroll-area"]')).toHaveClass('flex-1');
   });
 
   it('does not fire onNewTabClick when a tab itself is double-clicked', () => {
@@ -1019,5 +1061,183 @@ describe('TerminalTabBar', () => {
     } finally {
       agentTerminalLeaseState.clearAll();
     }
+  });
+
+  it('keeps regular top tabs uncluttered, shows only the active sandbox slot, and switches or cleans up sandboxes via the popover', async () => {
+    const previousAiSettings = useAiSettingsStore.getState();
+    useAiSettingsStore.setState({
+      agentSandboxEnabled: true,
+      agentSandboxNetworkMode: 'devRegistries',
+      agentSandboxNetworkAllowlist: [],
+    });
+
+    const store = useTerminalStore.getState();
+    store.addSession({ sessionId: 'r1', title: '175.178.66.45', host: '175.178.66.45', port: 22, username: 'root' });
+    store.addSession({ sessionId: 'r2', title: 'zsh', host: 'local', port: 0, username: 'demo' });
+    store.addSession({
+      sessionId: 'sb1',
+      title: 'Write demo poem',
+      host: 'local',
+      port: 0,
+      username: 'demo',
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-1',
+          kind: 'macNono',
+          workspaceRoot: '/tmp/ws-poem',
+          policyDigest: 'd1',
+          networkMode: 'devRegistries',
+        },
+      },
+    });
+    store.addSession({
+      sessionId: 'sb2',
+      title: 'Inspect Nginx 502',
+      host: 'local',
+      port: 0,
+      username: 'demo',
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-2',
+          kind: 'macNono',
+          workspaceRoot: '/tmp/ws-nginx',
+          policyDigest: 'd2',
+          networkMode: 'blocked',
+        },
+      },
+    });
+    store.addSession({
+      sessionId: 'sb3',
+      title: 'Rename scripts',
+      host: 'local',
+      port: 0,
+      username: 'demo',
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-3',
+          kind: 'macNono',
+          workspaceRoot: '/tmp/ws-rename',
+          policyDigest: 'd3',
+          networkMode: 'blocked',
+        },
+      },
+    });
+    store.setStatus('r1', { sessionId: 'r1', status: 'connected' });
+    store.setStatus('r2', { sessionId: 'r2', status: 'connected' });
+    store.setStatus('sb1', { sessionId: 'sb1', status: 'connected' });
+    store.setStatus('sb2', { sessionId: 'sb2', status: 'connected' });
+    store.setStatus('sb3', { sessionId: 'sb3', status: 'disconnected' });
+    store.setActiveSession('r1');
+
+    try {
+      const { container } = render(<TerminalTabBar onNewTabClick={vi.fn()} />);
+
+      // Regular tab strip renders only the 2 regular terminals while a regular tab is active.
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['175.178.66.45', 'zsh']);
+
+      // Right-side sandbox trigger shows count and drift attention dot.
+      const trigger = container.querySelector<HTMLButtonElement>('[data-slot="terminal-sandbox-popover-trigger"]')!;
+      expect(trigger).toBeInTheDocument();
+      expect(trigger).toHaveTextContent('3');
+      expect(trigger.querySelector('[data-slot="terminal-sandbox-attention-dot"]')).toBeInTheDocument();
+
+      // Opening popover lists all 3 sandboxes and allows switching directly to one.
+      fireEvent.click(trigger);
+      const nginxRow = document.querySelector<HTMLElement>('[data-sandbox-popover-item="sb2"]')!;
+      expect(nginxRow).toBeInTheDocument();
+      fireEvent.click(within(nginxRow).getByRole('button', { name: /Inspect Nginx 502/ }));
+
+      expect(useTerminalStore.getState().activeSessionId).toBe('sb2');
+      // Only the active sandbox appears flush after regular tabs in the top strip.
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+        '175.178.66.45',
+        'zsh',
+        'Inspect Nginx 502',
+      ]);
+      expect(screen.getByRole('tab', { name: 'Inspect Nginx 502' }).querySelector('[data-terminal-sandbox-tab-icon]'))
+        .toHaveAttribute('data-sandbox-state', 'drifted');
+
+      // Closing a running sandbox tab opens the confirmation dialog with sandbox workspace and warning (not demo@local:0).
+      const sandboxTabSlot = screen.getByRole('tab', { name: 'Inspect Nginx 502' }).parentElement as HTMLElement;
+      fireEvent.click(within(sandboxTabSlot).getByRole('button', { name: 'sessionTab.close' }));
+      const closeDetails = document.querySelector<HTMLElement>('[data-terminal-close-details]')!;
+      expect(closeDetails).toHaveTextContent('/tmp/ws-nginx');
+      expect(closeDetails).toHaveTextContent('terminal.sandbox.closeWarning');
+      expect(closeDetails).not.toHaveTextContent('demo@local:0');
+      fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+
+      // Re-open popover and clean up the exited sandbox without confirmation.
+      fireEvent.click(trigger);
+      const cleanupBtn = document.querySelector<HTMLButtonElement>('[data-slot="terminal-sandbox-cleanup"]')!;
+      await act(async () => {
+        fireEvent.click(cleanupBtn);
+      });
+      expect(useTerminalStore.getState().sessions.some((s) => s.sessionId === 'sb3')).toBe(false);
+      expect(trigger).toHaveTextContent('2');
+    } finally {
+      useAiSettingsStore.setState(previousAiSettings, true);
+    }
+  });
+
+  it('resets sandbox popover open state when the last sandbox closes so later sandboxes do not auto-open it', async () => {
+    const store = useTerminalStore.getState();
+    store.addSession({ sessionId: 'r1', title: '175.178.66.45', host: '175.178.66.45', port: 22, username: 'root' });
+    store.addSession({
+      sessionId: 'sb1',
+      title: 'Old sandbox',
+      host: 'local',
+      port: 0,
+      username: 'demo',
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-old',
+          kind: 'macNono',
+          workspaceRoot: '/tmp/ws-old',
+          policyDigest: 'd1',
+          networkMode: 'blocked',
+        },
+      },
+    });
+    store.setStatus('sb1', { sessionId: 'sb1', status: 'disconnected' });
+    store.setActiveSession('r1');
+
+    const { container } = render(<TerminalTabBar onNewTabClick={vi.fn()} />);
+    const trigger = container.querySelector<HTMLButtonElement>('[data-slot="terminal-sandbox-popover-trigger"]')!;
+    fireEvent.click(trigger);
+    expect(document.querySelector('[data-sandbox-popover-item="sb1"]')).toBeInTheDocument();
+
+    // Clean up the only sandbox while popover is open.
+    const cleanupBtn = document.querySelector<HTMLButtonElement>('[data-slot="terminal-sandbox-cleanup"]')!;
+    await act(async () => {
+      fireEvent.click(cleanupBtn);
+    });
+    expect(container.querySelector('[data-slot="terminal-sandbox-popover-trigger"]')).toBeNull();
+
+    // Later adding a new sandbox must NOT auto-open the popover.
+    act(() => {
+      useTerminalStore.getState().addSession({
+        sessionId: 'sb2',
+        title: 'Fresh sandbox',
+        host: 'local',
+        port: 0,
+        username: 'demo',
+        ptyInfo: {
+          transportKind: 'localPty',
+          sandboxBinding: {
+            agentSessionId: 'agent-fresh',
+            kind: 'macNono',
+            workspaceRoot: '/tmp/ws-fresh',
+            policyDigest: 'd2',
+            networkMode: 'blocked',
+          },
+        },
+      });
+    });
+    expect(container.querySelector('[data-slot="terminal-sandbox-popover-trigger"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-sandbox-popover-item="sb2"]')).toBeNull();
   });
 });

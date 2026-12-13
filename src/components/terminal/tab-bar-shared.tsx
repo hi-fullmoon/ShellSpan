@@ -1,14 +1,35 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { EllipsisIcon } from 'lucide-react';
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  EllipsisIcon,
+  Link2Icon,
+  ShieldCheckIcon,
+  ShieldOffIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { useI18n } from '@/hooks/useI18n';
 import { useCloseTerminal } from '@/hooks/useCloseTerminal';
 import { cancelSshConnection } from '@/lib/terminal/ssh-connection-attempt';
+import {
+  EMPTY_SANDBOX_DOMAINS,
+  resolveSandboxTerminalVisualState,
+  useSessionSandboxDomainsStore,
+  type SandboxTerminalVisualState,
+} from '@/lib/terminal/sandbox-terminal';
+import { useAiPanelStore } from '@/stores/aiPanelStore';
+import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { useAppStore } from '@/stores/appStore';
 import { type TerminalSession } from '@/stores/terminalStore';
 import { canReceiveTerminalBroadcast, useTerminalBroadcastStore } from '@/stores/terminalBroadcastStore';
 import { useFocusStore } from '@/stores/focusStore';
 import { Button } from '@/components/ui/button';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -105,6 +126,11 @@ export function useTerminalTabIndicators(
   };
 }
 
+const isExitedManagedSandbox = (session: TerminalSession | undefined): boolean => Boolean(
+  session?.ptyInfo?.sandboxBinding
+  && (session.status === 'disconnected' || session.status === 'error'),
+);
+
 export function useTerminalTabCloseController(options: {
   sessions: TerminalSession[];
   activeSessionId: string | null;
@@ -124,9 +150,13 @@ export function useTerminalTabCloseController(options: {
       if (requestedId && !currentSessions.some((session) => session.sessionId === requestedId)) return;
       if (!requestedId && !activeGroup) return;
       const closeId = requestedId ?? activeSessionId;
-      const pending = currentSessions.find((session) => session.sessionId === closeId && session.pendingConnection);
-      if (pending) {
-        if (pending.profileId) void closeTerminal(pending.sessionId);
+      const target = currentSessions.find((session) => session.sessionId === closeId);
+      if (target?.pendingConnection) {
+        if (target.profileId) void closeTerminal(target.sessionId);
+        return;
+      }
+      if (target && isExitedManagedSandbox(target)) {
+        void closeTerminal(target.sessionId);
         return;
       }
       if (closeId) setClosingSessionId(closeId);
@@ -155,7 +185,19 @@ export function useTerminalTabCloseController(options: {
       cancelSshConnection(sessionId);
       return;
     }
+    if (isExitedManagedSandbox(session)) {
+      void closeTerminal(sessionId);
+      return;
+    }
     setClosingSessionId(sessionId);
+  };
+
+  const cleanupExitedSandboxes = (targetSessions: readonly TerminalSession[]): void => {
+    for (const session of targetSessions) {
+      if (isExitedManagedSandbox(session)) {
+        void closeTerminal(session.sessionId);
+      }
+    }
   };
 
   const confirmCloseSession = (): void => {
@@ -169,6 +211,7 @@ export function useTerminalTabCloseController(options: {
     closingSession,
     setClosingSessionId,
     handleCloseSession,
+    cleanupExitedSandboxes,
     confirmCloseSession,
   };
 }
@@ -278,7 +321,6 @@ export function useTerminalTabDragEffects(options: {
 
 export interface TerminalTabActionsMenuProps {
   align: 'start' | 'end';
-  subContentSide?: 'left' | 'right';
   splitTarget: string | null;
   canCloseCurrent: boolean;
   activeTabSessionId: string | null;
@@ -297,7 +339,6 @@ export interface TerminalTabActionsMenuProps {
 
 export const TerminalTabActionsMenu: React.FC<TerminalTabActionsMenuProps> = ({
   align,
-  subContentSide,
   splitTarget,
   canCloseCurrent,
   activeTabSessionId,
@@ -394,12 +435,12 @@ export const TerminalTabActionsMenu: React.FC<TerminalTabActionsMenuProps> = ({
             <DropdownMenuSubTrigger className="px-2.5 py-1.5 text-xs leading-4">
               {t('terminal.tab.position')}
             </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent side={subContentSide}>
+            <DropdownMenuSubContent>
               <DropdownMenuRadioGroup
                 value={terminalTabPosition}
                 onValueChange={(value) => setTerminalTabPosition(value as TerminalTabPosition)}
               >
-                {(['top', 'left', 'right'] as const).map((nextPosition) => (
+                {(['top', 'left'] as const).map((nextPosition) => (
                   <DropdownMenuRadioItem key={nextPosition} value={nextPosition} className="px-2.5 py-1.5 pr-8 text-xs leading-4">
                     {t(`terminal.tab.position.${nextPosition}`)}
                   </DropdownMenuRadioItem>
@@ -443,5 +484,483 @@ export const TerminalTabCloseDialog: React.FC<{
     >
       {closingSession && <TerminalCloseDetails sessions={[closingSession]} />}
     </ConfirmationDialog>
+  );
+};
+
+export interface SandboxTabPresentation {
+  readonly isSandbox: boolean;
+  readonly visualState: SandboxTerminalVisualState;
+  readonly linkedToActiveAi: boolean;
+  readonly stateLabel: string;
+  readonly networkLabel: string;
+  readonly workspaceRoot: string | null;
+}
+
+export function formatSandboxNetworkLabel(
+  t: ReturnType<typeof useI18n>['t'],
+  networkMode: 'blocked' | 'devRegistries' | 'customAllowlist',
+  allowedDomainCount: number,
+): string {
+  switch (networkMode) {
+    case 'devRegistries':
+      return t('ai.sandboxStatus.networkDevRegistries');
+    case 'customAllowlist':
+      return allowedDomainCount > 0
+        ? t('ai.sandboxStatus.networkCustomAllowlist', { count: allowedDomainCount })
+        : t('ai.sandboxStatus.networkBlocked');
+    case 'blocked':
+    default:
+      return t('ai.sandboxStatus.networkBlocked');
+  }
+}
+
+export function formatSandboxStateLabel(
+  t: ReturnType<typeof useI18n>['t'],
+  visualState: SandboxTerminalVisualState,
+): string {
+  switch (visualState) {
+    case 'drifted':
+      return t('terminal.sandbox.stateDrifted');
+    case 'disabled':
+      return t('terminal.sandbox.stateDisabled');
+    case 'disconnected':
+      return t('terminal.sandbox.stateExited');
+    case 'running':
+    default:
+      return t('terminal.sandbox.stateRunning');
+  }
+}
+
+export function useSandboxTabPresentation(session: TerminalSession): SandboxTabPresentation {
+  const { t } = useI18n();
+  const binding = session.ptyInfo?.sandboxBinding;
+  const sandboxEnabled = useAiSettingsStore((state) => state.agentSandboxEnabled);
+  const liveNetworkMode = useAiSettingsStore((state) => state.agentSandboxNetworkMode);
+  const liveAllowlist = useAiSettingsStore((state) => state.agentSandboxNetworkAllowlist);
+  const sessionExtraDomains = useSessionSandboxDomainsStore((state) => (
+    binding ? (state.domainsBySession[binding.agentSessionId] ?? EMPTY_SANDBOX_DOMAINS) : EMPTY_SANDBOX_DOMAINS
+  ));
+  const focusEnabled = useFocusStore((state) => state.enabled);
+  const activeAiSessionId = useAiPanelStore((state) => (
+    state.activeSessionByScope[focusEnabled ? 'focus' : 'terminal']
+  ));
+
+  if (!binding) {
+    return {
+      isSandbox: false,
+      visualState: 'running',
+      linkedToActiveAi: false,
+      stateLabel: '',
+      networkLabel: '',
+      workspaceRoot: null,
+    };
+  }
+
+  const visualState = resolveSandboxTerminalVisualState(session, {
+    sandboxEnabled,
+    liveNetworkMode,
+    liveAllowlist,
+    sessionExtraDomains,
+  });
+
+  const boundAllowlistCount = binding.allowedDomains?.length ?? liveAllowlist.length;
+  return {
+    isSandbox: true,
+    visualState,
+    linkedToActiveAi: Boolean(activeAiSessionId && activeAiSessionId === binding.agentSessionId),
+    stateLabel: formatSandboxStateLabel(t, visualState),
+    networkLabel: formatSandboxNetworkLabel(t, binding.networkMode, boundAllowlistCount),
+    workspaceRoot: binding.workspaceRoot,
+  };
+}
+
+export function syncAiPanelToSandboxSession(session: TerminalSession | null | undefined): void {
+  const agentSessionId = session?.ptyInfo?.sandboxBinding?.agentSessionId;
+  if (!agentSessionId) return;
+  const focusEnabled = useFocusStore.getState().enabled;
+  const panelState = useAiPanelStore.getState();
+  const panelVisible = focusEnabled || panelState.panelOpenBySection.terminal;
+  if (!panelVisible) return;
+  const currentScope = focusEnabled ? 'focus' : 'terminal';
+  if (panelState.activeSessionByScope[currentScope] === agentSessionId) return;
+  panelState.requestOpenSession(agentSessionId);
+}
+
+interface SandboxTabIconProps {
+  visualState: SandboxTerminalVisualState;
+  className?: string;
+  collapsed?: boolean;
+}
+
+export const SandboxTabIcon: React.FC<SandboxTabIconProps> = ({
+  visualState,
+  className,
+  collapsed = false,
+}) => {
+  const sizeClass = collapsed ? 'size-3.5' : 'size-3';
+  if (visualState === 'drifted' || visualState === 'disabled') {
+    return (
+      <TriangleAlertIcon
+        aria-hidden="true"
+        data-terminal-sandbox-tab-icon
+        data-sandbox-state={visualState}
+        data-collapsed-tab-icon={collapsed ? 'sandbox' : undefined}
+        className={cn(sizeClass, 'shrink-0 text-app-warning', className)}
+      />
+    );
+  }
+  if (visualState === 'disconnected') {
+    return (
+      <ShieldOffIcon
+        aria-hidden="true"
+        data-terminal-sandbox-tab-icon
+        data-sandbox-state={visualState}
+        data-collapsed-tab-icon={collapsed ? 'sandbox' : undefined}
+        className={cn(sizeClass, 'shrink-0 text-muted-foreground opacity-55', className)}
+      />
+    );
+  }
+  return (
+    <ShieldCheckIcon
+      aria-hidden="true"
+      data-terminal-sandbox-tab-icon
+      data-sandbox-state={visualState}
+      data-collapsed-tab-icon={collapsed ? 'sandbox' : undefined}
+      className={cn(sizeClass, 'shrink-0 text-app-success', className)}
+    />
+  );
+};
+
+interface SandboxTabTooltipContentProps {
+  title: string;
+  presentation: SandboxTabPresentation;
+}
+
+export const SandboxTabTooltipContent: React.FC<SandboxTabTooltipContentProps> = ({
+  title,
+  presentation,
+}) => {
+  const { t } = useI18n();
+  return (
+    <div className="flex w-full max-w-64 min-w-0 flex-col gap-0.5 text-left text-xs">
+      <span className="truncate font-medium leading-4">{title}</span>
+      <span className="text-[11px] leading-4 text-muted-foreground">
+        {presentation.stateLabel}
+        {presentation.linkedToActiveAi ? ` · ${t('terminal.sandbox.linkedToActiveAi')}` : ''}
+      </span>
+      {presentation.workspaceRoot && (
+        <span className="truncate text-[11px] leading-4 text-muted-foreground">
+          {t('ai.sandboxStatus.workspaceLabel')}: {presentation.workspaceRoot}
+        </span>
+      )}
+      {presentation.networkLabel && (
+        <span className="truncate text-[11px] leading-4 text-muted-foreground">
+          {t('ai.sandboxStatus.networkLabel')}: {presentation.networkLabel}
+        </span>
+      )}
+    </div>
+  );
+};
+
+interface SandboxPopoverRowProps {
+  session: TerminalSession;
+  active: boolean;
+  paneLabel?: string | null;
+  onSelect: (sessionId: string) => void;
+  onClose: (sessionId: string) => void;
+}
+
+const SandboxPopoverRow: React.FC<SandboxPopoverRowProps> = ({
+  session,
+  active,
+  paneLabel,
+  onSelect,
+  onClose,
+}) => {
+  const { t } = useI18n();
+  const presentation = useSandboxTabPresentation(session);
+  const subtitleParts = [
+    ...(paneLabel ? [paneLabel] : []),
+    presentation.stateLabel,
+    presentation.networkLabel,
+  ].filter(Boolean);
+  return (
+    <div
+      data-sandbox-popover-item={session.sessionId}
+      className={cn(
+        'group/sandbox-row relative flex items-center rounded-md transition-colors',
+        active ? 'bg-accent text-foreground' : 'hover:bg-accent/65',
+      )}
+    >
+      <button
+        type="button"
+        onClick={() => onSelect(session.sessionId)}
+        className={cn(
+          'flex min-w-0 flex-1 flex-col gap-0.5 rounded-md px-2 py-1.5 pr-7 text-left outline-none focus-visible:bg-accent/80 focus-visible:ring-1 focus-visible:ring-ring/60 focus-visible:ring-inset',
+          presentation.visualState === 'disconnected' && 'opacity-65',
+        )}
+      >
+        <span className="flex min-w-0 items-center gap-1 text-xs font-medium leading-4 text-foreground">
+          <SandboxTabIcon visualState={presentation.visualState} />
+          <span className="min-w-0 flex-1 truncate">{session.title}</span>
+        </span>
+        <span className="truncate pl-4 text-[11px] leading-3.5 text-muted-foreground">
+          {subtitleParts.join(' · ')}
+        </span>
+      </button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label={t('sessionTab.close', { title: session.title })}
+        onClick={(event) => {
+          event.stopPropagation();
+          onClose(session.sessionId);
+        }}
+        className={cn(
+          'absolute right-1 top-1/2 size-5 -translate-y-1/2 text-muted-foreground transition-opacity hover:text-foreground',
+          !presentation.linkedToActiveAi && 'opacity-0 group-focus-within/sandbox-row:opacity-100 group-hover/sandbox-row:opacity-100',
+        )}
+      >
+        {presentation.linkedToActiveAi && (
+          <span
+            role="img"
+            aria-label={t('terminal.sandbox.linkedToActiveAi')}
+            className="inline-flex items-center justify-center text-app-success group-focus-within/sandbox-row:hidden group-hover/sandbox-row:hidden"
+          >
+            <Link2Icon aria-hidden="true" className="size-3" />
+          </span>
+        )}
+        <XIcon
+          aria-hidden="true"
+          className={cn(
+            'size-3',
+            presentation.linkedToActiveAi && 'hidden group-focus-within/sandbox-row:block group-hover/sandbox-row:block',
+          )}
+        />
+      </Button>
+    </div>
+  );
+};
+
+export interface SandboxPopoverMenuProps {
+  sandboxSessions: readonly TerminalSession[];
+  activeSessionId: string | null;
+  layout?: 'top' | 'side' | 'side-collapsed';
+  paneLabelBySessionId?: Readonly<Record<string, string>>;
+  onSelect: (sessionId: string) => void;
+  onClose: (sessionId: string) => void;
+  onCleanupExited: () => void;
+}
+
+export const SandboxPopoverMenu: React.FC<SandboxPopoverMenuProps> = ({
+  sandboxSessions,
+  activeSessionId,
+  layout = 'top',
+  paneLabelBySessionId,
+  onSelect,
+  onClose,
+  onCleanupExited,
+}) => {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const sandboxEnabled = useAiSettingsStore((state) => state.agentSandboxEnabled);
+  const liveNetworkMode = useAiSettingsStore((state) => state.agentSandboxNetworkMode);
+  const liveAllowlist = useAiSettingsStore((state) => state.agentSandboxNetworkAllowlist);
+  const domainsBySession = useSessionSandboxDomainsStore((state) => state.domainsBySession);
+
+  useEffect(() => {
+    if (sandboxSessions.length === 0 && open) {
+      setOpen(false);
+    }
+  }, [open, sandboxSessions.length]);
+
+  if (sandboxSessions.length === 0) return null;
+
+  const states = sandboxSessions.map((session) => {
+    const agentId = session.ptyInfo?.sandboxBinding?.agentSessionId;
+    return resolveSandboxTerminalVisualState(session, {
+      sandboxEnabled,
+      liveNetworkMode,
+      liveAllowlist,
+      sessionExtraDomains: agentId ? (domainsBySession[agentId] ?? EMPTY_SANDBOX_DOMAINS) : EMPTY_SANDBOX_DOMAINS,
+    });
+  });
+  const hasAttention = states.some((state) => state === 'drifted' || state === 'disabled');
+  const hasLiveSandbox = states.some((state) => state !== 'disconnected');
+  const hasExited = states.some((state) => state === 'disconnected');
+  const triggerIconState: SandboxTerminalVisualState = hasLiveSandbox ? 'running' : 'disconnected';
+  const activeIsSandbox = sandboxSessions.some((session) => session.sessionId === activeSessionId);
+  const isSide = layout === 'side' || layout === 'side-collapsed';
+
+  const triggerButton = layout === 'side-collapsed' ? (
+    <Button
+      type="button"
+      variant={activeIsSandbox || open ? 'plain' : 'ghost'}
+      size="icon-xs"
+      data-slot="terminal-sandbox-popover-trigger"
+      aria-label={t('terminal.sandbox.popoverAria', { count: sandboxSessions.length })}
+      onPointerDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      className={cn(
+        'relative shrink-0',
+        activeIsSandbox || open
+          ? 'bg-accent text-foreground hover:bg-accent/85'
+          : 'text-muted-foreground hover:text-foreground',
+      )}
+    />
+  ) : layout === 'side' ? (
+    <Button
+      type="button"
+      variant={activeIsSandbox || open ? 'plain' : 'ghost'}
+      size="xs"
+      data-slot="terminal-sandbox-popover-trigger"
+      aria-label={t('terminal.sandbox.popoverAria', { count: sandboxSessions.length })}
+      onPointerDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      className={cn(
+        'h-7 w-full justify-between gap-1 px-1.5 font-normal',
+        activeIsSandbox || open
+          ? 'bg-accent text-foreground hover:bg-accent/85'
+          : 'text-muted-foreground hover:text-foreground',
+      )}
+    />
+  ) : (
+    <Button
+      type="button"
+      variant={activeIsSandbox || open ? 'plain' : 'ghost'}
+      size="xs"
+      data-slot="terminal-sandbox-popover-trigger"
+      aria-label={t('terminal.sandbox.popoverAria', { count: sandboxSessions.length })}
+      onPointerDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      className={cn(
+        'shrink-0 gap-1',
+        activeIsSandbox || open
+          ? 'bg-accent text-foreground hover:bg-accent/85'
+          : 'text-app-text-soft hover:text-app-text',
+      )}
+    />
+  );
+
+  const triggerChildren = layout === 'side-collapsed' ? (
+    <>
+      <SandboxTabIcon visualState={triggerIconState} collapsed />
+      {hasAttention && (
+        <span
+          aria-hidden="true"
+          data-slot="terminal-sandbox-attention-dot"
+          className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full bg-app-warning ring-[1.5px] ring-background"
+        />
+      )}
+    </>
+  ) : layout === 'side' ? (
+    <>
+      <span className="flex min-w-0 items-center gap-1">
+        <SandboxTabIcon visualState={triggerIconState} />
+        <span className="truncate text-xs font-medium">{t('terminal.sandbox.sectionTitle')}</span>
+        <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/70">
+          {sandboxSessions.length}
+        </span>
+        {hasAttention && (
+          <span
+            aria-hidden="true"
+            data-slot="terminal-sandbox-attention-dot"
+            className="size-1.5 shrink-0 rounded-full bg-app-warning"
+          />
+        )}
+      </span>
+      <ChevronRightIcon aria-hidden="true" className="size-3 shrink-0 opacity-70" />
+    </>
+  ) : (
+    <>
+      <SandboxTabIcon visualState={triggerIconState} />
+      <span className="hidden @min-[340px]/tabbar:inline">{t('terminal.sandbox.pillLabel')}</span>
+      <span className="tabular-nums">{sandboxSessions.length}</span>
+      {hasAttention && (
+        <span
+          aria-hidden="true"
+          data-slot="terminal-sandbox-attention-dot"
+          className="size-1.5 shrink-0 rounded-full bg-app-warning"
+        />
+      )}
+      <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0 opacity-70" />
+    </>
+  );
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      {layout === 'side-collapsed' ? (
+        <Tooltip disabled={open}>
+          <TooltipTrigger render={<PopoverTrigger render={triggerButton} />}>
+            {triggerChildren}
+          </TooltipTrigger>
+          <TooltipContent side="right">
+            {t('terminal.sandbox.popoverAria', { count: sandboxSessions.length })}
+          </TooltipContent>
+        </Tooltip>
+      ) : (
+        <PopoverTrigger render={triggerButton}>
+          {triggerChildren}
+        </PopoverTrigger>
+      )}
+      <PopoverContent
+        side={isSide ? 'right' : 'bottom'}
+        align="end"
+        sideOffset={6}
+        className="w-72 gap-1 p-1.5"
+        onPointerDown={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2 px-2 py-1">
+          <div className="flex min-w-0 items-center gap-1">
+            <span className="truncate text-xs font-medium text-muted-foreground">
+              {t('terminal.sandbox.sectionTitle')}
+            </span>
+            <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/70">
+              {sandboxSessions.length}
+            </span>
+          </div>
+          {hasExited && (
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger
+                  render={(
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      data-slot="terminal-sandbox-cleanup"
+                      onClick={() => onCleanupExited()}
+                      className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                    />
+                  )}
+                >
+                  {t('terminal.sandbox.cleanupExited')}
+                </TooltipTrigger>
+                <TooltipContent side={isSide ? 'right' : 'bottom'}>{t('terminal.sandbox.cleanupExitedTooltip')}</TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          )}
+        </div>
+        <ScrollArea vertical horizontal={false} size="thin" className="max-h-60">
+          <div className="flex flex-col gap-0.5">
+            {sandboxSessions.map((session) => (
+              <SandboxPopoverRow
+                key={session.sessionId}
+                session={session}
+                active={session.sessionId === activeSessionId}
+                paneLabel={paneLabelBySessionId?.[session.sessionId] ?? null}
+                onSelect={(sessionId) => {
+                  onSelect(sessionId);
+                  setOpen(false);
+                }}
+                onClose={onClose}
+              />
+            ))}
+          </div>
+        </ScrollArea>
+      </PopoverContent>
+    </Popover>
   );
 };
