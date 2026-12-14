@@ -1,0 +1,129 @@
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font-sans);
+  color: var(--foreground);
+  background-color: var(--background);
+  overflow: hidden;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+  }
+  a:any-link {
+    cursor: default;
+  }
+}
+
+@media (forced-colors: none) {
+  :root:not([data-theme='dark']) ::selection {
+    background-color: var(--app-terminal-selection);
+  }
+}
+
+/* Disable native text selection app-wide. user-select is not inherited and
+   WebKit does not reliably propagate it from body to descendants, so it must
+   be applied to every element directly. Editable form controls opt back in
+   below so users can still select and correct text inside fields. */
+* {
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+input,
+textarea,
+[contenteditable='true'] {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Chat replies, code samples, and diagnostic output need to remain copyable
+   even though the surrounding desktop chrome disables native selection. */
+[data-slot='message-scroller-content'],
+[data-slot='message-scroller-content'] * {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+[data-slot='message-scroller-content'] :is(button, button *) {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Chromium gives the standards-based scrollbar properties precedence over
+   the WebKit pseudo-elements. Keep them as a Firefox fallback so WebView2 can
+   render the rounded, inset thumb and suppress native arrow buttons below. */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-color: var(--app-scrollbar-thumb) transparent;
+    scrollbar-width: thin;
+  }
+
+  *:hover {
+    scrollbar-color: var(--app-scrollbar-thumb-hover) transparent;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-button,
+::-webkit-scrollbar-button:single-button {
+  width: 0;
+  height: 0;
+  appearance: none;
+  background: transparent;
+  display: none;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  min-width: 32px;
+  min-height: 32px;
+  background: var(--app-scrollbar-thumb);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--app-scrollbar-thumb-hover);
+  background-clip: padding-box;
+}
+
+/* Match native overflow containers to the default shared ScrollArea track. */
+.native-scrollbar-default::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+/* While a tab drag is active, force the default cursor everywhere — whatever
+   sits under the pointer (tabs, text inputs, the terminal) would otherwise
+   take over the cursor style mid-drag. */
+body.tab-dragging,
+body.tab-dragging * {
+  cursor: default !important;
+}
