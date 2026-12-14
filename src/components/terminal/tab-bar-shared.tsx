@@ -48,6 +48,7 @@ import type { TerminalTabPosition } from '@/types';
 import { agentTerminalLeaseState } from './agent-terminal-lease-state';
 import { TerminalCloseDetails } from './terminal-close-details';
 import { terminalInputReadiness } from './terminal-input-readiness';
+import { resolveTerminalTheme } from './registry/terminal-registry';
 import './sandbox-tab-exit.css';
 import type { TerminalSplitDirection } from './terminal-split';
 
@@ -955,7 +956,7 @@ export const SandboxPopoverMenu: React.FC<SandboxPopoverMenuProps> = ({
   );
 };
 
-export const SANDBOX_TAB_EXIT_UNMOUNT_MS = 220;
+export const SANDBOX_TAB_EXIT_UNMOUNT_MS = 280;
 
 export interface ActiveSandboxEntry {
   key: string;
@@ -1073,10 +1074,15 @@ export const ExitingSandboxTab: React.FC<ExitingSandboxTabProps> = ({
   session,
   layout,
 }) => {
+  const colorScheme = useAppStore((state) => state.terminalColorScheme);
+  const colorOverrides = useAppStore((state) => state.terminalColorOverrides);
   const presentation = useSandboxTabPresentation(session);
   const disconnectedClass = presentation.visualState === 'disconnected' ? 'opacity-65' : undefined;
 
   if (layout === 'side-collapsed') {
+    const collapsedStyle = session.color
+      ? { backgroundColor: `color-mix(in srgb, ${session.color} 18%, transparent)` }
+      : undefined;
     return (
       <div
         aria-hidden="true"
@@ -1085,10 +1091,8 @@ export const ExitingSandboxTab: React.FC<ExitingSandboxTabProps> = ({
         className="sandbox-tab-exit-collapsed pointer-events-none flex w-full shrink-0 justify-center select-none"
       >
         <div
-          className={cn(
-            'sandbox-tab-exit-inner-collapsed flex size-6.5 shrink-0 items-center justify-center rounded-md bg-app-tab-active/70 text-foreground',
-            disconnectedClass,
-          )}
+          className="sandbox-tab-exit-fade flex h-full w-6.5 shrink-0 items-center justify-center overflow-hidden rounded-md bg-app-tab-active text-foreground"
+          style={collapsedStyle}
         >
           <SandboxTabIcon visualState={presentation.visualState} collapsed />
         </div>
@@ -1097,6 +1101,12 @@ export const ExitingSandboxTab: React.FC<ExitingSandboxTabProps> = ({
   }
 
   if (layout === 'top') {
+    const terminalTheme = colorScheme === 'app' ? colorOverrides : resolveTerminalTheme(colorScheme, colorOverrides);
+    const topStyle = session.color
+      ? { backgroundColor: `color-mix(in srgb, ${session.color} 25%, var(--app-bg))` }
+      : terminalTheme
+        ? { backgroundColor: terminalTheme.background, color: terminalTheme.foreground }
+        : undefined;
     return (
       <div
         aria-hidden="true"
@@ -1105,24 +1115,28 @@ export const ExitingSandboxTab: React.FC<ExitingSandboxTabProps> = ({
         className="sandbox-tab-exit-horizontal pointer-events-none relative h-8 shrink-0 border-b border-(--terminal-tab-border) select-none"
       >
         <div
-          className={cn(
-            'sandbox-tab-exit-inner-horizontal flex h-8 w-42 shrink-0 items-center gap-1 rounded-t-md border-x border-(--terminal-tab-border) bg-app-surface/75 px-1.5 text-left text-xs text-app-text',
-            disconnectedClass,
-          )}
+          className="sandbox-tab-exit-fade flex h-full w-full min-w-0 items-center overflow-hidden rounded-t-md border-x border-(--terminal-tab-border) bg-app-surface text-left text-xs text-app-text"
+          style={topStyle}
         >
-          <SandboxTabIcon visualState={presentation.visualState} />
-          <span className="block flex-1 truncate text-left text-xs leading-none font-normal">
-            {session.title}
-          </span>
-          {presentation.linkedToActiveAi && (
-            <span className="flex size-4 shrink-0 items-center justify-center text-app-success">
-              <Link2Icon aria-hidden="true" className="size-3" />
+          <div className={cn('flex min-w-0 flex-1 items-center gap-1 px-1.5', disconnectedClass)}>
+            <SandboxTabIcon visualState={presentation.visualState} />
+            <span className="block flex-1 truncate text-left text-xs leading-none font-normal">
+              {session.title}
             </span>
-          )}
+            {presentation.linkedToActiveAi && (
+              <span className="flex size-4 shrink-0 items-center justify-center text-app-success">
+                <Link2Icon aria-hidden="true" className="size-3" />
+              </span>
+            )}
+          </div>
         </div>
       </div>
     );
   }
+
+  const sideStyle = session.color
+    ? { backgroundColor: `color-mix(in srgb, ${session.color} 16%, transparent)` }
+    : undefined;
 
   return (
     <div
@@ -1132,20 +1146,20 @@ export const ExitingSandboxTab: React.FC<ExitingSandboxTabProps> = ({
       className="sandbox-tab-exit-vertical pointer-events-none w-full shrink-0 select-none"
     >
       <div
-        className={cn(
-          'sandbox-tab-exit-inner-vertical relative flex h-7 w-full items-center gap-1 rounded-md bg-app-tab-active/70 px-1.5 text-left text-xs font-medium text-foreground',
-          disconnectedClass,
-        )}
+        className="sandbox-tab-exit-fade relative flex h-full w-full items-center overflow-hidden rounded-md bg-app-tab-active px-1.5 text-left text-xs font-medium text-foreground"
+        style={sideStyle}
       >
-        <SandboxTabIcon visualState={presentation.visualState} />
-        <span className="block min-w-0 flex-1 truncate text-left text-xs leading-none">
-          {session.title}
-        </span>
-        {presentation.linkedToActiveAi && (
-          <span className="flex size-4 shrink-0 items-center justify-center text-app-success">
-            <Link2Icon aria-hidden="true" className="size-3" />
+        <div className={cn('flex min-w-0 flex-1 items-center gap-1', disconnectedClass)}>
+          <SandboxTabIcon visualState={presentation.visualState} />
+          <span className="block min-w-0 flex-1 truncate text-left text-xs leading-none">
+            {session.title}
           </span>
-        )}
+          {presentation.linkedToActiveAi && (
+            <span className="flex size-4 shrink-0 items-center justify-center text-app-success">
+              <Link2Icon aria-hidden="true" className="size-3" />
+            </span>
+          )}
+        </div>
       </div>
     </div>
   );

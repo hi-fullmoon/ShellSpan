@@ -1320,7 +1320,12 @@ describe('TerminalTabBar', () => {
       expect(exiting).toHaveClass('sandbox-tab-exit-horizontal');
 
       act(() => {
-        vi.advanceTimersByTime(250);
+        vi.advanceTimersByTime(150);
+      });
+      expect(container.querySelector('[data-sandbox-tab-exiting="sb1"]')).toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(200);
       });
       expect(container.querySelector('[data-sandbox-tab-exiting]')).toBeNull();
     } finally {

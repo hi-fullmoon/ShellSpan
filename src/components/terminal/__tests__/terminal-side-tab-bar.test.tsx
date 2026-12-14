@@ -977,9 +977,14 @@ describe('TerminalSideTabBar', () => {
       expect(exiting).toHaveAttribute('aria-hidden', 'true');
       expect(exiting).toHaveClass('sandbox-tab-exit-vertical');
 
-      // After the exit transition completes, the ghost unmounts cleanly.
+      // Still visibly animating mid-transition, then unmounts cleanly once finished.
       act(() => {
-        vi.advanceTimersByTime(250);
+        vi.advanceTimersByTime(150);
+      });
+      expect(container.querySelector('[data-sandbox-tab-exiting="sb2"]')).toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(200);
       });
       expect(container.querySelector('[data-sandbox-tab-exiting]')).toBeNull();
 
@@ -1018,6 +1023,162 @@ describe('TerminalSideTabBar', () => {
       );
       expect(container.querySelector('[data-sandbox-tab-exiting]')).toBeNull();
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('supports collapsed and split-pane sandbox exit animations, keeps disconnected opacity off the fade shell, and respects prefers-reduced-motion', () => {
+    vi.useFakeTimers();
+    const previousCollapsed = useAppStore.getState().terminalSideTabCollapsed;
+    const originalMatchMedia = window.matchMedia;
+    const r1 = makeSession('r1', 'zsh', { host: 'local', port: 0, username: '' });
+    const r2 = makeSession('r2', 'bash', { host: 'local', port: 0, username: '' });
+    const sbDisconnected = makeSession('sb-disc', 'Exited sandbox', {
+      host: 'local',
+      port: 0,
+      username: 'demo',
+      status: 'disconnected',
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-disc',
+          kind: 'macNono',
+          workspaceRoot: '/tmp/ws-disc',
+          policyDigest: 'd1',
+          networkMode: 'blocked',
+        },
+      },
+    });
+    const sbRunning = makeSession('sb-run', 'Running sandbox', {
+      host: 'local',
+      port: 0,
+      username: 'demo',
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-run',
+          kind: 'macNono',
+          workspaceRoot: '/tmp/ws-run',
+          policyDigest: 'd2',
+          networkMode: 'blocked',
+        },
+      },
+    });
+
+    try {
+      // Split-pane isolation + disconnected opacity applied to inner content (not .sandbox-tab-exit-fade).
+      const initialGroups: TerminalSideTabGroup[] = [
+        { id: 'first', index: 1, sessions: [r1, sbDisconnected], activeSessionId: 'sb-disc', focused: true, zoomed: false },
+        { id: 'second', index: 2, sessions: [r2, sbRunning], activeSessionId: 'sb-run', focused: false, zoomed: false },
+      ];
+      const { container, rerender } = render(
+        <TerminalSideTabBar
+          sessions={[r1, sbDisconnected, r2, sbRunning]}
+          activeSessionId="sb-disc"
+          groups={initialGroups}
+          onNewTabClick={vi.fn()}
+          onTabActivate={vi.fn()}
+          onTabReorder={vi.fn()}
+        />,
+      );
+
+      const nextGroups: TerminalSideTabGroup[] = [
+        { id: 'first', index: 1, sessions: [r1, sbDisconnected], activeSessionId: 'r1', focused: true, zoomed: false },
+        { id: 'second', index: 2, sessions: [r2, sbRunning], activeSessionId: 'sb-run', focused: false, zoomed: false },
+      ];
+      rerender(
+        <TerminalSideTabBar
+          sessions={[r1, sbDisconnected, r2, sbRunning]}
+          activeSessionId="r1"
+          groups={nextGroups}
+          onNewTabClick={vi.fn()}
+          onTabActivate={vi.fn()}
+          onTabReorder={vi.fn()}
+        />,
+      );
+
+      const groupOne = container.querySelector<HTMLElement>('[data-terminal-side-group="first"]')!;
+      const groupTwo = container.querySelector<HTMLElement>('[data-terminal-side-group="second"]')!;
+      const exiting = groupOne.querySelector<HTMLElement>('[data-sandbox-tab-exiting="sb-disc"]');
+      expect(exiting).toBeInTheDocument();
+      expect(groupTwo.querySelector('[data-sandbox-tab-exiting]')).toBeNull();
+      const fadeShell = exiting!.querySelector<HTMLElement>('.sandbox-tab-exit-fade')!;
+      expect(fadeShell).not.toHaveClass('opacity-65');
+      expect(fadeShell.querySelector('.opacity-65')).toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(320);
+      });
+      expect(container.querySelector('[data-sandbox-tab-exiting]')).toBeNull();
+
+      // Collapsed sidebar renders the collapsed height-collapse animation.
+      act(() => {
+        useAppStore.setState({ terminalSideTabCollapsed: true });
+      });
+      rerender(
+        <TerminalSideTabBar
+          sessions={[r1, sbRunning]}
+          activeSessionId="sb-run"
+          groups={null}
+          onNewTabClick={vi.fn()}
+          onTabActivate={vi.fn()}
+          onTabReorder={vi.fn()}
+        />,
+      );
+      rerender(
+        <TerminalSideTabBar
+          sessions={[r1, sbRunning]}
+          activeSessionId="r1"
+          groups={null}
+          onNewTabClick={vi.fn()}
+          onTabActivate={vi.fn()}
+          onTabReorder={vi.fn()}
+        />,
+      );
+      const collapsedExiting = container.querySelector<HTMLElement>('[data-sandbox-tab-exiting="sb-run"]');
+      expect(collapsedExiting).toBeInTheDocument();
+      expect(collapsedExiting).toHaveClass('sandbox-tab-exit-collapsed');
+
+      act(() => {
+        vi.advanceTimersByTime(320);
+      });
+      expect(container.querySelector('[data-sandbox-tab-exiting]')).toBeNull();
+
+      // prefers-reduced-motion: reduce skips mounting the exiting ghost entirely.
+      window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+        matches: query === '(prefers-reduced-motion: reduce)',
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }));
+      rerender(
+        <TerminalSideTabBar
+          sessions={[r1, sbRunning]}
+          activeSessionId="sb-run"
+          groups={null}
+          onNewTabClick={vi.fn()}
+          onTabActivate={vi.fn()}
+          onTabReorder={vi.fn()}
+        />,
+      );
+      rerender(
+        <TerminalSideTabBar
+          sessions={[r1, sbRunning]}
+          activeSessionId="r1"
+          groups={null}
+          onNewTabClick={vi.fn()}
+          onTabActivate={vi.fn()}
+          onTabReorder={vi.fn()}
+        />,
+      );
+      expect(container.querySelector('[data-sandbox-tab-exiting]')).toBeNull();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+      useAppStore.setState({ terminalSideTabCollapsed: previousCollapsed });
       vi.useRealTimers();
     }
   });
