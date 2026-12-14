@@ -780,6 +780,11 @@ async fn question_live_ownership_not_lineage_and_subagent_entry_rejection() {
         .unwrap();
     idle(&runtime, "child").await;
     assert!(user_questions::records(&all_events(&runtime, "child")).is_empty());
+    assert!(all_events(&runtime, "child").iter().any(|e| matches!(
+        &e.payload,
+        AgentSessionEventPayload::RequestHeader { tool_schemas, .. }
+            if !tool_schemas.iter().any(|tool| user_questions::is_question_tool(&tool.name))
+    )));
     assert!(all_events(&runtime, "child").iter().any(|e| matches!(&e.payload, AgentSessionEventPayload::ToolResult { status: AgentToolResultStatus::Failed, summary, .. } if summary.contains("DELEGATED_CALLER"))));
     let other_registry = crate::agent_runtime::AgentRegistry::default();
     let impostor = other_registry

@@ -314,6 +314,11 @@ async fn assemble_fresh_step_request(
                 .vim_bridge_available(snapshot.header.target.as_ref()),
         ),
     );
+    if ctx.tools.has_live_parent(ctx.entry)? {
+        assembly
+            .tools
+            .retain(|tool| !crate::agent_runtime::user_questions::is_question_tool(&tool.name));
+    }
     let context_window = crate::llm::catalog::resolve(&ctx.model.provider)
         .ok()
         .map(|definition| definition.context_window);

@@ -1054,6 +1054,11 @@ async fn apply_pre_step_hooks(
             tools.vim_bridge_available(snapshot.header.target.as_ref()),
         ),
     );
+    if tools.has_live_parent(entry)? {
+        assembly
+            .tools
+            .retain(|tool| !super::user_questions::is_question_tool(&tool.name));
+    }
     let context_window = crate::llm::catalog::resolve(&model.provider)
         .ok()
         .map(|definition| definition.context_window);
