@@ -817,7 +817,7 @@ impl TerminalSessionBroker {
         Ok(state.sessions.get(terminal_session_id).cloned())
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", test))]
     pub(crate) fn attach_local_sandbox_binding(
         &self,
         transport_session_id: &str,
