@@ -23,7 +23,17 @@ impl ModelRequest {
         mut system_prompt: String,
         tools: Vec<AgentRequestToolSchema>,
     ) -> Self {
-        system_prompt.push_str("\nHistorical tool arguments with historicalInput are non-executable privacy receipts: the original input was not saved. Only historical content was omitted; new tool input is passed unchanged. Never copy these receipts or legacy omission markers into tool calls. An ephemeralInputUnavailable rejection happens before execution, not in the shell. Read current terminal/process state and reconstruct the intended command from the task; if the original input is required and unavailable, report that limitation instead of guessing. Do not repeat rejected input; a second rejection in the same turn pauses the task for user input.");
+        let has_ephemeral_input_tool = tools.iter().any(|tool| {
+            matches!(
+                tool.name.as_str(),
+                "write_terminal_input"
+                    | "wait_terminal"
+                    | "write_process_input"
+                    | "run_terminal_command"
+                    | "exec_command"
+            )
+        });
+        let mut has_historical_receipt = false;
         let mut messages = Vec::with_capacity(surface.messages.len());
         let latest_task_context = surface.messages.iter().rposition(|message| {
             matches!(
@@ -76,12 +86,16 @@ impl ModelRequest {
                                 }
                             }
                             AgentAssistantContentBlock::ToolCall { call } => {
+                                let arguments = model_history_tool_arguments(call);
+                                if arguments.get("historicalInput").is_some() {
+                                    has_historical_receipt = true;
+                                }
                                 ModelContentBlock::ToolCall {
                                     call: ModelToolCall {
                                         call_id: call.call_id.clone(),
                                         provider_call_id: None,
                                         name: call.name.clone(),
-                                        arguments: model_history_tool_arguments(call),
+                                        arguments,
                                     },
                                 }
                             }
@@ -109,6 +123,19 @@ impl ModelRequest {
                     content: content.clone(),
                 }),
             }
+        }
+        if has_ephemeral_input_tool || has_historical_receipt {
+            let prefix = if system_prompt.is_empty() {
+                "## Historical tool inputs\n"
+            } else if system_prompt.ends_with("\n\n") {
+                "## Historical tool inputs\n"
+            } else if system_prompt.ends_with('\n') {
+                "\n## Historical tool inputs\n"
+            } else {
+                "\n\n## Historical tool inputs\n"
+            };
+            system_prompt.push_str(prefix);
+            system_prompt.push_str("Historical tool arguments with historicalInput are non-executable privacy receipts: the original input was not saved. Only historical content was omitted; new tool input is passed unchanged. Never copy these receipts or legacy omission markers into tool calls. An ephemeralInputUnavailable rejection happens before execution, not in the shell. Read current terminal/process state and reconstruct the intended command from the task; if the original input is required and unavailable, report that limitation instead of guessing. Do not repeat rejected input; a second rejection in the same turn pauses the task for user input.");
         }
         Self {
             request_id,
@@ -802,5 +829,42 @@ mod stage_c_tests {
         assert!(
             matches!(registry.resolve(restored,None),Err(error) if error=="MISSING_CREDENTIAL")
         );
+    }
+
+    #[test]
+    fn historical_input_guidance_is_scoped_to_applicable_tools_or_receipts_with_heading() {
+        let empty_surface = AgentSurfaceSnapshot {
+            generation: 0,
+            replaced_through_seq: None,
+            messages: Vec::new(),
+        };
+        let without_terminal = ModelRequest::from_surface(
+            "ask-only".into(),
+            &empty_surface,
+            "## Identity\nAsk".into(),
+            vec![AgentRequestToolSchema {
+                name: "ask_user_question".into(),
+                description: String::new(),
+                input_schema: serde_json::json!({"type": "object"}),
+            }],
+        );
+        assert!(!without_terminal
+            .system_prompt
+            .contains("## Historical tool inputs"));
+        assert!(!without_terminal.system_prompt.contains("historicalInput"));
+
+        let with_terminal = ModelRequest::from_surface(
+            "terminal".into(),
+            &empty_surface,
+            "## Identity\nAgent".into(),
+            vec![AgentRequestToolSchema {
+                name: "run_terminal_command".into(),
+                description: String::new(),
+                input_schema: serde_json::json!({"type": "object"}),
+            }],
+        );
+        assert!(with_terminal
+            .system_prompt
+            .contains("\n\n## Historical tool inputs\nHistorical tool arguments"));
     }
 }

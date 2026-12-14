@@ -387,6 +387,21 @@ impl AgentRegistry {
         Ok(())
     }
 
+    pub(crate) fn has_live_parent(&self, entry: &Arc<AgentEntry>) -> Result<bool, String> {
+        let owner = entry
+            .owner
+            .lock()
+            .map_err(|_| "Agent ownership lock unavailable")?
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade);
+        let Some(owner) = owner else {
+            return Ok(false);
+        };
+        Ok(self
+            .get(&owner.session_id)?
+            .is_some_and(|live| Arc::ptr_eq(&live, &owner)))
+    }
+
     pub(crate) fn require_live_root(&self, entry: &Arc<AgentEntry>) -> Result<(), String> {
         if !self
             .get(&entry.session_id)?
@@ -394,21 +409,8 @@ impl AgentRegistry {
         {
             return Err("CALLER_NOT_LIVE: human input requires the exact live agent".into());
         }
-        let owner = entry
-            .owner
-            .lock()
-            .map_err(|_| "Agent ownership lock unavailable")?
-            .as_ref()
-            .and_then(std::sync::Weak::upgrade);
-        if let Some(owner) = owner {
-            if self
-                .get(&owner.session_id)?
-                .is_some_and(|live| Arc::ptr_eq(&live, &owner))
-            {
-                return Err(
-                    "DELEGATED_CALLER: report unresolved questions in the child result".into(),
-                );
-            }
+        if self.has_live_parent(entry)? {
+            return Err("DELEGATED_CALLER: report unresolved questions in the child result".into());
         }
         Ok(())
     }

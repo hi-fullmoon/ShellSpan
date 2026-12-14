@@ -1566,7 +1566,7 @@ fn terminal_command_recovery(target: &AgentToolTargetNative) -> &'static str {
             profile_id: Some(_),
             root_path: Some(_),
             ..
-        } => "suggestedTool=write_file; do not use cat, echo, heredocs, or terminal commands for file content; use write_file for files up to 128 KiB and bounded read_file plus apply_patch increments for larger files",
+        } => "suggestedTool=write_file; do not use cat, echo, heredocs, or terminal commands for file content; use write_file for files up to 128 KiB and bounded read_file plus edit_file or apply_patch increments for larger files",
         _ => "suggestedAction=split_bounded_commands; use smaller complete scripts below the limit; native file tools require a filesystem root and remote Direct execution requires a credential-backed profile",
     }
 }

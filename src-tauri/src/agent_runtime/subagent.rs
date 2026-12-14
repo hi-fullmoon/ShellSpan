@@ -2448,6 +2448,7 @@ pub(super) fn role_tool_names(role: AgentSubagentRole) -> &'static [&'static str
             "list_directory",
             "search_text",
             "write_file",
+            "edit_file",
             "trash_file",
             "apply_patch",
             "transfer_file",

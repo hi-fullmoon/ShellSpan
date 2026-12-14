@@ -25,19 +25,47 @@ pub(crate) fn apply_file_edit_budget(
             " Prefer about {base_target_bytes} UTF-8 bytes per edit when naturally divisible. This is guidance, not an argument limit: retain enough exact context for an unambiguous edit, and use a larger complete call within native limits when splitting is impossible. Never truncate implementation to fit."
         ));
     }
+    let has = |name: &str| request.tools.iter().any(|tool| tool.name == name);
     if has_file_edits {
+        let mut tool_preferences = Vec::new();
+        if has("edit_file") {
+            tool_preferences.push("edit_file for unique text replacements inside long lines");
+        }
+        if has("apply_patch") {
+            tool_preferences.push("apply_patch for line-oriented changes");
+        }
+        if has("write_file") {
+            tool_preferences.push("write_file for new files or necessary bounded replacements");
+        }
+        let preference_note = match tool_preferences.as_slice() {
+            [] => String::new(),
+            [only] => format!(" Prefer {only}."),
+            [first, second] => format!(" Prefer {first} and {second}."),
+            [head @ .., last] => format!(" Prefer {}, and {last}.", head.join(", ")),
+        };
+        let prefix = if request.system_prompt.is_empty() || request.system_prompt.ends_with("\n\n")
+        {
+            "## File editing output budget\n"
+        } else if request.system_prompt.ends_with('\n') {
+            "\n## File editing output budget\n"
+        } else {
+            "\n\n## File editing output budget\n"
+        };
         request.system_prompt.push_str(&format!(
-            "\nFile editing output budget: this model request has a configured maximum of {max_output_tokens} output tokens. Prefer about {base_target_bytes} UTF-8 bytes per edit, with one file edit at a time. This is advisory, not a hard size limit or exact token conversion. Prefer edit_file for unique text replacements inside long lines, apply_patch for line-oriented changes, and write_file for new files or necessary bounded replacements. Use only tools actually supplied. Keep explanation short and wait for each tool result before continuing."
+            "{prefix}File editing output budget: this model request has a configured maximum of {max_output_tokens} output tokens. Prefer about {base_target_bytes} UTF-8 bytes per edit, with one file edit at a time. This is advisory, not a hard size limit or exact token conversion.{preference_note} Use only tools actually supplied. Keep explanation short and wait for each tool result before continuing."
         ));
     }
     if continuations > 0 {
         let mut recovery = format!(
             "Output-limit recovery is active. Prefer about {recovery_target_bytes} UTF-8 bytes per edit when naturally divisible. Use smaller complete steps and inspect uncertain outcomes before repeating an operation. Discarded tool arguments were not saved."
         );
-        let has = |name: &str| request.tools.iter().any(|tool| tool.name == name);
+        let accepts_shell = request.tools.iter().any(|tool| {
+            tool.name == "run_terminal_command"
+                && tool.input_schema.pointer("/properties/command").is_some()
+        });
         if has("read_file") {
             recovery.push_str(" For file work, inspect the destination with read_file first and preserve unrelated contents.");
-        } else if has("run_terminal_command") {
+        } else if accepts_shell {
             recovery.push_str(" For file work, use run_terminal_command to inspect the destination and perform bounded operations under its existing command limits and permissions. Native file tools are unavailable; do not invent calls to them.");
         } else {
             recovery.push_str(" Use available observation tools if any; otherwise give a concise partial answer and explain what cannot be verified without claiming execution.");
@@ -103,7 +131,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: super::user_questions::TOOL_NAME.into(),
-            description: format!("{} Ask 1-3 concise questions (optional 2-7 options; put recommended first with (Recommended); free text always available).", super::user_questions::TOOL_INSTRUCTIONS),
+            description: format!("{} Ask 1-3 concise questions (optional 2-7 options; put recommended first with (Recommended); free text always available). Live root only.", super::user_questions::TOOL_INSTRUCTIONS),
             input_schema: super::user_questions::schema(),
         },
         ModelToolDefinition {
@@ -113,7 +141,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "run_terminal_command".into(),
-            description: format!("Run a command on the frozen host via the selected execution surface (boundTerminal shares the real shell cwd/env/PTY; direct runs an independent proc-* process). Complete multiline scripts and heredocs require nativeScriptInput on boundTerminal. {BOUND_JOB_BACKGROUND_DESCRIPTION} No implicit direct fallback; approval and deny rules apply on both surfaces. Cooperative terminal lifecycle is never security evidence or a sandbox. Use write_file for generated files and read_file plus apply_patch for focused edits. Use probe_http for target-loopback HTTP. Clean up background services explicitly. Limits: 8192/2048 UTF-8 bytes (command/explanation); Child Agents share these limits.").into(),
+            description: format!("Run a command on the frozen host via the selected execution surface (boundTerminal shares the real shell cwd/env/PTY; direct runs an independent proc-* process). Complete multiline scripts and heredocs require nativeScriptInput on boundTerminal. {BOUND_JOB_BACKGROUND_DESCRIPTION} No implicit direct fallback; approval and deny rules apply on both surfaces. Cooperative terminal lifecycle is never security evidence or a sandbox. Use write_file for generated files, edit_file for unique exact replacements, and read_file plus apply_patch for focused multi-line edits. Use probe_http for target-loopback HTTP. Clean up background services explicitly. Limits: 8192/2048 UTF-8 bytes (command/explanation); Child Agents share these limits.").into(),
             input_schema: object_schema(
                 &["command", "explanation"],
                 json!({
@@ -240,7 +268,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "write_file".into(),
-            description: "Atomically create/replace UTF-8 up to 128 KiB (instead of cat, echo, heredocs). Automatically creates missing parent directories inside the frozen local workspace. New: precondition {mustNotExist:true}; replace: read_file first, precondition {sha256:<digest>}. Never combine these fields or add null fields. If asked to create a new file and it already exists, do not overwrite or truncate it without explicit user confirmation. Prefer apply_patch for existing files.".into(),
+            description: "Atomically create/replace UTF-8 up to 128 KiB (instead of cat, echo, heredocs). Automatically creates missing parent directories inside the frozen local workspace. New: precondition {mustNotExist:true}; replace: read_file first, precondition {sha256:<digest>}. Never combine these fields or add null fields. If asked to create a new file and it already exists, do not overwrite or truncate it without explicit user confirmation. Prefer edit_file or apply_patch for existing files.".into(),
             input_schema: object_schema(
                 &["path", "content", "precondition"],
                 json!({
@@ -582,7 +610,14 @@ fn wait_terminal_schema() -> Value {
 }
 
 pub(super) fn subagent_role_description(read_only_tools: &str, operator_tools: &str) -> String {
-    format!("Explorer/diagnostician/verifier/reviewer: {read_only_tools}. Operator: {operator_tools}. General inherits parent tools. Even read-only rg/wc/git log shell commands require general or operator with run_terminal_command.")
+    if operator_tools
+        .split(", ")
+        .any(|tool| tool == "run_terminal_command")
+    {
+        format!("Explorer/diagnostician/verifier/reviewer: {read_only_tools}. Operator: {operator_tools}. General inherits parent tools. Even read-only rg/wc/git log shell commands require general or operator with run_terminal_command.")
+    } else {
+        format!("Explorer/diagnostician/verifier/reviewer: {read_only_tools}. Operator: {operator_tools}. General inherits parent tools. Terminal command execution is unavailable in this session.")
+    }
 }
 
 fn subagent_spawn_schema() -> Value {
@@ -1076,5 +1111,45 @@ mod tests {
         assert!(close
             .description
             .contains("never force-quits or discards unsaved changes"));
+    }
+
+    #[test]
+    fn file_edit_budget_uses_section_heading_and_respects_supplied_tools() {
+        let mut request = super::super::ModelRequest {
+            request_id: "req".into(),
+            surface_generation: 0,
+            system_prompt: "## Identity\nAgent".into(),
+            messages: Vec::new(),
+            tools: vec![
+                ModelToolDefinition {
+                    name: "write_file".into(),
+                    description: "Write file.".into(),
+                    input_schema: json!({"type": "object"}),
+                },
+                ModelToolDefinition {
+                    name: "run_terminal_command".into(),
+                    description: "Restricted sudo.".into(),
+                    input_schema: json!({"type": "object", "properties": {"sudoOperationId": {"type": "string"}}}),
+                },
+            ],
+            tool_choice: Default::default(),
+        };
+        apply_file_edit_budget(&mut request, 4096, 1);
+        assert!(request
+            .system_prompt
+            .contains("\n\n## File editing output budget\n"));
+        assert!(!request.system_prompt.contains("Prefer edit_file"));
+        assert!(!request.system_prompt.contains("apply_patch"));
+        let Some(crate::llm::types::ModelMessage::User { content }) = request.messages.last()
+        else {
+            panic!("expected output-limit recovery message");
+        };
+        assert!(!content.contains("use run_terminal_command to inspect"));
+
+        let ask = default_model_tools()
+            .into_iter()
+            .find(|tool| tool.name == super::super::user_questions::TOOL_NAME)
+            .expect("ask_user_question tool");
+        assert!(ask.description.contains("Live root only."));
     }
 }
