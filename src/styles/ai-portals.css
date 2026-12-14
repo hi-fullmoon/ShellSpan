@@ -1,0 +1,85 @@
+/* File completion uses the popover surface directly, without a nested card. */
+.ai-completion-popup:has(> [data-file-completion]) {
+  width: min(440px, var(--anchor-width));
+  overflow-x: hidden;
+  overflow-y: auto;
+  border-radius: 14px;
+}
+
+.ai-file-completion {
+  max-height: inherit;
+}
+
+/* History is portalled outside the AI panel, so map its row tokens here. */
+.ai-session-history-popover {
+  --ai-shell-clearance: 12px;
+  --ai-ease-in-out: ease-in-out;
+  --ai-text: var(--popover-foreground);
+  --ai-text-muted: var(--muted-foreground);
+  --ai-action-hover: var(--accent);
+  --ai-accent: var(--primary);
+  --ai-error: var(--destructive);
+  --ai-success: var(--app-success);
+  --ai-warning: var(--app-warning);
+  width: min(420px, calc(100vw - 16px));
+  height: min(380px, var(--available-height));
+  max-height: calc(100dvh - 56px);
+  gap: 0;
+  overflow: hidden;
+  border-radius: 16px;
+  padding: 0;
+}
+
+.ai-session-browser-filters {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ai-session-browser[data-compact] .ai-session-browser-toolbar {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 8px 8px 4px;
+}
+
+.ai-session-browser[data-compact] .ai-session-search {
+  height: 30px;
+  flex: none;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+}
+
+.ai-session-browser[data-compact] .ai-session-browser-filters {
+  justify-content: space-between;
+}
+
+.ai-session-browser[data-compact] .ai-session-browser-list {
+  min-height: 0;
+  padding: 0 8px 6px;
+}
+
+.ai-session-browser[data-compact] .ai-session-browser-list > [role='tree'] {
+  gap: 0;
+}
+
+.ai-session-browser[data-compact] :is(.ai-session-row, .ai-session-row-main) {
+  height: 28px;
+}
+
+.ai-session-browser[data-compact] .ai-session-row-status:not([data-state='running'], [data-state='waiting']) {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='ai-workspace-root'] * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}
