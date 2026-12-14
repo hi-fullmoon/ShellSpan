@@ -517,10 +517,41 @@ fn closed_bound_terminal_stops_step_sync_even_during_observation_only() {
     pipeline_live
         .sync_terminal_execution_context(&snapshot.header, &snapshot.surface, &mut assembly)
         .unwrap();
-    assert!(assembly
+    let observation_context = assembly
         .context
         .iter()
-        .any(|item| item.source.label == "execution-observation-only"));
+        .find(|item| item.source.label == "execution-observation-only")
+        .expect("observation-only context should be injected");
+    // Profileless remote target has no read_file/inspect_service/query_logs/probe_http.
+    assert!(!observation_context.content.contains("read_file"));
+    assert!(!observation_context.content.contains("probe_http"));
+    assert!(observation_context
+        .content
+        .contains("Use only the authorized observation tools supplied in this request"));
+    let spawn = assembly
+        .tools
+        .iter()
+        .find(|tool| tool.name == "spawn_one_shot_agent")
+        .expect("spawn_one_shot_agent remains available");
+    let role_desc = spawn
+        .input_schema
+        .pointer("/properties/role/description")
+        .and_then(serde_json::Value::as_str)
+        .unwrap();
+    for removed in [
+        "write_file",
+        "edit_file",
+        "apply_patch",
+        "trash_file",
+        "write_process_input",
+        "kill_process",
+        "run_terminal_command",
+    ] {
+        assert!(
+            !role_desc.contains(removed),
+            "observation-only role description must not advertise removed tool {removed}"
+        );
+    }
 }
 
 #[test]

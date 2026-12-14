@@ -1075,6 +1075,13 @@ impl AgentToolPipeline {
         self.sync_terminal_execution_context_for_window(header, surface, None, assembly)
     }
 
+    pub(crate) fn has_live_parent(
+        &self,
+        entry: &std::sync::Arc<super::AgentEntry>,
+    ) -> Result<bool, String> {
+        self.agents.has_live_parent(entry)
+    }
+
     pub(crate) fn sync_terminal_execution_context_for_window(
         &self,
         header: &super::AgentSessionHeader,
@@ -1131,9 +1138,35 @@ impl AgentToolPipeline {
             } else {
                 ""
             };
+            let mut observation_tools: Vec<&str> = [
+                "read_file",
+                "list_directory",
+                "search_text",
+                "inspect_host",
+                "inspect_service",
+                "query_logs",
+                "diagnose_endpoint",
+                "read_terminal",
+                "wait_terminal",
+            ]
+            .into_iter()
+            .filter(|name| assembly.tools.iter().any(|tool| tool.name == *name))
+            .collect();
+            if assembly.tools.iter().any(|tool| tool.name == "probe_http") {
+                observation_tools.push("read-only GET/HEAD probe_http (without body)");
+            }
+            let observation_guidance = if observation_tools.is_empty() {
+                "Use only the authorized observation tools supplied in this request, if any, to gather evidence."
+                    .to_string()
+            } else {
+                format!(
+                    "Use {}, or other authorized observation tools supplied in this request to gather evidence.",
+                    observation_tools.join(", ")
+                )
+            };
             assembly.context.push(super::prompt::ModelContextInjection {
                 content: format!(
-                    "An earlier execution has an unknown outcome. This conversation may continue for discussion and non-mutating inspection. Use read_file, inspect_service, query_logs, read-only GET/HEAD probe_http (without body), or other authorized observation tools to gather evidence. Mutating tools have been removed from the tool list, and writes, delegated writes, and replay of the uncertain operation remain blocked by the runtime regardless of permission mode.{terminal_note} State this read-only fallback briefly once when switching; do not repeat the locked-terminal notice on every subsequent step. Do not claim the earlier command failed, succeeded or did not run without authoritative evidence. A new user message or a reconnected terminal does not settle that outcome."
+                    "An earlier execution has an unknown outcome. This conversation may continue for discussion and non-mutating inspection. {observation_guidance} Mutating tools have been removed from the tool list, and writes, delegated writes, and replay of the uncertain operation remain blocked by the runtime regardless of permission mode.{terminal_note} State this read-only fallback briefly once when switching; do not repeat the locked-terminal notice on every subsequent step. Do not claim the earlier command failed, succeeded or did not run without authoritative evidence. A new user message or a reconnected terminal does not settle that outcome."
                 ),
                 source: super::AgentMessageSource::runtime("execution-observation-only".into()),
             });
