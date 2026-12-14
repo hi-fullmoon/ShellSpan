@@ -830,7 +830,14 @@ impl TerminalSessionBroker {
         };
         let mut record = slot.lock_current(transport_session_id, &attachment)?;
         record.sandbox_binding = Some(binding);
-        record.sandbox_blocked_domains = blocked_domains;
+        #[cfg(target_os = "macos")]
+        {
+            record.sandbox_blocked_domains = blocked_domains;
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = blocked_domains;
+        }
         Ok(())
     }
 
