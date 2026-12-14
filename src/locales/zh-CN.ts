@@ -3145,6 +3145,8 @@ export default {
   'ai.history.deleteFailed': '无法删除历史会话',
   'ai.requestFailed': '请求失败',
   'ai.error.details': '查看错误详情',
+  'ai.error.technicalDetails': '技术详情',
+  'ai.error.copyTechnicalDetails': '复制技术详情',
   'ai.error.recovery.settings': '检查配置',
   'ai.error.recovery.retrying': '正在重试',
   'ai.error.childRetryUnavailable': '暂时无法恢复此子代理。请查看失败原因和已保存进度，确认父会话仍可运行且执行结果已经核实。',

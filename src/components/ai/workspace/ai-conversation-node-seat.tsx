@@ -47,6 +47,8 @@ import { AiNoticeAction } from './ai-notice-action';
 import { AiFailedDraftRecovery, AiFailedDraftRecoveryContext, failedDraftForMessage } from './ai-failed-draft-recovery';
 import { isReadingProcess, processDisclosureKey, processFoldsOnCompletion, setProcessPanelHeightTiming, storeProcessDisclosure, useProcessDisclosure } from './ai-process-disclosure';
 import {
+  AI_CONTENT_CODE_CLASS,
+  AI_CONTENT_HEADER_CLASS,
   AI_DISCLOSURE_LEADING_CLASS,
   AI_DISCLOSURE_ROW_CLASS,
   AI_DISCLOSURE_SEPARATOR_CLASS,
@@ -668,7 +670,11 @@ function ErrorNodeView({ node }: { readonly node: AiConversationNodeOf<'error'> 
     );
   }
   const summary = errorNodeMessage(node, t);
-  const showRawDetails = node.message !== summary || Boolean(node.code);
+  const rawMessage = node.message.trim() ? node.message : '';
+  const showRawDetails = Boolean(node.code) || (Boolean(rawMessage) && rawMessage !== summary);
+  const technicalText = showRawDetails
+    ? [rawMessage, node.code].filter(Boolean).join('\n')
+    : '';
   return (
     <Collapsible
       open={open}
@@ -677,45 +683,99 @@ function ErrorNodeView({ node }: { readonly node: AiConversationNodeOf<'error'> 
       role="alert"
       data-expanded={open || undefined}
     >
-      <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+      <div className={cn('flex min-h-6 min-w-0 flex-wrap gap-x-2 gap-y-0.5', open ? 'items-start' : 'items-center')}>
         <CollapsibleTrigger
           render={
             <Button
               type="button"
               variant="plain"
               size="sm"
-              className={cn(AI_DISCLOSURE_ROW_CLASS, 'w-auto min-w-[min(140px,100%)] flex-1')}
+              className={cn(
+                AI_DISCLOSURE_ROW_CLASS,
+                open && 'items-start',
+                open ? 'w-auto min-w-[min(220px,100%)] flex-1' : 'w-auto min-w-[min(140px,100%)] flex-1',
+              )}
               aria-label={t('ai.error.details')}
               aria-expanded={open}
             />
           }
         >
-          <span className={AI_DISCLOSURE_LEADING_CLASS} aria-hidden="true">
-            <CircleAlertIcon />
-            <ChevronDownIcon className="ai-disclosure-chevron" />
+          <span
+            className={open
+              ? 'ai-tool-row-main block min-w-0 flex-1 pl-1 -indent-1 leading-6 break-words'
+              : 'ai-tool-row-main flex min-w-0 flex-1 items-center'}
+          >
+            <span className="inline-flex h-6 shrink-0 items-center align-top indent-0 whitespace-nowrap">
+              <span className={AI_DISCLOSURE_LEADING_CLASS} aria-hidden="true">
+                <CircleAlertIcon />
+                <ChevronDownIcon className="ai-disclosure-chevron" />
+              </span>
+              <span className={cn(AI_DISCLOSURE_TITLE_CLASS, 'ai-turn-error-title ai-turn-error-copy')}>
+                {t('ai.requestFailed')}
+              </span>
+              <span className={AI_DISCLOSURE_SEPARATOR_CLASS} aria-hidden="true" />
+            </span>
+            <span
+              className={open
+                ? 'ai-disclosure-summary inline whitespace-normal break-words'
+                : AI_DISCLOSURE_SUMMARY_CLASS}
+              data-summary-expanded={open || undefined}
+            >
+              {summary}
+            </span>
           </span>
-          <span className={cn(AI_DISCLOSURE_TITLE_CLASS, 'ai-turn-error-title ai-turn-error-copy')}>
-            {t('ai.requestFailed')}
-          </span>
-          <span className={AI_DISCLOSURE_SEPARATOR_CLASS} aria-hidden="true" />
-          <span className={AI_DISCLOSURE_SUMMARY_CLASS}>{summary}</span>
         </CollapsibleTrigger>
         <div data-ai-error-actions="" className="flex shrink-0 items-center gap-2.5 empty:hidden">
           <AiFailureRecoveryButtons turnId={node.turnId} />
         </div>
       </div>
       <CollapsibleContent>
-        <div className="pt-1 pl-1">
+        <div className="pt-1 pl-1 has-[>[data-ai-error-details-body]:empty]:hidden">
           <div
             data-ai-error-details-body=""
-            className="ai-turn-error-details flex flex-col gap-1.5 px-3 py-2.5 [overflow-wrap:anywhere]"
+            className="ai-turn-error-details flex flex-col overflow-hidden empty:hidden [overflow-wrap:anywhere]"
           >
-            <div className="ai-turn-error-message text-xs leading-[18px]">{summary}</div>
-            <AiFailureRecoveryHint turnId={node.turnId} />
+            <AiFailureRecoveryHint turnId={node.turnId} className="ai-turn-error-overview px-3.5 py-2.5" />
             {showRawDetails && (
-              <div className="ai-turn-error-raw max-h-48 overflow-y-auto border-t pt-1.5 whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
-                {node.message}
-                {node.code && <code className="mt-1 block">{node.code}</code>}
+              <div
+                data-ai-error-technical=""
+                data-ai-copy-region=""
+                className="ai-turn-error-technical flex min-w-0 flex-col"
+              >
+                <div className={cn(AI_CONTENT_HEADER_CLASS, 'ai-turn-error-technical-header gap-2 pt-1.5', !rawMessage && 'pb-1.5')}>
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="ai-turn-error-technical-label shrink-0">
+                      {t('ai.error.technicalDetails')}
+                    </span>
+                    {node.code && (
+                      <Badge
+                        variant="outline"
+                        size="sm"
+                        render={<code />}
+                        className="ai-turn-error-code h-auto min-h-4 max-w-full py-0.5 font-normal whitespace-normal select-text [overflow-wrap:anywhere]"
+                      >
+                        {node.code}
+                      </Badge>
+                    )}
+                  </div>
+                  <AiToolCopyButton
+                    text={technicalText}
+                    label={t('ai.error.copyTechnicalDetails')}
+                    className="static shrink-0 self-start"
+                  />
+                </div>
+                {rawMessage && (
+                  <pre
+                    tabIndex={0}
+                    aria-label={t('ai.error.technicalDetails')}
+                    className={cn(
+                      AI_CONTENT_CODE_CLASS,
+                      'ai-turn-error-raw max-h-65 overflow-y-auto pt-1 pb-2 whitespace-pre-wrap outline-none select-text [overflow-wrap:anywhere]',
+                    )}
+                  >
+                    {rawMessage}
+                  </pre>
+                )}
               </div>
             )}
           </div>

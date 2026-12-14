@@ -63,7 +63,7 @@
     background: transparent;
   }
 
-  .ai-panel-shell :is(.ai-reasoning-viewport, .ai-semantic-note-body, .ai-content-title[data-expanded='true'], .ai-markdown-table-scroll, .ai-read-lines) {
+  .ai-panel-shell :is(.ai-reasoning-viewport, .ai-semantic-note-body, .ai-content-title[data-expanded='true'], .ai-markdown-table-scroll, .ai-read-lines, .ai-turn-error-raw) {
     --ai-scrollbar: transparent;
     --ai-scrollbar-hover: transparent;
     transition: --ai-scrollbar var(--ai-transition-duration-slow) ease-out,
@@ -72,17 +72,19 @@
 
   .ai-panel-shell :is(.ai-reasoning-viewport, .ai-semantic-note-body, .ai-content-title[data-expanded='true'], .ai-markdown-table-scroll):hover,
   .ai-panel-shell .ai-read-block:hover .ai-read-lines,
-  .ai-panel-shell .ai-read-lines:focus-visible {
+  .ai-panel-shell .ai-read-lines:focus-visible,
+  .ai-panel-shell .ai-turn-error-technical:hover .ai-turn-error-raw,
+  .ai-panel-shell .ai-turn-error-raw:focus-visible {
     --ai-scrollbar: var(--app-scrollbar-thumb);
     --ai-scrollbar-hover: var(--app-scrollbar-thumb-hover);
     transition-duration: var(--ai-transition-duration);
   }
 
-  .ai-panel-shell :is(.ai-reasoning-viewport, .ai-semantic-note-body, .ai-content-title[data-expanded='true'], .ai-markdown-table-scroll, .ai-read-lines)::-webkit-scrollbar-thumb {
+  .ai-panel-shell :is(.ai-reasoning-viewport, .ai-semantic-note-body, .ai-content-title[data-expanded='true'], .ai-markdown-table-scroll, .ai-read-lines, .ai-turn-error-raw)::-webkit-scrollbar-thumb {
     background: var(--ai-scrollbar);
   }
 
-  .ai-panel-shell :is(.ai-reasoning-viewport, .ai-semantic-note-body, .ai-content-title[data-expanded='true'], .ai-markdown-table-scroll, .ai-read-lines)::-webkit-scrollbar-thumb:hover {
+  .ai-panel-shell :is(.ai-reasoning-viewport, .ai-semantic-note-body, .ai-content-title[data-expanded='true'], .ai-markdown-table-scroll, .ai-read-lines, .ai-turn-error-raw)::-webkit-scrollbar-thumb:hover {
     background: var(--ai-scrollbar-hover);
   }
 
@@ -91,7 +93,7 @@
       scrollbar-color: transparent transparent;
     }
 
-    .ai-panel-shell :is(.ai-reasoning-viewport, .ai-semantic-note-body, .ai-content-title[data-expanded='true'], .ai-markdown-table-scroll, .ai-read-lines) {
+    .ai-panel-shell :is(.ai-reasoning-viewport, .ai-semantic-note-body, .ai-content-title[data-expanded='true'], .ai-markdown-table-scroll, .ai-read-lines, .ai-turn-error-raw) {
       scrollbar-color: var(--ai-scrollbar) transparent;
     }
   }
@@ -113,7 +115,7 @@
   .ai-panel-shell[data-panel-transition],
   .ai-panel-drawer,
   .ai-tool-scroll-area > [data-slot='scroll-area-scrollbar'],
-  .ai-panel-shell :is(.ai-reasoning-viewport, .ai-semantic-note-body, .ai-content-title[data-expanded='true'], .ai-markdown-table-scroll, .ai-read-lines) {
+  .ai-panel-shell :is(.ai-reasoning-viewport, .ai-semantic-note-body, .ai-content-title[data-expanded='true'], .ai-markdown-table-scroll, .ai-read-lines, .ai-turn-error-raw) {
     transition: none;
   }
 

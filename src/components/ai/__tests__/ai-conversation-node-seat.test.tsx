@@ -191,7 +191,7 @@ describe('AiConversationNodeList', () => {
     expect(details).toHaveAttribute('aria-expanded', 'false');
   });
 
-  it('keeps errors collapsed to a single disclosure row with inline recovery actions and expands full details on click', () => {
+  it('keeps errors collapsed to a single disclosure row with inline recovery actions and expands full details on click', async () => {
     const error: AiConversationNodeOf<'error'> = {
       kind: 'error',
       key: 'error:layout-order',
@@ -219,18 +219,53 @@ describe('AiConversationNodeList', () => {
 
     const detailsButton = screen.getByRole('button', { name: 'View error details' });
     expect(detailsButton).toHaveAttribute('aria-expanded', 'false');
+    const summaryEl = detailsButton.querySelector('.ai-disclosure-summary');
+    expect(summaryEl).toHaveTextContent(
+      'The AI request could not be completed. Retry or check the service configuration.',
+    );
+    expect(summaryEl).toHaveClass('truncate');
     expect(container.querySelector('[data-ai-recovery-hint]')).toBeNull();
     fireEvent.click(detailsButton);
     expect(detailsButton).toHaveAttribute('aria-expanded', 'true');
+    const expandedSummary = detailsButton.querySelector('.ai-disclosure-summary');
+    expect(expandedSummary).toHaveTextContent(
+      'The AI request could not be completed. Retry or check the service configuration.',
+    );
+    expect(expandedSummary).not.toHaveClass('truncate');
+    expect(expandedSummary).toHaveAttribute('data-summary-expanded', 'true');
     const detailsBody = container.querySelector<HTMLElement>('[data-ai-error-details-body]');
+    const technical = detailsBody?.querySelector<HTMLElement>('[data-ai-error-technical]');
+    const code = technical?.querySelector<HTMLElement>('.ai-turn-error-code');
     const hint = container.querySelector<HTMLElement>('[data-ai-recovery-hint]');
     const raw = container.querySelector<HTMLElement>('.ai-turn-error-raw');
     expect(detailsBody).toBeVisible();
     expect(detailsBody?.parentElement).toHaveClass('pt-1', 'pl-1');
     expect(detailsBody?.parentElement).not.toHaveClass('pl-5');
+    expect(detailsBody?.querySelector('.ai-turn-error-message')).toBeNull();
     expect(hint).toBeVisible();
+    expect(hint).toHaveClass('ai-turn-error-overview');
+    expect(technical).toBeVisible();
+    expect(technical?.querySelector('.ai-turn-error-technical-header')).toHaveClass('ai-content-header', 'min-h-6', 'px-3.5');
+    expect(within(technical!).getByText('Technical details')).toBeVisible();
+    expect(code).toHaveAttribute('data-slot', 'badge');
+    expect(code).toHaveTextContent('TERMINAL_DISCONNECTED');
     expect(raw).toBeVisible();
+    expect(raw).toHaveClass('ai-content-code', 'px-3.5');
+    expect(raw).toHaveTextContent('terminal target unavailable');
+    expect(raw).not.toHaveTextContent('TERMINAL_DISCONNECTED');
     expect(hint!.compareDocumentPosition(raw!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    const copyButton = within(technical!).getByRole('button', { name: 'Copy technical details' });
+    fireEvent.click(copyButton);
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('terminal target unavailable\nTERMINAL_DISCONNECTED');
+      expect(copyButton).toHaveAttribute('aria-label', 'Copied');
+    });
 
     rerender(
       <AiFailureRecoveryContext.Provider value={{
@@ -247,6 +282,96 @@ describe('AiConversationNodeList', () => {
     const actions = container.querySelector<HTMLElement>('[data-ai-error-actions]');
     expect(inspectButton).toBeVisible();
     expect(actions).toContainElement(inspectButton);
+  });
+
+  it('localizes technical details in zh-CN, copies raw message without code, and omits empty technical section', async () => {
+    useAppStore.setState({ locale: 'zh-CN' });
+    await initI18n('zh-CN');
+    const raw = 'runtimeFailure: scratch ownership cannot move to a different host or file scope';
+    const baseError: AiConversationNodeOf<'error'> = {
+      kind: 'error',
+      key: 'error:zh-details',
+      sourceKind: 'agent',
+      sessionId: 'session-zh',
+      turnId: 'turn-zh',
+      stepId: 'step-zh',
+      firstSeq: 1,
+      lastSeq: 1,
+      timestamp: '2026-09-18T00:00:00.000Z',
+      scope: 'session',
+      message: raw,
+      code: null,
+      state: 'failed',
+    };
+
+    const { container, rerender } = render(<AiConversationNodeList nodes={[baseError]} />);
+    const detailsButton = screen.getByRole('button', { name: '查看错误详情' });
+    fireEvent.click(detailsButton);
+
+    const technical = container.querySelector<HTMLElement>('[data-ai-error-technical]');
+    expect(technical).toBeVisible();
+    expect(within(technical!).getByText('技术详情')).toBeVisible();
+    expect(technical?.querySelector('.ai-turn-error-code')).toBeNull();
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    const copyButton = within(technical!).getByRole('button', { name: '复制技术详情' });
+    fireEvent.click(copyButton);
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(raw);
+      expect(copyButton).toHaveAttribute('aria-label', '已复制');
+    });
+
+    rerender(
+      <AiConversationNodeList
+        nodes={[{
+          ...baseError,
+          key: 'error:zh-code-only',
+          lastSeq: 2,
+          message: '   ',
+          code: 'HTTP_502',
+        }]}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '查看错误详情' }));
+    const codeOnlyTechnical = container.querySelector<HTMLElement>('[data-ai-error-technical]');
+    expect(codeOnlyTechnical).toBeVisible();
+    expect(codeOnlyTechnical?.querySelector('.ai-turn-error-raw')).toBeNull();
+    expect(codeOnlyTechnical?.querySelector('.ai-turn-error-code')).toHaveTextContent('HTTP_502');
+    writeText.mockClear();
+    fireEvent.click(within(codeOnlyTechnical!).getByRole('button', { name: '复制技术详情' }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('HTTP_502');
+    });
+
+    rerender(
+      <AiConversationNodeList
+        nodes={[{
+          ...baseError,
+          key: 'error:zh-code-only',
+          lastSeq: 3,
+          message: '   ',
+          code: null,
+        }]}
+      />,
+    );
+    expect(container.querySelector('[data-ai-error-technical]')).toBeNull();
+
+    rerender(
+      <AiConversationNodeList
+        nodes={[{
+          ...baseError,
+          key: 'error:zh-code-only',
+          lastSeq: 4,
+          message: 'AI 请求未能完成，请重试或检查服务配置。',
+          code: null,
+        }]}
+      />,
+    );
+    expect(container.querySelector('[data-ai-error-technical]')).toBeNull();
   });
 
   it('renders a localized step-limit message without falling back to generic configuration guidance', () => {

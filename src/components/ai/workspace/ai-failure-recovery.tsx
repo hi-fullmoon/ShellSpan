@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { useI18n } from '@/hooks/useI18n';
 import type { AiFailureRecovery } from '@/lib/ai/failure-recovery';
+import { cn } from '@/lib/utils';
 import { AiNoticeAction } from './ai-notice-action';
 
 export const AiFailureRecoveryContext = createContext<{
@@ -46,20 +47,26 @@ function useFailureRecoveryState(turnId: string | null, trackCooldown = false) {
   return { context, recovery, now, retryAt, offline };
 }
 
-export function AiFailureRecoveryHint({ turnId }: { readonly turnId: string | null }): React.ReactNode {
+export function AiFailureRecoveryHint({
+  turnId,
+  className,
+}: {
+  readonly turnId: string | null;
+  readonly className?: string;
+}): React.ReactNode {
   const { t } = useI18n();
   const { context, recovery, offline } = useFailureRecoveryState(turnId);
   if (!context || !recovery) return null;
   if (recovery.kind === 'verify' || recovery.kind === 'input') {
     return (
-      <div data-ai-recovery-hint="" className="text-xs leading-[18px] text-muted-foreground">
+      <div data-ai-recovery-hint="" className={cn('text-xs leading-[18px] text-muted-foreground', className)}>
         {t(recovery.kind === 'verify' ? 'ai.error.recovery.verify' : 'ai.error.recovery.input')}
       </div>
     );
   }
   if (recovery.kind === 'retry' && context.onRetry && offline) {
     return (
-      <div data-ai-offline-hint="" data-ai-recovery-hint="" className="text-xs leading-[18px] text-muted-foreground">
+      <div data-ai-offline-hint="" data-ai-recovery-hint="" className={cn('text-xs leading-[18px] text-muted-foreground', className)}>
         {t('ai.error.recovery.offline')}
       </div>
     );

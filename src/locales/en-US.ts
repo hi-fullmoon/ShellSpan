@@ -3147,6 +3147,8 @@ export default {
   'ai.history.deleteFailed': 'Could not delete conversation history',
   'ai.requestFailed': 'Request failed',
   'ai.error.details': 'View error details',
+  'ai.error.technicalDetails': 'Technical details',
+  'ai.error.copyTechnicalDetails': 'Copy technical details',
   'ai.error.recovery.settings': 'Check configuration',
   'ai.error.recovery.retrying': 'Retrying',
   'ai.error.childRetryUnavailable': 'This subagent cannot recover yet. Review its failure and saved progress, confirm the parent is available, and verify execution outcomes.',

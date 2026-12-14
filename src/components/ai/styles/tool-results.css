@@ -64,7 +64,7 @@
     pointer-events: none;
   }
 
-  :is(.ai-semantic-note-body, .ai-queue-notice-preview, .ai-detail-code-wrap):hover :is(.ai-tool-copy-button, .ai-detail-copy),
+  :is(.ai-semantic-note-body, .ai-queue-notice-preview, .ai-detail-code-wrap, .ai-turn-error-technical):hover :is(.ai-tool-copy-button, .ai-detail-copy),
   [data-ai-copy-region]:hover > :is(.ai-tool-copy-button, .ai-markdown-code-copy),
   [data-ai-copy-region]:hover > .ai-markdown-code-actions > .ai-markdown-code-copy,
   [data-ai-copy-region]:hover > [data-ai-copy-anchor] > .ai-tool-copy-button,
@@ -425,7 +425,7 @@
 }
 
 .ai-turn-error .ai-disclosure-leading,
-.ai-turn-error .ai-disclosure-row[aria-expanded]:is(:hover, :focus-visible) > .ai-disclosure-leading,
+.ai-turn-error .ai-disclosure-row[aria-expanded]:is(:hover, :focus-visible) .ai-disclosure-leading,
 .ai-turn-error .ai-turn-error-title,
 .ai-turn-error .ai-disclosure-row[aria-expanded]:is(:hover, :focus-visible) .ai-turn-error-title {
   color: var(--ai-error);
@@ -438,22 +438,29 @@
 .ai-turn-error-details {
   border: 1px solid var(--ai-border-soft);
   border-radius: var(--ai-content-radius);
-  background: var(--ai-code-block);
+  background: var(--ai-surface);
   color: var(--ai-text-muted);
 }
 
-.ai-turn-error-message {
+.ai-turn-error-overview {
   color: var(--ai-text-secondary);
 }
 
-.ai-turn-error-raw {
-  border-color: var(--ai-border-soft);
-  color: var(--ai-text-muted);
-  font: var(--ai-font-markdown-code-block-small);
+.ai-turn-error-technical {
+  background: var(--ai-code-block);
 }
 
-.ai-turn-error code {
-  color: var(--ai-text-muted);
-  font: var(--ai-font-markdown-code-block-small);
-  overflow-wrap: anywhere;
+.ai-turn-error-overview + .ai-turn-error-technical {
+  border-top: 1px solid var(--ai-border-soft);
+}
+
+.ai-turn-error-raw {
+  color: var(--ai-text-secondary);
+}
+
+.ai-turn-error .ai-turn-error-code {
+  border-color: var(--ai-border-soft);
+  background: var(--ai-surface);
+  color: var(--ai-text-secondary);
+  font-family: var(--ai-font-family-code);
 }

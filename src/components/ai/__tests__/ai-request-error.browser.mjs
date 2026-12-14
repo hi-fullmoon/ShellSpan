@@ -29,7 +29,7 @@ try {
   const notice = page.locator('#request-error-check .ai-turn-error').first();
   await notice.waitFor();
   await page.evaluate(() => document.fonts.ready);
-  const details = notice.getByRole('button');
+  const details = notice.locator('[data-slot="collapsible-trigger"]');
   for (const width of [1280, 640, 320]) {
     await page.setViewportSize({ width, height: 800 });
     assert.equal(await notice.locator('.ai-turn-error-title').evaluate(el => getComputedStyle(el).fontWeight), '400');
