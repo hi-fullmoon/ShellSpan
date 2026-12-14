@@ -431,7 +431,7 @@ function createChatProjection() {
     const previous = turn?.children.get(key) ?? unscopedNodes.get(key);
     const previousReasoning = previous?.kind === 'reasoning' ? previous : undefined;
     const nextContent = replace ? content : `${previousReasoning?.content ?? ''}${content}`;
-    const startedAtUnixMs = previousReasoning?.startedAtUnixMs ?? event.timeUnixMs;
+    let startedAtUnixMs = previousReasoning?.startedAtUnixMs ?? event.timeUnixMs;
     let durationMs: number | null;
     if (state === 'streaming') {
       const timing = reasoningTiming.get(key);
@@ -439,6 +439,7 @@ function createChatProjection() {
         reasoningTiming.set(key, { accumulatedMs: 0, segmentStartedAt: event.timeUnixMs });
       } else if (timing.segmentStartedAt === null) {
         timing.segmentStartedAt = event.timeUnixMs;
+        startedAtUnixMs = event.timeUnixMs - timing.accumulatedMs;
       }
       durationMs = null;
     } else {

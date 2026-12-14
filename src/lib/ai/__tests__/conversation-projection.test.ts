@@ -524,6 +524,7 @@ describe('AI chat projection', () => {
     const streamingAgain = projectAgentChatNodes([...prefix, textChunk, reopenedReasoning]);
     expect(processChild(streamingAgain, 'reasoning')).toMatchObject({
       state: 'streaming',
+      startedAtUnixMs: reopenedReasoning.timeUnixMs - 400,
       durationMs: null,
     });
 

@@ -526,12 +526,13 @@ describe('Agent committed Activity projection', () => {
   it('tracks firstToolCallAt for reasoning duration and tool-only TTFT while ignoring whitespace text deltas', () => {
     const base = agentSessionEventFixture[0];
     const v = base.version;
-    const events = [
+    const events: AgentSessionEvent[] = [
       { ...base, seq: 0, timeUnixMs: 1_000 },
-      { version: v, sessionId: base.sessionId, seq: 1, timeUnixMs: 1_010, turnId: 'turn-1', stepId: null, type: 'turn/start', data: {} },
-      { version: v, sessionId: base.sessionId, seq: 2, timeUnixMs: 1_020, turnId: 'turn-1', stepId: 'step-1', type: 'step/start', data: {} },
+      { version: v, sessionId: base.sessionId, seq: 1, timeUnixMs: 1_010, turnId: 'turn-1', type: 'turn/start' },
+      { version: v, sessionId: base.sessionId, seq: 2, timeUnixMs: 1_020, turnId: 'turn-1', stepId: 'step-1', type: 'step/start' },
       { version: v, sessionId: base.sessionId, seq: 3, timeUnixMs: 1_100, turnId: 'turn-1', stepId: 'step-1', type: 'request/start', data: {
-        requestId: 'req-1', headerRequestId: 'req-1', providerId: 'minimax', model: 'MiniMax-M3.1-Flash', reason: 'initial', series: 'main', attempt: 1,
+        requestId: 'req-1', headerRequestId: 'req-1', providerId: 'minimax', model: 'MiniMax-M3.1-Flash',
+        reason: 'initial', series: { seriesId: 'series-1', requestIndex: 1, startsSeries: true }, attempt: 1,
       } },
       { version: v, sessionId: base.sessionId, seq: 4, timeUnixMs: 1_250, turnId: 'turn-1', stepId: 'step-1', type: 'assistant/chunk', data: {
         requestId: 'req-1', reasoningDelta: 'Inspect workspace first.',
@@ -546,15 +547,16 @@ describe('Agent committed Activity projection', () => {
         messageId: 'msg-1',
         content: [
           { type: 'reasoning', text: 'Inspect workspace first.' },
-          { type: 'toolCall', call: { callId: 'call-1', name: 'read_file', arguments: { path: '/' }, effect: 'read' } },
+          { type: 'toolCall', call: { callId: 'call-1', name: 'read_file', arguments: { path: '/' }, effect: 'readOnly' } },
         ],
         usage: {},
         stopReason: 'toolCalls',
         interrupted: false,
       } },
-      { version: v, sessionId: base.sessionId, seq: 8, timeUnixMs: 3_200, turnId: 'turn-1', stepId: 'step-2', type: 'step/start', data: {} },
+      { version: v, sessionId: base.sessionId, seq: 8, timeUnixMs: 3_200, turnId: 'turn-1', stepId: 'step-2', type: 'step/start' },
       { version: v, sessionId: base.sessionId, seq: 9, timeUnixMs: 3_300, turnId: 'turn-1', stepId: 'step-2', type: 'request/start', data: {
-        requestId: 'req-2', headerRequestId: 'req-1', providerId: 'minimax', model: 'MiniMax-M3.1-Flash', reason: 'toolContinuation', series: 'main', attempt: 1,
+        requestId: 'req-2', headerRequestId: 'req-1', providerId: 'minimax', model: 'MiniMax-M3.1-Flash',
+        reason: 'toolContinuation', series: { seriesId: 'series-1', requestIndex: 2, startsSeries: false }, attempt: 1,
       } },
       { version: v, sessionId: base.sessionId, seq: 10, timeUnixMs: 3_620, turnId: 'turn-1', stepId: 'step-2', type: 'assistant/chunk', data: {
         requestId: 'req-2', toolCallDelta: { index: 0 },
@@ -562,13 +564,13 @@ describe('Agent committed Activity projection', () => {
       { version: v, sessionId: base.sessionId, seq: 11, timeUnixMs: 4_100, turnId: 'turn-1', stepId: 'step-2', type: 'assistant/message', data: {
         messageId: 'msg-2',
         content: [
-          { type: 'toolCall', call: { callId: 'call-2', name: 'run_terminal_command', arguments: { command: 'ls' }, effect: 'execute' } },
+          { type: 'toolCall', call: { callId: 'call-2', name: 'run_terminal_command', arguments: { command: 'ls' }, effect: 'stateChange' } },
         ],
         usage: {},
         stopReason: 'toolCalls',
         interrupted: false,
       } },
-    ] as unknown as typeof agentSessionEventFixture;
+    ];
 
     const activity = projectAgentActivity(events);
     const firstRequest = activity.turns[0]?.steps[0]?.requests[0];
