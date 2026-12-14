@@ -840,4 +840,185 @@ describe('TerminalSideTabBar', () => {
     fireEvent.click(within(sb2Row).getByRole('button', { name: /Deploy check/ }));
     expect(onTabActivate).toHaveBeenCalledWith('second', 'sb2');
   });
+
+  it('opens the sandbox popover on hover in both expanded and collapsed side layouts', () => {
+    vi.useFakeTimers();
+    const previousCollapsed = useAppStore.getState().terminalSideTabCollapsed;
+    const r1 = makeSession('r1', 'zsh', { host: 'local', port: 0, username: '' });
+    const sb1 = makeSession('sb1', 'Hover sandbox', {
+      host: 'local',
+      port: 0,
+      username: 'demo',
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-hover',
+          kind: 'macNono',
+          workspaceRoot: '/tmp/ws-hover',
+          policyDigest: 'd1',
+          networkMode: 'blocked',
+        },
+      },
+    });
+
+    try {
+      const { container } = render(
+        <TerminalSideTabBar
+          sessions={[r1, sb1]}
+          activeSessionId="r1"
+          groups={null}
+          onNewTabClick={vi.fn()}
+          onTabActivate={vi.fn()}
+          onTabReorder={vi.fn()}
+        />,
+      );
+
+      const trigger = container.querySelector<HTMLButtonElement>('[data-slot="terminal-sandbox-popover-trigger"]')!;
+      expect(document.querySelector('[data-sandbox-popover-item="sb1"]')).toBeNull();
+
+      fireEvent.mouseEnter(trigger);
+      expect(document.querySelector('[data-sandbox-popover-item="sb1"]')).toBeInTheDocument();
+
+      fireEvent.mouseLeave(trigger);
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(document.querySelector('[data-sandbox-popover-item="sb1"]')).toBeNull();
+
+      act(() => {
+        useAppStore.setState({ terminalSideTabCollapsed: true });
+      });
+      const collapsedTrigger = container.querySelector<HTMLButtonElement>('[data-slot="terminal-sandbox-popover-trigger"]')!;
+      fireEvent.mouseEnter(collapsedTrigger);
+      expect(document.querySelector('[data-sandbox-popover-item="sb1"]')).toBeInTheDocument();
+      expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
+    } finally {
+      useAppStore.setState({ terminalSideTabCollapsed: previousCollapsed });
+      vi.useRealTimers();
+    }
+  });
+
+  it('animates the inline sandbox tab out when switching to a regular tab and cancels immediately if a sandbox becomes active again', () => {
+    vi.useFakeTimers();
+    const r1 = makeSession('r1', 'zsh', { host: 'local', port: 0, username: '' });
+    const sb1 = makeSession('sb1', 'Write song file', {
+      host: 'local',
+      port: 0,
+      username: 'demo',
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-1',
+          kind: 'macNono',
+          workspaceRoot: '/tmp/ws-1',
+          policyDigest: 'd1',
+          networkMode: 'blocked',
+        },
+      },
+    });
+    const sb2 = makeSession('sb2', 'Other sandbox', {
+      host: 'local',
+      port: 0,
+      username: 'demo',
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-2',
+          kind: 'macNono',
+          workspaceRoot: '/tmp/ws-2',
+          policyDigest: 'd2',
+          networkMode: 'blocked',
+        },
+      },
+    });
+    const allSessions = [r1, sb1, sb2];
+
+    try {
+      const { container, rerender } = render(
+        <TerminalSideTabBar
+          sessions={allSessions}
+          activeSessionId="sb1"
+          groups={null}
+          onNewTabClick={vi.fn()}
+          onTabActivate={vi.fn()}
+          onTabReorder={vi.fn()}
+        />,
+      );
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['zsh', 'Write song file']);
+      expect(container.querySelector('[data-sandbox-tab-exiting]')).toBeNull();
+
+      // Switching directly between two sandbox tabs does not leave an exiting ghost behind.
+      rerender(
+        <TerminalSideTabBar
+          sessions={allSessions}
+          activeSessionId="sb2"
+          groups={null}
+          onNewTabClick={vi.fn()}
+          onTabActivate={vi.fn()}
+          onTabReorder={vi.fn()}
+        />,
+      );
+      expect(container.querySelector('[data-sandbox-tab-exiting]')).toBeNull();
+
+      // Switching from a sandbox tab to a regular tab mounts the non-interactive exit ghost and keeps role="tab" accurate.
+      rerender(
+        <TerminalSideTabBar
+          sessions={allSessions}
+          activeSessionId="r1"
+          groups={null}
+          onNewTabClick={vi.fn()}
+          onTabActivate={vi.fn()}
+          onTabReorder={vi.fn()}
+        />,
+      );
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['zsh']);
+      const exiting = container.querySelector<HTMLElement>('[data-sandbox-tab-exiting="sb2"]');
+      expect(exiting).toBeInTheDocument();
+      expect(exiting).toHaveAttribute('aria-hidden', 'true');
+      expect(exiting).toHaveClass('sandbox-tab-exit-vertical');
+
+      // After the exit transition completes, the ghost unmounts cleanly.
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(container.querySelector('[data-sandbox-tab-exiting]')).toBeNull();
+
+      // Re-entering a sandbox mid-exit cancels the exiting ghost immediately.
+      rerender(
+        <TerminalSideTabBar
+          sessions={allSessions}
+          activeSessionId="sb1"
+          groups={null}
+          onNewTabClick={vi.fn()}
+          onTabActivate={vi.fn()}
+          onTabReorder={vi.fn()}
+        />,
+      );
+      rerender(
+        <TerminalSideTabBar
+          sessions={allSessions}
+          activeSessionId="r1"
+          groups={null}
+          onNewTabClick={vi.fn()}
+          onTabActivate={vi.fn()}
+          onTabReorder={vi.fn()}
+        />,
+      );
+      expect(container.querySelector('[data-sandbox-tab-exiting="sb1"]')).toBeInTheDocument();
+
+      rerender(
+        <TerminalSideTabBar
+          sessions={allSessions}
+          activeSessionId="sb2"
+          groups={null}
+          onNewTabClick={vi.fn()}
+          onTabActivate={vi.fn()}
+          onTabReorder={vi.fn()}
+        />,
+      );
+      expect(container.querySelector('[data-sandbox-tab-exiting]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

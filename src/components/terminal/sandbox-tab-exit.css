@@ -1,0 +1,110 @@
+@keyframes sandbox-tab-exit-vertical-slot {
+  from {
+    height: 1.75rem;
+    margin-top: 0;
+  }
+
+  to {
+    height: 0;
+    margin-top: -0.125rem;
+  }
+}
+
+@keyframes sandbox-tab-exit-vertical-inner {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+}
+
+@keyframes sandbox-tab-exit-collapsed-slot {
+  from {
+    height: 1.625rem;
+    margin-top: 0;
+  }
+
+  to {
+    height: 0;
+    margin-top: -0.25rem;
+  }
+}
+
+@keyframes sandbox-tab-exit-collapsed-inner {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.88);
+  }
+}
+
+@keyframes sandbox-tab-exit-horizontal-slot {
+  from {
+    width: 10.5rem;
+  }
+
+  to {
+    width: 0;
+  }
+}
+
+@keyframes sandbox-tab-exit-horizontal-inner {
+  from {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+
+  to {
+    opacity: 0;
+    transform: translateX(8px) scale(0.97);
+  }
+}
+
+.sandbox-tab-exit-vertical {
+  overflow: hidden;
+  animation: sandbox-tab-exit-vertical-slot 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.sandbox-tab-exit-inner-vertical {
+  transform-origin: center top;
+  animation: sandbox-tab-exit-vertical-inner 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.sandbox-tab-exit-collapsed {
+  overflow: hidden;
+  animation: sandbox-tab-exit-collapsed-slot 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.sandbox-tab-exit-inner-collapsed {
+  transform-origin: center top;
+  animation: sandbox-tab-exit-collapsed-inner 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.sandbox-tab-exit-horizontal {
+  overflow: hidden;
+  animation: sandbox-tab-exit-horizontal-slot 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.sandbox-tab-exit-inner-horizontal {
+  transform-origin: left center;
+  animation: sandbox-tab-exit-horizontal-inner 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sandbox-tab-exit-vertical,
+  .sandbox-tab-exit-inner-vertical,
+  .sandbox-tab-exit-collapsed,
+  .sandbox-tab-exit-inner-collapsed,
+  .sandbox-tab-exit-horizontal,
+  .sandbox-tab-exit-inner-horizontal {
+    animation: none;
+  }
+}

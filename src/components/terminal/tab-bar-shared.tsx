@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -48,6 +48,7 @@ import type { TerminalTabPosition } from '@/types';
 import { agentTerminalLeaseState } from './agent-terminal-lease-state';
 import { TerminalCloseDetails } from './terminal-close-details';
 import { terminalInputReadiness } from './terminal-input-readiness';
+import './sandbox-tab-exit.css';
 import type { TerminalSplitDirection } from './terminal-split';
 
 export const DRAG_OVERLAY_CURSOR_GAP = 2;
@@ -890,20 +891,9 @@ export const SandboxPopoverMenu: React.FC<SandboxPopoverMenuProps> = ({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      {layout === 'side-collapsed' ? (
-        <Tooltip disabled={open}>
-          <TooltipTrigger render={<PopoverTrigger render={triggerButton} />}>
-            {triggerChildren}
-          </TooltipTrigger>
-          <TooltipContent side="right">
-            {t('terminal.sandbox.popoverAria', { count: sandboxSessions.length })}
-          </TooltipContent>
-        </Tooltip>
-      ) : (
-        <PopoverTrigger render={triggerButton}>
-          {triggerChildren}
-        </PopoverTrigger>
-      )}
+      <PopoverTrigger openOnHover delay={0} closeDelay={150} render={triggerButton}>
+        {triggerChildren}
+      </PopoverTrigger>
       <PopoverContent
         side={isSide ? 'right' : 'bottom'}
         align="end"
@@ -962,5 +952,201 @@ export const SandboxPopoverMenu: React.FC<SandboxPopoverMenuProps> = ({
         </ScrollArea>
       </PopoverContent>
     </Popover>
+  );
+};
+
+export const SANDBOX_TAB_EXIT_UNMOUNT_MS = 220;
+
+export interface ActiveSandboxEntry {
+  key: string;
+  session: TerminalSession | null;
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+/**
+ * Tracks sandbox tabs that just left their inline active slot (e.g. when switching
+ * back to a regular terminal tab) so the tab bar can play a short visual-only exit
+ * transition without keeping an interactive `role="tab"` in the DOM.
+ */
+export function useExitingSandboxByKey(
+  entries: readonly ActiveSandboxEntry[],
+): Readonly<Record<string, TerminalSession>> {
+  const [exitingByKey, setExitingByKey] = useState<Record<string, TerminalSession>>({});
+  const prevByKeyRef = useRef<Map<string, TerminalSession>>(new Map());
+  const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  useLayoutEffect(() => {
+    const reducedMotion = prefersReducedMotion();
+    const nextPrev = new Map<string, TerminalSession>();
+    const activeKeys = new Set<string>();
+    const toAdd: Array<[string, TerminalSession]> = [];
+    const toRemove: string[] = [];
+
+    for (const { key, session } of entries) {
+      activeKeys.add(key);
+      if (session) {
+        nextPrev.set(key, session);
+        const timer = timersRef.current.get(key);
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timersRef.current.delete(key);
+          toRemove.push(key);
+        }
+        continue;
+      }
+
+      const prevSession = prevByKeyRef.current.get(key);
+      if (prevSession && !reducedMotion) {
+        const existingTimer = timersRef.current.get(key);
+        if (existingTimer !== undefined) {
+          clearTimeout(existingTimer);
+        }
+        toAdd.push([key, prevSession]);
+        const timer = setTimeout(() => {
+          timersRef.current.delete(key);
+          setExitingByKey((current) => {
+            if (current[key]?.sessionId !== prevSession.sessionId) return current;
+            const next = { ...current };
+            delete next[key];
+            return next;
+          });
+        }, SANDBOX_TAB_EXIT_UNMOUNT_MS);
+        timersRef.current.set(key, timer);
+      }
+    }
+
+    for (const [key, timer] of timersRef.current.entries()) {
+      if (!activeKeys.has(key)) {
+        clearTimeout(timer);
+        timersRef.current.delete(key);
+        toRemove.push(key);
+      }
+    }
+
+    prevByKeyRef.current = nextPrev;
+
+    if (toAdd.length === 0 && toRemove.length === 0) return;
+
+    setExitingByKey((current) => {
+      let changed = false;
+      const next = { ...current };
+      for (const key of toRemove) {
+        if (key in next) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      for (const [key, session] of toAdd) {
+        next[key] = session;
+        changed = true;
+      }
+      return changed ? next : current;
+    });
+  }, [entries]);
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const timer of timers.values()) {
+        clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
+
+  return exitingByKey;
+}
+
+interface ExitingSandboxTabProps {
+  session: TerminalSession;
+  layout: 'side' | 'side-collapsed' | 'top';
+}
+
+export const ExitingSandboxTab: React.FC<ExitingSandboxTabProps> = ({
+  session,
+  layout,
+}) => {
+  const presentation = useSandboxTabPresentation(session);
+  const disconnectedClass = presentation.visualState === 'disconnected' ? 'opacity-65' : undefined;
+
+  if (layout === 'side-collapsed') {
+    return (
+      <div
+        aria-hidden="true"
+        inert
+        data-sandbox-tab-exiting={session.sessionId}
+        className="sandbox-tab-exit-collapsed pointer-events-none flex w-full shrink-0 justify-center select-none"
+      >
+        <div
+          className={cn(
+            'sandbox-tab-exit-inner-collapsed flex size-6.5 shrink-0 items-center justify-center rounded-md bg-app-tab-active/70 text-foreground',
+            disconnectedClass,
+          )}
+        >
+          <SandboxTabIcon visualState={presentation.visualState} collapsed />
+        </div>
+      </div>
+    );
+  }
+
+  if (layout === 'top') {
+    return (
+      <div
+        aria-hidden="true"
+        inert
+        data-sandbox-tab-exiting={session.sessionId}
+        className="sandbox-tab-exit-horizontal pointer-events-none relative h-8 shrink-0 border-b border-(--terminal-tab-border) select-none"
+      >
+        <div
+          className={cn(
+            'sandbox-tab-exit-inner-horizontal flex h-8 w-42 shrink-0 items-center gap-1 rounded-t-md border-x border-(--terminal-tab-border) bg-app-surface/75 px-1.5 text-left text-xs text-app-text',
+            disconnectedClass,
+          )}
+        >
+          <SandboxTabIcon visualState={presentation.visualState} />
+          <span className="block flex-1 truncate text-left text-xs leading-none font-normal">
+            {session.title}
+          </span>
+          {presentation.linkedToActiveAi && (
+            <span className="flex size-4 shrink-0 items-center justify-center text-app-success">
+              <Link2Icon aria-hidden="true" className="size-3" />
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      aria-hidden="true"
+      inert
+      data-sandbox-tab-exiting={session.sessionId}
+      className="sandbox-tab-exit-vertical pointer-events-none w-full shrink-0 select-none"
+    >
+      <div
+        className={cn(
+          'sandbox-tab-exit-inner-vertical relative flex h-7 w-full items-center gap-1 rounded-md bg-app-tab-active/70 px-1.5 text-left text-xs font-medium text-foreground',
+          disconnectedClass,
+        )}
+      >
+        <SandboxTabIcon visualState={presentation.visualState} />
+        <span className="block min-w-0 flex-1 truncate text-left text-xs leading-none">
+          {session.title}
+        </span>
+        {presentation.linkedToActiveAi && (
+          <span className="flex size-4 shrink-0 items-center justify-center text-app-success">
+            <Link2Icon aria-hidden="true" className="size-3" />
+          </span>
+        )}
+      </div>
+    </div>
   );
 };

@@ -36,6 +36,7 @@ import { isManagedSandboxSession } from '@/lib/terminal/sandbox-terminal';
 import {
   DRAG_OVERLAY_CURSOR_GAP,
   escapeSessionTabAttr,
+  ExitingSandboxTab,
   resolveTabSessionById,
   SandboxPopoverMenu,
   SandboxTabIcon,
@@ -43,11 +44,13 @@ import {
   syncAiPanelToSandboxSession,
   TerminalTabActionsMenu,
   TerminalTabCloseDialog,
+  useExitingSandboxByKey,
   useSandboxTabPresentation,
   useTerminalTabCloseController,
   useTerminalTabDragEffects,
   useTerminalTabIndicators,
   useTerminalTabPointerFallback,
+  type ActiveSandboxEntry,
   type TerminalPaneZoomState,
 } from './tab-bar-shared';
 
@@ -503,6 +506,12 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
     () => (activeSandboxSession ? [...regularSessions, activeSandboxSession] : regularSessions),
     [activeSandboxSession, regularSessions],
   );
+  const activeSandboxEntries = useMemo<ActiveSandboxEntry[]>(
+    () => [{ key: 'single', session: activeSandboxSession }],
+    [activeSandboxSession],
+  );
+  const exitingSandboxByKey = useExitingSandboxByKey(activeSandboxEntries);
+  const exitingSandbox = exitingSandboxByKey.single ?? null;
 
   const handleActivateSession = React.useCallback((sessionId: string) => {
     (onTabActivate ?? setActiveSession)(sessionId);
@@ -849,6 +858,9 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
                     />
                   );
                 })}
+                {displayedSessions.length > 0 && exitingSandbox && (
+                  <ExitingSandboxTab key={exitingSandbox.sessionId} session={exitingSandbox} layout="top" />
+                )}
               </div>
             </ScrollArea>
           </SortableContext>

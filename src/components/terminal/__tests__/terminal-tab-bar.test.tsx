@@ -1240,4 +1240,91 @@ describe('TerminalTabBar', () => {
     expect(container.querySelector('[data-slot="terminal-sandbox-popover-trigger"]')).toBeInTheDocument();
     expect(document.querySelector('[data-sandbox-popover-item="sb2"]')).toBeNull();
   });
+
+  it('opens the sandbox popover on hover in the top tab bar', () => {
+    vi.useFakeTimers();
+    const store = useTerminalStore.getState();
+    store.addSession({ sessionId: 'r1', title: 'zsh', host: 'local', port: 0, username: '' });
+    store.addSession({
+      sessionId: 'sb1',
+      title: 'Hover top sandbox',
+      host: 'local',
+      port: 0,
+      username: 'demo',
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-top-hover',
+          kind: 'macNono',
+          workspaceRoot: '/tmp/ws-top-hover',
+          policyDigest: 'd1',
+          networkMode: 'blocked',
+        },
+      },
+    });
+    store.setActiveSession('r1');
+
+    try {
+      const { container } = render(<TerminalTabBar onNewTabClick={vi.fn()} />);
+      const trigger = container.querySelector<HTMLButtonElement>('[data-slot="terminal-sandbox-popover-trigger"]')!;
+      expect(document.querySelector('[data-sandbox-popover-item="sb1"]')).toBeNull();
+
+      fireEvent.mouseEnter(trigger);
+      expect(document.querySelector('[data-sandbox-popover-item="sb1"]')).toBeInTheDocument();
+
+      fireEvent.mouseLeave(trigger);
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(document.querySelector('[data-sandbox-popover-item="sb1"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('animates the top inline sandbox tab out when switching to a regular tab', () => {
+    vi.useFakeTimers();
+    const store = useTerminalStore.getState();
+    store.addSession({ sessionId: 'r1', title: 'zsh', host: 'local', port: 0, username: '' });
+    store.addSession({
+      sessionId: 'sb1',
+      title: 'Top exit sandbox',
+      host: 'local',
+      port: 0,
+      username: 'demo',
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'agent-top-exit',
+          kind: 'macNono',
+          workspaceRoot: '/tmp/ws-top-exit',
+          policyDigest: 'd1',
+          networkMode: 'blocked',
+        },
+      },
+    });
+    store.setActiveSession('sb1');
+
+    try {
+      const { container } = render(<TerminalTabBar onNewTabClick={vi.fn()} />);
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['zsh', 'Top exit sandbox']);
+
+      act(() => {
+        useTerminalStore.getState().setActiveSession('r1');
+      });
+
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['zsh']);
+      const exiting = container.querySelector<HTMLElement>('[data-sandbox-tab-exiting="sb1"]');
+      expect(exiting).toBeInTheDocument();
+      expect(exiting).toHaveAttribute('aria-hidden', 'true');
+      expect(exiting).toHaveClass('sandbox-tab-exit-horizontal');
+
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(container.querySelector('[data-sandbox-tab-exiting]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

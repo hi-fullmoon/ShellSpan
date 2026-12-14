@@ -53,6 +53,7 @@ import { isManagedSandboxSession } from '@/lib/terminal/sandbox-terminal';
 import {
   DRAG_OVERLAY_CURSOR_GAP,
   escapeSessionTabAttr,
+  ExitingSandboxTab,
   resolveTabSessionById,
   SandboxPopoverMenu,
   SandboxTabIcon,
@@ -60,11 +61,13 @@ import {
   syncAiPanelToSandboxSession,
   TerminalTabActionsMenu,
   TerminalTabCloseDialog,
+  useExitingSandboxByKey,
   useSandboxTabPresentation,
   useTerminalTabCloseController,
   useTerminalTabDragEffects,
   useTerminalTabIndicators,
   useTerminalTabPointerFallback,
+  type ActiveSandboxEntry,
   type TerminalPaneZoomState,
 } from './tab-bar-shared';
 
@@ -796,6 +799,27 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
     () => displayedPaneSessions(sessions, activeSessionId),
     [activeSessionId, sessions],
   );
+  const activeSandboxEntries = useMemo<ActiveSandboxEntry[]>(() => {
+    if (groups) {
+      return groups.map((group) => ({
+        key: group.id,
+        session:
+          group.sessions.find(
+            (session) => session.sessionId === group.activeSessionId && isManagedSandboxSession(session),
+          ) ?? null,
+      }));
+    }
+    return [
+      {
+        key: 'single',
+        session:
+          sessions.find(
+            (session) => session.sessionId === activeSessionId && isManagedSandboxSession(session),
+          ) ?? null,
+      },
+    ];
+  }, [activeSessionId, groups, sessions]);
+  const exitingSandboxByKey = useExitingSandboxByKey(activeSandboxEntries);
   const paneLabelBySessionId = useMemo<Readonly<Record<string, string>> | undefined>(() => {
     if (!groups) return undefined;
     const labels: Record<string, string> = {};
@@ -1212,6 +1236,8 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
       ? dropTarget.insertIndex
       : null;
 
+    const exitingSandbox = exitingSandboxByKey[slot ?? 'single'] ?? null;
+
     return (
       <div
         role="tablist"
@@ -1245,6 +1271,9 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
             />
           );
         })}
+        {listSessions.length > 0 && exitingSandbox && (
+          <ExitingSandboxTab key={exitingSandbox.sessionId} session={exitingSandbox} layout="side" />
+        )}
       </div>
     );
   };
@@ -1270,6 +1299,8 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
       && !(isSourceList && draggedOriginalIndex >= 0 && dropTarget.insertIndex === draggedOriginalIndex)
       ? dropTarget.insertIndex
       : null;
+
+    const exitingSandbox = exitingSandboxByKey[slot ?? 'single'] ?? null;
 
     return (
       <div
@@ -1313,6 +1344,9 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
             </React.Fragment>
           );
         })}
+        {listSessions.length > 0 && exitingSandbox && (
+          <ExitingSandboxTab key={exitingSandbox.sessionId} session={exitingSandbox} layout="side-collapsed" />
+        )}
       </div>
     );
   };
