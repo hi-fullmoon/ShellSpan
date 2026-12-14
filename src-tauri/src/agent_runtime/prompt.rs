@@ -292,7 +292,12 @@ fn base_system_prompt(
             ),
         ));
     }
-    if tools.iter().any(|t| t.name == "read_file") {
+    if has_tool("read_file")
+        && header
+            .target
+            .as_ref()
+            .is_some_and(|target| target_root(target).is_some())
+    {
         sections.push(("File references", "An @path or @\"path with spaces\" in the user's prompt refers only to a path relative to the frozen target root. A trailing slash denotes a directory. Completion does not read or attach content. Use read_file (or list_directory for a directory) explicitly when contents are needed; do not claim to have inspected a path before reading it.".into()));
     }
     let has_scratch_file_scope = tools.iter().any(|t| {
@@ -302,7 +307,7 @@ fn base_system_prompt(
                 .and_then(serde_json::Value::as_array)
                 .is_some_and(|values| values.iter().any(|value| value == "scratch"))
     });
-    if has_tool("run_terminal_command")
+    if accepts_shell_command(header, tools)
         && tools.iter().any(|t| {
             t.name == "write_file"
                 && t.input_schema
@@ -599,7 +604,8 @@ fn permission_prompt(
 
 fn diagnostics_prompt(header: &AgentSessionHeader, tools: &[AgentRequestToolSchema]) -> String {
     let mut prompt = "Before collecting system metrics, establish the frozen target's identity and operating system. Never substitute local observations for remote-host evidence or assume Linux paths such as /proc or /etc/os-release exist. File tools are confined to the frozen root and deny symlink traversal. A root escape or symlink denial is an access limitation; a missing file is not evidence of host failure. Stop equivalent path retries after an access denial. Report collection status separately from host health: uncollected metrics leave health unknown.".to_string();
-    if !accepts_shell_command(header, tools) {
+    let can_run_shell = accepts_shell_command(header, tools);
+    if !can_run_shell {
         if header.subagent.is_some() {
             prompt.push_str(" Terminal command execution is unavailable in this request. Do not attempt system-wide collection through workspace file tools. If required evidence is unavailable, return the missing capability, target, uncollected metrics and collected evidence to the parent; do not claim successful diagnosis.");
         } else {
@@ -614,8 +620,16 @@ fn diagnostics_prompt(header: &AgentSessionHeader, tools: &[AgentRequestToolSche
             "spawn_one_shot_agent" | "spawn_continuable_agent"
         )
     }) {
-        prompt.push_str(" Before delegation, declare requiredTools and check role capabilities. Explorer, diagnostician, verifier and reviewer roles cannot execute terminal commands. For system metric collection, execute on the authorized target yourself or delegate collection to an operator with run_terminal_command, then pass the evidence to the diagnostician. Prefer spawn_continuable_agent for multi-stage or multi-metric investigations. If a child reports missing capability, take over collection within your supplied tools or use a capable child; do not repeat the same incapable delegation or ask for permissions already granted. Never infer completion or server failure from a child's inability to collect evidence.");
-        prompt.push_str(" For code reading or review, prefer explorer with read_file/list_directory/search_text. Read-only shell commands such as rg, wc and git log still require run_terminal_command and a general or operator role; full access does not add this tool to explorer. Declare only essential child tools. Check one role/requiredTools combination before reusing it across a batch; after a preflight rejection, correct all remaining incompatible calls before submitting them.");
+        prompt.push_str(" Before delegation, declare requiredTools and check role capabilities. Explorer, diagnostician, verifier and reviewer roles cannot execute terminal commands.");
+        if can_run_shell {
+            prompt.push_str(" For system metric collection, execute on the authorized target yourself or delegate collection to an operator with run_terminal_command, then pass the evidence to the diagnostician.");
+        }
+        prompt.push_str(" Prefer spawn_continuable_agent for multi-stage or multi-metric investigations. If a child reports missing capability, take over collection within your supplied tools or use a capable child; do not repeat the same incapable delegation or ask for permissions already granted. Never infer completion or server failure from a child's inability to collect evidence.");
+        prompt.push_str(" For code reading or review, prefer explorer with read_file/list_directory/search_text.");
+        if can_run_shell {
+            prompt.push_str(" Read-only shell commands such as rg, wc and git log still require run_terminal_command and a general or operator role; full access does not add this tool to explorer.");
+        }
+        prompt.push_str(" Declare only essential child tools. Check one role/requiredTools combination before reusing it across a batch; after a preflight rejection, correct all remaining incompatible calls before submitting them.");
         prompt.push_str(" After any failed or partial child settlement, inspect stopReason, usage, plan and saved tool evidence, then collect the other child outcomes. Continue the same child only when continuable is true and useful work remains. Otherwise take over only missing work within your authorized tools and remaining task budget, or report concrete gaps. Never replay completed side effects, restart cancelled work, or spawn replacements to bypass exhausted budgets. A child error alone does not complete the parent task; update its plan and explain verified results and remaining work to the user.");
     }
     prompt
@@ -974,8 +988,10 @@ fn sync_run_terminal_command_description(
             } else {
                 "background=true starts an independent non-PTY background proc-* process with isolated stdout/stderr; it inherits the terminal's current working directory when available but not temporary interactive shell variables or aliases.".to_string()
             }
-        } else {
+        } else if available_tool_names.contains("kill_process") {
             super::model_tools::BOUND_JOB_BACKGROUND_DESCRIPTION.to_string()
+        } else {
+            "background=true on supported Bash/Zsh starts a native shell job returning a job-* processHandle (sharedTerminal output; wait_process observes without stopping on timeout; stdin unsupported). On supported Windows hosts, PowerShell native job support is enabled by default (SHELLSPAN_NATIVE_POWERSHELL_JOBS=0 disables it for newly prepared shells). Request background=true only when this bound runtime advertises nativeJobControl.".to_string()
         };
         let mut description = format!(
             "Run a command on the frozen host via the selected execution surface (boundTerminal shares the real shell cwd/env/PTY; direct runs an independent proc-* process). Complete multiline scripts and heredocs require nativeScriptInput on boundTerminal. {background_text} No implicit direct fallback; approval and deny rules apply on both surfaces. Cooperative terminal lifecycle is never security evidence or a sandbox."
@@ -986,7 +1002,7 @@ fn sync_run_terminal_command_description(
         if !sandboxed && available_tool_names.contains("probe_http") {
             description.push_str(" Use probe_http for target-loopback HTTP.");
         }
-        if !sandboxed && has_background_prop {
+        if !sandboxed && has_background_prop && available_tool_names.contains("kill_process") {
             description.push_str(" Clean up background services explicitly.");
         }
         description.push_str(" Limits: 8192/2048 UTF-8 bytes (command/explanation); Child Agents share these limits.");
@@ -1022,7 +1038,15 @@ fn sync_run_terminal_command_description(
                     target.kind == "remote" && target.remote_sandbox_required != Some(true)
                 });
             if has_vim_bridge {
-                description.push_str(" Always set handoffToUser=true when launching an interactive full-screen program such as Vim, Neovim, or nano in the bound terminal (never run interactive Vim/Neovim with handoffToUser=false). On a confirmed handoff, tell the user the terminal is theirs and finish the turn unless the SSH Vim bridge attached and the task asks you to edit inside that live Vim session.");
+                let vim_task_verb =
+                    if available_tool_names.contains(crate::terminal_vim_bridge::INSERT) {
+                        "edit inside that live Vim session"
+                    } else {
+                        "inspect that live Vim session"
+                    };
+                description.push_str(&format!(
+                    " Always set handoffToUser=true when launching an interactive full-screen program such as Vim, Neovim, or nano in the bound terminal (never run interactive Vim/Neovim with handoffToUser=false). On a confirmed handoff, tell the user the terminal is theirs and finish the turn unless the SSH Vim bridge attached and the task asks you to {vim_task_verb}."
+                ));
                 description.push_str(&format!(
                     " On a bound SSH terminal, when opening Vim or Neovim interactively without clean or debugging flags (such as --clean or -u), pass -S \"$SHELLSPAN_VIM_BRIDGE\" before file paths in the foreground with handoffToUser=true (never with background=true) so the editor attaches to the bound PTY automatically; once handed off and attached, use {} instead of run_terminal_command.",
                     format_tool_list(&vim_tools)
@@ -3595,5 +3619,76 @@ mod tests {
             .system_prompt
             .contains("Task plan updates are unavailable in this request"));
         assert!(!assembly.system_prompt.contains("call update_plan"));
+    }
+
+    #[test]
+    fn residual_prompt_edge_cases_stay_consistent_without_root_shell_or_mutating_tools() {
+        // 1. Unrooted local target has scratch-only read_file and must not advertise workspace @path File references.
+        let mut unrooted = header();
+        unrooted.target.as_mut().unwrap().cwd = None;
+        let unrooted_assembly =
+            assemble_model_input(&unrooted, crate::agent_runtime::default_model_tools());
+        assert!(!unrooted_assembly
+            .system_prompt
+            .contains("## File references"));
+
+        // 2. Delegation guidance without run_terminal_command must not tell parent to delegate run_terminal_command.
+        let spawn_without_shell: Vec<_> = crate::agent_runtime::default_model_tools()
+            .into_iter()
+            .filter(|tool| {
+                matches!(
+                    tool.name.as_str(),
+                    "read_file" | "spawn_one_shot_agent" | "spawn_continuable_agent"
+                )
+            })
+            .collect();
+        let no_shell_delegation = assemble_model_input(&header(), spawn_without_shell);
+        assert!(no_shell_delegation
+            .system_prompt
+            .contains("Terminal command execution is unavailable in this request"));
+        assert!(!no_shell_delegation
+            .system_prompt
+            .contains("delegate collection to an operator with run_terminal_command"));
+        assert!(!no_shell_delegation
+            .system_prompt
+            .contains("Read-only shell commands such as rg, wc and git log"));
+
+        // 3. Observation-only bound SSH with Vim bridge and profileless jobs omits edit/kill wording.
+        let mut bound_remote = header();
+        bound_remote.execution_surface = super::super::AgentExecutionSurface::BoundTerminal;
+        bound_remote.target.as_mut().unwrap().kind = "remote".into();
+        bound_remote.target.as_mut().unwrap().profile_id = None;
+        let mut tools_with_vim = crate::agent_runtime::default_model_tools();
+        tools_with_vim.extend(crate::agent_runtime::model_tools::vim_model_tools());
+        let mut assembly = assemble_model_input(&bound_remote, tools_with_vim);
+        assembly.tools.retain(|tool| {
+            !matches!(
+                tool.name.as_str(),
+                "kill_process"
+                    | "write_process_input"
+                    | "insert_vim_text"
+                    | "save_vim_buffer"
+                    | "close_vim_editor"
+            )
+        });
+        refresh_tool_dependent_context(&bound_remote, &mut assembly);
+        let command = assembly
+            .tools
+            .iter()
+            .find(|tool| tool.name == "run_terminal_command")
+            .unwrap();
+        assert!(!command.description.contains("kill_process"));
+        assert!(!command
+            .description
+            .contains("Clean up background services explicitly"));
+        assert!(command
+            .description
+            .contains("inspect that live Vim session"));
+        assert!(!command
+            .description
+            .contains("edit inside that live Vim session"));
+        assert!(command
+            .description
+            .contains("use inspect_vim_buffer instead of run_terminal_command"));
     }
 }

@@ -26,12 +26,9 @@ impl ModelRequest {
         let has_ephemeral_input_tool = tools.iter().any(|tool| {
             matches!(
                 tool.name.as_str(),
-                "write_terminal_input"
-                    | "wait_terminal"
-                    | "write_process_input"
-                    | "run_terminal_command"
-                    | "exec_command"
-            )
+                "write_terminal_input" | "wait_terminal" | "write_process_input" | "exec_command"
+            ) || (tool.name == "run_terminal_command"
+                && tool.input_schema.pointer("/properties/command").is_some())
         });
         let mut has_historical_receipt = false;
         let mut messages = Vec::with_capacity(surface.messages.len());
@@ -860,11 +857,31 @@ mod stage_c_tests {
             vec![AgentRequestToolSchema {
                 name: "run_terminal_command".into(),
                 description: String::new(),
-                input_schema: serde_json::json!({"type": "object"}),
+                input_schema: serde_json::json!({
+                    "type": "object",
+                    "properties": { "command": { "type": "string" } }
+                }),
             }],
         );
         assert!(with_terminal
             .system_prompt
             .contains("\n\n## Historical tool inputs\nHistorical tool arguments"));
+
+        let with_restricted_sudo = ModelRequest::from_surface(
+            "sudo-only".into(),
+            &empty_surface,
+            "## Identity\nAgent".into(),
+            vec![AgentRequestToolSchema {
+                name: "run_terminal_command".into(),
+                description: String::new(),
+                input_schema: serde_json::json!({
+                    "type": "object",
+                    "properties": { "sudoOperationId": { "type": "string" } }
+                }),
+            }],
+        );
+        assert!(!with_restricted_sudo
+            .system_prompt
+            .contains("## Historical tool inputs"));
     }
 }

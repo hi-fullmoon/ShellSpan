@@ -62,6 +62,9 @@ pub(crate) fn apply_file_edit_budget(
         let accepts_shell = request.tools.iter().any(|tool| {
             tool.name == "run_terminal_command"
                 && tool.input_schema.pointer("/properties/command").is_some()
+                && !tool
+                    .description
+                    .contains("independent Direct execution cannot start")
         });
         if has("read_file") {
             recovery.push_str(" For file work, inspect the destination with read_file first and preserve unrelated contents.");
@@ -1141,6 +1144,26 @@ mod tests {
         assert!(!request.system_prompt.contains("Prefer edit_file"));
         assert!(!request.system_prompt.contains("apply_patch"));
         let Some(crate::llm::types::ModelMessage::User { content }) = request.messages.last()
+        else {
+            panic!("expected output-limit recovery message");
+        };
+        assert!(!content.contains("use run_terminal_command to inspect"));
+
+        let mut profileless_direct = super::super::ModelRequest {
+            request_id: "req-profileless".into(),
+            surface_generation: 0,
+            system_prompt: "## Identity\nAgent".into(),
+            messages: Vec::new(),
+            tools: vec![ModelToolDefinition {
+                name: "run_terminal_command".into(),
+                description: "This frozen remote target has no credential-backed profile, so independent Direct execution cannot start.".into(),
+                input_schema: json!({"type": "object", "properties": {"command": {"type": "string"}}}),
+            }],
+            tool_choice: Default::default(),
+        };
+        apply_file_edit_budget(&mut profileless_direct, 4096, 1);
+        let Some(crate::llm::types::ModelMessage::User { content }) =
+            profileless_direct.messages.last()
         else {
             panic!("expected output-limit recovery message");
         };
