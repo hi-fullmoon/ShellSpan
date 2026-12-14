@@ -2,7 +2,7 @@ import { afterAll as __cleanupAfterAll } from 'vitest';
 import { rmSync as __cleanupRmSync } from 'node:fs';
 import { resolve as __cleanupResolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir } from 'node:fs/promises';
 import { resolve, dirname, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -13,7 +13,10 @@ describe('Tailwind generated-source boundary in a frozen copy without Git metada
     const parent = resolve(owner, 'artifacts/tests/tailwind-source');
     await mkdir(parent, { recursive: true });
     const root = await mkdtemp(resolve(parent, 'frozen-'));
-    for (const path of ['.gitignore', 'src/styles/base.css', 'src/components/ui/button.tsx']) {
+    const styleFiles = (await readdir(resolve(owner, 'src/styles')))
+      .filter((entry) => entry.endsWith('.css'))
+      .map((entry) => `src/styles/${entry}`);
+    for (const path of ['.gitignore', ...styleFiles, 'src/components/ui/button.tsx']) {
       await mkdir(dirname(resolve(root, path)), { recursive: true });
       await copyFile(resolve(owner, path), resolve(root, path));
     }

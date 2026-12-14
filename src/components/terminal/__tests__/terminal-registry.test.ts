@@ -22,7 +22,7 @@ import {
   terminalRegistry,
 } from '../registry/terminal-registry';
 import { terminalWriteFailureMessageKey } from '../registry/terminal-write-failure';
-import baseCss from '../../../styles/base.css?raw';
+import tokensCss from '../../../styles/tokens.css?raw';
 
 // xterm + addons work in jsdom for write/buffer; fit yields 0x0 (harmless).
 // Polyfill ResizeObserver if undefined.
@@ -576,7 +576,7 @@ describe('terminalRegistry', () => {
     expect(controller.terminal.options.minimumContrastRatio).toBe(1);
   });
 
-  it('keeps app-scheme light fallbacks in sync with the light palette in base.css', () => {
+  it('keeps app-scheme light fallbacks in sync with the light palette in tokens.css', () => {
     const root = document.documentElement;
     const colors = [
       ['cursor', '--app-primary'],
@@ -590,7 +590,7 @@ describe('terminalRegistry', () => {
     const fallback = resolveTerminalTheme('app');
 
     const stylesheet = new CSSStyleSheet();
-    stylesheet.replaceSync(baseCss);
+    stylesheet.replaceSync(tokensCss);
     const lightRules = [...stylesheet.cssRules]
       .filter((rule): rule is CSSStyleRule => rule instanceof CSSStyleRule && root.matches(rule.selectorText))
       .reverse();

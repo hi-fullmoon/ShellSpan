@@ -14,7 +14,7 @@ import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { agentTerminalLeaseState } from '../agent-terminal-lease-state';
-import baseCss from '../../../styles/base.css?raw';
+import terminalCss from '../../../styles/terminal.css?raw';
 
 const toastMocks = vi.hoisted(() => ({ error: vi.fn() }));
 const backingTerminals: Terminal[] = [];
@@ -334,11 +334,11 @@ describe('TerminalPane', () => {
     expect(bar.firstElementChild).not.toHaveClass('shadow-md');
     expect(screen.getByTestId('agent-visible-terminal-aura'))
       .toHaveClass('agent-visible-terminal-aura', 'pointer-events-none', 'absolute', 'inset-0');
-    const lightAuraBlock = baseCss.match(/(?:^|\n)\.agent-visible-terminal-aura\s*\{[^}]+\}/)?.[0] ?? '';
-    const lightGradientBlock = Array.from(baseCss.matchAll(/(?:^|\n)\.agent-visible-terminal-aura::before\s*\{[^}]+\}/g), (m) => m[0]).join('\n');
-    const darkGradientBlock = baseCss.match(/\[data-theme='dark'\]\s+\.agent-visible-terminal-aura::before\s*\{[^}]+\}/)?.[0] ?? '';
-    const secondaryLayerBlock = baseCss.match(/\.agent-visible-terminal-aura::after\s*\{[^}]+\}/)?.[0] ?? '';
-    const breatheKeyframes = baseCss.match(/@keyframes\s+terminal-agent-glow-breathe\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const lightAuraBlock = terminalCss.match(/(?:^|\n)\.agent-visible-terminal-aura\s*\{[^}]+\}/)?.[0] ?? '';
+    const lightGradientBlock = Array.from(terminalCss.matchAll(/(?:^|\n)\.agent-visible-terminal-aura::before\s*\{[^}]+\}/g), (m) => m[0]).join('\n');
+    const darkGradientBlock = terminalCss.match(/\[data-theme='dark'\]\s+\.agent-visible-terminal-aura::before\s*\{[^}]+\}/)?.[0] ?? '';
+    const secondaryLayerBlock = terminalCss.match(/\.agent-visible-terminal-aura::after\s*\{[^}]+\}/)?.[0] ?? '';
+    const breatheKeyframes = terminalCss.match(/@keyframes\s+terminal-agent-glow-breathe\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
     const extractGlowMixPercents = (block: string) => Array.from(
       block.matchAll(/var\(--terminal-agent-glow\)\s+([\d.]+)%/g),
       (match) => Number(match[1]),

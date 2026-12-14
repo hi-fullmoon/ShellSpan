@@ -1,10 +1,12 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 describe('base theme palette and focus ring tokens', () => {
   const baseCss = readFileSync('src/styles/base.css', 'utf8');
+  const tokensCss = readFileSync('src/styles/tokens.css', 'utf8');
+  const focusCss = readFileSync('src/styles/focus.css', 'utf8');
   const stylesheet = new CSSStyleSheet();
-  stylesheet.replaceSync(baseCss);
+  stylesheet.replaceSync(tokensCss);
 
   const normalizeColor = (value: string) => {
     const probe = document.createElement('span');
@@ -51,20 +53,20 @@ describe('base theme palette and focus ring tokens', () => {
     expect(darkRule?.style.getPropertyValue('--app-button').trim()).toBe('#3f4145');
     expect(darkRule?.style.getPropertyValue('--destructive-solid').trim()).toBe('#dc2626');
     expect(darkRule?.style.getPropertyValue('--destructive-foreground').trim()).toBe('#ffffff');
-    expect(baseCss).toContain("[data-slot='focus-divider']:focus-visible");
+    expect(focusCss).toContain("[data-slot='focus-divider']:focus-visible");
   });
 
   it('applies the blue border and soft halo to bordered form controls while preserving invalid and borderless opt-outs', () => {
-    expect(baseCss).toContain("[data-slot='input']:not([aria-invalid='true'], .border-0):focus-visible");
-    expect(baseCss).toContain("[data-slot='textarea']:not([aria-invalid='true'], .border-0):focus-visible");
-    expect(baseCss).toContain("[data-slot='select-trigger']:not([aria-invalid='true'], [data-variant='ghost']):focus-visible");
-    expect(baseCss).toContain("[data-slot='input-group']:not(:has([aria-invalid='true'])):has([data-slot='input-group-control']:focus-visible)");
-    expect(baseCss).toContain('border-color: var(--ring);');
-    expect(baseCss).toContain('box-shadow: 0 0 0 3px var(--ring-halo);');
+    expect(focusCss).toContain("[data-slot='input']:not([aria-invalid='true'], .border-0):focus-visible");
+    expect(focusCss).toContain("[data-slot='textarea']:not([aria-invalid='true'], .border-0):focus-visible");
+    expect(focusCss).toContain("[data-slot='select-trigger']:not([aria-invalid='true'], [data-variant='ghost']):focus-visible");
+    expect(focusCss).toContain("[data-slot='input-group']:not(:has([aria-invalid='true'])):has([data-slot='input-group-control']:focus-visible)");
+    expect(focusCss).toContain('border-color: var(--ring);');
+    expect(focusCss).toContain('box-shadow: 0 0 0 3px var(--ring-halo);');
   });
 
   it('insets the shared focus-visible outline by its full width so all four edges render evenly', () => {
-    expect(baseCss).toMatch(/outline:\s*1\.5px solid var\(--ring\);\s*outline-offset:\s*-1\.5px;/);
+    expect(focusCss).toMatch(/outline:\s*1\.5px solid var\(--ring\);\s*outline-offset:\s*-1\.5px;/);
   });
 
   it('suppresses focus-visible outlines on shared popups and highlight-driven rows so programmatic focus does not flash a ring', () => {
@@ -85,7 +87,17 @@ describe('base theme palette and focus ring tokens', () => {
       'select-item',
       'combobox-item',
     ]) {
-      expect(baseCss).toContain(`[data-slot='${slot}']`);
+      expect(focusCss).toContain(`[data-slot='${slot}']`);
     }
+  });
+
+  it('imports every style module from base.css with core layers before feature overrides', () => {
+    const imported = [...baseCss.matchAll(/@import\s+['"]\.\/([^'"]+\.css)['"];/g)].map(([, file]) => file);
+    const siblings = readdirSync('src/styles')
+      .filter((entry) => entry.endsWith('.css') && entry !== 'base.css')
+      .sort();
+
+    expect([...imported].sort()).toEqual(siblings);
+    expect(imported.slice(0, 3)).toEqual(['tokens.css', 'global.css', 'focus.css']);
   });
 });

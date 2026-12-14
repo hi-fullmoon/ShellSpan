@@ -32,8 +32,8 @@ describe('AI panel width contract', () => {
 
 describe('AI panel shell divider contract', () => {
   it('uses half-strength shell borders in light mode and full-strength borders in dark mode', () => {
-    const baseCss = readFileSync('src/styles/base.css', 'utf8');
-    const dividers = [...baseCss.matchAll(/--app-resize-divider:\s*([^;]+);/g)]
+    const tokensCss = readFileSync('src/styles/tokens.css', 'utf8');
+    const dividers = [...tokensCss.matchAll(/--app-resize-divider:\s*([^;]+);/g)]
       .map(([, value]) => value.trim());
 
     expect(dividers).toEqual([
