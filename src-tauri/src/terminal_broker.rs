@@ -1216,10 +1216,12 @@ impl TerminalSessionBroker {
         Ok(self.lock()?.shell_integration_rollout.enabled)
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn effective_local_shell_integration_enabled(&self) -> Result<bool, String> {
         self.effective_local_shell_integration_enabled_with_env(|name| std::env::var(name))
     }
 
+    #[cfg(any(target_os = "macos", test))]
     pub(crate) fn effective_local_shell_integration_enabled_with_env(
         &self,
         env_var: impl Fn(&str) -> Result<String, std::env::VarError>,
