@@ -1,0 +1,217 @@
+.image-preview-overlay {
+  background: var(--image-preview-backdrop);
+  backdrop-filter: none;
+}
+
+.image-preview {
+  /* Preview controls retain their light appearance against the dark canvas. */
+  --secondary: var(--image-preview-controls);
+  --secondary-foreground: var(--image-preview-foreground);
+  --accent: var(--image-preview-control-hover);
+  --accent-foreground: var(--image-preview-foreground);
+  --ring: var(--image-preview-controls);
+  --ring-halo: rgba(244, 244, 244, 0.22);
+  overflow: hidden;
+  color: var(--image-preview-controls);
+  -webkit-app-region: no-drag;
+}
+
+.image-preview-stage {
+  position: absolute;
+  inset: 80px 24px 100px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.image-preview-picture {
+  flex: none;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 10px;
+  object-fit: contain;
+  user-select: none;
+  touch-action: none;
+  cursor: zoom-in;
+}
+
+.image-preview-picture[data-status='loading'] {
+  visibility: hidden;
+}
+
+.image-preview-picture[data-status='error'] {
+  display: none;
+}
+
+.image-preview-picture[data-zoomed='true'] {
+  cursor: grab;
+}
+
+.image-preview-picture[data-dragging='true'] {
+  cursor: grabbing;
+}
+
+.image-preview-actions {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: flex;
+  gap: 8px;
+}
+
+.image-preview-zoom {
+  --secondary: var(--image-preview-control-hover);
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--image-preview-controls);
+  color: var(--image-preview-foreground);
+  transform: translateX(-50%);
+}
+
+/* File action menus share the compact rows and surface of the file list menu. */
+.file-action-menu {
+  border: 1px solid var(--app-border);
+  box-shadow: var(--shadow-dialog);
+}
+
+.file-action-menu [role='menuitem'] {
+  @apply px-2.5 py-1.5 text-xs leading-4;
+}
+
+.file-action-menu [role='menuitem'][data-inset] {
+  @apply pl-7;
+}
+
+.file-action-menu [role='menuitem']:is(:focus, [data-highlighted], [data-popup-open]) {
+  color: var(--app-primary);
+}
+
+.file-action-menu [data-slot='menu-item-label'] {
+  color: inherit;
+}
+
+.file-action-menu [role='menuitem'] > :is(svg, img) {
+  @apply size-3.5;
+  color: var(--muted-foreground);
+}
+
+.file-action-menu [role='menuitem'][data-disabled] {
+  opacity: 0.4;
+}
+
+.file-action-menu [data-slot='dropdown-menu-separator'] {
+  @apply mx-0 my-0.5;
+}
+
+/* The account menu uses one soft surface, with inset rounded action rows. */
+.workbench-user-menu {
+  background-color: color-mix(in srgb, var(--popover) 92%, transparent);
+}
+
+.workbench-user-menu [data-slot='dropdown-menu-item'] {
+  min-height: 30px;
+  gap: 4px;
+  border-radius: var(--radius);
+  padding: 5px 6px;
+  color: var(--popover-foreground);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  transition: background-color 120ms ease;
+}
+
+.workbench-user-menu [data-slot='dropdown-menu-item']:is(:focus, [data-highlighted]) {
+  background-color: var(--accent);
+  color: var(--popover-foreground);
+}
+
+.workbench-user-menu [data-slot='dropdown-menu-item'] > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted-foreground);
+  stroke-width: 1.75;
+}
+
+.workbench-user-menu [data-slot='dropdown-menu-shortcut'] {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+
+@keyframes dialog-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dialog-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* Global toast: antd-message style filled status icons (solid colored disc, glyph cut out in surface color) */
+.toast-icon-filled circle {
+  fill: currentColor;
+}
+
+.toast-icon-filled :is(path, line, polyline) {
+  stroke: var(--popover);
+}
+
+[data-sonner-toast][data-styled='true'] :is([data-button], [data-close-button]):not([data-disabled='true']) {
+  cursor: default;
+}
+
+/* Toast enter animation: slide in horizontally from the edge matching data-x-position.
+   Sonner only animates vertically by default; we append a --x custom property to its
+   transform so the existing --y behavior (stacking, swipe, dismiss) is preserved. */
+[data-sonner-toaster] [data-sonner-toast] {
+  transform: var(--y) var(--x, translateX(0));
+}
+
+/* Content-sized toasts still need to remain centered inside Sonner's fixed-width track. */
+[data-sonner-toaster] [data-sonner-toast][data-x-position='center'] {
+  inset-inline: 0;
+  margin-inline: auto;
+}
+
+[data-sonner-toaster] [data-sonner-toast][data-x-position='right']:not([data-mounted='true']) {
+  --x: translateX(100%);
+}
+
+[data-sonner-toaster] [data-sonner-toast][data-x-position='right'][data-mounted='true'] {
+  --x: translateX(0);
+}
+
+[data-sonner-toaster] [data-sonner-toast][data-x-position='left']:not([data-mounted='true']) {
+  --x: translateX(-100%);
+}
+
+[data-sonner-toaster] [data-sonner-toast][data-x-position='left'][data-mounted='true'] {
+  --x: translateX(0);
+}
+
+/* Keep the entrance purely horizontal by suppressing the default vertical offset. */
+[data-sonner-toaster] [data-sonner-toast][data-x-position='right'][data-y-position='top']:not([data-mounted='true']),
+[data-sonner-toaster] [data-sonner-toast][data-x-position='right'][data-y-position='bottom']:not([data-mounted='true']),
+[data-sonner-toaster] [data-sonner-toast][data-x-position='left'][data-y-position='top']:not([data-mounted='true']),
+[data-sonner-toaster] [data-sonner-toast][data-x-position='left'][data-y-position='bottom']:not([data-mounted='true']) {
+  --y: translateY(0);
+}
