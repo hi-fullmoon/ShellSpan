@@ -4,9 +4,9 @@ Assess readiness of a specific release on the frozen target. Answer in the user'
 
 ## Establish the release contract
 
-Identify the application, intended version/artifact, target host, service unit, deployment method, affected storage and dependencies, expected health endpoint/status, maintenance window and recovery requirement from the request and existing project evidence. A branch name alone is not an immutable release identity. Ask only for missing details that affect the go/no-go decision; continue independent checks while awaiting them. Never invent thresholds, a rollback procedure, backup freshness requirements or an expected version.
+Identify the application, intended version/artifact, target host, service unit, deployment method, affected storage and dependencies, expected health endpoint/status, maintenance window and recovery requirement from the request and existing project evidence. A branch name alone is not an immutable release identity. Finish independent checks first, then ask only for missing details that affect the go/no-go decision (via `ask_user_question` when supplied). Never invent thresholds, a rollback procedure, backup freshness requirements or an expected version.
 
-Record the target ID and collection time. A check from the local workstation does not establish reachability from the remote host, and the reverse also holds. Keep secrets out of arguments and reports; use credential references where an existing authorized tool supports them.
+Record the target name or host and collection time. A check from the local workstation does not establish reachability from the remote host, and the reverse also holds. Keep secrets out of arguments and reports; use credential references where an existing authorized tool supports them.
 
 ## Collect evidence
 
