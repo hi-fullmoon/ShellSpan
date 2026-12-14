@@ -1,0 +1,69 @@
+/* Use a single inset keyboard outline for native and shared controls. Draw it
+   on the visible frame when the focus target is an input or scroll viewport. */
+:where(
+  :focus-visible,
+  [data-slot='input-group']:has([data-slot='input-group-control']:focus-visible),
+  [data-slot='sftp-filter']:has(input:focus-visible),
+  .ai-detail-section:has([data-slot='scroll-area-viewport']:focus-visible),
+  .xterm:has(.xterm-helper-textarea:focus-visible)
+) {
+  outline: 1.5px solid var(--ring);
+  outline-offset: -1.5px;
+}
+
+:where(
+  [data-slot='input-group'] [data-slot='input-group-control'],
+  [data-slot='sftp-filter'] input,
+  .ai-detail-section [data-slot='scroll-area-viewport'],
+  .xterm-helper-textarea
+):focus-visible {
+  outline: none;
+}
+
+[data-slot='resizable-handle']:focus-visible,
+[data-slot='split-pane-divider']:focus-visible,
+[data-slot='focus-divider']:focus-visible {
+  outline-offset: 0;
+}
+
+@media (forced-colors: none) {
+  /* Bordered form controls use a macOS-style accent border plus soft outer halo. */
+  :where(
+    [data-slot='input']:not([aria-invalid='true'], .border-0):focus-visible,
+    [data-slot='textarea']:not([aria-invalid='true'], .border-0):focus-visible,
+    [data-slot='select-trigger']:not([aria-invalid='true'], [data-variant='ghost']):focus-visible,
+    [data-slot='input-group']:not(:has([aria-invalid='true'])):has([data-slot='input-group-control']:focus-visible),
+    [data-slot='sftp-filter']:has(input:focus-visible)
+  ) {
+    outline: none;
+    border-color: var(--ring);
+    box-shadow: 0 0 0 3px var(--ring-halo);
+  }
+
+  /* Shared popups only hold programmatic focus; menu and listbox rows already show focus via background. */
+  :where(
+    [data-slot='dropdown-menu-content'],
+    [data-slot='dropdown-menu-sub-content'],
+    [data-slot='context-menu-content'],
+    [data-slot='select-content'],
+    [data-slot='combobox-content'],
+    [data-slot='popover-content'],
+    [data-slot='dialog-content'],
+    [data-slot='alert-dialog-content'],
+    [data-slot='drawer-content'],
+    [data-slot='dropdown-menu-item'],
+    [data-slot='dropdown-menu-sub-trigger'],
+    [data-slot='dropdown-menu-checkbox-item'],
+    [data-slot='dropdown-menu-radio-item'],
+    [data-slot='select-item'],
+    [data-slot='combobox-item']
+  ):focus-visible {
+    outline: none;
+  }
+}
+
+/* Filled controls use an offset focus ring so it stays distinct from their fill. */
+:where([data-slot='button'][data-variant='default'], [data-slot='checkbox'], [data-slot='switch']):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
