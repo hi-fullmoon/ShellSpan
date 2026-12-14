@@ -737,3 +737,100 @@
             )
             .unwrap());
     }
+
+    #[test]
+    fn delegated_subagent_can_release_for_foreground_handoff() {
+        let broker = TerminalSessionBroker::phase5_enabled_for_test(1024);
+        broker
+            .attach_transport(
+                "terminal-1",
+                None,
+                TerminalTransportKind::LocalPty,
+                TerminalGeometry::new(80, 24),
+            )
+            .unwrap();
+        broker
+            .register_integration_channel(
+                "terminal-1",
+                "integration-terminal-1",
+                crate::terminal_integration::TerminalShellKind::Bash,
+            )
+            .unwrap();
+        for event in [
+            crate::terminal_integration::TerminalIntegrationControlEvent::Ready {
+                shell: crate::terminal_integration::TerminalShellKind::Bash,
+            },
+            crate::terminal_integration::TerminalIntegrationControlEvent::PromptStart {
+                cwd: "/tmp".into(),
+            },
+            crate::terminal_integration::TerminalIntegrationControlEvent::PromptEnd,
+        ] {
+            broker
+                .accept_integration_event("terminal-1", "integration-terminal-1", event)
+                .unwrap();
+        }
+        let manager = TerminalLeaseManager::new(broker.clone());
+
+        manager.begin_turn("terminal-1", "parent-agent").unwrap();
+        manager
+            .begin_delegated_turn("terminal-1", "child-agent", &["parent-agent".to_string()])
+            .unwrap();
+        manager
+            .acquire_with_presentation(
+                "terminal-1",
+                "child-agent",
+                "child-task",
+                "op-child",
+                None,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+        let operation = broker
+            .begin_command("terminal-1", "op-child", "vim test.txt")
+            .unwrap();
+        broker
+            .accept_integration_event(
+                "terminal-1",
+                "integration-terminal-1",
+                crate::terminal_integration::TerminalIntegrationControlEvent::CommandStart {
+                    command_line: "vim test.txt".into(),
+                    cwd: "/tmp".into(),
+                },
+            )
+            .unwrap();
+        let handed = manager.release_for_foreground_handoff(
+            "terminal-1",
+            "child-agent",
+            "child-task",
+            "op-child",
+            &operation,
+        );
+        assert!(
+            handed.is_ok(),
+            "delegated subagent should pass turn-guard admission: {handed:?}"
+        );
+        let rejected = manager.release_for_foreground_handoff(
+            "terminal-1",
+            "unrelated-agent",
+            "child-task",
+            "op-child",
+            &operation,
+        );
+        assert_eq!(
+            rejected.unwrap_err(),
+            TerminalLeaseError::OwnerMismatch.to_string()
+        );
+        manager
+            .release(
+                "terminal-1",
+                "child-agent",
+                "child-task",
+                "op-child",
+                TerminalLeaseReleaseReason::Completed,
+            )
+            .unwrap();
+        manager.release_turn("child-agent").unwrap();
+        manager.release_turn("parent-agent").unwrap();
+    }

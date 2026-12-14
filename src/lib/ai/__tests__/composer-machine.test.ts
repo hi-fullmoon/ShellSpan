@@ -251,4 +251,43 @@ describe('reduceAiComposer', () => {
     expect(dispatch(createAiComposerState(), { type: 'stop.requested' }).effects)
       .toEqual([{ type: 'announce', reason: 'sessionUnavailable' }]);
   });
+
+  it('discards a single failed draft without disturbing newer draft text or other failures', () => {
+    let state = dispatch(runningState('first failed'), {
+      type: 'submit.requested', gesture: 'keyboard', accelerated: false,
+      clientOperationId: 'failed-1', now: 100, hasProvider: true, canCreateSession: true,
+    }).state;
+    state = dispatch(state, { type: 'submit.failed', clientOperationId: 'failed-1', error: retryableError }).state;
+    state = dispatch(state, { type: 'draft.changed', value: 'second failed' }).state;
+    state = dispatch(state, {
+      type: 'submit.requested', gesture: 'keyboard', accelerated: false,
+      clientOperationId: 'failed-2', now: 101, hasProvider: true, canCreateSession: true,
+    }).state;
+    state = dispatch(state, { type: 'submit.failed', clientOperationId: 'failed-2', error: retryableError }).state;
+    state = dispatch(state, { type: 'draft.changed', value: 'keep current draft' }).state;
+
+    const afterDiscard = dispatch(state, { type: 'failedDraft.discarded', failedDraftId: 'failed-1' });
+    expect(afterDiscard.effects).toEqual([]);
+    expect(afterDiscard.state.failedDrafts.map((item) => item.id)).toEqual(['failed-2']);
+    expect(afterDiscard.state.draft).toBe('keep current draft');
+
+    const unknown = dispatch(afterDiscard.state, { type: 'failedDraft.discarded', failedDraftId: 'missing' });
+    expect(unknown.state).toBe(afterDiscard.state);
+
+    // Discarding a failed head while later queued messages remain pending keeps phase='submitting'.
+    let queued = dispatch(runningState('head'), {
+      type: 'submit.requested', gesture: 'keyboard', accelerated: false,
+      clientOperationId: 'head-op', now: 200, hasProvider: true, canCreateSession: true,
+    }).state;
+    queued = dispatch(queued, { type: 'draft.changed', value: 'tail' }).state;
+    queued = dispatch(queued, {
+      type: 'submit.requested', gesture: 'keyboard', accelerated: false,
+      clientOperationId: 'tail-op', now: 201, hasProvider: true, canCreateSession: true,
+    }).state;
+    queued = dispatch(queued, { type: 'submit.failed', clientOperationId: 'head-op', error: retryableError }).state;
+    const unblocked = dispatch(queued, { type: 'failedDraft.discarded', failedDraftId: 'head-op' });
+    expect(unblocked.state.failedDrafts).toEqual([]);
+    expect(unblocked.state.pendingSubmissions.map((item) => item.clientOperationId)).toEqual(['tail-op']);
+    expect(unblocked.state.phase).toBe('submitting');
+  });
 });

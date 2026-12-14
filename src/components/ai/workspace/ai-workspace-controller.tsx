@@ -247,6 +247,7 @@ export function AiWorkspaceController({
       activeTerminalId !== pendingReconnectTerminalId
       || activeTerminalStatus !== 'connected'
       || !terminalNeedsRecovery
+      || controller.composer.phase === 'error'
     ) {
       setPendingReconnectTerminalId(null);
       return;
@@ -265,6 +266,7 @@ export function AiWorkspaceController({
     activeTerminalId,
     activeTerminalStatus,
     terminalNeedsRecovery,
+    controller.composer.phase,
     agentTurnActive,
     terminalReconnecting,
     terminalRecovery,
@@ -624,6 +626,7 @@ export function AiWorkspaceController({
         : undefined}
       </>}
       onDraftChange={controller.setDraft}
+      onSubmit={controller.submitPrompt}
       onSubmitGesture={controller.submit}
       onStop={controller.stop}
       onContinueOnReconnectedTerminal={controller.continueOnReconnectedTerminal ?? undefined}
@@ -636,6 +639,7 @@ export function AiWorkspaceController({
       historicalContinuationError={controller.historicalContinuationError}
       onDismissError={controller.dismissError}
       onRetryFailedDraft={controller.retryFailedDraft}
+      onDiscardFailedDraft={controller.discardFailedDraft}
       failedDraftRetryBlockedReason={controller.failedDraftRetryBlockedReason}
       onRetrySync={controller.retrySync}
       onRetryModel={controller.canSubmitAgent ? controller.retryModel : undefined}

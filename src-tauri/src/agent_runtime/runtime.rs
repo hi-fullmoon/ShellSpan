@@ -3489,7 +3489,7 @@ impl AgentRuntime {
                 if !self.tools.resume_authorized(&entry).await? {
                     return Err("authorized recovery boundary is not prepared".into());
                 }
-                self.wake(session_id)?;
+                self.wake_after_tool_decision(entry)?;
             }
             super::AgentRecoveryCheckpointKind::OpenModelRequest
             | super::AgentRecoveryCheckpointKind::ToolResultCommitted => {
@@ -3540,7 +3540,7 @@ impl AgentRuntime {
                     step_id: None,
                 }))?;
                 entry.set_phase(AgentLifecyclePhase::Running)?;
-                self.wake(session_id)?;
+                self.wake_after_tool_decision(entry)?;
             }
             super::AgentRecoveryCheckpointKind::WaitingApproval => {
                 return Err("the durable approval request is still waiting for a decision".into())
@@ -3749,7 +3749,7 @@ impl AgentRuntime {
                     step_id: None,
                 }))?;
                 entry.set_phase(AgentLifecyclePhase::Running)?;
-                self.wake(&input.session_id)?;
+                self.wake_after_tool_decision(entry)?;
             }
         }
         self.sessions.snapshot(&input.session_id)

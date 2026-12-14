@@ -637,30 +637,32 @@ async fn run_turn_steps(
             return Ok(Some(AgentDriverSettlement::Cancelled));
         }
         let (_, inbox) = sessions.driver_control(&entry.session_id)?;
+        let has_ready_user_steer = inbox.next_step.iter().any(|message| {
+            message.source.kind == super::AgentMessageSourceKind::User
+                && !inbox.paused_ids.contains(&message.message_id)
+        });
+        let has_ready_next_turn = inbox
+            .next_turn
+            .iter()
+            .any(|message| !inbox.paused_ids.contains(&message.message_id));
         let reason = no_progress_from_counts(
             sessions.loop_progress_counts(&entry.session_id, turn_id)?,
             config,
         )
-        .filter(|_| {
-            continue_after_tools
-                && !inbox
-                    .next_step
-                    .iter()
-                    .any(|message| message.source.kind == super::AgentMessageSourceKind::User)
-        });
+        .filter(|_| continue_after_tools && !has_ready_user_steer);
         if let Some(reason) = recover_loop_if_possible(
             sessions,
             &entry.session_id,
             turn_id,
             reason,
-            !inbox.next_turn.is_empty(),
+            has_ready_next_turn,
         )? {
             close_open_scope(sessions, entry, &reason)?;
-            if !sessions
-                .driver_control(&entry.session_id)?
-                .1
+            let updated_inbox = sessions.driver_control(&entry.session_id)?.1;
+            if updated_inbox
                 .next_turn
-                .is_empty()
+                .iter()
+                .any(|message| !updated_inbox.paused_ids.contains(&message.message_id))
             {
                 break;
             }
@@ -791,26 +793,28 @@ async fn drive_agent_inner(
         let (_, inbox) = sessions.driver_control(&entry.session_id)?;
         let existing_scope = entry.scope()?;
         if let Some(scope) = &existing_scope {
+            let has_ready_user_steer = inbox.next_step.iter().any(|message| {
+                message.source.kind == super::AgentMessageSourceKind::User
+                    && !inbox.paused_ids.contains(&message.message_id)
+            });
+            let has_ready_next_turn = inbox
+                .next_turn
+                .iter()
+                .any(|message| !inbox.paused_ids.contains(&message.message_id));
             let reason = no_progress_from_counts(
                 sessions.loop_progress_counts(&entry.session_id, &scope.turn_id)?,
                 config,
             )
-            .filter(|_| {
-                scope.step_id.is_none()
-                    && !inbox
-                        .next_step
-                        .iter()
-                        .any(|message| message.source.kind == super::AgentMessageSourceKind::User)
-            });
+            .filter(|_| scope.step_id.is_none() && !has_ready_user_steer);
             if let Some(reason) = recover_loop_if_possible(
                 sessions,
                 &entry.session_id,
                 &scope.turn_id,
                 reason,
-                !inbox.next_turn.is_empty(),
+                has_ready_next_turn,
             )? {
                 close_open_scope(sessions, entry, &reason)?;
-                if !inbox.next_turn.is_empty() {
+                if has_ready_next_turn {
                     continue;
                 }
                 return terminate_failed(sessions, entry, reason);

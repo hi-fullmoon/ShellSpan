@@ -5687,3 +5687,97 @@ async fn checkpoint_restore_guard_serializes_unattached_sessions_and_blocks_wake
         .unwrap();
     drop(guard_again);
 }
+
+#[tokio::test]
+async fn capability_denied_tool_call_commits_rejected_result_and_lets_model_recover() {
+    let mut call_response = response("");
+    call_response.finish_reason = ModelFinishReason::ToolCalls;
+    set_tool_calls(
+        &mut call_response,
+        vec![ModelToolCall {
+            call_id: "call-denied-1".into(),
+            provider_call_id: None,
+            name: "run_terminal_command".into(),
+            arguments: json!({
+                "command": "echo hi",
+                "explanation": "disallowed by target scope"
+            }),
+        }],
+    );
+    let adapter = FakeAdapter::new(vec![
+        FakeScript::Reply {
+            chunks: vec![],
+            response: call_response,
+        },
+        reply("Recovered after capability denial.", &[]),
+    ]);
+    let (_root, runtime) = configured(adapter);
+    runtime
+        .create_session(CreateAgentSessionRequest {
+            session_id: "session-cap-denied".into(),
+            task_id: "task-cap-denied".into(),
+            goal: "verify capabilityDenied returns ToolResult::Rejected".into(),
+            parent_session_id: None,
+            continued_from_session_id: None,
+            target: Some(AgentSessionTarget {
+                kind: "local".into(),
+                target_id: "local-1".into(),
+                session_id: "term-1".into(),
+                label: None,
+                profile_id: None,
+                host: None,
+                port: None,
+                username: None,
+                cwd: None,
+                root_path: None,
+                local_root: None,
+                remote_sandbox_required: None,
+                local_sandbox_required: None,
+            }),
+            permission_mode: Some(AgentSessionPermissionMode::Operator),
+            execution_surface: AgentExecutionSurface::Direct,
+            success_criteria: vec![],
+            capability_scope: Some(super::super::AgentCapabilityScope {
+                tool_names: vec!["run_terminal_command".into()],
+                effects: vec![AgentSessionEffect::ReadOnly],
+                // Deliberately exclude "local-1" so ensure_capability denies this call.
+                target_ids: vec!["other-target".into()],
+            }),
+            subagent: None,
+        })
+        .unwrap();
+
+    runtime
+        .followup(
+            "session-cap-denied",
+            "msg-1".into(),
+            "Run disallowed command".into(),
+        )
+        .unwrap();
+    runtime
+        .start("session-cap-denied", provider(), None)
+        .unwrap();
+    runtime.await_idle("session-cap-denied").await.unwrap();
+
+    let snapshot = runtime.session("session-cap-denied").unwrap();
+    assert_eq!(snapshot.status, AgentSessionStatus::Idle);
+    assert_eq!(snapshot.recovery.status, AgentRecoveryStatus::None);
+    let events = all_events(&runtime, "session-cap-denied");
+    assert!(events.iter().any(|event| matches!(
+        &event.payload,
+        AgentSessionEventPayload::ToolResult {
+            call_id,
+            status: AgentToolResultStatus::Rejected,
+            summary,
+            ..
+        } if call_id == "call-denied-1" && summary.contains("capabilityDenied")
+    )));
+    assert!(events.iter().any(|event| matches!(
+        &event.payload,
+        AgentSessionEventPayload::AssistantMessage { content, .. }
+            if content.iter().any(|block| matches!(
+                block,
+                super::super::AgentAssistantContentBlock::Text { text } if text.contains("Recovered after capability denial.")
+            ))
+    )));
+}

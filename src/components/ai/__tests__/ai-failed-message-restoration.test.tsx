@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 import { AiWorkspaceController } from '../workspace/ai-workspace-controller';
 import { createAiComposerState, reduceAiComposer } from '@/lib/ai/composer-machine';
@@ -45,4 +45,12 @@ it.each(['zh-CN', 'en-US'] as const)('restores failed messages after real contro
     expect(memory.reopen(context.key)?.state.failedDrafts.map(draft => draft.id)).toEqual(state.failedDrafts.map(draft => draft.id));
     await act(async () => panel.unmount());
   }
+
+  // Discarding a definitely unsent failed draft removes only that entry, keeping unconfirmed drafts intact.
+  const panel = render(<AiWorkspaceController scope="workbench" />);
+  await waitFor(() => expect(panel.container.querySelectorAll('[data-ai-failed-discard]')).toHaveLength(1));
+  fireEvent.click(panel.container.querySelector('[data-ai-failed-discard]')!);
+  await waitFor(() => expect(panel.container.querySelectorAll('[data-slot="ai-workspace-content"] [data-ai-failed-draft]')).toHaveLength(1));
+  expect(memory.reopen(context.key)?.state.failedDrafts.map(draft => draft.id)).toEqual([`${recording.summary.id}:1`]);
+  await act(async () => panel.unmount());
 });

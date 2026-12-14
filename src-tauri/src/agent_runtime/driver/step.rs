@@ -238,11 +238,11 @@ async fn await_pending_retry(
     let Some(pending) = state.pending_retry.take() else {
         return Ok(true);
     };
-    let _retry_wait_guard = ctx.entry.begin_retry_wait();
     let retry_wake = ctx.entry.retry_wake();
     let wake_notified = retry_wake.notified();
     tokio::pin!(wake_notified);
     wake_notified.as_mut().enable();
+    let _retry_wait_guard = ctx.entry.begin_retry_wait();
     if pending.wait_for_network {
         append_status(
             ctx.sessions,

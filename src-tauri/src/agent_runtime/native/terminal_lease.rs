@@ -693,7 +693,7 @@ impl TerminalLeaseManager {
                 .map_err(|_| TerminalLeaseError::Unavailable.to_string())?;
             if turn_guards
                 .get(session_id)
-                .is_some_and(|guard| guard.owner != agent_session_id)
+                .is_some_and(|guard| !guard.admits(agent_session_id))
             {
                 return Err(TerminalLeaseError::OwnerMismatch.to_string());
             }

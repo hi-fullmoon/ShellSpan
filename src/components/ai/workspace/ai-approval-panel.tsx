@@ -18,6 +18,7 @@ import { Spinner } from '@/components/ui/empty-state';
 import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 import { InputGroup, InputGroupTextarea } from '@/components/ui/input-group';
 import { ScrollArea, ScrollAreaContent } from '@/components/ui/scroll-area';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
 import { approvalIdentityKey, type ApprovalDecision } from '@/lib/ai/approval-decision';
 import type { AiToolNode } from '@/lib/ai/conversation-node';
@@ -58,6 +59,14 @@ export function AiApprovalSeat({ approval, decision, error, argumentsLoading, ar
   const currentKey = approval ? approvalIdentityKey(approval) : null;
   const failed = feedback !== null && feedback.key === currentKey && error !== null && decision === null;
   const retained = failed ? null : feedback;
+  const restoreFocusRafRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (restoreFocusRafRef.current !== null) {
+      cancelAnimationFrame(restoreFocusRafRef.current);
+      restoreFocusRafRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     if (!feedback) return;
@@ -71,7 +80,13 @@ export function AiApprovalSeat({ approval, decision, error, argumentsLoading, ar
         && Boolean(active.closest('[data-slot="ai-approval-overlay"]'));
       setFeedback(null);
       if (shouldRestoreFocus) {
-        requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
+        if (restoreFocusRafRef.current !== null) cancelAnimationFrame(restoreFocusRafRef.current);
+        restoreFocusRafRef.current = requestAnimationFrame(() => {
+          restoreFocusRafRef.current = null;
+          if (!document.querySelector('[data-slot="ai-approval-panel"], [data-slot="ai-question-panel"]')) {
+            document.dispatchEvent(new Event('shellspan:focus-ai-composer'));
+          }
+        });
       }
     }, submissionFeedbackMs);
     return () => clearTimeout(timeout);
@@ -433,9 +448,18 @@ export function AiApprovalPanel({
             {exactValue && (command ? (
               <div className="flex min-w-0 flex-col gap-1.5">
                 {workingDirectory && (
-                  <p className="truncate font-mono text-[11px] text-muted-foreground" data-slot="ai-approval-cwd" title={workingDirectory}>
-                    {workingDirectory}
-                  </p>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <p className="truncate font-mono text-[11px] text-muted-foreground" data-slot="ai-approval-cwd">
+                          {workingDirectory}
+                        </p>
+                      }
+                    />
+                    <TooltipContent className="max-w-[min(28rem,var(--available-width))] break-all font-mono">
+                      {workingDirectory}
+                    </TooltipContent>
+                  </Tooltip>
                 )}
                 <ApprovalCommandPreview text={exactValue} label={t(exactValueLabel)} copyLabel={t('ai.workspace.tool.copyCommand')} />
               </div>

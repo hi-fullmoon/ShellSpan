@@ -93,6 +93,7 @@ export type AiComposerEvent =
       hasProvider: boolean;
       canCreateSession: boolean;
     }>
+  | Readonly<{ type: 'failedDraft.discarded'; failedDraftId: string }>
   | Readonly<{ type: 'stop.requested' }>
   | Readonly<{ type: 'stop.succeeded' }>
   | Readonly<{ type: 'stop.failed'; error: AiSessionError }>
@@ -395,6 +396,30 @@ export function reduceAiComposer(
       )) }, effects: [] };
     case 'submit.failed':
       return settleFailure(state, event.clientOperationId, event.error);
+    case 'failedDraft.discarded': {
+      const target = state.failedDrafts.find((entry) => entry.id === event.failedDraftId);
+      if (!target) return { state, effects: [] };
+      const failedDrafts = state.failedDrafts.filter((entry) => entry.id !== event.failedDraftId);
+      const nextLastError = state.lastError === target.error
+        ? (failedDrafts[failedDrafts.length - 1]?.error ?? null)
+        : state.lastError;
+      const nextPhase = state.phase === 'stopping'
+        ? 'stopping'
+        : state.detached !== null || state.pendingSubmissions.length > 0
+          ? 'submitting'
+          : failedDrafts.length > 0
+            ? 'error'
+            : runtimePhase(state);
+      return {
+        state: {
+          ...state,
+          phase: nextPhase,
+          failedDrafts,
+          lastError: nextLastError,
+        },
+        effects: [],
+      };
+    }
     case 'stop.requested':
       if (state.phase === 'stopping') return { state, effects: [] };
       return state.sessionId === null

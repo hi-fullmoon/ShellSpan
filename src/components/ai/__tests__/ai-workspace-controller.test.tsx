@@ -26,6 +26,8 @@ import type { ResolvedModel } from '@/lib/ai/provider-contract';
 import * as imageDraftModule from '@/components/ai/workspace/use-image-draft';
 import * as visionContract from '@/lib/ai/vision-contract';
 import { terminalLoginScopeKey } from '@/lib/ai/terminal-login-scope';
+import { createAiComposerState, reduceAiComposer } from '@/lib/ai/composer-machine';
+import { submissionMemoryFor } from '@/lib/ai/submission-memory';
 import { projectAgentChatNodes } from '@/lib/ai/conversation-projection';
 import { agentSessionBaselineScenarios } from '@/tests/fixtures/agent-session-baseline';
 import * as tauri from '@/lib/ipc/tauri';
@@ -2997,5 +2999,114 @@ describe('Queue mutation controller', () => {
     } finally {
       infoSpy.mockRestore();
     }
+  });
+
+  it('wires Continue generation through AiWorkspaceController without overwriting the current draft', async () => {
+    connectedTerminal('terminal-1');
+    const base = runningAgentView('agent-interrupted', 'terminal-1');
+    const interruptedView: AiSessionView = {
+      ...base,
+      status: 'idle',
+      summary: { ...base.summary, status: 'idle' },
+      snapshot: { ...base.snapshot, value: { ...base.snapshot.value, status: 'idle' } },
+      nodes: [{
+        kind: 'assistantMessage',
+        key: 'assistant:turn-1:0',
+        sourceKind: 'agent',
+        sessionId: 'agent-interrupted',
+        turnId: 'turn-1',
+        stepId: 'step-1',
+        messageId: 'msg-1',
+        requestId: 'req-1',
+        firstSeq: 2,
+        lastSeq: 3,
+        timestamp: '2026-09-03T00:00:00.000Z',
+        blocks: [{ type: 'text', text: 'Partial answer before interruption' }],
+        state: 'interrupted',
+      }],
+    };
+    const submit = vi.fn(async () => ({
+      sessionId: 'agent-interrupted',
+      clientOperationId: 'op-continue',
+      mode: 'nextTurn' as const,
+      revision: 2,
+    }));
+    const agent = adapter({
+      list: vi.fn(async () => ({ sessions: [interruptedView.summary] })),
+      open: vi.fn(async () => interruptedView),
+      submit,
+    });
+    render(<AiWorkspaceController scope="terminal" adapter={agent} />);
+    const continueButton = await screen.findByRole('button', { name: t('ai.workspace.continueGeneration') });
+    fireEvent.click(continueButton);
+    await waitFor(() => expect(submit).toHaveBeenCalledWith(
+      'agent-interrupted',
+      expect.objectContaining({
+        content: t('ai.workspace.continuePrompt'),
+      }),
+    ));
+  });
+
+  it('switches to the bound terminal when opening a cross-terminal history session without clobbering the previous terminal visit', async () => {
+    useTerminalStore.setState({
+      activeSessionId: 'terminal-a',
+      sessions: [
+        { sessionId: 'terminal-a', title: 'host-a', host: 'a.test', port: 22, username: 'tester', status: 'connected' },
+        { sessionId: 'terminal-b', title: 'host-b', host: 'b.test', port: 22, username: 'tester', status: 'connected' },
+      ],
+    });
+    const baseA = runningAgentView('agent-a', 'terminal-a');
+    const baseB = runningAgentView('agent-b', 'terminal-b');
+    const viewA: AiSessionView = {
+      ...baseA,
+      summary: {
+        ...baseA.summary,
+        updatedAt: '2026-09-03T00:00:10.000Z',
+        scopeKey: terminalLoginScopeKey({ host: 'a.test', port: 22, username: 'tester' })!,
+      },
+    };
+    const viewB: AiSessionView = {
+      ...baseB,
+      summary: {
+        ...baseB.summary,
+        updatedAt: '2026-09-03T00:00:05.000Z',
+        scopeKey: terminalLoginScopeKey({ host: 'b.test', port: 22, username: 'tester' })!,
+      },
+    };
+    const views = new Map([['agent-a', viewA], ['agent-b', viewB]]);
+    const agent = adapter({
+      list: vi.fn(async (query?: { scopeKey?: string }) => ({
+        sessions: [viewA.summary, viewB.summary].filter(
+          (item) => !query?.scopeKey || item.scopeKey === query.scopeKey,
+        ),
+      })),
+      open: vi.fn(async (id: string) => views.get(id)!),
+    });
+    const { result } = renderHook(() => useAiSessionController({ scope: 'terminal', adapter: agent }));
+    await waitFor(() => expect(result.current.view?.summary.id).toBe('agent-a'));
+
+    // Seed an unrelated closed failed draft on terminal-b's workspace memory; opening agent-b must not inherit it.
+    const memory = submissionMemoryFor(agent);
+    const staleTerminalBContext = { key: 'agent:terminal:terminal-b' };
+    let staleState = createAiComposerState({ sessionId: 'agent-old-b', runtimeStatus: 'idle' });
+    staleState = reduceAiComposer(staleState, {
+      type: 'submit.requested', content: 'old failed message', gesture: 'primary', accelerated: false,
+      clientOperationId: 'stale-b-op', now: 1, hasProvider: true, canCreateSession: true,
+    }).state;
+    staleState = reduceAiComposer(staleState, {
+      type: 'submit.failed', clientOperationId: 'stale-b-op',
+      error: { kind: 'offline', message: 'Offline', retryable: true },
+    }).state;
+    memory.remember(staleTerminalBContext, staleState);
+    memory.close(staleTerminalBContext);
+
+    act(() => result.current.openSession(viewB.summary));
+    await waitFor(() => expect(useTerminalStore.getState().activeSessionId).toBe('terminal-b'));
+    await waitFor(() => expect(result.current.view?.summary.id).toBe('agent-b'));
+    expect(result.current.composer.failedDrafts).toEqual([]);
+
+    // Switching back to terminal-a restores agent-a rather than agent-b.
+    act(() => useTerminalStore.getState().setActiveSession('terminal-a'));
+    await waitFor(() => expect(result.current.view?.summary.id).toBe('agent-a'));
   });
 });

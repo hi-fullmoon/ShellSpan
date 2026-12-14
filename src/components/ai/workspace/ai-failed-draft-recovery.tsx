@@ -14,6 +14,7 @@ export interface AiFailedDraftRecoveryProps {
   readonly syncRecovery?: AiSessionSyncRecovery;
   readonly onRetrySync?: () => Promise<void>;
   readonly onRetryFailedDraft?: (id: string) => void;
+  readonly onDiscardFailedDraft?: (id: string) => void;
   readonly failedDraftRetryBlockedReason?: string | null;
 }
 
@@ -35,6 +36,7 @@ export function AiFailedDraftRecovery({
   syncRecovery,
   onRetrySync,
   onRetryFailedDraft,
+  onDiscardFailedDraft,
   failedDraftRetryBlockedReason = null,
 }: AiFailedDraftRecoveryProps & {
   readonly failed: AiFailedDraft;
@@ -47,6 +49,8 @@ export function AiFailedDraftRecovery({
   const [checking, setChecking] = useState(false);
   const confirmationOnly = Boolean(failedDraftRetryBlockedReason && failed.error.deliveryUnknown);
   const showRetry = failed.error.retryable && Boolean(confirmationOnly ? onRetrySync : onRetryFailedDraft);
+  const showDiscard = !failed.error.deliveryUnknown && Boolean(onDiscardFailedDraft);
+  const showActions = showRetry || showDiscard;
   const actionLabel = t(confirmationOnly
     ? checking ? 'ai.workspace.messageConfirming' : 'ai.workspace.checkReceipt'
     : failed.error.deliveryUnknown ? 'ai.workspace.retryOriginal' : 'common.retry');
@@ -60,7 +64,7 @@ export function AiFailedDraftRecovery({
   return (
     <div role="alert" data-ai-failed-draft={failed.id}
       className={cn('ai-turn-error grid max-w-full min-w-0 items-center gap-x-1 rounded-lg bg-card px-2 py-0.5',
-        showRetry ? 'grid-cols-[14px_minmax(0,1fr)_auto]' : 'grid-cols-[14px_minmax(0,1fr)]')}>
+        showActions ? 'grid-cols-[14px_minmax(0,1fr)_auto]' : 'grid-cols-[14px_minmax(0,1fr)]')}>
       <CircleAlertIcon aria-hidden="true" />
       <div className="flex min-h-6 min-w-0 items-center [overflow-wrap:anywhere]">
         {failed.error.deliveryUnknown ? <span>{t('ai.workspace.messageUnconfirmed')}</span> : <Tooltip open={detailsOpen} onOpenChange={setDetailsOpen}>
@@ -74,7 +78,8 @@ export function AiFailedDraftRecovery({
           </TooltipContent>
         </Tooltip>}
       </div>
-      {showRetry && <AiNoticeAction
+      {showActions && <div className="flex shrink-0 items-center gap-1">
+        {showRetry && <AiNoticeAction
           data-ai-failed-retry=""
           className="shrink-0"
           disabled={composerState?.phase === 'stopping' || (confirmationOnly
@@ -84,6 +89,14 @@ export function AiFailedDraftRecovery({
           onClick={() => { if (confirmationOnly) void confirmReceipt(); else onRetryFailedDraft?.(failed.id); }}>
           {actionLabel}
         </AiNoticeAction>}
+        {showDiscard && <AiNoticeAction
+          data-ai-failed-discard=""
+          className="shrink-0"
+          disabled={composerState?.phase === 'stopping'}
+          onClick={() => onDiscardFailedDraft?.(failed.id)}>
+          {t('common.delete')}
+        </AiNoticeAction>}
+      </div>}
       {failed.error.retryable && failedDraftRetryBlockedReason && <span id={reasonId} className="col-start-2 -col-end-1 text-muted-foreground [overflow-wrap:anywhere]">
         {failedDraftRetryBlockedReason}
       </span>}

@@ -401,6 +401,38 @@ describe('AI workspace workflows', () => {
     expect(screen.getByRole('group', { name: /Allow this command/ })).toBeVisible();
   });
 
+  it('keeps waitingApproval active during composer error phase and renders workingDirectory without a native title attribute', () => {
+    const approvalWithCwd: AiPendingApproval = {
+      ...pendingApproval,
+      arguments: {
+        command: 'systemctl restart nginx',
+        explanation: 'Restart the web server to apply its new configuration.',
+        cwd: '/srv/nginx/sites-enabled',
+      },
+    };
+    const errorComposer = createAiComposerState({
+      phase: 'error',
+      runtimeStatus: 'waiting',
+      waitingApproval: true,
+      preferredBusyMode: 'steer',
+      sessionId: 'agent-workflow',
+      draft: 'draft text',
+    });
+    const { container } = render(
+      <AiWorkspaceRoot
+        view={agentView(approvalWithCwd)}
+        scope="terminal"
+        composerState={errorComposer}
+        onSubmitGesture={() => undefined}
+      />,
+    );
+    const cwd = container.querySelector('[data-slot="ai-approval-cwd"]');
+    expect(cwd).toHaveTextContent('/srv/nginx/sites-enabled');
+    expect(cwd).not.toHaveAttribute('title');
+    // Even with preferredBusyMode='steer' and composer phase='error', pendingApproval keeps Queue mode active.
+    expect(screen.getByRole('button', { name: 'Queue for next turn' })).toBeInTheDocument();
+  });
+
   it('uses single-stack stored output details and returns focus to the originating tool row', async () => {
     const user = userEvent.setup();
     function Harness(): React.ReactNode {

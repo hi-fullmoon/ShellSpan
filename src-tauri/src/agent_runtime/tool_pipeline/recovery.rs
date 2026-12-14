@@ -146,6 +146,15 @@ impl AgentToolPipeline {
             tokio::select! {
                 _ = cancellation.cancelled() => return Ok(false),
                 _ = tokio::time::sleep(std::time::Duration::from_millis(delay)) => {
+                    let Some(driver_lease) = ExpiryDriverLease::try_acquire(entry)? else {
+                        if entry.phase()? == super::AgentLifecyclePhase::Waiting {
+                            tokio::select! {
+                                _ = cancellation.cancelled() => return Ok(false),
+                                _ = entry.await_idle() => continue,
+                            }
+                        }
+                        return Ok(false);
+                    };
                     let expired = entry.with_input_admission(|| {
                         let mut records = self.pending.lock().map_err(|_| "Native approval registry is unavailable".to_string())?;
                         Ok(records.get_mut(&key).filter(|record| record.status == PendingStatus::Requested).map(|record| {
@@ -153,8 +162,17 @@ impl AgentToolPipeline {
                             record.clone()
                         }))
                     })?;
-                    let Some(expired) = expired else { return Ok(false) };
-                    let Some(expired) = expired else { continue };
+                    let expired = match expired {
+                        None => {
+                            drop(driver_lease);
+                            return Ok(false);
+                        }
+                        Some(None) => {
+                            drop(driver_lease);
+                            continue;
+                        }
+                        Some(Some(expired)) => expired,
+                    };
                     let _owner = PendingExecutionGuard {
                         pipeline: self, key: key.clone(), token: expired.preparation.token.clone(),
                     };
@@ -165,10 +183,6 @@ impl AgentToolPipeline {
                         "Native approval expired",
                     )?;
                     self.native.abandon(&expired.preparation.token);
-                    let driver_lease = ExpiryDriverLease::try_acquire(entry)?;
-                    if driver_lease.is_none() {
-                        return Ok(false);
-                    }
                     let outcome = self.continue_after_pending(entry, &expired).await;
                     drop(driver_lease);
                     match outcome {
@@ -646,10 +660,6 @@ impl AgentToolPipeline {
             }
             return Err(error);
         }
-        self.pending
-            .lock()
-            .map_err(|_| "Native approval registry is unavailable".to_string())?
-            .remove(&key);
         self.sessions.append(
             &entry.session_id,
             None,

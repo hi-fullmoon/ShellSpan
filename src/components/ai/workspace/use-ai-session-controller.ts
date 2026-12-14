@@ -205,6 +205,7 @@ export interface AiSessionController {
   readonly renameError: string | null;
   readonly setDraft: (value: string) => void;
   readonly submit: (gesture: 'keyboard' | 'primary', accelerated?: boolean) => void;
+  readonly submitPrompt: (input: { readonly content: string }) => void;
   readonly stop: () => void;
   readonly continueOnReconnectedTerminal: (() => void) | null;
   readonly terminalReconnectBusy: boolean;
@@ -212,6 +213,7 @@ export interface AiSessionController {
   readonly historicalContinuationBusy: boolean;
   readonly historicalContinuationError: string | null;
   readonly retryFailedDraft: (failedDraftId: string) => void;
+  readonly discardFailedDraft: (failedDraftId: string) => void;
   readonly failedDraftRetryBlockedReason: string | null;
   readonly dismissError: () => void;
   readonly retrySync: () => Promise<void>;
@@ -484,6 +486,10 @@ export function useAiSessionController({
     sessions: readonly AiSessionSummary[];
     context: AiSubmissionContext;
   }>());
+  const pendingCrossTerminalOpenRef = useRef<{
+    readonly workspaceKey: string;
+    readonly summary: AiSessionSummary;
+  } | null>(null);
   const refreshRestoredHistory = useRef(false);
   const scrollAnchorsRef = useRef<Record<string, AiScrollAnchor | undefined>>({});
   const [sessions, setSessions] = useState<readonly AiSessionSummary[]>([]);
@@ -1349,20 +1355,32 @@ export function useAiSessionController({
       workspaceVisits.current.delete(workspaceScopeKey);
       automaticRestore.current.eligible = visit.eligible;
     }
-    const rememberedSessionId = visit ? submissionMemory.stateFor(visit.context)?.sessionId : undefined;
-    const restoredSessionId = rememberedSessionId ?? visit?.summary?.id ?? initialFocusSessionId ?? undefined;
-    const restoredSummary = restoredSessionId === visit?.summary?.id ? visit?.summary
-      : restoredSessionId ? adapter.peek?.(restoredSessionId)?.summary : undefined;
-    resetComposer(restoredSummary ?? undefined, true, restoredSessionId);
+    const pendingCrossOpen = pendingCrossTerminalOpenRef.current?.workspaceKey === workspaceScopeKey
+      ? pendingCrossTerminalOpenRef.current
+      : null;
+    pendingCrossTerminalOpenRef.current = null;
+    const rememberedSessionId = pendingCrossOpen
+      ? undefined
+      : visit ? submissionMemory.stateFor(visit.context)?.sessionId : undefined;
+    const restoredSessionId = pendingCrossOpen?.summary.id
+      ?? rememberedSessionId
+      ?? visit?.summary?.id
+      ?? initialFocusSessionId
+      ?? undefined;
+    const restoredSummary = pendingCrossOpen?.summary
+      ?? (restoredSessionId === visit?.summary?.id
+        ? visit?.summary
+        : restoredSessionId ? adapter.peek?.(restoredSessionId)?.summary : undefined);
+    resetComposer(restoredSummary ?? undefined, !pendingCrossOpen, restoredSessionId);
     appliedRestore.current = automaticRestore.current;
     sessionListRequestRef.current++;
     setSessions(visit?.sessions ?? []);
     setSessionsLoading(false);
     setSessionsError(null);
-    refreshRestoredHistory.current = visit?.navigation.route.kind === 'sessions';
+    refreshRestoredHistory.current = !pendingCrossOpen && visit?.navigation.route.kind === 'sessions';
     appliedSubmissionContext.current = submissionContextRef.current;
     appliedWorkspaceRef.current = workspaceScopeKey;
-    if (composerRef.current.draft || composerRef.current.pendingSubmissions.length || composerRef.current.failedDrafts.length) claimWorkspace();
+    if (pendingCrossOpen || composerRef.current.draft || composerRef.current.pendingSubmissions.length || composerRef.current.failedDrafts.length) claimWorkspace();
     setOpenedSessionId(composerRef.current.sessionId);
     const retained = composerRef.current.sessionId ? adapter.peek?.(composerRef.current.sessionId) ?? null : null;
     setView(retained);
@@ -1372,7 +1390,12 @@ export function useAiSessionController({
     setHistoricalSources([]);
     queueOperationRef.current = null;
     viewRef.current = retained;
-    setNavigation(visit?.navigation ?? createAiWorkspaceNavigationState());
+    setNavigation(pendingCrossOpen
+      ? {
+          ...createAiWorkspaceNavigationState(),
+          route: { kind: 'conversation', sessionId: pendingCrossOpen.summary.id },
+        }
+      : visit?.navigation ?? createAiWorkspaceNavigationState());
   }, [activeTerminal?.sessionId, adapter, claimWorkspace, focusMode, initialFocusSessionId, resetComposer, scope, submissionMemory, workspaceScopeKey]);
 
   useEffect(() => {
@@ -1525,8 +1548,12 @@ export function useAiSessionController({
     for (const clientOperationId of known) {
       const failed = composerRef.current.failedDrafts.find(item => item.id === clientOperationId);
       if (failed) {
+        const committedInbox = view.inbox.find(item => item.clientSubmissionId === clientOperationId || item.id === clientOperationId);
         (sessionSubmissionQueues.current.get(view.summary.id) ?? submissionQueues.current.get(submissionContextRef.current))?.acknowledge({
-          sessionId: view.summary.id, clientOperationId, mode: failed.mode,
+          sessionId: view.summary.id,
+          clientOperationId,
+          mode: failed.mode,
+          ...(committedInbox?.paused ? { paused: true } : {}),
         });
       }
       const timeout = timeoutRef.current.get(clientOperationId);
@@ -1912,7 +1939,12 @@ export function useAiSessionController({
         if (focusMode) {
           useFocusStore.getState().alignTargetForSession(boundTerminalId);
         } else {
+          pendingCrossTerminalOpenRef.current = {
+            workspaceKey: `agent:terminal:${boundTerminalId}`,
+            summary,
+          };
           terminalStore.setActiveSession(boundTerminalId);
+          return;
         }
       }
     }
@@ -2752,13 +2784,15 @@ export function useAiSessionController({
             targetTurnId: op.targetTurnId,
             queued: liveComposer.runtimeStatus === 'running' || liveComposer.runtimeStatus === 'waiting' });
           if (!op.create) {
-            const queue = submissionQueues.current.get(context)
+            const queue = sessionSubmissionQueues.current.get(op.sessionId)
+              ?? submissionQueues.current.get(context)
               ?? new AiSubmissionQueue(op.sessionId, (sessionId, input) => adapter.submit(sessionId, input),
                 sessionId => adapter.stop(sessionId), (sessionId, error) => {
                   submissionMemory.settleSession(context, sessionId, { type: 'error.reported', error: normalizeAiSessionError(error) });
                 });
             queue.bindSession(op.sessionId);
             submissionQueues.current.set(context, queue);
+            sessionSubmissionQueues.current.set(op.sessionId, queue);
           }
           const event: AiComposerEvent = { type: 'submit.requested', content: value.text, hasImages: true, gesture,
             accelerated: effectiveAccelerated, clientOperationId: op.id, now: now(), hasProvider, canCreateSession: canStartAgent };
@@ -2787,6 +2821,49 @@ export function useAiSessionController({
         gesture,
         accelerated: effectiveAccelerated,
         clientOperationId,
+        now: now(),
+        hasProvider,
+        canCreateSession: canStartAgent,
+      });
+    },
+    submitPrompt: (input) => {
+      const content = input.content.trim();
+      if (!content) return;
+      if (terminalSessionRestoring || sandboxChecking || sandboxUnavailableReason || focusCommandsUnavailable || needsDirectFallback
+        || viewRef.current?.storageFaultAtSeq !== undefined) return;
+      const child = viewRef.current?.snapshot.value.header.subagent;
+      if (child && readOnlySession) return;
+      if (child && childBudgetExhausted(viewRef.current?.snapshot.value, now())) return;
+      const owner = agentTerminalLeaseState.get(activeTerminal?.sessionId ?? null);
+      const ownSession = viewRef.current?.summary.id ?? composerRef.current.sessionId;
+      if (!child && scope === 'terminal' && selectedExecutionSurface === 'boundTerminal'
+        && owner && !isOwnedTerminalOccupancy(owner, ownSession, viewRef.current?.subagents)) {
+        dispatch({ type: 'error.reported', error: { kind: 'conflict', message: 'TERMINAL_AGENT_CONFLICT', retryable: true } });
+        return;
+      }
+      claimWorkspace();
+      if (scope === 'terminal' && !matchesActiveTerminalTarget(viewRef.current, activeTerminal)
+        && viewRef.current?.snapshot.kind === 'agent'
+        && !canVerifyCurrentTerminal
+        && (focusMode ? canSwitchFocusTarget(viewRef.current, activeTerminal) : canContinueHistoricalConversation(viewRef.current.snapshot.value, activeTerminal))) {
+        startHistoricalContinuation(content);
+        return;
+      }
+      if (scope === 'terminal' && ((openedSessionId && !viewRef.current)
+        || (viewRef.current && !matchesActiveTerminalTarget(viewRef.current, activeTerminal)))) {
+        setAnnouncement('sessionUnavailable');
+        return;
+      }
+      if (!canStartAgent) {
+        setAnnouncement('sessionUnavailable');
+        return;
+      }
+      dispatch({
+        type: 'submit.requested',
+        content,
+        gesture: 'primary',
+        accelerated: false,
+        clientOperationId: operationId(),
         now: now(),
         hasProvider,
         canCreateSession: canStartAgent,
@@ -2823,6 +2900,21 @@ export function useAiSessionController({
         hasProvider,
         canCreateSession: canStartAgent,
       });
+    },
+    discardFailedDraft: (failedDraftId) => {
+      const failed = composerRef.current.failedDrafts.find(item => item.id === failedDraftId);
+      if (!failed || failed.error.deliveryUnknown) return;
+      const context = submissionContextRef.current;
+      const sessionId = viewRef.current?.summary.id ?? composerRef.current.sessionId;
+      const queue = (sessionId ? sessionSubmissionQueues.current.get(sessionId) : undefined)
+        ?? submissionQueues.current.get(context);
+      queue?.discard(failed.id);
+      submissionInputs.current.delete(failed.id);
+      updateOptimistic((current) => current.filter(item => item.clientOperationId !== failed.id));
+      const timeout = timeoutRef.current.get(failed.id);
+      if (timeout !== undefined) window.clearTimeout(timeout);
+      timeoutRef.current.delete(failed.id);
+      dispatch({ type: 'failedDraft.discarded', failedDraftId: failed.id });
     },
     failedDraftRetryBlockedReason: subagentBudgetExhausted ? t('ai.error.childRecoveryBudgetExhausted')
       : sandboxUnavailableReason ?? (sandboxChecking ? t('connection.sandbox.loading')

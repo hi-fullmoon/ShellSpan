@@ -280,6 +280,7 @@ export interface AiWorkspaceRootProps {
   readonly historicalContinuationError?: string | null;
   readonly onDismissError?: () => void;
   readonly onRetryFailedDraft?: (id: string) => void;
+  readonly onDiscardFailedDraft?: (id: string) => void;
   readonly failedDraftRetryBlockedReason?: string | null;
   readonly onRetrySync?: () => Promise<void>;
   readonly onOpenModel?: () => void;
@@ -392,6 +393,7 @@ export function AiWorkspaceRoot({
   historicalContinuationError = null,
   onDismissError,
   onRetryFailedDraft,
+  onDiscardFailedDraft,
   failedDraftRetryBlockedReason,
   onRetrySync,
   onOpenModel,
@@ -1017,8 +1019,9 @@ export function AiWorkspaceRoot({
     syncRecovery: view?.syncRecovery,
     onRetrySync,
     onRetryFailedDraft: readOnlySession ? undefined : onRetryFailedDraft,
+    onDiscardFailedDraft: readOnlySession ? undefined : onDiscardFailedDraft,
     failedDraftRetryBlockedReason,
-  }), [composerState, failedDraftRetryBlockedReason, onRetryFailedDraft, onRetrySync, readOnlySession, view?.syncRecovery]);
+  }), [composerState, failedDraftRetryBlockedReason, onDiscardFailedDraft, onRetryFailedDraft, onRetrySync, readOnlySession, view?.syncRecovery]);
 
   return (
     <section

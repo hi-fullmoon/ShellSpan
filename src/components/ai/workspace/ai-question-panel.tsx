@@ -135,10 +135,15 @@ export function AiQuestionSeat({ question, onAnswer, ...props }: Omit<AiQuestion
 }): React.ReactNode {
   const [submittingQuestion, setSubmittingQuestion] = useState<AgentQuestionView | null>(null);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const restoreFocusRafRef = useRef<number | null>(null);
   useEffect(() => () => {
     if (feedbackTimerRef.current !== null) {
       clearTimeout(feedbackTimerRef.current);
       feedbackTimerRef.current = null;
+    }
+    if (restoreFocusRafRef.current !== null) {
+      cancelAnimationFrame(restoreFocusRafRef.current);
+      restoreFocusRafRef.current = null;
     }
   }, []);
 
@@ -160,7 +165,13 @@ export function AiQuestionSeat({ question, onAnswer, ...props }: Omit<AiQuestion
           && Boolean(active.closest('[data-slot="ai-question-panel"]'));
         setSubmittingQuestion((current) => current === displayed ? null : current);
         if (shouldRestoreFocus) {
-          requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
+          if (restoreFocusRafRef.current !== null) cancelAnimationFrame(restoreFocusRafRef.current);
+          restoreFocusRafRef.current = requestAnimationFrame(() => {
+            restoreFocusRafRef.current = null;
+            if (!document.querySelector('[data-slot="ai-question-panel"], [data-slot="ai-approval-panel"]')) {
+              document.dispatchEvent(new Event('shellspan:focus-ai-composer'));
+            }
+          });
         }
       };
       const feedback = new Promise<void>((resolve) => {

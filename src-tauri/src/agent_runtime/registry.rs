@@ -340,6 +340,8 @@ impl AgentEntry {
     pub(crate) async fn await_idle(&self) {
         loop {
             let notified = self.idle.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             if !self.is_driver_active() {
                 break;
             }
@@ -794,5 +796,32 @@ mod tests {
                 Arc::new(IdleAdapter),
             )
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn await_idle_does_not_miss_concurrent_driver_release() {
+        let (_root, sessions, registry) = setup();
+        let handle = registry
+            .attach(
+                sessions,
+                "session-1".into(),
+                provider(),
+                Arc::new(IdleAdapter),
+            )
+            .unwrap();
+        let entry = handle.entry();
+        for _ in 0..64 {
+            assert!(entry.try_acquire_driver().unwrap());
+            let waiter_entry = entry.clone();
+            let waiter = tokio::spawn(async move {
+                waiter_entry.await_idle().await;
+            });
+            tokio::task::yield_now().await;
+            entry.release_driver();
+            tokio::time::timeout(std::time::Duration::from_secs(2), waiter)
+                .await
+                .expect("await_idle must not lose driver release wakeup")
+                .unwrap();
+        }
     }
 }

@@ -1714,7 +1714,7 @@ impl AgentToolPipeline {
                         }
                     };
                     let lease = PreparedLease::new(self.native.clone(), &preparation.token);
-                    self.ensure_capability(
+                    if let Err(error) = self.ensure_capability(
                         entry,
                         &request.model_call.name,
                         preparation
@@ -1722,7 +1722,22 @@ impl AgentToolPipeline {
                             .effect
                             .unwrap_or(AgentSessionEffect::Unknown),
                         &request.target.target_id,
-                    )?;
+                    ) {
+                        drop(lease);
+                        while let Some((index, request, preparation, result)) =
+                            running.next().await
+                        {
+                            ready.insert(index, (request, preparation, result));
+                        }
+                        while let Some((request, preparation, result)) = ready.remove(&committed) {
+                            self.finish_native(&request, &preparation, result)?;
+                            committed += 1;
+                        }
+                        self.commit_prepare_failure(&request, &error)?;
+                        next += 1;
+                        committed += 1;
+                        continue;
+                    }
                     if !entry.is_admitting() || entry.cancellation().is_cancelled() {
                         continue;
                     }
