@@ -177,7 +177,9 @@ function setTextareaValue(textarea: HTMLTextAreaElement, value: string): void {
   textarea.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-function createUiDriver(): E2eUiDriver {
+function createUiDriver(
+  allEventsBySession: Map<string, AgentSessionEvent[]>,
+): E2eUiDriver {
   const panelRoot = (): HTMLElement => {
     const element = document.querySelector<HTMLElement>('[data-agent-panel]');
     assertCondition(element, 'Missing mounted [data-agent-panel] root');
@@ -233,9 +235,56 @@ function createUiDriver(): E2eUiDriver {
         );
       }, 'Composer primary submit button did not become enabled after filling prompt', 15_000);
 
+      const activeSessionId = useAiPanelStore.getState().activeSessionByScope.terminal;
+      const beforeUserCount = activeSessionId
+        ? (allEventsBySession.get(activeSessionId) ?? []).filter(
+            (event) => event.type === 'user/message' || event.type === 'agent/inbox/spliced',
+          ).length
+        : 0;
+
       const submitButton = root.querySelector<HTMLButtonElement>('.ai-composer-primary');
       assertCondition(submitButton, 'Missing .ai-composer-primary submit button');
       submitButton.click();
+
+      if (activeSessionId) {
+        const deadline = Date.now() + 12_000;
+        let accepted = false;
+        while (Date.now() < deadline) {
+          const currentCount = (allEventsBySession.get(activeSessionId) ?? []).filter(
+            (event) => event.type === 'user/message' || event.type === 'agent/inbox/spliced',
+          ).length;
+          if (currentCount > beforeUserCount) {
+            accepted = true;
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        if (!accepted) {
+          const notices = [
+            ...document.querySelectorAll<HTMLElement>(
+              '[data-slot="ai-workspace-error-notices"], [data-slot="ai-composer-notices"], [data-slot="ai-workspace-status-notices"], [data-slot="remote-security-blocked-notice"], [role="alert"], [data-sonner-toast]',
+            ),
+          ]
+            .map((el) => el.innerText.trim())
+            .filter(Boolean);
+          const otherReceivingSessions = [...allEventsBySession.entries()]
+            .filter(
+              ([sid, evs]) =>
+                sid !== activeSessionId &&
+                evs.some((e) => e.type === 'user/message' || e.type === 'agent/inbox/spliced'),
+            )
+            .map(([sid]) => sid);
+          const termState = useTerminalStore.getState();
+          const activeTerm = termState.sessions.find((s) => s.sessionId === termState.activeSessionId);
+          throw new Error(
+            `Composer click did not commit user/message to ${activeSessionId} within 12s; ` +
+              `buttonDisabled=${submitButton.disabled} buttonLabel="${submitButton.getAttribute('aria-label') ?? ''}" ` +
+              `draftRemaining=${editor.textContent?.length ?? 0} ` +
+              `activeTerminal=${activeTerm?.sessionId ?? 'null'}(${activeTerm?.status ?? 'none'},host=${activeTerm?.host ?? ''}) ` +
+              `notices=${JSON.stringify(notices)} otherSessions=${JSON.stringify(otherReceivingSessions)}`,
+          );
+        }
+      }
     },
 
     async clickStopButton() {
@@ -455,7 +504,7 @@ async function setupModelRoute(
       ...(modelCfg.reasoningEffort ? { reasoningEffort: modelCfg.reasoningEffort } : {}),
     },
     retryPolicy: { ...DEFAULT_RETRY_POLICY },
-    timeouts: { requestHeadersMs: 30_000, firstByteMs: 60_000, streamIdleMs: 180_000 },
+    timeouts: { requestHeadersMs: 60_000, firstByteMs: 60_000, streamIdleMs: 180_000 },
   };
   const selection: ModelSelection = {
     routeId,
@@ -620,6 +669,24 @@ async function runSuite(): Promise<void> {
   const allEventsBySession = new Map<string, AgentSessionEvent[]>();
   const allLeasesBySession = new Map<string, AgentTerminalLeaseEvent[]>();
 
+  const summarizeSessionEvents = (sid: string): string => {
+    const evs = allEventsBySession.get(sid) ?? [];
+    const chunkCount = evs.filter((e) => e.type === 'assistant/chunk').length;
+    const tail = evs
+      .filter((event) => event.type !== 'assistant/chunk')
+      .slice(-10)
+      .map((event) => {
+        if (event.type === 'tool/call') return `tool/call(${event.data.call.name})`;
+        if (event.type === 'tool/result') return `tool/result(${event.data.name}:${event.data.status})`;
+        if (event.type === 'tool/approval') return `tool/approval(${event.data.status})`;
+        if (event.type === 'request/retry') return `request/retry(#${event.data.attempt}:${event.data.reason})`;
+        if (event.type === 'request/failure') return `request/failure(${event.data.failure.kind}:${event.data.failure.message.slice(0, 80)})`;
+        if (event.type === 'assistant/message') return `assistant/message(stop=${event.data.stopReason},blocks=${event.data.content.length})`;
+        return event.type;
+      });
+    return `chunks=${chunkCount}, events=[${tail.join(' -> ')}]`;
+  };
+
   const unlistenSession = await listenToAgentRuntimeSession(({ payload }) => {
     let list = allEventsBySession.get(payload.sessionId);
     if (!list) {
@@ -641,7 +708,7 @@ async function runSuite(): Promise<void> {
     unlistenLease();
   });
 
-  const ui = createUiDriver();
+  const ui = createUiDriver(allEventsBySession);
   const workspace = createWorkspaceFs(token);
   const reports: CaseReport[] = [];
 
@@ -683,13 +750,28 @@ async function runSuite(): Promise<void> {
       15_000,
     ).catch(() => undefined);
 
+    const selectedCatalog = E2E_CASE_CATALOG.filter((item) => config.caseIds.includes(item.id));
+    const needsSsh = selectedCatalog.some((item) => item.requiresSsh);
     let sshContext: E2eSshContext | undefined;
-    if (config.ssh) {
+    if (config.ssh && needsSsh) {
       await postBridge(token, '__e2e-progress', {
         event: 'setup',
         message: `Connecting SSH server ${config.ssh.username}@${config.ssh.host}:${config.ssh.port}...`,
       });
-      const sshSetup = await setupSshEnvironment(config.ssh, config.runId);
+      const sshSetup = await Promise.race([
+        setupSshEnvironment(config.ssh, config.runId),
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () =>
+              reject(
+                new Error(
+                  `SSH setup timed out after 45s for ${config.ssh!.username}@${config.ssh!.host}:${config.ssh!.port}`,
+                ),
+              ),
+            45_000,
+          ),
+        ),
+      ]);
       sshContext = sshSetup.ssh;
       cleanups.push(sshSetup.cleanup);
       // Restore focus to local terminal by default until an SSH case activates it
@@ -733,23 +815,11 @@ async function runSuite(): Promise<void> {
       const countTurnEnds = (): number =>
         events.filter((event) => event.type === 'turn/end').length;
 
-      const summarizeRecentEvents = (): string => {
-        const tail = events
-          .filter((event) => event.type !== 'assistant/chunk')
-          .slice(-8)
-          .map((event) => {
-            if (event.type === 'tool/call') return `tool/call(${event.data.call.name})`;
-            if (event.type === 'tool/result') return `tool/result(${event.data.name}:${event.data.status})`;
-            if (event.type === 'tool/approval') return `tool/approval(${event.data.status})`;
-            if (event.type === 'request/failure') return `request/failure(${event.data.failure.kind}:${event.data.failure.message.slice(0, 80)})`;
-            return event.type;
-          });
-        return tail.length ? tail.join(' -> ') : '(no events)';
-      };
+      const summarizeRecentEvents = (): string => summarizeSessionEvents(sessionId);
 
       const waitForStatus = async (
         expected: readonly AgentSessionRuntimeStatus[],
-        timeoutMs = config.caseTimeoutMs,
+        timeoutMs = Math.max(10_000, config.caseTimeoutMs - 5_000),
       ): Promise<AgentSessionSnapshot> => {
         let latest = await fetchSnapshot();
         const deadline = Date.now() + timeoutMs;
@@ -819,7 +889,7 @@ async function runSuite(): Promise<void> {
         async waitForRunning(timeoutMs = 30_000) {
           await waitForStatus(['running', 'waiting'], timeoutMs);
         },
-        async waitForIdle(timeoutMs = config.caseTimeoutMs) {
+        async waitForIdle(timeoutMs = Math.max(10_000, config.caseTimeoutMs - 5_000)) {
           const baseline = consumedTurnEnds;
           const deadline = Date.now() + timeoutMs;
           // Wait until a brand-new turn starts or completes (never returning early on a prior turn's idle state).
@@ -912,7 +982,6 @@ async function runSuite(): Promise<void> {
       },
     };
 
-    const selectedCatalog = E2E_CASE_CATALOG.filter((item) => config.caseIds.includes(item.id));
     for (const meta of selectedCatalog) {
       const runner = E2E_CASE_RUNNERS[meta.id];
       const startedAt = Date.now();
@@ -933,10 +1002,16 @@ async function runSuite(): Promise<void> {
         const outcome = await Promise.race([
           runner(runtimeContext),
           new Promise<never>((_, reject) =>
-            setTimeout(
-              () => reject(new Error(`Case "${meta.id}" timed out after ${config.caseTimeoutMs}ms`)),
-              config.caseTimeoutMs,
-            ),
+            setTimeout(() => {
+              const trace = activeCaseSessionIds
+                .map((sid) => `${sid}: ${summarizeSessionEvents(sid)}`)
+                .join(' | ');
+              reject(
+                new Error(
+                  `Case "${meta.id}" timed out after ${config.caseTimeoutMs}ms${trace ? ` :: ${trace}` : ''}`,
+                ),
+              );
+            }, config.caseTimeoutMs),
           ),
         ]);
         report = {

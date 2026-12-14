@@ -698,7 +698,6 @@ export const E2E_CASE_RUNNERS: Readonly<Record<string, E2eCaseRunner>> = {
   },
 
   'terminal.permission-and-approval': async (ctx) => {
-    const target = localTargetFor(ctx.localTerminal);
     const deniedFile = `approval-denied-${shortToken().toLowerCase()}.txt`;
     const approvedFile = `approval-ok-${shortToken().toLowerCase()}.txt`;
     const approvedMarker = `APPROVED_${shortToken()}`;
@@ -707,16 +706,10 @@ export const E2E_CASE_RUNNERS: Readonly<Record<string, E2eCaseRunner>> = {
 
     const session = await ctx.createSession({
       goal: 'E2E permission mode and approval panel reject + approve',
-      target,
+      target: localTargetFor(ctx.localTerminal, ctx.localWorkspaceDir),
       permissionMode: 'requestApproval',
       executionSurface: 'direct',
-      projectRoot: ctx.localWorkspaceDir,
       bypassLocalSandbox: true,
-      capabilityScope: {
-        toolNames: ['run_terminal_command'],
-        effects: ['none', 'readOnly', 'stateChange'],
-        targetIds: [target.targetId],
-      },
     });
 
     // Branch A: Reject via real UI approval panel
@@ -728,13 +721,13 @@ export const E2E_CASE_RUNNERS: Readonly<Record<string, E2eCaseRunner>> = {
       (event) => event.data.status === 'requested',
       60_000,
     );
-    await ctx.ui.waitForApprovalPanel(20_000);
+    await ctx.ui.waitForApprovalPanel(15_000);
     await ctx.ui.clickReject('E2E automated rejection verification');
 
     await session.waitForEvent(
       'tool/approval',
       (event) => event.data.status === 'rejected',
-      30_000,
+      20_000,
     );
     await session.waitForIdle();
     session.assertNoRequestFailure();
@@ -758,7 +751,7 @@ export const E2E_CASE_RUNNERS: Readonly<Record<string, E2eCaseRunner>> = {
       60_000,
       100,
     );
-    await ctx.ui.waitForApprovalPanel(20_000);
+    await ctx.ui.waitForApprovalPanel(15_000);
     await ctx.ui.clickApprove();
 
     await session.waitForEvent(
@@ -814,11 +807,6 @@ export const E2E_CASE_RUNNERS: Readonly<Record<string, E2eCaseRunner>> = {
       target,
       permissionMode: 'operator',
       executionSurface: 'direct',
-      capabilityScope: {
-        toolNames: ['run_terminal_command'],
-        effects: ['none', 'readOnly', 'stateChange'],
-        targetIds: [target.targetId],
-      },
     });
 
     await ctx.ui.submitViaComposer(
@@ -871,11 +859,6 @@ export const E2E_CASE_RUNNERS: Readonly<Record<string, E2eCaseRunner>> = {
       target,
       permissionMode: 'requestApproval',
       executionSurface: 'direct',
-      capabilityScope: {
-        toolNames: ['run_terminal_command'],
-        effects: ['none', 'readOnly', 'stateChange'],
-        targetIds: [target.targetId],
-      },
     });
 
     await ctx.ui.submitViaComposer(
@@ -931,22 +914,16 @@ export const E2E_CASE_RUNNERS: Readonly<Record<string, E2eCaseRunner>> = {
       target,
       permissionMode: 'operator',
       executionSurface: 'direct',
-      projectRoot: ctx.localWorkspaceDir,
       bypassLocalSandbox: true,
-      capabilityScope: {
-        toolNames: ['write_file', 'read_file', 'edit_file', 'list_directory'],
-        effects: ['none', 'readOnly', 'stateChange'],
-        targetIds: [target.targetId],
-      },
     });
 
     await ctx.ui.submitViaComposer(
       [
-        `当前项目工作区根目录为 \`${ctx.localWorkspaceDir}\`，请按顺序完成以下三个文件操作（path 传相对路径 \`${fileName}\`，fileScope 传 \`"workspace"\`）：`,
-        `1. 调用 write_file 创建 \`${fileName}\`，写入两行内容：第一行 \`title=shellspan-e2e\`，第二行 \`token=${v1Token}\`；`,
-        `2. 调用 read_file 读取 \`${fileName}\`；`,
-        `3. 调用 edit_file 将 \`${fileName}\` 中的 \`token=${v1Token}\` 精确替换为 \`token=${v2Token}\`；`,
-        '全部完成后回复 EDIT_DONE。',
+        `当前项目工作区根目录为 \`${ctx.localWorkspaceDir}\`，请按顺序完成以下三个文件操作（path 传相对路径 \`${fileName}\`）：`,
+        `1. 调用 write_file（precondition 传 \`{"mustNotExist":true}\`）创建 \`${fileName}\`，写入两行内容：第一行 \`title=shellspan-e2e\`，第二行 \`version=${v1Token}\`；`,
+        `2. 调用 read_file 读取 \`${fileName}\` 获取 sha256；`,
+        `3. 调用 edit_file 将 \`${fileName}\` 中的 \`version=${v1Token}\` 精确替换为 \`version=${v2Token}\`；`,
+        '全部完成后直接回复 EDIT_DONE，不要做额外验证。',
       ].join('\n'),
     );
     await session.waitForIdle();
@@ -963,7 +940,7 @@ export const E2E_CASE_RUNNERS: Readonly<Record<string, E2eCaseRunner>> = {
 
     const diskContent = await invokeReadLocalFileText(absPath);
     assertCondition(
-      diskContent.includes('title=shellspan-e2e') && diskContent.includes(`token=${v2Token}`),
+      diskContent.includes('title=shellspan-e2e') && diskContent.includes(`version=${v2Token}`),
       `Unexpected file contents after write/edit: ${diskContent} (failedTools=[${failedTools.join('; ')}])`,
     );
     assertCondition(
@@ -998,13 +975,7 @@ export const E2E_CASE_RUNNERS: Readonly<Record<string, E2eCaseRunner>> = {
       target,
       permissionMode: 'operator',
       executionSurface: 'direct',
-      projectRoot: ctx.localWorkspaceDir,
       bypassLocalSandbox: true,
-      capabilityScope: {
-        toolNames: ['read_file', 'edit_file'],
-        effects: ['none', 'readOnly', 'stateChange'],
-        targetIds: [target.targetId],
-      },
     });
 
     await ctx.ui.submitViaComposer(
