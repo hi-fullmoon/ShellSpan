@@ -122,9 +122,7 @@ impl ModelRequest {
             }
         }
         if has_ephemeral_input_tool || has_historical_receipt {
-            let prefix = if system_prompt.is_empty() {
-                "## Historical tool inputs\n"
-            } else if system_prompt.ends_with("\n\n") {
+            let prefix = if system_prompt.is_empty() || system_prompt.ends_with("\n\n") {
                 "## Historical tool inputs\n"
             } else if system_prompt.ends_with('\n') {
                 "\n## Historical tool inputs\n"
