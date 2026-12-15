@@ -2263,3 +2263,44 @@
             );
         }
     }
+
+    #[tokio::test]
+    async fn completed_turn_semantic_provider_failure_falls_back_to_bounded_extractive_checkpoint()
+    {
+        let (_root, sessions, artifacts) = configured_session();
+        append_simple_turn(&sessions, "turn-1", &"alpha ".repeat(1500));
+        append_simple_turn(&sessions, "turn-2", &"beta ".repeat(1500));
+        let fixture = SemanticFixture::new("invalid");
+        let manager = AgentCompactionManager::with_summarizer(
+            sessions.clone(),
+            artifacts.clone(),
+            Arc::new(semantic_summarizer(fixture)),
+        );
+        let mut budget = surface_budget(&sessions);
+        budget.compaction_threshold_tokens = 1500;
+        budget.compaction_target_tokens = 1000;
+        let outcome = manager
+            .compact(
+                "session",
+                "turn-3",
+                "step-3",
+                None,
+                "budgetPressure",
+                &budget,
+                false,
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sessions.snapshot("session").unwrap().surface.generation, 1);
+        let stored = artifacts
+            .retrieve("session", &outcome.artifact, 2 * 1024 * 1024)
+            .unwrap();
+        let stored: serde_json::Value = serde_json::from_slice(&stored).unwrap();
+        assert!(stored["summaryProvenance"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["fallback"] == "boundedExtractiveCheckpoint"
+                && item["boundary"] == "completedTurn"));
+    }
