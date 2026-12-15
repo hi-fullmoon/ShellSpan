@@ -841,23 +841,24 @@ try {
           const aura = element.parentElement.querySelector('[data-testid="agent-visible-terminal-aura"]');
           const auraStyle = aura ? getComputedStyle(aura) : null;
           const auraBefore = aura ? getComputedStyle(aura, '::before') : null;
+          const auraAfter = aura ? getComputedStyle(aura, '::after') : null;
           const auraShadow = auraStyle ? auraStyle.boxShadow : 'none';
+          const maskImage = auraStyle ? (auraStyle.maskImage || auraStyle.webkitMaskImage || '') : '';
           return {
             borderTopWidth,
             hasRadius: Number.parseFloat(borderRadius) >= 6,
             hasShadow: boxShadow !== 'none',
-            hasFullPaneGradientAura: Boolean(
-              auraBefore?.backgroundImage.includes('linear-gradient')
-              && !auraBefore?.backgroundImage.includes('radial-gradient'),
-            ),
-            hasInsetShadow: auraShadow.includes('inset'),
+            hasPerimeterMask: maskImage.includes('linear-gradient'),
+            hasOrbitShimmer: Boolean(auraAfter?.backgroundImage.includes('conic-gradient')),
+            hasInsetShadow: auraShadow.includes('inset') || Boolean(auraBefore?.boxShadow.includes('inset')),
           };
         });
         assert.deepEqual(await readPillStyle(), {
           borderTopWidth: '1px',
           hasRadius: true,
           hasShadow: true,
-          hasFullPaneGradientAura: true,
+          hasPerimeterMask: true,
+          hasOrbitShimmer: true,
           hasInsetShadow: false,
         });
         await bar.screenshot({ animations: 'disabled', path: `${root}artifacts/tests/terminal-lease/zh-CN-wide.png` });
@@ -866,7 +867,8 @@ try {
           borderTopWidth: '1px',
           hasRadius: true,
           hasShadow: true,
-          hasFeatheredAura: true,
+          hasPerimeterMask: true,
+          hasOrbitShimmer: true,
           hasInsetShadow: false,
         });
         await bar.screenshot({ animations: 'disabled', path: `${root}artifacts/tests/terminal-lease/zh-CN-dark.png` });
@@ -1760,19 +1762,24 @@ try {
         const canvas = createCanvas(workspaceShot.width, workspaceShot.height);
         const ctx = canvas.getContext('2d');
         ctx.drawImage(workspaceShot, 0, 0);
-        const sampleX = Math.round(auraBox.x - hostBox.x + auraBox.width * 0.8);
-        const topY = Math.round(auraBox.y - hostBox.y) + 4;
-        const midY = Math.round(auraBox.y - hostBox.y + auraBox.height * 0.42);
-        const bottomY = Math.round(auraBox.y - hostBox.y + auraBox.height) - 4;
-        const [topR, , topB] = ctx.getImageData(sampleX, topY, 1, 1).data;
-        const [midR, , midB] = ctx.getImageData(sampleX, midY, 1, 1).data;
-        const [bottomR, , bottomB] = ctx.getImageData(sampleX, bottomY, 1, 1).data;
-        const topDelta = topB - topR;
-        const midDelta = midB - midR;
-        const bottomDelta = bottomB - bottomR;
+        const sampleDelta = (x, y) => {
+          const [r, , b] = ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data;
+          return b - r;
+        };
+        const leftX = auraBox.x - hostBox.x;
+        const topY = auraBox.y - hostBox.y;
+        const rightX = leftX + auraBox.width;
+        const bottomY = topY + auraBox.height;
+        const topDelta = sampleDelta(leftX + auraBox.width * 0.8, topY + 4);
+        const bottomDelta = sampleDelta(leftX + auraBox.width * 0.8, bottomY - 4);
+        const leftDelta = sampleDelta(leftX + 4, topY + auraBox.height * 0.78);
+        const rightDelta = sampleDelta(rightX - 4, topY + auraBox.height * 0.5);
+        const centerDelta = sampleDelta(leftX + auraBox.width * 0.8, topY + auraBox.height * 0.5);
         assert.ok(
-          topDelta >= 16 && topDelta > midDelta && midDelta > bottomDelta,
-          `aura-${theme}: top-weighted gradient must soften smoothly downward (deltas=[${topDelta},${midDelta},${bottomDelta}])`,
+          Math.max(topDelta, bottomDelta, leftDelta, rightDelta) >= 14
+          && Math.min(topDelta, bottomDelta, leftDelta, rightDelta) >= 4
+          && centerDelta <= 2,
+          `aura-${theme}: airy multi-hue perimeter halo must glow along edges while keeping center clear (deltas=[top:${topDelta},bottom:${bottomDelta},left:${leftDelta},right:${rightDelta},center:${centerDelta}])`,
         );
       }
       await page.evaluate((sessionId) => {

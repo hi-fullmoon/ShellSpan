@@ -33,7 +33,7 @@
 @keyframes terminal-agent-glow-breathe {
   0%,
   100% {
-    opacity: 0.66;
+    opacity: 0.72;
   }
 
   50% {
@@ -41,11 +41,35 @@
   }
 }
 
-/* Full-pane top-weighted monochrome gradient wash: radiates softly downward
-   from the top lease bar across the terminal with a gentle breathing pulse so
-   the active Agent state aligns with the user's focal area while staying crisp. */
+@keyframes terminal-agent-glow-orbit {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+/* Four-edge airy perimeter light aura: pairs a whisper-light ambient halo with
+   slowly orbiting multi-hue light arcs masked strictly to the inner edges, so
+   the glow reads as emitted light rather than a recessed inner shadow while
+   keeping center terminal text completely crisp. */
 .agent-visible-terminal-aura {
   overflow: hidden;
+  container-type: size;
+  -webkit-mask-image:
+    linear-gradient(to bottom, #000 0, rgb(0 0 0 / 48%) 7px, rgb(0 0 0 / 14%) 17px, rgb(0 0 0 / 3%) 27px, transparent 36px),
+    linear-gradient(to top, #000 0, rgb(0 0 0 / 44%) 6px, rgb(0 0 0 / 12%) 15px, rgb(0 0 0 / 2.5%) 23px, transparent 30px),
+    linear-gradient(to right, #000 0, rgb(0 0 0 / 42%) 6px, rgb(0 0 0 / 12%) 14px, rgb(0 0 0 / 2.5%) 22px, transparent 28px),
+    linear-gradient(to left, #000 0, rgb(0 0 0 / 42%) 6px, rgb(0 0 0 / 12%) 14px, rgb(0 0 0 / 2.5%) 22px, transparent 28px);
+  -webkit-mask-composite: source-over;
+  mask-image:
+    linear-gradient(to bottom, #000 0, rgb(0 0 0 / 48%) 7px, rgb(0 0 0 / 14%) 17px, rgb(0 0 0 / 3%) 27px, transparent 36px),
+    linear-gradient(to top, #000 0, rgb(0 0 0 / 44%) 6px, rgb(0 0 0 / 12%) 15px, rgb(0 0 0 / 2.5%) 23px, transparent 30px),
+    linear-gradient(to right, #000 0, rgb(0 0 0 / 42%) 6px, rgb(0 0 0 / 12%) 14px, rgb(0 0 0 / 2.5%) 22px, transparent 28px),
+    linear-gradient(to left, #000 0, rgb(0 0 0 / 42%) 6px, rgb(0 0 0 / 12%) 14px, rgb(0 0 0 / 2.5%) 22px, transparent 28px);
+  mask-composite: add;
 }
 
 .agent-visible-terminal-aura::before {
@@ -53,13 +77,31 @@
   position: absolute;
   inset: 0;
   will-change: opacity;
-  animation: terminal-agent-glow-breathe 4s ease-in-out infinite;
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--terminal-agent-glow) 15%, transparent) 0%,
-    color-mix(in srgb, var(--terminal-agent-glow) 8.5%, transparent) 38%,
-    color-mix(in srgb, var(--terminal-agent-glow) 3.5%, transparent) 72%,
-    color-mix(in srgb, var(--terminal-agent-glow) 1.5%, transparent) 100%
+  animation: terminal-agent-glow-breathe 4.4s ease-in-out infinite;
+  background: color-mix(in srgb, var(--terminal-agent-glow-highlight) 5.5%, transparent);
+}
+
+.agent-visible-terminal-aura::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 150cqmax;
+  height: 150cqmax;
+  transform: translate(-50%, -50%) rotate(0deg);
+  will-change: transform;
+  animation: terminal-agent-glow-orbit 10s linear infinite;
+  background: conic-gradient(
+    from -40deg,
+    color-mix(in srgb, var(--terminal-agent-glow-highlight) 22%, transparent) 0deg,
+    color-mix(in srgb, var(--terminal-agent-glow) 18%, transparent) 42deg,
+    color-mix(in srgb, var(--terminal-agent-glow-accent) 16%, transparent) 84deg,
+    transparent 138deg,
+    transparent 190deg,
+    color-mix(in srgb, var(--terminal-agent-glow-secondary) 14%, transparent) 236deg,
+    color-mix(in srgb, var(--terminal-agent-glow-highlight) 18%, transparent) 278deg,
+    transparent 326deg,
+    color-mix(in srgb, var(--terminal-agent-glow-highlight) 22%, transparent) 360deg
   );
 }
 
@@ -71,19 +113,32 @@
 }
 
 [data-theme='dark'] .agent-visible-terminal-aura::before {
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--terminal-agent-glow) 17%, transparent) 0%,
-    color-mix(in srgb, var(--terminal-agent-glow) 9.5%, transparent) 38%,
-    color-mix(in srgb, var(--terminal-agent-glow) 4%, transparent) 72%,
-    color-mix(in srgb, var(--terminal-agent-glow) 1.5%, transparent) 100%
+  background: color-mix(in srgb, var(--terminal-agent-glow) 10%, transparent);
+}
+
+[data-theme='dark'] .agent-visible-terminal-aura::after {
+  background: conic-gradient(
+    from -40deg,
+    color-mix(in srgb, var(--terminal-agent-glow-highlight) 28%, transparent) 0deg,
+    color-mix(in srgb, var(--terminal-agent-glow) 24%, transparent) 42deg,
+    color-mix(in srgb, var(--terminal-agent-glow-accent) 22%, transparent) 84deg,
+    transparent 138deg,
+    transparent 190deg,
+    color-mix(in srgb, var(--terminal-agent-glow-secondary) 19%, transparent) 236deg,
+    color-mix(in srgb, var(--terminal-agent-glow-highlight) 24%, transparent) 278deg,
+    transparent 326deg,
+    color-mix(in srgb, var(--terminal-agent-glow-highlight) 28%, transparent) 360deg
   );
 }
 
 @media (prefers-reduced-motion: reduce) {
   .agent-visible-terminal-aura::before {
     animation: none;
-    opacity: 0.85;
+    opacity: 0.88;
+  }
+
+  .agent-visible-terminal-aura::after {
+    animation: none;
   }
 }
 

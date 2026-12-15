@@ -335,38 +335,46 @@ describe('TerminalPane', () => {
     expect(screen.getByTestId('agent-visible-terminal-aura'))
       .toHaveClass('agent-visible-terminal-aura', 'pointer-events-none', 'absolute', 'inset-0');
     const lightAuraBlock = terminalCss.match(/(?:^|\n)\.agent-visible-terminal-aura\s*\{[^}]+\}/)?.[0] ?? '';
-    const lightGradientBlock = Array.from(terminalCss.matchAll(/(?:^|\n)\.agent-visible-terminal-aura::before\s*\{[^}]+\}/g), (m) => m[0]).join('\n');
-    const darkGradientBlock = terminalCss.match(/\[data-theme='dark'\]\s+\.agent-visible-terminal-aura::before\s*\{[^}]+\}/)?.[0] ?? '';
-    const secondaryLayerBlock = terminalCss.match(/\.agent-visible-terminal-aura::after\s*\{[^}]+\}/)?.[0] ?? '';
+    const lightBeforeBlock = terminalCss.match(/(?:^|\n)\.agent-visible-terminal-aura::before\s*\{[^}]+\}/)?.[0] ?? '';
+    const lightAfterBlock = terminalCss.match(/(?:^|\n)\.agent-visible-terminal-aura::after\s*\{[^}]+\}/)?.[0] ?? '';
+    const darkBeforeBlock = terminalCss.match(/\[data-theme='dark'\]\s+\.agent-visible-terminal-aura::before\s*\{[^}]+\}/)?.[0] ?? '';
+    const darkAfterBlock = terminalCss.match(/\[data-theme='dark'\]\s+\.agent-visible-terminal-aura::after\s*\{[^}]+\}/)?.[0] ?? '';
     const breatheKeyframes = terminalCss.match(/@keyframes\s+terminal-agent-glow-breathe\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const extractGlowMixPercents = (block: string) => Array.from(
-      block.matchAll(/var\(--terminal-agent-glow\)\s+([\d.]+)%/g),
-      (match) => Number(match[1]),
+    const orbitKeyframes = terminalCss.match(/@keyframes\s+terminal-agent-glow-orbit\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const reducedMotionBlock = terminalCss.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.agent-visible-terminal-aura::before[\s\S]*?\n\}/)?.[0] ?? '';
+    const extractBaseGlowPercent = (block: string) => Number(
+      block.match(/background:\s*color-mix\(in srgb,\s*var\(--terminal-agent-glow(?:-[a-z]+)?\)\s+([\d.]+)%/)?.[1] ?? 0,
     );
     expect(lightAuraBlock).not.toContain('box-shadow');
     expect(lightAuraBlock).not.toContain('border');
-    expect(secondaryLayerBlock).toBe('');
-    expect(lightGradientBlock).toContain('linear-gradient');
-    expect(lightGradientBlock).toContain('to bottom');
-    expect(lightGradientBlock).not.toContain('radial-gradient');
-    expect(darkGradientBlock).toContain('linear-gradient');
-    expect(darkGradientBlock).toContain('to bottom');
-    expect(darkGradientBlock).not.toContain('radial-gradient');
-    expect(lightGradientBlock).toContain('terminal-agent-glow-breathe');
+    expect(lightAuraBlock).toContain('container-type: size');
+    expect(lightAuraBlock).toContain('mask-image:');
+    expect(lightAuraBlock).toContain('-webkit-mask-image:');
+    expect(lightAuraBlock).toContain('to bottom');
+    expect(lightAuraBlock).toContain('to top');
+    expect(lightAuraBlock).toContain('to right');
+    expect(lightAuraBlock).toContain('to left');
+    expect(lightBeforeBlock).toContain('terminal-agent-glow-breathe');
+    expect(lightBeforeBlock).not.toContain('box-shadow');
+    expect(lightBeforeBlock).not.toContain('border');
+    expect(darkBeforeBlock).not.toContain('box-shadow');
+    expect(darkBeforeBlock).not.toContain('border');
+    expect(lightAfterBlock).toContain('conic-gradient');
+    expect(lightAfterBlock).toContain('terminal-agent-glow-orbit');
+    expect(lightAfterBlock).toContain('--terminal-agent-glow-highlight');
+    expect(lightAfterBlock).toContain('--terminal-agent-glow-accent');
+    expect(darkAfterBlock).toContain('conic-gradient');
     expect(breatheKeyframes).toContain('opacity:');
-    expect(breatheKeyframes).not.toContain('translate3d(');
-    const lightMixes = extractGlowMixPercents(lightGradientBlock);
-    const darkMixes = extractGlowMixPercents(darkGradientBlock);
-    expect(lightMixes.length).toBeGreaterThanOrEqual(4);
-    expect(darkMixes.length).toBeGreaterThanOrEqual(4);
-    expect(lightMixes[0]).toBeGreaterThan(lightMixes[lightMixes.length - 1]);
-    expect(darkMixes[0]).toBeGreaterThan(darkMixes[darkMixes.length - 1]);
-    expect(lightMixes[lightMixes.length - 1]).toBeGreaterThan(0);
-    expect(darkMixes[darkMixes.length - 1]).toBeGreaterThan(0);
-    expect(Math.max(...lightMixes)).toBeGreaterThanOrEqual(12);
-    expect(Math.max(...lightMixes)).toBeLessThanOrEqual(20);
-    expect(Math.max(...darkMixes)).toBeGreaterThanOrEqual(14);
-    expect(Math.max(...darkMixes)).toBeLessThanOrEqual(22);
+    expect(orbitKeyframes).toContain('rotate(360deg)');
+    expect(reducedMotionBlock).toContain('.agent-visible-terminal-aura::before');
+    expect(reducedMotionBlock).toContain('.agent-visible-terminal-aura::after');
+    const lightBasePercent = extractBaseGlowPercent(lightBeforeBlock);
+    const darkBasePercent = extractBaseGlowPercent(darkBeforeBlock);
+    expect(lightBasePercent).toBeGreaterThanOrEqual(3);
+    expect(lightBasePercent).toBeLessThanOrEqual(8);
+    expect(darkBasePercent).toBeGreaterThanOrEqual(8);
+    expect(darkBasePercent).toBeLessThanOrEqual(16);
+    expect(darkBasePercent).toBeGreaterThan(lightBasePercent);
     expect(bar).not.toHaveTextContent('[Agent] $ echo [REDACTED]');
     expect(screen.getByRole('button', { name: 'terminal.agentLease.takeover' }))
       .toHaveAttribute('data-slot', 'button');
