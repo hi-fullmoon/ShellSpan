@@ -7,16 +7,18 @@ enum Command {
     Fence(mpsc::SyncSender<Result<(), String>>),
 }
 
-/// A single ordered disk writer per request. Producers run on blocking workers;
-/// bounded sends never occupy Tokio's async scheduler threads.
+/// A single ordered disk writer per request. Producers push batches through a
+/// non-blocking channel so async model streaming never occupies a blocking
+/// worker thread, while `fence()` enforces strict persistence ordering before
+/// step settlement, retry, or tool dispatch.
 pub(super) struct StreamWriter {
-    sender: mpsc::SyncSender<Command>,
+    sender: mpsc::Sender<Command>,
     error: Arc<Mutex<Option<String>>>,
 }
 
 impl StreamWriter {
     pub(super) fn new(sessions: AgentSessionStore, session_id: String) -> Result<Self, String> {
-        let (sender, receiver) = mpsc::sync_channel(2);
+        let (sender, receiver) = mpsc::channel();
         let error = Arc::new(Mutex::new(None));
         let failure = Arc::clone(&error);
         std::thread::Builder::new()
