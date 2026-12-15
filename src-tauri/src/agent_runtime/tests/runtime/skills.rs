@@ -1595,7 +1595,11 @@ async fn skill_proposal_create_revise_save_conflict_remote_downgrade_and_redacti
     let reported_path = saved_result.1["savedPath"]
         .as_str()
         .expect("propose_skill savedPath");
-    assert!(reported_path.ends_with("skills/deploy-orders/SKILL.md"));
+    assert!(std::path::Path::new(reported_path).ends_with(
+        std::path::Path::new("skills")
+            .join("deploy-orders")
+            .join("SKILL.md")
+    ));
     assert!(saved_result.0.contains(reported_path));
 
     // Immediately visible in list_skills with origin == User and model_invocable == false.
