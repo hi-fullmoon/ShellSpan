@@ -156,6 +156,8 @@ async fn run_with_deadline(
                 }],
                 tools: vec![],
                 tool_choice: Default::default(),
+                prompt_cache_key: None,
+                ephemeral_tail_messages: 0,
             },
             token,
             Arc::new(DiscardOutput),

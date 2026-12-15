@@ -194,7 +194,10 @@ impl ModelAdapter for AnthropicMessagesAdapter {
                     "MISSING_CREDENTIAL",
                 )
             })?;
-        let messages = encode_messages(&request.messages)?;
+        let messages = encode_messages_with_cache_breakpoint(
+            &request.messages,
+            request.ephemeral_tail_messages,
+        )?;
         let mut body = build_anthropic_request_body(
             &self.http.provider.model,
             resolved.output_token_budget(),
@@ -305,11 +308,10 @@ fn build_anthropic_request_body(
     model: &str,
     max_tokens: u64,
     system_prompt: &str,
-    mut messages: Vec<Value>,
+    messages: Vec<Value>,
     tools: &[ModelToolDefinition],
     tool_choice: ModelToolChoice,
 ) -> Value {
-    attach_message_cache_breakpoint(&mut messages);
     let mut body = json!({
         "model": model,
         "max_tokens": max_tokens,
@@ -375,17 +377,15 @@ fn redacted_blocks(metadata: Option<&Value>, key: &str) -> Vec<Value> {
         .collect()
 }
 
-pub(in crate::llm) fn encode_messages(
+fn encode_messages_into(
+    output: &mut Vec<Value>,
     messages: &[ModelMessage],
-) -> Result<Vec<Value>, NormalizedModelError> {
-    let mut output = Vec::new();
+) -> Result<(), NormalizedModelError> {
     for message in messages {
         match message {
-            ModelMessage::User { content } => append_message(
-                &mut output,
-                "user",
-                vec![json!({"type":"text","text":content})],
-            ),
+            ModelMessage::User { content } => {
+                append_message(output, "user", vec![json!({"type":"text","text":content})])
+            }
             ModelMessage::UserImages {
                 content, data_urls, ..
             } => {
@@ -396,7 +396,7 @@ pub(in crate::llm) fn encode_messages(
                 if !content.trim().is_empty() {
                     blocks.push(json!({"type":"text","text":content}));
                 }
-                append_message(&mut output, "user", blocks);
+                append_message(output, "user", blocks);
             }
             ModelMessage::Tool {
                 call_id,
@@ -404,7 +404,7 @@ pub(in crate::llm) fn encode_messages(
                 content,
                 ..
             } => append_message(
-                &mut output,
+                output,
                 "user",
                 vec![json!({
                     "type":"tool_result",
@@ -455,10 +455,43 @@ pub(in crate::llm) fn encode_messages(
                     .as_ref()
                     .and_then(|value| value.get("response"));
                 blocks.extend(redacted_blocks(response, "redactedThinkingTail"));
-                append_message(&mut output, "assistant", blocks);
+                append_message(output, "assistant", blocks);
             }
         }
     }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(in crate::llm) fn encode_messages(
+    messages: &[ModelMessage],
+) -> Result<Vec<Value>, NormalizedModelError> {
+    let mut output = Vec::new();
+    encode_messages_into(&mut output, messages)?;
+    if output
+        .last()
+        .and_then(|message| message.get("role"))
+        .and_then(Value::as_str)
+        != Some("user")
+    {
+        return Err(coded_error(
+            NormalizedModelErrorKind::Protocol,
+            "Anthropic Messages history must end with a user message",
+            "HISTORY_INCOMPATIBLE",
+        ));
+    }
+    Ok(output)
+}
+
+fn encode_messages_with_cache_breakpoint(
+    messages: &[ModelMessage],
+    ephemeral_tail_messages: usize,
+) -> Result<Vec<Value>, NormalizedModelError> {
+    let durable_len = messages.len().saturating_sub(ephemeral_tail_messages);
+    let mut output = Vec::new();
+    encode_messages_into(&mut output, &messages[..durable_len])?;
+    attach_message_cache_breakpoint(&mut output);
+    encode_messages_into(&mut output, &messages[durable_len..])?;
     if output
         .last()
         .and_then(|message| message.get("role"))

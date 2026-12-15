@@ -222,6 +222,7 @@ impl ModelAdapter for ResponsesAdapter {
             &request.system_prompt,
             &request.messages,
             false,
+            request.prompt_cache_key.as_deref(),
         );
         crate::llm::catalog::apply_reasoning(
             &mut body,
@@ -287,6 +288,7 @@ fn build_responses_request_body(
     system_prompt: &str,
     messages: &[ModelMessage],
     store: bool,
+    prompt_cache_key: Option<&str>,
 ) -> Value {
     // Only chain via `previous_response_id` when server-side storage is enabled;
     // with `store: false`, prior responses are not persisted and chaining fails with 400/404.
@@ -304,6 +306,9 @@ fn build_responses_request_body(
     });
     if let Some(previous_response_id) = previous_response_id {
         body["previous_response_id"] = json!(previous_response_id);
+    }
+    if let Some(key) = prompt_cache_key.filter(|value| !value.trim().is_empty()) {
+        body["prompt_cache_key"] = json!(key);
     }
     body
 }
@@ -858,12 +863,25 @@ mod tests {
                 content: "next".into(),
             },
         ];
-        let stateless = build_responses_request_body("gpt-5", "sys", &messages, false);
+        let stateless = build_responses_request_body("gpt-5", "sys", &messages, false, None);
         assert_eq!(stateless["store"], json!(false));
         assert!(stateless.get("previous_response_id").is_none());
+        assert!(stateless.get("prompt_cache_key").is_none());
         assert_eq!(stateless["input"].as_array().map(Vec::len), Some(3));
 
-        let stateful = build_responses_request_body("gpt-5", "sys", &messages, true);
+        let cached = build_responses_request_body(
+            "gpt-5",
+            "sys",
+            &messages,
+            false,
+            Some("shellspan:0123456789abcdef"),
+        );
+        assert_eq!(
+            cached["prompt_cache_key"],
+            json!("shellspan:0123456789abcdef")
+        );
+
+        let stateful = build_responses_request_body("gpt-5", "sys", &messages, true, None);
         assert_eq!(stateful["store"], json!(true));
         assert_eq!(stateful["previous_response_id"], json!("resp_123"));
         assert_eq!(stateful["input"].as_array().map(Vec::len), Some(1));

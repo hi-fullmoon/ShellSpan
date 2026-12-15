@@ -173,6 +173,8 @@ fn request_output_budget_preserves_user_context_and_model_capacity() {
         }],
         tools: vec![],
         tool_choice: Default::default(),
+        prompt_cache_key: None,
+        ephemeral_tail_messages: 0,
     };
     let automatic = crate::agent_runtime::estimate_model_surface_budget(&config, &request).unwrap();
     assert_eq!(automatic.output_reserve_tokens, 16_384);
@@ -222,6 +224,7 @@ fn request_output_budget_preserves_user_context_and_model_capacity() {
             )])),
             model_overrides: None,
             defaults: None,
+            fallback_selection: None,
             retry_policy: Default::default(),
             timeouts: Default::default(),
         },
@@ -324,6 +327,8 @@ fn request_budgets_follow_each_user_capacity_and_output_allowance() {
         messages: vec![],
         tools: vec![],
         tool_choice: Default::default(),
+        prompt_cache_key: None,
+        ephemeral_tail_messages: 0,
     };
     for (context, output, safety, usable, threshold, target) in [
         (16_000, 8_192, 1_024, 6_784, 5_766, 4_070),
@@ -394,6 +399,8 @@ fn minimax_capacity_override_must_leave_a_usable_input_budget() {
         messages: vec![],
         tools: vec![],
         tool_choice: Default::default(),
+        prompt_cache_key: None,
+        ephemeral_tail_messages: 0,
     };
     for output in [128_000, 121_600, 121_599] {
         definition.max_output_tokens = output;
@@ -430,6 +437,8 @@ fn smaller_context_requires_a_fitting_request_budget_without_changing_model_capa
         messages: vec![],
         tools: vec![],
         tool_choice: Default::default(),
+        prompt_cache_key: None,
+        ephemeral_tail_messages: 0,
     };
     for output in [Some(131_072), Some(60_800)] {
         definition.request_output_tokens = output;
@@ -539,6 +548,8 @@ fn budgets_use_exact_same_output_context_and_per_model_image_estimate() {
             data_urls: vec![],
         }],
         tool_choice: Default::default(),
+        prompt_cache_key: None,
+        ephemeral_tail_messages: 0,
     };
     let budget = crate::agent_runtime::estimate_model_surface_budget(&p, &request).unwrap();
     assert_eq!(budget.context_window, 128000);
@@ -572,6 +583,8 @@ async fn unsupported_tool_capability_is_rejected_before_connecting() {
         messages: vec![],
         tools: crate::agent_runtime::default_model_tools(),
         tool_choice: Default::default(),
+        prompt_cache_key: None,
+        ephemeral_tail_messages: 0,
     };
     let error = adapter
         .stream(
@@ -609,6 +622,8 @@ fn unknown_tool_capability_passes_transport_validation() {
         messages: vec![],
         tools: crate::agent_runtime::default_model_tools(),
         tool_choice: Default::default(),
+        prompt_cache_key: None,
+        ephemeral_tail_messages: 0,
     };
     assert!(!request.tools.is_empty());
     assert_eq!(
@@ -634,6 +649,7 @@ fn unknown_tool_capability_passes_transport_validation() {
             )])),
             model_overrides: None,
             defaults: None,
+            fallback_selection: None,
             retry_policy: Default::default(),
             timeouts: Default::default(),
         },

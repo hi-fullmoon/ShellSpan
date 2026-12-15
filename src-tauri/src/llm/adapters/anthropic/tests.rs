@@ -87,6 +87,8 @@
             }],
             tools: Vec::new(),
             tool_choice: Default::default(),
+            prompt_cache_key: None,
+            ephemeral_tail_messages: 0,
         }
     }
 
@@ -228,6 +230,8 @@
                 },
             ],
             tool_choice: Default::default(),
+            prompt_cache_key: None,
+            ephemeral_tail_messages: 0,
         };
         let sink = Arc::new(Sink::default());
         let response = adapter
@@ -712,4 +716,70 @@
             replay.blocks[0]["redactedThinkingBefore"],
             json!([{"data": "opaque-redacted"}])
         );
+    }
+
+    #[tokio::test]
+    async fn ephemeral_tail_messages_leave_cache_breakpoint_on_last_durable_block() {
+        let events = vec![
+            json!({"type":"message_start","message":{"id":"msg_ephemeral_cache","type":"message","role":"assistant","content":[],"model":"claude-sonnet-5","stop_reason":null,"usage":{"input_tokens":10,"output_tokens":1}}}),
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}),
+            json!({"type":"content_block_stop","index":0}),
+            json!({"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":2}}),
+            json!({"type":"message_stop"}),
+        ];
+        let (base_url, server) = serve(sse(&events));
+        let adapter = AnthropicMessagesAdapter {
+            http: HttpConfig {
+                client: build_streaming_client().unwrap(),
+                provider: anthropic_provider(base_url),
+                api_key: Some("stage-e-secret".into()),
+                timeouts: ModelTimeoutPolicy::default(),
+                limiter: None,
+            },
+        };
+        let mut request = basic_request();
+        request.messages = vec![
+            ModelMessage::User {
+                content: "inspect host".into(),
+            },
+            ModelMessage::Assistant {
+                content: vec![ModelContentBlock::ToolCall {
+                    call: ModelToolCall {
+                        call_id: "call-1".into(),
+                        provider_call_id: Some("toolu_1".into()),
+                        name: "read_file".into(),
+                        arguments: json!({"path": "Cargo.toml"}),
+                    },
+                }],
+                replay: None,
+                native_replay: None,
+            },
+            ModelMessage::Tool {
+                call_id: "call-1".into(),
+                provider_call_id: Some("toolu_1".into()),
+                name: "read_file".into(),
+                content: "{\"ok\":true}".into(),
+            },
+            ModelMessage::User {
+                content: "Runtime step reminder: step 2 of 50".into(),
+            },
+        ];
+        request.ephemeral_tail_messages = 1;
+        adapter
+            .stream(request, CancellationToken::new(), Arc::new(Sink::default()))
+            .await
+            .unwrap();
+        let wire = String::from_utf8(server.join().unwrap()).unwrap();
+        let (_, body) = wire.split_once("\r\n\r\n").unwrap();
+        let body: Value = serde_json::from_str(body).unwrap();
+        let last_user_blocks = body["messages"][2]["content"].as_array().unwrap();
+        assert_eq!(last_user_blocks.len(), 2);
+        assert_eq!(last_user_blocks[0]["type"], json!("tool_result"));
+        assert_eq!(
+            last_user_blocks[0]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
+        assert_eq!(last_user_blocks[1]["type"], json!("text"));
+        assert!(last_user_blocks[1].get("cache_control").is_none());
     }

@@ -78,9 +78,11 @@ pub(super) fn spawn(sessions: AgentSessionStore, entry: Arc<AgentEntry>, submiss
                 }],
                 tools: vec![],
                 tool_choice: Default::default(),
+                prompt_cache_key: None,
+                ephemeral_tail_messages: 0,
             };
             preparation_entry
-                .prepare_model()
+                .prepare_utility_model()
                 .ok()?
                 .prepare_request(request, "session-title", &preparation_token)
                 .ok()

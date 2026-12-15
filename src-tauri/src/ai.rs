@@ -45,6 +45,10 @@ pub(crate) struct SaveRouteDocumentInput {
     routes: Vec<crate::llm::routes::ProviderRoute>,
     #[serde(default)]
     default_selection: Option<crate::llm::routes::ModelSelection>,
+    #[serde(default)]
+    utility_selection: Option<crate::llm::routes::ModelSelection>,
+    #[serde(default)]
+    clear_utility_selection: bool,
     expected_revision: u64,
     #[serde(default)]
     secrets: BTreeMap<String, String>,
@@ -55,11 +59,19 @@ pub(crate) fn ai_save_routes(
     runtime: State<'_, crate::llm::runtime::LlmRuntime>,
     input: SaveRouteDocumentInput,
 ) -> Result<crate::llm::routes::RouteSnapshot, String> {
+    let utility_selection = if input.clear_utility_selection {
+        None
+    } else if input.utility_selection.is_some() {
+        input.utility_selection
+    } else {
+        runtime.routes.snapshot()?.utility_selection.clone()
+    };
     Ok(runtime
         .routes
-        .save(
+        .save_with_utility(
             input.routes,
             input.default_selection,
+            utility_selection,
             input.expected_revision,
             input.secrets,
         )?
