@@ -156,6 +156,26 @@
   justify-content: flex-end;
 }
 
+.ai-empty-quick-action {
+  background: color-mix(in srgb, var(--foreground) 3.5%, transparent);
+  color: var(--ai-text-secondary);
+  box-shadow: inset 0 0 0 0.5px var(--ai-border-subtle);
+  transition:
+    background-color var(--ai-transition-duration-fast) var(--ai-ease-in-out),
+    color var(--ai-transition-duration-fast) var(--ai-ease-in-out),
+    box-shadow var(--ai-transition-duration-fast) var(--ai-ease-in-out);
+}
+
+.ai-empty-quick-action:is(:hover, :focus-visible):not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 7.5%, transparent);
+  color: var(--ai-text);
+  box-shadow: inset 0 0 0 0.5px var(--ai-border-soft);
+}
+
+.ai-empty-quick-action:active:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 11%, transparent);
+}
+
 .ai-active-tasks-trigger {
   background: transparent;
   color: var(--ai-text);

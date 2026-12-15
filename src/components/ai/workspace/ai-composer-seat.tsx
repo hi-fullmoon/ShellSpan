@@ -62,6 +62,7 @@ export interface AiComposerSeatProps extends ComposerHistoryProps {
   readonly imageBusy?: boolean;
   readonly imageLocked?: boolean;
   readonly phase: 'hero' | 'active';
+  readonly heroQuickActions?: React.ReactNode;
   readonly status: AiSessionStatus;
   readonly defaultDraft?: string;
   readonly draft?: string;
@@ -135,6 +136,7 @@ export function AiComposerSeat({
   sessions, sessionsLoading, sessionsError, currentSessionId, onRefreshSessions, onReadSession,
   imageControls, onPasteImages, hasImages = false, imageBusy = false, imageLocked = false,
   phase,
+  heroQuickActions,
   status,
   defaultDraft = '',
   draft: controlledDraft,
@@ -889,6 +891,7 @@ export function AiComposerSeat({
           </AiCompletionPopover>
         </div>
       )}
+      {phase === 'hero' && inputExpanded && heroQuickActions}
       {inputExpanded && <p className="m-0 shrink-0 text-center text-[11px] leading-4 text-muted-foreground" data-slot="ai-composer-disclaimer">
         {t('ai.workspace.composerDisclaimer')}
       </p>}

@@ -103,10 +103,10 @@ describe('AiApprovalPanel diff preview and reject with note', () => {
 });
 
 describe('AiEmptyHero quick skill chips', () => {
-  it('shows quick operations skills in agent empty state and inserts skill into draft', async () => {
+  it('shows quick operations skill pills below the composer in agent empty state without decorative icons', async () => {
     const user = userEvent.setup();
     const onDraftChange = vi.fn();
-    render(
+    const { container } = render(
       <AiWorkspaceRoot
         mode="agent"
         scope="terminal"
@@ -116,6 +116,21 @@ describe('AiEmptyHero quick skill chips', () => {
         onDraftChange={onDraftChange}
       />,
     );
+    const group = container.querySelector('[data-slot="ai-empty-hero-actions"]');
+    const inputAnchor = container.querySelector('.ai-composer-input-anchor');
+    const disclaimer = container.querySelector('[data-slot="ai-composer-disclaimer"]');
+    expect(group).toBeInTheDocument();
+    expect(inputAnchor?.nextElementSibling).toBe(group);
+    expect(group?.nextElementSibling).toBe(disclaimer);
+    expect(container.querySelector('[data-slot="ai-empty-hero"] [data-slot="ai-empty-hero-actions"]')).toBeNull();
+
+    const buttons = Array.from(group?.querySelectorAll('button') ?? []);
+    expect(buttons).toHaveLength(4);
+    for (const button of buttons) {
+      expect(button).toHaveClass('ai-empty-quick-action', 'rounded-full', 'h-7');
+      expect(button.querySelector('svg')).toBeNull();
+    }
+
     const chip = screen.getByRole('button', { name: 'System status' });
     expect(chip).toBeVisible();
     await user.click(chip);

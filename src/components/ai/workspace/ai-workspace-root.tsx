@@ -33,7 +33,7 @@ import type { AppSection } from '@/types';
 import { AiComposerSeat } from './ai-composer-seat';
 import type { ComposerEditorHandle } from './ai-composer-editor';
 import { useFirstSubmitTransition } from './use-first-submit-transition';
-import { AiEmptyHero, type AiEmptyHeroQuickAction } from './ai-empty-hero';
+import { AiEmptyHero, AiEmptyQuickActions, type AiEmptyHeroQuickAction } from './ai-empty-hero';
 import { AiConversation } from './ai-conversation';
 import { AiTurnRollbackContext } from './ai-turn-changes-summary';
 import { builtinSkills } from '@/lib/ai/builtin-skills';
@@ -1114,9 +1114,6 @@ export function AiWorkspaceRoot({
               icon={surfaceMode === 'ask'
                 ? <MessageCircleQuestionIcon />
                 : <ShellSpanGlyph />}
-              quickActions={quickHeroActions}
-              quickActionsLabel={t('agent.emptyQuickSkills')}
-              onSelectQuickAction={handleSelectHeroQuickAction}
             />
           ) : (
             <AiFailureRecoveryContext.Provider value={failureRecoveryContextValue}>
@@ -1246,6 +1243,13 @@ export function AiWorkspaceRoot({
           imageBusy={imageBusy}
           imageLocked={imageLocked}
           phase={hero ? 'hero' : 'active'}
+          heroQuickActions={hero && quickHeroActions.length > 0 ? (
+            <AiEmptyQuickActions
+              actions={quickHeroActions}
+              label={t('agent.emptyQuickSkills')}
+              onSelect={handleSelectHeroQuickAction}
+            />
+          ) : undefined}
           status={historicalComposerDisplay ? 'idle' : status}
           draft={draft}
           defaultDraft={defaultDraft}
