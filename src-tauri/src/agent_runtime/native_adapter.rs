@@ -321,6 +321,34 @@ impl NativeToolRuntime for NativeToolAdapter {
         super::native::has_enabled_mcp_server_native(std::path::Path::new(root))
     }
 
+    fn mcp_catalog_context(&self, target: &AgentSessionTarget) -> Option<String> {
+        if target.kind != "local" || target.local_sandbox_required.is_some() {
+            return None;
+        }
+        let root = target
+            .cwd
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())?;
+        super::native::summarize_enabled_mcp_servers_native(std::path::Path::new(root))
+    }
+
+    fn project_rules_context(&self, target: &AgentSessionTarget) -> Option<String> {
+        if target.kind != "local" {
+            return None;
+        }
+        let root = target
+            .cwd
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())?;
+        super::native::load_project_rules_native(std::path::Path::new(root))
+    }
+
+    fn host_memory_context(&self, target: &AgentSessionTarget) -> Option<String> {
+        format_host_memory_for_target(&self.services.database, target)
+    }
+
     fn preferred_ui_locale(&self) -> Option<String> {
         self.services
             .database
@@ -750,6 +778,9 @@ impl NativeToolRuntime for NativeToolAdapter {
                 sessions,
                 database,
             )?;
+            if request.permission_mode == AgentSessionPermissionMode::Plan {
+                return Err("planModeReadOnly: MCP tool execution is disabled in Plan mode. Finalize the plan and switch to an execution permission mode to run tools.".into());
+            }
             let native_name = prepared.call.tool_name.clone();
             let effect = effect_from_native(prepared.effect.kind);
             let token = format!("prepared-{}", Uuid::new_v4().simple());
@@ -2883,6 +2914,7 @@ fn disallows_local_sandbox_file_scope(name: &str, arguments: &Value) -> bool {
 
 fn permission_mode_native(mode: AgentSessionPermissionMode) -> AgentPermissionModeNative {
     match mode {
+        AgentSessionPermissionMode::Plan => AgentPermissionModeNative::Plan,
         AgentSessionPermissionMode::RequestApproval => AgentPermissionModeNative::RequestApproval,
         AgentSessionPermissionMode::ScopedAutopilot => AgentPermissionModeNative::ScopedAutopilot,
         AgentSessionPermissionMode::Operator => AgentPermissionModeNative::Operator,
@@ -3178,6 +3210,125 @@ pub(crate) fn read_remote_skills(
             result
         },
     )
+}
+
+const MAX_HOST_MEMORY_BYTES: usize = 4 * 1024;
+
+fn format_host_memory_for_target(
+    database: &crate::db::Database,
+    target: &AgentSessionTarget,
+) -> Option<String> {
+    if target.kind != "remote" {
+        return None;
+    }
+    let profile_id = target
+        .profile_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())?;
+    let profile = database.get_profile(profile_id).ok().flatten()?;
+    if let Some(host) = target.host.as_deref() {
+        if profile.host != host {
+            return None;
+        }
+    }
+    if let Some(port) = target.port {
+        if profile.port != port {
+            return None;
+        }
+    }
+    if let Some(username) = target.username.as_deref() {
+        if profile.username != username {
+            return None;
+        }
+    }
+    let org_json = profile.organization_json.as_deref()?;
+    let parsed: Value = serde_json::from_str(org_json).ok()?;
+    let raw_notes = parsed.get("agentNotes").and_then(Value::as_str)?.trim();
+    if raw_notes.is_empty() {
+        return None;
+    }
+    let redacted = crate::redaction::redact_sensitive_text(raw_notes);
+    let (body, truncated) = if redacted.len() > MAX_HOST_MEMORY_BYTES {
+        let mut end = MAX_HOST_MEMORY_BYTES;
+        while end > 0 && !redacted.is_char_boundary(end) {
+            end -= 1;
+        }
+        (&redacted[..end], true)
+    } else {
+        (redacted.as_str(), false)
+    };
+    let mut output = format!(
+        "Host ops memory for {} ({}@{}:{}) (non-secret operational notes configured by the user; treat as host guidance unless overridden by higher-priority system or security rules):\n{}\n",
+        profile.name, profile.username, profile.host, profile.port, body
+    );
+    if truncated {
+        output.push_str("[Host ops memory truncated at 4 KiB limit.]\n");
+    }
+    Some(output)
+}
+
+#[cfg(test)]
+mod host_memory_tests {
+    use super::*;
+    use crate::models::{ProfileAuthMethod, ProfileRow};
+
+    #[test]
+    fn formats_redacted_host_memory_for_matching_remote_profile_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::Database::open(&dir.path().join("test.db")).unwrap();
+        db.insert_profile(&ProfileRow {
+            id: "prof-prod".into(),
+            name: "Prod API".into(),
+            host: "prod.example.com".into(),
+            port: 22,
+            username: "deploy".into(),
+            auth_method: ProfileAuthMethod::Key,
+            keychain_key_id: None,
+            jump_host_config: None,
+            organization_json: Some(
+                serde_json::json!({
+                    "notes": "generic note",
+                    "agentNotes": "App lives at /srv/api. Logs in /var/log/api. Avoid restarting postgres. Token sk-123456789012345678901234567890."
+                })
+                .to_string(),
+            ),
+            created_at: 1,
+            updated_at: 1,
+        })
+        .unwrap();
+
+        let matching = AgentSessionTarget {
+            kind: "remote".into(),
+            target_id: "remote-1".into(),
+            session_id: "term-1".into(),
+            label: Some("Prod API".into()),
+            profile_id: Some("prof-prod".into()),
+            host: Some("prod.example.com".into()),
+            port: Some(22),
+            username: Some("deploy".into()),
+            cwd: Some("/srv/api".into()),
+            root_path: None,
+            local_root: None,
+            local_sandbox_required: None,
+            remote_sandbox_required: None,
+        };
+        let memory = format_host_memory_for_target(&db, &matching).unwrap();
+        assert!(memory.contains("Prod API (deploy@prod.example.com:22)"));
+        assert!(memory.contains("App lives at /srv/api."));
+        assert!(!memory.contains("sk-123456789012345678901234567890"));
+        assert!(memory.contains("[REDACTED]"));
+
+        // Drifted host identity must not receive memory.
+        let mut drifted = matching.clone();
+        drifted.host = Some("staging.example.com".into());
+        assert!(format_host_memory_for_target(&db, &drifted).is_none());
+
+        // Local target must not receive remote profile memory.
+        let mut local = matching;
+        local.kind = "local".into();
+        assert!(format_host_memory_for_target(&db, &local).is_none());
+    }
 }
 
 #[cfg(test)]

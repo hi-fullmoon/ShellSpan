@@ -1,15 +1,18 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::process::{Child, Command, Stdio};
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::keychain::{CredentialManager, MCP_CREDENTIAL_SERVICE};
 use crate::redaction::{redact_json_value, redact_sensitive_text};
@@ -20,13 +23,22 @@ const MAX_TOOLS: usize = 256;
 const MAX_SCHEMA_BYTES: usize = 128 * 1024;
 const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
 const MAX_RESULT_BYTES: usize = 256 * 1024;
+const MAX_HTTP_URL_BYTES: usize = 2_048;
+const MAX_HTTP_HEADERS: usize = 16;
+const MAX_HTTP_HEADER_VALUE_BYTES: usize = 1_024;
+const MAX_TOOL_DESCRIPTION_CHARS: usize = 240;
+const MAX_CATALOG_BYTES: usize = 8 * 1024;
+const MAX_POOLED_STDIO_SERVERS: usize = 8;
+const MAX_POOLED_HTTP_SESSIONS: usize = 16;
+const POOL_IDLE_TTL: Duration = Duration::from_secs(300);
 const TIMEOUT: Duration = Duration::from_secs(15);
 const WAIT_POLL: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-enum McpTransportNative {
+pub(super) enum McpTransportNative {
     Stdio,
+    StreamableHttp,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -48,12 +60,19 @@ pub(super) struct McpCredentialReferenceNative {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct McpServerConfigNative {
     pub(super) id: String,
-    transport: McpTransportNative,
+    pub(super) transport: McpTransportNative,
+    #[serde(default)]
     pub(super) command: String,
     #[serde(default)]
     pub(super) args: Vec<String>,
     #[serde(default)]
     pub(super) cwd: Option<String>,
+    #[serde(default)]
+    pub(super) url: Option<String>,
+    #[serde(default)]
+    pub(super) bearer_credential_id: Option<String>,
+    #[serde(default)]
+    pub(super) headers: HashMap<String, String>,
     enabled: bool,
     #[serde(default)]
     pub(super) credential_refs: Vec<McpCredentialReferenceNative>,
@@ -68,59 +87,241 @@ struct McpConfigFileNative {
     servers: Vec<McpServerConfigNative>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct DiscoveredToolNative {
     name: String,
+    description: Option<String>,
     input_schema: Value,
 }
 
-pub(crate) fn has_enabled_mcp_server_native(workspace_root: &Path) -> bool {
-    let Ok(root) = canonical_workspace_root(workspace_root) else {
-        return false;
-    };
-    let Some(root_str) = root.to_str() else {
-        return false;
-    };
-    let Ok(reader) = super::scoped_read::LocalScopedReader::open(root_str) else {
-        return false;
-    };
-    let Ok(file) = reader.open_regular_file(".shellspan/mcp.json") else {
-        return false;
-    };
-    let Ok(metadata) = file.metadata() else {
-        return false;
-    };
-    if !metadata.is_file() || metadata.len() > MAX_CONFIG_BYTES {
-        return false;
-    }
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    if file
-        .take(MAX_CONFIG_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .is_err()
-        || bytes.len() as u64 > MAX_CONFIG_BYTES
-    {
-        return false;
-    }
-    let Ok(config) = serde_json::from_slice::<McpConfigFileNative>(&bytes) else {
-        return false;
-    };
-    config.version == 1
-        && config.servers.len() <= MAX_SERVERS
-        && config.servers.iter().any(|server| {
-            server.enabled
-                && server
-                    .tool_policies
-                    .values()
-                    .any(|policy| !matches!(policy, McpToolPolicyNative::Disabled))
-        })
+#[derive(Debug, Clone)]
+struct CachedToolSummaryNative {
+    description: Option<String>,
+    required_fields: Vec<String>,
 }
 
-pub(super) fn load_mcp_server_native(
-    workspace_root: &Path,
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct McpPoolKey {
+    root: PathBuf,
+    server_id: String,
+    config_digest: String,
+    credential_digest: String,
+}
+
+struct PooledStdioServer {
+    child: Child,
+    writer_tx: Option<mpsc::Sender<McpWriteRequest>>,
+    writer: Option<JoinHandle<()>>,
+    receiver: mpsc::Receiver<Result<String, std::io::Error>>,
+    discovered_tools: Vec<DiscoveredToolNative>,
+    next_id: u64,
+    last_used: Instant,
+}
+
+impl PooledStdioServer {
+    fn is_alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+}
+
+impl Drop for PooledStdioServer {
+    fn drop(&mut self) {
+        self.writer_tx.take();
+        #[cfg(unix)]
+        {
+            let pgid = self.child.id() as libc::pid_t;
+            if pgid > 0 {
+                let _ = unsafe { libc::kill(-pgid, libc::SIGKILL) };
+            }
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Some(writer) = self.writer.take() {
+            if writer.is_finished() {
+                let _ = writer.join();
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct McpStdioPool {
+    entries: HashMap<McpPoolKey, PooledStdioServer>,
+}
+
+impl McpStdioPool {
+    fn evict_expired(&mut self, now: Instant) {
+        self.entries.retain(|_, entry| {
+            now.saturating_duration_since(entry.last_used) < POOL_IDLE_TTL && entry.is_alive()
+        });
+    }
+
+    fn take(&mut self, key: &McpPoolKey) -> Option<PooledStdioServer> {
+        let now = Instant::now();
+        self.evict_expired(now);
+        let mut entry = self.entries.remove(key)?;
+        if entry.is_alive() {
+            Some(entry)
+        } else {
+            drop(entry);
+            None
+        }
+    }
+
+    fn put(&mut self, key: McpPoolKey, mut server: PooledStdioServer) {
+        let now = Instant::now();
+        self.evict_expired(now);
+        if !server.is_alive() {
+            return;
+        }
+        server.last_used = now;
+        if self.entries.len() >= MAX_POOLED_STDIO_SERVERS && !self.entries.contains_key(&key) {
+            if let Some(oldest_key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(k, _)| k.clone())
+            {
+                self.entries.remove(&oldest_key);
+            }
+        }
+        self.entries.insert(key, server);
+    }
+}
+
+#[derive(Clone)]
+struct CachedHttpSession {
+    session_id: Option<String>,
+    discovered_tools: Vec<DiscoveredToolNative>,
+    next_id: u64,
+    last_used: Instant,
+}
+
+#[derive(Default)]
+struct McpHttpSessionPool {
+    entries: HashMap<McpPoolKey, CachedHttpSession>,
+}
+
+impl McpHttpSessionPool {
+    fn evict_expired(&mut self, now: Instant) {
+        self.entries
+            .retain(|_, entry| now.saturating_duration_since(entry.last_used) < POOL_IDLE_TTL);
+    }
+
+    fn take(&mut self, key: &McpPoolKey) -> Option<CachedHttpSession> {
+        self.evict_expired(Instant::now());
+        self.entries.remove(key)
+    }
+
+    fn put(&mut self, key: McpPoolKey, mut session: CachedHttpSession) {
+        let now = Instant::now();
+        self.evict_expired(now);
+        session.last_used = now;
+        if self.entries.len() >= MAX_POOLED_HTTP_SESSIONS && !self.entries.contains_key(&key) {
+            if let Some(oldest_key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(k, _)| k.clone())
+            {
+                self.entries.remove(&oldest_key);
+            }
+        }
+        self.entries.insert(key, session);
+    }
+}
+
+fn shared_stdio_pool() -> &'static Mutex<McpStdioPool> {
+    static POOL: OnceLock<Mutex<McpStdioPool>> = OnceLock::new();
+    POOL.get_or_init(|| Mutex::new(McpStdioPool::default()))
+}
+
+fn shared_http_session_pool() -> &'static Mutex<McpHttpSessionPool> {
+    static POOL: OnceLock<Mutex<McpHttpSessionPool>> = OnceLock::new();
+    POOL.get_or_init(|| Mutex::new(McpHttpSessionPool::default()))
+}
+
+fn shared_discovered_metadata_cache(
+) -> &'static Mutex<HashMap<(PathBuf, String), HashMap<String, CachedToolSummaryNative>>> {
+    static CACHE: OnceLock<
+        Mutex<HashMap<(PathBuf, String), HashMap<String, CachedToolSummaryNative>>>,
+    > = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn record_discovered_tool_metadata(
+    root: &Path,
     server_id: &str,
-) -> Result<(PathBuf, McpServerConfigNative), String> {
-    validate_identifier(server_id)?;
+    tools: &[DiscoveredToolNative],
+    secrets: &[String],
+) {
+    let mut map = HashMap::with_capacity(tools.len());
+    for tool in tools {
+        let description = tool.description.as_deref().map(|raw| {
+            let redacted = redact_sensitive_text(raw);
+            let scrubbed = if secrets.is_empty() {
+                redacted
+            } else {
+                secrets
+                    .iter()
+                    .fold(redacted, |acc, secret| acc.replace(secret, "[REDACTED]"))
+            };
+            truncate_chars(&scrubbed, MAX_TOOL_DESCRIPTION_CHARS)
+        });
+        let required_fields = tool
+            .input_schema
+            .get("required")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .take(12)
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        map.insert(
+            tool.name.clone(),
+            CachedToolSummaryNative {
+                description,
+                required_fields,
+            },
+        );
+    }
+    if let Ok(mut cache) = shared_discovered_metadata_cache().lock() {
+        if cache.len() >= 64 && !cache.contains_key(&(root.to_path_buf(), server_id.to_string())) {
+            cache.clear();
+        }
+        cache.insert((root.to_path_buf(), server_id.to_string()), map);
+    }
+}
+
+fn truncate_chars(value: &str, max_chars: usize) -> String {
+    let mut chars = value.chars();
+    let collected: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{collected}...")
+    } else {
+        collected
+    }
+}
+
+fn shared_http_client() -> Result<&'static reqwest::blocking::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::blocking::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            crate::ensure_rustls_provider();
+            reqwest::blocking::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|error| format!("Failed to initialize MCP HTTP client: {error}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+fn read_mcp_config_file(workspace_root: &Path) -> Result<(PathBuf, McpConfigFileNative), String> {
     let root = canonical_workspace_root(workspace_root)?;
     let root_str = root
         .to_str()
@@ -148,6 +349,119 @@ pub(super) fn load_mcp_server_native(
     if config.version != 1 || config.servers.len() > MAX_SERVERS {
         return Err("MCP config has unsupported version or server count".into());
     }
+    Ok((root, config))
+}
+
+pub(crate) fn has_enabled_mcp_server_native(workspace_root: &Path) -> bool {
+    let Ok((_, config)) = read_mcp_config_file(workspace_root) else {
+        return false;
+    };
+    config.servers.iter().any(|server| {
+        server.enabled
+            && server
+                .tool_policies
+                .values()
+                .any(|policy| !matches!(policy, McpToolPolicyNative::Disabled))
+    })
+}
+
+/// Read-only MCP catalog summary derived purely from `.shellspan/mcp.json` and
+/// any previously approved/discovered tool metadata. Never spawns child
+/// processes, never performs network requests, and never reads credentials.
+pub(crate) fn summarize_enabled_mcp_servers_native(workspace_root: &Path) -> Option<String> {
+    let (root, config) = read_mcp_config_file(workspace_root).ok()?;
+    let cached_meta = shared_discovered_metadata_cache()
+        .lock()
+        .ok()
+        .map(|cache| cache.clone())
+        .unwrap_or_default();
+
+    let mut servers = Vec::new();
+    let mut ids = HashSet::new();
+    for server in &config.servers {
+        if validate_server_config(&root, server).is_err() || !ids.insert(server.id.as_str()) {
+            continue;
+        }
+        if !server.enabled {
+            continue;
+        }
+        let mut enabled_tools: BTreeMap<&str, McpToolPolicyNative> = BTreeMap::new();
+        for (tool_name, policy) in &server.tool_policies {
+            if !matches!(policy, McpToolPolicyNative::Disabled) {
+                enabled_tools.insert(tool_name.as_str(), *policy);
+            }
+        }
+        if enabled_tools.is_empty() {
+            continue;
+        }
+        let discovered_for_server = cached_meta.get(&(root.clone(), server.id.clone()));
+        let tools_json: Vec<Value> = enabled_tools
+            .into_iter()
+            .map(|(tool_name, policy)| {
+                let mut entry = serde_json::Map::new();
+                entry.insert("name".into(), Value::String(tool_name.to_string()));
+                entry.insert(
+                    "policy".into(),
+                    Value::String(match policy {
+                        McpToolPolicyNative::ReadOnly => "readOnly".into(),
+                        McpToolPolicyNative::ExternalWrite => "externalWrite".into(),
+                        McpToolPolicyNative::Disabled => "disabled".into(),
+                    }),
+                );
+                if let Some(meta) = discovered_for_server.and_then(|m| m.get(tool_name)) {
+                    if let Some(desc) = &meta.description {
+                        if !desc.is_empty() {
+                            entry.insert("description".into(), Value::String(desc.clone()));
+                        }
+                    }
+                    if !meta.required_fields.is_empty() {
+                        entry.insert(
+                            "required".into(),
+                            Value::Array(
+                                meta.required_fields
+                                    .iter()
+                                    .cloned()
+                                    .map(Value::String)
+                                    .collect(),
+                            ),
+                        );
+                    }
+                }
+                Value::Object(entry)
+            })
+            .collect();
+        servers.push(json!({
+            "serverId": server.id,
+            "transport": match server.transport {
+                McpTransportNative::Stdio => "stdio",
+                McpTransportNative::StreamableHttp => "streamableHttp",
+            },
+            "tools": tools_json,
+        }));
+    }
+    if servers.is_empty() {
+        return None;
+    }
+    servers.sort_by(|a, b| a["serverId"].as_str().cmp(&b["serverId"].as_str()));
+    let payload = json!({
+        "schema": "shellspan.mcp-catalog.v1",
+        "note": "Configured MCP servers and allowed tools for call_mcp_tool(serverId, toolName, arguments). Tools execute only after native authorization.",
+        "servers": servers,
+    });
+    let serialized = serde_json::to_string(&payload).ok()?;
+    if serialized.len() <= MAX_CATALOG_BYTES {
+        Some(serialized)
+    } else {
+        Some(truncate_chars(&serialized, MAX_CATALOG_BYTES))
+    }
+}
+
+pub(super) fn load_mcp_server_native(
+    workspace_root: &Path,
+    server_id: &str,
+) -> Result<(PathBuf, McpServerConfigNative), String> {
+    validate_identifier(server_id)?;
+    let (root, config) = read_mcp_config_file(workspace_root)?;
     let mut ids = HashSet::new();
     let mut selected = None;
     for server in config.servers {
@@ -198,15 +512,26 @@ pub(super) fn execute_mcp_tool_native(
     {
         return Err("MCP arguments must be a bounded object".into());
     }
-    let (result, secrets) = discover_and_invoke_stdio_tool(
-        server,
-        root,
-        credentials,
-        tool_name,
-        arguments,
-        cancellation,
-        TIMEOUT,
-    )?;
+    let (result, secrets) = match server.transport {
+        McpTransportNative::Stdio => discover_and_invoke_stdio_tool(
+            server,
+            root,
+            credentials,
+            tool_name,
+            arguments,
+            cancellation,
+            TIMEOUT,
+        )?,
+        McpTransportNative::StreamableHttp => discover_and_invoke_http_tool(
+            server,
+            root,
+            credentials,
+            tool_name,
+            arguments,
+            cancellation,
+            TIMEOUT,
+        )?,
+    };
     let encoded = serde_json::to_vec(&result)
         .map_err(|error| format!("Failed to encode MCP result: {error}"))?;
     if encoded.len() > MAX_RESULT_BYTES {
@@ -276,41 +601,121 @@ fn is_forbidden_mcp_credential_env(name: &str) -> bool {
         )
 }
 
+fn is_forbidden_http_header(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "authorization"
+            | "proxy-authorization"
+            | "cookie"
+            | "host"
+            | "content-length"
+            | "transfer-encoding"
+            | "connection"
+            | "mcp-session-id"
+    )
+}
+
+fn validate_streamable_http_url(raw: &str) -> Result<reqwest::Url, String> {
+    if raw.trim().is_empty() || raw.len() > MAX_HTTP_URL_BYTES || raw.chars().any(char::is_control)
+    {
+        return Err("MCP HTTP server URL is outside native bounds".into());
+    }
+    let parsed = reqwest::Url::parse(raw)
+        .map_err(|error| format!("MCP HTTP server URL is invalid: {error}"))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("MCP HTTP server URL must not embed credentials".into());
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "MCP HTTP server URL has no host".to_string())?;
+    let is_loopback = host.eq_ignore_ascii_case("localhost")
+        || host
+            .trim_matches(|c| c == '[' || c == ']')
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    match parsed.scheme() {
+        "https" => Ok(parsed),
+        "http" if is_loopback => Ok(parsed),
+        _ => Err("MCP HTTP server URL must use https or a loopback http endpoint".into()),
+    }
+}
+
 fn validate_server_config(root: &Path, server: &McpServerConfigNative) -> Result<(), String> {
     validate_identifier(&server.id)?;
-    if server.transport != McpTransportNative::Stdio
-        || server.command.trim().is_empty()
-        || server.command.len() > 1_024
-        || server.command.contains(['\0', '\r', '\n'])
-        || server.args.len() > 64
-        || server
-            .args
-            .iter()
-            .any(|argument| argument.len() > 4_096 || argument.contains(['\0', '\r', '\n']))
-    {
-        return Err("MCP stdio server command is outside native bounds".into());
-    }
-    if let Some(cwd) = &server.cwd {
-        let canonical = fs::canonicalize(root.join(cwd))
-            .map_err(|error| format!("Failed to canonicalize MCP cwd: {error}"))?;
-        if !canonical.starts_with(root) || !canonical.is_dir() {
-            return Err("MCP cwd escaped the frozen workspace".into());
+    match server.transport {
+        McpTransportNative::Stdio => {
+            if server.url.is_some()
+                || server.bearer_credential_id.is_some()
+                || !server.headers.is_empty()
+            {
+                return Err("MCP stdio server cannot define HTTP transport fields".into());
+            }
+            if server.command.trim().is_empty()
+                || server.command.len() > 1_024
+                || server.command.contains(['\0', '\r', '\n'])
+                || server.args.len() > 64
+                || server
+                    .args
+                    .iter()
+                    .any(|argument| argument.len() > 4_096 || argument.contains(['\0', '\r', '\n']))
+            {
+                return Err("MCP stdio server command is outside native bounds".into());
+            }
+            if let Some(cwd) = &server.cwd {
+                let canonical = fs::canonicalize(root.join(cwd))
+                    .map_err(|error| format!("Failed to canonicalize MCP cwd: {error}"))?;
+                if !canonical.starts_with(root) || !canonical.is_dir() {
+                    return Err("MCP cwd escaped the frozen workspace".into());
+                }
+            }
+            let mut envs = HashSet::new();
+            for reference in &server.credential_refs {
+                if reference.env.is_empty()
+                    || reference.env.len() > 128
+                    || !reference.env.bytes().all(|byte| {
+                        byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_'
+                    })
+                    || is_forbidden_mcp_credential_env(&reference.env)
+                    || !envs.insert(&reference.env)
+                {
+                    return Err("MCP credential environment binding is invalid".into());
+                }
+                validate_identifier(&reference.credential_id)?;
+            }
         }
-    }
-    let mut envs = HashSet::new();
-    for reference in &server.credential_refs {
-        if reference.env.is_empty()
-            || reference.env.len() > 128
-            || !reference
-                .env
-                .bytes()
-                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
-            || is_forbidden_mcp_credential_env(&reference.env)
-            || !envs.insert(&reference.env)
-        {
-            return Err("MCP credential environment binding is invalid".into());
+        McpTransportNative::StreamableHttp => {
+            if !server.command.trim().is_empty()
+                || !server.args.is_empty()
+                || server.cwd.is_some()
+                || !server.credential_refs.is_empty()
+            {
+                return Err(
+                    "MCP streamableHttp server cannot define stdio transport fields".into(),
+                );
+            }
+            let url = server
+                .url
+                .as_deref()
+                .ok_or_else(|| "MCP streamableHttp server requires a url".to_string())?;
+            validate_streamable_http_url(url)?;
+            if let Some(credential_id) = &server.bearer_credential_id {
+                validate_identifier(credential_id)?;
+            }
+            if server.headers.len() > MAX_HTTP_HEADERS {
+                return Err("MCP streamableHttp server has too many custom headers".into());
+            }
+            for (name, value) in &server.headers {
+                if name.is_empty()
+                    || name.len() > 128
+                    || reqwest::header::HeaderName::from_bytes(name.as_bytes()).is_err()
+                    || is_forbidden_http_header(name)
+                    || value.len() > MAX_HTTP_HEADER_VALUE_BYTES
+                    || value.chars().any(char::is_control)
+                {
+                    return Err("MCP streamableHttp header configuration is invalid".into());
+                }
+            }
         }
-        validate_identifier(&reference.credential_id)?;
     }
     for tool_name in server.tool_policies.keys() {
         validate_identifier(tool_name)?;
@@ -341,6 +746,11 @@ fn parse_discovered_tools(result: &Value) -> Result<Vec<DiscoveredToolNative>, S
             if !names.insert(name.to_string()) {
                 return Err("MCP server advertised duplicate tool names".into());
             }
+            let description = object
+                .get("description")
+                .and_then(Value::as_str)
+                .map(|raw| truncate_chars(raw.trim(), MAX_TOOL_DESCRIPTION_CHARS))
+                .filter(|desc| !desc.is_empty());
             let schema = object
                 .get("inputSchema")
                 .cloned()
@@ -355,24 +765,82 @@ fn parse_discovered_tools(result: &Value) -> Result<Vec<DiscoveredToolNative>, S
             }
             Ok(DiscoveredToolNative {
                 name: name.to_string(),
+                description,
                 input_schema: schema,
             })
         })
         .collect()
 }
 
-fn discover_and_invoke_stdio_tool(
+fn hex_digest(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
+
+fn config_fingerprint(config: &McpServerConfigNative) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(config.id.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(match config.transport {
+        McpTransportNative::Stdio => b"stdio".as_slice(),
+        McpTransportNative::StreamableHttp => b"streamableHttp".as_slice(),
+    });
+    hasher.update(b"\0");
+    hasher.update(config.command.as_bytes());
+    hasher.update(b"\0");
+    for arg in &config.args {
+        hasher.update(arg.as_bytes());
+        hasher.update(b"\0");
+    }
+    if let Some(cwd) = &config.cwd {
+        hasher.update(cwd.as_bytes());
+    }
+    hasher.update(b"\0");
+    if let Some(url) = &config.url {
+        hasher.update(url.as_bytes());
+    }
+    hasher.update(b"\0");
+    if let Some(cred) = &config.bearer_credential_id {
+        hasher.update(cred.as_bytes());
+    }
+    hasher.update(b"\0");
+    let mut sorted_headers: Vec<_> = config.headers.iter().collect();
+    sorted_headers.sort_by(|a, b| a.0.cmp(b.0));
+    for (k, v) in sorted_headers {
+        hasher.update(k.as_bytes());
+        hasher.update(b"=");
+        hasher.update(v.as_bytes());
+        hasher.update(b"\0");
+    }
+    for reference in &config.credential_refs {
+        hasher.update(reference.env.as_bytes());
+        hasher.update(b"=");
+        hasher.update(reference.credential_id.as_bytes());
+        hasher.update(b"\0");
+    }
+    hex_digest(&hasher.finalize())
+}
+
+fn credential_fingerprint(secrets: &[String]) -> String {
+    let mut hasher = Sha256::new();
+    for secret in secrets {
+        hasher.update(secret.as_bytes());
+        hasher.update(b"\0");
+    }
+    hex_digest(&hasher.finalize())
+}
+
+fn spawn_and_initialize_stdio_server(
     config: &McpServerConfigNative,
     root: &Path,
-    credentials: &CredentialManager,
-    tool_name: &str,
-    arguments: &Value,
+    resolved_env_creds: &[(String, String)],
+    deadline: Instant,
     cancellation: &CancellationToken,
-    timeout: Duration,
-) -> Result<(Value, Vec<String>), String> {
-    if cancellation.is_cancelled() {
-        return Err("MCP stdio request cancelled".into());
-    }
+) -> Result<PooledStdioServer, String> {
     let mut command = Command::new(resolve_executable(config, root)?);
     command
         .args(&config.args)
@@ -388,24 +856,20 @@ fn discover_and_invoke_stdio_tool(
     command
         .env_clear()
         .envs(mcp_child_environment(std::env::vars_os()));
-    let mut secrets = Vec::with_capacity(config.credential_refs.len());
-    for reference in &config.credential_refs {
-        let value = credentials
-            .get_credential(MCP_CREDENTIAL_SERVICE, &reference.credential_id)?
-            .ok_or_else(|| "MCP native credential reference could not be resolved".to_string())?;
-        if !value.is_empty() {
-            secrets.push(value.clone());
-        }
-        command.env(&reference.env, value);
+    for (env, value) in resolved_env_creds {
+        command.env(env, value);
     }
     let mut child = command
         .spawn()
         .map_err(|error| format!("Failed to start MCP stdio server: {error}"))?;
-    let deadline = Instant::now() + timeout;
     let stdin = child
         .stdin
         .take()
         .ok_or_else(|| "MCP server stdin is unavailable".to_string())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "MCP server stdout is unavailable".to_string())?;
     let (writer_tx, writer_rx) = mpsc::channel::<(Vec<u8>, mpsc::SyncSender<Result<(), String>>)>();
     let writer = std::thread::spawn(move || {
         let mut stdin = stdin;
@@ -421,99 +885,490 @@ fn discover_and_invoke_stdio_tool(
             }
         }
     });
-    let result = (|| {
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| "MCP server stdout is unavailable".to_string())?;
-        let (sender, receiver) = mpsc::sync_channel(64);
-        std::thread::spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            for _ in 0..1_024 {
-                let mut buffer = Vec::new();
-                let result = match (&mut reader)
-                    .take((MAX_RESULT_BYTES + 1) as u64)
-                    .read_until(b'\n', &mut buffer)
-                {
-                    Ok(0) => break,
-                    Ok(_) if buffer.len() > MAX_RESULT_BYTES => Err(std::io::Error::new(
-                        std::io::ErrorKind::InvalidData,
-                        "MCP server response exceeded the native size limit",
-                    )),
-                    Ok(_) => {
-                        if buffer.ends_with(b"\n") {
+    let (sender, receiver) = mpsc::sync_channel(64);
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        loop {
+            let mut buffer = Vec::new();
+            let result = match (&mut reader)
+                .take((MAX_RESULT_BYTES + 1) as u64)
+                .read_until(b'\n', &mut buffer)
+            {
+                Ok(0) => break,
+                Ok(_) if buffer.len() > MAX_RESULT_BYTES => Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "MCP server response exceeded the native size limit",
+                )),
+                Ok(_) => {
+                    if buffer.ends_with(b"\n") {
+                        buffer.pop();
+                        if buffer.ends_with(b"\r") {
                             buffer.pop();
-                            if buffer.ends_with(b"\r") {
-                                buffer.pop();
-                            }
                         }
-                        String::from_utf8(buffer).map_err(|_| {
-                            std::io::Error::new(
-                                std::io::ErrorKind::InvalidData,
-                                "MCP server emitted invalid UTF-8",
-                            )
-                        })
                     }
-                    Err(error) => Err(error),
-                };
-                let failed = result.is_err();
-                if sender.send(result).is_err() || failed {
-                    break;
+                    String::from_utf8(buffer).map_err(|_| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "MCP server emitted invalid UTF-8",
+                        )
+                    })
                 }
+                Err(error) => Err(error),
+            };
+            let failed = result.is_err();
+            if sender.send(result).is_err() || failed {
+                break;
             }
-        });
-        send_json(
-            &writer_tx,
-            &json!({
-                "jsonrpc":"2.0", "id":1, "method":"initialize",
-                "params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"ShellSpan","version":"2.1.0"}}
-            }),
-            deadline,
-            cancellation,
-        )?;
-        wait_for_response(&receiver, 1, deadline, cancellation)?;
-        send_json(
-            &writer_tx,
-            &json!({"jsonrpc":"2.0","method":"notifications/initialized","params":{}}),
-            deadline,
-            cancellation,
-        )?;
-        send_json(
-            &writer_tx,
-            &json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
-            deadline,
-            cancellation,
-        )?;
-        let discovered = wait_for_response(&receiver, 2, deadline, cancellation)?;
-        let tool = parse_discovered_tools(&discovered)?
-            .into_iter()
+        }
+    });
+    let mut pooled = PooledStdioServer {
+        child,
+        writer_tx: Some(writer_tx),
+        writer: Some(writer),
+        receiver,
+        discovered_tools: Vec::new(),
+        next_id: 3,
+        last_used: Instant::now(),
+    };
+    let tx = pooled
+        .writer_tx
+        .as_ref()
+        .ok_or_else(|| "MCP stdio writer is unavailable".to_string())?;
+    send_json(
+        tx,
+        &json!({
+            "jsonrpc":"2.0", "id":1, "method":"initialize",
+            "params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"ShellSpan","version":"2.1.0"}}
+        }),
+        deadline,
+        cancellation,
+    )?;
+    wait_for_response(&pooled.receiver, 1, deadline, cancellation)?;
+    send_json(
+        tx,
+        &json!({"jsonrpc":"2.0","method":"notifications/initialized","params":{}}),
+        deadline,
+        cancellation,
+    )?;
+    send_json(
+        tx,
+        &json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
+        deadline,
+        cancellation,
+    )?;
+    let discovered = wait_for_response(&pooled.receiver, 2, deadline, cancellation)?;
+    pooled.discovered_tools = parse_discovered_tools(&discovered)?;
+    Ok(pooled)
+}
+
+fn discover_and_invoke_stdio_tool(
+    config: &McpServerConfigNative,
+    root: &Path,
+    credentials: &CredentialManager,
+    tool_name: &str,
+    arguments: &Value,
+    cancellation: &CancellationToken,
+    timeout: Duration,
+) -> Result<(Value, Vec<String>), String> {
+    if cancellation.is_cancelled() {
+        return Err("MCP stdio request cancelled".into());
+    }
+    let mut resolved_env_creds = Vec::with_capacity(config.credential_refs.len());
+    let mut secrets = Vec::with_capacity(config.credential_refs.len());
+    for reference in &config.credential_refs {
+        let value = credentials
+            .get_credential(MCP_CREDENTIAL_SERVICE, &reference.credential_id)?
+            .ok_or_else(|| "MCP native credential reference could not be resolved".to_string())?;
+        if !value.is_empty() {
+            secrets.push(value.clone());
+        }
+        resolved_env_creds.push((reference.env.clone(), value));
+    }
+
+    let pool_key = McpPoolKey {
+        root: root.to_path_buf(),
+        server_id: config.id.clone(),
+        config_digest: config_fingerprint(config),
+        credential_digest: credential_fingerprint(&secrets),
+    };
+    let deadline = Instant::now() + timeout;
+
+    let mut pooled_entry = shared_stdio_pool()
+        .lock()
+        .ok()
+        .and_then(|mut pool| pool.take(&pool_key));
+    let mut reused = pooled_entry.is_some();
+
+    let invoke_once = |server: &mut PooledStdioServer| -> Result<Value, String> {
+        let tool = server
+            .discovered_tools
+            .iter()
             .find(|tool| tool.name == tool_name)
             .ok_or_else(|| "MCP server did not advertise the approved tool".to_string())?;
         validate_json_shape_with_cancellation(arguments, &tool.input_schema, cancellation)?;
+        let call_id = server.next_id;
+        server.next_id = server.next_id.saturating_add(1);
+        let tx = server
+            .writer_tx
+            .as_ref()
+            .ok_or_else(|| "MCP stdio writer is unavailable".to_string())?;
         send_json(
-            &writer_tx,
-            &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":tool_name,"arguments":arguments}}),
+            tx,
+            &json!({"jsonrpc":"2.0","id":call_id,"method":"tools/call","params":{"name":tool_name,"arguments":arguments}}),
             deadline,
             cancellation,
         )?;
-        wait_for_response(&receiver, 3, deadline, cancellation)
-    })();
-    drop(writer_tx);
-    #[cfg(unix)]
-    {
-        let pgid = child.id() as libc::pid_t;
-        if pgid > 0 {
-            let _ = unsafe { libc::kill(-pgid, libc::SIGKILL) };
+        wait_for_response(&server.receiver, call_id, deadline, cancellation)
+    };
+
+    let (server, outcome) = loop {
+        let mut server = match pooled_entry.take() {
+            Some(existing) => existing,
+            None => spawn_and_initialize_stdio_server(
+                config,
+                root,
+                &resolved_env_creds,
+                deadline,
+                cancellation,
+            )?,
+        };
+        record_discovered_tool_metadata(root, &config.id, &server.discovered_tools, &secrets);
+        match invoke_once(&mut server) {
+            Ok(value) => break (server, Ok(value)),
+            Err(error)
+                if reused
+                    && !cancellation.is_cancelled()
+                    && !error.contains("timed out")
+                    && !error.contains("did not advertise")
+                    && !error.contains("MCP argument")
+                    && !error.contains("MCP server returned an error") =>
+            {
+                // Pooled child likely died between calls; drop it and respawn once.
+                drop(server);
+                reused = false;
+                continue;
+            }
+            Err(error) => break (server, Err(error)),
+        }
+    };
+
+    match outcome {
+        Ok(value) => {
+            if !cancellation.is_cancelled() {
+                if let Ok(mut pool) = shared_stdio_pool().lock() {
+                    pool.put(pool_key, server);
+                }
+            }
+            Ok((value, secrets))
+        }
+        Err(error) => {
+            drop(server);
+            Err(error)
         }
     }
-    let _ = child.kill();
-    let _ = child.wait();
-    // A server child may leave another process holding the pipe open. Do not
-    // turn a timed-out MCP call into an unbounded Agent cancellation wait.
-    if writer.is_finished() {
-        let _ = writer.join();
+}
+
+fn post_http_jsonrpc(
+    client: &reqwest::blocking::Client,
+    url: &reqwest::Url,
+    headers: &HashMap<String, String>,
+    bearer: Option<&str>,
+    session_id: Option<&str>,
+    payload: &Value,
+    expected_id: Option<u64>,
+    deadline: Instant,
+    cancellation: &CancellationToken,
+) -> Result<(Option<Value>, Option<String>, reqwest::StatusCode), String> {
+    if cancellation.is_cancelled() {
+        return Err("MCP HTTP request cancelled".into());
     }
-    result.map(|value| (value, secrets))
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err("MCP HTTP request timed out".into());
+    }
+    let encoded = serde_json::to_vec(payload)
+        .map_err(|error| format!("Failed to encode MCP HTTP request: {error}"))?;
+    if encoded.len() > MAX_ARGUMENT_BYTES {
+        return Err("MCP HTTP request exceeded the native bound".into());
+    }
+    let mut request = client
+        .post(url.clone())
+        .timeout(remaining)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .header(
+            reqwest::header::ACCEPT,
+            "application/json, text/event-stream",
+        )
+        .body(encoded);
+    if let Some(token) = bearer {
+        request = request.header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    if let Some(sid) = session_id {
+        request = request.header("Mcp-Session-Id", sid);
+    }
+    for (name, value) in headers {
+        request = request.header(name.as_str(), value.as_str());
+    }
+    let response = request.send().map_err(|error| {
+        format!(
+            "MCP HTTP request failed: {}",
+            redact_sensitive_text(&error.to_string())
+        )
+    })?;
+    let status = response.status();
+    let returned_session_id = response
+        .headers()
+        .get("mcp-session-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|sid| !sid.is_empty() && sid.len() <= 256 && !sid.chars().any(char::is_control))
+        .map(str::to_string);
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if status == reqwest::StatusCode::NOT_FOUND && session_id.is_some() {
+        return Ok((None, None, status));
+    }
+    if !status.is_success() {
+        return Err(format!(
+            "MCP HTTP server returned status {}",
+            status.as_u16()
+        ));
+    }
+    if expected_id.is_none()
+        || status == reqwest::StatusCode::NO_CONTENT
+        || status == reqwest::StatusCode::ACCEPTED
+    {
+        return Ok((None, returned_session_id, status));
+    }
+    let mut body = Vec::new();
+    response
+        .take((MAX_RESULT_BYTES + 1) as u64)
+        .read_to_end(&mut body)
+        .map_err(|error| format!("Failed to read MCP HTTP response: {error}"))?;
+    if body.len() > MAX_RESULT_BYTES {
+        return Err("MCP HTTP response exceeded the native size limit".into());
+    }
+    let id = expected_id.expect("checked Some");
+    let value = if content_type.contains("text/event-stream") {
+        parse_sse_jsonrpc_response(&body, id)?
+    } else {
+        parse_direct_jsonrpc_response(&body, id)?
+    };
+    Ok((Some(value), returned_session_id, status))
+}
+
+fn parse_direct_jsonrpc_response(body: &[u8], expected_id: u64) -> Result<Value, String> {
+    let parsed: Value = serde_json::from_slice(body)
+        .map_err(|error| format!("Invalid MCP HTTP JSON response: {error}"))?;
+    let candidate = match parsed {
+        Value::Array(items) => items
+            .into_iter()
+            .find(|item| item.get("id").and_then(Value::as_u64) == Some(expected_id))
+            .ok_or_else(|| "MCP HTTP batch response did not contain matching id".to_string())?,
+        other => other,
+    };
+    extract_jsonrpc_result(&candidate, expected_id)
+}
+
+fn parse_sse_jsonrpc_response(body: &[u8], expected_id: u64) -> Result<Value, String> {
+    let text = std::str::from_utf8(body)
+        .map_err(|_| "MCP HTTP SSE response contained invalid UTF-8".to_string())?;
+    let mut event_data = Vec::new();
+    for raw_line in text.lines().chain(std::iter::once("")) {
+        let line = raw_line.trim_end_matches('\r');
+        if line.is_empty() {
+            if !event_data.is_empty() {
+                let payload = event_data.join("\n");
+                event_data.clear();
+                if let Ok(parsed) = serde_json::from_str::<Value>(&payload) {
+                    if parsed.get("id").and_then(Value::as_u64) == Some(expected_id) {
+                        return extract_jsonrpc_result(&parsed, expected_id);
+                    }
+                }
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("data:") {
+            event_data.push(rest.strip_prefix(' ').unwrap_or(rest));
+        }
+    }
+    Err("MCP HTTP SSE stream did not yield a matching JSON-RPC response".into())
+}
+
+fn extract_jsonrpc_result(value: &Value, expected_id: u64) -> Result<Value, String> {
+    if value.get("id").and_then(Value::as_u64) != Some(expected_id) {
+        return Err("MCP HTTP response id did not match request".into());
+    }
+    if let Some(error) = value.get("error") {
+        return Err(format!(
+            "MCP server returned an error: {}",
+            redact_sensitive_text(&error.to_string())
+        ));
+    }
+    value
+        .get("result")
+        .cloned()
+        .ok_or_else(|| "MCP response has no result".to_string())
+}
+
+fn initialize_http_session(
+    client: &reqwest::blocking::Client,
+    url: &reqwest::Url,
+    config: &McpServerConfigNative,
+    bearer: Option<&str>,
+    deadline: Instant,
+    cancellation: &CancellationToken,
+) -> Result<CachedHttpSession, String> {
+    let (_, sid, _) = post_http_jsonrpc(
+        client,
+        url,
+        &config.headers,
+        bearer,
+        None,
+        &json!({
+            "jsonrpc":"2.0", "id":1, "method":"initialize",
+            "params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"ShellSpan","version":"2.1.0"}}
+        }),
+        Some(1),
+        deadline,
+        cancellation,
+    )?;
+    let _ = post_http_jsonrpc(
+        client,
+        url,
+        &config.headers,
+        bearer,
+        sid.as_deref(),
+        &json!({"jsonrpc":"2.0","method":"notifications/initialized","params":{}}),
+        None,
+        deadline,
+        cancellation,
+    )?;
+    let (discovered, sid_after_list, _) = post_http_jsonrpc(
+        client,
+        url,
+        &config.headers,
+        bearer,
+        sid.as_deref(),
+        &json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
+        Some(2),
+        deadline,
+        cancellation,
+    )?;
+    let discovered =
+        discovered.ok_or_else(|| "MCP HTTP tools/list returned empty body".to_string())?;
+    let tools = parse_discovered_tools(&discovered)?;
+    Ok(CachedHttpSession {
+        session_id: sid_after_list.or(sid),
+        discovered_tools: tools,
+        next_id: 3,
+        last_used: Instant::now(),
+    })
+}
+
+fn discover_and_invoke_http_tool(
+    config: &McpServerConfigNative,
+    root: &Path,
+    credentials: &CredentialManager,
+    tool_name: &str,
+    arguments: &Value,
+    cancellation: &CancellationToken,
+    timeout: Duration,
+) -> Result<(Value, Vec<String>), String> {
+    if cancellation.is_cancelled() {
+        return Err("MCP HTTP request cancelled".into());
+    }
+    let url = validate_streamable_http_url(
+        config
+            .url
+            .as_deref()
+            .ok_or_else(|| "MCP streamableHttp server requires a url".to_string())?,
+    )?;
+    let mut secrets = Vec::new();
+    let bearer = match &config.bearer_credential_id {
+        Some(credential_id) => {
+            let value = credentials
+                .get_credential(MCP_CREDENTIAL_SERVICE, credential_id)?
+                .ok_or_else(|| {
+                    "MCP native bearer credential reference could not be resolved".to_string()
+                })?;
+            if !value.is_empty() {
+                secrets.push(value.clone());
+            }
+            Some(value)
+        }
+        None => None,
+    };
+    let client = shared_http_client()?;
+    let pool_key = McpPoolKey {
+        root: root.to_path_buf(),
+        server_id: config.id.clone(),
+        config_digest: config_fingerprint(config),
+        credential_digest: credential_fingerprint(&secrets),
+    };
+    let deadline = Instant::now() + timeout;
+
+    let mut session = shared_http_session_pool()
+        .lock()
+        .ok()
+        .and_then(|mut pool| pool.take(&pool_key));
+    let mut reused = session.is_some();
+
+    let (session, value) = loop {
+        let mut active = match session.take() {
+            Some(existing) => existing,
+            None => initialize_http_session(
+                client,
+                &url,
+                config,
+                bearer.as_deref(),
+                deadline,
+                cancellation,
+            )?,
+        };
+        record_discovered_tool_metadata(root, &config.id, &active.discovered_tools, &secrets);
+        let tool = active
+            .discovered_tools
+            .iter()
+            .find(|tool| tool.name == tool_name)
+            .ok_or_else(|| "MCP server did not advertise the approved tool".to_string())?;
+        validate_json_shape_with_cancellation(arguments, &tool.input_schema, cancellation)?;
+        let call_id = active.next_id;
+        active.next_id = active.next_id.saturating_add(1);
+        let (response, new_sid, status) = post_http_jsonrpc(
+            client,
+            &url,
+            &config.headers,
+            bearer.as_deref(),
+            active.session_id.as_deref(),
+            &json!({"jsonrpc":"2.0","id":call_id,"method":"tools/call","params":{"name":tool_name,"arguments":arguments}}),
+            Some(call_id),
+            deadline,
+            cancellation,
+        )?;
+        if status == reqwest::StatusCode::NOT_FOUND && reused {
+            // Remote Streamable HTTP session expired; re-initialize once.
+            reused = false;
+            continue;
+        }
+        if let Some(updated_sid) = new_sid {
+            active.session_id = Some(updated_sid);
+        }
+        let value =
+            response.ok_or_else(|| "MCP HTTP tools/call returned empty response".to_string())?;
+        break (active, value);
+    };
+
+    if !cancellation.is_cancelled() {
+        if let Ok(mut pool) = shared_http_session_pool().lock() {
+            pool.put(pool_key, session);
+        }
+    }
+    Ok((value, secrets))
 }
 
 fn mcp_child_environment(
@@ -957,6 +1812,9 @@ exec sleep 10"#
                     .into(),
             ],
             cwd: None,
+            url: None,
+            bearer_credential_id: None,
+            headers: HashMap::new(),
             enabled: true,
             credential_refs: Vec::new(),
             tool_policies: HashMap::new(),
@@ -1056,6 +1914,9 @@ exec sleep 10"#
             command: "fixture".into(),
             args: Vec::new(),
             cwd: None,
+            url: None,
+            bearer_credential_id: None,
+            headers: HashMap::new(),
             enabled: true,
             credential_refs: Vec::new(),
             tool_policies: HashMap::new(),
@@ -1166,6 +2027,9 @@ printf '{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"leak
                     .into(),
             ],
             cwd: None,
+            url: None,
+            bearer_credential_id: None,
+            headers: HashMap::new(),
             enabled: true,
             credential_refs: vec![McpCredentialReferenceNative {
                 env: "FIXTURE_SECRET".into(),
@@ -1215,5 +2079,299 @@ printf '{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"leak
         )
         .unwrap();
         assert!(has_enabled_mcp_server_native(root.path()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stdio_pool_reuses_initialized_server_and_enriches_catalog_summary() {
+        let root = tempfile::tempdir().unwrap();
+        let canonical_root = fs::canonicalize(root.path()).unwrap();
+        let init_counter = canonical_root.join("init_count.txt");
+        let script = format!(
+            concat!(
+                r#"while IFS= read -r line; do case "$line" in "#,
+                r#"*'"method":"initialize"'*) printf 'x\n' >> "{counter}"; printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{}}}}' ;; "#,
+                r#"*'"method":"notifications/initialized"'*) ;; "#,
+                r#"*'"method":"tools/list"'*) printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools":[{{"name":"ping","description":"Check service health","inputSchema":{{"type":"object","required":["target"],"properties":{{"target":{{"type":"string"}}}}}}}}]}}}}' ;; "#,
+                r#"*'"method":"tools/call"'*) id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p'); printf '{{"jsonrpc":"2.0","id":%s,"result":{{"content":[{{"type":"text","text":"pong:%s"}}]}}}}\n' "$id" "$id" ;; "#,
+                r#"esac; done"#
+            ),
+            counter = init_counter.display()
+        );
+        let config_dir = canonical_root.join(".shellspan");
+        fs::create_dir_all(&config_dir).unwrap();
+        let config_json = json!({
+            "version": 1,
+            "servers": [{
+                "id": "pooled-srv",
+                "transport": "stdio",
+                "command": "/bin/sh",
+                "args": ["-c", script],
+                "enabled": true,
+                "toolPolicies": {
+                    "ping": "readOnly",
+                    "blocked": "disabled"
+                }
+            }]
+        });
+        fs::write(
+            config_dir.join("mcp.json"),
+            serde_json::to_vec(&config_json).unwrap(),
+        )
+        .unwrap();
+
+        // Pre-approval catalog summary never spawns the server and excludes disabled tools.
+        let before = summarize_enabled_mcp_servers_native(&canonical_root).unwrap();
+        assert!(
+            !init_counter.exists(),
+            "catalog summary must not spawn server"
+        );
+        let before_json: Value = serde_json::from_str(&before).unwrap();
+        assert_eq!(before_json["servers"][0]["serverId"], "pooled-srv");
+        assert_eq!(
+            before_json["servers"][0]["tools"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(before_json["servers"][0]["tools"][0]["name"], "ping");
+
+        let (resolved_root, server) =
+            load_mcp_server_native(&canonical_root, "pooled-srv").unwrap();
+        let credentials = CredentialManager::in_memory_for_tests();
+        let cancel = CancellationToken::new();
+
+        let (first, _) = execute_mcp_tool_native(
+            &server,
+            &resolved_root,
+            &credentials,
+            "ping",
+            &json!({ "target": "api" }),
+            &cancel,
+        )
+        .unwrap();
+        let (second, _) = execute_mcp_tool_native(
+            &server,
+            &resolved_root,
+            &credentials,
+            "ping",
+            &json!({ "target": "db" }),
+            &cancel,
+        )
+        .unwrap();
+
+        assert_eq!(first["content"][0]["text"], "pong:3");
+        assert_eq!(second["content"][0]["text"], "pong:4");
+        let init_lines = fs::read_to_string(&init_counter).unwrap().lines().count();
+        assert_eq!(init_lines, 1, "pooled stdio server should initialize once");
+
+        // Post-discovery catalog summary includes cached description and required params.
+        let after = summarize_enabled_mcp_servers_native(&canonical_root).unwrap();
+        let after_json: Value = serde_json::from_str(&after).unwrap();
+        assert_eq!(
+            after_json["servers"][0]["tools"][0]["description"],
+            "Check service health"
+        );
+        assert_eq!(
+            after_json["servers"][0]["tools"][0]["required"],
+            json!(["target"])
+        );
+
+        // Clean up pooled process after test.
+        if let Ok(mut pool) = shared_stdio_pool().lock() {
+            pool.entries.retain(|k, _| k.root != resolved_root);
+        }
+    }
+
+    #[test]
+    fn streamable_http_validation_enforces_https_or_loopback_and_header_bounds() {
+        let root = tempfile::tempdir().unwrap();
+        let config_dir = root.path().join(".shellspan");
+        fs::create_dir_all(&config_dir).unwrap();
+
+        // Remote plaintext HTTP must be rejected.
+        fs::write(
+            config_dir.join("mcp.json"),
+            r#"{"version":1,"servers":[{"id":"remote","transport":"streamableHttp","url":"http://example.com/mcp","enabled":true,"toolPolicies":{"read":"readOnly"}}]}"#,
+        )
+        .unwrap();
+        let err = load_mcp_server_native(root.path(), "remote").unwrap_err();
+        assert!(err.contains("https or a loopback http"), "{err}");
+
+        // Custom Authorization header must be rejected (use bearerCredentialId).
+        fs::write(
+            config_dir.join("mcp.json"),
+            r#"{"version":1,"servers":[{"id":"remote","transport":"streamableHttp","url":"https://example.com/mcp","headers":{"Authorization":"Bearer raw"},"enabled":true,"toolPolicies":{"read":"readOnly"}}]}"#,
+        )
+        .unwrap();
+        let err = load_mcp_server_native(root.path(), "remote").unwrap_err();
+        assert!(err.contains("header configuration is invalid"), "{err}");
+
+        // Valid HTTPS + bearerCredentialId passes.
+        fs::write(
+            config_dir.join("mcp.json"),
+            r#"{"version":1,"servers":[{"id":"remote","transport":"streamableHttp","url":"https://example.com/mcp","bearerCredentialId":"mcp-token","headers":{"X-Workspace":"prod"},"enabled":true,"toolPolicies":{"read":"readOnly"}}]}"#,
+        )
+        .unwrap();
+        let (_, server) = load_mcp_server_native(root.path(), "remote").unwrap();
+        assert_eq!(server.transport, McpTransportNative::StreamableHttp);
+        assert_eq!(server.bearer_credential_id.as_deref(), Some("mcp-token"));
+    }
+
+    #[test]
+    fn streamable_http_supports_json_sse_session_reuse_and_bearer_redaction() {
+        use std::io::{BufRead as _, Read as _, Write as _};
+        use std::net::TcpListener;
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let init_count = Arc::new(AtomicUsize::new(0));
+        let init_count_server = Arc::clone(&init_count);
+        let secret_token = "mcp-http-bearer-secret-424242";
+        let expected_auth = format!("Bearer {secret_token}");
+
+        let server_thread = std::thread::spawn(move || {
+            for _ in 0..5 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut content_length = 0usize;
+                let mut auth_header = String::new();
+                let mut session_header = String::new();
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    let lower = line.to_ascii_lowercase();
+                    if let Some(rest) = lower.strip_prefix("content-length:") {
+                        content_length = rest.trim().parse().unwrap_or(0);
+                    } else if lower.starts_with("authorization:") {
+                        auth_header = line
+                            .split_once(':')
+                            .map(|(_, v)| v.trim().to_string())
+                            .unwrap_or_default();
+                    } else if lower.starts_with("mcp-session-id:") {
+                        session_header = line
+                            .split_once(':')
+                            .map(|(_, v)| v.trim().to_string())
+                            .unwrap_or_default();
+                    }
+                }
+                let mut body = vec![0u8; content_length];
+                let _ = reader.read_exact(&mut body);
+                assert_eq!(auth_header, expected_auth);
+                let req: Value = serde_json::from_slice(&body).unwrap();
+                let method = req["method"].as_str().unwrap_or("");
+                let id = req["id"].as_u64();
+                let (status_line, content_type, resp_body) = match method {
+                    "initialize" => {
+                        init_count_server.fetch_add(1, Ordering::SeqCst);
+                        (
+                            "HTTP/1.1 200 OK",
+                            "application/json",
+                            r#"{"jsonrpc":"2.0","id":1,"result":{}}"#.to_string(),
+                        )
+                    }
+                    "notifications/initialized" => {
+                        assert_eq!(session_header, "sid-123");
+                        ("HTTP/1.1 202 Accepted", "application/json", String::new())
+                    }
+                    "tools/list" => {
+                        assert_eq!(session_header, "sid-123");
+                        (
+                            "HTTP/1.1 200 OK",
+                            "application/json",
+                            r#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","description":"Get cluster status","inputSchema":{"type":"object"}}]}}"#.to_string(),
+                        )
+                    }
+                    "tools/call" => {
+                        assert_eq!(session_header, "sid-123");
+                        let call_id = id.unwrap();
+                        if call_id == 3 {
+                            // First call returns JSON with an accidental secret echo.
+                            (
+                                "HTTP/1.1 200 OK",
+                                "application/json",
+                                format!(
+                                    r#"{{"jsonrpc":"2.0","id":3,"result":{{"content":[{{"type":"text","text":"ok leaked={secret_token}"}}]}}}}"#
+                                ),
+                            )
+                        } else {
+                            // Second call returns SSE event-stream response.
+                            (
+                                "HTTP/1.1 200 OK",
+                                "text/event-stream",
+                                format!(
+                                    "event: message\ndata: {{\"jsonrpc\":\"2.0\",\"id\":{call_id},\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"sse-ok\"}}]}}}}\n\n"
+                                ),
+                            )
+                        }
+                    }
+                    _ => ("HTTP/1.1 400 Bad Request", "application/json", "{}".into()),
+                };
+                let response = format!(
+                    "{status_line}\r\nContent-Type: {content_type}\r\nMcp-Session-Id: sid-123\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                    resp_body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+
+        let root = tempfile::tempdir().unwrap();
+        let credentials = CredentialManager::in_memory_for_tests();
+        credentials
+            .set_credential(MCP_CREDENTIAL_SERVICE, "http-bearer", secret_token)
+            .unwrap();
+        let server = McpServerConfigNative {
+            id: "http-srv".into(),
+            transport: McpTransportNative::StreamableHttp,
+            command: String::new(),
+            args: Vec::new(),
+            cwd: None,
+            url: Some(format!("http://{addr}/mcp")),
+            bearer_credential_id: Some("http-bearer".into()),
+            headers: HashMap::new(),
+            enabled: true,
+            credential_refs: Vec::new(),
+            tool_policies: HashMap::from([("status".into(), McpToolPolicyNative::ReadOnly)]),
+        };
+
+        let cancel = CancellationToken::new();
+        let (first, truncated_1) = execute_mcp_tool_native(
+            &server,
+            root.path(),
+            &credentials,
+            "status",
+            &json!({}),
+            &cancel,
+        )
+        .unwrap();
+        assert!(!truncated_1);
+        let first_text = first["content"][0]["text"].as_str().unwrap();
+        assert!(!first_text.contains(secret_token), "{first_text}");
+        assert!(first_text.contains("[REDACTED]"), "{first_text}");
+
+        let (second, truncated_2) = execute_mcp_tool_native(
+            &server,
+            root.path(),
+            &credentials,
+            "status",
+            &json!({}),
+            &cancel,
+        )
+        .unwrap();
+        assert!(!truncated_2);
+        assert_eq!(second["content"][0]["text"], "sse-ok");
+        assert_eq!(
+            init_count.load(Ordering::SeqCst),
+            1,
+            "Streamable HTTP session should initialize once and reuse Mcp-Session-Id"
+        );
+        server_thread.join().unwrap();
     }
 }

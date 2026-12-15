@@ -168,6 +168,29 @@ impl AgentEntry {
         Err("MODEL_REGISTRY_UNAVAILABLE".into())
     }
 
+    pub(crate) fn prepare_utility_model(
+        &self,
+    ) -> Result<crate::llm::runtime::PreparedModel, String> {
+        let model = self.model()?;
+        if let Some(registry) = self
+            .model_registry
+            .lock()
+            .map_err(|_| "MODEL_REGISTRY_UNAVAILABLE")?
+            .as_ref()
+        {
+            return registry.prepare_utility(&model);
+        }
+        self.prepare_model()
+    }
+
+    pub(crate) fn prepare_fallback_model(
+        &self,
+        route: &crate::llm::routes::ProviderRoute,
+    ) -> Option<crate::llm::runtime::PreparedModel> {
+        let registry = self.model_registry.lock().ok()?.clone()?;
+        registry.prepare_fallback(route)
+    }
+
     pub(crate) fn model(&self) -> Result<AgentModelSelection, String> {
         self.model
             .lock()

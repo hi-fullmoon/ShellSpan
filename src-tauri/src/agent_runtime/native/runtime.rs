@@ -45,7 +45,7 @@ use super::{
     load_mcp_server_native, preview_file_call_native, AgentCallPreviewNative,
     CapabilityIssueRequestNative, CheckpointStoreNative, FileExecutionContextNative,
     FileOperationRegistryNative, IssuedCapabilityNative, McpServerConfigNative,
-    McpToolPolicyNative, NativeCapabilityStoreNative, ProcessLifecycleNative,
+    McpToolPolicyNative, McpTransportNative, NativeCapabilityStoreNative, ProcessLifecycleNative,
     ProcessRegistryNative, RegisteredToolNative, TerminalExecuteRegistry,
     TerminalExecuteValidationStage, TerminalInteractiveRegistry,
     TerminalInteractiveValidationStage, TerminalLeaseManager, ToolProgressHub,
@@ -451,6 +451,33 @@ impl NativeToolEngine {
         let mut effect = assess_effect_native(&tool.descriptor, &call)?;
         let scope = inspect_call_policy_scope_with_managed_root_native(&call, managed_workspace)?;
         enforce_native_call_policy_native(&call, &effect, &scope)?;
+        if context.request.permission_mode == AgentPermissionModeNative::Plan
+            && (matches!(
+                effect.kind,
+                AgentEffectKindNative::StateChange
+                    | AgentEffectKindNative::Destructive
+                    | AgentEffectKindNative::ExternalSideEffect
+            ) || matches!(
+                call.tool_name.as_str(),
+                "exec_command"
+                    | "terminal_execute"
+                    | "write_terminal_input"
+                    | "write_stdin"
+                    | "write_file"
+                    | "edit_file"
+                    | "apply_patch"
+                    | "trash_file"
+                    | "transfer_file"
+                    | "insert_vim_text"
+                    | "save_vim_buffer"
+                    | "close_vim_editor"
+            ))
+        {
+            return Err(format!(
+                "planModeReadOnly: `{}` is disabled in Plan mode. Finish read-only exploration and ask the user to switch to an execution permission mode.",
+                call.tool_name
+            ));
+        }
         self.enforce_runtime_storage_policy_for_session(
             &context,
             &call,
@@ -717,50 +744,94 @@ impl NativeToolEngine {
             target: target.clone(),
             capability_id: "pending-native-capability".into(),
         };
+        let network_destinations = match server.transport {
+            McpTransportNative::Stdio => Vec::new(),
+            McpTransportNative::StreamableHttp => server
+                .url
+                .as_deref()
+                .and_then(|raw| reqwest::Url::parse(raw).ok())
+                .and_then(|parsed| {
+                    let host = parsed.host_str()?.to_string();
+                    let port = parsed.port_or_known_default()?;
+                    Some(crate::agent_runtime::AgentNetworkDestinationNative {
+                        protocol: parsed.scheme().to_string(),
+                        host,
+                        port,
+                    })
+                })
+                .into_iter()
+                .collect(),
+        };
         let effect = AgentObservedEffectNative {
             kind: effect_kind,
             target_id: target.target_id().to_string(),
             summary: format!("Native policy classified {canonical_name} as {effect_kind:?}."),
             paths: Vec::new(),
-            network_destinations: Vec::new(),
+            network_destinations,
         };
-        let raw_command_summary = if server.args.is_empty() {
-            server.command.clone()
-        } else {
-            format!("{} {}", server.command, server.args.join(" "))
+        let raw_endpoint_summary = match server.transport {
+            McpTransportNative::Stdio => {
+                if server.args.is_empty() {
+                    server.command.clone()
+                } else {
+                    format!("{} {}", server.command, server.args.join(" "))
+                }
+            }
+            McpTransportNative::StreamableHttp => server.url.clone().unwrap_or_default(),
         };
-        let redacted_command = crate::redaction::redact_sensitive_text(&raw_command_summary);
-        let command_summary = if redacted_command.len() > 256 {
+        let redacted_endpoint = crate::redaction::redact_sensitive_text(&raw_endpoint_summary);
+        let endpoint_summary = if redacted_endpoint.len() > 256 {
             let mut end = 256;
-            while !redacted_command.is_char_boundary(end) {
+            while !redacted_endpoint.is_char_boundary(end) {
                 end -= 1;
             }
-            format!("{}...", &redacted_command[..end])
+            format!("{}...", &redacted_endpoint[..end])
         } else {
-            redacted_command
+            redacted_endpoint
         };
         let cwd_summary = server.cwd.as_deref().unwrap_or(".");
-        let creds_summary = if server.credential_refs.is_empty() {
-            "none".to_string()
-        } else {
-            server
-                .credential_refs
-                .iter()
-                .map(|r| format!("{}={}", r.env, r.credential_id))
-                .collect::<Vec<_>>()
-                .join(", ")
+        let creds_summary = match server.transport {
+            McpTransportNative::Stdio => {
+                if server.credential_refs.is_empty() {
+                    "none".to_string()
+                } else {
+                    server
+                        .credential_refs
+                        .iter()
+                        .map(|r| format!("{}={}", r.env, r.credential_id))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                }
+            }
+            McpTransportNative::StreamableHttp => server
+                .bearer_credential_id
+                .as_deref()
+                .map(|id| format!("Bearer={id}"))
+                .unwrap_or_else(|| "none".to_string()),
         };
-        Ok(PreparedMcpAuthorizationNative {
-            native_prompt: format!(
+        let native_prompt = match server.transport {
+            McpTransportNative::Stdio => format!(
                 "Allow {} for Session task {} / turn {} / step {}?\n\nCommand: {}\nCwd: {}\nCredentials: {}\n\nThe MCP server starts only after approval. Its output is untrusted.",
                 canonical_name,
                 context.request.task_id,
                 context.turn_id,
                 context.step_id,
-                command_summary,
+                endpoint_summary,
                 cwd_summary,
                 creds_summary,
             ),
+            McpTransportNative::StreamableHttp => format!(
+                "Allow {} for Session task {} / turn {} / step {}?\n\nEndpoint: {}\nCredentials: {}\n\nThe MCP HTTP endpoint is contacted only after approval. Its output is untrusted.",
+                canonical_name,
+                context.request.task_id,
+                context.turn_id,
+                context.step_id,
+                endpoint_summary,
+                creds_summary,
+            ),
+        };
+        Ok(PreparedMcpAuthorizationNative {
+            native_prompt,
             context,
             call,
             server,

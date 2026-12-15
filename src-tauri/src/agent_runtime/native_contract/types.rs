@@ -8,6 +8,7 @@ pub const MAX_EDIT_FILE_CONTENT_BYTES: usize = 32 * 1024;
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentPermissionModeNative {
+    Plan,
     RequestApproval,
     ScopedAutopilot,
     Operator,
@@ -392,6 +393,8 @@ pub struct SearchTextArgumentsNative {
     #[serde(default)]
     pub case_sensitive: Option<bool>,
     #[serde(default)]
+    pub regex: Option<bool>,
+    #[serde(default)]
     pub globs: Vec<String>,
     #[serde(default)]
     pub max_results: Option<u16>,
@@ -432,6 +435,8 @@ pub struct EditFileArgumentsNative {
     pub path: String,
     pub old_string: String,
     pub new_string: String,
+    #[serde(default)]
+    pub replace_all: Option<bool>,
     pub precondition: WriteFileDigestPreconditionNative,
 }
 

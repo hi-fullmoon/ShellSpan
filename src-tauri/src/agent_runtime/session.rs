@@ -5383,7 +5383,7 @@ fn apply_event(record: &mut AgentSessionRecord, event: &AgentSessionEvent) -> Re
 
 fn permission_mode_rank(mode: AgentSessionPermissionMode) -> u8 {
     match mode {
-        AgentSessionPermissionMode::RequestApproval => 0,
+        AgentSessionPermissionMode::Plan | AgentSessionPermissionMode::RequestApproval => 0,
         AgentSessionPermissionMode::ScopedAutopilot => 1,
         AgentSessionPermissionMode::Operator => 2,
     }
