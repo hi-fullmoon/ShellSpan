@@ -23,7 +23,7 @@ pub(crate) fn reject_destructive(script: &str, cwd: Option<&str>) -> Result<(), 
 }
 
 pub(crate) const SUDO_POLICY_DENIED: &str =
-    "AGENT_SUDO_POLICY_DENIED: sudoers and visudo are reserved for the host administrator; do not change or request changes to sudo policy as a workaround";
+    "AGENT_SUDO_POLICY_DENIED: commands and inputs referencing sudoers, sudoers.d, or visudo (including read-only inspection) are denied by native policy; do not retry through another command or ask the user to change sudo policy";
 
 pub(crate) fn sudo_policy_reference(value: &str) -> bool {
     value
@@ -235,7 +235,7 @@ pub(crate) fn literal_sudo_command(script: &str) -> Result<String, String> {
 }
 
 pub(crate) const REMOTE_PRIVILEGE_DENIED: &str =
-    "AGENT_REMOTE_PRIVILEGE_DENIED: use a sudoOperationId configured for this SSH profile; ordinary Agent shell calls and input cannot start privilege tools";
+    "AGENT_REMOTE_PRIVILEGE_DENIED: ordinary remote Agent shell calls and input cannot invoke privilege tools (sudo, sudoedit, su, doas, pkexec, runuser), including read-only probes; use an administrator-configured restricted sudo operation when available, otherwise do not retry via privilege wrappers or sudoers inspection and report the limitation";
 
 fn privilege_program(word: &str) -> bool {
     matches!(

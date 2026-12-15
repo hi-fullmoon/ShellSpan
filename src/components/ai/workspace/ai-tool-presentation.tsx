@@ -546,6 +546,7 @@ function isPreparationValidationFailure(node: ToolNode): boolean {
   if (node.state !== 'rejected' || node.approval?.status === 'rejected') return false;
   const outputRecord = asRecord(node.output);
   if (firstString(outputRecord, ['code']) !== 'TOOL_PREPARATION_REJECTED') return false;
+  if (outputRecord?.policyDenied === true) return false;
   const diagnostic = `${node.error ?? ''} ${node.summary ?? ''}`.toLowerCase();
   if (
     /\bagent_[a-z_]+_denied\b/.test(diagnostic)

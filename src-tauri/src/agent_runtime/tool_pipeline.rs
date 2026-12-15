@@ -197,6 +197,35 @@ fn is_restricted_sudo(preparation: &NativeToolPreparation) -> bool {
         && preparation.call.arguments["elevated"] == serde_json::json!(true)
 }
 
+fn is_native_policy_denial(reason: &str) -> bool {
+    let code = reason
+        .trim_start()
+        .split([':', ' ', '\n', '\r'])
+        .next()
+        .unwrap_or_default();
+    (code.starts_with("AGENT_")
+        && code.ends_with("_DENIED")
+        && code
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_'))
+        || matches!(
+            code,
+            "AGENT_MANAGED_RUNNER_ONLY"
+                | "AGENT_UNSAFE_FILE_ROOT"
+                | "AGENT_SANDBOX_DISABLED"
+                | "AGENT_SUDO_UNAVAILABLE"
+                | "AGENT_SUDO_ROOT_UNSUPPORTED"
+                | "SANDBOX_READ_ONLY"
+                | "SANDBOX_TOOL_UNAVAILABLE"
+                | "SANDBOX_WORKSPACE_MISMATCH"
+                | "LOCAL_SANDBOX_OPERATION_UNSUPPORTED"
+                | "MAC_SANDBOX_DIRECT_REQUIRED"
+                | "MAC_SANDBOX_PREVIEW_DIRECT_ONLY"
+                | "WINDOWS_SANDBOX_DIRECT_REQUIRED"
+                | "TERMINAL_REMOTE_INTERACTIVE_TOOLS_DISABLED"
+        )
+}
+
 fn requires_runner_dispatch_journal(preparation: &NativeToolPreparation) -> bool {
     if preparation.call.native_name.as_deref() != Some("exec_command") {
         return false;
@@ -3155,6 +3184,14 @@ impl AgentToolPipeline {
                             "executed": false,
                             "retryable": false,
                             "recoveryAction": if repeated { "requestUserInput" } else { "readCurrentStateAndReconstructInput" },
+                        })) } else if is_native_policy_denial(reason) { Some(serde_json::json!({
+                            "code": "TOOL_PREPARATION_REJECTED",
+                            "phase": "preparation",
+                            "execution": "notStarted",
+                            "executed": false,
+                            "retryable": false,
+                            "policyDenied": true,
+                            "recoveryAction": "doNotRetryPolicyDeniedAction",
                         })) } else { Some(serde_json::json!({
                             "code": "TOOL_PREPARATION_REJECTED",
                             "phase": "preparation",
@@ -4452,6 +4489,128 @@ mod ephemeral_terminal_result_tests {
             assert!(!is_observation_only_blocked_tool(tool, false));
             assert!(!is_observation_only_blocked_tool(tool, true));
         }
+    }
+
+    #[test]
+    fn native_policy_denials_omit_input_schema_and_mark_non_retryable() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = AgentSessionStore::default();
+        sessions.configure(root.path().to_path_buf()).unwrap();
+        let target: AgentSessionTarget = serde_json::from_value(serde_json::json!({
+            "kind": "remote",
+            "targetId": "remote-1",
+            "sessionId": "ssh-1",
+            "profileId": "profile-1",
+            "host": "10.0.0.1",
+            "port": 22,
+            "username": "admin"
+        }))
+        .unwrap();
+        sessions
+            .create(super::super::CreateAgentSessionRequest {
+                session_id: "policy-denial".into(),
+                task_id: "policy-denial-task".into(),
+                goal: "Check sudo privileges".into(),
+                parent_session_id: None,
+                continued_from_session_id: None,
+                target: Some(target.clone()),
+                permission_mode: Some(super::super::AgentSessionPermissionMode::Operator),
+                execution_surface: super::super::AgentExecutionSurface::Direct,
+                success_criteria: vec![],
+                capability_scope: None,
+                subagent: None,
+            })
+            .unwrap();
+        let pipeline = AgentToolPipeline::new(
+            Default::default(),
+            sessions.clone(),
+            Default::default(),
+            Arc::new(NativeToolRuntimeSlot::default()),
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        );
+        let make_request = |call_id: &str| NativeToolRequest {
+            session_id: "policy-denial".into(),
+            task_id: "policy-denial-task".into(),
+            goal: "Check sudo privileges".into(),
+            success_criteria: vec![],
+            turn_id: "turn-1".into(),
+            step_id: "step-1".into(),
+            request_id: format!("req-{call_id}"),
+            scratch_target: target.clone(),
+            target: target.clone(),
+            permission_mode: super::super::AgentSessionPermissionMode::Operator,
+            execution_surface: super::super::AgentExecutionSurface::Direct,
+            model_call: ModelToolCall {
+                call_id: call_id.into(),
+                provider_call_id: None,
+                name: "run_terminal_command".into(),
+                arguments: serde_json::json!({"command": "sudo -n -l", "explanation": "check sudo"}),
+            },
+        };
+        let policy_reasons = [
+            super::super::REMOTE_PRIVILEGE_DENIED,
+            super::super::SUDO_POLICY_DENIED,
+            "AGENT_CRITICAL_OPERATION_DENIED: blocked",
+            "SANDBOX_READ_ONLY: read-only SSH sandbox",
+            "SANDBOX_TOOL_UNAVAILABLE: disabled in remote sandbox",
+            "LOCAL_SANDBOX_OPERATION_UNSUPPORTED",
+            "AGENT_SUDO_UNAVAILABLE: no configured runner",
+            "TERMINAL_REMOTE_INTERACTIVE_TOOLS_DISABLED",
+        ];
+        for (index, reason) in policy_reasons.into_iter().enumerate() {
+            assert_eq!(
+                pipeline
+                    .commit_prepare_failure(&make_request(&format!("policy-{index}")), reason)
+                    .unwrap(),
+                ToolPipelineSettlement::Completed
+            );
+        }
+        assert_eq!(
+            pipeline
+                .commit_prepare_failure(
+                    &make_request("schema-err"),
+                    "run_terminal_command schema rejected arguments: missing command",
+                )
+                .unwrap(),
+            ToolPipelineSettlement::Completed
+        );
+        let events = sessions.all_events("policy-denial").unwrap();
+        let results: Vec<_> = events
+            .iter()
+            .filter_map(|event| match &event.payload {
+                AgentSessionEventPayload::ToolResult {
+                    call_id,
+                    status,
+                    data: Some(data),
+                    ..
+                } => Some((call_id.as_str(), *status, data)),
+                _ => None,
+            })
+            .collect();
+        let policy_count = policy_reasons.len();
+        assert_eq!(results.len(), policy_count + 1);
+        for (call_id, status, data) in &results[..policy_count] {
+            assert_eq!(*status, AgentToolResultStatus::Rejected, "{call_id}");
+            assert_eq!(data["code"], "TOOL_PREPARATION_REJECTED");
+            assert_eq!(data["phase"], "preparation");
+            assert_eq!(data["execution"], "notStarted");
+            assert_eq!(data["executed"], false);
+            assert_eq!(data["retryable"], false);
+            assert_eq!(data["policyDenied"], true);
+            assert_eq!(data["recoveryAction"], "doNotRetryPolicyDeniedAction");
+            assert!(data.get("inputSchema").is_none(), "{call_id}");
+        }
+        let (_, schema_status, schema_data) = results[policy_count];
+        assert_eq!(schema_status, AgentToolResultStatus::Rejected);
+        assert_eq!(schema_data["code"], "TOOL_PREPARATION_REJECTED");
+        assert_eq!(
+            schema_data["recoveryAction"],
+            "inspectErrorAndCorrectRequest"
+        );
+        assert!(schema_data.get("policyDenied").is_none());
+        assert!(schema_data.get("inputSchema").is_some());
     }
 }
 

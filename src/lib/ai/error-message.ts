@@ -90,6 +90,9 @@ export function aiErrorMessage(message: string, t: (key: LocaleKey, values?: Rec
   if (code === 'AGENT_SUDO_UNAVAILABLE') return t('ai.error.sudoUnavailable');
   if (code === 'AGENT_SUDO_POLICY_CHANGED') return t('ai.error.sudoPolicyChanged');
   if (code === 'AGENT_SUDO_ROOT_UNSUPPORTED') return t('ai.error.sudoRootUnsupported');
+  if (code === 'AGENT_REMOTE_PRIVILEGE_DENIED') return t('ai.error.remotePrivilegeDenied');
+  if (code === 'AGENT_SUDO_POLICY_DENIED') return t('ai.error.sudoPolicyDenied');
+  if (code === 'AGENT_SCRATCH_SCOPE_DENIED') return t('ai.error.scratchScopeDenied');
   if (code?.startsWith('IMAGE_')) {
     const key = imageErrorKey(code);
     if (key !== 'ai.workspace.images.error.retry') return t(key);

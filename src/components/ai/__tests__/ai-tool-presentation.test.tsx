@@ -880,6 +880,19 @@ describe('AI tool presentation', () => {
     rerender(<AiToolRow node={policyDenial} />);
     expect(container.querySelector('.ai-tool-meta')).toHaveTextContent('已拒绝');
 
+    const structuredPolicyDenial: AiConversationNodeOf<'tool'> = {
+      ...preparationFailure,
+      key: 'tool:sandbox-policy-denied',
+      summary: 'SANDBOX_READ_ONLY: read-only SSH sandbox',
+      output: {
+        ...preparationFailure.output as Record<string, unknown>,
+        policyDenied: true,
+        recoveryAction: 'doNotRetryPolicyDeniedAction',
+      },
+    };
+    rerender(<AiToolRow node={structuredPolicyDenial} />);
+    expect(container.querySelector('.ai-tool-meta')).toHaveTextContent('已拒绝');
+
     const approvalRejection: AiConversationNodeOf<'tool'> = {
       ...preparationFailure,
       key: 'tool:approval-rejected',

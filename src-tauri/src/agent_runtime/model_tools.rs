@@ -271,7 +271,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "write_file".into(),
-            description: "Atomically create/replace UTF-8 up to 128 KiB (instead of cat, echo, heredocs). Automatically creates missing parent directories inside the frozen local workspace. New: precondition {mustNotExist:true}; replace: read_file first, precondition {sha256:<digest>}. Never combine these fields or add null fields. If asked to create a new file and it already exists, do not overwrite or truncate it without explicit user confirmation. Prefer edit_file or apply_patch for existing files.".into(),
+            description: "Atomically create/replace UTF-8 up to 128 KiB (instead of cat, echo, heredocs). Automatically creates missing parent directories inside the frozen local workspace. New: precondition {mustNotExist:true}; replace: read_file first, precondition {sha256:<digest>}. Never combine these fields or add null fields. If asked to create a new file and it already exists, do not overwrite or truncate it without explicit user confirmation. Prefer edit_file or apply_patch for existing files. Rejects writes under protected system trees (such as /etc, /usr, /var/lib, or C:/Windows).".into(),
             input_schema: object_schema(
                 &["path", "content", "precondition"],
                 json!({
@@ -295,7 +295,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "edit_file".into(),
-            description: "Replace one unique exact substring in an existing UTF-8 file (read first for sha256; max 32 KiB per string; empty newString deletes). Returns diff and files[0].afterSha256.".into(),
+            description: "Replace one unique exact substring in an existing UTF-8 file (read first for sha256; max 32 KiB per string; empty newString deletes). Returns diff and files[0].afterSha256. Rejects writes under protected system trees (such as /etc, /usr, /var/lib, or C:/Windows).".into(),
             input_schema: object_schema(
                 &["path", "oldString", "newString", "precondition"],
                 json!({
@@ -308,7 +308,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "apply_patch".into(),
-            description: "Apply a standard unified diff (with exact hunk counts) to one existing UTF-8 file; read first and pass sha256 in preconditions. Use dryRun=true to validate and afterSha256 for chained edits. Use write_file to create/replace.".into(),
+            description: "Apply a standard unified diff (with exact hunk counts) to one existing UTF-8 file; read first and pass sha256 in preconditions. Use dryRun=true to validate and afterSha256 for chained edits. Use write_file to create/replace. Rejects writes under protected system trees (such as /etc, /usr, /var/lib, or C:/Windows).".into(),
             input_schema: object_schema(
                 &["patch", "preconditions"],
                 json!({
@@ -331,7 +331,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "transfer_file".into(),
-            description: "Upload or download one digest-bounded file via ShellSpan's native transfer runtime.".into(),
+            description: "Upload or download one digest-bounded file via ShellSpan's native transfer runtime. Rejects destinations under protected system trees (such as /etc, /usr, /var/lib, or C:/Windows).".into(),
             input_schema: object_schema(
                 &["direction", "sourcePath", "destinationPath", "overwrite"],
                 json!({
@@ -1174,5 +1174,21 @@ mod tests {
             .find(|tool| tool.name == super::super::user_questions::TOOL_NAME)
             .expect("ask_user_question tool");
         assert!(ask.description.contains("Live root only."));
+    }
+
+    #[test]
+    fn mutating_file_tools_disclose_protected_system_tree_denial() {
+        let tools = default_model_tools();
+        for name in ["write_file", "edit_file", "apply_patch", "transfer_file"] {
+            let tool = tools
+                .iter()
+                .find(|tool| tool.name == name)
+                .unwrap_or_else(|| panic!("missing tool {name}"));
+            assert!(
+                tool.description.contains("protected system trees"),
+                "{name}: {}",
+                tool.description
+            );
+        }
     }
 }
