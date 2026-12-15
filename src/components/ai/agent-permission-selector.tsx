@@ -174,7 +174,6 @@ export function AgentPermissionSelector({
               size={composer ? 'xs' : 'sm'}
               className={cn(composer && 'ai-permission-trigger h-7 min-w-0 max-w-[154px] shrink-0 px-[7px]')}
               data-permission-mode={visibleMode}
-              data-unsandboxed={String(!sandboxed)}
               disabled={disabled || !connected}
               aria-label={composer
                 ? t('agent.permission.composerAria', { mode: t(triggerLabel) })

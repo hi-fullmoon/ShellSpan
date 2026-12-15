@@ -9,7 +9,6 @@ import {
   FileCodeIcon,
   FileCogIcon,
   FileTextIcon,
-  HistoryIcon,
   LoaderCircleIcon,
   SearchIcon,
   Trash2Icon,
@@ -1158,7 +1157,7 @@ function TurnChangedFilesOverlay({
               type="button"
               variant="ghost"
               size="xs"
-              className="h-7 gap-1 px-2 text-xs"
+              className="h-7 px-2 text-xs"
               aria-label={t('ai.workspace.turnChanges.rollbackAria')}
               onClick={() => {
                 const paths = [initialFilePath, ...summary.files.map((file) => file.path)];
@@ -1166,7 +1165,6 @@ function TurnChangedFilesOverlay({
                 onOpenRollback(paths);
               }}
             >
-              <HistoryIcon data-icon="inline-start" aria-hidden="true" />
               <span>{t('ai.workspace.turnChanges.rollback')}</span>
             </Button>
           )}
@@ -1317,14 +1315,13 @@ export function AiTurnChangesSummary({
                       type="button"
                       variant="ghost"
                       size="xs"
-                      className="mr-1.5 h-7 shrink-0 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                      className="mr-1.5 h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
                       data-testid="turn-changes-rollback-trigger"
                       aria-label={t('ai.workspace.turnChanges.rollbackAria')}
                       onClick={() => onOpenRollback(summary.files.map((file) => file.path))}
                     />
                   )}
                 >
-                  <HistoryIcon data-icon="inline-start" aria-hidden="true" />
                   <span>{t('ai.workspace.turnChanges.rollback')}</span>
                 </TooltipTrigger>
                 <TooltipContent>{t('ai.workspace.turnChanges.rollbackAria')}</TooltipContent>

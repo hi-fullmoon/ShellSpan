@@ -459,6 +459,7 @@ describe('AiTurnChangesSummary', () => {
     expect(header).toBeInTheDocument();
     expect(header?.contains(trigger)).toBe(true);
     expect(header?.contains(rollbackButton)).toBe(true);
+    expect(rollbackButton?.querySelector('svg')).toBeNull();
 
     const turnFooterCss = readFileSync('src/components/ai/styles/turn-footer.css', 'utf8');
     expect(turnFooterCss).toContain('.ai-turn-changes-header:has(.ai-turn-changes-trigger:hover)');
