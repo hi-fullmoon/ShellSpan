@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -26,6 +27,7 @@ use super::{
 
 pub(super) const DEFAULT_ONE_SHOT_MAX_STEPS_PER_TURN: u16 = 16;
 pub(super) const DEFAULT_CONTINUABLE_MAX_STEPS_PER_TURN: u16 = 50;
+const MAX_FLEET_WAVE_CONCURRENCY: usize = 4;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -735,7 +737,7 @@ impl SubAgentManager {
             runner
         };
         loop {
-            let (index, target) = {
+            let wave_targets: Vec<(usize, AgentFleetTargetRequest)> = {
                 let mut fleets = self
                     .fleets
                     .lock()
@@ -746,11 +748,13 @@ impl SubAgentManager {
                 if fleet.status != "running" {
                     return Ok(fleet_inspection(fleet));
                 }
-                let index = fleet
+                let next_wave = fleet
                     .targets
                     .iter()
-                    .position(|target| target.state == "planned");
-                if cancellation.is_cancelled() || index.is_none() {
+                    .filter(|target| target.state == "planned")
+                    .map(|target| target.wave)
+                    .min();
+                if cancellation.is_cancelled() || next_wave.is_none() {
                     let mut updated = fleet.clone();
                     updated.status = if cancellation.is_cancelled() {
                         "paused"
@@ -764,159 +768,230 @@ impl SubAgentManager {
                     *fleet = updated;
                     return Ok(inspection);
                 }
-                let index = index.expect("a planned target was found");
-                (index, fleet.targets[index].request.clone())
+                let wave = next_wave.expect("a planned wave was found");
+                fleet
+                    .targets
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, target)| target.state == "planned" && target.wave == wave)
+                    .map(|(index, target)| (index, target.request.clone()))
+                    .collect()
             };
-            let mut failed = None;
-            for role in [
-                AgentSubagentRole::Explorer,
-                AgentSubagentRole::Operator,
-                AgentSubagentRole::Verifier,
-                AgentSubagentRole::Reviewer,
-            ] {
-                let child = {
-                    let mut fleets = self
+
+            let mut pending = wave_targets.into_iter();
+            let mut in_flight = FuturesUnordered::new();
+            for _ in 0..MAX_FLEET_WAVE_CONCURRENCY {
+                let Some((index, target)) = pending.next() else {
+                    break;
+                };
+                in_flight.push(self.run_fleet_target(
+                    parent_session_id,
+                    fleet_id,
+                    index,
+                    target,
+                    cancellation.clone(),
+                ));
+            }
+            let mut first_error: Option<String> = None;
+            while let Some(outcome) = in_flight.next().await {
+                if let Err(error) = outcome {
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
+                let can_admit_more = first_error.is_none()
+                    && !cancellation.is_cancelled()
+                    && self
                         .fleets
                         .lock()
-                        .map_err(|_| "Fleet coordinator is unavailable".to_string())?;
-                    let fleet = fleets.get_mut(fleet_id).expect("Fleet remains registered");
-                    if fleet.status == "aborted"
-                        || (fleet.status == "paused" && role == AgentSubagentRole::Explorer)
-                    {
-                        return Ok(fleet_inspection(fleet));
-                    }
-                    if cancellation.is_cancelled() {
-                        let mut updated = fleet.clone();
-                        updated.status = "paused".into();
-                        let inspection = self.persist_fleet(&updated)?;
-                        *fleet = updated;
-                        return Ok(inspection);
-                    }
-                    self.dispatch_fleet_child(fleet, index, role)?
-                };
-                let settlement = self
-                    .settle_fleet_child(parent_session_id, fleet_id, &child, cancellation.clone())
-                    .await;
-                let mut fleets = self
-                    .fleets
-                    .lock()
-                    .map_err(|_| "Fleet coordinator is unavailable".to_string())?;
-                let fleet = fleets.get_mut(fleet_id).expect("Fleet remains registered");
-                if fleet.status == "aborted" {
-                    return Ok(fleet_inspection(fleet));
-                }
-                let settlement = settlement?;
-                if settlement.status != AgentSessionStatus::Completed {
-                    failed = Some(format!(
-                        "{:?} child settled as {:?}",
-                        role, settlement.status
-                    ));
-                    break;
-                }
-                if role == AgentSubagentRole::Verifier {
-                    let evidence_seq = self.sessions.read_events(&child, |events| {
-                        fleet_verification_evidence(events, &target.target_id)
-                    })?;
-                    let Some(evidence_seq) = evidence_seq else {
-                        failed = Some(
-                            "Verifier did not record a passing check with native evidence".into(),
-                        );
-                        break;
-                    };
-                    let evidence_id = format!("fleet-verifier-{}", Uuid::new_v4().simple());
-                    self.sessions.append(
-                        parent_session_id,
-                        None,
-                        None,
-                        AgentSessionEventPayload::TaskEvidence {
-                            evidence_id: evidence_id.clone(),
-                            kind: "independent-fleet-verification".into(),
-                            summary: format!(
-                                "Verifier Session {child} passed a check for target {} using committed tool result at sequence {evidence_seq}",
-                                target.target_id
-                            ),
-                        },
-                    )?;
-                    fleet.targets[index].evidence_refs.push(evidence_id);
-                }
-                if role == AgentSubagentRole::Reviewer {
-                    let review = self.sessions.read_events(&child, fleet_review_report)?;
-                    match review {
-                        Ok(report) if report.verdict == AgentReviewVerdict::Approve => {
-                            let evidence_id = format!("fleet-reviewer-{}", Uuid::new_v4().simple());
-                            self.sessions.append(
-                                parent_session_id,
-                                None,
-                                None,
-                                AgentSessionEventPayload::TaskEvidence {
-                                    evidence_id: evidence_id.clone(),
-                                    kind: "independent-fleet-review".into(),
-                                    summary: format!(
-                                        "Reviewer Session {child} approved target {} after checking {} evidence item(s)",
-                                        target.target_id,
-                                        report.evidence_checked.len()
-                                    ),
-                                },
-                            )?;
-                            fleet.targets[index].evidence_refs.push(evidence_id);
-                        }
-                        Ok(report) if report.verdict == AgentReviewVerdict::Block => {
-                            let issues = report
-                                .blocking_issues
-                                .iter()
-                                .map(AgentReviewBlockingIssue::summary_text)
-                                .collect::<Vec<_>>()
-                                .join("; ");
-                            failed = Some(format!(
-                                "Reviewer blocked target {}: {issues}",
-                                target.target_id
-                            ));
-                            break;
-                        }
-                        Ok(_) => {
-                            failed = Some(format!(
-                                "Reviewer requested more evidence for target {} before approval",
-                                target.target_id
-                            ));
-                            break;
-                        }
-                        Err(reason) => {
-                            failed = Some(format!(
-                                "Reviewer did not return a valid structured review contract: {reason}"
-                            ));
-                            break;
-                        }
+                        .ok()
+                        .and_then(|fleets| fleets.get(fleet_id).map(|f| f.status == "running"))
+                        .unwrap_or(false);
+                if can_admit_more {
+                    if let Some((index, target)) = pending.next() {
+                        in_flight.push(self.run_fleet_target(
+                            parent_session_id,
+                            fleet_id,
+                            index,
+                            target,
+                            cancellation.clone(),
+                        ));
                     }
                 }
             }
+            if let Some(error) = first_error {
+                return Err(error);
+            }
             let inspection = {
-                let mut fleets = self
+                let fleets = self
                     .fleets
                     .lock()
                     .map_err(|_| "Fleet coordinator is unavailable".to_string())?;
-                let fleet = fleets.get_mut(fleet_id).expect("Fleet remains registered");
-                if fleet.status == "aborted" {
-                    return Ok(fleet_inspection(fleet));
-                }
-                let mut updated = fleet.clone();
-                if let Some(reason) = failed {
-                    updated.failures = updated.failures.saturating_add(1);
-                    updated.targets[index].state = "failed".into();
-                    updated.targets[index].recovery = Some(reason);
-                    if updated.failures > updated.failure_threshold {
-                        updated.status = "failed".into();
-                    }
+                let fleet = fleets.get(fleet_id).expect("Fleet remains registered");
+                if fleet.status != "running" {
+                    Some(fleet_inspection(fleet))
                 } else {
-                    updated.targets[index].state = "completed".into();
+                    None
                 }
-                let inspection = self.persist_fleet(&updated)?;
-                *fleet = updated;
-                inspection
             };
-            if inspection.fleet.status.as_deref() == Some("failed") {
+            if let Some(inspection) = inspection {
                 return Ok(inspection);
             }
         }
+    }
+
+    async fn run_fleet_target(
+        &self,
+        parent_session_id: &str,
+        fleet_id: &str,
+        index: usize,
+        target: AgentFleetTargetRequest,
+        cancellation: CancellationToken,
+    ) -> Result<(), String> {
+        let mut failed = None;
+        for role in [
+            AgentSubagentRole::Explorer,
+            AgentSubagentRole::Operator,
+            AgentSubagentRole::Verifier,
+            AgentSubagentRole::Reviewer,
+        ] {
+            let child = {
+                let mut fleets = self
+                    .fleets
+                    .lock()
+                    .map_err(|_| "Fleet coordinator is unavailable".to_string())?;
+                let fleet = fleets.get_mut(fleet_id).expect("Fleet remains registered");
+                if fleet.status == "aborted"
+                    || ((fleet.status == "paused" || fleet.status == "failed")
+                        && role == AgentSubagentRole::Explorer)
+                {
+                    return Ok(());
+                }
+                if cancellation.is_cancelled() {
+                    let mut updated = fleet.clone();
+                    updated.status = "paused".into();
+                    self.persist_fleet(&updated)?;
+                    *fleet = updated;
+                    return Ok(());
+                }
+                self.dispatch_fleet_child(fleet, index, role)?
+            };
+            let settlement = self
+                .settle_fleet_child(parent_session_id, fleet_id, &child, cancellation.clone())
+                .await;
+            let mut fleets = self
+                .fleets
+                .lock()
+                .map_err(|_| "Fleet coordinator is unavailable".to_string())?;
+            let fleet = fleets.get_mut(fleet_id).expect("Fleet remains registered");
+            if fleet.status == "aborted" {
+                return Ok(());
+            }
+            let settlement = settlement?;
+            if settlement.status != AgentSessionStatus::Completed {
+                failed = Some(format!(
+                    "{:?} child settled as {:?}",
+                    role, settlement.status
+                ));
+                break;
+            }
+            if role == AgentSubagentRole::Verifier {
+                let evidence_seq = self.sessions.read_events(&child, |events| {
+                    fleet_verification_evidence(events, &target.target_id)
+                })?;
+                let Some(evidence_seq) = evidence_seq else {
+                    failed =
+                        Some("Verifier did not record a passing check with native evidence".into());
+                    break;
+                };
+                let evidence_id = format!("fleet-verifier-{}", Uuid::new_v4().simple());
+                self.sessions.append(
+                    parent_session_id,
+                    None,
+                    None,
+                    AgentSessionEventPayload::TaskEvidence {
+                        evidence_id: evidence_id.clone(),
+                        kind: "independent-fleet-verification".into(),
+                        summary: format!(
+                            "Verifier Session {child} passed a check for target {} using committed tool result at sequence {evidence_seq}",
+                            target.target_id
+                        ),
+                    },
+                )?;
+                fleet.targets[index].evidence_refs.push(evidence_id);
+            }
+            if role == AgentSubagentRole::Reviewer {
+                let review = self.sessions.read_events(&child, fleet_review_report)?;
+                match review {
+                    Ok(report) if report.verdict == AgentReviewVerdict::Approve => {
+                        let evidence_id = format!("fleet-reviewer-{}", Uuid::new_v4().simple());
+                        self.sessions.append(
+                            parent_session_id,
+                            None,
+                            None,
+                            AgentSessionEventPayload::TaskEvidence {
+                                evidence_id: evidence_id.clone(),
+                                kind: "independent-fleet-review".into(),
+                                summary: format!(
+                                    "Reviewer Session {child} approved target {} after checking {} evidence item(s)",
+                                    target.target_id,
+                                    report.evidence_checked.len()
+                                ),
+                            },
+                        )?;
+                        fleet.targets[index].evidence_refs.push(evidence_id);
+                    }
+                    Ok(report) if report.verdict == AgentReviewVerdict::Block => {
+                        let issues = report
+                            .blocking_issues
+                            .iter()
+                            .map(AgentReviewBlockingIssue::summary_text)
+                            .collect::<Vec<_>>()
+                            .join("; ");
+                        failed = Some(format!(
+                            "Reviewer blocked target {}: {issues}",
+                            target.target_id
+                        ));
+                        break;
+                    }
+                    Ok(_) => {
+                        failed = Some(format!(
+                            "Reviewer requested more evidence for target {} before approval",
+                            target.target_id
+                        ));
+                        break;
+                    }
+                    Err(reason) => {
+                        failed = Some(format!(
+                            "Reviewer did not return a valid structured review contract: {reason}"
+                        ));
+                        break;
+                    }
+                }
+            }
+        }
+        let mut fleets = self
+            .fleets
+            .lock()
+            .map_err(|_| "Fleet coordinator is unavailable".to_string())?;
+        let fleet = fleets.get_mut(fleet_id).expect("Fleet remains registered");
+        if fleet.status == "aborted" {
+            return Ok(());
+        }
+        let mut updated = fleet.clone();
+        if let Some(reason) = failed {
+            updated.failures = updated.failures.saturating_add(1);
+            updated.targets[index].state = "failed".into();
+            updated.targets[index].recovery = Some(reason);
+            if updated.failures > updated.failure_threshold {
+                updated.status = "failed".into();
+            }
+        } else {
+            updated.targets[index].state = "completed".into();
+        }
+        self.persist_fleet(&updated)?;
+        *fleet = updated;
+        Ok(())
     }
 
     // Keep the abort check, durable child registration and wake under the same
