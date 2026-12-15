@@ -1174,10 +1174,15 @@ fn compute_edit_call_preview(
         .map_err(|_| "edit_file only supports UTF-8 text files".to_string())?;
     let start = text.find(&arguments.old_string)
         .ok_or_else(|| "edit_file oldString was not found; read the current file and use exact text. No file was changed.".to_string())?;
-    if text.rfind(&arguments.old_string) != Some(start) {
-        return Err("edit_file oldString is not unique; include more surrounding context. No file was changed.".into());
+    let replace_all = arguments.replace_all.unwrap_or(false);
+    if !replace_all && text.rfind(&arguments.old_string) != Some(start) {
+        return Err("edit_file oldString is not unique; include more surrounding context or pass replaceAll: true. No file was changed.".into());
     }
-    let after = text.replacen(&arguments.old_string, &arguments.new_string, 1);
+    let after = if replace_all {
+        text.replace(&arguments.old_string, &arguments.new_string)
+    } else {
+        text.replacen(&arguments.old_string, &arguments.new_string, 1)
+    };
     if after.len() as u64 > MAX_FILE_BYTES {
         return Err("edit_file result exceeds the native file size limit".into());
     }
@@ -2178,6 +2183,23 @@ struct SearchMatchNative {
     sensitive: bool,
 }
 
+const MAX_SEARCH_REGEX_BYTES: usize = 256 * 1024;
+
+fn compile_search_regex(
+    arguments: &SearchTextArgumentsNative,
+) -> Result<Option<regex::Regex>, String> {
+    if !arguments.regex.unwrap_or(false) {
+        return Ok(None);
+    }
+    let compiled = regex::RegexBuilder::new(&arguments.query)
+        .case_insensitive(!arguments.case_sensitive.unwrap_or(false))
+        .size_limit(MAX_SEARCH_REGEX_BYTES)
+        .dfa_size_limit(MAX_SEARCH_REGEX_BYTES)
+        .build()
+        .map_err(|error| format!("Invalid search_text regex: {error}"))?;
+    Ok(Some(compiled))
+}
+
 fn search_target(
     target: &AgentToolTargetNative,
     arguments: &SearchTextArgumentsNative,
@@ -2187,6 +2209,7 @@ fn search_target(
     known_hosts_path: &Path,
     operation: &FileOperationGuardNative,
 ) -> Result<(String, Vec<SearchMatchNative>, bool), String> {
+    let compiled_regex = compile_search_regex(arguments)?;
     match target {
         AgentToolTargetNative::Local {
             cwd: Some(root), ..
@@ -2208,16 +2231,23 @@ fn search_target(
                     continue;
                 }
                 let display = file.to_string_lossy().to_string();
+                let file_name = file
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default();
+                let name_matched = match &compiled_regex {
+                    Some(re) => re.is_match(file_name),
+                    None => contains_query(
+                        file_name,
+                        &arguments.query,
+                        arguments.case_sensitive.unwrap_or(false),
+                    ),
+                };
                 if matches!(
                     arguments.mode,
                     SearchModeNative::FileName | SearchModeNative::Both
-                ) && contains_query(
-                    file.file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or_default(),
-                    &arguments.query,
-                    arguments.case_sensitive.unwrap_or(false),
-                ) {
+                ) && name_matched
+                {
                     matches.push(SearchMatchNative {
                         path: display.clone(),
                         line: None,
@@ -2239,7 +2269,14 @@ fn search_target(
                     bytes_read = bytes_read.saturating_add(metadata.len());
                     let bytes =
                         read_local_bounded(&file, metadata.len().min(MAX_FILE_BYTES), operation)?;
-                    append_content_matches(&display, &bytes, arguments, managed_root, &mut matches);
+                    append_content_matches(
+                        &display,
+                        &bytes,
+                        arguments,
+                        compiled_regex.as_ref(),
+                        managed_root,
+                        &mut matches,
+                    );
                 }
             }
             Ok((
@@ -2275,14 +2312,20 @@ fn search_target(
                 if !matches_globs(&file, &arguments.globs) {
                     continue;
                 }
+                let file_name = file.rsplit('/').next().unwrap_or_default();
+                let name_matched = match &compiled_regex {
+                    Some(re) => re.is_match(file_name),
+                    None => contains_query(
+                        file_name,
+                        &arguments.query,
+                        arguments.case_sensitive.unwrap_or(false),
+                    ),
+                };
                 if matches!(
                     arguments.mode,
                     SearchModeNative::FileName | SearchModeNative::Both
-                ) && contains_query(
-                    file.rsplit('/').next().unwrap_or_default(),
-                    &arguments.query,
-                    arguments.case_sensitive.unwrap_or(false),
-                ) {
+                ) && name_matched
+                {
                     matches.push(SearchMatchNative {
                         path: file.clone(),
                         line: None,
@@ -2307,7 +2350,14 @@ fn search_target(
                     let read_limit = remaining.min(MAX_FILE_BYTES);
                     let bytes = read_remote_open_bounded(&sftp, &file, read_limit, operation)?;
                     bytes_read = bytes_read.saturating_add(bytes.len() as u64);
-                    append_content_matches(&file, &bytes, arguments, None, &mut matches);
+                    append_content_matches(
+                        &file,
+                        &bytes,
+                        arguments,
+                        compiled_regex.as_ref(),
+                        None,
+                        &mut matches,
+                    );
                 }
             }
             Ok((search_root, matches, bounds_hit))
@@ -2320,6 +2370,7 @@ fn append_content_matches(
     path: &str,
     bytes: &[u8],
     arguments: &SearchTextArgumentsNative,
+    compiled_regex: Option<&regex::Regex>,
     managed_root: Option<&Path>,
     matches: &mut Vec<SearchMatchNative>,
 ) {
@@ -2330,10 +2381,13 @@ fn append_content_matches(
         return;
     };
     let case_sensitive = arguments.case_sensitive.unwrap_or(false);
-    let lowered_query = (!case_sensitive).then(|| arguments.query.to_lowercase());
+    let lowered_query =
+        (compiled_regex.is_none() && !case_sensitive).then(|| arguments.query.to_lowercase());
     let sensitive = path_is_sensitive_in_root(path, managed_root);
     for (index, line) in text.lines().enumerate() {
-        let column = if case_sensitive {
+        let column = if let Some(re) = compiled_regex {
+            re.find(line).map(|matched| matched.start())
+        } else if case_sensitive {
             line.find(&arguments.query)
         } else {
             line.to_lowercase()
@@ -4034,6 +4088,123 @@ mod tests {
             fs::read_to_string(&path).unwrap(),
             changed.replace("中文", "")
         );
+    }
+
+    #[test]
+    fn edit_file_replace_all_updates_every_occurrence() {
+        let workspace = tempfile::tempdir().unwrap();
+        let runtime_root = tempfile::tempdir().unwrap();
+        let database = Database::open(&runtime_root.path().join("edit-all.db")).unwrap();
+        let credentials = CredentialManager::in_memory_for_tests();
+        let known_hosts_path = runtime_root.path().join("known_hosts");
+        let checkpoints = CheckpointStoreNative::default();
+        let operations = FileOperationRegistryNative::default();
+        let path = workspace.path().join("config.toml");
+        let original = "host = \"old\"\nbackup = \"old\"\nother = \"keep\"\n";
+        fs::write(&path, original).unwrap();
+        let digest = sha256_hex(original.as_bytes());
+        let call = AgentToolCallNative {
+            request_id: "req".into(),
+            call_id: "edit-all".into(),
+            tool_name: "edit_file".into(),
+            arguments: json!({
+                "path": "config.toml",
+                "oldString": "old",
+                "newString": "new",
+                "replaceAll": true,
+                "precondition": { "sha256": digest }
+            }),
+            target: AgentToolTargetNative::Local {
+                target_id: "local".into(),
+                session_id: "terminal".into(),
+                cwd: Some(workspace.path().to_string_lossy().to_string()),
+            },
+            capability_id: "edit".into(),
+        };
+        let output = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "edit-task",
+            call: &call,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts_path,
+            checkpoint_root: runtime_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .unwrap();
+        assert_eq!(output.data["applied"], true);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "host = \"new\"\nbackup = \"new\"\nother = \"keep\"\n"
+        );
+    }
+
+    #[test]
+    fn search_text_supports_bounded_regex_and_rejects_invalid_patterns() {
+        let workspace = tempfile::tempdir().unwrap();
+        let runtime_root = tempfile::tempdir().unwrap();
+        let database = Database::open(&runtime_root.path().join("regex.db")).unwrap();
+        let credentials = CredentialManager::in_memory_for_tests();
+        let known_hosts_path = runtime_root.path().join("known_hosts");
+        let checkpoints = CheckpointStoreNative::default();
+        let operations = FileOperationRegistryNative::default();
+        fs::write(
+            workspace.path().join("service_01.log"),
+            "INFO started\nERR_404 not found\nERR_500 internal\n",
+        )
+        .unwrap();
+        let run = |args: Value| {
+            let call = AgentToolCallNative {
+                request_id: "req".into(),
+                call_id: "search-regex".into(),
+                tool_name: "search_text".into(),
+                arguments: args,
+                target: AgentToolTargetNative::Local {
+                    target_id: "local".into(),
+                    session_id: "terminal".into(),
+                    cwd: Some(workspace.path().to_string_lossy().to_string()),
+                },
+                capability_id: "search".into(),
+            };
+            execute_file_tool_native(FileExecutionContextNative {
+                task_id: "search-task",
+                call: &call,
+                database: &database,
+                credentials: &credentials,
+                known_hosts_path: &known_hosts_path,
+                checkpoint_root: runtime_root.path(),
+                checkpoints: &checkpoints,
+                operations: &operations,
+            })
+        };
+
+        let content_out = run(json!({
+            "path": ".",
+            "query": "err_\\d{3}",
+            "mode": "content",
+            "regex": true
+        }))
+        .unwrap();
+        assert_eq!(content_out.data["matches"].as_array().unwrap().len(), 2);
+
+        let name_out = run(json!({
+            "path": ".",
+            "query": "^service_\\d+\\.log$",
+            "mode": "fileName",
+            "regex": true
+        }))
+        .unwrap();
+        assert_eq!(name_out.data["matches"].as_array().unwrap().len(), 1);
+
+        let invalid = run(json!({
+            "path": ".",
+            "query": "[unterminated",
+            "mode": "content",
+            "regex": true
+        }))
+        .err()
+        .expect("invalid regex must fail");
+        assert!(invalid.contains("Invalid search_text regex"), "{invalid}");
     }
 
     #[test]
