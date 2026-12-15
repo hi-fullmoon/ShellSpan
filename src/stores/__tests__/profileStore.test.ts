@@ -106,6 +106,22 @@ describe('profileStore', () => {
     expect(row).not.toHaveProperty('password');
   });
 
+  it('persists and hydrates bounded host-level agentNotes in organization metadata', async () => {
+    const oversized = `  ${'a'.repeat(4500)}  `;
+    await useProfileStore.getState().addProfile({
+      ...profileValues,
+      agentNotes: oversized,
+    });
+
+    const row = invokeAddProfile.mock.calls[0][0];
+    const org = JSON.parse(row.organizationJson) as { agentNotes?: string };
+    expect(org.agentNotes).toHaveLength(4000);
+
+    invokeListProfiles.mockResolvedValueOnce([row]);
+    await useProfileStore.getState().hydrateFromDb();
+    expect(useProfileStore.getState().profiles[0].agentNotes).toHaveLength(4000);
+  });
+
   it('does not persist a profile when the database insert fails', async () => {
     invokeAddProfile.mockRejectedValue(new Error('database unavailable'));
 

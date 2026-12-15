@@ -262,6 +262,17 @@ interface ProfileState {
   setProfileSandboxMode: (profileId: string, mode: SandboxMode | undefined) => void;
 }
 
+const MAX_AGENT_NOTES_CHARS = 4_000;
+
+function sanitizeAgentNotes(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > MAX_AGENT_NOTES_CHARS
+    ? trimmed.slice(0, MAX_AGENT_NOTES_CHARS)
+    : trimmed;
+}
+
 function profileToRow(profile: ConnectionProfile): ProfileRow {
   // Secrets never go to the database — they live in the OS keychain.
   const scrubbedJumpHost = profile.jumpHost
@@ -286,6 +297,7 @@ function profileToRow(profile: ConnectionProfile): ProfileRow {
       tags: [...new Set((profile.tags ?? []).map((tag) => tag.trim()).filter(Boolean))],
       favorite: Boolean(profile.favorite),
       notes: profile.notes?.trim() || undefined,
+      agentNotes: sanitizeAgentNotes(profile.agentNotes),
       portForwards: sanitizePortForwardRules(profile.portForwards),
       syncSource: sanitizeSyncSource(profile.syncSource),
     }),
@@ -317,7 +329,7 @@ function sanitizeSyncSource(value: unknown): ProfileSyncSource | undefined {
 
 function parseOrganizationMetadata(value: string | undefined): Pick<
   ConnectionProfile,
-  'group' | 'tags' | 'favorite' | 'notes' | 'portForwards' | 'syncSource'
+  'group' | 'tags' | 'favorite' | 'notes' | 'agentNotes' | 'portForwards' | 'syncSource'
 > {
   if (!value) return { tags: [], favorite: false, portForwards: [] };
   try {
@@ -334,6 +346,7 @@ function parseOrganizationMetadata(value: string | undefined): Pick<
       notes: typeof parsed.notes === 'string' && parsed.notes.trim()
         ? parsed.notes.trim()
         : undefined,
+      agentNotes: sanitizeAgentNotes(parsed.agentNotes),
       portForwards: sanitizePortForwardRules(parsed.portForwards),
       syncSource: sanitizeSyncSource(parsed.syncSource),
     };
