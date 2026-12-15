@@ -41,7 +41,11 @@ const snapshot: SystemHealth = {
 
 vi.mock('@/hooks/useI18n', () => ({
   useI18n: () => ({
-    t: (key: string) => key,
+    t: (key: string, params?: Record<string, string | number>) => (
+      params
+        ? `${key}(${Object.entries(params).map(([k, v]) => `${k}=${v}`).join(',')})`
+        : key
+    ),
     ready: true,
     locale: 'en-US',
     setLocale: () => {},
@@ -146,5 +150,58 @@ describe('MonitorPanel health layers', () => {
       expect(card).toHaveClass('rounded-lg');
     });
     expect(screen.getByText('remote-health-layer')).toBeInTheDocument();
+  });
+
+  it('shows RAM share instead of raw virtual memory and deduplicates system CPU precision', () => {
+    useMonitorStore.setState({
+      snapshot,
+      history: [
+        { ts: 1, rssBytes: 480 * 1024 * 1024, cpuPercent: 12 },
+        { ts: 2, rssBytes: snapshot.app.rssBytes, cpuPercent: snapshot.app.cpuPercent },
+      ],
+      lastUpdatedAt: 2,
+    });
+
+    render(<MonitorPanel />);
+
+    expect(screen.getByText('workbench.monitor.memoryShare')).toBeInTheDocument();
+    expect(screen.queryByText('workbench.monitor.vsz')).not.toBeInTheDocument();
+    const ramShareValue = screen.getByText('3.1%');
+    expect(ramShareValue).toHaveAttribute('tabindex', '0');
+
+    expect(screen.getByText('24.0%')).toBeInTheDocument();
+    expect(screen.getByText('workbench.monitor.cpuIdle(percent=76.0)')).toBeInTheDocument();
+    expect(screen.queryByText('24%')).not.toBeInTheDocument();
+
+    const diskHint = screen.getByText('· Macintosh HD');
+    expect(diskHint).toHaveAttribute('tabindex', '0');
+    const diskRow = screen.getByText('workbench.monitor.disk').parentElement;
+    expect(diskRow).toContainElement(diskHint);
+  });
+
+  it('aligns disconnect list row metrics and scroll height for more than three events', () => {
+    useMonitorStore.setState({
+      snapshot,
+      disconnectEvents: [
+        { sessionId: 's1', host: 'host-1', reasonKind: 'transport_disconnect', retryable: true, at: 1000 },
+        { sessionId: 's2', host: 'host-2', reasonKind: 'error', retryable: false, at: 2000 },
+        { sessionId: 's3', host: 'host-3', reasonKind: 'controller_dropped', retryable: false, at: 3000 },
+        { sessionId: 's4', host: 'host-4', reasonKind: 'remote_exit', retryable: false, at: 4000 },
+      ],
+    });
+
+    render(<MonitorPanel />);
+
+    const disconnectsHeading = screen.getByText('workbench.monitor.recentDisconnects');
+    const disconnectsSection = disconnectsHeading.closest('section');
+    expect(disconnectsSection).toBeInTheDocument();
+    const scrollArea = disconnectsSection?.querySelector('[data-slot="scroll-area"]');
+    expect(scrollArea).toHaveClass('h-40');
+
+    const hostRow = screen.getByText('host-4').closest('div.flex');
+    expect(hostRow).toHaveClass('py-2.5');
+    expect(screen.getByText('host-4')).toHaveClass('leading-4');
+    expect(screen.getAllByText('workbench.monitor.notRetryable')).toHaveLength(3);
+    expect(screen.getAllByText('workbench.monitor.retryable')).toHaveLength(1);
   });
 });

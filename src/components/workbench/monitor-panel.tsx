@@ -38,7 +38,12 @@ import {
 } from '@/components/ui/empty-state';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
-import { TooltipProvider } from '@/components/ui/tooltip';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { TrendArea } from '@/components/ui/trend-area';
 import { RemoteHealthSection } from './remote-health-section';
 import {
@@ -184,12 +189,32 @@ const ProcessTrend: React.FC<{
   </div>
 );
 
-const RuntimeStat: React.FC<{ label: string; value: string }> = ({ label, value }) => (
+const RuntimeStat: React.FC<{ label: string; value: string; tooltip?: string }> = ({
+  label,
+  value,
+  tooltip,
+}) => (
   <div className="flex min-w-0 flex-col gap-1">
     <dt className="text-[11px] text-muted-foreground">{label}</dt>
-    <dd className="truncate font-mono text-sm font-semibold text-foreground tabular-nums">
-      {value}
-    </dd>
+    {tooltip ? (
+      <Tooltip>
+        <TooltipTrigger
+          render={(
+            <dd
+              tabIndex={0}
+              className="w-fit max-w-full truncate font-mono text-sm font-semibold text-foreground underline decoration-muted-foreground/40 decoration-dotted underline-offset-4 outline-none tabular-nums focus-visible:ring-1 focus-visible:ring-ring"
+            />
+          )}
+        >
+          {value}
+        </TooltipTrigger>
+        <TooltipContent>{tooltip}</TooltipContent>
+      </Tooltip>
+    ) : (
+      <dd className="truncate font-mono text-sm font-semibold text-foreground tabular-nums">
+        {value}
+      </dd>
+    )}
   </div>
 );
 
@@ -198,29 +223,40 @@ const ResourceRow: React.FC<{
   label: string;
   value: string;
   percent: number;
+  percentLabel?: string;
   tone?: Tone;
   hint?: string;
-}> = ({ icon: Icon, label, value, percent, tone = 'ok', hint }) => (
+}> = ({ icon: Icon, label, value, percent, percentLabel, tone = 'ok', hint }) => (
   <div className="flex flex-col gap-2 rounded-lg border border-border/70 bg-muted/30 p-3">
-    <div className="flex min-w-0 items-center justify-between gap-3">
+    <div className="flex min-w-0 items-center justify-between gap-2">
       <div className="flex min-w-0 items-center gap-1 text-sm font-medium text-foreground">
         <Icon aria-hidden className="size-4 shrink-0" />
-        <span className="truncate">{label}</span>
+        <span className="shrink-0">{label}</span>
+        {hint && (
+          <Tooltip>
+            <TooltipTrigger
+              render={(
+                <span
+                  tabIndex={0}
+                  className="min-w-0 truncate text-xs font-normal text-muted-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                />
+              )}
+            >
+              · {hint}
+            </TooltipTrigger>
+            <TooltipContent>{hint}</TooltipContent>
+          </Tooltip>
+        )}
       </div>
-      <span className={cn('font-mono text-sm font-semibold tabular-nums', toneTextClass(tone))}>
-        {Math.round(percent)}%
+      <span className={cn('shrink-0 font-mono text-sm font-semibold tabular-nums', toneTextClass(tone))}>
+        {percentLabel ?? `${Math.round(percent)}%`}
       </span>
     </div>
     <UsageBar percent={percent} tone={tone} />
-    <div className="flex min-w-0 items-center justify-between gap-3 text-xs">
-      <span className="shrink-0 whitespace-nowrap font-mono text-foreground tabular-nums">
+    <div className="flex min-w-0 items-center text-xs">
+      <span className="min-w-0 truncate font-mono text-foreground tabular-nums">
         {value}
       </span>
-      {hint && (
-        <span className="min-w-0 truncate text-right text-muted-foreground">
-          {hint}
-        </span>
-      )}
     </div>
   </div>
 );
@@ -243,7 +279,7 @@ const DisconnectRow: React.FC<{ event: DisconnectEvent }> = ({ event }) => {
   const { t } = useI18n();
   const label = event.host || event.title || t('workbench.monitor.unknownHost');
   return (
-    <div className="flex items-center gap-3 py-2">
+    <div className="flex items-center gap-3 py-2.5">
       <span
         aria-hidden
         className={cn(
@@ -252,18 +288,18 @@ const DisconnectRow: React.FC<{ event: DisconnectEvent }> = ({ event }) => {
         )}
       />
       <div className="min-w-0 flex-1">
-        <div className="truncate font-mono text-xs text-foreground">{label}</div>
-        <div className="truncate text-[11px] text-muted-foreground">
+        <div className="truncate font-mono text-xs leading-4 text-foreground">{label}</div>
+        <div className="truncate text-[11px] leading-4 text-muted-foreground">
           {t(DISCONNECT_REASON_KEY[event.reasonKind])}
         </div>
       </div>
       <div className="shrink-0 text-right">
-        <div className={cn('text-[11px]', toneTextClass(event.retryable ? 'warning' : 'error'))}>
+        <div className={cn('text-[11px] leading-4', toneTextClass(event.retryable ? 'warning' : 'error'))}>
           {event.retryable
             ? t('workbench.monitor.retryable')
             : t('workbench.monitor.notRetryable')}
         </div>
-        <div className="font-mono text-[11px] text-muted-foreground tabular-nums">
+        <div className="font-mono text-[11px] leading-4 text-muted-foreground tabular-nums">
           {formatClockTime(event.at)}
         </div>
       </div>
@@ -300,8 +336,8 @@ const SftpPaneList: React.FC<{ panes: SftpRemotePane[] }> = ({ panes }) => {
             <ServerIcon aria-hidden className="size-4" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="truncate font-mono text-xs text-foreground">{pane.title}</div>
-            <div className="truncate font-mono text-[11px] text-muted-foreground">{pane.path}</div>
+            <div className="truncate font-mono text-xs leading-4 text-foreground">{pane.title}</div>
+            <div className="truncate font-mono text-[11px] leading-4 text-muted-foreground">{pane.path}</div>
           </div>
           <Badge
             variant={hasError ? 'destructive' : 'secondary'}
@@ -315,7 +351,7 @@ const SftpPaneList: React.FC<{ panes: SftpRemotePane[] }> = ({ panes }) => {
   });
 
   return panes.length > 3 ? (
-    <ScrollArea className="h-44">
+    <ScrollArea className="h-40">
       <div className="px-3">{rows}</div>
     </ScrollArea>
   ) : (
@@ -394,6 +430,12 @@ export const MonitorPanel: React.FC = () => {
   const sftpActiveCount = sftpRemotePanes.length - sftpErrorCount;
   const recentDisconnects = useMemo(() => [...disconnectEvents].reverse(), [disconnectEvents]);
   const connectionIssueCount = sessionCounts.disconnected + sessionCounts.error + sftpErrorCount;
+  const appMemoryShare = snapshot && snapshot.system.totalMemoryBytes > 0
+    ? `${usageRatio(snapshot.app.rssBytes, snapshot.system.totalMemoryBytes).toFixed(1)}%`
+    : '—';
+  const systemCpuPercent = snapshot && Number.isFinite(snapshot.system.cpuPercent)
+    ? Math.min(100, Math.max(0, snapshot.system.cpuPercent))
+    : 0;
   const headerDescription = lastUpdatedAt !== undefined ? (
     <>
       {t('workbench.monitor.updatedAt')}{' '}
@@ -512,8 +554,11 @@ export const MonitorPanel: React.FC = () => {
                       </div>
                       <dl className="grid grid-cols-2 gap-3 rounded-lg bg-muted/35 px-3 py-2.5 @min-[38rem]:grid-cols-3">
                         <RuntimeStat
-                          label={t('workbench.monitor.vsz')}
-                          value={formatBytes(snapshot.app.vszBytes)}
+                          label={t('workbench.monitor.memoryShare')}
+                          value={appMemoryShare}
+                          tooltip={t('workbench.monitor.vszTooltip', {
+                            value: formatBytes(snapshot.app.vszBytes),
+                          })}
                         />
                         <RuntimeStat
                           label={t('workbench.monitor.threads')}
@@ -558,9 +603,12 @@ export const MonitorPanel: React.FC = () => {
                         <ResourceRow
                           icon={CpuIcon}
                           label={t('workbench.monitor.cpu')}
-                          value={`${snapshot.system.cpuPercent.toFixed(1)}%`}
-                          percent={snapshot.system.cpuPercent}
-                          tone={usageTone(snapshot.system.cpuPercent)}
+                          value={t('workbench.monitor.cpuIdle', {
+                            percent: (100 - systemCpuPercent).toFixed(1),
+                          })}
+                          percent={systemCpuPercent}
+                          percentLabel={`${systemCpuPercent.toFixed(1)}%`}
+                          tone={usageTone(systemCpuPercent)}
                         />
                         <ResourceRow
                           icon={Layers3Icon}
