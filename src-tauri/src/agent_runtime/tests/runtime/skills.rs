@@ -1888,3 +1888,82 @@ async fn skill_absent_unbound_root_loads_builtin_and_deleted_bound_root_fails_cl
         .await
         .is_err());
 }
+
+#[tokio::test]
+async fn skill_observation_reuses_turn_cache_across_steps_and_refreshes_on_new_turn() {
+    struct CountingSkillsNative {
+        inner: Arc<RecordingNativeRuntime>,
+        reads: AtomicUsize,
+    }
+    impl NativeToolRuntime for CountingSkillsNative {
+        fn prepare(&self, request: NativeToolRequest) -> Result<NativeToolPreparation, String> {
+            self.inner.prepare(request)
+        }
+        fn execute(
+            &self,
+            token: &str,
+            approved: bool,
+            cancellation: CancellationToken,
+        ) -> Result<NativeToolResult, String> {
+            self.inner.execute(token, approved, cancellation)
+        }
+        fn abandon(&self, token: &str) {
+            self.inner.abandon(token);
+        }
+        fn read_skills(
+            &self,
+            request: crate::agent_runtime::skill_runtime::SkillReadRequest,
+        ) -> crate::agent_runtime::skill_runtime::SkillReadResult {
+            self.reads.fetch_add(1, Ordering::AcqRel);
+            crate::agent_runtime::skill_runtime::read_local(request)
+        }
+    }
+
+    let native = Arc::new(CountingSkillsNative {
+        inner: RecordingNativeRuntime::new(false),
+        reads: AtomicUsize::new(0),
+    });
+    let mut tool_step = response("");
+    set_tool_calls(
+        &mut tool_step,
+        vec![ModelToolCall {
+            call_id: "c1".into(),
+            provider_call_id: None,
+            name: "list_directory".into(),
+            arguments: json!({"path": "."}),
+        }],
+    );
+    let model = FakeAdapter::new(vec![
+        FakeScript::Reply {
+            chunks: vec![],
+            response: tool_step,
+        },
+        reply("turn 1 done", &[]),
+        reply("turn 2 done", &[]),
+    ]);
+    let (_storage, runtime) =
+        configured_with_native(model, AgentDriverConfig::default(), native.clone());
+    let root = tempfile::tempdir().unwrap();
+    write_skill(root.path(), "one", "", "v1");
+    create_skill_session(&runtime, "turn-cache", root.path());
+    runtime
+        .followup("turn-cache", "m1".into(), "inspect".into())
+        .unwrap();
+    runtime.start("turn-cache", provider(), None).unwrap();
+    idle_skill(&runtime, "turn-cache").await;
+    assert_eq!(
+        native.reads.load(Ordering::Acquire),
+        1,
+        "two model steps in the same turn should reuse the turn-scoped skill observation"
+    );
+
+    runtime
+        .followup("turn-cache", "m2".into(), "next turn".into())
+        .unwrap();
+    idle_skill(&runtime, "turn-cache").await;
+    assert_eq!(
+        native.reads.load(Ordering::Acquire),
+        2,
+        "starting a new turn should re-observe skills from disk"
+    );
+}

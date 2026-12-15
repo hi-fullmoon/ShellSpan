@@ -389,11 +389,20 @@ pub(crate) fn scope_enabled(header: &AgentSessionHeader) -> bool {
         })
 }
 
+#[derive(Debug, Clone)]
+struct CachedTurnObservation {
+    turn_id: String,
+    invalidation_seq: u64,
+    bound_scope: Option<SkillScope>,
+    result: SkillReadResult,
+}
+
 #[derive(Clone)]
 pub(crate) struct SkillRuntime {
     sessions: AgentSessionStore,
     native: Arc<dyn super::NativeToolRuntime>,
     user_skills_root: Arc<Mutex<Option<PathBuf>>>,
+    turn_cache: Arc<Mutex<std::collections::HashMap<String, CachedTurnObservation>>>,
 }
 impl SkillRuntime {
     pub(crate) fn new(
@@ -404,6 +413,7 @@ impl SkillRuntime {
             sessions,
             native,
             user_skills_root: Arc::new(Mutex::new(None)),
+            turn_cache: Arc::new(Mutex::new(std::collections::HashMap::new())),
         }
     }
 
@@ -413,6 +423,9 @@ impl SkillRuntime {
             .lock()
             .map_err(|_| "Skill runtime configuration unavailable")?;
         *guard = Some(app_data_root.join("skills"));
+        if let Ok(mut cache) = self.turn_cache.lock() {
+            cache.clear();
+        }
         Ok(())
     }
 
@@ -423,7 +436,14 @@ impl SkillRuntime {
             .and_then(|guard| guard.clone())
     }
 
+    pub(crate) fn invalidate_session_cache(&self, session_id: &str) {
+        if let Ok(mut cache) = self.turn_cache.lock() {
+            cache.remove(session_id);
+        }
+    }
+
     pub(crate) async fn refresh(&self, session_id: &str) -> Result<(), String> {
+        self.invalidate_session_cache(session_id);
         let _ = self.observe(session_id, CancellationToken::new()).await?;
         Ok(())
     }
@@ -476,9 +496,10 @@ impl SkillRuntime {
             self.append_observation_if_changed(session_id, &result.observation)?;
             return Ok(result);
         }
-        let events = self.sessions.all_events(session_id)?;
         // Root identity stays pinned across refreshes, including empty directories and retirement.
-        let expected_scope = super::file_references::current_bound_scope(&events);
+        let expected_scope = self
+            .sessions
+            .read_events(session_id, super::file_references::current_bound_scope)?;
         let request = SkillReadRequest {
             target: header.target.expect("validated target"),
             expected_scope,
@@ -716,33 +737,85 @@ impl SkillRuntime {
             },
         )
     }
+    fn turn_cache_stamp(&self, session_id: &str) -> Result<(u64, Option<SkillScope>), String> {
+        self.sessions.read_events(session_id, |events| {
+            let invalidation_seq = events
+                .iter()
+                .rev()
+                .find_map(|event| match &event.payload {
+                    AgentSessionEventPayload::SessionTerminalReconnected { .. }
+                    | AgentSessionEventPayload::SkillProposalResolved { .. } => Some(event.seq),
+                    _ => None,
+                })
+                .unwrap_or(0);
+            let bound_scope = super::file_references::current_bound_scope(events);
+            (invalidation_seq, bound_scope)
+        })
+    }
+
     pub(crate) async fn prepare_step(
         &self,
         entry: &AgentEntry,
         turn_id: &str,
         step_id: &str,
     ) -> Result<(), String> {
-        if self
-            .sessions
-            .all_events(&entry.session_id)?
-            .iter()
-            .any(|e| {
+        if self.sessions.read_events(&entry.session_id, |events| {
+            events.iter().any(|e| {
                 e.step_id.as_deref() == Some(step_id)
                     && matches!(
                         e.payload,
                         AgentSessionEventPayload::SkillStepPrepared { .. }
                     )
             })
-        {
+        })? {
             return Ok(());
         }
         let messages = self
             .sessions
             .claimed_step(&entry.session_id, step_id)?
             .messages;
-        let observed = self
-            .observe(&entry.session_id, entry.cancellation())
-            .await?;
+        let has_slash_input = messages.iter().any(|message| {
+            direct_skill_input(message) && message.content.trim_start().starts_with('/')
+        });
+        let (invalidation_seq, bound_scope) = self.turn_cache_stamp(&entry.session_id)?;
+        let cached = if has_slash_input {
+            None
+        } else {
+            self.turn_cache
+                .lock()
+                .ok()
+                .and_then(|guard| guard.get(&entry.session_id).cloned())
+                .filter(|item| {
+                    item.turn_id == turn_id
+                        && item.invalidation_seq == invalidation_seq
+                        && item.bound_scope == bound_scope
+                })
+                .map(|item| item.result)
+        };
+        let observed = match cached {
+            Some(result) => result,
+            None => {
+                let result = self
+                    .observe(&entry.session_id, entry.cancellation())
+                    .await?;
+                if result.observation.status == SkillObservationStatus::Complete {
+                    let (stamp_after, bound_scope_after) =
+                        self.turn_cache_stamp(&entry.session_id)?;
+                    if let Ok(mut guard) = self.turn_cache.lock() {
+                        guard.insert(
+                            entry.session_id.clone(),
+                            CachedTurnObservation {
+                                turn_id: turn_id.to_string(),
+                                invalidation_seq: stamp_after,
+                                bound_scope: bound_scope_after,
+                                result: result.clone(),
+                            },
+                        );
+                    }
+                }
+                result
+            }
+        };
         let snapshot = self.last_good(&entry.session_id)?;
         let candidates = slash_candidates(
             &messages,
