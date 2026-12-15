@@ -296,13 +296,8 @@
   color: var(--ai-text-secondary);
 }
 
-.ai-permission-trigger[data-permission-mode='fullAccess'][data-unsandboxed='true'] {
-  background: color-mix(in srgb, var(--app-warning) 12%, transparent);
+.ai-permission-trigger[data-permission-mode='fullAccess'] {
   color: var(--app-warning);
-}
-
-.ai-permission-trigger[data-permission-mode='fullAccess'][data-unsandboxed='true']:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--app-warning) 18%, transparent);
 }
 
 .ai-permission-trigger [data-icon='inline-start'],
