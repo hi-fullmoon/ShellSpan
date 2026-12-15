@@ -83,6 +83,10 @@ impl ModelToolChoice {
     }
 }
 
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ModelRequest {
@@ -93,6 +97,10 @@ pub(crate) struct ModelRequest {
     pub(crate) tools: Vec<ModelToolDefinition>,
     #[serde(default, skip_serializing_if = "ModelToolChoice::is_auto")]
     pub(crate) tool_choice: ModelToolChoice,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) prompt_cache_key: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) ephemeral_tail_messages: usize,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]

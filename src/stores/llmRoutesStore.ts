@@ -25,7 +25,7 @@ interface LlmRoutesState {
   error?: string;
   modelsByRoute: Record<string, ResolvedModel[]>;
   hydrate(): Promise<void>;
-  save(routes: ProviderRoute[], defaultSelection: ModelSelection|undefined, secrets?: Record<string,string>): Promise<RouteSnapshot>;
+  save(routes: ProviderRoute[], defaultSelection: ModelSelection|undefined, secrets?: Record<string,string>, utilitySelection?: ModelSelection | null): Promise<RouteSnapshot>;
 }
 const MAX_HYDRATE_REVISION_RETRIES = 3;
 let hydrateInFlight: Promise<void> | null = null;
@@ -63,12 +63,22 @@ export const useLlmRoutesStore=create<LlmRoutesState>((set,get)=>({
     hydrateInFlight = run;
     return run;
   },
-  async save(routes,defaultSelection,secrets={}){
+  async save(routes,defaultSelection,secrets={},utilitySelection){
     const current=get().snapshot; if(!current) throw new Error('ROUTE_STATE_NOT_LOADED');
     const generation = ++hydrateGeneration;
     hydrateInFlight = null;
     set({status:'saving',error:undefined});
-    try { const snapshot=await invokeSaveAiRoutes({routes,defaultSelection,expectedRevision:current.revision,secrets});
+    try { const snapshot=await invokeSaveAiRoutes({
+        routes,
+        defaultSelection,
+        ...(utilitySelection === null
+          ? { clearUtilitySelection: true }
+          : utilitySelection !== undefined
+            ? { utilitySelection }
+            : {}),
+        expectedRevision:current.revision,
+        secrets,
+      });
       const responses=await Promise.all(snapshot.routes.map(async route=>[route.id,await invokeListAiRouteModels(route.id)] as const));
       if(responses.some(([,response])=>response.revision!==snapshot.revision)) { await get().hydrate(); return get().snapshot ?? snapshot; }
       const entries=responses.map(([id,response])=>[id,response.models] as const);

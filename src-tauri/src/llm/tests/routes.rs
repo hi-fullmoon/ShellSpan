@@ -50,6 +50,7 @@
                     model_id: "MiniMax-M3".into(),
                     reasoning_effort: None,
                 }),
+                fallback_selection: None,
                 retry_policy: Default::default(),
                 timeouts: Default::default(),
             }],
@@ -58,6 +59,7 @@
                 model_id: "MiniMax-M3".into(),
                 reasoning_effort: None,
             }),
+            utility_selection: None,
         };
         db.commit_llm_routes(None, &serde_json::to_string(&snapshot).unwrap())
             .unwrap();
@@ -97,6 +99,7 @@
             models: None,
             model_overrides: None,
             defaults: None,
+            fallback_selection: None,
             retry_policy: Default::default(),
             timeouts: Default::default(),
         };
@@ -123,6 +126,7 @@
             models: Some(BTreeMap::from([("fixture-model".into(), definition)])),
             model_overrides: None,
             defaults: None,
+            fallback_selection: None,
             retry_policy: Default::default(),
             timeouts: Default::default(),
         };
@@ -142,6 +146,7 @@
             revision: 1,
             routes: vec![],
             default_selection: None,
+            utility_selection: None,
         };
         let raw = serde_json::to_string(&empty).unwrap();
         db.commit_llm_routes(None, &raw).unwrap();
@@ -175,6 +180,7 @@
                 model_id: "fixture-model".into(),
                 reasoning_effort: None,
             }),
+            fallback_selection: None,
             retry_policy: Default::default(),
             timeouts: Default::default(),
         }
@@ -215,6 +221,7 @@
                 model_id: "k3".into(),
                 reasoning_effort: None,
             }),
+            fallback_selection: None,
             retry_policy: Default::default(),
             timeouts: Default::default(),
         };
@@ -244,6 +251,7 @@
                 model_id: "deepseek-v4-flash".into(),
                 reasoning_effort: None,
             }),
+            fallback_selection: None,
             retry_policy: Default::default(),
             timeouts: Default::default(),
         };
@@ -409,5 +417,61 @@
         assert_eq!(
             store.credential(&frozen).unwrap().as_deref(),
             Some("secret")
+        );
+    }
+
+    #[test]
+    fn utility_selection_and_fallback_selection_validate_and_persist() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("db.sqlite")).unwrap();
+        let credentials = CredentialManager::in_memory_for_tests();
+        let store = RouteStore::open(db.clone(), credentials.clone()).unwrap();
+
+        let mut primary = keyed_route("primary");
+        let backup = keyed_route("backup");
+        // Self-loop fallback must be rejected.
+        primary.fallback_selection = Some(ModelSelection {
+            route_id: "primary".into(),
+            model_id: "fixture-model".into(),
+            reasoning_effort: None,
+        });
+        assert!(primary.validate().unwrap_err().contains("INVALID_FALLBACK"));
+
+        // Cross-route fallback + utility selection persist cleanly.
+        primary.fallback_selection = Some(ModelSelection {
+            route_id: "backup".into(),
+            model_id: "fixture-model".into(),
+            reasoning_effort: None,
+        });
+        let utility = ModelSelection {
+            route_id: "backup".into(),
+            model_id: "fixture-model".into(),
+            reasoning_effort: None,
+        };
+        let saved = store
+            .save_with_utility(
+                vec![primary, backup],
+                Some(ModelSelection {
+                    route_id: "primary".into(),
+                    model_id: "fixture-model".into(),
+                    reasoning_effort: None,
+                }),
+                Some(utility.clone()),
+                1,
+                BTreeMap::from([
+                    ("primary".into(), "secret-1".into()),
+                    ("backup".into(), "secret-2".into()),
+                ]),
+            )
+            .unwrap();
+        assert_eq!(saved.utility_selection.as_ref(), Some(&utility));
+        assert_eq!(
+            saved.route("primary").unwrap().fallback_selection.as_ref(),
+            Some(&utility)
+        );
+        let reopened = RouteStore::open(db, credentials).unwrap();
+        assert_eq!(
+            reopened.snapshot().unwrap().utility_selection,
+            Some(utility)
         );
     }

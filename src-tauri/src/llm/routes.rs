@@ -65,6 +65,8 @@ pub(crate) struct ProviderRoute {
     pub model_overrides: Option<BTreeMap<String, ModelDefinition>>,
     #[serde(default)]
     pub defaults: Option<ModelSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_selection: Option<ModelSelection>,
     pub retry_policy: crate::agent_runtime::RetryPolicy,
     pub timeouts: RouteTimeouts,
 }
@@ -177,6 +179,14 @@ impl ProviderRoute {
         if let Some(selection) = &self.defaults {
             self.provider(selection)?;
         }
+        if let Some(fallback) = &self.fallback_selection {
+            if fallback.route_id == self.id {
+                return Err("INVALID_FALLBACK: route cannot fall back to itself".into());
+            }
+            if fallback.route_id.trim().is_empty() || fallback.model_id.trim().is_empty() {
+                return Err("INVALID_FALLBACK: fallback route and model are required".into());
+            }
+        }
         Ok(())
     }
 }
@@ -227,6 +237,8 @@ pub(crate) struct RouteSnapshot {
     pub revision: u64,
     pub routes: Vec<ProviderRoute>,
     pub default_selection: Option<ModelSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub utility_selection: Option<ModelSelection>,
 }
 impl RouteSnapshot {
     fn initial() -> Self {
@@ -235,6 +247,7 @@ impl RouteSnapshot {
             revision: 1,
             routes: Vec::new(),
             default_selection: None,
+            utility_selection: None,
         }
     }
 
@@ -312,6 +325,24 @@ impl RouteStore {
         expected_revision: u64,
         secrets: BTreeMap<String, String>,
     ) -> Result<Arc<RouteSnapshot>, String> {
+        let preserved_utility = self.snapshot()?.utility_selection.clone();
+        self.save_with_utility(
+            routes,
+            default_selection,
+            preserved_utility,
+            expected_revision,
+            secrets,
+        )
+    }
+
+    pub fn save_with_utility(
+        &self,
+        routes: Vec<ProviderRoute>,
+        default_selection: Option<ModelSelection>,
+        utility_selection: Option<ModelSelection>,
+        expected_revision: u64,
+        secrets: BTreeMap<String, String>,
+    ) -> Result<Arc<RouteSnapshot>, String> {
         let mut current = self.current.lock().map_err(|_| "ROUTE_STORE_UNAVAILABLE")?;
         if current.revision != expected_revision {
             return Err("REVISION_CONFLICT".into());
@@ -323,6 +354,7 @@ impl RouteStore {
                 .ok_or("REVISION_EXHAUSTED")?,
             routes,
             default_selection,
+            utility_selection,
         };
         for id in secrets.keys() {
             if !candidate.routes.iter().any(|r| &r.id == id) {
@@ -352,6 +384,7 @@ impl RouteStore {
                     || old.models != route.models
                     || old.model_overrides != route.model_overrides
                     || old.defaults != route.defaults
+                    || old.fallback_selection != route.fallback_selection
                     || old.retry_policy != route.retry_policy
                     || old.timeouts != route.timeouts
             });
@@ -389,6 +422,14 @@ impl RouteStore {
         candidate.validate()?;
         if let Some(selection) = &candidate.default_selection {
             candidate.route(&selection.route_id)?.provider(selection)?;
+        }
+        if let Some(selection) = &candidate.utility_selection {
+            candidate.route(&selection.route_id)?.provider(selection)?;
+        }
+        for route in &candidate.routes {
+            if let Some(fallback) = &route.fallback_selection {
+                candidate.route(&fallback.route_id)?.provider(fallback)?;
+            }
         }
         let raw = serde_json::to_string(&candidate).map_err(|e| e.to_string())?;
         // Journal before touching keychain: a crash leaves a diagnosable pending reference.
