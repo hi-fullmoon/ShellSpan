@@ -7,7 +7,9 @@ import {
   Network,
   Server,
   TagsIcon,
+  TriangleAlertIcon,
 } from 'lucide-react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/hooks/useI18n';
 import { useToast } from '@/hooks/useToast';
@@ -57,7 +59,7 @@ interface JumpHostFormState extends JumpHostConfig {
 }
 
 export type ConnectionFormInitialValues = Partial<
-  Pick<FormState, 'name' | 'host' | 'port' | 'username' | 'group' | 'tags' | 'notes'>
+  Pick<FormState, 'name' | 'host' | 'port' | 'username' | 'group' | 'tags' | 'notes' | 'agentNotes'>
 >;
 
 export type ConnectionFormDrawerTab = 'general' | 'agentSecurity';
@@ -91,6 +93,7 @@ interface FormState {
   tags: string;
   favorite: boolean;
   notes: string;
+  agentNotes: string;
   useJumpHost: boolean;
   jumpHost: JumpHostFormState;
 }
@@ -109,6 +112,7 @@ const EMPTY_FORM: FormState = {
   tags: '',
   favorite: false,
   notes: '',
+  agentNotes: '',
   useJumpHost: false,
   jumpHost: {
     host: '',
@@ -137,9 +141,17 @@ function profileToForm(profile: ConnectionProfile): FormState {
     tags: (profile.tags ?? []).join(', '),
     favorite: Boolean(profile.favorite),
     notes: profile.notes ?? '',
+    agentNotes: profile.agentNotes ?? '',
     useJumpHost: !!profile.jumpHost,
     jumpHost: profile.jumpHost ? { ...profile.jumpHost, privateKeyPath: '' } : EMPTY_FORM.jumpHost,
   };
+}
+
+const SENSITIVE_AGENT_NOTES_PATTERN =
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|(?:\bsk-[A-Za-z0-9_-]{16,}\b|\bgh[pousr]_[A-Za-z0-9]{20,}\b|\bAIza[0-9A-Za-z_-]{20,}\b|\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|bearer)\s*[:=]\s*\S+)/i;
+
+function looksLikeSensitiveAgentNotes(value: string): boolean {
+  return value.trim().length > 0 && SENSITIVE_AGENT_NOTES_PATTERN.test(value);
 }
 
 function keyLabelFromPath(path: string): string {
@@ -419,6 +431,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
       tags: [...new Set(form.tags.split(',').map((tag) => tag.trim()).filter(Boolean))],
       favorite: form.favorite,
       notes: form.notes.trim() || undefined,
+      agentNotes: form.agentNotes.trim() || undefined,
       ...(initial?.syncSource ? { syncSource: initial.syncSource } : {}),
     };
   };
@@ -767,6 +780,33 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
                   placeholder={t('connection.form.notesPlaceholder')}
                   className="min-h-20 resize-y"
                 />
+              </FormRow>
+              <FormRow controlId="connection-agent-notes" label={t('connection.form.agentNotes')}>
+                <Textarea
+                  id="connection-agent-notes"
+                  value={form.agentNotes}
+                  onChange={(event) => updateField('agentNotes', event.target.value)}
+                  placeholder={t('connection.form.agentNotesPlaceholder')}
+                  maxLength={4000}
+                  className="min-h-20 resize-y"
+                />
+                {looksLikeSensitiveAgentNotes(form.agentNotes) ? (
+                  <Alert variant="destructiveSubtle" size="sm">
+                    <TriangleAlertIcon aria-hidden="true" />
+                    <AlertDescription>{t('connection.form.agentNotesSensitiveWarning')}</AlertDescription>
+                  </Alert>
+                ) : (
+                  <div className="flex items-start justify-between gap-2">
+                    <FieldDescription className="min-w-0 flex-1">
+                      {t('connection.form.agentNotesHint')}
+                    </FieldDescription>
+                    {form.agentNotes.length > 0 && (
+                      <span className="shrink-0 text-[11px] leading-5 tabular-nums text-muted-foreground">
+                        {form.agentNotes.length} / 4000
+                      </span>
+                    )}
+                  </div>
+                )}
               </FormRow>
               <div className="flex items-center justify-between rounded-lg border border-app-border px-3.5 py-3">
                 <div className="flex flex-col gap-0.5">
