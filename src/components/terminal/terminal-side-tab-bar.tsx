@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/hooks/useI18n';
+import { useTabBarEmptySpaceDoubleClick } from '@/hooks/useTabBarEmptySpaceDoubleClick';
 import { TrackpadSafePointerSensor } from '@/lib/trackpad-safe-pointer-sensor';
 import {
   DEFAULT_TERMINAL_SIDE_TAB_WIDTH,
@@ -786,6 +787,11 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
     cleanupExitedSandboxes,
     confirmCloseSession,
   } = useTerminalTabCloseController({ sessions, activeSessionId });
+  const emptySpaceDoubleClickHandlers = useTabBarEmptySpaceDoubleClick({
+    enabled: true,
+    excludedSelector: '[data-session-tab], [role="tablist"], [data-terminal-side-group], [data-terminal-side-group-header], button',
+    onDoubleClick: () => onNewTabClick(),
+  });
 
   const regularSessions = useMemo(
     () => sessions.filter((session) => !isManagedSandboxSession(session)),
@@ -1396,10 +1402,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
               <ScrollArea viewportRef={scrollRef} vertical horizontal={false} size="thin" className="min-h-0 w-full flex-1">
                 <div
                   className="flex min-h-full w-full flex-col items-center gap-1 py-1"
-                  onDoubleClick={(e) => {
-                    if ((e.target as HTMLElement).closest('[data-session-tab], [data-terminal-side-group-header], button')) return;
-                    onNewTabClick();
-                  }}
+                  {...emptySpaceDoubleClickHandlers}
                 >
                   {groups ? (
                     groups.map((group, groupIdx) => {
@@ -1656,10 +1659,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
               >
                 <div
                   className="flex min-h-full flex-col gap-1 p-1"
-                  onDoubleClick={(e) => {
-                    if ((e.target as HTMLElement).closest('[data-session-tab], [data-terminal-side-group-header], button')) return;
-                    onNewTabClick();
-                  }}
+                  {...emptySpaceDoubleClickHandlers}
                 >
                   {groups ? (
                     groups.map((group, groupIdx) => {

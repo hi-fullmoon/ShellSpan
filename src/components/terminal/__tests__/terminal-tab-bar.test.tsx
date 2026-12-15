@@ -438,6 +438,54 @@ describe('TerminalTabBar', () => {
     expect(onNewTabClick).not.toHaveBeenCalled();
   });
 
+  it('ignores ancestor dblclick synthesized across tabs or tab controls after a dropped trackpad release', () => {
+    addSession('s1', 'A');
+    addSession('s2', 'B');
+    const onNewTabClick = vi.fn();
+    const { container } = render(<TerminalTabBar onNewTabClick={onNewTabClick} />);
+
+    const tabBar = container.querySelector<HTMLElement>('[data-terminal-tab-bar]')!;
+    const tablist = screen.getByRole('tablist');
+    const [tabA, tabB] = screen.getAllByRole('tab');
+    const slotA = tabA.parentElement!;
+    const closeA = within(slotA).getByRole('button', { name: 'sessionTab.close' });
+    const actions = container.querySelector<HTMLElement>('[data-terminal-tab-actions]')!;
+
+    // 1. Double-tap Tab A where WKWebView drops the 2nd mouseup, then single-tap Tab B:
+    // WebKit dispatches dblclick on the lowest common ancestor (role="tablist").
+    fireEvent.mouseDown(tabA, { button: 0, detail: 1 });
+    fireEvent.mouseUp(tabA, { button: 0, detail: 1 });
+    fireEvent.mouseDown(tabA, { button: 0, detail: 2 });
+    fireEvent.mouseUp(tabB, { button: 0, detail: 2 });
+    fireEvent.doubleClick(tablist, { button: 0, detail: 2 });
+    expect(onNewTabClick).not.toHaveBeenCalled();
+
+    // 2. Second press on Tab A released on its sibling close button resolves to .session-tab-slot.
+    fireEvent.mouseDown(tabA, { button: 0, detail: 1 });
+    fireEvent.mouseUp(tabA, { button: 0, detail: 1 });
+    fireEvent.mouseDown(tabA, { button: 0, detail: 2 });
+    fireEvent.mouseUp(closeA, { button: 0, detail: 2 });
+    fireEvent.doubleClick(slotA, { button: 0, detail: 2 });
+    expect(onNewTabClick).not.toHaveBeenCalled();
+
+    // 3. Dropped 2nd release on Tab A followed by a single tap on empty trailing space
+    // resolves to [data-terminal-tab-bar] itself.
+    fireEvent.mouseDown(tabA, { button: 0, detail: 1 });
+    fireEvent.mouseUp(tabA, { button: 0, detail: 1 });
+    fireEvent.mouseDown(tabA, { button: 0, detail: 2 });
+    fireEvent.mouseUp(actions, { button: 0, detail: 2 });
+    fireEvent.doubleClick(tabBar, { button: 0, detail: 2 });
+    expect(onNewTabClick).not.toHaveBeenCalled();
+
+    // 4. Genuine double-click on empty trailing space afterwards still opens a new session.
+    fireEvent.mouseDown(actions, { button: 0, detail: 1 });
+    fireEvent.mouseUp(actions, { button: 0, detail: 1 });
+    fireEvent.mouseDown(actions, { button: 0, detail: 2 });
+    fireEvent.mouseUp(actions, { button: 0, detail: 2 });
+    fireEvent.doubleClick(actions, { button: 0, detail: 2 });
+    expect(onNewTabClick).toHaveBeenCalledTimes(1);
+  });
+
   it('reorders sessions via drag-to-reorder (s3 onto s1 -> [s3,s1,s2])', async () => {
     addSession('s1', 'A');
     addSession('s2', 'B');

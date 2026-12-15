@@ -164,6 +164,26 @@ describe('TerminalSideTabBar', () => {
     // Clicking a tab inside Pane 2 passes slot="second"
     fireEvent.pointerDown(within(groupTwo).getByRole('tab', { name: 'Logs' }), { button: 0 });
     expect(onTabActivate).toHaveBeenCalledWith('second', 's3');
+
+    // Cross-group dblclick synthesized on the list container after a dropped tab release must not open a new session
+    onNewTabClick.mockClear();
+    const listContainer = groupOne.parentElement!;
+    const tabApi = within(groupOne).getByRole('tab', { name: 'API' });
+    const tabWorker = within(groupTwo).getByRole('tab', { name: 'Worker' });
+    fireEvent.mouseDown(tabApi, { button: 0, detail: 1 });
+    fireEvent.mouseUp(tabApi, { button: 0, detail: 1 });
+    fireEvent.mouseDown(tabApi, { button: 0, detail: 2 });
+    fireEvent.mouseUp(tabWorker, { button: 0, detail: 2 });
+    fireEvent.doubleClick(listContainer, { button: 0, detail: 2 });
+    expect(onNewTabClick).not.toHaveBeenCalled();
+
+    // Genuine empty-space double-click on the list container still opens a new session
+    fireEvent.mouseDown(listContainer, { button: 0, detail: 1 });
+    fireEvent.mouseUp(listContainer, { button: 0, detail: 1 });
+    fireEvent.mouseDown(listContainer, { button: 0, detail: 2 });
+    fireEvent.mouseUp(listContainer, { button: 0, detail: 2 });
+    fireEvent.doubleClick(listContainer, { button: 0, detail: 2 });
+    expect(onNewTabClick).toHaveBeenCalledTimes(1);
   });
 
   it('hides when terminalHideSingleTabBar is enabled with a single unsplit session', () => {

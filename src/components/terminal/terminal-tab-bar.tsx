@@ -17,6 +17,7 @@ import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/hooks/useI18n';
 import { usePlatform } from '@/hooks/usePlatform';
+import { useTabBarEmptySpaceDoubleClick } from '@/hooks/useTabBarEmptySpaceDoubleClick';
 import { getShortcutKeys } from '@/lib/shortcuts';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { Button } from '@/components/ui/button';
@@ -795,18 +796,19 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
   const splitTarget = activeTab && !activeTab.pendingConnection ? activeTab.sessionId : null;
   const hasNewTabAction = !shouldHide && Boolean(onNewTabClick);
   const hasTabActions = !shouldHide && ((paneZoom?.zoomed && Boolean(onArrangePanes)) || sandboxSessions.length > 0 || Boolean(onNewTabClick));
+  const emptySpaceDoubleClickHandlers = useTabBarEmptySpaceDoubleClick({
+    enabled: Boolean(onNewTabClick),
+    excludedSelector: '[data-session-tab], [role="tablist"], [data-slot="scroll-area-scrollbar"], button',
+    onDoubleClick: onNewTabClick,
+  });
 
   return (
     <div
       ref={tabBarRef}
       data-terminal-tab-bar
       // Double-clicking empty tab bar space opens a new tab; ignore events
-      // coming from inside a tab or an action button.
-      onDoubleClick={(e) => {
-        if (!onNewTabClick) return;
-        if ((e.target as HTMLElement).closest('[data-session-tab], button')) return;
-        onNewTabClick();
-      }}
+      // coming from tabs, tablist ancestors, scrollbars, or action buttons.
+      {...emptySpaceDoubleClickHandlers}
       className={cn(
         'group/tabbar relative my-0 flex h-8 items-start bg-app-surface-muted py-0',
         shouldHide && 'h-0 overflow-hidden',

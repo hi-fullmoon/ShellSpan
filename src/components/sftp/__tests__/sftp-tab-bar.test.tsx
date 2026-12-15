@@ -375,6 +375,53 @@ describe('SftpTabBar', () => {
     expect(onNewTabClick).toHaveBeenCalled();
   });
 
+  it('ignores ancestor dblclick synthesized across tabs or tab controls after a dropped trackpad release', () => {
+    addConnection('Conn A');
+    addConnection('Conn B');
+    const onNewTabClick = vi.fn();
+    const { container } = render(
+      <SftpTabBar
+        onNewTabClick={onNewTabClick}
+        onTabContextMenu={vi.fn()}
+      />,
+    );
+
+    const tabBar = container.querySelector<HTMLElement>('[data-sftp-tab-bar]')!;
+    const tablist = screen.getByRole('tablist');
+    const [tabA, tabB] = screen.getAllByRole('tab');
+    const slotA = tabA.parentElement!;
+    const closeA = within(slotA).getByRole('button', { name: 'sessionTab.close' });
+    const actions = container.querySelector<HTMLElement>('[data-sftp-tab-actions]')!;
+
+    fireEvent.mouseDown(tabA, { button: 0, detail: 1 });
+    fireEvent.mouseUp(tabA, { button: 0, detail: 1 });
+    fireEvent.mouseDown(tabA, { button: 0, detail: 2 });
+    fireEvent.mouseUp(tabB, { button: 0, detail: 2 });
+    fireEvent.doubleClick(tablist, { button: 0, detail: 2 });
+    expect(onNewTabClick).not.toHaveBeenCalled();
+
+    fireEvent.mouseDown(tabA, { button: 0, detail: 1 });
+    fireEvent.mouseUp(tabA, { button: 0, detail: 1 });
+    fireEvent.mouseDown(tabA, { button: 0, detail: 2 });
+    fireEvent.mouseUp(closeA, { button: 0, detail: 2 });
+    fireEvent.doubleClick(slotA, { button: 0, detail: 2 });
+    expect(onNewTabClick).not.toHaveBeenCalled();
+
+    fireEvent.mouseDown(tabA, { button: 0, detail: 1 });
+    fireEvent.mouseUp(tabA, { button: 0, detail: 1 });
+    fireEvent.mouseDown(tabA, { button: 0, detail: 2 });
+    fireEvent.mouseUp(actions, { button: 0, detail: 2 });
+    fireEvent.doubleClick(tabBar, { button: 0, detail: 2 });
+    expect(onNewTabClick).not.toHaveBeenCalled();
+
+    fireEvent.mouseDown(actions, { button: 0, detail: 1 });
+    fireEvent.mouseUp(actions, { button: 0, detail: 1 });
+    fireEvent.mouseDown(actions, { button: 0, detail: 2 });
+    fireEvent.mouseUp(actions, { button: 0, detail: 2 });
+    fireEvent.doubleClick(actions, { button: 0, detail: 2 });
+    expect(onNewTabClick).toHaveBeenCalledTimes(1);
+  });
+
   it('matches the compact terminal tab strip and preserves action width', () => {
     addConnection('Conn A');
     addConnection('Conn B');

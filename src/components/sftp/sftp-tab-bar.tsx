@@ -17,6 +17,7 @@ import { PinIcon, PlusIcon, XIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/hooks/useI18n';
 import { usePlatform } from '@/hooks/usePlatform';
+import { useTabBarEmptySpaceDoubleClick } from '@/hooks/useTabBarEmptySpaceDoubleClick';
 import { getShortcutKeys } from '@/lib/shortcuts';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { Button } from '@/components/ui/button';
@@ -476,6 +477,12 @@ export const SftpTabBar: React.FC<SftpTabBarProps> = ({ onNewTabClick, onTabCont
   const draggedOriginalIndex = draggingConnectionId ? connections.findIndex((c) => c.id === draggingConnectionId) : -1;
   const effectiveInsertIndex = draggingConnectionId && insertIndex !== null && insertIndex !== draggedOriginalIndex ? insertIndex : null;
 
+  const emptySpaceDoubleClickHandlers = useTabBarEmptySpaceDoubleClick({
+    enabled: Boolean(onNewTabClick),
+    excludedSelector: '[data-sftp-tab], [role="tablist"], [data-slot="scroll-area-scrollbar"], button',
+    onDoubleClick: onNewTabClick,
+  });
+
   if (connections.length === 0) {
     return null;
   }
@@ -488,12 +495,8 @@ export const SftpTabBar: React.FC<SftpTabBarProps> = ({ onNewTabClick, onTabCont
       style={shouldHide ? { display: 'none' } : undefined}
       data-sftp-tab-bar
       // Double-clicking empty tab bar space opens a new tab; ignore events
-      // coming from inside a tab or an action button.
-      onDoubleClick={(e) => {
-        if (!onNewTabClick) return;
-        if ((e.target as HTMLElement).closest('[data-sftp-tab], button')) return;
-        onNewTabClick();
-      }}
+      // coming from tabs, tablist ancestors, scrollbars, or action buttons.
+      {...emptySpaceDoubleClickHandlers}
       className="group/tabbar relative my-0 flex h-8 items-start bg-app-surface-muted py-0"
     >
       <DndContext
