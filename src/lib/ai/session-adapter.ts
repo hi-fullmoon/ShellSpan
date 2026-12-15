@@ -213,6 +213,7 @@ export interface AiApprovalDecisionInput {
   readonly requestId: string;
   readonly callId: string;
   readonly approvalId: string;
+  readonly allowForSession?: boolean;
 }
 
 export interface AiApprovalRejectionInput extends AiApprovalDecisionInput {

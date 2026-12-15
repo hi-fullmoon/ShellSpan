@@ -611,7 +611,7 @@ export function invokeListAiRoutes(): Promise<import('@/types/ai').RouteSnapshot
 export function invokeGetAiRouteApiKey(routeId: string): Promise<string> {
   return invokeLogged('ai_get_route_api_key', { routeId });
 }
-export function invokeSaveAiRoutes(input: { routes: import('@/types/ai').ProviderRoute[]; defaultSelection?: import('@/types/ai').ModelSelection; expectedRevision: number; secrets?: Record<string,string> }): Promise<import('@/types/ai').RouteSnapshot> {
+export function invokeSaveAiRoutes(input: { routes: import('@/types/ai').ProviderRoute[]; defaultSelection?: import('@/types/ai').ModelSelection; utilitySelection?: import('@/types/ai').ModelSelection; clearUtilitySelection?: boolean; expectedRevision: number; secrets?: Record<string,string> }): Promise<import('@/types/ai').RouteSnapshot> {
   return invokeLogged('ai_save_routes', { input });
 }
 export function invokeListAiRouteModels(routeId: string): Promise<{revision:number;models:import('@/lib/ai/provider-contract').ResolvedModel[]}> {

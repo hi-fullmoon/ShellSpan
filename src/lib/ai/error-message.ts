@@ -43,6 +43,7 @@ export function aiErrorMessage(message: string, t: (key: LocaleKey, values?: Rec
   if (diagnostic.startsWith('terminalTargetUnavailable:') || diagnostic === 'terminalTargetUnavailable') return t('ai.error.terminalTargetUnavailable');
   if (diagnostic === 'terminal context does not match the frozen Session target') return t('ai.error.terminalContextTargetMismatch');
   if (diagnostic.startsWith('Invalid update_plan arguments:')) return t('ai.error.invalidPlanArguments');
+  if (diagnostic.startsWith('planModeReadOnly:')) return t('ai.error.planModeReadOnly');
   const code = /^(?:Error:\s*)?([A-Z][A-Z0-9_]+)(?=:|\s|$)/.exec(message.trim())?.[1];
   if (code === 'TERMINAL_AGENT_CONFLICT') return t('terminal.occupancy.conflict');
   if (code === 'TERMINAL_CONTEXT_TARGET_MISMATCH') return t('ai.error.terminalContextTargetMismatch');
