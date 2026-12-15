@@ -84,7 +84,7 @@ export function AiSessionHeader({
       data-slot="ai-workspace-header"
       data-session-status={status}
       data-subagent-view={subagentNav ? 'true' : undefined}
-      className="ai-session-header relative flex h-10 min-h-10 min-w-0 shrink-0 items-center gap-2 border-b border-app-border/50 px-[var(--ai-shell-clearance)]"
+      className="ai-session-header relative flex h-10 min-h-10 min-w-0 shrink-0 items-center gap-2 border-b border-app-border/50 px-2.5"
       data-ai-mode={mode}
     >
       {subagentNav ? (

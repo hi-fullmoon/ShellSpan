@@ -20,7 +20,7 @@ export function AiRouteHeader({
 }): React.ReactNode {
   const { t } = useI18n();
   return (
-    <header className="ai-route-header relative flex min-h-10 min-w-0 shrink-0 items-center gap-2 border-b border-app-border/50 px-[var(--ai-shell-clearance)] py-1" data-slot="ai-route-header">
+    <header className="ai-route-header relative flex min-h-10 min-w-0 shrink-0 items-center gap-2 border-b border-app-border/50 px-2.5 py-1" data-slot="ai-route-header">
       <Tooltip>
         <TooltipTrigger
           render={(

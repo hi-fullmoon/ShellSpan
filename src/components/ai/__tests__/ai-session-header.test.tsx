@@ -79,14 +79,14 @@ describe('AiSessionHeader', () => {
       />,
     );
     const sessionHeader = container.querySelector<HTMLElement>('.ai-session-header')!;
-    expect(sessionHeader).toHaveClass('border-b', 'border-app-border/50');
+    expect(sessionHeader).toHaveClass('border-b', 'border-app-border/50', 'px-2.5');
     expect(sessionHeader).not.toHaveClass('border-border');
 
     const { container: routeContainer } = render(
       <AiRouteHeader title="History" description="Session history" onBack={vi.fn()} />,
     );
     const routeHeader = routeContainer.querySelector<HTMLElement>('.ai-route-header')!;
-    expect(routeHeader).toHaveClass('border-b', 'border-app-border/50');
+    expect(routeHeader).toHaveClass('border-b', 'border-app-border/50', 'px-2.5');
     expect(routeHeader).not.toHaveClass('border-border');
   });
 
@@ -283,7 +283,7 @@ describe('AiSessionHeader', () => {
 
     const header = container.querySelector<HTMLElement>('.ai-session-header')!;
     expect(header).toHaveAttribute('data-subagent-view', 'true');
-    expect(header).toHaveClass('h-10', 'min-h-10', 'border-b', 'border-app-border/50');
+    expect(header).toHaveClass('h-10', 'min-h-10', 'border-b', 'border-app-border/50', 'px-2.5');
     expect(header.querySelector('.ai-session-heading .ai-session-status-dot')).toBeNull();
     const roleBadge = within(header).getByText('Explorer');
     const heading = within(header).getByRole('heading', { name: 'Inspect service logs' });

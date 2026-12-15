@@ -1103,7 +1103,7 @@ function TurnChangedFilesOverlay({
         scopedToPanel ? 'absolute inset-0 z-[15]' : 'fixed inset-0 z-50',
       )}
     >
-      <div className="ai-turn-changes-dialog-header flex h-10 min-h-10 shrink-0 items-center justify-between gap-2 border-b border-app-border/50 pl-2 pr-3.5">
+      <div className="ai-turn-changes-dialog-header flex h-10 min-h-10 shrink-0 items-center justify-between gap-2 border-b border-app-border/50 px-2.5">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <Tooltip>
             <TooltipTrigger

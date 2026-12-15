@@ -143,6 +143,7 @@ describe('AiTurnChangesSummary', () => {
     expect(panelShell.contains(dialog)).toBe(true);
     expect(dialog).toHaveClass('ai-turn-changes-dialog', 'absolute', 'inset-0', 'z-[15]', 'min-h-0', 'flex-col', 'overflow-hidden');
     expect(dialog).toHaveAttribute('aria-modal', 'false');
+    expect(dialog.querySelector('.ai-turn-changes-dialog-header')).toHaveClass('h-10', 'px-2.5');
     expect(dialog.querySelector('[data-slot="dialog-footer"]')).toBeNull();
 
     const reviewFiles = Array.from(
