@@ -24,11 +24,13 @@
 
 @keyframes sandbox-tab-exit-horizontal-slot {
   from {
-    width: 10.5rem;
+    min-width: 7rem;
+    max-width: 15rem;
   }
 
   to {
-    width: 0;
+    min-width: 0;
+    max-width: 0;
   }
 }
 

@@ -235,7 +235,7 @@ const SessionTab: React.FC<SessionTabProps> = ({
         }
       }}
       className={cn(
-        'session-tab relative flex h-8 w-42 shrink-0 cursor-default items-center gap-1 rounded-t-md border-x border-transparent px-1.5 text-left text-xs outline-none transition-[background-color,color,opacity] select-none',
+        'session-tab relative flex h-8 min-w-28 max-w-60 shrink-0 cursor-default items-center gap-1 rounded-t-md border-x border-transparent px-1.5 text-left text-xs outline-none transition-[background-color,color,opacity] select-none',
         dragPreview && 'session-tab-drag-preview',
         !dragPreview && (active
           ? 'border-(--terminal-tab-border) bg-app-surface text-app-text'

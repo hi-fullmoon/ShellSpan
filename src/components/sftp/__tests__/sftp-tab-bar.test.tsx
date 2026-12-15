@@ -438,7 +438,8 @@ describe('SftpTabBar', () => {
     for (const tab of tabs) {
       expect(tab.parentElement).toHaveClass('h-8', 'session-tab-slot');
       expect(tab.parentElement).not.toHaveClass('py-1');
-      expect(tab).toHaveClass('h-8', 'w-42', 'px-1.5', 'gap-1');
+      expect(tab).toHaveClass('h-8', 'min-w-28', 'max-w-60', 'px-1.5', 'gap-1');
+      expect(tab).not.toHaveClass('w-42');
       expect(tab.querySelector('span.truncate')).toHaveClass('font-normal');
     }
     expect(tabs[0]).toHaveClass('h-8', 'rounded-t-md', 'border-x', 'border-(--terminal-tab-border)', 'bg-app-surface', 'text-app-text');

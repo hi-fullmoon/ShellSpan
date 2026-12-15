@@ -109,6 +109,8 @@ try {
           slot: slot.getBoundingClientRect().height,
           tab: tab.getBoundingClientRect().height,
           tabWidth: tab.getBoundingClientRect().width,
+          tabMinWidth: tabStyle.minWidth,
+          tabMaxWidth: tabStyle.maxWidth,
           margins: [barStyle.marginTop, barStyle.marginBottom],
           barPadding: [barStyle.paddingTop, barStyle.paddingBottom],
           slotPadding: [slotStyle.paddingTop, slotStyle.paddingBottom],
@@ -121,8 +123,14 @@ try {
         };
       }, selector);
       await assertTabSeparators(page.locator(`${selector} [role="tab"]`));
-      assert.deepEqual(sizes, {
-        bar: 32, viewport: 32, slot: 32, tab: 32, tabWidth: 168,
+      assert.ok(
+        sizes.tabWidth >= 112 && sizes.tabWidth <= 240,
+        `${selector}@${width}: tab width (${sizes.tabWidth}) must stay within [112, 240]`,
+      );
+      const { tabWidth: _tabWidth, ...staticSizes } = sizes;
+      assert.deepEqual(staticSizes, {
+        bar: 32, viewport: 32, slot: 32, tab: 32,
+        tabMinWidth: '112px', tabMaxWidth: '240px',
         margins: ['0px', '0px'], barPadding: ['0px', '0px'],
         slotPadding: ['0px', '0px'], inset: 0,
         leadingInset: 0, tabPaddingX: ['6px', '6px'],
@@ -345,7 +353,7 @@ try {
       if (process.env.TAB_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.TAB_SCREENSHOT_DIR}/terminal-tabs-${theme}-${width}-selected-${index}.png` });
     }
     const appearance = await page.evaluate(() => {
-      const properties = ['height', 'width', 'backgroundColor', 'borderTopWidth', 'borderBottomWidth',
+      const properties = ['height', 'minWidth', 'maxWidth', 'backgroundColor', 'borderTopWidth', 'borderBottomWidth',
         'borderLeftWidth', 'borderRightWidth', 'borderLeftColor', 'borderRightColor',
         'borderTopLeftRadius', 'borderTopRightRadius', 'paddingLeft', 'paddingRight'];
       return ['[data-terminal-tab-bar]', '[data-sftp-tab-bar]'].map((selector) => {
@@ -823,6 +831,44 @@ try {
   assert.ok(await closeTarget.evaluate(button => button === document.activeElement), 'Terminal unpin is the next keyboard stop');
   await page.keyboard.press('Space');
   await closeTarget.and(page.getByRole('button', { name: /^Close tab / })).waitFor();
+  await page.evaluate(async () => {
+    const { useTerminalStore, useSftpStore } = await import('/tab-runtime.js');
+    useTerminalStore.setState({
+      sessions: [
+        { sessionId: 'w-short', title: 'zsh', host: 'local', port: 0, username: '', status: 'connected', createdAt: 1 },
+        { sessionId: 'w-mid', title: 'root@175.178.66.45', host: '175.178.66.45', port: 22, username: 'root', status: 'connected', createdAt: 2 },
+        { sessionId: 'w-long', title: 'deploy@production-ap-southeast-gateway-01.internal', host: 'production-ap-southeast-gateway-01.internal', port: 22, username: 'deploy', status: 'connected', createdAt: 3 },
+      ],
+      activeSessionId: 'w-short',
+    });
+    useSftpStore.setState({
+      connections: [
+        { id: 'sftp-short', title: 'Local', kind: 'local', connected: true, currentPath: '/' },
+        { id: 'sftp-mid', title: 'root@175.178.66.45', kind: 'remote', connected: true, currentPath: '/' },
+        { id: 'sftp-long', title: 'deploy@production-ap-southeast-gateway-01.internal', kind: 'remote', connected: true, currentPath: '/' },
+      ],
+      activeConnectionId: 'sftp-short',
+    });
+  });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  for (const selector of ['[data-terminal-tab-bar]', '[data-sftp-tab-bar]']) {
+    const measured = await page.locator(`${selector} [role="tab"]`).evaluateAll((tabs) => tabs.map((tab) => {
+      const label = tab.querySelector('span.truncate');
+      return {
+        width: Math.round(tab.getBoundingClientRect().width),
+        truncated: label ? label.scrollWidth > label.clientWidth : false,
+      };
+    }));
+    assert.equal(measured[0].width, 112, `${selector}: short tab clamps to min-width 112px`);
+    assert.equal(measured[0].truncated, false, `${selector}: short tab does not truncate`);
+    assert.ok(
+      measured[1].width > 112 && measured[1].width < 240,
+      `${selector}: medium tab (${measured[1].width}px) auto-fits between 112px and 240px`,
+    );
+    assert.equal(measured[1].truncated, false, `${selector}: medium tab does not truncate`);
+    assert.equal(measured[2].width, 240, `${selector}: long tab clamps to max-width 240px`);
+    assert.equal(measured[2].truncated, true, `${selector}: long tab truncates cleanly`);
+  }
   console.log('Terminal and SFTP appearance, keyboard actions, pinning, target icon hover, tab colors and terminal surfaces verified.');
 } finally {
   await browser?.close();

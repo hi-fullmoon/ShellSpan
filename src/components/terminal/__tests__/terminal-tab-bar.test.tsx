@@ -363,8 +363,8 @@ describe('TerminalTabBar', () => {
     for (const tab of screen.getAllByRole('tab')) {
       expect(tab.parentElement).toHaveClass('h-8');
       expect(tab.parentElement).not.toHaveClass('py-1');
-      expect(tab).toHaveClass('h-8', 'w-42', 'px-1.5', 'gap-1', 'border-x');
-      expect(tab).not.toHaveClass('border', 'shadow-xs');
+      expect(tab).toHaveClass('h-8', 'min-w-28', 'max-w-60', 'px-1.5', 'gap-1', 'border-x');
+      expect(tab).not.toHaveClass('w-42', 'border', 'shadow-xs');
     }
     expect(screen.getAllByRole('tab')[0]).toHaveClass('rounded-t-md', 'border-(--terminal-tab-border)', 'bg-app-surface', 'text-app-text');
     expect(screen.getAllByRole('tab')[1]).toHaveClass('border-transparent', 'bg-transparent', 'hover:bg-accent');
