@@ -127,10 +127,22 @@ async fn coded_output_limit_error_continues_with_streamed_partial_text() {
     error.code = Some("OUTPUT_LIMIT".into());
     let adapter = FakeAdapter::new(vec![
         FakeScript::PartialError {
-            deltas: vec![StreamDelta::Text {
-                index: 0,
-                text: "Kept partial text.".into(),
-            }],
+            deltas: vec![
+                StreamDelta::Usage {
+                    usage: ModelUsage {
+                        uncached_input_tokens: Some(120),
+                        cache_read_tokens: Some(30),
+                        cache_write_tokens: None,
+                        output_tokens: Some(64),
+                        reasoning_tokens: None,
+                        total_tokens: Some(214),
+                    },
+                },
+                StreamDelta::Text {
+                    index: 0,
+                    text: "Kept partial text.".into(),
+                },
+            ],
             error,
         },
         reply("Finished response.", &[]),
@@ -155,9 +167,17 @@ async fn coded_output_limit_error_continues_with_streamed_partial_text() {
             if failure.code.as_deref() == Some("OUTPUT_LIMIT")
     )));
     assert!(events.iter().any(|event| matches!(&event.payload,
-        AgentSessionEventPayload::AssistantMessage { content, interrupted: true, .. }
-            if matches!(content.as_slice(), [AgentAssistantContentBlock::Text { text }]
-                if text == "Kept partial text.")
+        AgentSessionEventPayload::RequestUsage { usage, finish_reason: AgentStopReason::Length, .. }
+            if usage.uncached_input_tokens == Some(120)
+                && usage.cache_read_tokens == Some(30)
+                && usage.output_tokens == Some(64)
+                && usage.total_tokens == Some(214)
+    )));
+    assert!(events.iter().any(|event| matches!(&event.payload,
+        AgentSessionEventPayload::AssistantMessage { content, usage, interrupted: true, .. }
+            if usage.output_tokens == Some(64)
+                && matches!(content.as_slice(), [AgentAssistantContentBlock::Text { text }]
+                    if text == "Kept partial text.")
     )));
     assert!(adapter.requests.lock().unwrap()[1]
         .messages

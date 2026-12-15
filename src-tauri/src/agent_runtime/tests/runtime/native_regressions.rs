@@ -596,6 +596,7 @@ impl Scenario {
                             call_id: call_id.clone(),
                             approval_id: approval_id.clone(),
                             reason: None,
+                            allow_for_session: None,
                         })
                     } else {
                         None

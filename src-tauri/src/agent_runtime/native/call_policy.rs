@@ -39,6 +39,7 @@ pub(crate) fn requires_call_confirmation_native(
         return true;
     }
     match mode {
+        AgentPermissionModeNative::Plan => effect != AgentEffectKindNative::ReadOnly,
         AgentPermissionModeNative::RequestApproval => true,
         AgentPermissionModeNative::ScopedAutopilot => effect != AgentEffectKindNative::ReadOnly,
         AgentPermissionModeNative::Operator => false,

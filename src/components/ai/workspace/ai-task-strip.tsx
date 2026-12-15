@@ -94,18 +94,54 @@ export function AiTaskStrip({
           : <ChevronUpIcon aria-hidden="true" data-icon="inline-end" />}
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <ul className="ai-task-strip-list m-0 flex max-h-65 list-none flex-col gap-2 overflow-y-auto px-3 pt-0.5 pb-1.5" tabIndex={0}>
-          {steps.map((step) => (
-            <li className="relative flex min-h-5 min-w-0 shrink-0 items-center gap-1" key={step.id} data-status={displayStatus(step)}>
-              <span className="ai-task-strip-status grid size-4 shrink-0 place-items-center" aria-hidden="true">
-                <TaskStatusIcon status={displayStatus(step)} />
-              </span>
-              <span className="sr-only">{t(`ai.workspace.tasks.status.${displayStatus(step)}`)}: </span>
-              <AiContentTitle className="flex-1">
-                {step.title}
-              </AiContentTitle>
-            </li>
-          ))}
+        <ul
+          className={cn(
+            'ai-task-strip-list m-0 flex max-h-65 list-none flex-col overflow-y-auto px-3 pt-1 pb-2',
+            steps.some((step) => Boolean(step.detail?.trim())) ? 'gap-2.5' : 'gap-2',
+          )}
+          tabIndex={0}
+        >
+          {steps.map((step) => {
+            const status = displayStatus(step);
+            const detail = step.detail?.trim();
+            return (
+              <li
+                className={cn(
+                  'relative flex min-h-5 min-w-0 shrink-0 gap-1',
+                  detail ? 'items-start' : 'items-center',
+                )}
+                key={step.id}
+                data-status={status}
+              >
+                <span className={cn('ai-task-strip-status grid size-4 shrink-0 place-items-center', detail && 'mt-0.5')} aria-hidden="true">
+                  <TaskStatusIcon status={status} />
+                </span>
+                <span className="sr-only">{t(`ai.workspace.tasks.status.${status}`)}: </span>
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <AiContentTitle
+                    className={cn(
+                      'w-full',
+                      status === 'inProgress'
+                        ? 'font-medium text-foreground'
+                        : status === 'completed'
+                          ? 'text-muted-foreground'
+                          : 'text-foreground/90',
+                    )}
+                  >
+                    {step.title}
+                  </AiContentTitle>
+                  {detail && (
+                    <p
+                      data-slot="ai-task-step-detail"
+                      className="m-0 text-xs leading-[1.45] text-muted-foreground/85 whitespace-pre-wrap [overflow-wrap:anywhere]"
+                    >
+                      {detail}
+                    </p>
+                  )}
+                </div>
+              </li>
+            );
+          })}
         </ul>
       </CollapsibleContent>
     </Collapsible>

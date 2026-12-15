@@ -30,7 +30,7 @@ use ephemeral::{
     EphemeralTerminalResult, EphemeralTerminalResultStore,
 };
 
-pub(crate) const DEFAULT_NATIVE_APPROVAL_TTL_MS: u64 = 60_000;
+pub(crate) const DEFAULT_NATIVE_APPROVAL_TTL_MS: u64 = 300_000;
 
 #[cfg(all(test, unix))]
 static TEST_NATIVE_APPROVAL_TTL_MS: std::sync::LazyLock<Mutex<HashMap<String, u64>>> =
@@ -332,6 +332,18 @@ pub(crate) trait NativeToolRuntime: Send + Sync {
 
     fn has_enabled_mcp_servers(&self, _target: &AgentSessionTarget) -> bool {
         true
+    }
+
+    fn mcp_catalog_context(&self, _target: &AgentSessionTarget) -> Option<String> {
+        None
+    }
+
+    fn project_rules_context(&self, _target: &AgentSessionTarget) -> Option<String> {
+        None
+    }
+
+    fn host_memory_context(&self, _target: &AgentSessionTarget) -> Option<String> {
+        None
     }
 
     fn terminal_execution_capabilities(
@@ -681,6 +693,24 @@ impl NativeToolRuntime for NativeToolRuntimeSlot {
             .unwrap_or(true)
     }
 
+    fn mcp_catalog_context(&self, target: &AgentSessionTarget) -> Option<String> {
+        self.runtime()
+            .ok()
+            .and_then(|runtime| runtime.mcp_catalog_context(target))
+    }
+
+    fn project_rules_context(&self, target: &AgentSessionTarget) -> Option<String> {
+        self.runtime()
+            .ok()
+            .and_then(|runtime| runtime.project_rules_context(target))
+    }
+
+    fn host_memory_context(&self, target: &AgentSessionTarget) -> Option<String> {
+        self.runtime()
+            .ok()
+            .and_then(|runtime| runtime.host_memory_context(target))
+    }
+
     fn terminal_execution_capabilities(
         &self,
         transport_session_id: &str,
@@ -781,6 +811,315 @@ pub(crate) struct AgentToolDecisionInput {
     pub(crate) approval_id: String,
     #[serde(default)]
     pub(crate) reason: Option<String>,
+    #[serde(default)]
+    pub(crate) allow_for_session: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum SessionAllowRule {
+    CommandPrefix {
+        target_id: String,
+        executable: String,
+        subcommand: Option<String>,
+    },
+    Tool {
+        target_id: String,
+        tool_name: String,
+    },
+}
+
+fn tokenize_simple_command(command: &str) -> Option<Vec<String>> {
+    let trimmed = command.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return None;
+    }
+    if trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return None;
+    }
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_token = false;
+    let mut quote: Option<char> = None;
+    let mut chars = trimmed.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some('\'') => {
+                if ch == '\'' {
+                    quote = None;
+                } else {
+                    current.push(ch);
+                }
+            }
+            Some('"') => match ch {
+                '"' => quote = None,
+                '\\' => {
+                    let next = chars.next()?;
+                    if matches!(next, '$' | '`' | '\n' | '\r') {
+                        return None;
+                    }
+                    current.push(next);
+                }
+                '$' | '`' => return None,
+                _ => current.push(ch),
+            },
+            None => match ch {
+                '\'' | '"' => {
+                    quote = Some(ch);
+                    in_token = true;
+                }
+                '\\' => {
+                    let next = chars.next()?;
+                    if next.is_control() {
+                        return None;
+                    }
+                    current.push(next);
+                    in_token = true;
+                }
+                ';' | '|' | '&' | '>' | '<' | '`' | '$' | '(' | ')' | '{' | '}' | '#' | '~' => {
+                    return None;
+                }
+                c if c.is_ascii_whitespace() => {
+                    if in_token {
+                        tokens.push(std::mem::take(&mut current));
+                        in_token = false;
+                    }
+                }
+                _ => {
+                    current.push(ch);
+                    in_token = true;
+                }
+            },
+            Some(_) => return None,
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    if in_token {
+        tokens.push(current);
+    }
+    (!tokens.is_empty()).then_some(tokens)
+}
+
+fn arguments_contain_sensitive_path(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    for key in ["path", "sourcePath", "destinationPath", "cwd"] {
+        if obj
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(super::native::path_is_sensitive_native)
+        {
+            return true;
+        }
+    }
+    if let Some(preconditions) = obj.get("preconditions").and_then(Value::as_array) {
+        if preconditions.iter().any(|item| {
+            item.get("path")
+                .and_then(Value::as_str)
+                .is_some_and(super::native::path_is_sensitive_native)
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) fn derive_session_allow_rule(
+    request: &NativeToolRequest,
+    preparation: &NativeToolPreparation,
+) -> Option<SessionAllowRule> {
+    if request.permission_mode == super::AgentSessionPermissionMode::Plan
+        || preparation.call.effect == Some(AgentSessionEffect::Destructive)
+        || preparation.prompt.contains("Sensitive paths:")
+        || arguments_contain_sensitive_path(&request.model_call.arguments)
+        || arguments_contain_sensitive_path(&preparation.call.arguments)
+    {
+        return None;
+    }
+    let tool_name = preparation
+        .call
+        .native_name
+        .as_deref()
+        .unwrap_or(&request.model_call.name);
+    let target_id = request.target.target_id.clone();
+
+    if matches!(
+        tool_name,
+        "exec_command" | "terminal_execute" | "run_terminal_command"
+    ) {
+        let args = &request.model_call.arguments;
+        if args.get("elevated").and_then(Value::as_bool) == Some(true)
+            || args.get("background").and_then(Value::as_bool) == Some(true)
+            || args.get("sudoOperationId").is_some()
+        {
+            return None;
+        }
+        let command = args.get("command").and_then(Value::as_str)?;
+        let tokens = tokenize_simple_command(command)?;
+        if tokens.iter().skip(1).any(|arg| {
+            arg.split(['/', '\\']).any(|part| part == "..")
+                || super::native::path_is_sensitive_native(arg)
+        }) {
+            return None;
+        }
+        let raw_exe = tokens.first()?;
+        let exe = std::path::Path::new(raw_exe)
+            .file_name()?
+            .to_str()?
+            .to_ascii_lowercase();
+        const BLOCKED_EXECUTABLES: &[&str] = &[
+            "sh",
+            "bash",
+            "zsh",
+            "fish",
+            "dash",
+            "ash",
+            "ksh",
+            "csh",
+            "tcsh",
+            "cmd",
+            "cmd.exe",
+            "powershell",
+            "pwsh",
+            "python",
+            "python3",
+            "node",
+            "deno",
+            "bun",
+            "ruby",
+            "perl",
+            "php",
+            "lua",
+            "awk",
+            "sed",
+            "xargs",
+            "env",
+            "sudo",
+            "su",
+            "doas",
+            "pkexec",
+            "runuser",
+            "rm",
+            "rmdir",
+            "mv",
+            "dd",
+            "mkfs",
+            "wipefs",
+            "chmod",
+            "chown",
+            "chgrp",
+            "kill",
+            "killall",
+            "pkill",
+            "shutdown",
+            "reboot",
+            "halt",
+            "curl",
+            "wget",
+            "nc",
+            "ncat",
+            "ssh",
+            "scp",
+            "rsync",
+        ];
+        if exe.is_empty() || BLOCKED_EXECUTABLES.contains(&exe.as_str()) {
+            return None;
+        }
+        const SUBCOMMAND_CLIS: &[&str] = &[
+            "git",
+            "cargo",
+            "npm",
+            "pnpm",
+            "yarn",
+            "docker",
+            "kubectl",
+            "systemctl",
+            "journalctl",
+            "brew",
+            "apt",
+            "apt-get",
+            "dnf",
+            "yum",
+            "pacman",
+            "uv",
+            "pip",
+            "go",
+            "rustup",
+            "make",
+            "just",
+            "gh",
+            "glab",
+            "terraform",
+            "helm",
+        ];
+        const BLOCKED_SUBCOMMANDS: &[&str] = &[
+            "push",
+            "reset",
+            "clean",
+            "rebase",
+            "checkout",
+            "rm",
+            "rmi",
+            "prune",
+            "delete",
+            "apply",
+            "destroy",
+            "exec",
+            "run",
+            "publish",
+            "install",
+            "uninstall",
+            "remove",
+            "purge",
+            "stop",
+            "restart",
+            "disable",
+            "mask",
+            "config",
+            "remote",
+        ];
+        let subcommand = if SUBCOMMAND_CLIS.contains(&exe.as_str()) {
+            let sub = tokens
+                .get(1)
+                .filter(|word| !word.starts_with('-'))?
+                .to_ascii_lowercase();
+            if BLOCKED_SUBCOMMANDS.contains(&sub.as_str()) {
+                return None;
+            }
+            Some(sub)
+        } else {
+            None
+        };
+        return Some(SessionAllowRule::CommandPrefix {
+            target_id,
+            executable: exe,
+            subcommand,
+        });
+    }
+
+    if matches!(
+        tool_name,
+        "read_file"
+            | "list_directory"
+            | "search_text"
+            | "inspect_host"
+            | "inspect_service"
+            | "query_logs"
+            | "diagnose_endpoint"
+            | "probe_http"
+            | "write_file"
+            | "edit_file"
+            | "apply_patch"
+    ) {
+        return Some(SessionAllowRule::Tool {
+            target_id,
+            tool_name: tool_name.to_string(),
+        });
+    }
+
+    None
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -913,6 +1252,7 @@ pub(crate) struct AgentToolPipeline {
     changed: Arc<Notify>,
     parallel_limit: Arc<std::sync::atomic::AtomicUsize>,
     ephemeral_terminal_results: Arc<Mutex<EphemeralTerminalResultStore>>,
+    session_allowlist: Arc<Mutex<HashMap<String, std::collections::HashSet<SessionAllowRule>>>>,
     #[cfg(test)]
     failure_observed: Arc<Notify>,
 }
@@ -949,8 +1289,36 @@ impl AgentToolPipeline {
             ephemeral_terminal_results: Arc::new(Mutex::new(
                 EphemeralTerminalResultStore::default(),
             )),
+            session_allowlist: Arc::new(Mutex::new(HashMap::new())),
             #[cfg(test)]
             failure_observed: Arc::new(Notify::new()),
+        }
+    }
+
+    pub(crate) fn allow_rule_for_session(&self, session_id: &str, rule: SessionAllowRule) {
+        if let Ok(mut guard) = self.session_allowlist.lock() {
+            guard
+                .entry(session_id.to_string())
+                .or_default()
+                .insert(rule);
+        }
+    }
+
+    pub(crate) fn is_rule_allowed_for_session(
+        &self,
+        session_id: &str,
+        rule: &SessionAllowRule,
+    ) -> bool {
+        self.session_allowlist
+            .lock()
+            .ok()
+            .and_then(|guard| guard.get(session_id).map(|rules| rules.contains(rule)))
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn clear_session_allowlist(&self, session_id: &str) {
+        if let Ok(mut guard) = self.session_allowlist.lock() {
+            guard.remove(session_id);
         }
     }
 
@@ -1203,6 +1571,29 @@ impl AgentToolPipeline {
         if let Some(target) = &header.target {
             if !self.native.has_enabled_mcp_servers(target) {
                 assembly.tools.retain(|tool| tool.name != "call_mcp_tool");
+            } else if assembly
+                .tools
+                .iter()
+                .any(|tool| tool.name == "call_mcp_tool")
+            {
+                if let Some(catalog) = self.native.mcp_catalog_context(target) {
+                    assembly.context.push(super::prompt::ModelContextInjection {
+                        content: catalog,
+                        source: super::AgentMessageSource::mcp_catalog(),
+                    });
+                }
+            }
+            if let Some(rules) = self.native.project_rules_context(target) {
+                assembly.context.push(super::prompt::ModelContextInjection {
+                    content: rules,
+                    source: super::AgentMessageSource::project_rules(),
+                });
+            }
+            if let Some(memory) = self.native.host_memory_context(target) {
+                assembly.context.push(super::prompt::ModelContextInjection {
+                    content: memory,
+                    source: super::AgentMessageSource::host_memory(),
+                });
             }
         }
         let has_fleet = self.sessions.has_fleet(&header.session_id).unwrap_or(false);
@@ -1475,10 +1866,19 @@ impl AgentToolPipeline {
                     && running.len() < limit
                 {
                     let call = &calls[next];
-                    let interaction_events = self.sessions.all_events(&entry.session_id)?;
-                    if let Err(reason) = super::user_questions::check_target(&interaction_events,turn_id,&target)
-                        .and_then(|()|super::user_questions::check_queue(&interaction_events,step_id,call))
-                        .and_then(|()|super::user_questions::check_call(&interaction_events, turn_id, call, calls.len())) {
+                    let interaction_check = self.sessions.read_events(&entry.session_id, |events| {
+                        super::user_questions::check_target(events, turn_id, &target)
+                            .and_then(|()| super::user_questions::check_queue(events, step_id, call))
+                            .and_then(|()| {
+                                super::user_questions::check_call(
+                                    events,
+                                    turn_id,
+                                    call,
+                                    calls.len(),
+                                )
+                            })
+                    })?;
+                    if let Err(reason) = interaction_check {
                         if !running.is_empty() { draining_barrier = true; continue; }
                         self.commit_prepare_failure(&request_for(call.clone()), &reason)?;
                         next += 1; committed += 1; continue;
@@ -1486,9 +1886,18 @@ impl AgentToolPipeline {
                     if let Some(subagent) = &entry.subagent {
                         // Every dispatched or pending call already has a durable reservation.
                         // Preparation is synchronous, so there is no unrecorded concurrent admission.
-                        let events = self.sessions.all_events(&entry.session_id)?;
-                        let used = admitted_tool_calls(&events);
-                        let reserved = events.iter().any(|event| event.step_id.as_deref() == Some(step_id) && matches!(&event.payload, AgentSessionEventPayload::ToolCall { call: previous } if previous.call_id == call.call_id));
+                        let (used, reserved) = self.sessions.read_events(&entry.session_id, |events| {
+                            let used = admitted_tool_calls(events);
+                            let reserved = events.iter().any(|event| {
+                                event.step_id.as_deref() == Some(step_id)
+                                    && matches!(
+                                        &event.payload,
+                                        AgentSessionEventPayload::ToolCall { call: previous }
+                                            if previous.call_id == call.call_id
+                                    )
+                            });
+                            (used, reserved)
+                        })?;
                         if subagent.budget.max_tool_calls.is_some_and(|limit| used >= limit)
                             && !reserved
                         {
@@ -1627,27 +2036,31 @@ impl AgentToolPipeline {
                                 if candidate.name != "spawn_one_shot_agent" {
                                     break;
                                 }
-                                if super::user_questions::check_target(
-                                    &interaction_events,
-                                    turn_id,
-                                    &target,
-                                )
-                                .and_then(|()| {
-                                    super::user_questions::check_queue(
-                                        &interaction_events,
-                                        step_id,
-                                        candidate,
-                                    )
-                                })
-                                .and_then(|()| {
-                                    super::user_questions::check_call(
-                                        &interaction_events,
-                                        turn_id,
-                                        candidate,
-                                        calls.len(),
-                                    )
-                                })
-                                .is_err()
+                                if self
+                                    .sessions
+                                    .read_events(&entry.session_id, |events| {
+                                        super::user_questions::check_target(
+                                            events,
+                                            turn_id,
+                                            &target,
+                                        )
+                                        .and_then(|()| {
+                                            super::user_questions::check_queue(
+                                                events,
+                                                step_id,
+                                                candidate,
+                                            )
+                                        })
+                                        .and_then(|()| {
+                                            super::user_questions::check_call(
+                                                events,
+                                                turn_id,
+                                                candidate,
+                                                calls.len(),
+                                            )
+                                        })
+                                    })?
+                                    .is_err()
                                 {
                                     break;
                                 }
@@ -1701,22 +2114,29 @@ impl AgentToolPipeline {
                         continue;
                     }
                     let request = request_for(call.clone());
-                    if !running.is_empty() {
+                    let pre_prepared = if !running.is_empty() {
                         // Probe policy without lifecycle hooks. A barrier's before_tool must
                         // observe every preceding committed result, exactly once at admission.
-                        let can_overlap = match self.prepare_native(&request) {
+                        // When overlap is allowed, reuse the prepared token directly instead of
+                        // calling prepare_native a second time.
+                        match self.prepare_native(&request) {
+                            Ok(probe) if probe.parallel && !probe.requires_approval && !probe.exclusive => {
+                                Some(probe)
+                            }
                             Ok(probe) => {
                                 let _lease = PreparedLease::new(self.native.clone(), &probe.token);
-                                probe.parallel && !probe.requires_approval && !probe.exclusive
+                                draining_barrier = true;
+                                continue;
                             }
-                            Err(_) => false,
-                        };
-                        if !can_overlap {
-                            draining_barrier = true;
-                            continue;
+                            Err(_) => {
+                                draining_barrier = true;
+                                continue;
+                            }
                         }
-                    }
-                    let prepared = self.prepare_request(&request);
+                    } else {
+                        None
+                    };
+                    let prepared = self.prepare_request_with_probe(&request, pre_prepared);
                     let preparation = match prepared {
                         Ok(value) => value,
                         Err(error) => {
@@ -1771,10 +2191,13 @@ impl AgentToolPipeline {
                         continue;
                     }
                     if entry.subagent.is_some() {
-                        let events = self.sessions.all_events(&entry.session_id)?;
-                        if let Some(reason) = super::child_recovery::completed_recovery_operation(
-                            &events, turn_id, &preparation.call,
-                        ) {
+                        if let Some(reason) = self.sessions.read_events(&entry.session_id, |events| {
+                            super::child_recovery::completed_recovery_operation(
+                                events,
+                                turn_id,
+                                &preparation.call,
+                            )
+                        })? {
                             while let Some((index, request, preparation, result)) = running.next().await {
                                 ready.insert(index, (request, preparation, result));
                             }
@@ -1809,6 +2232,14 @@ impl AgentToolPipeline {
                         next += 1;
                         committed += 1;
                         continue;
+                    }
+                    let mut preparation = preparation;
+                    if preparation.requires_approval {
+                        if let Some(rule) = derive_session_allow_rule(&request, &preparation) {
+                            if self.is_rule_allowed_for_session(&request.session_id, &rule) {
+                                preparation.requires_approval = false;
+                            }
+                        }
                     }
                     if preparation.requires_approval {
                         let settlement = entry.with_input_admission(|| {
@@ -2843,18 +3274,21 @@ impl AgentToolPipeline {
         Ok(())
     }
 
-    fn prepare_request(
+    fn prepare_request_with_probe(
         &self,
         request: &NativeToolRequest,
+        pre_prepared: Option<NativeToolPreparation>,
     ) -> Result<NativeToolPreparation, String> {
         // Under recovery restrictions, reject unsafe tools before running hooks.
-        let prepared = if self
-            .sessions
-            .execution_observation_only(&request.session_id)?
-        {
-            Some(self.prepare_native(request)?)
-        } else {
-            None
+        let prepared = match pre_prepared {
+            Some(prepared) => Some(prepared),
+            None if self
+                .sessions
+                .execution_observation_only(&request.session_id)? =>
+            {
+                Some(self.prepare_native(request)?)
+            }
+            None => None,
         };
         let lease = prepared
             .as_ref()
@@ -3067,30 +3501,35 @@ impl AgentToolPipeline {
         request: &NativeToolRequest,
         prepared: &RecordedToolCall,
     ) -> Result<bool, String> {
-        let events = self.sessions.all_events(&request.session_id)?;
-        let mut found = false;
-        for event in events
-            .iter()
-            .filter(|e| e.step_id.as_ref() == Some(&request.step_id))
-        {
-            match &event.payload {
-                AgentSessionEventPayload::ToolCall { call } if call.call_id == prepared.call_id => {
-                    if call != prepared {
-                        return Err("Recovered native call drifted before authorization".into());
+        self.sessions.read_events(&request.session_id, |events| {
+            let mut found = false;
+            for event in events
+                .iter()
+                .filter(|e| e.step_id.as_ref() == Some(&request.step_id))
+            {
+                match &event.payload {
+                    AgentSessionEventPayload::ToolCall { call }
+                        if call.call_id == prepared.call_id =>
+                    {
+                        if call != prepared {
+                            return Err("Recovered native call drifted before authorization".into());
+                        }
+                        found = true;
                     }
-                    found = true;
+                    AgentSessionEventPayload::ToolApproval { call_id, .. }
+                    | AgentSessionEventPayload::ToolExecution { call_id, .. }
+                    | AgentSessionEventPayload::ToolResult { call_id, .. }
+                        if call_id == &prepared.call_id =>
+                    {
+                        return Err(
+                            "Native call already admitted; use its recovery boundary".into()
+                        );
+                    }
+                    _ => {}
                 }
-                AgentSessionEventPayload::ToolApproval { call_id, .. }
-                | AgentSessionEventPayload::ToolExecution { call_id, .. }
-                | AgentSessionEventPayload::ToolResult { call_id, .. }
-                    if call_id == &prepared.call_id =>
-                {
-                    return Err("Native call already admitted; use its recovery boundary".into());
-                }
-                _ => {}
             }
-        }
-        Ok(found)
+            Ok(found)
+        })?
     }
 
     fn append_execution_dispatch(
@@ -3098,10 +3537,11 @@ impl AgentToolPipeline {
         request: &NativeToolRequest,
         preparation: &NativeToolPreparation,
     ) -> Result<(), String> {
-        let events = self.sessions.all_events(&request.session_id)?;
-        super::user_questions::check_target(&events, &request.turn_id, &request.target)?;
-        super::user_questions::check_queue(&events, &request.step_id, &request.model_call)?;
-        super::user_questions::check_call(&events, &request.turn_id, &request.model_call, 1)?;
+        self.sessions.read_events(&request.session_id, |events| {
+            super::user_questions::check_target(events, &request.turn_id, &request.target)?;
+            super::user_questions::check_queue(events, &request.step_id, &request.model_call)?;
+            super::user_questions::check_call(events, &request.turn_id, &request.model_call, 1)
+        })??;
         self.ensure_execution_effect(
             &request.session_id,
             preparation
@@ -4007,6 +4447,8 @@ mod ephemeral_terminal_result_tests {
             }],
             tools: Vec::new(),
             tool_choice: Default::default(),
+            prompt_cache_key: None,
+            ephemeral_tail_messages: 0,
         };
         store.apply("session-1", "turn-1", &mut request);
         let ModelMessage::Tool { content, .. } = &request.messages[0] else {
@@ -4611,6 +5053,160 @@ mod ephemeral_terminal_result_tests {
         );
         assert!(schema_data.get("policyDenied").is_none());
         assert!(schema_data.get("inputSchema").is_some());
+    }
+
+    #[test]
+    fn default_approval_ttl_is_five_minutes_and_session_allowlist_rules_fail_closed() {
+        assert_eq!(DEFAULT_NATIVE_APPROVAL_TTL_MS, 300_000);
+        let make = |tool: &str, args: Value, effect: AgentSessionEffect, prompt: &str| {
+            let target = AgentSessionTarget {
+                kind: "local".into(),
+                target_id: "local-1".into(),
+                session_id: "term-1".into(),
+                label: None,
+                profile_id: None,
+                host: None,
+                port: None,
+                username: None,
+                cwd: Some("/workspace".into()),
+                root_path: None,
+                local_root: None,
+                remote_sandbox_required: None,
+                local_sandbox_required: None,
+            };
+            let request = NativeToolRequest {
+                session_id: "s1".into(),
+                task_id: "t1".into(),
+                turn_id: "turn-1".into(),
+                step_id: "step-1".into(),
+                request_id: "req-1".into(),
+                goal: "test".into(),
+                success_criteria: Vec::new(),
+                permission_mode: super::super::AgentSessionPermissionMode::ScopedAutopilot,
+                execution_surface: super::super::AgentExecutionSurface::Direct,
+                target: target.clone(),
+                scratch_target: target,
+                model_call: ModelToolCall {
+                    call_id: "c1".into(),
+                    provider_call_id: None,
+                    name: tool.into(),
+                    arguments: args.clone(),
+                },
+            };
+            let preparation = NativeToolPreparation {
+                token: "tok".into(),
+                call: RecordedToolCall {
+                    call_id: "c1".into(),
+                    provider_call_id: None,
+                    name: tool.into(),
+                    native_name: Some(tool.into()),
+                    arguments: args,
+                    title: None,
+                    effect: Some(effect),
+                    target: Some(request.target.clone()),
+                },
+                requires_approval: true,
+                prompt: prompt.into(),
+                expires_at_unix_ms: u64::MAX,
+                idempotency: NativeToolIdempotency::Conditional,
+                parallel: false,
+                exclusive: true,
+            };
+            (request, preparation)
+        };
+
+        let (req, prep) = make(
+            "exec_command",
+            serde_json::json!({"command": "git status --short"}),
+            AgentSessionEffect::ReadOnly,
+            "run command",
+        );
+        assert_eq!(
+            derive_session_allow_rule(&req, &prep),
+            Some(SessionAllowRule::CommandPrefix {
+                target_id: "local-1".into(),
+                executable: "git".into(),
+                subcommand: Some("status".into()),
+            })
+        );
+
+        let (req, prep) = make(
+            "exec_command",
+            serde_json::json!({"command": "pnpm test"}),
+            AgentSessionEffect::StateChange,
+            "run tests",
+        );
+        assert_eq!(
+            derive_session_allow_rule(&req, &prep),
+            Some(SessionAllowRule::CommandPrefix {
+                target_id: "local-1".into(),
+                executable: "pnpm".into(),
+                subcommand: Some("test".into()),
+            })
+        );
+
+        for blocked in [
+            "bash -c 'echo hi'",
+            "python3 -c 'print(1)'",
+            "git push origin main",
+            "rm -rf dist",
+            "git status && rm -rf /tmp/x",
+            "git status | cat",
+            "git diff > out.txt",
+            "cat .env",
+            "cat ../.ssh/id_rsa",
+        ] {
+            let (req, prep) = make(
+                "exec_command",
+                serde_json::json!({"command": blocked}),
+                AgentSessionEffect::StateChange,
+                "run command",
+            );
+            assert_eq!(
+                derive_session_allow_rule(&req, &prep),
+                None,
+                "blocked command `{blocked}` must never produce a session allow rule"
+            );
+        }
+
+        let (req, prep) = make(
+            "exec_command",
+            serde_json::json!({"command": "git status", "elevated": true}),
+            AgentSessionEffect::StateChange,
+            "sudo",
+        );
+        assert_eq!(derive_session_allow_rule(&req, &prep), None);
+
+        let (req, prep) = make(
+            "edit_file",
+            serde_json::json!({"path": "src/main.rs"}),
+            AgentSessionEffect::StateChange,
+            "edit",
+        );
+        assert_eq!(
+            derive_session_allow_rule(&req, &prep),
+            Some(SessionAllowRule::Tool {
+                target_id: "local-1".into(),
+                tool_name: "edit_file".into(),
+            })
+        );
+
+        let (req, prep) = make(
+            "edit_file",
+            serde_json::json!({"path": ".env"}),
+            AgentSessionEffect::StateChange,
+            "Sensitive paths: .env",
+        );
+        assert_eq!(derive_session_allow_rule(&req, &prep), None);
+
+        let (mut plan_req, plan_prep) = make(
+            "read_file",
+            serde_json::json!({"path": "README.md"}),
+            AgentSessionEffect::ReadOnly,
+            "read",
+        );
+        plan_req.permission_mode = super::super::AgentSessionPermissionMode::Plan;
+        assert_eq!(derive_session_allow_rule(&plan_req, &plan_prep), None);
     }
 }
 

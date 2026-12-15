@@ -42,14 +42,14 @@ export interface AiApprovalPanelProps {
   readonly error: string | null;
   readonly argumentsLoading?: boolean;
   readonly argumentsError?: string | null;
-  readonly onApprove: () => void;
+  readonly onApprove: (options?: { readonly allowForSession?: boolean }) => void;
   readonly onReject: (reason?: string) => void;
 }
 
 export function AiApprovalSeat({ approval, decision, error, argumentsLoading, argumentsError,
   onApprove, onReject }: Omit<AiApprovalPanelProps, 'approval' | 'onApprove' | 'onReject'> & {
   readonly approval?: AiPendingApproval | null;
-  readonly onApprove?: () => void;
+  readonly onApprove?: (options?: { readonly allowForSession?: boolean }) => void;
   readonly onReject?: (reason?: string) => void;
 }): React.ReactNode {
   const [feedback, setFeedback] = useState<(Pick<AiApprovalPanelProps, 'approval' | 'argumentsLoading' | 'argumentsError'> & {
@@ -112,7 +112,7 @@ export function AiApprovalSeat({ approval, decision, error, argumentsLoading, ar
       error={displayedKey === currentKey ? error : null}
       argumentsLoading={retained ? retained.argumentsLoading : argumentsLoading}
       argumentsError={retained ? retained.argumentsError : argumentsError}
-      onApprove={() => submit('approve', onApprove)}
+      onApprove={(options) => submit('approve', onApprove ? () => onApprove(options) : undefined)}
       onReject={(reason) => submit('reject', onReject ? () => onReject(reason) : undefined)}
     />
   </div>;
@@ -224,6 +224,77 @@ function ApprovalCommandPreview({ text, label, copyLabel }: {
   );
 }
 
+const BLOCKED_SESSION_EXECUTABLES = new Set([
+  'sh', 'bash', 'zsh', 'fish', 'dash', 'ash', 'ksh', 'csh', 'tcsh',
+  'cmd', 'cmd.exe', 'powershell', 'pwsh',
+  'python', 'python3', 'node', 'deno', 'bun', 'ruby', 'perl', 'php', 'lua',
+  'awk', 'sed', 'xargs', 'env',
+  'sudo', 'su', 'doas', 'pkexec', 'runuser',
+  'rm', 'rmdir', 'mv', 'dd', 'mkfs', 'wipefs', 'chmod', 'chown', 'chgrp',
+  'kill', 'killall', 'pkill', 'shutdown', 'reboot', 'halt',
+  'curl', 'wget', 'nc', 'ncat', 'ssh', 'scp', 'rsync',
+]);
+
+const SUBCOMMAND_SESSION_CLIS = new Set([
+  'git', 'cargo', 'npm', 'pnpm', 'yarn', 'docker', 'kubectl', 'systemctl',
+  'journalctl', 'brew', 'apt', 'apt-get', 'dnf', 'yum', 'pacman', 'uv', 'pip',
+  'go', 'rustup', 'make', 'just', 'gh', 'glab', 'terraform', 'helm',
+]);
+
+const BLOCKED_SESSION_SUBCOMMANDS = new Set([
+  'push', 'reset', 'clean', 'rebase', 'checkout', 'rm', 'rmi', 'prune', 'delete',
+  'apply', 'destroy', 'exec', 'run', 'publish', 'install', 'uninstall', 'remove',
+  'purge', 'stop', 'restart', 'disable', 'mask', 'config', 'remote',
+]);
+
+const ALLOWLISTABLE_NON_COMMAND_TOOLS = new Set([
+  'read_file', 'list_directory', 'search_text',
+  'inspect_host', 'inspect_service', 'query_logs', 'diagnose_endpoint', 'probe_http',
+  'write_file', 'edit_file', 'apply_patch',
+]);
+
+function deriveSessionAllowLabel(
+  approval: AiPendingApproval,
+  argumentRecord: Record<string, unknown> | null,
+  command: string | null,
+): string | null {
+  if (approval.risk === 'destructive' || approval.prompt?.includes('Sensitive paths:')) {
+    return null;
+  }
+  const toolName = approval.toolName;
+  if (toolName === 'exec_command' || toolName === 'terminal_execute' || toolName === 'run_terminal_command') {
+    if (!command || argumentRecord?.elevated === true || argumentRecord?.background === true
+      || argumentRecord?.sudoOperationId !== undefined) {
+      return null;
+    }
+    const trimmed = command.trim();
+    if (!trimmed || trimmed.length > 2048 || /[;|&><`$(){}#~\n\r]/.test(trimmed)) {
+      return null;
+    }
+    const tokens = trimmed.match(/"[^"]*"|'[^']*'|\S+/g);
+    if (!tokens?.length) return null;
+    const cleaned = tokens.map((token) => token.replace(/^['"]|['"]$/g, ''));
+    if (cleaned.slice(1).some((arg) => arg.split(/[/\\]/).includes('..')
+      || /(?:^|[/\\])(?:\.env(?:\.|$)|\.ssh|\.aws|\.gnupg|\.kube|id_rsa|id_ed25519|sudoers)/i.test(arg))) {
+      return null;
+    }
+    const exe = cleaned[0].split(/[/\\]/).pop()?.toLowerCase() ?? '';
+    if (!exe || BLOCKED_SESSION_EXECUTABLES.has(exe)) return null;
+    if (SUBCOMMAND_SESSION_CLIS.has(exe)) {
+      const sub = cleaned[1];
+      if (!sub || sub.startsWith('-')) return null;
+      const normalizedSub = sub.toLowerCase();
+      if (BLOCKED_SESSION_SUBCOMMANDS.has(normalizedSub)) return null;
+      return `${exe} ${normalizedSub}`;
+    }
+    return exe;
+  }
+  if (ALLOWLISTABLE_NON_COMMAND_TOOLS.has(toolName)) {
+    return toolName;
+  }
+  return null;
+}
+
 export function AiApprovalPanel({
   approval,
   decision,
@@ -321,6 +392,10 @@ export function AiApprovalPanel({
   const riskKeys = APPROVAL_RISK_KEYS[approval.risk];
   const recoverableDeletion = approval.toolName === 'trash_file';
   const destructive = approval.risk === 'destructive' && !recoverableDeletion;
+  const sessionAllowLabel = useMemo(
+    () => deriveSessionAllowLabel(approval, argumentRecord, command),
+    [approval, argumentRecord, command],
+  );
   const diffPreview = useMemo(() => {
     if (volatileArgumentsMissing) return null;
     const variant = classifyAiTool(approval.toolName);
@@ -394,6 +469,25 @@ export function AiApprovalPanel({
       aria-describedby={approvalDescriptionId}
       data-slot="ai-approval-panel"
       data-approval-id={approval.approvalId}
+      onKeyDown={(event) => {
+        if (rejectNoteOpen || pending || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+          return;
+        }
+        const targetEl = event.target instanceof HTMLElement ? event.target : null;
+        if (targetEl?.closest('textarea, input, [contenteditable="true"]')) return;
+        if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+          if (volatileArgumentsMissing) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onApprove();
+          return;
+        }
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          onReject();
+        }
+      }}
     >
       <CardHeader className="ai-approval-panel-header shrink-0 gap-2 px-4 py-3 has-data-[slot=card-action]:grid-cols-1 @min-[480px]/ai-workspace:has-data-[slot=card-action]:grid-cols-[minmax(0,1fr)_auto]">
         <div className="flex min-w-0 items-start gap-1">
@@ -635,29 +729,53 @@ export function AiApprovalPanel({
           </>
         ) : (
           <>
-            <Button size="sm" variant="outline" disabled={pending} aria-busy={decision === 'reject' || undefined} onClick={() => onReject()} aria-label={t('ai.workspace.approval.reject')}>
-              <AiSubmissionButtonLabel label={t('ai.workspace.approval.reject')} busy={decision === 'reject'} />
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={pending}
-              onClick={openRejectNote}
-              aria-label={t('ai.workspace.approval.rejectWithNote')}
-            >
-              {t('ai.workspace.approval.rejectWithNote')}
-            </Button>
-            <Button
-              size="sm"
-              variant="warning"
-              data-remote-allow-once={remoteAllowOnce || undefined}
-              disabled={pending || volatileArgumentsMissing}
-              aria-busy={decision === 'approve' || argumentsLoading || undefined}
-              onClick={onApprove}
-              aria-label={approveLabel}
-            >
-              <AiSubmissionButtonLabel label={approveLabel} busy={decision === 'approve'} />
-            </Button>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button size="sm" variant="outline" disabled={pending} aria-busy={decision === 'reject' || undefined} onClick={() => onReject()} aria-label={t('ai.workspace.approval.reject')}>
+                <AiSubmissionButtonLabel label={t('ai.workspace.approval.reject')} busy={decision === 'reject'} />
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={pending}
+                onClick={openRejectNote}
+                aria-label={t('ai.workspace.approval.rejectWithNote')}
+              >
+                {t('ai.workspace.approval.rejectWithNote')}
+              </Button>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {sessionAllowLabel && !volatileArgumentsMissing && (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={(
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={pending || argumentsLoading}
+                        onClick={() => onApprove({ allowForSession: true })}
+                        aria-label={t('ai.workspace.approval.allowForSession')}
+                      >
+                        {t('ai.workspace.approval.allowForSession')}
+                      </Button>
+                    )}
+                  />
+                  <TooltipContent className="max-w-72">
+                    {t('ai.workspace.approval.allowForSessionTooltip', { rule: sessionAllowLabel })}
+                  </TooltipContent>
+                </Tooltip>
+              )}
+              <Button
+                size="sm"
+                variant="warning"
+                data-remote-allow-once={remoteAllowOnce || undefined}
+                disabled={pending || volatileArgumentsMissing}
+                aria-busy={decision === 'approve' || argumentsLoading || undefined}
+                onClick={() => onApprove()}
+                aria-label={approveLabel}
+              >
+                <AiSubmissionButtonLabel label={approveLabel} busy={decision === 'approve'} />
+              </Button>
+            </div>
           </>
         )}
       </CardFooter>

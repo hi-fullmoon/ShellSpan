@@ -41,9 +41,9 @@ export interface ProviderRoute {
   replayDomainId: string; presetId: string;
   models?: Record<string, import('@/lib/ai/provider-contract').ModelDefinition>;
   modelOverrides?: Record<string, import('@/lib/ai/provider-contract').ModelDefinition>;
-  defaults?: ModelSelection; retryPolicy: AiRetryPolicy;
+  defaults?: ModelSelection; fallbackSelection?: ModelSelection; retryPolicy: AiRetryPolicy;
   timeouts: { requestHeadersMs: number; firstByteMs: number; streamIdleMs: number };
 }
 export interface RouteSnapshot {
-  schemaVersion: 1; revision: number; routes: ProviderRoute[]; defaultSelection?: ModelSelection;
+  schemaVersion: 1; revision: number; routes: ProviderRoute[]; defaultSelection?: ModelSelection; utilitySelection?: ModelSelection;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   ChevronDownIcon,
+  ClipboardListIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
   ShieldIcon,
@@ -38,6 +39,15 @@ const PERMISSION_OPTIONS = [
     composerLabel: 'agent.permission.composer.readOnly',
     composerDescription: 'agent.permission.composer.readOnlyDescription',
     description: 'agent.permission.autoApproveReadOnlyDescription',
+  },
+  {
+    mode: 'plan',
+    icon: ClipboardListIcon,
+    iconClassName: 'bg-app-info/10 text-app-info',
+    label: 'agent.permission.plan',
+    composerLabel: 'agent.permission.composer.plan',
+    composerDescription: 'agent.permission.composer.planDescription',
+    description: 'agent.permission.planDescription',
   },
   {
     mode: 'requestApproval',
@@ -237,7 +247,11 @@ export function AgentPermissionSelector({
                     {composer ? (
                       <>
                         <Icon
-                          className={cn('mt-0.5', option.mode === 'fullAccess' && 'text-app-warning')}
+                          className={cn(
+                            'mt-0.5',
+                            option.mode === 'fullAccess' && 'text-app-warning',
+                            option.mode === 'plan' && 'text-app-info',
+                          )}
                           strokeWidth={1.6}
                         />
                         <span className="flex min-w-0 flex-col gap-0.5">
@@ -248,6 +262,11 @@ export function AgentPermissionSelector({
                             {option.mode === DEFAULT_AGENT_PERMISSION_MODE && (
                               <Badge variant="secondary" size="sm">
                                 {t('agent.permission.recommended')}
+                              </Badge>
+                            )}
+                            {option.mode === 'plan' && (
+                              <Badge variant="secondary" size="sm">
+                                {t('agent.permission.readOnlyBadge')}
                               </Badge>
                             )}
                             {option.mode === 'fullAccess' && (
@@ -278,6 +297,11 @@ export function AgentPermissionSelector({
                             {option.mode === DEFAULT_AGENT_PERMISSION_MODE && (
                               <Badge variant="secondary" size="sm">
                                 {t('agent.permission.recommended')}
+                              </Badge>
+                            )}
+                            {option.mode === 'plan' && (
+                              <Badge variant="secondary" size="sm">
+                                {t('agent.permission.readOnlyBadge')}
                               </Badge>
                             )}
                             {option.mode === 'fullAccess' && (

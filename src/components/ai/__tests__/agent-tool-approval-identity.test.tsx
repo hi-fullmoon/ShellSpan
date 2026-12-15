@@ -79,5 +79,64 @@ describe('approval identity across repeated tool calls', () => {
     const parametersRegion = container.querySelector('[data-slot="ai-approval-full-parameters"]');
     expect(parametersRegion).toBeInTheDocument();
     expect(parametersRegion?.textContent).toContain('systemctl restart nginx');
+    expect(screen.queryByRole('button', { name: 'Allow for session' })).toBeNull();
+  });
+
+  it('supports allow-for-session on safe command prefixes and keyboard shortcuts inside the approval card', async () => {
+    const user = userEvent.setup();
+    const base = waitingView();
+    const safeApproval = {
+      ...base.pendingApproval!,
+      arguments: { command: 'git status --short' },
+    };
+    const onApprove = vi.fn();
+    const onReject = vi.fn();
+    const first = render(<AiWorkspaceRoot
+      view={{ ...base, pendingApproval: safeApproval }}
+      scope="terminal"
+      composerState={createAiComposerState({
+        phase: 'waitingApproval', runtimeStatus: 'waiting', waitingApproval: true, sessionId: 'session-fixture',
+      })}
+      onApprove={onApprove}
+      onReject={onReject}
+    />);
+
+    const allowSessionBtn = screen.getByRole('button', { name: 'Allow for session' });
+    expect(allowSessionBtn).toBeVisible();
+    await user.click(allowSessionBtn);
+    expect(onApprove).toHaveBeenCalledWith({ allowForSession: true });
+    first.unmount();
+
+    const secondApproval = { ...safeApproval, approvalId: 'approval-3', callId: 'call-3' };
+    onApprove.mockClear();
+    const second = render(<AiWorkspaceRoot
+      view={{ ...base, pendingApproval: secondApproval }}
+      scope="terminal"
+      composerState={createAiComposerState({
+        phase: 'waitingApproval', runtimeStatus: 'waiting', waitingApproval: true, sessionId: 'session-fixture',
+      })}
+      onApprove={onApprove}
+      onReject={onReject}
+    />);
+    const approveBtn = screen.getByRole('button', { name: 'Allow once' });
+    approveBtn.focus();
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    expect(onApprove).toHaveBeenCalledTimes(1);
+    second.unmount();
+
+    const thirdApproval = { ...safeApproval, approvalId: 'approval-4', callId: 'call-4' };
+    render(<AiWorkspaceRoot
+      view={{ ...base, pendingApproval: thirdApproval }}
+      scope="terminal"
+      composerState={createAiComposerState({
+        phase: 'waitingApproval', runtimeStatus: 'waiting', waitingApproval: true, sessionId: 'session-fixture',
+      })}
+      onApprove={onApprove}
+      onReject={onReject}
+    />);
+    const rejectBtn = screen.getByRole('button', { name: 'Cancel' });
+    rejectBtn.focus();
+    await user.keyboard('{Escape}');
+    expect(onReject).toHaveBeenCalledTimes(1);
   });
 });

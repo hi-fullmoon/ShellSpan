@@ -259,6 +259,7 @@
 
 .ai-question-footer-actions [data-slot='button'],
 .ai-approval-panel-footer [data-slot='button'],
+.ai-approval-panel-footer button,
 .ai-skill-proposal-panel [data-slot='button'] {
   border-radius: 10px;
 }

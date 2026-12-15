@@ -309,7 +309,7 @@ export interface AiWorkspaceRootProps {
   readonly onOpenArtifact?: (node: import('@/lib/ai/conversation-node').AiConversationNodeOf<'artifact'>) => void;
   readonly onScrollAnchorChange?: (anchor: AiScrollAnchor) => void;
   readonly onRouteReturnComplete?: () => void;
-  readonly onApprove?: () => void;
+  readonly onApprove?: (options?: { readonly allowForSession?: boolean }) => void;
   readonly onReject?: (reason?: string) => void;
   readonly onOpenRollback?: (paths: readonly string[]) => void;
   readonly onLoadOlder?: () => void;

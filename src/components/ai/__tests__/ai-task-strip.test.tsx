@@ -92,6 +92,10 @@ describe('AI task strip', () => {
     expect(screen.getByText(longTitle)).toBeVisible();
     expect(screen.getByText(longTitle)).not.toHaveClass('truncate');
     expect(screen.getByText(longTitle)).toHaveClass('whitespace-pre-wrap', '[overflow-wrap:anywhere]');
+    const detail = screen.getByText('保留真实计划详情');
+    expect(detail).toBeVisible();
+    expect(detail).toHaveAttribute('data-slot', 'ai-task-step-detail');
+    expect(detail).not.toHaveClass('text-balance', 'text-pretty');
     expect(screen.getByRole('list')).toHaveClass('max-h-65', 'overflow-y-auto');
     for (const row of screen.getAllByRole('listitem')) {
       expect(row).toHaveClass('relative');

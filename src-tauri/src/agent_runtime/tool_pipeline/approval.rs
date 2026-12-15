@@ -121,6 +121,11 @@ impl AgentToolPipeline {
             return Ok(AgentToolDecisionSettlement::Resolved);
         }
         pending.preparation = refreshed;
+        if input.allow_for_session == Some(true) {
+            if let Some(rule) = derive_session_allow_rule(&pending.request, &pending.preparation) {
+                self.allow_rule_for_session(&pending.request.session_id, rule);
+            }
+        }
 
         let dispatched = entry.with_input_admission(|| {
             self.sessions.append(

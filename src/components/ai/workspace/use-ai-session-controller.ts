@@ -242,7 +242,7 @@ export interface AiSessionController {
   readonly openArtifactDetails: (node: AiConversationNodeOf<'artifact'>) => void;
   readonly saveScrollAnchor: (anchor: AiScrollAnchor) => void;
   readonly completeRouteReturn: () => void;
-  readonly approve: () => void;
+  readonly approve: (options?: { readonly allowForSession?: boolean }) => void;
   readonly reject: (reason?: string) => void;
   readonly loadOlder: () => void;
   readonly loadArtifact: AiSessionAdapter['loadArtifact'];
@@ -277,18 +277,21 @@ function normalizedWorkspaceRoot(root: string | undefined): string | null {
 }
 
 function permissionMode(mode: AgentPermissionMode): AgentSessionPermissionMode {
+  if (mode === 'plan') return 'plan';
   if (mode === 'autoApproveReadOnly') return 'scopedAutopilot';
   if (mode === 'fullAccess') return 'operator';
   return 'requestApproval';
 }
 
 function permissionModeForUi(mode: AgentSessionPermissionMode | undefined): AgentPermissionMode {
+  if (mode === 'plan') return 'plan';
   if (mode === 'scopedAutopilot') return 'autoApproveReadOnly';
   if (mode === 'operator') return 'fullAccess';
   return 'requestApproval';
 }
 
 function permissionModeLabelKey(mode: AgentSessionPermissionMode) {
+  if (mode === 'plan') return 'agent.permission.plan' as const;
   if (mode === 'scopedAutopilot') return 'agent.permission.autoApproveReadOnly' as const;
   if (mode === 'operator') return 'agent.permission.fullAccessSelected' as const;
   return 'agent.permission.requestApproval' as const;
@@ -2362,7 +2365,11 @@ export function useAiSessionController({
     scrollAnchorsRef.current[key] = anchor;
   }, []);
 
-  const decideApproval = useCallback((decision: 'approve' | 'reject', reason?: string): void => {
+  const decideApproval = useCallback((
+    decision: 'approve' | 'reject',
+    reason?: string,
+    allowForSession?: boolean,
+  ): void => {
     const approval = viewRef.current?.pendingApproval;
     if (!approval) return;
     const request = approvalGuard.begin(submissionContextRef.current, approvalIdentityKey(approval), decision);
@@ -2379,7 +2386,7 @@ export function useAiSessionController({
     try {
       const trimmedReason = reason?.trim();
       const operation = decision === 'approve'
-        ? adapter.approve(approval)
+        ? adapter.approve(allowForSession ? { ...approval, allowForSession: true } : approval)
         : adapter.reject(trimmedReason ? { ...approval, rejectionReason: trimmedReason } : approval);
       void operation.catch(failed);
     } catch (error) {
@@ -3020,7 +3027,7 @@ export function useAiSessionController({
     openArtifactDetails,
     saveScrollAnchor,
     completeRouteReturn: () => setNavigation((current) => ({ ...current, returnFocus: null })),
-    approve: () => decideApproval('approve'),
+    approve: (options) => decideApproval('approve', undefined, options?.allowForSession),
     reject: (reason?: string) => decideApproval('reject', reason),
     loadOlder,
     loadArtifact,

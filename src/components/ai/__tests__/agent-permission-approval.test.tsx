@@ -9,6 +9,10 @@ import { useTerminalStore } from '@/stores/terminalStore';
 vi.mock('@/hooks/useI18n', () => ({
   useI18n: () => ({
     t: (key: string) => ({
+      'agent.permission.plan': '规划模式（只读）',
+      'agent.permission.planDescription': '仅允许只读查看与制定分步计划，禁止执行命令或修改文件。',
+      'agent.permission.composer.plan': '规划模式',
+      'agent.permission.composer.planDescription': '只读调研与规划；命令执行与文件写入均已禁用。',
       'agent.permission.composer.readOnly': '帮我批准',
       'agent.permission.composer.readOnlyDescription': '仅对检测到的风险操作请求批准。',
       'agent.permission.autoApproveReadOnly': '帮我批准',
@@ -50,13 +54,17 @@ describe('Agent permission selector', () => {
     connectSession();
   });
 
-  it('exposes all three runtime modes and confirms full access for the named target', async () => {
+  it('exposes all four runtime modes including Plan mode and confirms full access for the named target', async () => {
     render(<AgentPermissionSelector sessionId="session-1" />);
     expect(useAgentPermissionStore.getState().getMode('session-1')).toBe('autoApproveReadOnly');
     fireEvent.click(screen.getByRole('button', { name: 'agent.permission' }));
-    expect(await screen.findAllByRole('menuitemradio')).toHaveLength(3);
+    expect(await screen.findAllByRole('menuitemradio')).toHaveLength(4);
     expect(screen.getByText('推荐')).toBeVisible();
+    expect(screen.getByRole('menuitemradio', { name: /^规划模式（只读）/ })).toBeVisible();
     expect(screen.getByRole('menuitemradio', { name: /^请求批准/ })).toBeVisible();
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /^规划模式（只读）/ }));
+    expect(useAgentPermissionStore.getState().getMode('session-1')).toBe('plan');
+    fireEvent.click(screen.getByRole('button', { name: 'agent.permission' }));
     fireEvent.click(await screen.findByRole('menuitemradio', { name: /^完全访问权限/ }));
     const warning = await screen.findByText('工作区外写入、未授权网络访问和无法强制边界的 Shell 操作仍会被拦截或请求批准。');
     expect(warning).toBeVisible();
@@ -86,19 +94,20 @@ describe('Agent permission selector', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'agent.permission.composerAria' }));
     const options = await screen.findAllByRole('menuitemradio');
-    expect(options).toHaveLength(3);
+    expect(options).toHaveLength(4);
     expect(options[0]).toHaveTextContent('帮我批准');
     expect(options[0]).toHaveTextContent('推荐');
-    expect(options[1]).toHaveTextContent('请求批准');
-    expect(options[2]).toHaveTextContent('完全访问权限');
-    expect(options[2]).toHaveTextContent('高风险');
+    expect(options[1]).toHaveTextContent('规划模式');
+    expect(options[2]).toHaveTextContent('请求批准');
+    expect(options[3]).toHaveTextContent('完全访问权限');
+    expect(options[3]).toHaveTextContent('高风险');
     for (const option of options) {
       expect(option).not.toHaveClass('focus:**:text-accent-foreground');
     }
     expect(screen.getByText('仅对检测到的风险操作请求批准。'))
       .toHaveClass('text-muted-foreground');
     expect(screen.getByText('高风险')).toHaveClass('text-destructive');
-    expect(options[2].querySelector('.lucide-shield-alert')).toHaveClass('text-app-warning');
+    expect(options[3].querySelector('.lucide-shield-alert')).toHaveClass('text-app-warning');
     expect(screen.getByRole('menuitemradio', { name: /^帮我批准/ })).toBeVisible();
     expect(screen.getByRole('menuitemradio', { name: /^完全访问权限/ })).toBeVisible();
     expect(screen.getByRole('menuitemradio', { name: '请求批准' })).toBeVisible();

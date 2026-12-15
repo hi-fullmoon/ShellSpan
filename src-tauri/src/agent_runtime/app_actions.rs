@@ -1863,7 +1863,10 @@ fn execute_session(
                 .ok_or("APP_SESSION_UNAVAILABLE: session coordinator is not configured")?;
             let requested_auto_start = args.auto_start.unwrap_or(true);
             let requires_manual_start = requested_auto_start
-                && ctx.permission_mode == AgentSessionPermissionMode::RequestApproval;
+                && matches!(
+                    ctx.permission_mode,
+                    AgentSessionPermissionMode::Plan | AgentSessionPermissionMode::RequestApproval
+                );
             let effective_auto_start = requested_auto_start && !requires_manual_start;
             let created = coordinator.create_root_session(
                 ctx.session_id,
@@ -1970,9 +1973,12 @@ fn execute_session(
             })
         }
         "sendPrompt" => {
-            if ctx.permission_mode == AgentSessionPermissionMode::RequestApproval {
+            if matches!(
+                ctx.permission_mode,
+                AgentSessionPermissionMode::Plan | AgentSessionPermissionMode::RequestApproval
+            ) {
                 return Err(
-                    "APP_ACTION_APPROVAL_REQUIRED: cross-session sendPrompt is disabled in requestApproval mode; open the target session for the user instead"
+                    "APP_ACTION_APPROVAL_REQUIRED: cross-session sendPrompt is disabled in plan and requestApproval modes; open the target session for the user instead"
                         .into(),
                 );
             }

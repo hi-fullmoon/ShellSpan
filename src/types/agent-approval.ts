@@ -1,4 +1,5 @@
 export const AGENT_PERMISSION_MODES = [
+  'plan',
   'requestApproval',
   'autoApproveReadOnly',
   'fullAccess',

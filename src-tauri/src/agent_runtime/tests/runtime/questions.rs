@@ -608,6 +608,7 @@ async fn question_real_http_resume_uses_current_credentials_and_original_tool_hi
         )])),
         model_overrides: None,
         defaults: Some(selection.clone()),
+        fallback_selection: None,
         retry_policy: Default::default(),
         timeouts: Default::default(),
     };

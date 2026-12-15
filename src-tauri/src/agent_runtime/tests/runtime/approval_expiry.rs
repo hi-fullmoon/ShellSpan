@@ -4,7 +4,7 @@ use super::*;
 async fn a_click_that_commits_expiry_wakes_the_original_turn() {
     assert_eq!(
         crate::agent_runtime::tool_pipeline::DEFAULT_NATIVE_APPROVAL_TTL_MS,
-        60_000
+        300_000
     );
     let session = "approval-expiry-click";
     let _ttl =

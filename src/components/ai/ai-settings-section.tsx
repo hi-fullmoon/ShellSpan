@@ -136,6 +136,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
   const permissionModeItems = useMemo<{ value: AgentPermissionMode; label: string }[]>(
     () => [
       { value: 'autoApproveReadOnly', label: t('agent.permission.autoApproveReadOnly') },
+      { value: 'plan', label: t('agent.permission.plan') },
       { value: 'requestApproval', label: t('agent.permission.requestApproval') },
       { value: 'fullAccess', label: t('agent.permission.fullAccess') },
     ],
@@ -471,7 +472,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
               value={agentPermissionMode}
               disabled={!preferencesReady}
               onValueChange={(value) => {
-                if (value !== 'autoApproveReadOnly' && value !== 'requestApproval' && value !== 'fullAccess') return;
+                if (value !== 'plan' && value !== 'autoApproveReadOnly' && value !== 'requestApproval' && value !== 'fullAccess') return;
                 if (value === agentPermissionMode) return;
                 if (value === 'fullAccess') {
                   setFullAccessDefaultOpen(true);

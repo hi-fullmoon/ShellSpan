@@ -228,6 +228,11 @@ mod scheduler_tests {
                 results(&runtime, "pool"),
                 (0..7).map(|i| format!("r{i}")).collect::<Vec<_>>()
             );
+            assert_eq!(
+                native.preparations.lock().unwrap().len(),
+                7,
+                "parallel read-only calls should prepare each call exactly once"
+            );
             native.assert_clean();
         }
     }

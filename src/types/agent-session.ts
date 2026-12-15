@@ -74,7 +74,7 @@ export type AgentSessionEffect =
   | 'externalSideEffect'
   | 'unknown';
 
-export type AgentSessionPermissionMode = 'requestApproval' | 'scopedAutopilot' | 'operator';
+export type AgentSessionPermissionMode = 'plan' | 'requestApproval' | 'scopedAutopilot' | 'operator';
 
 export type AgentExecutionSurface = 'direct' | 'boundTerminal';
 
@@ -931,6 +931,7 @@ export interface AgentRuntimeToolDecisionInput {
   readonly callId: string;
   readonly approvalId: string;
   readonly reason?: string;
+  readonly allowForSession?: boolean;
 }
 
 export interface AgentSubagentSpawnRequest {

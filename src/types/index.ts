@@ -240,6 +240,7 @@ export interface ConnectionProfile {
   tags?: string[];
   favorite?: boolean;
   notes?: string;
+  agentNotes?: string;
   portForwards?: PortForwardRule[];
   syncSource?: ProfileSyncSource;
   sandboxMode?: SandboxMode;
