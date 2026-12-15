@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { toast } from 'sonner';
 import { ConnectionList } from '../connection-list';
 import type { ConnectionProfile } from '@/types';
 import { useRecentProfilesStore } from '@/stores/recentProfilesStore';
@@ -710,6 +711,7 @@ describe('ConnectionList', () => {
       'workbench.connections.favorite',
       'common.edit',
       'common.duplicate',
+      'workbench.connections.copyInfo',
       'remoteHealth.open',
       'portForward.open',
       'hostOverview.open',
@@ -719,13 +721,13 @@ describe('ConnectionList', () => {
     expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(menuActionNames);
     expect(Array.from(menu.querySelectorAll('[data-slot="dropdown-menu-group"]')).map(
       (group) => within(group as HTMLElement).getAllByRole('menuitem').map((item) => item.textContent),
-    )).toEqual([menuActionNames.slice(0, 3), menuActionNames.slice(3, 6), menuActionNames.slice(6)]);
+    )).toEqual([menuActionNames.slice(0, 4), menuActionNames.slice(4, 7), menuActionNames.slice(7)]);
 
     for (const name of menuActionNames) {
       const item = screen.getByRole('menuitem', { name });
       expect(item).toHaveClass('items-center', 'gap-1', "[&_svg:not([class*='size-'])]:size-3.5", '[&>svg]:self-center');
       expect(item).toHaveClass(name === 'common.delete' ? '[&>svg]:translate-y-[0.5px]' : '[&>svg]:translate-y-px');
-      expect(item.querySelectorAll(':scope > svg')).toHaveLength(1);
+      expect(item.querySelectorAll(':scope > svg')).toHaveLength(name === 'workbench.connections.copyInfo' ? 2 : 1);
       expect(item.querySelector(':scope > span')).toHaveClass('relative', 'top-px');
     }
     expect(screen.getByRole('menuitem', { name: 'common.delete' })).toHaveAttribute('data-variant', 'destructive');
@@ -1451,5 +1453,78 @@ describe('ConnectionList', () => {
     expect(screen.getByText('abu-server')).toBeInTheDocument();
     expect(screen.queryByText('work-box')).not.toBeInTheDocument();
     expect(groupTrigger).toHaveTextContent('workbench.connections.sshConfigGroup');
+  });
+
+  it('copies non-sensitive connection info from the Copy info submenu with toast feedback', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    const successSpy = vi.spyOn(toast, 'success').mockImplementation(() => '');
+    const errorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '');
+
+    render(
+      <ConnectionList
+        profiles={[
+          makeProfile({
+            name: 'Prod API',
+            host: '172.16.0.102',
+            port: 2222,
+            username: 'xhlis',
+            password: 'do-not-copy-password',
+            group: 'work',
+            tags: ['prod'],
+            notes: 'Main gateway',
+          }),
+        ]}
+        initialized
+        onAdd={() => {}}
+        onEdit={() => {}}
+        onDelete={() => {}}
+        onConnectTerminal={() => {}}
+        onConnectSftp={() => {}}
+        onDuplicate={() => {}}
+        onToggleFavorite={() => {}}
+        onImport={() => {}}
+        onExport={() => {}}
+      />,
+    );
+
+    const openCopySubmenu = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'workbench.connections.moreActions' }));
+      const copyTrigger = await screen.findByRole('menuitem', { name: 'workbench.connections.copyInfo' });
+      fireEvent.click(copyTrigger);
+    };
+
+    await openCopySubmenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'workbench.connections.copySshCommand' }));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('ssh -p 2222 xhlis@172.16.0.102'));
+    expect(successSpy).toHaveBeenLastCalledWith('workbench.connections.copiedSshCommand');
+
+    await openCopySubmenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'workbench.connections.copyAddress' }));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('xhlis@172.16.0.102:2222'));
+    expect(successSpy).toHaveBeenLastCalledWith('workbench.connections.copiedAddress');
+
+    await openCopySubmenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'workbench.connections.copyHost' }));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('172.16.0.102'));
+    expect(successSpy).toHaveBeenLastCalledWith('workbench.connections.copiedHost');
+
+    await openCopySubmenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'workbench.connections.copySummary' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(4));
+    const copiedSummary = writeText.mock.calls[3]?.[0] as string;
+    expect(copiedSummary).toContain('Prod API');
+    expect(copiedSummary).toContain('ssh -p 2222 xhlis@172.16.0.102');
+    expect(copiedSummary).toContain('Main gateway');
+    expect(copiedSummary).not.toContain('do-not-copy-password');
+    expect(successSpy).toHaveBeenLastCalledWith('workbench.connections.copiedSummary');
+
+    writeText.mockRejectedValueOnce(new Error('clipboard unavailable'));
+    await openCopySubmenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'workbench.connections.copyHost' }));
+    await waitFor(() => expect(errorSpy).toHaveBeenCalledWith('common.copyFailed'));
   });
 });

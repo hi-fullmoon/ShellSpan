@@ -8,6 +8,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { Badge } from '@/components/ui/badge';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
 import { Table, TableBody, TableCell, TableRow } from '@/components/ui/table';
+import { toast } from 'sonner';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,6 +18,9 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { IconActionButton } from './icon-action-button';
@@ -24,6 +28,13 @@ import { ManagementCard, ManagementCardIcon } from './management-card';
 import { HostOverviewDialog } from './host-overview-dialog';
 import type { ConnectionProfile } from '@/types';
 import { useRecentProfilesStore } from '@/stores/recentProfilesStore';
+import { writeClipboardText } from '@/lib/clipboard';
+import {
+  formatConnectionAddress,
+  formatConnectionHost,
+  formatConnectionSshCommand,
+  formatConnectionSummary,
+} from '@/lib/connections/connection-copy';
 import {
   OPENSSH_SYNC_GROUP,
   formatConnectionGroupLabel,
@@ -60,11 +71,14 @@ import {
 } from './workbench-table-columns';
 import { cn } from '@/lib/utils';
 import {
+  AtSignIcon,
+  ClipboardCopyIcon,
   CopyIcon,
   ChevronDownIcon,
   CornerDownRightIcon,
   DownloadIcon,
   EllipsisIcon,
+  FileTextIcon,
   FolderIcon,
   MonitorIcon,
   PencilIcon,
@@ -561,6 +575,52 @@ const ConnectionActions = React.memo<ConnectionActionsProps>(
     const handleOverview = useDebouncedCallback(() => onOverview(profile), CARD_ACTION_DEBOUNCE_MS);
     const handlePortForward = useDebouncedCallback(() => onPortForward(profile), CARD_ACTION_DEBOUNCE_MS);
     const handleOpenAgentSecurity = useDebouncedCallback(() => onOpenAgentSecurity?.(profile), CARD_ACTION_DEBOUNCE_MS);
+    const handleCopyInfo = useCallback(async (kind: 'sshCommand' | 'address' | 'host' | 'summary') => {
+      let text: string;
+      let successKey:
+        | 'workbench.connections.copiedSshCommand'
+        | 'workbench.connections.copiedAddress'
+        | 'workbench.connections.copiedHost'
+        | 'workbench.connections.copiedSummary';
+      switch (kind) {
+        case 'sshCommand':
+          text = formatConnectionSshCommand(profile);
+          successKey = 'workbench.connections.copiedSshCommand';
+          break;
+        case 'address':
+          text = formatConnectionAddress(profile);
+          successKey = 'workbench.connections.copiedAddress';
+          break;
+        case 'host':
+          text = formatConnectionHost(profile);
+          successKey = 'workbench.connections.copiedHost';
+          break;
+        case 'summary':
+          text = formatConnectionSummary(profile, {
+            name: t('common.name'),
+            host: t('common.host'),
+            port: t('common.port'),
+            username: t('common.username'),
+            address: t('workbench.connections.table.address'),
+            sshCommand: t('workbench.connections.summarySshCommand'),
+            auth: t('connection.form.section.auth'),
+            authValue: t(`connection.form.auth.${profile.authMethod}`),
+            jumpHost: t('connection.form.jumpHost'),
+            group: t('connection.form.group'),
+            groupValue: formatConnectionGroupLabel(profile.group, t('workbench.connections.sshConfigGroup')),
+            tags: t('connection.form.tags'),
+            notes: t('connection.form.notes'),
+          });
+          successKey = 'workbench.connections.copiedSummary';
+          break;
+      }
+      try {
+        await writeClipboardText(text);
+        toast.success(t(successKey));
+      } catch {
+        toast.error(t('common.copyFailed'));
+      }
+    }, [profile, t]);
     const actionButtonClass = compact ? WORKBENCH_TABLE_ICON_BUTTON_CLASS : 'size-8';
 
     return (
@@ -626,6 +686,33 @@ const ConnectionActions = React.memo<ConnectionActionsProps>(
                 <CopyIcon />
                 <span className="relative top-px">{t('common.duplicate')}</span>
               </DropdownMenuItem>
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger className={CONNECTION_MENU_ITEM_CLASS}>
+                  <ClipboardCopyIcon />
+                  <span className="relative top-px">{t('workbench.connections.copyInfo')}</span>
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent
+                  className="w-48 border border-app-border bg-app-surface p-1 text-app-text shadow-[var(--shadow-dialog)] ring-0"
+                >
+                  <DropdownMenuItem className={CONNECTION_MENU_ITEM_CLASS} onClick={() => { void handleCopyInfo('sshCommand'); }}>
+                    <TerminalIcon />
+                    <span className="relative top-px">{t('workbench.connections.copySshCommand')}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem className={CONNECTION_MENU_ITEM_CLASS} onClick={() => { void handleCopyInfo('address'); }}>
+                    <AtSignIcon />
+                    <span className="relative top-px">{t('workbench.connections.copyAddress')}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem className={CONNECTION_MENU_ITEM_CLASS} onClick={() => { void handleCopyInfo('host'); }}>
+                    <ServerIcon />
+                    <span className="relative top-px">{t('workbench.connections.copyHost')}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator className="mx-0 my-1" />
+                  <DropdownMenuItem className={CONNECTION_MENU_ITEM_CLASS} onClick={() => { void handleCopyInfo('summary'); }}>
+                    <FileTextIcon />
+                    <span className="relative top-px">{t('workbench.connections.copySummary')}</span>
+                  </DropdownMenuItem>
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
             </DropdownMenuGroup>
             <DropdownMenuSeparator className="mx-0 my-1" />
             <DropdownMenuGroup>
