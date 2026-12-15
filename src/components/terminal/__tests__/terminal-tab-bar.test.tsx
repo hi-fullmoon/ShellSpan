@@ -397,7 +397,13 @@ describe('TerminalTabBar', () => {
     expect(scrollArea).not.toHaveClass('flex-1');
     expect(actions).toHaveClass('grow', 'shrink-0');
     expect(scrollArea.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(newTabButton).toHaveClass('mr-auto', 'shrink-0');
+    expect(newTabButton).toHaveClass(
+      'mr-auto',
+      'shrink-0',
+      'opacity-45',
+      'group-hover/tabbar:opacity-100',
+      'focus-visible:opacity-100',
+    );
     expect(newTabButton).not.toHaveAttribute('title');
     expect(newTabButton).toHaveAttribute('data-shortcut-action', 'newTerminalTab');
     expect(newTabButton.compareDocumentPosition(moreActionsButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

@@ -909,7 +909,7 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
                       onPointerDown={(event) => event.stopPropagation()}
                       onDoubleClick={(event) => event.stopPropagation()}
                       onClick={onNewTabClick}
-                      className="mr-auto shrink-0 text-app-text-soft hover:text-app-text"
+                      className="mr-auto shrink-0 text-app-text-soft opacity-45 transition-[color,background-color,opacity] hover:text-app-text group-hover/tabbar:opacity-100 focus-visible:opacity-100"
                     />
                   }
                 >

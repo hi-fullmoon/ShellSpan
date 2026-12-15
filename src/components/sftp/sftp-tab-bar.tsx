@@ -576,7 +576,7 @@ export const SftpTabBar: React.FC<SftpTabBarProps> = ({ onNewTabClick, onTabCont
                   onPointerDown={(event) => event.stopPropagation()}
                   onDoubleClick={(event) => event.stopPropagation()}
                   onClick={onNewTabClick}
-                  className="shrink-0 text-app-text-soft hover:text-app-text"
+                  className="shrink-0 text-app-text-soft opacity-45 transition-[color,background-color,opacity] hover:text-app-text group-hover/tabbar:opacity-100 focus-visible:opacity-100"
                 />
               }
             >

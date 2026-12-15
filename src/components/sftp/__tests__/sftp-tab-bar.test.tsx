@@ -430,6 +430,12 @@ describe('SftpTabBar', () => {
     expect(scrollArea).not.toHaveClass('flex-1');
     expect(actions).toHaveClass('grow', 'shrink-0');
     expect(scrollArea.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(newTabButton).toHaveClass(
+      'shrink-0',
+      'opacity-45',
+      'group-hover/tabbar:opacity-100',
+      'focus-visible:opacity-100',
+    );
 
     await userEvent.click(newTabButton);
     expect(onNewTabClick).toHaveBeenCalledTimes(1);
