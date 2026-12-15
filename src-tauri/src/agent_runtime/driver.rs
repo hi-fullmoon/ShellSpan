@@ -380,7 +380,7 @@ async fn continue_open_turn_step(
         )?));
     }
     let step_id = format!("step-{}", Uuid::new_v4().simple());
-    if let Some(reason) = apply_pre_step_hooks(
+    if let PreStepOutcome::Stop(reason) = apply_pre_step_hooks(
         sessions,
         entry,
         hooks,
@@ -467,7 +467,7 @@ async fn start_new_turn_step(
         abandon_preparation("stoppedByUser")?;
         return Ok(TurnAdmission::Settle(AgentDriverSettlement::Cancelled));
     }
-    if !matches!(&preparation, Ok(None)) {
+    if !matches!(&preparation, Ok(PreStepOutcome::Continue(_))) {
         let admitted = entry.with_input_admission(|| {
             let claimed = sessions.begin_turn_step_checked(
                 &entry.session_id,
@@ -495,7 +495,7 @@ async fn start_new_turn_step(
             Some(Some(_)) => {}
         }
     }
-    if let Some(reason) = preparation? {
+    if let PreStepOutcome::Stop(reason) = preparation? {
         return Ok(TurnAdmission::Settle(settle_pre_step_hook_reason(
             sessions,
             entry,
@@ -604,6 +604,7 @@ async fn run_turn_steps(
     prepared_model: &mut crate::llm::runtime::PreparedModel,
 ) -> Result<Option<AgentDriverSettlement>, String> {
     let mut current_step_id = step_id;
+    let mut pre_step_assembly: Option<PreStepAssembly> = None;
     loop {
         let (continue_after_tools, turn_end_reason) = match run_step(
             sessions,
@@ -615,6 +616,7 @@ async fn run_turn_steps(
             &current_step_id,
             step_index,
             config,
+            pre_step_assembly.take(),
         )
         .await?
         {
@@ -689,7 +691,7 @@ async fn run_turn_steps(
         step_index += 1;
         *prepared_model = entry.prepare_model()?;
         current_step_id = format!("step-{}", Uuid::new_v4().simple());
-        if let Some(reason) = apply_pre_step_hooks(
+        pre_step_assembly = match apply_pre_step_hooks(
             sessions,
             entry,
             hooks,
@@ -703,13 +705,16 @@ async fn run_turn_steps(
         )
         .await?
         {
-            return Ok(Some(settle_pre_step_hook_reason(
-                sessions,
-                entry,
-                compactions,
-                reason,
-            )?));
-        }
+            PreStepOutcome::Continue(assembly) => assembly,
+            PreStepOutcome::Stop(reason) => {
+                return Ok(Some(settle_pre_step_hook_reason(
+                    sessions,
+                    entry,
+                    compactions,
+                    reason,
+                )?));
+            }
+        };
         if continue_after_tools {
             sessions.begin_continuation_step(
                 &entry.session_id,
@@ -1031,25 +1036,25 @@ pub(super) async fn compact_prepared_budget(
     Ok(true)
 }
 
-async fn apply_pre_step_hooks(
+pub(super) struct PreStepAssembly {
+    pub(super) surface_generation: u64,
+    pub(super) permission_mode: Option<super::AgentSessionPermissionMode>,
+    pub(super) assembly: super::ModelInputAssembly,
+}
+
+enum PreStepOutcome {
+    Continue(Option<PreStepAssembly>),
+    Stop(String),
+}
+
+pub(super) fn assemble_step_input(
     sessions: &AgentSessionStore,
     entry: &Arc<AgentEntry>,
-    hooks: &AgentHookBus,
     tools: &AgentToolPipeline,
-    model: &crate::llm::runtime::PreparedModel,
-    compactions: &AgentCompactionManager,
+    snapshot: &super::AgentSessionSnapshot,
     turn_id: &str,
-    step_id: &str,
-    step_index: usize,
-    retry_policy: RetryPolicy,
-) -> Result<Option<String>, String> {
-    let compactions = compactions.clone().with_model(
-        model.adapter.clone(),
-        model.provider.clone(),
-        model.provider.retry_policy.unwrap_or(retry_policy),
-    );
-    let snapshot = sessions.snapshot(&entry.session_id)?;
-    let surface_generation = snapshot.surface.generation;
+    context_window: Option<u64>,
+) -> Result<super::ModelInputAssembly, String> {
     let mut assembly = assemble_model_input(
         &snapshot.header,
         model_tools_for(
@@ -1063,32 +1068,59 @@ async fn apply_pre_step_hooks(
             .tools
             .retain(|tool| !super::user_questions::is_question_tool(&tool.name));
     }
-    let context_window = crate::llm::catalog::resolve(&model.provider)
-        .ok()
-        .map(|definition| definition.context_window);
-    scope_current_task_context(sessions, &snapshot, &mut assembly)?;
+    scope_current_task_context(sessions, snapshot, &mut assembly)?;
     tools.sync_terminal_execution_context_for_window(
         &snapshot.header,
         &snapshot.surface,
         context_window,
         &mut assembly,
     )?;
-    append_current_task_plan_context(sessions, &snapshot, turn_id, &mut assembly)?;
+    append_current_task_plan_context(sessions, snapshot, turn_id, &mut assembly)?;
+    Ok(assembly)
+}
+
+async fn apply_pre_step_hooks(
+    sessions: &AgentSessionStore,
+    entry: &Arc<AgentEntry>,
+    hooks: &AgentHookBus,
+    tools: &AgentToolPipeline,
+    model: &crate::llm::runtime::PreparedModel,
+    compactions: &AgentCompactionManager,
+    turn_id: &str,
+    step_id: &str,
+    step_index: usize,
+    retry_policy: RetryPolicy,
+) -> Result<PreStepOutcome, String> {
+    let compaction_model = entry
+        .prepare_utility_model()
+        .unwrap_or_else(|_| model.clone());
+    let compactions = compactions.clone().with_model(
+        compaction_model.adapter.clone(),
+        compaction_model.provider.clone(),
+        compaction_model
+            .provider
+            .retry_policy
+            .unwrap_or(retry_policy),
+    );
+    let snapshot = sessions.snapshot(&entry.session_id)?;
+    let surface_generation = snapshot.surface.generation;
+    let permission_mode = snapshot.header.permission_mode;
+    let context_window = crate::llm::catalog::resolve(&model.provider)
+        .ok()
+        .map(|definition| definition.context_window);
+    let assembly = assemble_step_input(sessions, entry, tools, &snapshot, turn_id, context_window)?;
     let mut request = ModelRequest::from_surface(
         "pre-step-budget".into(),
         &snapshot.surface,
-        assembly.system_prompt,
-        assembly.tools,
+        assembly.system_prompt.clone(),
+        assembly.tools.clone(),
     );
     tools.apply_ephemeral_terminal_results(&entry.session_id, turn_id, &mut request)?;
-    request.messages.extend(
-        assembly
-            .context
-            .into_iter()
-            .map(|injection| ModelMessage::User {
-                content: injection.content,
-            }),
-    );
+    request
+        .messages
+        .extend(assembly.context.iter().map(|injection| ModelMessage::User {
+            content: injection.content.clone(),
+        }));
     let pending: Vec<_> = if entry.scope()?.is_some() {
         snapshot
             .inbox
@@ -1112,6 +1144,7 @@ async fn apply_pre_step_hooks(
             )
             .collect()
     };
+    let has_pending_input = !pending.is_empty();
     request
         .messages
         .extend(pending.into_iter().flat_map(|message| {
@@ -1159,12 +1192,13 @@ async fn apply_pre_step_hooks(
     let decisions = hooks
         .pre_step(&context)
         .map_err(|error| format!("preStepHookFailed: {error}"))?;
+    let mut mutated_surface = false;
     for decision in decisions {
         match decision {
             AgentPreStepDecision::Continue => {}
             #[cfg(test)]
             AgentPreStepDecision::Reject { reason } => {
-                return Ok(Some(format!("preStepRejected: {reason}")))
+                return Ok(PreStepOutcome::Stop(format!("preStepRejected: {reason}")))
             }
             #[cfg(test)]
             AgentPreStepDecision::AppendContext {
@@ -1172,6 +1206,7 @@ async fn apply_pre_step_hooks(
                 label,
                 content,
             } => {
+                mutated_surface = true;
                 sessions.enqueue(
                     &entry.session_id,
                     AgentInboxLane::NextStep,
@@ -1186,6 +1221,7 @@ async fn apply_pre_step_hooks(
                 )?;
             }
             AgentPreStepDecision::Compact { reason } => {
+                mutated_surface = true;
                 let active_turn_id = entry.scope()?.map(|scope| scope.turn_id);
                 let cancellation = entry.cancellation();
                 let result = compactions
@@ -1205,13 +1241,18 @@ async fn apply_pre_step_hooks(
                 }
                 if let Err(error) = result {
                     if !budget.fits_hard_limit() {
-                        return Ok(Some(format!("contextBudgetExceeded: {}; {error}. Select a larger-context model or reduce attached input, then continue; completed work is preserved.", budget.diagnostic())));
+                        return Ok(PreStepOutcome::Stop(format!("contextBudgetExceeded: {}; {error}. Select a larger-context model or reduce attached input, then continue; completed work is preserved.", budget.diagnostic())));
                     }
                 }
             }
         }
     }
-    Ok(None)
+    let reusable = (!has_pending_input && !mutated_surface).then_some(PreStepAssembly {
+        surface_generation,
+        permission_mode,
+        assembly,
+    });
+    Ok(PreStepOutcome::Continue(reusable))
 }
 
 enum StepSettlement {
@@ -1256,6 +1297,9 @@ fn is_assembled_context_source(source: &super::AgentMessageSource) -> bool {
             | "shellspan.agent-instructions.v1"
             | "shellspan.task-plan.v1"
             | "shellspan.terminal-execution-state.v1"
+            | "shellspan.mcp-catalog.v1"
+            | "shellspan.project-rules.v1"
+            | "shellspan.host-memory.v1"
     )
 }
 
@@ -2431,6 +2475,7 @@ enum PartialContentBlock {
 struct PartialContentAccumulator {
     blocks: BTreeMap<u32, PartialContentBlock>,
     has_output: bool,
+    usage: Option<AgentTokenUsage>,
 }
 
 impl PartialContentAccumulator {
@@ -2460,6 +2505,51 @@ impl PartialContentAccumulator {
 
     fn mark_output(&mut self) {
         self.has_output = true;
+    }
+
+    fn merge_usage(&mut self, next: AgentTokenUsage) {
+        if next.uncached_input_tokens.is_none()
+            && next.cache_read_tokens.is_none()
+            && next.cache_write_tokens.is_none()
+            && next.output_tokens.is_none()
+            && next.reasoning_tokens.is_none()
+            && next.total_tokens.is_none()
+        {
+            return;
+        }
+        let current = self.usage.get_or_insert_with(AgentTokenUsage::default);
+        if next.uncached_input_tokens.is_some() {
+            current.uncached_input_tokens = next.uncached_input_tokens;
+        }
+        if next.cache_read_tokens.is_some() {
+            current.cache_read_tokens = next.cache_read_tokens;
+        }
+        if next.cache_write_tokens.is_some() {
+            current.cache_write_tokens = next.cache_write_tokens;
+        }
+        if next.output_tokens.is_some() {
+            current.output_tokens = next.output_tokens;
+        }
+        if next.reasoning_tokens.is_some() {
+            current.reasoning_tokens = next.reasoning_tokens;
+        }
+        if let Some(total_tokens) = next.total_tokens {
+            current.total_tokens = Some(total_tokens);
+        } else {
+            current.total_tokens = current
+                .uncached_input_tokens
+                .zip(current.output_tokens)
+                .and_then(|(input, output)| {
+                    input
+                        .checked_add(current.cache_read_tokens.unwrap_or_default())?
+                        .checked_add(current.cache_write_tokens.unwrap_or_default())?
+                        .checked_add(output)
+                });
+        }
+    }
+
+    fn usage(&self) -> Option<AgentTokenUsage> {
+        self.usage
     }
 
     fn is_empty(&self) -> bool {
@@ -2498,7 +2588,7 @@ struct DurableModelStreamSink {
     writer: super::stream_writer::StreamWriter,
 }
 
-const STREAM_FLUSH_INTERVAL_MS: u64 = 40;
+const STREAM_FLUSH_INTERVAL_MS: u64 = 16;
 const STREAM_BATCH_MAX_BYTES: usize = 64 * 1024;
 const STREAM_BATCH_MAX_EVENTS: usize = 128;
 
@@ -2714,6 +2804,16 @@ impl ModelStreamSink for DurableModelStreamSink {
                 }
             }
             StreamDelta::Usage { usage } => {
+                let recorded = token_usage(usage);
+                self.collected
+                    .lock()
+                    .map_err(|_| {
+                        NormalizedModelError::new(
+                            NormalizedModelErrorKind::Terminal,
+                            "model stream accumulator is unavailable",
+                        )
+                    })?
+                    .merge_usage(recorded);
                 let mut batch = self.lock_batch()?;
                 self.drain_text_locked(&mut batch, false)
                     .map_err(stream_storage_error)?;
@@ -2724,7 +2824,7 @@ impl ModelStreamSink for DurableModelStreamSink {
                         text_delta: None,
                         reasoning_delta: None,
                         tool_call_delta: None,
-                        usage: Some(token_usage(usage)),
+                        usage: Some(recorded),
                     },
                     0,
                 )

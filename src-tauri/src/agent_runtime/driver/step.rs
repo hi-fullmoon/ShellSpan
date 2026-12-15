@@ -41,13 +41,16 @@ struct StepLoopState {
     pending_retry: Option<PendingRetry>,
     cumulative_delay_ms: u64,
     prepared_call: Option<crate::llm::runtime::PreparedCall>,
+    pre_step_assembly: Option<PreStepAssembly>,
     prepared_budget_recovery_attempted: bool,
     network_recovery_started_at: Option<Instant>,
     network_recovery_round: u32,
+    fallback_model: Option<crate::llm::runtime::PreparedModel>,
+    fallback_used: bool,
 }
 
 impl StepLoopState {
-    fn new(step_index: usize) -> Self {
+    fn new(step_index: usize, pre_step_assembly: Option<PreStepAssembly>) -> Self {
         Self {
             attempt: 1_u32,
             request_reason: if step_index == 1 {
@@ -58,9 +61,12 @@ impl StepLoopState {
             pending_retry: None,
             cumulative_delay_ms: 0_u64,
             prepared_call: None,
+            pre_step_assembly,
             prepared_budget_recovery_attempted: false,
             network_recovery_started_at: None,
             network_recovery_round: 0_u32,
+            fallback_model: None,
+            fallback_used: false,
         }
     }
 }
@@ -125,15 +131,19 @@ pub(super) async fn run_step(
     step_id: &str,
     step_index: usize,
     config: AgentDriverConfig,
+    pre_step_assembly: Option<PreStepAssembly>,
 ) -> Result<StepSettlement, String> {
     // A step and all its retries retain one provider/adapter pair.
     let config = AgentDriverConfig {
         retry_policy: model.provider.retry_policy.unwrap_or(config.retry_policy),
         ..config
     };
+    let compaction_model = entry
+        .prepare_utility_model()
+        .unwrap_or_else(|_| model.clone());
     let compactions = compactions.clone().with_model(
-        model.adapter.clone(),
-        model.provider.clone(),
+        compaction_model.adapter.clone(),
+        compaction_model.provider.clone(),
         config.retry_policy,
     );
     let permission_mode = sessions.snapshot(&entry.session_id)?.header.permission_mode;
@@ -149,7 +159,7 @@ pub(super) async fn run_step(
         permission_mode,
         config,
     };
-    let mut state = StepLoopState::new(step_index);
+    let mut state = StepLoopState::new(step_index, pre_step_assembly);
 
     loop {
         if let Some(settlement) = check_attempt_preflight(&ctx)? {
@@ -298,38 +308,45 @@ async fn await_pending_retry(
     Ok(true)
 }
 
+fn prompt_cache_key_for_session(session_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = hex::encode(Sha256::digest(session_id.as_bytes()));
+    format!("shellspan:{}", &digest[..16])
+}
+
 async fn assemble_fresh_step_request(
     ctx: &StepContext<'_>,
     request_id: &str,
+    pre_step_assembly: Option<PreStepAssembly>,
 ) -> Result<ModelRequest, String> {
     let mut snapshot = ctx.sessions.snapshot(&ctx.entry.session_id)?;
     snapshot.header.permission_mode = ctx.permission_mode;
-    let mut assembly = assemble_model_input(
-        &snapshot.header,
-        model_tools_for(
-            ctx.entry,
-            ctx.tools
-                .terminal_interactive_tools_enabled(snapshot.header.target.as_ref()),
-            ctx.tools
-                .vim_bridge_available(snapshot.header.target.as_ref()),
-        ),
-    );
-    if ctx.tools.has_live_parent(ctx.entry)? {
-        assembly
-            .tools
-            .retain(|tool| !crate::agent_runtime::user_questions::is_question_tool(&tool.name));
-    }
-    let context_window = crate::llm::catalog::resolve(&ctx.model.provider)
-        .ok()
-        .map(|definition| definition.context_window);
-    scope_current_task_context(ctx.sessions, &snapshot, &mut assembly)?;
-    ctx.tools.sync_terminal_execution_context_for_window(
-        &snapshot.header,
-        &snapshot.surface,
-        context_window,
-        &mut assembly,
-    )?;
-    append_current_task_plan_context(ctx.sessions, &snapshot, ctx.turn_id, &mut assembly)?;
+    let assembly = match pre_step_assembly {
+        Some(cached)
+            if cached.surface_generation == snapshot.surface.generation
+                && cached.permission_mode == snapshot.header.permission_mode
+                && ctx
+                    .sessions
+                    .claimed_step(&ctx.entry.session_id, ctx.step_id)?
+                    .messages
+                    .is_empty() =>
+        {
+            cached.assembly
+        }
+        _ => {
+            let context_window = crate::llm::catalog::resolve(&ctx.model.provider)
+                .ok()
+                .map(|definition| definition.context_window);
+            assemble_step_input(
+                ctx.sessions,
+                ctx.entry,
+                ctx.tools,
+                &snapshot,
+                ctx.turn_id,
+                context_window,
+            )?
+        }
+    };
     ensure_model_context(
         ctx.sessions,
         &ctx.entry.session_id,
@@ -423,6 +440,7 @@ async fn assemble_fresh_step_request(
     if final_wrap_up {
         request.tool_choice = crate::llm::types::ModelToolChoice::None;
     }
+    request.prompt_cache_key = Some(prompt_cache_key_for_session(&ctx.entry.session_id));
     if !final_wrap_up && request.tools.iter().any(|tool| tool.name == "update_plan") {
         if let Some(reminder) = ctx
             .sessions
@@ -433,6 +451,7 @@ async fn assemble_fresh_step_request(
             request
                 .messages
                 .push(ModelMessage::User { content: reminder });
+            request.ephemeral_tail_messages += 1;
         }
     }
     if let Some(child) = &ctx.entry.subagent {
@@ -449,6 +468,7 @@ async fn assemble_fresh_step_request(
                 &usage,
             ),
         });
+        request.ephemeral_tail_messages += 1;
     }
     Ok(request)
 }
@@ -462,7 +482,7 @@ async fn prepare_step_attempt(
     let mut request = if let Some(call) = &state.prepared_call {
         call.request(request_id.clone())
     } else {
-        assemble_fresh_step_request(ctx, &request_id).await?
+        assemble_fresh_step_request(ctx, &request_id, state.pre_step_assembly.take()).await?
     };
     let request_surface_generation = request.surface_generation;
     let budget = if !was_prepared {
@@ -561,17 +581,16 @@ async fn prepare_step_attempt(
         )));
     }
     let budget = if state.prepared_call.is_none() {
-        state.prepared_call = Some(ctx.model.prepare_request(
-            request,
-            "step",
-            &ctx.entry.cancellation(),
-        )?);
+        let active_model = state.fallback_model.as_ref().unwrap_or(ctx.model);
+        state.prepared_call =
+            Some(active_model.prepare_request(request, "step", &ctx.entry.cancellation())?);
         request = state
             .prepared_call
             .as_ref()
             .expect("prepared call")
             .request(request_id.clone());
-        estimate_request_budget(ctx.sessions, &ctx.entry.session_id, ctx.model, &request)?
+        let active_model = state.fallback_model.as_ref().unwrap_or(ctx.model);
+        estimate_request_budget(ctx.sessions, &ctx.entry.session_id, active_model, &request)?
     } else {
         budget
     };
@@ -784,58 +803,46 @@ async fn execute_model_stream(
     let response = if stream_limit_ms == 0 {
         Err(deadline_error())
     } else {
-        // ModelStreamSink is synchronous. Poll the adapter on a blocking
-        // worker so bounded writer backpressure cannot block the scheduler.
-        let runtime = tokio::runtime::Handle::current();
-        let prepared = call.clone();
-        let worker_sink = sink.clone();
-        let worker_token = stream_cancellation.clone();
-        let worker_request = request_id.to_string();
-        let mut worker = tokio::task::spawn_blocking(move || {
-            runtime.block_on(async move {
-                let response = prepared.stream(worker_request, worker_token.clone(), worker_sink);
-                let result = tokio::select! {
-                    biased;
-                    _ = worker_token.cancelled() => Err(NormalizedModelError::cancelled()),
-                    result = response => result,
-                };
-                // A provider may cancel while returning an already-ready
-                // response/error. Cancellation still wins before any retry.
-                if worker_token.is_cancelled() {
-                    Err(NormalizedModelError::cancelled())
-                } else {
-                    result
-                }
-            })
-        });
+        let stream_future = call.stream(
+            request_id.to_string(),
+            stream_cancellation.clone(),
+            sink.clone(),
+        );
+        tokio::pin!(stream_future);
         let deadline = tokio::time::sleep(std::time::Duration::from_millis(stream_limit_ms));
         tokio::pin!(deadline);
-        let mut joined = false;
         let mut flush_interval =
             tokio::time::interval(std::time::Duration::from_millis(STREAM_FLUSH_INTERVAL_MS));
         flush_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let response = loop {
             tokio::select! {
                 biased;
-                _ = cancellation.cancelled() => break Err(NormalizedModelError::cancelled()),
-                _ = &mut deadline => break Err(deadline_error()),
-                result = &mut worker => {
-                    joined = true;
-                    break result.unwrap_or_else(|error| Err(stream_storage_error(format!("model stream worker failed: {error}"))));
+                _ = cancellation.cancelled() => {
+                    stream_cancellation.cancel();
+                    break Err(NormalizedModelError::cancelled());
+                }
+                _ = &mut deadline => {
+                    stream_cancellation.cancel();
+                    break Err(deadline_error());
+                }
+                result = &mut stream_future => {
+                    // A provider may cancel while returning an already-ready
+                    // response/error. Cancellation still wins before any retry.
+                    break if stream_cancellation.is_cancelled() {
+                        Err(NormalizedModelError::cancelled())
+                    } else {
+                        result
+                    };
                 }
                 _ = flush_interval.tick() => {
                     if let Err(error) = sink.flush_async(false).await {
+                        stream_cancellation.cancel();
                         break Err(stream_storage_error(error));
                     }
                 }
             }
         };
-        if !joined {
-            stream_cancellation.cancel();
-            // Join before closing the sink: no accepted callback can race
-            // the final persistence fence or a subsequent model request.
-            let _ = worker.await;
-        }
+        drop(stream_future);
         response
     };
     // No response, retry, cancellation settlement or tool dispatch may pass
@@ -973,10 +980,12 @@ async fn handle_step_error(
             handle_retryable_step_error(ctx, state, request_id, collected, error)
         }
         error if error.code.as_deref() == Some("OUTPUT_LIMIT") => {
-            let partial = collected
-                .lock()
-                .map_err(|_| "model stream accumulator is unavailable".to_string())?
-                .content();
+            let (partial, usage) = {
+                let guard = collected
+                    .lock()
+                    .map_err(|_| "model stream accumulator is unavailable".to_string())?;
+                (guard.content(), guard.usage())
+            };
             ctx.sessions.append(
                 &ctx.entry.session_id,
                 Some(ctx.turn_id.to_string()),
@@ -997,7 +1006,7 @@ async fn handle_step_error(
                 ctx.step_id,
                 request_id,
                 partial,
-                None,
+                usage,
             )?))
         }
         error => {
@@ -1218,6 +1227,40 @@ fn handle_retryable_step_error(
             state.attempt += 1;
             state.request_reason = AgentRequestReason::Retry;
             return Ok(ErrorResolution::Retry);
+        }
+        if partial_is_empty
+            && !state.fallback_used
+            && matches!(
+                error.kind,
+                NormalizedModelErrorKind::RateLimited
+                    | NormalizedModelErrorKind::Retryable
+                    | NormalizedModelErrorKind::Transport
+                    | NormalizedModelErrorKind::Timeout
+            )
+        {
+            if let Some(fallback) = ctx.entry.prepare_fallback_model(&ctx.model.route) {
+                let fallback_reason = format!(
+                    "switching to fallback route {}/{} after primary retries exhausted",
+                    fallback.route.id, fallback.provider.model
+                );
+                state.fallback_model = Some(fallback);
+                state.fallback_used = true;
+                state.prepared_call = None;
+                state.pending_retry = Some(PendingRetry {
+                    previous_request_id: request_id.to_string(),
+                    reason: fallback_reason,
+                    plan: RetryPlan {
+                        delay_ms: 0,
+                        server_retry_after_ms: None,
+                        server_hint_capped: false,
+                    },
+                    error: Some(error),
+                    wait_for_network: false,
+                });
+                state.attempt += 1;
+                state.request_reason = AgentRequestReason::Recovery;
+                return Ok(ErrorResolution::Retry);
+            }
         }
     }
     if cancellation.is_cancelled() {
