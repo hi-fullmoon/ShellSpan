@@ -77,6 +77,40 @@ pub(crate) fn review_call_with_remote_sandbox(
         effect.kind,
         scope.sensitive_path_count,
     );
+    if mode == AgentPermissionModeNative::Plan {
+        if scope.sensitive_path_count == 0
+            && scope.critical_path_count == 0
+            && matches!(
+                call.tool_name.as_str(),
+                "read_file" | "list_directory" | "search_text"
+            )
+            && structured_read_is_scoped(call, scope, managed_workspace)
+        {
+            return ApprovalReview {
+                requires_approval: false,
+                reason: "plan_scoped_file_read",
+                command: None,
+            };
+        }
+        if scope.sensitive_path_count == 0
+            && scope.critical_path_count == 0
+            && matches!(
+                call.tool_name.as_str(),
+                "inspect_host" | "inspect_service" | "query_logs"
+            )
+        {
+            return ApprovalReview {
+                requires_approval: false,
+                reason: "plan_readonly_diagnostic",
+                command: None,
+            };
+        }
+        return ApprovalReview {
+            requires_approval: fallback,
+            reason: "plan_mode",
+            command: None,
+        };
+    }
     if mode != AgentPermissionModeNative::ScopedAutopilot {
         return ApprovalReview {
             requires_approval: fallback,
@@ -1107,5 +1141,26 @@ mod tests {
         let write_review = review_with_managed(&write_normal, Some(&root));
         assert!(!write_review.requires_approval);
         assert_eq!(write_review.reason, "sandbox_workspace_write");
+    }
+
+    #[test]
+    fn plan_mode_auto_approves_scoped_reads_and_keeps_sensitive_reads_gated() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(workspace.path()).unwrap();
+        let read = call(
+            &root,
+            "read_file",
+            json!({ "path": "src/main.rs", "encoding": "utf8" }),
+        );
+        let decision = review(AgentPermissionModeNative::Plan, &read);
+        assert!(!decision.requires_approval);
+        assert_eq!(decision.reason, "plan_scoped_file_read");
+
+        let sensitive = call(
+            &root,
+            "read_file",
+            json!({ "path": ".env", "encoding": "utf8" }),
+        );
+        assert!(review(AgentPermissionModeNative::Plan, &sensitive).requires_approval);
     }
 }

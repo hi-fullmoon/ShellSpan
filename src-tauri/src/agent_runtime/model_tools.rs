@@ -255,7 +255,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "search_text".into(),
-            description: "Search a regular file or directory recursively on the frozen target (symlinks rejected). query is a literal substring, not regex. Optional globs filter paths.".into(),
+            description: "Search a regular file or directory recursively on the frozen target (symlinks rejected). query is a literal substring by default; set regex=true for Rust regex search (size-bounded). Optional globs filter paths.".into(),
             input_schema: object_schema(
                 &["path", "query", "mode"],
                 json!({
@@ -263,6 +263,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
                     "query": bounded_string(4096),
                     "mode": { "type": "string", "enum": ["content", "fileName", "both"] },
                     "caseSensitive": { "type": "boolean" },
+                    "regex": { "type": "boolean" },
                     "globs": { "type": "array", "maxItems": 64, "items": bounded_string(512) },
                     "maxResults": { "type": "integer", "minimum": 1, "maximum": 1000 },
                     "cursor": bounded_string(1024)
@@ -295,13 +296,14 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "edit_file".into(),
-            description: "Replace one unique exact substring in an existing UTF-8 file (read first for sha256; max 32 KiB per string; empty newString deletes). Returns diff and files[0].afterSha256. Rejects writes under protected system trees (such as /etc, /usr, /var/lib, or C:/Windows).".into(),
+            description: "Replace one unique exact substring (or all occurrences when replaceAll=true) in an existing UTF-8 file (read first for sha256; max 32 KiB per string; empty newString deletes). Returns diff and files[0].afterSha256. Rejects writes under protected system trees (such as /etc, /usr, /var/lib, or C:/Windows).".into(),
             input_schema: object_schema(
                 &["path", "oldString", "newString", "precondition"],
                 json!({
                     "path": bounded_string(4096),
                     "oldString": bounded_string(super::MAX_EDIT_FILE_CONTENT_BYTES),
                     "newString": { "type": "string", "maxLength": super::MAX_EDIT_FILE_CONTENT_BYTES },
+                    "replaceAll": { "type": "boolean" },
                     "precondition": object_schema(&["sha256"], json!({ "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }))
                 }),
             ),
@@ -790,6 +792,8 @@ mod tests {
                 messages: Vec::new(),
                 tools: original.clone(),
                 tool_choice: Default::default(),
+                prompt_cache_key: None,
+                ephemeral_tail_messages: 0,
             };
             apply_file_edit_budget(&mut request, tokens, continuations);
             let base_expected = (tokens / 2).clamp(1, 8192);
@@ -835,6 +839,8 @@ mod tests {
                 .filter(|tool| tool.name == "read_file")
                 .collect(),
             tool_choice: Default::default(),
+            prompt_cache_key: None,
+            ephemeral_tail_messages: 0,
         };
         apply_file_edit_budget(&mut request, 4096, 2);
         let recovery_text = match request.messages.last() {
@@ -1136,6 +1142,8 @@ mod tests {
                 },
             ],
             tool_choice: Default::default(),
+            prompt_cache_key: None,
+            ephemeral_tail_messages: 0,
         };
         apply_file_edit_budget(&mut request, 4096, 1);
         assert!(request
@@ -1160,6 +1168,8 @@ mod tests {
                 input_schema: json!({"type": "object", "properties": {"command": {"type": "string"}}}),
             }],
             tool_choice: Default::default(),
+            prompt_cache_key: None,
+            ephemeral_tail_messages: 0,
         };
         apply_file_edit_budget(&mut profileless_direct, 4096, 1);
         let Some(crate::llm::types::ModelMessage::User { content }) =
