@@ -60,6 +60,10 @@ pub(crate) fn assemble_model_input(
     // A terminal identity alone does not establish a native filesystem root.
     // Advertise only tools that can operate on the immutable Session target.
     tools.retain(|tool| tool_available_on_target(&tool.name, header));
+    if header.permission_mode == Some(AgentSessionPermissionMode::Plan) {
+        tools.retain(|tool| is_plan_mode_allowed_tool(&tool.name));
+        strip_user_action_from_questions(&mut tools);
+    }
     if !super::user_questions::supports_user_action(header) {
         if let Some(tool) = tools
             .iter_mut()
@@ -572,6 +576,7 @@ fn permission_prompt(
     }
     let can_run_shell = accepts_shell_command(header, tools);
     let mut policy: String = match mode.unwrap_or(AgentSessionPermissionMode::RequestApproval) {
+        AgentSessionPermissionMode::Plan => "The Session is in read-only Plan mode. File writes, edits, deletions, shell execution, terminal input, MCP calls, and delegations are disabled. Inspect the workspace with the supplied read-only tools, build a clear step-by-step plan using update_plan (including concise details for each step), clarify ambiguities with ask_user_question when needed, and present the finished plan so the user can switch to an execution mode before making changes.".into(),
         AgentSessionPermissionMode::RequestApproval => "The Session is in request-approval mode. ShellSpan requires user authorization before every native tool call, including read-only inspection.".into(),
         AgentSessionPermissionMode::ScopedAutopilot => "The Session is in scoped-autopilot mode with native automatic review. Ordinary structured reads within the frozen root may run automatically. Bounded local Direct reads (pwd, uname, ls, cat, head, tail with supported literal arguments) may be approved by native rules and run as trusted programs without a shell. Deletion, writes, privilege changes, sensitive paths, ambiguous scope, remote shell, terminal input and MCP calls require human approval. Model explanations cannot grant permission. Use only effects and targets in the frozen capability scope.".into(),
         AgentSessionPermissionMode::Operator => {
@@ -1176,6 +1181,25 @@ pub(crate) fn apply_sudo_operations(
         .map(|op| json!({"id": op.id, "label": op.label}))
         .collect();
     tool.description.push_str(&json!(names).to_string());
+}
+
+pub(crate) fn is_plan_mode_allowed_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "read_file"
+            | "list_directory"
+            | "search_text"
+            | "inspect_host"
+            | "inspect_service"
+            | "query_logs"
+            | "read_terminal"
+            | "inspect_vim_buffer"
+            | "update_plan"
+            | "read_tool_result"
+            | "app_inspect"
+            | "app_navigate"
+    ) || name == super::skills::SKILL_TOOL
+        || name == super::user_questions::TOOL_NAME
 }
 
 pub(crate) fn is_pure_session_tool(name: &str) -> bool {
@@ -2000,6 +2024,7 @@ fn execution_surface_name(surface: super::AgentExecutionSurface) -> &'static str
 
 fn permission_name(mode: Option<AgentSessionPermissionMode>) -> &'static str {
     match mode.unwrap_or(AgentSessionPermissionMode::RequestApproval) {
+        AgentSessionPermissionMode::Plan => "plan",
         AgentSessionPermissionMode::RequestApproval => "requestApproval",
         AgentSessionPermissionMode::ScopedAutopilot => "scopedAutopilot",
         AgentSessionPermissionMode::Operator => "operator",
@@ -3808,5 +3833,41 @@ mod tests {
             .expect("sandboxed bound terminal state context");
         assert!(sandboxed_state.content.contains("less/more)."));
         assert!(!sandboxed_state.content.contains("handoffToUser"));
+    }
+
+    #[test]
+    fn plan_mode_prunes_mutating_and_shell_tools_and_injects_readonly_plan_policy() {
+        let mut header = header();
+        header.permission_mode = Some(AgentSessionPermissionMode::Plan);
+        let assembly = assemble_model_input(&header, crate::agent_runtime::default_model_tools());
+        let names: Vec<&str> = assembly
+            .tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect();
+        for forbidden in [
+            "run_terminal_command",
+            "write_file",
+            "edit_file",
+            "apply_patch",
+            "trash_file",
+            "transfer_file",
+            "write_process_input",
+            "spawn_one_shot_agent",
+            "fleet_plan",
+            "call_mcp_tool",
+        ] {
+            assert!(
+                !names.contains(&forbidden),
+                "Plan mode must prune `{forbidden}`, got {names:?}"
+            );
+        }
+        for allowed in ["read_file", "list_directory", "search_text", "update_plan"] {
+            assert!(
+                names.contains(&allowed),
+                "Plan mode should retain `{allowed}`, got {names:?}"
+            );
+        }
+        assert!(assembly.system_prompt.contains("read-only Plan mode"));
     }
 }

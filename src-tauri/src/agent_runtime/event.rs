@@ -112,6 +112,33 @@ impl AgentMessageSource {
         }
     }
 
+    pub(crate) fn mcp_catalog() -> Self {
+        Self {
+            kind: AgentMessageSourceKind::Runtime,
+            label: "Configured MCP catalog".into(),
+            producer_id: "shellspan.mcp-catalog.v1".into(),
+            metadata: BTreeMap::from([("form".into(), Value::String("snapshot".into()))]),
+        }
+    }
+
+    pub(crate) fn project_rules() -> Self {
+        Self {
+            kind: AgentMessageSourceKind::Runtime,
+            label: "Workspace project rules".into(),
+            producer_id: "shellspan.project-rules.v1".into(),
+            metadata: BTreeMap::from([("form".into(), Value::String("snapshot".into()))]),
+        }
+    }
+
+    pub(crate) fn host_memory() -> Self {
+        Self {
+            kind: AgentMessageSourceKind::Runtime,
+            label: "Host ops memory".into(),
+            producer_id: "shellspan.host-memory.v1".into(),
+            metadata: BTreeMap::from([("form".into(), Value::String("snapshot".into()))]),
+        }
+    }
+
     pub(crate) fn terminal_output(
         session_id: &str,
         version: u64,
@@ -199,6 +226,7 @@ pub(crate) enum AgentSessionEffect {
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum AgentSessionPermissionMode {
+    Plan,
     RequestApproval,
     ScopedAutopilot,
     Operator,

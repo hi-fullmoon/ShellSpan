@@ -251,6 +251,8 @@ mod tests {
             messages: vec![message],
             tools: vec![],
             tool_choice: Default::default(),
+            prompt_cache_key: None,
+            ephemeral_tail_messages: 0,
         };
         let budget = estimate_model_surface_budget(&provider(16384), &request).unwrap();
         let diagnostic = request_budget_breakdown(&request, &budget).to_string();
@@ -310,6 +312,8 @@ mod tests {
                 input_schema: json!({"type": "object"}),
             }],
             tool_choice: Default::default(),
+            prompt_cache_key: None,
+            ephemeral_tail_messages: 0,
         };
         let budget = estimate_model_surface_budget(&provider(16384), &request).unwrap();
         assert_eq!(budget.context_window, 16_384);
@@ -332,6 +336,8 @@ mod tests {
             messages: vec![],
             tools: vec![],
             tool_choice: Default::default(),
+            prompt_cache_key: None,
+            ephemeral_tail_messages: 0,
         };
         assert!(estimate_model_surface_budget(&provider(8192), &request)
             .unwrap_err()
@@ -356,6 +362,8 @@ mod tests {
             }],
             tools: Vec::new(),
             tool_choice: Default::default(),
+            prompt_cache_key: None,
+            ephemeral_tail_messages: 0,
         };
         let budget = estimate_model_surface_budget(&provider(8192), &request).unwrap();
         assert!(budget.compaction_target_tokens < budget.compaction_threshold_tokens);
@@ -546,6 +554,8 @@ mod tests {
                 messages: vec![],
                 tools: assembly.tools,
                 tool_choice: Default::default(),
+                prompt_cache_key: None,
+                ephemeral_tail_messages: 0,
             };
             let budget = estimate_model_surface_budget(&provider(context_window), &request)
                 .unwrap_or_else(|error| panic!("{label}: {error}"));

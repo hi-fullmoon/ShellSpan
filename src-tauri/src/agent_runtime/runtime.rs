@@ -1610,10 +1610,23 @@ impl AgentRuntime {
                 super::AgentSessionEventPayload::TurnEnd { .. }
                     | super::AgentSessionEventPayload::SessionEnded { .. }
                     | super::AgentSessionEventPayload::SessionResumed { .. }
+                    | super::AgentSessionEventPayload::SessionTerminalReconnected { .. }
             ) {
-                tools.clear_ephemeral_terminal_results(&event.session_id);
-                if let Err(error) = native_engine.release_terminal_turn(&event.session_id) {
-                    log::warn!("Failed to release Agent terminal turn input guard: {error}");
+                if matches!(
+                    event.payload,
+                    super::AgentSessionEventPayload::SessionEnded { .. }
+                        | super::AgentSessionEventPayload::SessionTerminalReconnected { .. }
+                ) {
+                    tools.clear_session_allowlist(&event.session_id);
+                }
+                if !matches!(
+                    event.payload,
+                    super::AgentSessionEventPayload::SessionTerminalReconnected { .. }
+                ) {
+                    tools.clear_ephemeral_terminal_results(&event.session_id);
+                    if let Err(error) = native_engine.release_terminal_turn(&event.session_id) {
+                        log::warn!("Failed to release Agent terminal turn input guard: {error}");
+                    }
                 }
             }
             publisher(event);
@@ -1847,6 +1860,13 @@ impl AgentRuntime {
             return Err("Permission selection requires an active root session".into());
         }
         if snapshot.header.permission_mode != Some(mode) {
+            if matches!(
+                mode,
+                super::AgentSessionPermissionMode::Plan
+                    | super::AgentSessionPermissionMode::RequestApproval
+            ) {
+                self.tools.clear_session_allowlist(session_id);
+            }
             self.sessions.append(
                 session_id,
                 None,
@@ -3861,6 +3881,7 @@ pub(crate) fn load_default_agent_permission_mode(
         .and_then(|(_, value)| serde_json::from_str::<bool>(value).ok())
         == Some(true);
     match permission_mode.as_deref() {
+        Some("plan") => super::AgentSessionPermissionMode::Plan,
         Some("requestApproval") => super::AgentSessionPermissionMode::RequestApproval,
         Some("fullAccess") if full_access_confirmed => super::AgentSessionPermissionMode::Operator,
         _ => super::AgentSessionPermissionMode::ScopedAutopilot,

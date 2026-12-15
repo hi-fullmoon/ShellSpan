@@ -139,6 +139,8 @@ impl ModelRequest {
             messages,
             tools,
             tool_choice: ModelToolChoice::Auto,
+            prompt_cache_key: None,
+            ephemeral_tail_messages: 0,
         }
     }
 }
@@ -209,6 +211,43 @@ impl ModelRegistry {
         });
         #[cfg(not(test))]
         Err("LLM_RUNTIME_UNAVAILABLE".into())
+    }
+
+    pub(crate) fn prepare_utility(
+        &self,
+        primary: &super::registry::AgentModelSelection,
+    ) -> Result<crate::llm::runtime::PreparedModel, String> {
+        if let Some(runtime) = self
+            .runtime
+            .lock()
+            .map_err(|_| "LLM_RUNTIME_UNAVAILABLE")?
+            .clone()
+        {
+            if let Ok(snapshot) = runtime.routes.snapshot() {
+                if let Some(utility) = &snapshot.utility_selection {
+                    if let Ok(prepared) =
+                        runtime.prepare_model(utility, Arc::new(self.images.clone()))
+                    {
+                        return Ok(prepared);
+                    }
+                }
+            }
+        }
+        self.prepare(primary)
+    }
+
+    pub(crate) fn prepare_fallback(
+        &self,
+        route: &crate::llm::routes::ProviderRoute,
+    ) -> Option<crate::llm::runtime::PreparedModel> {
+        let fallback = route.fallback_selection.as_ref()?;
+        if fallback.route_id == route.id {
+            return None;
+        }
+        let runtime = self.runtime.lock().ok()?.clone()?;
+        runtime
+            .prepare_model(fallback, Arc::new(self.images.clone()))
+            .ok()
     }
 
     #[cfg(test)]
@@ -791,6 +830,7 @@ mod stage_c_tests {
             models: Some(BTreeMap::from([("child-model".into(), definition)])),
             model_overrides: None,
             defaults: Some(selection.clone()),
+            fallback_selection: None,
             retry_policy: Default::default(),
             timeouts: RouteTimeouts::default(),
         };
