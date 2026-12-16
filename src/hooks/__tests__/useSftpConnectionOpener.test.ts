@@ -475,4 +475,40 @@ describe('useSftpConnectionOpener', () => {
     expect(invokeStoreProfilePassword).not.toHaveBeenCalled();
     expect(useSftpStore.getState().connections).toHaveLength(1);
   });
+
+  it('deduplicates concurrent new-tab opens for the same profile and lands on the latest requested directory', async () => {
+    let resolvePrompt!: (p: ConnectionProfile) => void;
+    vi.mocked(promptForMissingPassword).mockImplementationOnce(() =>
+      new Promise<ConnectionProfile>((resolve) => {
+        resolvePrompt = resolve;
+      }),
+    );
+
+    const { result } = renderHook(() => useSftpConnectionOpener());
+    let first!: Promise<void>;
+    let second!: Promise<void>;
+
+    act(() => {
+      first = result.current.open(profile, undefined, 'remote', '/var/log');
+      second = result.current.open(profile, undefined, 'remote', '/etc/nginx');
+    });
+
+    await act(async () => {
+      await second;
+    });
+
+    await waitFor(() => {
+      expect(promptForMissingPassword).toHaveBeenCalledTimes(1);
+    });
+
+    await act(async () => {
+      resolvePrompt(profile);
+      await first;
+    });
+
+    expect(promptForMissingPassword).toHaveBeenCalledTimes(1);
+    expect(invokeWarmRemoteConnection).toHaveBeenCalledTimes(1);
+    expect(useSftpStore.getState().connections).toHaveLength(1);
+    expect(useSftpStore.getState().connections[0]?.remotePath).toBe('/etc/nginx');
+  });
 });

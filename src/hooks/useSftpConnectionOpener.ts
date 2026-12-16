@@ -24,6 +24,11 @@ import {
 import { useProfileStore } from '@/stores/profileStore';
 import { usePortForwardStore } from '@/stores/portForwardStore';
 import { sshRouteKey } from '@/lib/connections/ssh-route';
+import {
+  beginInFlightSftpOpen,
+  endInFlightSftpOpen,
+  type InFlightSftpOpenEntry,
+} from '@/lib/host/host-navigation';
 import { t } from '@/locales';
 
 interface SftpHostKeyDialogState {
@@ -178,6 +183,15 @@ export function useSftpConnectionOpener(): {
       targetSide: SftpSide = 'remote',
       initialDirectory?: string | SftpLocationRequest,
     ) => {
+      let inFlightEntry: InFlightSftpOpenEntry | undefined;
+      if (!targetConnectionId) {
+        const registered = beginInFlightSftpOpen(profile.id, initialDirectory);
+        if (!registered) {
+          setActiveSection('sftp');
+          return;
+        }
+        inFlightEntry = registered;
+      }
       const beginAttempt = (attemptProfile: ConnectionProfile): string =>
         beginConnectionAttempt({
           title: attemptProfile.name,
@@ -203,7 +217,10 @@ export function useSftpConnectionOpener(): {
         }
 
         let preparedProfile = profileWithKey;
-        if (typeof initialDirectory === 'object' && initialDirectory.routeKey !== sshRouteKey(preparedProfile)) {
+        const resolvedInitialDirectory = (): string | SftpLocationRequest | undefined =>
+          inFlightEntry ? inFlightEntry.targetDirectory : initialDirectory;
+        const currentTarget = resolvedInitialDirectory();
+        if (typeof currentTarget === 'object' && currentTarget.routeKey !== sshRouteKey(preparedProfile)) {
           useToastStore.getState().addToast(t('ai.path.sftpRouteUnavailable'), 'error');
           return;
         }
@@ -222,7 +239,7 @@ export function useSftpConnectionOpener(): {
               preparedProfile,
               targetConnectionId,
               targetSide,
-              initialDirectory,
+              resolvedInitialDirectory(),
             )) {
               // Failures are swallowed inside persistPromptedPassword.
               void persistPromptedPassword(profileWithSavedSecrets, preparedProfile);
@@ -256,6 +273,9 @@ export function useSftpConnectionOpener(): {
 
         await attemptSftpConnection(connectionAttemptId);
       } finally {
+        if (inFlightEntry) {
+          endInFlightSftpOpen(profile.id, inFlightEntry);
+        }
         if (connectionAttemptId) endConnectionAttempt(connectionAttemptId);
       }
     },
