@@ -78,57 +78,67 @@ async fn bounded_writer_pressure_leaves_the_async_scheduler_responsive() {
         })
     });
     ready.await.unwrap();
-    let producer_sink = Arc::clone(&sink);
-    let producer = tokio::task::spawn_blocking(move || {
-        // Reproduce a blocking-pool startup delay: cancellation must be tested
-        // after actual pressure, not merely after scheduling this worker.
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        producer_sink.emit(StreamDelta::Text {
+
+    // Under disk lock contention, emitting below the queued-bytes cap must stay
+    // non-blocking rather than stalling the caller or Tokio's async scheduler.
+    let sample = include_str!("../driver_metrics.rs").repeat(32);
+    for _ in 0..8 {
+        sink.emit(StreamDelta::Text {
             index: 0,
-            text: include_str!("../driver_metrics.rs").repeat(256),
+            text: sample.clone(),
         })
-    });
-    let pressure = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        loop {
-            let bytes = match sink.collected.lock().unwrap().blocks.get(&0) {
-                Some(PartialContentBlock::Text(text)) => text.len(),
-                _ => 0,
-            };
-            // One batch is held at the store lock, two fill the bounded writer
-            // queue, and the fourth batch blocks the producer's next flush.
-            if bytes >= STREAM_BATCH_MAX_BYTES * 3
-                && matches!(
-                    sink.pending.try_lock(),
-                    Err(std::sync::TryLockError::WouldBlock)
-                )
-            {
-                break;
-            }
-            assert!(
-                !producer.is_finished(),
-                "producer exited before establishing pressure"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-        }
-    })
-    .await;
-    assert!(pressure.is_ok(), "real writer pressure was not established");
-    // The real writer is waiting for the real store lock; after a timer tick the
-    // scheduler must still accept cancellation while the bounded producer waits.
+        .expect("bounded non-blocking emit should succeed below memory cap");
+    }
+
+    // A concurrent flush fences on the blocked writer inside spawn_blocking,
+    // leaving async timers responsive while the store lock is held.
+    let flush_sink = Arc::clone(&sink);
+    let mut flush_task = tokio::spawn(async move { flush_sink.flush_async(false).await });
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    assert!(!producer.is_finished());
-    sink.cancellation.cancel();
+    assert!(!flush_task.is_finished());
+
     release.send(()).unwrap();
     guard.await.unwrap().unwrap();
-    assert!(
-        tokio::time::timeout(std::time::Duration::from_secs(5), producer)
-            .await
-            .unwrap()
-            .unwrap()
-            .is_err()
-    );
-    sink.flush_async(true).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), &mut flush_task)
+        .await
+        .expect("flush must finish once store lock is released")
+        .unwrap()
+        .unwrap();
     assert!(!persisted_text(&sink.sessions).is_empty());
+
+    // Re-hold the store lock and verify pushing past the 16 MiB queued-bytes
+    // cap fails fast with backpressure instead of blocking or growing unboundedly.
+    let sessions = sink.sessions.clone();
+    let (entered2, ready2) = tokio::sync::oneshot::channel();
+    let (release2, held2) = std::sync::mpsc::channel();
+    let guard2 = tokio::task::spawn_blocking(move || {
+        sessions.read_events("stream-test", |_| {
+            let _ = entered2.send(());
+            let _ = held2.recv();
+        })
+    });
+    ready2.await.unwrap();
+
+    let large_chunk = "stream payload line\n".repeat(32 * 1024);
+    let mut backpressure_error = None;
+    for _ in 0..48 {
+        if let Err(error) = sink.emit(StreamDelta::Text {
+            index: 0,
+            text: large_chunk.clone(),
+        }) {
+            backpressure_error = Some(error);
+            break;
+        }
+    }
+    let error = backpressure_error.expect("exceeding writer queue cap must trigger backpressure");
+    assert!(
+        error.message.contains("backpressure limit exceeded"),
+        "unexpected error: {}",
+        error.message
+    );
+
+    release2.send(()).unwrap();
+    guard2.await.unwrap().unwrap();
 }
 
 #[tokio::test]

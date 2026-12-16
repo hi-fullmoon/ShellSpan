@@ -255,7 +255,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "search_text".into(),
-            description: "Search a regular file or directory recursively on the frozen target (symlinks rejected). query is a literal substring by default; set regex=true for Rust regex search (size-bounded). Optional globs filter paths.".into(),
+            description: "Recursively search a file or directory on the frozen target (no symlinks). query is literal by default; regex=true enables bounded Rust regex. Optional globs filter paths.".into(),
             input_schema: object_schema(
                 &["path", "query", "mode"],
                 json!({
@@ -272,7 +272,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "write_file".into(),
-            description: "Atomically create/replace UTF-8 up to 128 KiB (instead of cat, echo, heredocs). Automatically creates missing parent directories inside the frozen local workspace. New: precondition {mustNotExist:true}; replace: read_file first, precondition {sha256:<digest>}. Never combine these fields or add null fields. If asked to create a new file and it already exists, do not overwrite or truncate it without explicit user confirmation. Prefer edit_file or apply_patch for existing files. Rejects writes under protected system trees (such as /etc, /usr, /var/lib, or C:/Windows).".into(),
+            description: "Atomically create/replace UTF-8 up to 128 KiB (instead of cat, echo, heredocs); creates missing parent dirs inside frozen local workspace. New: {mustNotExist:true}; replace: read_file first, {sha256:<digest>}. Never combine these fields or add null fields. If asked to create a new file and it already exists, do not overwrite or truncate it without explicit user confirmation. Prefer edit_file or apply_patch for existing files. Rejects protected system trees.".into(),
             input_schema: object_schema(
                 &["path", "content", "precondition"],
                 json!({
@@ -296,7 +296,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "edit_file".into(),
-            description: "Replace one unique exact substring (or all occurrences when replaceAll=true) in an existing UTF-8 file (read first for sha256; max 32 KiB per string; empty newString deletes). Returns diff and files[0].afterSha256. Rejects writes under protected system trees (such as /etc, /usr, /var/lib, or C:/Windows).".into(),
+            description: "Replace a unique exact substring (or all with replaceAll=true) in an existing UTF-8 file (read first for sha256; max 32 KiB; empty newString deletes). Returns diff and files[0].afterSha256. Rejects protected system trees.".into(),
             input_schema: object_schema(
                 &["path", "oldString", "newString", "precondition"],
                 json!({
@@ -310,7 +310,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "apply_patch".into(),
-            description: "Apply a standard unified diff (with exact hunk counts) to one existing UTF-8 file; read first and pass sha256 in preconditions. Use dryRun=true to validate and afterSha256 for chained edits. Use write_file to create/replace. Rejects writes under protected system trees (such as /etc, /usr, /var/lib, or C:/Windows).".into(),
+            description: "Apply a standard unified diff (with exact hunk counts) to one existing UTF-8 file; read first and pass sha256 in preconditions. Use dryRun=true to validate and afterSha256 for chained edits. Use write_file to create/replace. Rejects protected system trees.".into(),
             input_schema: object_schema(
                 &["patch", "preconditions"],
                 json!({
@@ -333,7 +333,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "transfer_file".into(),
-            description: "Upload or download one digest-bounded file via ShellSpan's native transfer runtime. Rejects destinations under protected system trees (such as /etc, /usr, /var/lib, or C:/Windows).".into(),
+            description: "Upload or download one digest-bounded file via ShellSpan's native transfer runtime. Rejects protected system trees.".into(),
             input_schema: object_schema(
                 &["direction", "sourcePath", "destinationPath", "overwrite"],
                 json!({
