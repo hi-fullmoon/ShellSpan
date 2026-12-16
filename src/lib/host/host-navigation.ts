@@ -3,6 +3,42 @@ import { getSftpPaneConnectionKey, getSftpPaneSource, useSftpStore, type SftpCon
 import { sshRouteKey } from '@/lib/connections/ssh-route';
 import type { ConnectionProfile } from '@/types';
 
+export interface InFlightSftpOpenEntry {
+  targetDirectory?: string | SftpLocationRequest;
+}
+
+const inFlightNewSftpOpens = new Map<string, InFlightSftpOpenEntry>();
+
+/** Register an in-flight SFTP new-tab open; returns null and updates target if already opening. */
+export function beginInFlightSftpOpen(
+  profileId: string,
+  targetDirectory?: string | SftpLocationRequest,
+): InFlightSftpOpenEntry | null {
+  if (updateInFlightSftpOpenTarget(profileId, targetDirectory)) return null;
+  const entry: InFlightSftpOpenEntry = { targetDirectory };
+  inFlightNewSftpOpens.set(profileId, entry);
+  return entry;
+}
+
+/** Update the pending target directory when an SFTP new-tab open is already in flight. */
+export function updateInFlightSftpOpenTarget(
+  profileId: string,
+  targetDirectory?: string | SftpLocationRequest,
+): boolean {
+  const existing = inFlightNewSftpOpens.get(profileId);
+  if (!existing) return false;
+  if (targetDirectory !== undefined) {
+    existing.targetDirectory = targetDirectory;
+  }
+  return true;
+}
+
+export function endInFlightSftpOpen(profileId: string, entry: InFlightSftpOpenEntry): void {
+  if (inFlightNewSftpOpens.get(profileId) === entry) {
+    inFlightNewSftpOpens.delete(profileId);
+  }
+}
+
 export function findSftpPaneForLocation(
   connections: readonly SftpConnection[],
   profileId: string,
@@ -44,9 +80,17 @@ export function openHostPath(
     const openSide = openConnection.profileId === profile.id ? 'remote' : 'local';
     state.setActiveConnection(openConnection.id);
     useAppStore.getState().setActiveSection('sftp');
-    document.dispatchEvent(new CustomEvent('shellspan:open-sftp-path', {
-      detail: { connectionId: openConnection.id, side: openSide, path },
-    }));
+    if (openConnection.pendingConnection || Boolean(openConnection.connectionAttemptIds?.[openSide])) {
+      updateInFlightSftpOpenTarget(profile.id, path);
+    } else {
+      document.dispatchEvent(new CustomEvent('shellspan:open-sftp-path', {
+        detail: { connectionId: openConnection.id, side: openSide, path },
+      }));
+    }
+    return true;
+  }
+  if (updateInFlightSftpOpenTarget(profile.id, locationRequest ?? path)) {
+    useAppStore.getState().setActiveSection('sftp');
     return true;
   }
   document.dispatchEvent(new CustomEvent('shellspan:connect-profile', {

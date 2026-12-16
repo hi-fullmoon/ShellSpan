@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { openHostPath } from '@/lib/host/host-navigation';
+import { beginInFlightSftpOpen, endInFlightSftpOpen, openHostPath } from '@/lib/host/host-navigation';
 import { useAppStore } from '@/stores/appStore';
 import { useSftpStore, type SftpConnection } from '@/stores/sftpStore';
 import type { ConnectionProfile } from '@/types';
@@ -65,5 +65,21 @@ describe('host navigation', () => {
       initialDirectory: '/srv/api',
     });
     document.removeEventListener('shellspan:connect-profile', listener);
+  });
+
+  it('reuses an in-flight SFTP open and updates its target directory instead of dispatching a duplicate connect', () => {
+    const connectListener = vi.fn();
+    document.addEventListener('shellspan:connect-profile', connectListener);
+    const inFlight = beginInFlightSftpOpen(profile.id, '/var/log');
+    expect(inFlight).not.toBeNull();
+    try {
+      openHostPath(profile, '/etc/nginx');
+      expect(connectListener).not.toHaveBeenCalled();
+      expect(inFlight?.targetDirectory).toBe('/etc/nginx');
+      expect(useAppStore.getState().activeSection).toBe('sftp');
+    } finally {
+      if (inFlight) endInFlightSftpOpen(profile.id, inFlight);
+      document.removeEventListener('shellspan:connect-profile', connectListener);
+    }
   });
 });
