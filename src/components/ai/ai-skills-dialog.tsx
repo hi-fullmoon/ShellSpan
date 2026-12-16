@@ -277,7 +277,11 @@ export function AiSkillsDialog({
 
   return (
     <>
-      <Dialog open onOpenChange={(open) => { if (!busy) onOpenChange(open); }}>
+      <Dialog
+        open
+        disablePointerDismissal={editor !== null && editor.kind !== 'viewBuiltin'}
+        onOpenChange={(open) => { if (!busy) onOpenChange(open); }}
+      >
         <DialogContent
           data-slot="ai-skills-dialog"
           className="@container flex h-[min(46rem,calc(100vh-2rem))] w-[min(58rem,calc(100vw-2rem))] max-w-none flex-col gap-0 overflow-hidden border-border/60 bg-card p-0 [&_[data-slot=dialog-close]]:size-8 sm:rounded-2xl"

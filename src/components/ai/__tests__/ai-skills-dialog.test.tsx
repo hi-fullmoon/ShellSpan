@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AiSkillsDialog } from '../ai-skills-dialog';
@@ -178,5 +178,26 @@ describe('AiSkillsDialog', () => {
       expectedFileHash: 'a'.repeat(64),
     }));
     expect(useToastStore.getState().toasts).toHaveLength(1);
+  });
+
+  it('ignores backdrop clicks while editing a skill but allows them on the skill list', async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    render(<AiSkillsDialog onOpenChange={onOpenChange} />);
+    await screen.findByText('/deploy-orders');
+
+    await user.click(screen.getByRole('button', { name: 'Edit skill /deploy-orders' }));
+    const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay!);
+    fireEvent.mouseDown(overlay!);
+    fireEvent.click(overlay!);
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Back to list' }));
+    fireEvent.pointerDown(overlay!);
+    fireEvent.mouseDown(overlay!);
+    fireEvent.click(overlay!);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });
