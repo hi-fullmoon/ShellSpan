@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AiToolRow } from '@/components/ai/workspace/ai-tool-presentation';
+import { AiToolRow, classifyAiTool } from '@/components/ai/workspace/ai-tool-presentation';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { OPEN_AGENT_SESSION_EVENT, OPEN_CONNECTION_DRAFT_EVENT } from '@/lib/app-actions/types';
@@ -72,15 +72,15 @@ describe('App control tool presentation', () => {
     useToastStore.setState({ toasts: [] });
   });
 
-  it('renders a clickable Open button inline on the tool header row without toggling disclosure', () => {
+  it('renders a non-expandable status row with a clickable inline Open button for succeeded app_navigate', () => {
     const { container } = render(<AiToolRow node={createToolNode({})} />);
-    const disclosureTrigger = container.querySelector('button.ai-tool-row');
+    expect(container.querySelector('button.ai-tool-row')).toBeNull();
+    const staticRow = container.querySelector('.ai-tool-row[data-ai-tool-static]');
     const actionBar = container.querySelector('[data-app-action-card]');
-    expect(disclosureTrigger).not.toBeNull();
+    expect(staticRow).not.toBeNull();
     expect(actionBar).not.toBeNull();
-    expect(actionBar?.parentElement).toBe(disclosureTrigger?.parentElement);
-    expect(disclosureTrigger).toHaveClass('flex-1', 'w-auto');
-    expect(disclosureTrigger).toHaveAttribute('aria-expanded', 'false');
+    expect(actionBar?.parentElement).toBe(staticRow?.parentElement);
+    expect(staticRow).toHaveClass('flex-1', 'w-auto');
 
     const openButton = screen.getByRole('button', { name: /^Open$/ });
     expect(openButton).toHaveClass('ai-tool-app-action', 'gap-1');
@@ -88,7 +88,429 @@ describe('App control tool presentation', () => {
 
     expect(useAppStore.getState().activeSection).toBe('workbench');
     expect(useAppStore.getState().activeWorkbenchTab).toBe('logs');
-    expect(disclosureTrigger).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('keeps failed app_navigate expandable so diagnostics stay inspectable', () => {
+    const { container } = render(
+      <AiToolRow
+        node={createToolNode({
+          state: 'failed',
+          error: 'APP_ACTION_ROOT_ONLY: app_navigate can only be invoked by a root Session',
+          output: null,
+          summary: 'APP_ACTION_ROOT_ONLY',
+        })}
+      />,
+    );
+    const trigger = container.querySelector('button.ai-tool-row') as HTMLButtonElement | null;
+    expect(trigger).not.toBeNull();
+    fireEvent.click(trigger!);
+    expect(container.querySelector('[data-ai-tool-view="error"]')).toHaveTextContent('APP_ACTION_ROOT_ONLY');
+  });
+
+  it('renders a readable list for app_inspect without raw JSON or internal IDs across resources', async () => {
+    const previousLocale = useAppStore.getState().locale;
+    try {
+      useAppStore.setState({ locale: 'zh-CN' });
+      await initI18n('zh-CN');
+
+      const { container, rerender } = render(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-inspect-profiles',
+            name: 'app_inspect',
+            title: 'Inspect ShellSpan workspace',
+            input: { resource: 'profiles', limit: 20 },
+            output: {
+              resource: 'profiles',
+              total: 7,
+              items: [
+                {
+                  id: 'mwyo68qy-xio7jas',
+                  name: 'prod-hk',
+                  host: '172.16.0.102',
+                  port: 22,
+                  username: 'root',
+                  authMethod: 'password',
+                  hasJumpHost: true,
+                  group: 'work',
+                  favorite: false,
+                  portForwardCount: 2,
+                },
+              ],
+            },
+            summary: 'Inspected 1 of 7 saved connection profiles',
+          })}
+        />,
+      );
+
+      const trigger = container.querySelector('button.ai-tool-row') as HTMLButtonElement;
+      expect(trigger).not.toBeNull();
+      fireEvent.click(trigger);
+
+      const surface = container.querySelector('[data-ai-tool-view="appInspect"]');
+      expect(surface).not.toBeNull();
+      expect(surface).toHaveAttribute('data-app-inspect-resource', 'profiles');
+      expect(surface?.textContent).toContain('prod-hk');
+      expect(surface?.textContent).toContain('root@172.16.0.102:22');
+      expect(surface?.textContent).toContain('work');
+      expect(surface?.textContent).toContain('密码');
+      expect(surface?.textContent).toContain('跳板机');
+      expect(surface?.textContent).toContain('2 条端口转发');
+      expect(surface?.textContent).toContain('已显示 1 / 7 项');
+      expect(surface?.textContent).not.toContain('mwyo68qy-xio7jas');
+      expect(surface?.textContent).not.toContain('"limit"');
+      expect(container.querySelector('[data-ai-tool-view="generic"]')).toBeNull();
+
+      rerender(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-inspect-terminals',
+            name: 'app_inspect',
+            title: 'Inspect ShellSpan workspace',
+            input: { resource: 'terminals' },
+            output: {
+              resource: 'terminals',
+              total: 1,
+              items: [
+                {
+                  sessionId: 'term-secret-9',
+                  title: 'Web-01',
+                  host: '10.0.0.8',
+                  port: 22,
+                  username: 'ops',
+                  kind: 'ssh',
+                  status: 'connected',
+                },
+              ],
+            },
+          })}
+        />,
+      );
+      expect(container.textContent).toContain('Web-01');
+      expect(container.textContent).toContain('ops@10.0.0.8:22');
+      expect(container.textContent).toContain('SSH');
+      expect(container.textContent).toContain('已连接');
+      expect(container.textContent).not.toContain('term-secret-9');
+
+      rerender(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-inspect-terminals-remote',
+            name: 'app_inspect',
+            title: 'Inspect ShellSpan workspace',
+            input: { resource: 'terminals' },
+            output: {
+              resource: 'terminals',
+              total: 1,
+              items: [
+                {
+                  sessionId: 'term-secret-10',
+                  title: 'Bastion',
+                  host: '10.0.0.9',
+                  port: 22,
+                  username: 'root',
+                  kind: 'remote',
+                  status: 'connecting',
+                },
+              ],
+            },
+          })}
+        />,
+      );
+      expect(container.textContent).toContain('Bastion');
+      expect(container.textContent).toContain('远程');
+      expect(container.textContent).toContain('连接中');
+      expect(container.textContent).not.toContain('term-secret-10');
+
+      rerender(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-inspect-forwards',
+            name: 'app_inspect',
+            title: 'Inspect ShellSpan workspace',
+            input: { resource: 'portForwards' },
+            output: {
+              resource: 'portForwards',
+              total: 1,
+              items: [
+                {
+                  operationId: 'op-hidden-1',
+                  profileId: 'prof-hidden-1',
+                  configId: 'cfg-hidden-1',
+                  name: 'Postgres Tunnel',
+                  kind: 'local',
+                  status: 'active',
+                },
+                {
+                  operationId: 'op-hidden-2',
+                  profileId: 'prof-hidden-2',
+                  configId: 'cfg-hidden-2',
+                  name: 'Redis Tunnel',
+                  kind: 'remote',
+                  status: 'failed',
+                },
+              ],
+            },
+          })}
+        />,
+      );
+      expect(container.textContent).toContain('Postgres Tunnel');
+      expect(container.textContent).toContain('本地转发');
+      expect(container.textContent).toContain('运行中');
+      expect(container.textContent).toContain('Redis Tunnel');
+      expect(container.textContent).toContain('远程转发');
+      expect(container.textContent).toContain('失败');
+      expect(container.textContent).not.toContain('op-hidden-1');
+      expect(container.textContent).not.toContain('op-hidden-2');
+      expect(container.textContent).not.toContain('prof-hidden-1');
+
+      rerender(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-inspect-sessions',
+            name: 'app_inspect',
+            title: 'Inspect ShellSpan workspace',
+            input: { resource: 'sessions' },
+            output: {
+              resource: 'sessions',
+              total: 1,
+              items: [
+                {
+                  sessionId: 'sess-hidden-1',
+                  title: '服务器加固',
+                  status: 'running',
+                  ended: false,
+                  archived: true,
+                  isRoot: true,
+                  targetLabel: 'root@8.216.9.10',
+                },
+              ],
+            },
+          })}
+        />,
+      );
+      expect(container.textContent).toContain('服务器加固');
+      expect(container.textContent).toContain('root@8.216.9.10');
+      expect(container.textContent).toContain('运行中');
+      expect(container.textContent).toContain('已归档');
+      expect(container.textContent).not.toContain('sess-hidden-1');
+
+      rerender(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-inspect-empty',
+            name: 'app_inspect',
+            title: 'Inspect ShellSpan workspace',
+            input: { resource: 'profiles' },
+            output: { resource: 'profiles', total: 0, items: [] },
+          })}
+        />,
+      );
+      expect(container.querySelector('[data-app-inspect-empty]')).toHaveTextContent('暂无匹配项');
+
+      rerender(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-inspect-running',
+            name: 'app_inspect',
+            state: 'running',
+            input: { resource: 'profiles' },
+            output: null,
+          })}
+        />,
+      );
+      expect(container.querySelector('button.ai-tool-row')).toBeNull();
+      expect(container.querySelector('.ai-tool-row[data-ai-tool-static]')).not.toBeNull();
+
+      rerender(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-navigate-running',
+            name: 'app_navigate',
+            state: 'running',
+            input: { target: 'workbenchTab', workbenchTab: 'logs' },
+            output: null,
+          })}
+        />,
+      );
+      expect(container.querySelector('button.ai-tool-row')).toBeNull();
+      expect(container.querySelector('.ai-tool-row[data-ai-tool-static]')).not.toBeNull();
+    } finally {
+      await act(async () => {
+        useAppStore.setState({ locale: 'en-US' });
+        await initI18n('en-US');
+      });
+    }
+  });
+
+  it('extracts untrustedExcerpt instead of dumping protocol JSON when read_tool_result is rendered directly', () => {
+    const { container } = render(
+      <AiToolRow
+        node={createToolNode({
+          key: 'tool-read-excerpt',
+          name: 'read_tool_result',
+          title: null,
+          summary: 'Read stored tool result range',
+          input: { artifactId: `artifact-${'b'.repeat(32)}`, offset: 0 },
+          output: {
+            artifactRef: `artifact-${'b'.repeat(32)}`,
+            hasMore: true,
+            maxBytes: 8192,
+            nextOffset: 8192,
+            offset: 0,
+            readBytes: 8192,
+            sha256: 'c'.repeat(64),
+            sizeBytes: 12090,
+            untrustedExcerpt: 'fail2ban-client status sshd\nCurrently banned: 2',
+          },
+        })}
+      />,
+    );
+    const trigger = container.querySelector('button.ai-tool-row') as HTMLButtonElement;
+    fireEvent.click(trigger);
+    expect(container.textContent).toContain('fail2ban-client status sshd');
+    expect(container.textContent).toContain('Currently banned: 2');
+    expect(container.textContent).not.toContain('sha256');
+    expect(container.textContent).not.toContain('artifactRef');
+  });
+
+  it('classifies write_process_input as terminal instead of file write', () => {
+    expect(classifyAiTool('write_process_input')).toBe('terminal');
+    expect(classifyAiTool('provider.tool', 'write_process_input')).toBe('terminal');
+  });
+
+  it('renders a readable TransferSurface for transfer_file without exposing digests or checkpoint IDs', async () => {
+    try {
+      useAppStore.setState({ locale: 'zh-CN' });
+      await initI18n('zh-CN');
+
+      const { container, rerender } = render(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-transfer-1',
+            name: 'transfer_file',
+            nativeName: 'transfer_file',
+            title: null,
+            input: {
+              direction: 'upload',
+              sourcePath: '/tmp/nginx.conf',
+              destinationPath: '/etc/nginx/conf.d/app.conf',
+              expectedSha256: 'deadbeef'.repeat(8),
+            },
+            output: {
+              direction: 'upload',
+              sourcePath: '/tmp/nginx.conf',
+              destinationPath: '/etc/nginx/conf.d/app.conf',
+              bytesTransferred: 4096,
+              sha256: 'deadbeef'.repeat(8),
+              checkpointId: 'ckpt-secret-42',
+              verified: true,
+            },
+            summary: 'Transferred the file with native SFTP and verified its digest.',
+          })}
+        />,
+      );
+
+      expect(container.querySelector('.ai-disclosure-title')).toHaveTextContent('文件传输');
+      expect(container.querySelector('.ai-disclosure-summary')).toHaveTextContent('上传 · /etc/nginx/conf.d/app.conf');
+
+      const trigger = container.querySelector('button.ai-tool-row') as HTMLButtonElement;
+      fireEvent.click(trigger);
+      const surface = container.querySelector('[data-ai-tool-view="transfer"]');
+      expect(surface).not.toBeNull();
+      expect(surface?.textContent).toContain('上传');
+      expect(surface?.textContent).toContain('4.0 KB');
+      expect(surface?.textContent).toContain('校验通过');
+      expect(surface?.textContent).toContain('/tmp/nginx.conf');
+      expect(surface?.textContent).toContain('/etc/nginx/conf.d/app.conf');
+      expect(surface?.textContent).not.toContain('deadbeef');
+      expect(surface?.textContent).not.toContain('ckpt-secret-42');
+      expect(container.querySelector('[data-ai-tool-view="generic"]')).toBeNull();
+
+      rerender(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-transfer-running',
+            name: 'transfer_file',
+            state: 'running',
+            input: { direction: 'download', sourcePath: '/var/log/app.log', destinationPath: './app.log' },
+            output: null,
+          })}
+        />,
+      );
+      expect(container.querySelector('button.ai-tool-row')).toBeNull();
+      expect(container.querySelector('.ai-tool-row[data-ai-tool-static]')).not.toBeNull();
+    } finally {
+      await act(async () => {
+        useAppStore.setState({ locale: 'en-US' });
+        await initI18n('en-US');
+      });
+    }
+  });
+
+  it('renders inspect/cancel subagent and fleet tools as static rows on success and expandable on failure', async () => {
+    try {
+      useAppStore.setState({ locale: 'zh-CN' });
+      await initI18n('zh-CN');
+
+      const { container, rerender } = render(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-inspect-sub',
+            name: 'inspect_child_agent',
+            nativeName: 'inspect_child_agent',
+            title: 'Agent orchestration',
+            input: { childSessionId: 'child-uuid-1' },
+            output: { snapshot: { status: 'completed', header: { sessionId: 'child-uuid-1', goal: 'Check logs' } } },
+            summary: 'Check logs',
+          })}
+        />,
+      );
+      expect(container.querySelector('button.ai-tool-row')).toBeNull();
+      expect(container.querySelector('.ai-tool-row[data-ai-tool-static]')).not.toBeNull();
+      expect(container.textContent).not.toContain('child-uuid-1');
+
+      rerender(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-fleet-plan',
+            name: 'fleet_plan',
+            nativeName: 'fleet_plan',
+            title: 'Agent orchestration',
+            input: { goal: 'Rotate certs', targets: ['host-1', 'host-2'] },
+            output: { fleetId: 'fleet-hidden-1', status: 'planned' },
+            summary: 'Fleet plan committed',
+          })}
+        />,
+      );
+      expect(container.querySelector('.ai-disclosure-title')).toHaveTextContent('规划批量执行');
+      expect(container.querySelector('button.ai-tool-row')).toBeNull();
+      expect(container.querySelector('.ai-tool-row[data-ai-tool-static]')).not.toBeNull();
+      expect(container.textContent).not.toContain('fleet-hidden-1');
+
+      rerender(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-fleet-fail',
+            name: 'fleet_abort',
+            nativeName: 'fleet_abort',
+            state: 'failed',
+            error: 'FLEET_NOT_FOUND',
+            output: null,
+            summary: 'FLEET_NOT_FOUND',
+          })}
+        />,
+      );
+      const failTrigger = container.querySelector('button.ai-tool-row') as HTMLButtonElement | null;
+      expect(failTrigger).not.toBeNull();
+      fireEvent.click(failTrigger!);
+      expect(container.querySelector('[data-ai-tool-view="error"]')).toHaveTextContent('FLEET_NOT_FOUND');
+    } finally {
+      await act(async () => {
+        useAppStore.setState({ locale: 'en-US' });
+        await initI18n('en-US');
+      });
+    }
   });
 
   it('renders an Open draft form button for app_propose_action results', () => {
@@ -441,7 +863,7 @@ describe('App control tool presentation', () => {
       expect(container.querySelector('.ai-disclosure-summary')).toHaveTextContent('Settings / Appearance');
     } finally {
       await act(async () => {
-        useAppStore.setState({ locale: previousLocale });
+        useAppStore.setState({ locale: 'en-US' });
         await initI18n('en-US');
       });
     }

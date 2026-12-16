@@ -201,6 +201,10 @@ function outputText(node: ToolNode): string {
     // Preserve empty/whitespace file content, directory listings, and metadata-only
     // responses instead of falling through to the raw protocol JSON envelope.
     if (typeof record.content === 'string') return mergeTerminalOutput(record.content, observedOutput);
+    if ((node.name === 'read_tool_result' || node.nativeName === 'read_tool_result')
+      && typeof record.untrustedExcerpt === 'string') {
+      return mergeTerminalOutput(record.untrustedExcerpt, observedOutput);
+    }
     if (Array.isArray(record.entries)) {
       const formatted = formatDirectoryEntries(record.entries);
       if (formatted !== null) return mergeTerminalOutput(formatted, observedOutput);
@@ -248,6 +252,7 @@ const EXACT_TOOL_VARIANTS: Readonly<Record<string, AiToolVariant>> = {
   wait_process: 'terminal',
   wait_terminal: 'terminal',
   write_file: 'write',
+  write_process_input: 'terminal',
   write_stdin: 'terminal',
   write_terminal_input: 'terminal',
 };
@@ -570,6 +575,8 @@ export function toolDisplaySummary(node: ToolNode, t: ReturnType<typeof useI18n>
     }
     const appSummary = localizedAppControlSummary(node, t);
     if (appSummary) return appSummary;
+    const transferSummary = localizedTransferSummary(node, t);
+    if (transferSummary) return transferSummary;
   }
   const raw = toolSummary(node, variant);
   if (node.state === 'failed' || node.state === 'rejected') {
@@ -635,7 +642,10 @@ function toolTitle(
   if (node.name === 'app_terminal' || node.nativeName === 'app_terminal') return t('ai.workspace.tool.title.appTerminal');
   if (node.name === 'app_session' || node.nativeName === 'app_session') return t('ai.workspace.tool.title.appSession');
   if (node.name === 'trash_file') return t('ai.workspace.approval.action.trashFile');
+  if (node.name === 'transfer_file' || node.nativeName === 'transfer_file') return t('ai.workspace.tool.title.transferFile');
   if (node.name === 'probe_http' || node.nativeName === 'probe_http') return t('ai.workspace.tool.title.httpProbe');
+  const fleetTitleKey = FLEET_TOOL_TITLE_KEYS[node.nativeName ?? node.name] ?? FLEET_TOOL_TITLE_KEYS[node.name];
+  if (fleetTitleKey) return t(fleetTitleKey);
   const subagentAction = subagentToolAction(node.name, node.nativeName);
   if (subagentAction === 'inspect') return t('ai.workspace.tool.title.inspectSubagent');
   if (subagentAction === 'cancel') return t('ai.workspace.tool.title.cancelSubagent');
@@ -2547,6 +2557,366 @@ function IoSurface({ node, showCopyActions, scrollable, showInput = true, header
   );
 }
 
+type AppInspectResource = 'profiles' | 'terminals' | 'portForwards' | 'sessions';
+
+interface AppInspectPayload {
+  readonly resource: AppInspectResource;
+  readonly items: readonly UnknownRecord[];
+  readonly total: number | null;
+}
+
+const APP_INSPECT_AUTH_LABEL_KEYS: Readonly<Record<string, LocaleKey>> = {
+  auto: 'ai.workspace.tool.appInspect.auth.auto',
+  password: 'ai.workspace.tool.appInspect.auth.password',
+  privatekey: 'ai.workspace.tool.appInspect.auth.privateKey',
+  private_key: 'ai.workspace.tool.appInspect.auth.privateKey',
+  key: 'ai.workspace.tool.appInspect.auth.privateKey',
+  agent: 'ai.workspace.tool.appInspect.auth.agent',
+  keyboardinteractive: 'ai.workspace.tool.appInspect.auth.keyboardInteractive',
+  keyboard_interactive: 'ai.workspace.tool.appInspect.auth.keyboardInteractive',
+  certificate: 'ai.workspace.tool.appInspect.auth.certificate',
+};
+
+const APP_INSPECT_TERMINAL_KIND_KEYS: Readonly<Record<string, LocaleKey>> = {
+  ssh: 'ai.workspace.tool.appInspect.terminalKind.ssh',
+  remote: 'ai.workspace.tool.appInspect.terminalKind.remote',
+  local: 'ai.workspace.tool.appInspect.terminalKind.local',
+  sandbox: 'ai.workspace.tool.appInspect.terminalKind.sandbox',
+};
+
+const APP_INSPECT_TERMINAL_STATUS_KEYS: Readonly<Record<string, LocaleKey>> = {
+  connected: 'ai.workspace.tool.appInspect.terminalStatus.connected',
+  connecting: 'ai.workspace.tool.appInspect.terminalStatus.connecting',
+  disconnected: 'ai.workspace.tool.appInspect.terminalStatus.disconnected',
+  closed: 'ai.workspace.tool.appInspect.terminalStatus.closed',
+  error: 'ai.workspace.tool.appInspect.terminalStatus.error',
+};
+
+const APP_INSPECT_PORT_FORWARD_KIND_KEYS: Readonly<Record<string, LocaleKey>> = {
+  local: 'ai.workspace.tool.appInspect.portForwardKind.local',
+  remote: 'ai.workspace.tool.appInspect.portForwardKind.remote',
+  dynamic: 'ai.workspace.tool.appInspect.portForwardKind.dynamic',
+};
+
+const APP_INSPECT_PORT_FORWARD_STATUS_KEYS: Readonly<Record<string, LocaleKey>> = {
+  active: 'ai.workspace.tool.appInspect.portForwardStatus.active',
+  running: 'ai.workspace.tool.appInspect.portForwardStatus.running',
+  starting: 'ai.workspace.tool.appInspect.portForwardStatus.starting',
+  stopping: 'ai.workspace.tool.appInspect.portForwardStatus.stopping',
+  stopped: 'ai.workspace.tool.appInspect.portForwardStatus.stopped',
+  idle: 'ai.workspace.tool.appInspect.portForwardStatus.idle',
+  failed: 'ai.workspace.tool.appInspect.portForwardStatus.failed',
+  error: 'ai.workspace.tool.appInspect.portForwardStatus.error',
+};
+
+const APP_INSPECT_SESSION_STATUS_KEYS: Readonly<Record<string, LocaleKey>> = {
+  idle: 'ai.workspace.appAction.sessionStatus.idle',
+  running: 'ai.workspace.appAction.sessionStatus.running',
+  waiting: 'ai.workspace.appAction.sessionStatus.waiting',
+  waitingapproval: 'ai.workspace.appAction.sessionStatus.waiting',
+  waitingquestion: 'ai.workspace.appAction.sessionStatus.waiting',
+  completed: 'ai.workspace.appAction.sessionStatus.completed',
+  failed: 'ai.workspace.appAction.sessionStatus.failed',
+  cancelled: 'ai.workspace.appAction.sessionStatus.cancelled',
+};
+
+function isAppInspectResource(value: string | null): value is AppInspectResource {
+  return value === 'profiles' || value === 'terminals' || value === 'portForwards' || value === 'sessions';
+}
+
+function extractAppInspectPayload(node: ToolNode): AppInspectPayload | null {
+  if (node.state !== 'succeeded') return null;
+  if (node.name !== 'app_inspect' && node.nativeName !== 'app_inspect') return null;
+  const output = asRecord(node.output);
+  const input = asRecord(node.input);
+  const rawResource = firstString(output, ['resource']) ?? firstString(input, ['resource']);
+  if (!isAppInspectResource(rawResource) || !Array.isArray(output?.items)) return null;
+  const items = output.items
+    .map((item) => asRecord(item))
+    .filter((item): item is UnknownRecord => item !== null);
+  return {
+    resource: rawResource,
+    items,
+    total: firstNumber(output, ['total']),
+  };
+}
+
+function formatEndpoint(host: string | null, port: number | null, username: string | null): string | null {
+  if (!host) return null;
+  const hostPort = port !== null && port > 0 ? `${host}:${port}` : host;
+  return username ? `${username}@${hostPort}` : hostPort;
+}
+
+interface AppInspectReadableRow {
+  readonly primary: string;
+  readonly secondary: string | null;
+  readonly badge: string | null;
+  readonly details: readonly string[];
+}
+
+function formatAppInspectItem(
+  resource: AppInspectResource,
+  item: UnknownRecord,
+  t: ReturnType<typeof useI18n>['t'],
+): AppInspectReadableRow {
+  const unnamed = t('ai.workspace.tool.appInspect.unnamedItem');
+  const lookupLabel = (
+    raw: string | null,
+    map: Readonly<Record<string, LocaleKey>>,
+  ): string | null => {
+    if (!raw) return null;
+    const key = map[raw.trim().toLowerCase().replace(/[\s-]/gu, '_')];
+    if (key) return t(key);
+    const compactKey = map[raw.trim().toLowerCase().replace(/[\s_-]/gu, '')];
+    return compactKey ? t(compactKey) : null;
+  };
+
+  if (resource === 'profiles') {
+    const name = firstString(item, ['name']);
+    const host = firstString(item, ['host']);
+    const port = firstNumber(item, ['port']);
+    const username = firstString(item, ['username']);
+    const primary = name ?? host ?? unnamed;
+    const endpoint = formatEndpoint(host, port, username);
+    const group = firstString(item, ['group']);
+    const details: string[] = [];
+    const authLabel = lookupLabel(firstString(item, ['authMethod']), APP_INSPECT_AUTH_LABEL_KEYS);
+    if (authLabel) details.push(authLabel);
+    if (item.hasJumpHost === true) details.push(t('ai.workspace.tool.appInspect.jumpHost'));
+    const forwardCount = firstNumber(item, ['portForwardCount']);
+    if (forwardCount !== null && forwardCount > 0) {
+      details.push(t('ai.workspace.tool.appInspect.portForwardCount', { count: forwardCount }));
+    }
+    return {
+      primary,
+      secondary: endpoint && endpoint !== primary ? endpoint : null,
+      badge: group,
+      details,
+    };
+  }
+
+  if (resource === 'terminals') {
+    const title = firstString(item, ['title']);
+    const host = firstString(item, ['host']);
+    const port = firstNumber(item, ['port']);
+    const username = firstString(item, ['username']);
+    const primary = title ?? host ?? unnamed;
+    const endpoint = formatEndpoint(host, port, username);
+    const kindLabel = lookupLabel(firstString(item, ['kind']), APP_INSPECT_TERMINAL_KIND_KEYS);
+    const statusLabel = lookupLabel(firstString(item, ['status']), APP_INSPECT_TERMINAL_STATUS_KEYS);
+    const details = statusLabel ? [statusLabel] : [];
+    return {
+      primary,
+      secondary: endpoint && endpoint !== primary ? endpoint : null,
+      badge: kindLabel,
+      details,
+    };
+  }
+
+  if (resource === 'portForwards') {
+    const primary = firstString(item, ['name']) ?? unnamed;
+    const kindLabel = lookupLabel(firstString(item, ['kind']), APP_INSPECT_PORT_FORWARD_KIND_KEYS);
+    const statusLabel = lookupLabel(firstString(item, ['status']), APP_INSPECT_PORT_FORWARD_STATUS_KEYS);
+    const details = statusLabel ? [statusLabel] : [];
+    return {
+      primary,
+      secondary: null,
+      badge: kindLabel,
+      details,
+    };
+  }
+
+  const primary = firstString(item, ['title']) ?? unnamed;
+  const targetLabel = firstString(item, ['targetLabel']);
+  const statusLabel = lookupLabel(firstString(item, ['status']), APP_INSPECT_SESSION_STATUS_KEYS);
+  const details: string[] = [];
+  if (statusLabel) details.push(statusLabel);
+  if (item.archived === true) details.push(t('ai.workspace.tool.appInspect.archived'));
+  return {
+    primary,
+    secondary: targetLabel && targetLabel !== primary ? targetLabel : null,
+    badge: null,
+    details,
+  };
+}
+
+function AppInspectSurface({
+  payload,
+  scrollable,
+  headerAction,
+}: {
+  readonly payload: AppInspectPayload;
+  readonly scrollable: boolean;
+  readonly headerAction?: ReactNode;
+}) {
+  const { t } = useI18n();
+  const rows = useMemo(
+    () => payload.items.map((item) => formatAppInspectItem(payload.resource, item, t)),
+    [payload.items, payload.resource, t],
+  );
+  const partialCount = payload.total !== null && payload.total > payload.items.length
+    ? t('ai.workspace.tool.appInspect.showingPartial', { shown: payload.items.length, total: payload.total })
+    : null;
+  const separator = t('ai.workspace.turnProcess.separator');
+  return (
+    <div
+      className="ai-read-block my-1 ml-1 min-w-0 max-w-[calc(100%-4px)] overflow-hidden"
+      data-ai-tool-view="appInspect"
+      data-app-inspect-resource={payload.resource}
+    >
+      {headerAction && (
+        <ToolSurfaceHeader title={t(APP_INSPECT_RESOURCE_LABEL_KEYS[payload.resource])}>
+          {headerAction}
+        </ToolSurfaceHeader>
+      )}
+      {rows.length === 0 ? (
+        <div className="px-3.5 py-2.5 font-sans text-xs text-muted-foreground" data-app-inspect-empty="">
+          {t('ai.workspace.tool.appInspect.empty')}
+        </div>
+      ) : (
+        <ToolScrollArea className="max-h-65 min-w-0 max-w-full" scrollable={scrollable}>
+          <ul className="m-0 flex min-w-0 list-none flex-col divide-y divide-border/50 p-0 font-sans text-xs">
+            {rows.map((row, index) => (
+              <li
+                key={index}
+                className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3.5 py-1.5"
+                data-app-inspect-item=""
+              >
+                <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span className="min-w-0 font-medium text-foreground [overflow-wrap:anywhere]">{row.primary}</span>
+                  {row.secondary && (
+                    <span className="min-w-0 font-mono text-muted-foreground [overflow-wrap:anywhere]">{row.secondary}</span>
+                  )}
+                </div>
+                {(row.badge || row.details.length > 0) && (
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5 text-muted-foreground">
+                    {row.badge && (
+                      <Badge variant="outline" size="sm" className="font-normal text-muted-foreground">
+                        {row.badge}
+                      </Badge>
+                    )}
+                    {row.details.length > 0 && (
+                      <span className="whitespace-nowrap">{row.details.join(separator)}</span>
+                    )}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </ToolScrollArea>
+      )}
+      {partialCount && (
+        <div
+          className="border-t border-border/50 px-3.5 py-1.5 font-sans text-xs text-muted-foreground"
+          data-app-inspect-partial=""
+        >
+          {partialCount}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const FLEET_TOOL_TITLE_KEYS: Readonly<Record<string, LocaleKey>> = {
+  fleet_plan: 'ai.workspace.tool.title.fleetPlan',
+  fleet_start: 'ai.workspace.tool.title.fleetStart',
+  fleet_pause: 'ai.workspace.tool.title.fleetPause',
+  fleet_resume: 'ai.workspace.tool.title.fleetResume',
+  fleet_abort: 'ai.workspace.tool.title.fleetAbort',
+  fleet_reconcile: 'ai.workspace.tool.title.fleetReconcile',
+};
+
+interface TransferFilePayload {
+  readonly direction: 'upload' | 'download' | null;
+  readonly sourcePath: string | null;
+  readonly destinationPath: string | null;
+  readonly bytesTransferred: number | null;
+  readonly verified: boolean;
+}
+
+function extractTransferFilePayload(node: ToolNode): TransferFilePayload | null {
+  if (node.name !== 'transfer_file' && node.nativeName !== 'transfer_file') return null;
+  const input = asRecord(node.input);
+  const output = asRecord(node.output);
+  const rawDirection = (firstString(output, ['direction']) ?? firstString(input, ['direction']))?.toLowerCase();
+  const direction = rawDirection === 'upload' || rawDirection === 'download' ? rawDirection : null;
+  const sourcePath = firstString(output, ['sourcePath']) ?? firstString(input, ['sourcePath']);
+  const destinationPath = firstString(output, ['destinationPath']) ?? firstString(input, ['destinationPath']);
+  const bytesTransferred = firstNumber(output, ['bytesTransferred']);
+  const verified = output?.verified === true;
+  if (!direction && !sourcePath && !destinationPath) return null;
+  return { direction, sourcePath, destinationPath, bytesTransferred, verified };
+}
+
+function localizedTransferSummary(
+  node: ToolNode,
+  t: ReturnType<typeof useI18n>['t'],
+): string | null {
+  const payload = extractTransferFilePayload(node);
+  if (!payload) return null;
+  const directionLabel = payload.direction
+    ? t(payload.direction === 'upload' ? 'ai.workspace.tool.transfer.upload' : 'ai.workspace.tool.transfer.download')
+    : null;
+  const targetPath = payload.destinationPath ?? payload.sourcePath;
+  if (directionLabel && targetPath) {
+    return `${directionLabel}${t('ai.workspace.turnProcess.separator')}${targetPath}`;
+  }
+  return targetPath ?? directionLabel;
+}
+
+function TransferSurface({
+  payload,
+  headerAction,
+}: {
+  readonly payload: TransferFilePayload;
+  readonly headerAction?: ReactNode;
+}) {
+  const { t } = useI18n();
+  const directionLabel = payload.direction
+    ? t(payload.direction === 'upload' ? 'ai.workspace.tool.transfer.upload' : 'ai.workspace.tool.transfer.download')
+    : null;
+  const separator = t('ai.workspace.turnProcess.separator');
+  const metaParts: string[] = [];
+  if (payload.bytesTransferred !== null) metaParts.push(formatByteSize(payload.bytesTransferred));
+  if (payload.verified) metaParts.push(t('ai.workspace.tool.transfer.verified'));
+  return (
+    <div
+      className="ai-read-block my-1 ml-1 min-w-0 max-w-[calc(100%-4px)] overflow-hidden"
+      data-ai-tool-view="transfer"
+    >
+      {headerAction && (
+        <ToolSurfaceHeader title={t('ai.workspace.tool.title.transferFile')}>
+          {headerAction}
+        </ToolSurfaceHeader>
+      )}
+      <div className="flex min-w-0 flex-col gap-1.5 px-3.5 py-2.5 font-sans text-xs">
+        {(directionLabel || metaParts.length > 0) && (
+          <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
+            {directionLabel && (
+              <Badge variant="outline" size="sm" className="font-normal text-muted-foreground">
+                {directionLabel}
+              </Badge>
+            )}
+            {metaParts.length > 0 && <span>{metaParts.join(separator)}</span>}
+          </div>
+        )}
+        {payload.sourcePath && (
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="shrink-0 text-muted-foreground">{t('ai.workspace.tool.transfer.source')}</span>
+            <span className="min-w-0 font-mono text-foreground [overflow-wrap:anywhere]">{payload.sourcePath}</span>
+          </div>
+        )}
+        {payload.destinationPath && (
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="shrink-0 text-muted-foreground">{t('ai.workspace.tool.transfer.destination')}</span>
+            <span className="min-w-0 font-mono text-foreground [overflow-wrap:anywhere]">{payload.destinationPath}</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function TrashSurface({ node, showCopyActions, scrollable, showInput, headerAction }: { readonly node: ToolNode; readonly showCopyActions: boolean; readonly scrollable: boolean; readonly showInput: boolean; readonly headerAction?: ReactNode }) {
   if (node.state !== 'succeeded') return <IoSurface node={node} compact={false} showCopyActions={showCopyActions} scrollable={scrollable} showInput={showInput} headerAction={headerAction} />;
   return (
@@ -2597,6 +2967,14 @@ export function AiToolExpandedContent({
     return <FailureSurface node={node} diagnostic={diagnostic} showCopyActions={showCopyActions} scrollable={scrollable} headerAction={headerAction} />;
   }
   if (node.name === 'trash_file') return <TrashSurface node={node} showCopyActions={showCopyActions} scrollable={scrollable} showInput={showInput} headerAction={headerAction} />;
+  const appInspectPayload = extractAppInspectPayload(node);
+  if (appInspectPayload) {
+    return <AppInspectSurface payload={appInspectPayload} scrollable={scrollable} headerAction={headerAction} />;
+  }
+  const transferPayload = node.state === 'succeeded' ? extractTransferFilePayload(node) : null;
+  if (transferPayload) {
+    return <TransferSurface payload={transferPayload} headerAction={headerAction} />;
+  }
   switch (variant) {
     case 'terminal': return <TerminalSurface node={node} showCopyActions={showCopyActions} scrollable={scrollable} showInput={showInput} headerAction={headerAction} />;
     case 'read': return <ReadSurface node={node} showCopyActions={showCopyActions} showInput={showInput} scrollable={scrollable} headerAction={headerAction} />;
@@ -3008,6 +3386,25 @@ function StandardAiToolRow({
     return () => observer.disconnect();
   }, [open, summary, updateSummaryTruncation]);
 
+  const isActionOnlyAppControl = (
+    node.name === 'app_navigate' || node.nativeName === 'app_navigate'
+    || node.name === 'app_terminal' || node.nativeName === 'app_terminal'
+    || node.name === 'app_session' || node.nativeName === 'app_session'
+    || node.name === 'app_propose_action' || node.nativeName === 'app_propose_action'
+  );
+  const isFleetTool = Boolean(FLEET_TOOL_TITLE_KEYS[node.nativeName ?? node.name] ?? FLEET_TOOL_TITLE_KEYS[node.name]);
+  const isSubagentControlTool = subagentAction === 'inspect' || subagentAction === 'cancel';
+  const isPendingStructuredTool = (
+    (node.name === 'app_inspect' || node.nativeName === 'app_inspect'
+      || node.name === 'transfer_file' || node.nativeName === 'transfer_file')
+    && (node.state === 'preparing' || node.state === 'running')
+  );
+  const isStaticStatusRow = !hasError
+    && node.state !== 'uncertain'
+    && (((isActionOnlyAppControl || isSubagentControlTool || isFleetTool)
+      && (node.state === 'succeeded' || node.state === 'preparing' || node.state === 'running'))
+      || isPendingStructuredTool);
+
   if (linkedJob && !hasError && node.state !== 'uncertain') {
     return (
       <div
@@ -3030,6 +3427,75 @@ function StandardAiToolRow({
             </span>
           )}
         </div>
+      </div>
+    );
+  }
+  if (isStaticStatusRow) {
+    const staticRow = (
+      <Tooltip disabled={!isSummaryTruncated} disableHoverablePopup>
+        <TooltipTrigger
+          render={(
+            <div
+              className={cn(
+                AI_TOOL_ROW_CLASS,
+                appActionCard && 'w-auto min-w-44 flex-1',
+              )}
+              data-ai-tool-static=""
+            />
+          )}
+          onMouseEnter={updateSummaryTruncation}
+          onFocus={updateSummaryTruncation}
+        >
+          <span className="ai-tool-row-main flex min-w-0 flex-1 items-center">
+            <span className="inline-flex h-6 shrink-0 items-center align-top whitespace-nowrap">
+              <span className={AI_DISCLOSURE_LEADING_CLASS} aria-hidden="true">
+                {node.state === 'running' || node.state === 'preparing'
+                  ? <LoaderCircleIcon className="animate-spin" />
+                  : <Icon />}
+              </span>
+              <span className={AI_DISCLOSURE_TITLE_CLASS}>{title}</span>
+              <span className={AI_DISCLOSURE_SEPARATOR_CLASS} aria-hidden="true" />
+            </span>
+            <span ref={summaryRef} className={AI_DISCLOSURE_SUMMARY_CLASS}>
+              {summary}
+            </span>
+          </span>
+          {node.durationMs !== null && (
+            <span className="ai-tool-meta ml-2 inline-flex shrink-0 items-baseline gap-2 whitespace-nowrap">
+              <span className="ai-tool-duration">{formatToolDuration(node.durationMs, t)}</span>
+            </span>
+          )}
+        </TooltipTrigger>
+        <TooltipContent
+          anchor={summaryRef}
+          side="top"
+          align="start"
+          className="max-w-sm whitespace-pre-wrap [overflow-wrap:anywhere] break-normal"
+        >
+          {summary}
+        </TooltipContent>
+      </Tooltip>
+    );
+    return (
+      <div
+        className="ai-tool-row-root flex min-w-0 flex-col"
+        data-tool-state={node.state}
+        data-tool-variant={variant}
+        data-tool-static="true"
+      >
+        <span className="sr-only" role="status">{t(stateKey)}</span>
+        {appActionCard ? (
+          <div className="flex min-h-6 w-full min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+            {staticRow}
+            <AppActionInlineBar
+              action={appActionCard.action}
+              actionId={appActionCard.actionId}
+              labelKey={appActionCard.labelKey}
+              linkedSessionId={appActionCard.linkedSessionId}
+              initialSessionStatus={appActionCard.initialSessionStatus}
+            />
+          </div>
+        ) : staticRow}
       </div>
     );
   }
