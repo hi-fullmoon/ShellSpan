@@ -17,6 +17,7 @@ import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAppStore } from '@/stores/appStore';
 import { useFocusStore } from '@/stores/focusStore';
 import { useProfileStore } from '@/stores/profileStore';
+import { useSftpStore } from '@/stores/sftpStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { useToastStore } from '@/stores/toastStore';
 import { useWorkbenchToolsStore } from '@/stores/workbenchToolsStore';
@@ -222,6 +223,9 @@ describe('app-actions registry', () => {
       expect(local.status).toBe('applied');
       expect(useAppStore.getState().activeSection).toBe('terminal');
       expect(newTabListener).toHaveBeenCalledTimes(1);
+      expect((newTabListener.mock.calls[0][0] as CustomEvent<{ mode?: string }>).detail).toEqual({
+        mode: 'open',
+      });
     } finally {
       window.requestAnimationFrame = originalRaf;
       document.removeEventListener('shellspan:connect-profile', connectListener);
@@ -570,6 +574,47 @@ describe('app-actions registry', () => {
       expect(connectListener).toHaveBeenCalledTimes(2);
     } finally {
       document.removeEventListener('shellspan:connect-profile', connectListener);
+    }
+  });
+
+  it('reports alreadyInView when openSftpPath targets the active SFTP connection at the same path', () => {
+    const dedupe = new AppActionDedupeSet();
+    const openPathListener = vi.fn();
+    document.addEventListener('shellspan:open-sftp-path', openPathListener);
+    try {
+      useAppStore.setState({ activeSection: 'sftp', settingsDialogOpen: false });
+      useSftpStore.setState({
+        connections: [
+          {
+            id: 'sftp-active',
+            profileId: SAMPLE_PROFILE.id,
+            title: SAMPLE_PROFILE.name,
+            remotePath: '/var/log/nginx/',
+            connection: {
+              host: SAMPLE_PROFILE.host,
+              port: SAMPLE_PROFILE.port,
+              username: SAMPLE_PROFILE.username,
+              authMethod: SAMPLE_PROFILE.authMethod,
+            },
+          } as never,
+        ],
+        activeConnectionId: 'sftp-active',
+      });
+
+      const result = dispatchAppAction(
+        { type: 'openSftpPath', profileId: SAMPLE_PROFILE.id, path: '/var/log/nginx' },
+        { source: 'user' },
+        dedupe,
+      );
+
+      expect(result).toEqual({
+        status: 'applied',
+        exitedFocusMode: false,
+        alreadyInView: true,
+      });
+      expect(openPathListener).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener('shellspan:open-sftp-path', openPathListener);
     }
   });
 });

@@ -221,6 +221,13 @@ function parsePortForwardDraft(raw: Record<string, unknown>): PortForwardRuleDra
   };
 }
 
+function normalizeSftpComparablePath(path: string | undefined): string {
+  if (!path) return '';
+  const trimmed = path.trim();
+  if (trimmed === '/' || trimmed === '') return trimmed;
+  return trimmed.replace(/\/+$/u, '');
+}
+
 function maybeExitFocusModeFor(action: AppUiAction, source: AppActionDispatchContext['source']): boolean {
   const focus = useFocusStore.getState();
   if (!focus.enabled) return false;
@@ -364,7 +371,9 @@ export function dispatchAppAction(
       }
       useAppStore.getState().setActiveSection('terminal');
       requestAnimationFrame(() => {
-        document.dispatchEvent(new Event('shellspan:new-terminal-tab'));
+        document.dispatchEvent(new CustomEvent('shellspan:new-terminal-tab', {
+          detail: { mode: 'open' },
+        }));
       });
       return { status: 'applied', exitedFocusMode };
     }
@@ -377,8 +386,28 @@ export function dispatchAppAction(
           detail: `Profile ${action.profileId} not found`,
         };
       }
+      const app = useAppStore.getState();
+      const sftp = useSftpStore.getState();
+      const openConnection = sftp.connections.find((connection) => (
+        connection.profileId === profile.id || connection.leftProfileId === profile.id
+      ));
+      const openSide = openConnection?.profileId === profile.id ? 'remote' : 'local';
+      const currentPanePath = openConnection
+        ? (openSide === 'remote' ? openConnection.remotePath : openConnection.localPath)
+        : undefined;
+      const alreadyInView = !exitedFocusMode
+        && !app.settingsDialogOpen
+        && app.activeSection === 'sftp'
+        && Boolean(openConnection)
+        && sftp.activeConnectionId === openConnection?.id
+        && !openConnection?.pendingConnection
+        && !openConnection?.connectionAttemptIds?.[openSide]
+        && normalizeSftpComparablePath(currentPanePath) === normalizeSftpComparablePath(action.path);
+      if (alreadyInView) {
+        return { status: 'applied', exitedFocusMode, alreadyInView: true };
+      }
       openHostPath(profile, action.path);
-      useAppStore.getState().setActiveSection('sftp');
+      app.setActiveSection('sftp');
       return { status: 'applied', exitedFocusMode };
     }
     case 'openHostTool': {
