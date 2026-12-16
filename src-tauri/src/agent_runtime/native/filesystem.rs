@@ -1645,6 +1645,26 @@ fn restore_loaded_checkpoint_native(
                 use std::os::unix::fs::PermissionsExt;
                 let _ = fs::set_permissions(&resolved_path, fs::Permissions::from_mode(mode));
             }
+            if let (AgentToolTargetNative::Remote { .. }, Some(mode)) =
+                (&io_target, loaded.permissions)
+            {
+                if let Ok(connected) =
+                    operation.connect(&io_target, database, credentials, known_hosts_path)
+                {
+                    let sftp = connected.sftp();
+                    let _ = sftp.setstat(
+                        Path::new(&resolved_path),
+                        ssh2::FileStat {
+                            size: None,
+                            uid: None,
+                            gid: None,
+                            perm: Some(mode & 0o7777),
+                            atime: None,
+                            mtime: None,
+                        },
+                    );
+                }
+            }
             "restored"
         }
         None => match &io_target {

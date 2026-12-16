@@ -2646,6 +2646,7 @@ pub(crate) async fn list_remote_directory(
             Some(&pool),
             Some(&cache),
             Some(&known_hosts),
+            Some(&orphans),
             &superseded,
         )?;
         schedule_orphan_cleanup(

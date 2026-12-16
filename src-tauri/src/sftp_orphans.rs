@@ -22,6 +22,27 @@ const ALLOWED_ORPHAN_PREFIXES: &[&str] = &[
     ".shellspan-tree-",
 ];
 
+pub(crate) fn normalize_sftp_orphan_path(remote_path: &str) -> String {
+    let mut normalized = String::with_capacity(remote_path.len());
+    let mut previous_was_slash = false;
+    for ch in remote_path.chars() {
+        let ch = if ch == '\\' { '/' } else { ch };
+        if ch == '/' {
+            if !previous_was_slash {
+                normalized.push('/');
+                previous_was_slash = true;
+            }
+        } else {
+            normalized.push(ch);
+            previous_was_slash = false;
+        }
+    }
+    if normalized.len() > 1 && normalized.ends_with('/') {
+        normalized.pop();
+    }
+    normalized
+}
+
 pub(crate) fn is_safe_sftp_orphan_path(remote_path: &str) -> bool {
     if remote_path.is_empty() || remote_path.contains('\0') {
         return false;
@@ -58,7 +79,10 @@ impl SftpOrphanRegistry {
             .active_paths
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        active.insert((host_key.to_string(), remote_path.to_string()));
+        active.insert((
+            host_key.to_string(),
+            normalize_sftp_orphan_path(remote_path),
+        ));
     }
 
     fn unmark_active(&self, host_key: &str, remote_path: &str) {
@@ -66,7 +90,10 @@ impl SftpOrphanRegistry {
             .active_paths
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        active.remove(&(host_key.to_string(), remote_path.to_string()));
+        active.remove(&(
+            host_key.to_string(),
+            normalize_sftp_orphan_path(remote_path),
+        ));
     }
 
     pub(crate) fn is_active(&self, host_key: &str, remote_path: &str) -> bool {
@@ -74,7 +101,21 @@ impl SftpOrphanRegistry {
             .active_paths
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        active.contains(&(host_key.to_string(), remote_path.to_string()))
+        active.contains(&(
+            host_key.to_string(),
+            normalize_sftp_orphan_path(remote_path),
+        ))
+    }
+
+    pub(crate) fn active_paths_for_host(&self, host_key: &str) -> HashSet<String> {
+        let active = self
+            .active_paths
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        active
+            .iter()
+            .filter_map(|(entry_host, path)| (entry_host == host_key).then(|| path.clone()))
+            .collect()
     }
 
     fn try_claim_sweep(
@@ -158,7 +199,7 @@ impl SftpOrphanContext {
     }
 
     pub(crate) fn track(&self, remote_path: &Path, kind: SftpRemoteOrphanKind) -> SftpOrphanLease {
-        let path_string = remote_path.to_string_lossy().replace('\\', "/");
+        let path_string = normalize_sftp_orphan_path(&remote_path.to_string_lossy());
         if self.host_key.is_empty() || !is_safe_sftp_orphan_path(&path_string) {
             return SftpOrphanLease::noop();
         }
@@ -509,5 +550,58 @@ mod tests {
             ..base
         };
         assert!(!supports_background_orphan_reconnect(&interactive_jump));
+    }
+
+    #[test]
+    fn normalize_sftp_orphan_path_collapses_slashes_and_strips_trailing_slash() {
+        assert_eq!(normalize_sftp_orphan_path(""), "");
+        assert_eq!(normalize_sftp_orphan_path("/"), "/");
+        assert_eq!(normalize_sftp_orphan_path("///"), "/");
+        assert_eq!(
+            normalize_sftp_orphan_path("/xh22sc//H86/.shellspan-tree-1/"),
+            "/xh22sc/H86/.shellspan-tree-1"
+        );
+        assert_eq!(
+            normalize_sftp_orphan_path(r"\xh22sc\H86\.shellspan-copy-backup-2\"),
+            "/xh22sc/H86/.shellspan-copy-backup-2"
+        );
+    }
+
+    #[test]
+    fn active_paths_for_host_returns_only_current_host_active_entries() {
+        let registry = SftpOrphanRegistry::default();
+        let host_a = SftpOrphanContext {
+            db: None,
+            registry: Some(registry.clone()),
+            host_key: "host-a:22:alice".to_string(),
+        };
+        let host_b = SftpOrphanContext {
+            db: None,
+            registry: Some(registry.clone()),
+            host_key: "host-b:22:alice".to_string(),
+        };
+
+        let lease_a = host_a.track(
+            Path::new("/srv//app/.shellspan-tree-1/"),
+            SftpRemoteOrphanKind::Tree,
+        );
+        let _lease_b = host_b.track(
+            Path::new("/srv/app/.shellspan-copy-backup-2"),
+            SftpRemoteOrphanKind::Backup,
+        );
+
+        let active_a = registry.active_paths_for_host("host-a:22:alice");
+        assert_eq!(
+            active_a,
+            HashSet::from(["/srv/app/.shellspan-tree-1".to_string()])
+        );
+        assert!(registry.is_active("host-a:22:alice", "/srv/app/.shellspan-tree-1"));
+
+        drop(lease_a);
+        assert!(registry.active_paths_for_host("host-a:22:alice").is_empty());
+        assert_eq!(
+            registry.active_paths_for_host("host-b:22:alice"),
+            HashSet::from(["/srv/app/.shellspan-copy-backup-2".to_string()])
+        );
     }
 }

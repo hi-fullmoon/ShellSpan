@@ -2431,3 +2431,153 @@
             "/srv/v1, v2/.shellspan-upload-backup-1"
         );
     }
+
+    #[test]
+    fn filter_active_internal_entries_hides_in_flight_temp_paths_only() {
+        use crate::db::tests::test_db;
+        use crate::models::{AuthMethod, JumpHostConfig};
+
+        fn sample_entry(path: &str, kind: RemoteFileKind) -> RemoteFileEntry {
+            let name = Path::new(path)
+                .file_name()
+                .map(|value| value.to_string_lossy().to_string())
+                .unwrap_or_else(|| path.to_string());
+            RemoteFileEntry {
+                path: path.to_string(),
+                name,
+                kind,
+                size: None,
+                modified_at: None,
+                permissions: None,
+                owner_uid: None,
+                group_gid: None,
+                owner_name: None,
+                group_name: None,
+            }
+        }
+
+        let connection = RemoteConnectionRequest {
+            host: "d01.example.com".to_string(),
+            port: 22,
+            username: "xhlis".to_string(),
+            auth_method: AuthMethod::Password,
+            password: None,
+            private_key_data: None,
+            keychain_key_id: None,
+            passphrase: None,
+            identity_files: None,
+            jump_host: None,
+        };
+        let other_host_connection = RemoteConnectionRequest {
+            jump_host: Some(JumpHostConfig {
+                host: "jump.example.com".to_string(),
+                port: 22,
+                username: "bastion".to_string(),
+                auth_method: AuthMethod::Password,
+                password: None,
+                private_key_data: None,
+                keychain_key_id: None,
+                passphrase: None,
+            }),
+            ..connection.clone()
+        };
+
+        let db = test_db();
+        let registry = SftpOrphanRegistry::default();
+        let context = SftpOrphanContext::new(db.clone(), registry.clone(), &connection);
+        let other_context = SftpOrphanContext::new(db, registry.clone(), &other_host_connection);
+
+        let tree_lease = context.track(
+            Path::new("/xh22sc/H86/.shellspan-tree-active"),
+            SftpRemoteOrphanKind::Tree,
+        );
+        let backup_lease = context.track(
+            Path::new("/xh22sc//H86/.shellspan-copy-backup-active/"),
+            SftpRemoteOrphanKind::Backup,
+        );
+        let _other_host_lease = other_context.track(
+            Path::new("/xh22sc/H86/.shellspan-tree-other-host"),
+            SftpRemoteOrphanKind::Tree,
+        );
+
+        let active_before = snapshot_active_internal_paths(&connection, Some(&registry));
+        // Simulate a temp directory being created mid-readdir while an earlier
+        // backup finishes and releases its lease before readdir returns.
+        drop(backup_lease);
+        let mid_readdir_lease = context.track(
+            Path::new("/xh22sc/H86/.shellspan-upload-mid-readdir"),
+            SftpRemoteOrphanKind::File,
+        );
+        let active_after = snapshot_active_internal_paths(&connection, Some(&registry));
+
+        let mut entries = vec![
+            sample_entry("/xh22sc/H86/web", RemoteFileKind::Directory),
+            sample_entry(
+                "/xh22sc/H86/.shellspan-tree-active",
+                RemoteFileKind::Directory,
+            ),
+            sample_entry(
+                "/xh22sc/H86/.shellspan-copy-backup-active",
+                RemoteFileKind::Directory,
+            ),
+            sample_entry(
+                "/xh22sc/H86/.shellspan-upload-mid-readdir",
+                RemoteFileKind::File,
+            ),
+            sample_entry(
+                "/xh22sc/H86/.shellspan-tree-stale-orphan",
+                RemoteFileKind::Directory,
+            ),
+            sample_entry(
+                "/xh22sc/H86/.shellspan-tree-other-host",
+                RemoteFileKind::Directory,
+            ),
+        ];
+
+        filter_active_internal_entries(&active_before, &active_after, &mut entries);
+        let visible_names = entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            visible_names,
+            vec![
+                "web",
+                ".shellspan-tree-stale-orphan",
+                ".shellspan-tree-other-host",
+            ]
+        );
+
+        // Once leases drop (e.g., cleanup failed or transfer aborted), a
+        // subsequent listing shows leftover entries so the user can inspect or
+        // remove them.
+        drop(mid_readdir_lease);
+        drop(tree_lease);
+
+        let after_drop_before = snapshot_active_internal_paths(&connection, Some(&registry));
+        let after_drop_after = snapshot_active_internal_paths(&connection, Some(&registry));
+        let mut after_drop = vec![
+            sample_entry("/xh22sc/H86/web", RemoteFileKind::Directory),
+            sample_entry(
+                "/xh22sc/H86/.shellspan-tree-active",
+                RemoteFileKind::Directory,
+            ),
+            sample_entry(
+                "/xh22sc/H86/.shellspan-copy-backup-active",
+                RemoteFileKind::Directory,
+            ),
+        ];
+        filter_active_internal_entries(&after_drop_before, &after_drop_after, &mut after_drop);
+        let visible_after_drop = after_drop
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            visible_after_drop,
+            vec![
+                "web",
+                ".shellspan-tree-active",
+                ".shellspan-copy-backup-active",
+            ]
+        );
+    }

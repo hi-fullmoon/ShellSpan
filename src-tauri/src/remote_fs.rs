@@ -20,8 +20,10 @@ use crate::models::{
 };
 use crate::portable_local_path;
 use crate::posix_join;
-use crate::sftp_orphans::{SftpOrphanContext, SftpOrphanLease};
-use crate::sftp_pool::{connection_key, SftpPool};
+use crate::sftp_orphans::{
+    normalize_sftp_orphan_path, SftpOrphanContext, SftpOrphanLease, SftpOrphanRegistry,
+};
+use crate::sftp_pool::{connection_key, SftpPool, SftpTransferLimiter};
 use base64::Engine;
 use libssh2_sys::{LIBSSH2_ERROR_EAGAIN, LIBSSH2_ERROR_FILE, LIBSSH2_FX_NO_SUCH_FILE};
 use log::{info, warn};
@@ -560,10 +562,12 @@ pub(crate) fn list_remote_directory_blocking(
     pool: Option<&SftpPool>,
     cache: Option<&RemoteIdentityCache>,
     known_hosts: Option<&Path>,
+    orphans: Option<&SftpOrphanRegistry>,
     superseded: &AtomicBool,
 ) -> Result<RemoteDirectoryListing, RemoteFsError> {
     let connection = request.connection.clone();
-    let result = list_remote_directory_inner(request, pool, cache, known_hosts, superseded);
+    let result =
+        list_remote_directory_inner(request, pool, cache, known_hosts, orphans, superseded);
     if let Err(ref error) = result {
         if let Some(pool) = pool {
             if is_connection_error(error) {
@@ -593,6 +597,7 @@ fn list_remote_directory_inner(
     pool: Option<&SftpPool>,
     cache: Option<&RemoteIdentityCache>,
     known_hosts: Option<&Path>,
+    orphans: Option<&SftpOrphanRegistry>,
     superseded: &AtomicBool,
 ) -> Result<RemoteDirectoryListing, RemoteFsError> {
     ensure_directory_request_current(superseded)?;
@@ -600,7 +605,7 @@ fn list_remote_directory_inner(
     // Listing stays on the SFTP fast path: owner/group names are applied only
     // from the identity cache (no remote exec here). The frontend lazily calls
     // resolve_remote_entry_owners for the ids that miss.
-    let mut listing = {
+    let (mut listing, active_before) = {
         let connected =
             connect_sftp_with_abort(&request.connection, pool, known_hosts, Some(superseded));
         // If a newer pane request arrived while connect_sftp was waiting on a
@@ -609,15 +614,51 @@ fn list_remote_directory_inner(
         ensure_directory_request_current(superseded)?;
         let connected = connected?;
         let listing = with_connection_lock_if_current(&connected, superseded, |connected| {
-            list_remote_directory_from_sftp(&connected.sftp, request.path.as_deref(), superseded)
+            let active_before = snapshot_active_internal_paths(&request.connection, orphans);
+            let listing = list_remote_directory_from_sftp(
+                &connected.sftp,
+                request.path.as_deref(),
+                superseded,
+            )?;
+            Ok((listing, active_before))
         });
         ensure_directory_request_current(superseded)?;
         listing?
     };
     ensure_directory_request_current(superseded)?;
+    let active_after = snapshot_active_internal_paths(&request.connection, orphans);
+    filter_active_internal_entries(&active_before, &active_after, &mut listing.entries);
     apply_cached_entry_owner_names(&scope, cache, &mut listing.entries);
 
     Ok(listing)
+}
+
+fn snapshot_active_internal_paths(
+    connection: &RemoteConnectionRequest,
+    orphans: Option<&SftpOrphanRegistry>,
+) -> HashSet<String> {
+    let Some(orphans) = orphans else {
+        return HashSet::new();
+    };
+    let host_key = SftpTransferLimiter::host_bucket_key(connection);
+    orphans.active_paths_for_host(&host_key)
+}
+
+fn filter_active_internal_entries(
+    active_before: &HashSet<String>,
+    active_after: &HashSet<String>,
+    entries: &mut Vec<RemoteFileEntry>,
+) {
+    if active_before.is_empty() && active_after.is_empty() {
+        return;
+    }
+    entries.retain(|entry| {
+        if !entry.name.starts_with(".shellspan-") {
+            return true;
+        }
+        let normalized = normalize_sftp_orphan_path(&entry.path);
+        !active_before.contains(&normalized) && !active_after.contains(&normalized)
+    });
 }
 
 // Applies cached uid/gid names to listing entries without any remote exec;
