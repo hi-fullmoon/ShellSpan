@@ -10,6 +10,7 @@ import {
   KeyboardIcon,
   LogsIcon,
   LockIcon,
+  MessageSquarePlusIcon,
   MonitorIcon,
   PaletteIcon,
   PanelBottomIcon,
@@ -19,6 +20,7 @@ import {
   ServerIcon,
   Settings2Icon,
   SettingsIcon,
+  SparklesIcon,
   SquareIcon,
   SquareTerminalIcon,
   WrenchIcon,
@@ -57,6 +59,7 @@ import {
 import type { LocaleKey } from '@/locales';
 import { cn } from '@/lib/utils';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
+import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { dispatchAppAction, switchSftpConnection } from '@/lib/app-actions/registry';
 import { useFocusStore } from '@/stores/focusStore';
 import { isPortForwardActive, usePortForwardStore } from '@/stores/portForwardStore';
@@ -121,6 +124,10 @@ interface BuildCommandPaletteItemsOptions {
   exportTerminal?: (sessionId: string, format: TerminalExportFormat) => void | Promise<void>;
   changeTerminalRecording?: (sessionId: string, format?: TerminalRecordingFormat) => void | Promise<void>;
   recordingBusy?: boolean;
+  focusEnabled?: boolean;
+  toggleAiPanel?: () => void;
+  newAiSession?: () => void;
+  toggleFocusMode?: () => void;
 }
 
 const SETTINGS: Array<{ id: SettingsSection; icon: React.ElementType }> = [
@@ -180,6 +187,10 @@ export function buildCommandPaletteItems({
   exportTerminal,
   changeTerminalRecording,
   recordingBusy,
+  focusEnabled = false,
+  toggleAiPanel,
+  newAiSession,
+  toggleFocusMode,
 }: BuildCommandPaletteItemsOptions): CommandPaletteItem[] {
   const navigation: CommandPaletteItem[] = [
     ['workbench', 'workbench', undefined, WrenchIcon],
@@ -205,6 +216,54 @@ export function buildCommandPaletteItems({
     icon: SettingsIcon,
     run: () => openSettings('general'),
   });
+
+  navigation.push(
+    {
+      id: 'ai-toggle-panel',
+      group: 'navigation',
+      label: label('commandPalette.action.toggleAiPanel'),
+      keywords: 'ai agent assistant chat panel toggle sidebar 助手 面板 对话',
+      icon: BotIcon,
+      run: () => {
+        if (toggleAiPanel) {
+          toggleAiPanel();
+        } else {
+          useAiPanelStore.getState().toggleOpen();
+        }
+      },
+    },
+    {
+      id: 'ai-new-session',
+      group: 'navigation',
+      label: label('commandPalette.action.newAiSession'),
+      keywords: 'ai agent new conversation session chat reset 新建 对话 会话 助手',
+      icon: MessageSquarePlusIcon,
+      run: () => {
+        if (newAiSession) {
+          newAiSession();
+        } else {
+          useAiPanelStore.getState().setOpen(true);
+          document.dispatchEvent(new CustomEvent('shellspan:new-ai-session'));
+        }
+      },
+    },
+    {
+      id: 'ai-toggle-focus',
+      group: 'navigation',
+      label: label(focusEnabled ? 'commandPalette.action.exitFocusMode' : 'commandPalette.action.enterFocusMode'),
+      keywords: 'ai agent focus mode fullscreen workspace 聚焦 模式 专注',
+      icon: SparklesIcon,
+      run: () => {
+        if (toggleFocusMode) {
+          toggleFocusMode();
+        } else {
+          const focus = useFocusStore.getState();
+          if (focus.enabled) focus.leave();
+          else focus.enter();
+        }
+      },
+    },
+  );
 
   const activeTerminal = terminalSessions.find((session) => session.sessionId === activeTerminalSessionId);
   if (activeTerminal && !activeTerminal.pendingConnection) {
@@ -439,6 +498,8 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
   const shortcutLabel = commandPaletteShortcut
     ? getShortcutKeys(commandPaletteShortcut, platform).join(' ')
     : '';
+  const activeSection = useAppStore((state) => state.activeSection);
+  const focusEnabled = useFocusStore((state) => state.enabled);
   const profiles = useProfileStore((state) => state.profiles);
   const terminalSessions = useTerminalStore((state) => state.sessions);
   const activeTerminalSessionId = useTerminalStore((state) => state.activeSessionId);
@@ -561,9 +622,48 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
         return changeTerminalRecording(sessionId, terminal, format, t);
       },
       recordingBusy,
+      focusEnabled,
+      toggleAiPanel: () => {
+        const section = activeSection === 'terminal' ? 'terminal' : 'workbench';
+        if (activeSection !== 'terminal' && activeSection !== 'workbench') {
+          dispatchAppAction(
+            { type: 'navigateSection', section },
+            { source: 'palette' },
+          );
+          useAiPanelStore.getState().setOpen(true, section);
+          return;
+        }
+        useAiPanelStore.getState().toggleOpen(section);
+      },
+      newAiSession: () => {
+        if (useFocusStore.getState().enabled) {
+          document.dispatchEvent(new CustomEvent('shellspan:new-ai-session', {
+            detail: { scope: 'focus' },
+          }));
+          return;
+        }
+        const section = activeSection === 'terminal' ? 'terminal' : 'workbench';
+        if (activeSection !== 'terminal' && activeSection !== 'workbench') {
+          dispatchAppAction(
+            { type: 'navigateSection', section },
+            { source: 'palette' },
+          );
+        }
+        useAiPanelStore.getState().setOpen(true, section);
+        requestAnimationFrame(() => document.dispatchEvent(new CustomEvent('shellspan:new-ai-session', {
+          detail: { scope: section },
+        })));
+      },
+      toggleFocusMode: () => {
+        const focus = useFocusStore.getState();
+        if (focus.enabled) focus.leave();
+        else focus.enter();
+      },
     }),
     [
+      activeSection,
       bookmarks,
+      focusEnabled,
       portForwardRuntimes,
       profiles,
       recordingBusy,

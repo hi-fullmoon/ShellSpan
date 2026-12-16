@@ -9,6 +9,8 @@ import {
 } from '@/components/command-palette';
 import { initI18n } from '@/locales';
 import { useAppStore } from '@/stores/appStore';
+import { useAiPanelStore } from '@/stores/aiPanelStore';
+import { useFocusStore } from '@/stores/focusStore';
 import { usePortForwardStore } from '@/stores/portForwardStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useSftpStore, type SftpConnection } from '@/stores/sftpStore';
@@ -458,5 +460,60 @@ describe('CommandPalette', () => {
     fireEvent.mouseMove(rows[3], { clientX: 204, clientY: 360 });
     expect(rows[3]).toHaveClass('bg-accent');
     expect(rows[1]).not.toHaveClass('bg-accent');
+  });
+
+  it('registers AI quick actions and executes toggle panel, new session, and focus mode', () => {
+    const toggleAiPanel = vi.fn();
+    const newAiSession = vi.fn();
+    const toggleFocusMode = vi.fn();
+    const items = buildCommandPaletteItems(buildOptions({
+      focusEnabled: false,
+      toggleAiPanel,
+      newAiSession,
+      toggleFocusMode,
+    }));
+
+    const toggleItem = items.find((item) => item.id === 'ai-toggle-panel');
+    const newItem = items.find((item) => item.id === 'ai-new-session');
+    const focusItem = items.find((item) => item.id === 'ai-toggle-focus');
+
+    expect(toggleItem?.label).toBe('commandPalette.action.toggleAiPanel');
+    expect(newItem?.label).toBe('commandPalette.action.newAiSession');
+    expect(focusItem?.label).toBe('commandPalette.action.enterFocusMode');
+
+    toggleItem?.run();
+    newItem?.run();
+    focusItem?.run();
+
+    expect(toggleAiPanel).toHaveBeenCalledTimes(1);
+    expect(newAiSession).toHaveBeenCalledTimes(1);
+    expect(toggleFocusMode).toHaveBeenCalledTimes(1);
+
+    const exitFocusItems = buildCommandPaletteItems(buildOptions({ focusEnabled: true }));
+    expect(exitFocusItems.find((item) => item.id === 'ai-toggle-focus')?.label)
+      .toBe('commandPalette.action.exitFocusMode');
+  });
+
+  it('toggles AI panel and focus mode from the rendered CommandPalette', async () => {
+    useAiPanelStore.setState({ panelOpenBySection: { workbench: false, terminal: false } });
+    useFocusStore.setState({ enabled: false });
+    const receivedScopes: Array<string | undefined> = [];
+    const onNewSession = (event: Event): void => {
+      receivedScopes.push((event as CustomEvent<{ scope?: string }>).detail?.scope);
+    };
+    document.addEventListener('shellspan:new-ai-session', onNewSession);
+    try {
+      render(<CommandPalette defaultOpen />);
+      const input = screen.getByRole('textbox');
+      fireEvent.change(input, { target: { value: 'New AI conversation' } });
+      fireEvent.click(screen.getByText('New AI conversation'));
+
+      await waitFor(() => {
+        expect(useAiPanelStore.getState().panelOpenBySection.workbench).toBe(true);
+        expect(receivedScopes).toContain('workbench');
+      });
+    } finally {
+      document.removeEventListener('shellspan:new-ai-session', onNewSession);
+    }
   });
 });
