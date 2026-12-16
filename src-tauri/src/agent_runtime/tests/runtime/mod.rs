@@ -5951,3 +5951,146 @@ async fn cold_session_checkpoint_restore_and_compaction_are_mutually_exclusive()
 
     drop(guard);
 }
+
+#[tokio::test]
+async fn cold_session_stop_cancels_and_awaits_in_flight_compaction_before_ending_session() {
+    let seed_adapter = FakeAdapter::new(vec![reply("First turn answer.", &[])]);
+    let (root, seed_runtime) = configured(Arc::clone(&seed_adapter));
+    create(&seed_runtime, "session-cold-stop");
+    seed_runtime
+        .start("session-cold-stop", provider(), None)
+        .unwrap();
+    seed_runtime
+        .followup(
+            "session-cold-stop",
+            "msg-1".into(),
+            "Inspect service status.".into(),
+        )
+        .unwrap();
+    seed_runtime.await_idle("session-cold-stop").await.unwrap();
+    let turn_end_seq = seed_runtime
+        .sessions
+        .all_events("session-cold-stop")
+        .unwrap()
+        .iter()
+        .rfind(|event| matches!(event.payload, AgentSessionEventPayload::TurnEnd { .. }))
+        .expect("completed TurnEnd event should exist")
+        .seq;
+    drop(seed_runtime);
+
+    // Reopen the same store in a fresh runtime so the session is cold (no AgentEntry).
+    let runtime = AgentRuntimeBuilder::new()
+        .model_factory(Arc::new(FakeFactory(FakeAdapter::new(vec![]))))
+        .native_tool_runtime(Arc::new(FakeNativeRuntime))
+        .build();
+    runtime.configure(root.path().to_path_buf()).unwrap();
+    assert!(runtime.agents.get("session-cold-stop").unwrap().is_none());
+
+    // Simulate an in-flight cold-session compaction that observes cancellation
+    // and still needs to append CompactionEnd before dropping its AgentCompactGuard.
+    runtime
+        .sessions
+        .append(
+            "session-cold-stop",
+            Some("manual-compact-turn-1".into()),
+            Some("manual-compact-step-1".into()),
+            AgentSessionEventPayload::CompactionStart {
+                reason: "manualCompact".into(),
+                compaction_id: Some("compact-cold-1".into()),
+            },
+        )
+        .unwrap();
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    let (completed, _) = tokio::sync::watch::channel(false);
+    runtime.compacting_sessions.lock().unwrap().insert(
+        "session-cold-stop".to_string(),
+        ActiveCompaction {
+            cancellation: cancellation.clone(),
+            completed: completed.clone(),
+        },
+    );
+    let guard = AgentCompactGuard {
+        sessions: Arc::clone(&runtime.compacting_sessions),
+        session_id: "session-cold-stop".to_string(),
+        completed,
+        _driver_lease: None,
+    };
+
+    let observed_cancel = Arc::new(tokio::sync::Notify::new());
+    let release_cleanup = Arc::new(tokio::sync::Notify::new());
+    let observed_cancel_worker = Arc::clone(&observed_cancel);
+    let release_cleanup_worker = Arc::clone(&release_cleanup);
+    let worker_runtime = runtime.clone();
+    let compact_task = tokio::spawn(async move {
+        let _guard = guard;
+        cancellation.cancelled().await;
+        observed_cancel_worker.notify_one();
+        release_cleanup_worker.notified().await;
+        worker_runtime
+            .sessions
+            .append(
+                "session-cold-stop",
+                Some("manual-compact-turn-1".into()),
+                Some("manual-compact-step-1".into()),
+                AgentSessionEventPayload::CompactionEnd {
+                    surface_generation: 1,
+                    replaced_through_seq: turn_end_seq,
+                    status: crate::agent_runtime::AgentCompactionStatus::Cancelled,
+                    compaction_id: Some("compact-cold-1".into()),
+                    duration_ms: None,
+                    reason: Some("cancelled".into()),
+                },
+            )
+            .unwrap();
+    });
+
+    let cancel_runtime = runtime.clone();
+    let mut cancel_task =
+        tokio::spawn(async move { cancel_runtime.cancel("session-cold-stop").await });
+
+    // stop_session must cancel the cold compaction token immediately, yet stay
+    // parked until the cold compaction finishes cleanup and drops its guard.
+    observed_cancel.notified().await;
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(50), &mut cancel_task)
+            .await
+            .is_err(),
+        "cold stop_session must wait for in-flight compaction to exit before ending the session"
+    );
+
+    release_cleanup.notify_one();
+    compact_task.await.unwrap();
+    let stopped = cancel_task.await.unwrap().unwrap();
+    assert!(stopped.ended, "cancel must end the cold session");
+    assert!(
+        !runtime.is_session_compacting("session-cold-stop").unwrap(),
+        "compacting registry must be empty once stop_session returns"
+    );
+
+    let events = runtime.sessions.all_events("session-cold-stop").unwrap();
+    let compaction_end_index = events
+        .iter()
+        .position(|event| {
+            matches!(
+                event.payload,
+                AgentSessionEventPayload::CompactionEnd { .. }
+            )
+        })
+        .expect("CompactionEnd event should be recorded");
+    let cancelled_index = events
+        .iter()
+        .position(|event| {
+            matches!(
+                event.payload,
+                AgentSessionEventPayload::AgentStatus {
+                    status: AgentSessionStatus::Cancelled,
+                    ..
+                }
+            )
+        })
+        .expect("cancelled status event should be recorded");
+    assert!(
+        compaction_end_index < cancelled_index,
+        "cold compaction must finish before cancellation status is appended"
+    );
+}

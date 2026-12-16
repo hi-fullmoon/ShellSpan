@@ -617,7 +617,7 @@ fn load_default_agent_permission_mode_matches_ai_preferences_contract() {
         Mode::ScopedAutopilot
     );
 
-    // Explicit requestApproval default.
+    // Legacy requestApproval preference normalizes to ScopedAutopilot, matching frontend parseAiPreferences.
     database
         .save_preferences(&[(
             "ai.agentPermissionMode".into(),
@@ -626,8 +626,14 @@ fn load_default_agent_permission_mode_matches_ai_preferences_contract() {
         .unwrap();
     assert_eq!(
         load_default_agent_permission_mode(&database),
-        Mode::RequestApproval
+        Mode::ScopedAutopilot
     );
+
+    // Explicit plan default resolves to Plan.
+    database
+        .save_preferences(&[("ai.agentPermissionMode".into(), "\"plan\"".into())])
+        .unwrap();
+    assert_eq!(load_default_agent_permission_mode(&database), Mode::Plan);
 
     // Unconfirmed legacy fullAccess falls back to ScopedAutopilot.
     database

@@ -3154,6 +3154,17 @@ fn write_remote_atomic(
         .map_err(|error| format!("Failed to flush remote temp file: {error}"))?;
     temp.close()
         .map_err(|error| format!("Failed to close remote temp file: {error}"))?;
+    let staged = match read_remote_bounded(sftp, &temp_path, MAX_TRANSFER_BYTES, operation) {
+        Ok(staged) => staged,
+        Err(error) => {
+            let _ = sftp.unlink(Path::new(&temp_path));
+            return Err(error);
+        }
+    };
+    if staged != content {
+        let _ = sftp.unlink(Path::new(&temp_path));
+        return Err("Remote temp file digest verification failed".into());
+    }
     if let Some(permissions) =
         effective_remote_permissions(override_permissions, existing_permissions)
     {
@@ -3179,11 +3190,6 @@ fn write_remote_atomic(
                 return Err(format!("Failed to preserve remote permissions: {error}"));
             }
         }
-    }
-    let staged = read_remote_bounded(sftp, &temp_path, MAX_TRANSFER_BYTES, operation)?;
-    if staged != content {
-        let _ = sftp.unlink(Path::new(&temp_path));
-        return Err("Remote temp file digest verification failed".into());
     }
     operation.ensure_active()?;
     let _ = resolve_remote_path(sftp, root, &parent, false)?;

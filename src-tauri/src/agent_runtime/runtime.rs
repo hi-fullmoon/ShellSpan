@@ -105,9 +105,15 @@ impl Drop for AgentStopGuard {
     }
 }
 
+struct ActiveCompaction {
+    cancellation: tokio_util::sync::CancellationToken,
+    completed: tokio::sync::watch::Sender<bool>,
+}
+
 struct AgentCompactGuard {
-    sessions: Arc<Mutex<HashMap<String, tokio_util::sync::CancellationToken>>>,
+    sessions: Arc<Mutex<HashMap<String, ActiveCompaction>>>,
     session_id: String,
+    completed: tokio::sync::watch::Sender<bool>,
     _driver_lease: Option<ActiveDriverLease>,
 }
 
@@ -116,6 +122,7 @@ impl Drop for AgentCompactGuard {
         if let Ok(mut sessions) = self.sessions.lock() {
             sessions.remove(&self.session_id);
         }
+        let _ = self.completed.send(true);
     }
 }
 
@@ -265,7 +272,7 @@ pub(crate) struct AgentRuntime {
     app_configured: Arc<std::sync::atomic::AtomicBool>,
     terminal_submission_gate: Arc<Mutex<()>>,
     stopping_sessions: Arc<Mutex<HashSet<String>>>,
-    compacting_sessions: Arc<Mutex<HashMap<String, tokio_util::sync::CancellationToken>>>,
+    compacting_sessions: Arc<Mutex<HashMap<String, ActiveCompaction>>>,
     recovering_sessions: Arc<Mutex<HashSet<String>>>,
     restoring_checkpoints: Arc<Mutex<HashSet<String>>>,
     closing_terminals: Arc<Mutex<HashSet<String>>>,
@@ -2809,13 +2816,21 @@ impl AgentRuntime {
                 tokio_util::sync::CancellationToken::new(),
             )
         };
+        let (completed, _) = tokio::sync::watch::channel(false);
         self.compacting_sessions
             .lock()
             .map_err(|_| "Agent compaction registry is unavailable")?
-            .insert(session_id.to_string(), cancellation.clone());
+            .insert(
+                session_id.to_string(),
+                ActiveCompaction {
+                    cancellation: cancellation.clone(),
+                    completed: completed.clone(),
+                },
+            );
         let guard = AgentCompactGuard {
             sessions: Arc::clone(&self.compacting_sessions),
             session_id: session_id.to_string(),
+            completed,
             _driver_lease: driver_lease,
         };
         Ok((guard, primary_model, compaction_model, cancellation))
@@ -2846,12 +2861,17 @@ impl AgentRuntime {
         Ok(())
     }
 
-    fn cancel_session_compaction(&self, session_id: &str) {
+    fn cancel_session_compaction(
+        &self,
+        session_id: &str,
+    ) -> Option<tokio::sync::watch::Receiver<bool>> {
         if let Ok(sessions) = self.compacting_sessions.lock() {
-            if let Some(token) = sessions.get(session_id) {
-                token.cancel();
+            if let Some(active) = sessions.get(session_id) {
+                active.cancellation.cancel();
+                return Some(active.completed.subscribe());
             }
         }
+        None
     }
 
     async fn stop_session(
@@ -2859,7 +2879,7 @@ impl AgentRuntime {
         session_id: &str,
         terminate: bool,
     ) -> Result<AgentSessionSnapshot, String> {
-        let _stop = self.begin_session_stop(session_id)?;
+        let (_stop, pending_compaction) = self.begin_session_stop(session_id)?;
         #[cfg(all(
             feature = "native-input-acceptance",
             debug_assertions,
@@ -2910,6 +2930,9 @@ impl AgentRuntime {
             if self.agents.get(session_id)?.is_some() {
                 return Err("Agent Session is already stopping".into());
             }
+            if let Some(mut compaction_done) = pending_compaction {
+                let _ = compaction_done.wait_for(|done| *done).await;
+            }
             descendants?;
             let gate = self.tools.question_gate(session_id)?;
             let _gate = gate.lock().map_err(|_| "question gate unavailable")?;
@@ -2944,7 +2967,10 @@ impl AgentRuntime {
         Ok(())
     }
 
-    fn begin_session_stop(&self, session_id: &str) -> Result<AgentStopGuard, String> {
+    fn begin_session_stop(
+        &self,
+        session_id: &str,
+    ) -> Result<(AgentStopGuard, Option<tokio::sync::watch::Receiver<bool>>), String> {
         // Drain synchronous starts/submissions before closing admission. Never
         // hold this mutex while joining asynchronous drivers or tool workers.
         let _terminal_gate = self
@@ -2966,8 +2992,8 @@ impl AgentRuntime {
         if let Some(entry) = self.agents.get(session_id)? {
             entry.stop_admission()?;
         }
-        self.cancel_session_compaction(session_id);
-        Ok(stop)
+        let pending_compaction = self.cancel_session_compaction(session_id);
+        Ok((stop, pending_compaction))
     }
 
     pub(crate) async fn spawn_subagent(
@@ -3332,7 +3358,7 @@ impl AgentRuntime {
     }
 
     pub(crate) fn delete_session(&self, session_id: &str) -> Result<(), String> {
-        self.cancel_session_compaction(session_id);
+        let _ = self.cancel_session_compaction(session_id);
         let _blobs = self.models.images.lock_blobs()?;
         #[cfg(windows)]
         let windows_sandbox_cwd = self
@@ -4095,7 +4121,6 @@ pub(crate) fn load_default_agent_permission_mode(
         == Some(true);
     match permission_mode.as_deref() {
         Some("plan") => super::AgentSessionPermissionMode::Plan,
-        Some("requestApproval") => super::AgentSessionPermissionMode::RequestApproval,
         Some("fullAccess") if full_access_confirmed => super::AgentSessionPermissionMode::Operator,
         _ => super::AgentSessionPermissionMode::ScopedAutopilot,
     }
