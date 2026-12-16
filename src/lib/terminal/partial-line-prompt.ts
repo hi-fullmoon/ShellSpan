@@ -190,7 +190,7 @@ export function createPartialLinePromptWriter(terminal: Terminal): PartialLinePr
   const drain = (): void => {
     if (disposed || waitingForBarrier) return;
 
-    while (queueHead < queue.length) {
+    outer: while (queueHead < queue.length) {
       const item = queue[queueHead];
       while (item.segmentIndex < item.segments.length) {
         const segment = item.segments[item.segmentIndex];
@@ -200,6 +200,10 @@ export function createPartialLinePromptWriter(terminal: Terminal): PartialLinePr
           const isLast = item.segmentIndex >= item.segments.length;
 
           if (next?.kind === 'promptStart') {
+            if (terminal.options.windowsPty?.backend === 'conpty') {
+              terminal.write(segment.text);
+              continue;
+            }
             waitingForBarrier = true;
             const currentGeneration = generation;
             terminal.write(segment.text, () => {
@@ -223,9 +227,20 @@ export function createPartialLinePromptWriter(terminal: Terminal): PartialLinePr
           if (isLast) {
             advanceQueueHead();
             terminal.write(segment.text, item.callback);
-          } else {
-            terminal.write(segment.text);
+            continue outer;
           }
+          terminal.write(segment.text);
+          continue;
+        }
+
+        if (terminal.options.windowsPty?.backend === 'conpty') {
+          item.segmentIndex += 1;
+          if (item.segmentIndex >= item.segments.length) {
+            advanceQueueHead();
+            terminal.write(segment.text, item.callback);
+            continue outer;
+          }
+          terminal.write(segment.text);
           continue;
         }
 
@@ -270,7 +285,12 @@ export function createPartialLinePromptWriter(terminal: Terminal): PartialLinePr
         return;
       }
 
-      if (!pending && !waitingForBarrier && queueHead >= queue.length && !chunk.includes('\x1b')) {
+      if (
+        !pending
+        && !waitingForBarrier
+        && queueHead >= queue.length
+        && (terminal.options.windowsPty?.backend === 'conpty' || !chunk.includes('\x1b'))
+      ) {
         terminal.write(chunk, callback);
         return;
       }

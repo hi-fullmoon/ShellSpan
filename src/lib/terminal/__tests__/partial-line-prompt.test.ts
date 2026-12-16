@@ -211,4 +211,67 @@ describe('partial-line prompt guard', () => {
       terminal.dispose();
     }
   });
+
+  it('never drops queued chunks or double-invokes callbacks after an OSC 133;A barrier', async () => {
+    const terminal = new Terminal({ cols: 80, rows: 10, allowProposedApi: true });
+    const writer = createPartialLinePromptWriter(terminal);
+    const cb0 = vi.fn();
+    const cb1 = vi.fn();
+    const cb2 = vi.fn();
+    const cb3 = vi.fn();
+    try {
+      // Exact chunking produced by PowerShell Invoke-NativePrompt on Windows:
+      // OSC 133;A opens the barrier while OSC 1337, prompt text, and DSR arrive behind it.
+      writer.write('\x1b]133;A\x07', cb0);
+      writer.write('\x1b]1337;SetUserVar=ShellSpanNativeInput=MA==\x07', cb1);
+      writer.write('PS C:\\Users\\zhengbiwen> ', cb2);
+      await new Promise<void>((resolve) => {
+        writer.write('', () => {
+          cb3();
+          resolve();
+        });
+      });
+      expect(lineText(terminal, 0)).toBe('PS C:\\Users\\zhengbiwen> ');
+      expect(terminal.buffer.active.cursorX).toBe('PS C:\\Users\\zhengbiwen> '.length);
+      expect(terminal.buffer.active.cursorY).toBe(0);
+      expect(cb0).toHaveBeenCalledTimes(1);
+      expect(cb1).toHaveBeenCalledTimes(1);
+      expect(cb2).toHaveBeenCalledTimes(1);
+      expect(cb3).toHaveBeenCalledTimes(1);
+    } finally {
+      writer.dispose();
+      terminal.dispose();
+    }
+  });
+
+  it('preserves every prompt across rapid split ConPTY chunks without barrier stalls', async () => {
+    const terminal = new Terminal({
+      cols: 80,
+      rows: 30,
+      allowProposedApi: true,
+      windowsPty: { backend: 'conpty', buildNumber: 26300 },
+    });
+    const writer = createPartialLinePromptWriter(terminal);
+    const callbacks = Array.from({ length: 12 }, () => vi.fn());
+    try {
+      for (let i = 0; i < 4; i += 1) {
+        if (i > 0) writer.write('\r\n');
+        writer.write('\x1b]133;A\x07', callbacks[i * 3]);
+        writer.write('\x1b]1337;SetUserVar=ShellSpanNativeInput=MA==\x07', callbacks[i * 3 + 1]);
+        writer.write('PS C:\\Users\\zhengbiwen> ', callbacks[i * 3 + 2]);
+      }
+      await write(writer, '');
+      for (let i = 0; i < 4; i += 1) {
+        expect(lineText(terminal, i)).toBe('PS C:\\Users\\zhengbiwen> ');
+      }
+      expect(terminal.buffer.active.cursorX).toBe('PS C:\\Users\\zhengbiwen> '.length);
+      expect(terminal.buffer.active.cursorY).toBe(3);
+      for (const cb of callbacks) {
+        expect(cb).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      writer.dispose();
+      terminal.dispose();
+    }
+  });
 });
