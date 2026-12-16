@@ -9,8 +9,9 @@ use tempfile::NamedTempFile;
 use uuid::Uuid;
 
 const CHECKPOINT_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
-const MAX_CHECKPOINTS: usize = 128;
-const MAX_CHECKPOINT_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_CHECKPOINTS_PER_SESSION: usize = 64;
+const MAX_CHECKPOINTS_TOTAL: usize = 512;
+const MAX_CHECKPOINT_BYTES: u64 = 256 * 1024 * 1024;
 pub(super) const MAX_CHECKPOINT_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -85,7 +86,6 @@ struct PersistedCheckpointNative {
 pub(crate) struct LoadedCheckpointNative {
     pub(crate) snapshot: AgentFileCheckpointNative,
     pub(crate) original_bytes: Option<Vec<u8>>,
-    #[cfg(any(unix, test))]
     pub(crate) permissions: Option<u32>,
     pub(crate) target_scope: Option<CheckpointTargetScopeNative>,
 }
@@ -236,7 +236,6 @@ impl CheckpointStoreNative {
         Ok(LoadedCheckpointNative {
             snapshot: record.snapshot,
             original_bytes,
-            #[cfg(any(unix, test))]
             permissions: record.permissions,
             target_scope: record.target_scope,
         })
@@ -445,12 +444,35 @@ fn cleanup_locked(directory: &Path, now: u64) -> Result<(), String> {
 fn enforce_capacity_locked(directory: &Path) -> Result<(), String> {
     let mut records = load_records(directory)?;
     records.sort_by_key(|record| record.snapshot.created_at_unix_ms);
-    let mut total_bytes = records
+
+    // Enforce per-session quota first so one high-churn session cannot crowd out
+    // undo history belonging to other sessions.
+    let mut counts_by_task: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    for record in &records {
+        *counts_by_task
+            .entry(record.snapshot.task_id.clone())
+            .or_insert(0) += 1;
+    }
+    let mut retained = Vec::with_capacity(records.len());
+    for record in records {
+        let count = counts_by_task
+            .get_mut(&record.snapshot.task_id)
+            .expect("counted above");
+        if *count > MAX_CHECKPOINTS_PER_SESSION {
+            *count -= 1;
+            remove_record_files(directory, &record)?;
+        } else {
+            retained.push(record);
+        }
+    }
+
+    let mut total_bytes = retained
         .iter()
         .map(|record| record.snapshot.original_byte_length)
         .sum::<u64>();
-    while records.len() > MAX_CHECKPOINTS || total_bytes > MAX_CHECKPOINT_BYTES {
-        let record = records.remove(0);
+    while retained.len() > MAX_CHECKPOINTS_TOTAL || total_bytes > MAX_CHECKPOINT_BYTES {
+        let record = retained.remove(0);
         total_bytes = total_bytes.saturating_sub(record.snapshot.original_byte_length);
         remove_record_files(directory, &record)?;
     }
@@ -714,5 +736,50 @@ mod tests {
             .unwrap()
             .is_empty());
         assert!(!orphan_bin.exists());
+    }
+
+    #[test]
+    fn per_session_quota_caps_one_session_without_evicting_other_sessions() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = CheckpointStoreNative::default();
+        let other = store
+            .create(
+                directory.path(),
+                "task-other",
+                "local",
+                CheckpointTargetKindNative::Local,
+                "/tmp/other.txt",
+                Some(b"keep me"),
+                CheckpointOriginalMetadataNative {
+                    permissions: Some(0o600),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        for i in 0..(MAX_CHECKPOINTS_PER_SESSION + 6) {
+            store
+                .create(
+                    directory.path(),
+                    "task-busy",
+                    "local",
+                    CheckpointTargetKindNative::Local,
+                    &format!("/tmp/file-{i}.txt"),
+                    Some(b"data"),
+                    CheckpointOriginalMetadataNative::default(),
+                )
+                .unwrap();
+        }
+
+        let busy_list = store.list_for_task(directory.path(), "task-busy").unwrap();
+        assert_eq!(busy_list.len(), MAX_CHECKPOINTS_PER_SESSION);
+
+        let other_list = store.list_for_task(directory.path(), "task-other").unwrap();
+        assert_eq!(other_list.len(), 1);
+        assert_eq!(other_list[0].checkpoint_id, other.checkpoint_id);
+        let loaded = store
+            .load(directory.path(), "task-other", &other.checkpoint_id)
+            .unwrap();
+        assert_eq!(loaded.permissions, Some(0o600));
     }
 }
