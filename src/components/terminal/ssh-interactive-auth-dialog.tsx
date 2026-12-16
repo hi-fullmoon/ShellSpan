@@ -31,7 +31,7 @@ function InteractiveAuthDialog({ challenge, dismiss }: { challenge: SshInteracti
       }).finally(() => { answers?.fill(''); });
   };
 
-  return <Dialog open onOpenChange={(open) => { if (!open) respond(false); }}>
+  return <Dialog open disablePointerDismissal onOpenChange={(open) => { if (!open) respond(false); }}>
     <CompactDialogContent className="max-w-md" showCloseButton={!sending}>
       <CompactDialogHeader title={t('connection.interactive.title')}
         description={t('connection.interactive.host', { host: challenge.host, username: challenge.username })} />

@@ -108,4 +108,34 @@ describe('SshInteractiveAuthDialogHost', () => {
     await waitFor(() => expect(ipcMocks.respond).toHaveBeenCalledWith('op-2', 'prompt-2', null));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
+
+  it('ignores backdrop clicks while still cancelling on Escape', async () => {
+    ipcMocks.respond.mockResolvedValueOnce(undefined);
+    render(<SshInteractiveAuthDialogHost />);
+    await waitFor(() => expect(ipcMocks.onPrompt).toBeTypeOf('function'));
+
+    act(() => {
+      ipcMocks.onPrompt!({
+        payload: {
+          operationId: 'op-3',
+          promptId: 'prompt-3',
+          host: 'bastion.example.com',
+          username: 'ops',
+          instructions: '',
+          prompts: [{ text: 'Token', echo: false }],
+        },
+      });
+    });
+
+    await screen.findByRole('dialog');
+    const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay!);
+    fireEvent.mouseDown(overlay!);
+    fireEvent.click(overlay!);
+    expect(ipcMocks.respond).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(ipcMocks.respond).toHaveBeenCalledWith('op-3', 'prompt-3', null));
+  });
 });
