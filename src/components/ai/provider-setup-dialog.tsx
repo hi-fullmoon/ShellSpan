@@ -752,7 +752,7 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
   };
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open} disablePointerDismissal onOpenChange={handleOpenChange}>
       <CompactDialogContent className="h-[min(680px,calc(100vh-2rem))] max-w-xl border-border/60 bg-card [&_[data-slot=dialog-close]]:size-6 [&_[data-slot=dialog-header]]:border-b-[0.5px] [&_[data-slot=dialog-header]]:border-border/50 [&_[data-slot=separator]]:border-t-[0.5px] [&_[data-slot=separator]]:border-border/50 sm:rounded-2xl">
         <CompactDialogHeader
           title={t(provider ? 'settings.ai.editProviderTitle' : 'settings.ai.addProviderTitle')}

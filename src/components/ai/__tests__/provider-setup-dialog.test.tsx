@@ -1,5 +1,5 @@
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.resolveModel }));
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -1024,6 +1024,20 @@ describe('ProviderSetupDialog', () => {
     const feedback=await screen.findByRole('alert');
     expect(feedback).toHaveTextContent('settings.ai.saveFailed');
     expect(within(feedback).getByRole('button',{name:/REVISION_CONFLICT/})).toBeVisible();
+  });
+
+  it('does not dismiss on backdrop click while editing a provider', () => {
+    const provider = useAiSettingsStore.getState().providers[0];
+    const onOpenChange = vi.fn();
+    render(<ProviderSetupDialog open provider={provider} onOpenChange={onOpenChange} onSaved={vi.fn()} />);
+
+    const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay!);
+    fireEvent.mouseDown(overlay!);
+    fireEvent.click(overlay!);
+
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 });
 
