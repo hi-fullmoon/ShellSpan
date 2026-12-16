@@ -12,9 +12,9 @@
 
 #### 后端设计
 - **Runtime 入口**（`src-tauri/src/agent_runtime/runtime.rs`）：
-  - 新增 `pub(crate) async fn compact_session(&self, session_id: &str) -> Result<AgentCompactionOutcome, String>`。
-  - **前置门禁**：
-    1. 校验会话存在且已挂载 `AgentEntry`，且当前状态为 `AgentSessionStatus::Idle`（运行中、等待审批/提问或已终止的会话拒绝手动压缩，返回明确错误 `COMPACT_REQUIRES_IDLE_SESSION`）。
+  - 新增 `pub(crate) async fn compact_session(&self, session_id: &str) -> Result<AgentSessionSnapshot, String>`。
+  - **前置门禁与并发隔离**：
+    1. 在 `terminal_submission_gate` 下校验会话未处于停止/压缩状态、为未归档/未结束的空闲根会话（含热会话 `AgentEntry` 驱动槽位占位与冷会话令牌注册），阻止并发压缩或在压缩期间被 `start`/提交/归档打断，并在 `stop`/`delete` 时取消在途压缩；非空闲会话返回 `COMPACT_REQUIRES_IDLE_SESSION`。
     2. 复用 Phase 4 的 `entry.prepare_utility_model()` 构造 `compactions.with_model(...)`（辅助模型不可用时自动回退主模型）。
     3. 根据当前活动模型计算 `ModelSurfaceBudget`（`estimate_request_budget`），调用 `compactions.compact(session_id, &turn_id, &step_id, None, "manualCompact", &budget, true, &cancellation)`。
     4. 利用 Phase 1 的 `TurnEnd` 兜底策略：即使语义摘要模型短暂失败，也能安全降级为 `boundedExtractiveCheckpoint` 而非静默丢失上下文；若没有已完成的轮次可供压缩，返回明确错误 `NOTHING_TO_COMPACT`。
@@ -28,7 +28,7 @@
   1. **Composer `/compact` 指令**（`src/components/ai/workspace/use-ai-session-controller.ts`）：
      - 用户在输入框提交纯文本 `/compact`（去首尾空白、无图片附件）时，前端拦截并直接调用 `compactSession()`，清空草稿，不向模型发送普通用户消息。
   2. **上下文仪表盘一键按钮**（`src/components/ai/workspace/ai-context-meter.tsx`、`ai-composer-seat.tsx`、`ai-workspace-root.tsx`、`ai-workspace-controller.tsx`）：
-     - 在 `AiContextMeter` 的 Popover 底部新增简洁紧凑的「压缩上下文」按钮（`size="sm"`、`variant="outline"`，无装饰图标，仅执行中展示 `Spinner`；会话空闲且存在活动会话时可点，运行中禁用）。
+     - 在 `AiContextMeter` 的 Popover 底部新增简洁紧凑的「压缩上下文」按钮（`size="xs"`、`variant="soft"`，无装饰图标，仅执行中展示 `Spinner`；会话空闲且存在活动会话时可点，运行中禁用）。
 - **反馈与错误处理**：
   - 遵循一次性操作使用 Toast 的规范：压缩成功提示已压缩上下文；返回 `NOTHING_TO_COMPACT` 或 `COMPACT_REQUIRES_IDLE_SESSION` 时通过 `src/lib/ai/error-message.ts` 展示可读的双语提示，避免重复 Toast。
 
@@ -38,8 +38,8 @@
 
 - **动作注册**（`src/components/command-palette.tsx`）：
   - 新增 `ai` 分组（或在 `navigation` 分组顶部集中展示，含完整中英文搜索关键字），注册 3 个高频 AI 动作：
-    1. **打开 / 关闭 AI 面板**（`ai-toggle-panel`）：根据当前页面区域（`workbench` / `terminal`）调用 `useAiPanelStore.getState().toggleOpen(section)`；若当前处于 Focus 模式则直接提示或切回终端侧栏。
-    2. **新建 AI 对话**（`ai-new-conversation`）：确保对应侧栏 AI 面板展开并触发新会话事件（复用 `shellspan:new-ai-session` 事件或 `ai-workspace-controller` 既有 `controller.newSession` 入口）。
+    1. **打开 / 关闭 AI 面板**（`ai-toggle-panel`）：根据当前页面区域（`workbench` / `terminal`）调用 `useAiPanelStore.getState().toggleOpen(section)`；若当前处于 Focus 模式则先退出 Focus 模式并展开对应侧栏面板。
+    2. **新建 AI 对话**（`ai-new-session`）：确保对应侧栏 AI 面板展开并通过 `useAiPanelStore.requestNewSession(scope)` 触发新会话（兼容既有 `shellspan:new-ai-session` 事件监听）。
     3. **进入 / 退出 Focus 模式**（`ai-toggle-focus`）：根据 `useFocusStore.getState().enabled` 动态显示「进入 Focus 模式」或「退出 Focus 模式」，分别调用 `enter()` / `leave()`。
 - **双语与测试**：
   - 同步更新 `src/locales/zh-CN.ts` 与 `src/locales/en-US.ts`；
@@ -57,7 +57,7 @@
   - `enforce_capacity_locked` 先按各 `task_id` 淘汰超过 64 条的最旧记录，再在总量超过 512 条或总字节超过 256 MiB 时按全局最旧淘汰，防止高频写文件会话把其他会话的撤销点挤掉。
   - 移除 `LoadedCheckpointNative.permissions` 的 `#[cfg(any(unix, test))]` 限制，使 Windows 客户端操作远程 Linux 主机时也能携带原始 Unix 权限位。
 - **远程 SFTP 恢复 Unix 权限**（`src-tauri/src/agent_runtime/native/filesystem.rs`）：
-  - 在 `restore_loaded_checkpoint_native` 的 `Some(original)` 分支，除现有本地 `fs::set_permissions` 外，对 `AgentToolTargetNative::Remote` 补齐 `sftp.setstat(&resolved_path, ssh2::FileStat { perm: Some(mode & 0o7777), .. })`（与 `filesystem.rs:3134` 已有写入权限保留实现保持一致），确保恢复脚本或受限配置文件时不丢失执行位/私密权限位。
+  - 将 `loaded.permissions` 透传到 `write_target_file` / `write_remote_atomic`，在同一次 SFTP 连接中直接对临时文件执行 `sftp.setstat(..., perm: Some(mode & 0o7777))` 后再原子重命名，避免额外 SSH 连接、宽松权限短暂暴露与符号链接跟随；失败时记录 warning 日志而非静默吞错。
 
 ---
 

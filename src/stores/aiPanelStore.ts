@@ -7,11 +7,14 @@ interface AiPanelState {
   panelOpenBySection: Record<AiPanelSection, boolean>;
   activeSessionByScope: Record<AiActiveSessionScope, string | null>;
   pendingOpenSessionId: string | null;
+  pendingNewSessionScope: AiActiveSessionScope | null;
   setOpen: (open: boolean, section?: AiPanelSection) => void;
   toggleOpen: (section?: AiPanelSection) => void;
   setActiveSession: (scope: AiActiveSessionScope, sessionId: string | null) => void;
   requestOpenSession: (sessionId: string) => void;
   consumePendingOpenSession: (sessionId: string) => void;
+  requestNewSession: (scope: AiActiveSessionScope) => void;
+  consumePendingNewSession: (scope: AiActiveSessionScope) => void;
 }
 
 export const useAiPanelStore = create<AiPanelState>()((set) => ({
@@ -25,6 +28,7 @@ export const useAiPanelStore = create<AiPanelState>()((set) => ({
     focus: null,
   },
   pendingOpenSessionId: null,
+  pendingNewSessionScope: null,
   setOpen: (open, section) => set((state) => ({
     panelOpenBySection: section
       ? { ...state.panelOpenBySection, [section]: open }
@@ -55,5 +59,9 @@ export const useAiPanelStore = create<AiPanelState>()((set) => ({
   requestOpenSession: (sessionId) => set({ pendingOpenSessionId: sessionId }),
   consumePendingOpenSession: (sessionId) => set((state) => (
     state.pendingOpenSessionId === sessionId ? { pendingOpenSessionId: null } : state
+  )),
+  requestNewSession: (scope) => set({ pendingNewSessionScope: scope }),
+  consumePendingNewSession: (scope) => set((state) => (
+    state.pendingNewSessionScope === scope ? { pendingNewSessionScope: null } : state
   )),
 }));

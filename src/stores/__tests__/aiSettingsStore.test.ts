@@ -47,20 +47,26 @@ describe('aiSettingsStore', () => {
     expect(tauri.invokeSavePreferences).not.toHaveBeenCalled();
   });
 
-  it('loads independent Agent defaults and ignores legacy provider settings', () => {
-    const preferences = parseAiPreferences([
+  it('loads independent Agent defaults, normalizes legacy requestApproval, preserves plan, and ignores legacy provider settings', () => {
+    const legacy = parseAiPreferences([
       preference('contextLines', 500),
       preference('agentPermissionMode', 'requestApproval'),
       preference('agentExecutionSurface', 'boundTerminal'),
       preference('agentBusyPreference', 'steer'),
       preference('providers', [{ id: 'ignored-old-provider' }]),
     ]);
-    expect(preferences.contextLines).toBe(500);
-    expect(preferences.agentPermissionMode).toBe('requestApproval');
-    expect(preferences.agentExecutionSurface).toBe('boundTerminal');
-    expect(preferences.agentBusyPreference).toBe('steer');
-    expect(preferences.providers).toEqual(initialState.providers);
-    expect(preferences.defaultProviderId).toBe(initialState.defaultProviderId);
+    expect(legacy.contextLines).toBe(500);
+    expect(legacy.agentPermissionMode).toBe('autoApproveReadOnly');
+    expect(legacy.agentExecutionSurface).toBe('boundTerminal');
+    expect(legacy.agentBusyPreference).toBe('steer');
+    expect(legacy.providers).toEqual(initialState.providers);
+    expect(legacy.defaultProviderId).toBe(initialState.defaultProviderId);
+
+    const plan = parseAiPreferences([
+      preference('agentPermissionMode', 'plan'),
+    ]);
+    expect(plan.agentPermissionMode).toBe('plan');
+    expect(plan.agentPermissionFullAccessConfirmed).toBe(false);
   });
 
   it('downgrades legacy unconfirmed full access and restores confirmed full access defaults', () => {
@@ -92,16 +98,19 @@ describe('aiSettingsStore', () => {
       ['ai.agentPermissionFullAccessConfirmed', 'true'],
     ]));
 
-    useAiSettingsStore.getState().setAgentPermissionMode('requestApproval');
+    useAiSettingsStore.getState().setAgentPermissionMode('plan');
     useAiSettingsStore.getState().setAgentExecutionSurface('boundTerminal');
     useAiSettingsStore.getState().setAgentBusyPreference('steer');
     await flushAiSettingsPreferences();
     expect(tauri.invokeSavePreferences).toHaveBeenCalledWith(expect.arrayContaining([
-      ['ai.agentPermissionMode', '"requestApproval"'],
+      ['ai.agentPermissionMode', '"plan"'],
       ['ai.agentPermissionFullAccessConfirmed', 'false'],
       ['ai.agentExecutionSurface', '"boundTerminal"'],
       ['ai.agentBusyPreference', '"steer"'],
     ]));
+
+    useAiSettingsStore.getState().setAgentPermissionMode('requestApproval');
+    expect(useAiSettingsStore.getState().agentPermissionMode).toBe('autoApproveReadOnly');
   });
 
   it('adds a preset and exposes it as the selected request config', () => {

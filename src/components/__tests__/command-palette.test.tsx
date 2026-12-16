@@ -494,26 +494,39 @@ describe('CommandPalette', () => {
       .toBe('commandPalette.action.exitFocusMode');
   });
 
-  it('toggles AI panel and focus mode from the rendered CommandPalette', async () => {
-    useAiPanelStore.setState({ panelOpenBySection: { workbench: false, terminal: false } });
+  it('opens the AI panel and queues a scoped new session request from the rendered CommandPalette', async () => {
+    useAiPanelStore.setState({
+      panelOpenBySection: { workbench: false, terminal: false },
+      pendingNewSessionScope: null,
+    });
     useFocusStore.setState({ enabled: false });
-    const receivedScopes: Array<string | undefined> = [];
-    const onNewSession = (event: Event): void => {
-      receivedScopes.push((event as CustomEvent<{ scope?: string }>).detail?.scope);
-    };
-    document.addEventListener('shellspan:new-ai-session', onNewSession);
-    try {
-      render(<CommandPalette defaultOpen />);
-      const input = screen.getByRole('textbox');
-      fireEvent.change(input, { target: { value: 'New AI conversation' } });
-      fireEvent.click(screen.getByText('New AI conversation'));
 
-      await waitFor(() => {
-        expect(useAiPanelStore.getState().panelOpenBySection.workbench).toBe(true);
-        expect(receivedScopes).toContain('workbench');
-      });
-    } finally {
-      document.removeEventListener('shellspan:new-ai-session', onNewSession);
-    }
+    render(<CommandPalette defaultOpen />);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'New AI conversation' } });
+    fireEvent.click(screen.getByText('New AI conversation'));
+
+    await waitFor(() => {
+      expect(useAiPanelStore.getState().panelOpenBySection.workbench).toBe(true);
+      expect(useAiPanelStore.getState().pendingNewSessionScope).toBe('workbench');
+    });
+  });
+
+  it('leaves Focus mode and opens the AI panel when toggling AI panel in Focus mode', async () => {
+    useAiPanelStore.setState({
+      panelOpenBySection: { workbench: false, terminal: false },
+      pendingNewSessionScope: null,
+    });
+    useFocusStore.setState({ enabled: true });
+
+    render(<CommandPalette defaultOpen />);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'Toggle AI assistant panel' } });
+    fireEvent.click(screen.getByText('Toggle AI assistant panel'));
+
+    await waitFor(() => {
+      expect(useFocusStore.getState().enabled).toBe(false);
+      expect(useAiPanelStore.getState().panelOpenBySection.workbench).toBe(true);
+    });
   });
 });

@@ -536,10 +536,10 @@ export function useAiSessionController({
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [retryingModelSession, setRetryingModelSession] = useState<string | null>(null);
   const [wakingRetrySession, setWakingRetrySession] = useState<string | null>(null);
-  const [compactingSession, setCompactingSession] = useState<string | null>(null);
+  const [compactingSessions, setCompactingSessions] = useState<ReadonlySet<string>>(() => new Set());
   const modelRetryPending = useRef(false);
   const wakeRetryPending = useRef(false);
-  const compactPending = useRef(false);
+  const compactPendingSessions = useRef<Set<string>>(new Set());
   const settingsPending = useRef(false);
   const currentProviderConfig = useCallback((): AiProviderConfig => {
     const selection = viewRef.current?.snapshot.value.header.modelSelection;
@@ -2533,22 +2533,32 @@ export function useAiSessionController({
     });
   }, [adapter, historicalTargetUnavailable, readOnlySession, t]);
 
-  const compactSession = useCallback(() => {
+  const triggerCompactSession = useCallback((): boolean => {
     const current = viewRef.current;
     const context = submissionContextRef.current;
     if (!current || !adapter.compactSession) {
       toast.info(t('ai.workspace.contextUsage.compactUnavailable'), { id: 'ai-compact-unavailable' });
-      return;
+      return false;
     }
-    if (readOnlySession || historicalTargetUnavailable || current.snapshot.value.header.subagent) return;
+    if (readOnlySession || historicalTargetUnavailable || current.snapshot.value.header.subagent) {
+      toast.info(t('ai.error.compactRequiresIdleSession'), { id: `ai-compact-unavailable:${current.summary.id}` });
+      return false;
+    }
     if (current.status !== 'idle' || current.snapshot.value.ended || current.summary.archived) {
       toast.info(t('ai.error.compactRequiresIdleSession'), { id: `ai-compact-busy:${current.summary.id}` });
-      return;
+      return false;
     }
-    if (compactPending.current) return;
     const sessionId = current.summary.id;
-    compactPending.current = true;
-    setCompactingSession(sessionId);
+    if (compactPendingSessions.current.has(sessionId)) {
+      toast.info(t('ai.error.compactRequiresIdleSession'), { id: `ai-compact-busy:${sessionId}` });
+      return false;
+    }
+    compactPendingSessions.current.add(sessionId);
+    setCompactingSessions((previous) => {
+      const next = new Set(previous);
+      next.add(sessionId);
+      return next;
+    });
     void adapter.compactSession(sessionId).then((updated) => {
       if (!mountedRef.current || submissionContextRef.current !== context || viewRef.current?.summary.id !== sessionId) return;
       viewRef.current = updated;
@@ -2559,10 +2569,22 @@ export function useAiSessionController({
         toast.error(aiErrorMessage(normalizeAiSessionError(error).message, t), { id: `ai-compact-err:${sessionId}` });
       }
     }).finally(() => {
-      compactPending.current = false;
-      if (mountedRef.current) setCompactingSession(null);
+      compactPendingSessions.current.delete(sessionId);
+      if (mountedRef.current) {
+        setCompactingSessions((previous) => {
+          if (!previous.has(sessionId)) return previous;
+          const next = new Set(previous);
+          next.delete(sessionId);
+          return next;
+        });
+      }
     });
+    return true;
   }, [adapter, historicalTargetUnavailable, readOnlySession, t]);
+
+  const compactSession = useCallback((): void => {
+    void triggerCompactSession();
+  }, [triggerCompactSession]);
 
   const waitingForNetworkSessionId = view?.status === 'waiting' && view.statusReason === 'waitingForNetwork'
     ? view.summary.id
@@ -2788,8 +2810,13 @@ export function useAiSessionController({
         return;
       }
       if (!imageDraft.draft?.images.length && composerRef.current.draft.trim() === '/compact') {
-        dispatch({ type: 'draft.changed', value: '' });
-        compactSession();
+        if (triggerCompactSession()) {
+          dispatch({ type: 'draft.changed', value: '' });
+        }
+        return;
+      }
+      if (viewRef.current && compactPendingSessions.current.has(viewRef.current.summary.id)) {
+        toast.info(t('ai.error.compactRequiresIdleSession'), { id: `ai-compact-busy:${viewRef.current.summary.id}` });
         return;
       }
       if (imageDraft.draft?.images.length) {
@@ -2877,7 +2904,11 @@ export function useAiSessionController({
       const content = input.content.trim();
       if (!content) return;
       if (content === '/compact') {
-        compactSession();
+        triggerCompactSession();
+        return;
+      }
+      if (viewRef.current && compactPendingSessions.current.has(viewRef.current.summary.id)) {
+        toast.info(t('ai.error.compactRequiresIdleSession'), { id: `ai-compact-busy:${viewRef.current.summary.id}` });
         return;
       }
       if (terminalSessionRestoring || sandboxChecking || sandboxUnavailableReason || focusCommandsUnavailable || needsDirectFallback
@@ -2974,7 +3005,7 @@ export function useAiSessionController({
     retryingModel: retryingModelSession === view?.summary.id,
     wakingRetry: wakingRetrySession === view?.summary.id,
     wakeRetry,
-    compacting: compactingSession === view?.summary.id,
+    compacting: view?.summary.id !== undefined && compactingSessions.has(view.summary.id),
     compactSession,
     retryModel: (turnId) => {
       const current = viewRef.current;

@@ -15,6 +15,7 @@ import type { AiSessionView, AiSubmitReceipt } from '@/lib/ai/session-adapter';
 import { initI18n, t } from '@/locales';
 import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
 import { useAiDraftStore } from '@/stores/aiDraftStore';
+import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { useAppStore } from '@/stores/appStore';
 import { useFocusStore } from '@/stores/focusStore';
@@ -3110,7 +3111,7 @@ describe('Queue mutation controller', () => {
     await waitFor(() => expect(result.current.view?.summary.id).toBe('agent-a'));
   });
 
-  it('intercepts /compact locally via adapter.compactSession and handles shellspan:new-ai-session', async () => {
+  it('intercepts /compact locally, blocks concurrent submissions while compacting, and preserves draft when busy', async () => {
     connectedTerminal('terminal-1');
     const base = runningAgentView('agent-compact-1', 'terminal-1');
     const idleView: AiSessionView = {
@@ -3134,7 +3135,10 @@ describe('Queue mutation controller', () => {
       mode: 'nextTurn' as const,
       revision: 2,
     }));
-    const compactSession = vi.fn(async () => compactedView);
+    let resolveCompact!: (view: AiSessionView) => void;
+    const compactSession = vi.fn(() => new Promise<AiSessionView>((resolve) => {
+      resolveCompact = resolve;
+    }));
     const agent = adapter({
       list: vi.fn(async () => ({ sessions: [idleView.summary] })),
       open: vi.fn(async () => idleView),
@@ -3153,8 +3157,67 @@ describe('Queue mutation controller', () => {
     });
 
     await waitFor(() => expect(compactSession).toHaveBeenCalledWith('agent-compact-1'));
-    expect(submit).not.toHaveBeenCalled();
+    expect(result.current.compacting).toBe(true);
     expect(result.current.composer.draft).toBe('');
+
+    // Submitting a normal message or another /compact while compacting must not dispatch.
+    act(() => {
+      result.current.setDraft('concurrent prompt');
+    });
+    act(() => {
+      result.current.submit('keyboard');
+    });
+    expect(submit).not.toHaveBeenCalled();
+    expect(result.current.composer.draft).toBe('concurrent prompt');
+
+    act(() => {
+      result.current.setDraft('/compact');
+    });
+    act(() => {
+      result.current.submit('keyboard');
+    });
+    expect(compactSession).toHaveBeenCalledTimes(1);
+    expect(result.current.composer.draft).toBe('/compact');
+
+    act(() => {
+      resolveCompact(compactedView);
+    });
+    await waitFor(() => expect(result.current.compacting).toBe(false));
     await waitFor(() => expect(result.current.view?.contextUsage?.afterCompaction).toBe(true));
+  });
+
+  it('starts a new session via AiWorkspaceController on store requestNewSession and shellspan:new-ai-session event', async () => {
+    connectedTerminal('terminal-1');
+    const view = runningAgentView('agent-reset-1', 'terminal-1');
+    const agent = adapter({
+      list: vi.fn(async () => ({ sessions: [view.summary] })),
+      open: vi.fn(async () => view),
+    });
+
+    useAiPanelStore.setState({ pendingNewSessionScope: null });
+    render(<AiWorkspaceController scope="terminal" adapter={agent} />);
+    await waitFor(() => expect(useAiPanelStore.getState().activeSessionByScope.terminal).toBe('agent-reset-1'));
+
+    act(() => {
+      useAiPanelStore.getState().requestNewSession('terminal');
+    });
+    await waitFor(() => expect(useAiPanelStore.getState().activeSessionByScope.terminal).toBeNull());
+    expect(useAiPanelStore.getState().pendingNewSessionScope).toBeNull();
+
+    // Re-open and also verify the legacy custom event remains scoped.
+    act(() => {
+      useAiPanelStore.getState().requestOpenSession('agent-reset-1');
+    });
+    await waitFor(() => expect(useAiPanelStore.getState().activeSessionByScope.terminal).toBe('agent-reset-1'));
+
+    act(() => {
+      document.dispatchEvent(new CustomEvent('shellspan:new-ai-session', { detail: { scope: 'workbench' } }));
+    });
+    expect(useAiPanelStore.getState().activeSessionByScope.terminal).toBe('agent-reset-1');
+
+    act(() => {
+      document.dispatchEvent(new CustomEvent('shellspan:new-ai-session', { detail: { scope: 'terminal' } }));
+    });
+    await waitFor(() => expect(useAiPanelStore.getState().activeSessionByScope.terminal).toBeNull());
   });
 });

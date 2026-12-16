@@ -76,6 +76,15 @@ export function AiWorkspaceController({
       }
     };
   }, [scope, focusMode, displayedSessionId]);
+  const pendingNewSessionScope = useAiPanelStore((state) => state.pendingNewSessionScope);
+  useEffect(() => {
+    if (!active) return;
+    const myScope = focusMode ? 'focus' : scope;
+    if (pendingNewSessionScope === myScope) {
+      useAiPanelStore.getState().consumePendingNewSession(myScope);
+      controller.newSession();
+    }
+  }, [active, controller.newSession, focusMode, pendingNewSessionScope, scope]);
   useEffect(() => {
     if (!active) return;
     const myScope = focusMode ? 'focus' : scope;

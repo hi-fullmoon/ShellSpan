@@ -228,7 +228,14 @@ export function buildCommandPaletteItems({
         if (toggleAiPanel) {
           toggleAiPanel();
         } else {
-          useAiPanelStore.getState().toggleOpen();
+          const focus = useFocusStore.getState();
+          const section = useAppStore.getState().activeSection === 'terminal' ? 'terminal' : 'workbench';
+          if (focus.enabled) {
+            focus.leave();
+            useAiPanelStore.getState().setOpen(true, section);
+          } else {
+            useAiPanelStore.getState().toggleOpen(section);
+          }
         }
       },
     },
@@ -241,9 +248,12 @@ export function buildCommandPaletteItems({
       run: () => {
         if (newAiSession) {
           newAiSession();
+        } else if (useFocusStore.getState().enabled) {
+          useAiPanelStore.getState().requestNewSession('focus');
         } else {
-          useAiPanelStore.getState().setOpen(true);
-          document.dispatchEvent(new CustomEvent('shellspan:new-ai-session'));
+          const section = useAppStore.getState().activeSection === 'terminal' ? 'terminal' : 'workbench';
+          useAiPanelStore.getState().setOpen(true, section);
+          useAiPanelStore.getState().requestNewSession(section);
         }
       },
     },
@@ -624,7 +634,19 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
       recordingBusy,
       focusEnabled,
       toggleAiPanel: () => {
+        const focus = useFocusStore.getState();
         const section = activeSection === 'terminal' ? 'terminal' : 'workbench';
+        if (focus.enabled) {
+          focus.leave();
+          if (activeSection !== 'terminal' && activeSection !== 'workbench') {
+            dispatchAppAction(
+              { type: 'navigateSection', section },
+              { source: 'palette' },
+            );
+          }
+          useAiPanelStore.getState().setOpen(true, section);
+          return;
+        }
         if (activeSection !== 'terminal' && activeSection !== 'workbench') {
           dispatchAppAction(
             { type: 'navigateSection', section },
@@ -637,9 +659,7 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
       },
       newAiSession: () => {
         if (useFocusStore.getState().enabled) {
-          document.dispatchEvent(new CustomEvent('shellspan:new-ai-session', {
-            detail: { scope: 'focus' },
-          }));
+          useAiPanelStore.getState().requestNewSession('focus');
           return;
         }
         const section = activeSection === 'terminal' ? 'terminal' : 'workbench';
@@ -650,9 +670,7 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
           );
         }
         useAiPanelStore.getState().setOpen(true, section);
-        requestAnimationFrame(() => document.dispatchEvent(new CustomEvent('shellspan:new-ai-session', {
-          detail: { scope: section },
-        })));
+        useAiPanelStore.getState().requestNewSession(section);
       },
       toggleFocusMode: () => {
         const focus = useFocusStore.getState();

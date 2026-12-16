@@ -190,7 +190,7 @@ export function AiContextMeter({
                 </dt>
                 <dd className="m-0 whitespace-nowrap text-xs leading-4 font-medium">
                   {formatTokens(usage.requestBudget.compactionThresholdTokens)}
-                  {` (${thresholdPercent}%)`}
+                  {thresholdPercent !== null ? ` (${thresholdPercent}%)` : null}
                 </dd>
               </dl>
               {compactButton}
@@ -201,7 +201,7 @@ export function AiContextMeter({
                 <dt>{t('ai.workspace.contextUsage.compactionThreshold')}</dt>
                 <dd className="m-0 whitespace-nowrap">
                   {formatTokens(usage.requestBudget.compactionThresholdTokens)}
-                  {` (${thresholdPercent}%)`}
+                  {thresholdPercent !== null ? ` (${thresholdPercent}%)` : null}
                 </dd>
               </div>
             </dl>

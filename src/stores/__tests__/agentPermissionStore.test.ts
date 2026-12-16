@@ -32,13 +32,13 @@ describe('connection-instance Agent permissions', () => {
   });
 
   it('restores persisted settings defaults while keeping composer permission overrides terminal-scoped', () => {
-    useAiSettingsStore.getState().setAgentPermissionMode('requestApproval');
+    useAiSettingsStore.getState().setAgentPermissionMode('plan');
     connectSession('session-before');
     useAgentPermissionStore.getState().setMode('session-before', 'autoApproveReadOnly');
     useAgentPermissionStore.getState().setMode('session-before', 'fullAccess');
     useAiSettingsStore.getState().setAgentExecutionSurface('boundTerminal');
     const settings = useAiSettingsStore.getState();
-    expect(settings.agentPermissionMode).toBe('requestApproval');
+    expect(settings.agentPermissionMode).toBe('plan');
     const saved: [string, string][] = [
       ['ai.agentPermissionMode', JSON.stringify(settings.agentPermissionMode)],
       ['ai.agentPermissionFullAccessConfirmed', JSON.stringify(settings.agentPermissionFullAccessConfirmed)],
@@ -48,7 +48,7 @@ describe('connection-instance Agent permissions', () => {
     useAgentPermissionStore.setState(initialPermissionState, true);
     useAiSettingsStore.setState(parseAiPreferences(saved));
     connectSession('session-after');
-    expect(useAgentPermissionStore.getState().getMode('session-after')).toBe('requestApproval');
+    expect(useAgentPermissionStore.getState().getMode('session-after')).toBe('plan');
     expect(useAgentPermissionStore.getState().getBinding('session-after')).toBeUndefined();
     expect(useAiSettingsStore.getState().agentExecutionSurface).toBe('boundTerminal');
   });

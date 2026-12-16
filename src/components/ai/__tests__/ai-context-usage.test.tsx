@@ -94,3 +94,31 @@ it.each(['zh-CN', 'en-US'] as const)('renders manual compact action and handles 
   expect(loadingButton).toBeDisabled();
   expect(loadingButton).toHaveAttribute('aria-busy', 'true');
 });
+
+it('omits threshold percentage when compactionThresholdTokens is zero instead of rendering null%', async () => {
+  useAppStore.setState({ locale: 'en-US' });
+  await initI18n('en-US');
+  const user = userEvent.setup();
+  render(
+    <AiContextMeter
+      usage={{
+        source: 'estimated',
+        usedTokens: 1_000,
+        contextWindow: 128_000,
+        requestBudget: {
+          outputTokens: 4_096,
+          safetyTokens: 2_048,
+          usableInputTokens: 120_000,
+          compactionThresholdTokens: 0,
+          compactionTargetTokens: 0,
+        },
+      }}
+      onCompact={vi.fn()}
+    />,
+  );
+
+  await user.click(screen.getByRole('button'));
+  const dialog = screen.getByRole('dialog');
+  expect(dialog).not.toHaveTextContent('null%');
+  expect(dialog.querySelector('[data-slot="ai-context-budget"] dd')).toHaveTextContent(/^0$/);
+});
