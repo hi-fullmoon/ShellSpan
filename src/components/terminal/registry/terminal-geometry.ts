@@ -170,6 +170,7 @@ export function createTerminalResizeHandler(
   container: HTMLElement,
   onResize: (cols: number, rows: number) => void,
   isSuspended?: () => boolean,
+  onBeforeResize?: () => (() => void) | void,
 ) {
   let frame: number | undefined;
   const cancel = () => {
@@ -199,10 +200,16 @@ export function createTerminalResizeHandler(
       // Layout may have changed before ResizeObserver delivers its next callback.
       const latest = measure();
       if (!latest || (latest.cols === terminal.cols && latest.rows === terminal.rows)) return;
+      const previousCols = terminal.cols;
+      const previousRows = terminal.rows;
+      const commitBeforeResize = onBeforeResize?.();
       try {
         terminal.resize(latest.cols, latest.rows);
       } catch {
         return;
+      }
+      if (terminal.cols !== previousCols || terminal.rows !== previousRows) {
+        commitBeforeResize?.();
       }
       onResize(terminal.cols, terminal.rows);
     });

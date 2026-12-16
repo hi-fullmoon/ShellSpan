@@ -255,6 +255,116 @@ describe('terminalRegistry', () => {
     controller.dispose();
   });
 
+  it('frees the pending slot synchronously when superseding a stalled wait so rapid resize retries are not dropped', async () => {
+    const ipc = await import('@/lib/ipc/tauri');
+    vi.mocked(ipc.invokeRespondTerminalPromptOrigin).mockClear();
+    useTerminalStore.getState().addSession({sessionId: 'origin-rapid-retry', title: 'owned', host: 'local', port: 0, username: 'test', terminalSessionId: 'origin-rapid-terminal', terminalGeneration: 10});
+    const controller = createController('origin-rapid-retry', {transportKind: 'windowsConPty', inputMode: 'native-inline', nativeDisplayBinding: {
+      protocol: 'shellspan.native-input', inputMode: 'native-inline', oscIdentifier: 1337,
+      enterPayload: 'SetUserVar=ShellSpanNativeInput=MQ==', exitPayload: 'SetUserVar=ShellSpanNativeInput=MA==',
+      unicodeVersion: '15-graphemes', unicodeScope: 'session', ownedReflowCursorLine: false,
+    }});
+    await controller.whenOutputReady();
+    await new Promise<void>(resolve => controller.terminal.write('PS> ', resolve));
+    const calls = vi.mocked(ipc.listenToTerminalPromptOrigin).mock.calls;
+    const callback = calls[calls.length - 1]?.[0];expect(callback).toBeDefined();
+    const base = {sessionId: 'origin-rapid-retry', terminalSessionId: 'origin-rapid-terminal', terminalGeneration: 10, timeoutMs: 250};
+    callback?.({event: 'terminal-prompt-origin-request', id: 1, payload: {
+      ...base, requestId: 'retry-1', requestIndex: 1,
+      geometry: {columns: controller.terminal.cols + 20, rows: controller.terminal.rows,
+        cursorX: controller.terminal.buffer.active.cursorX, cursorY: controller.terminal.buffer.active.cursorY},
+    }});
+    await act(async () => {await new Promise(resolve => setTimeout(resolve, 20));});
+    // Two rapid retries arrive before retry-1's microtask cleanup runs.
+    callback?.({event: 'terminal-prompt-origin-request', id: 2, payload: {
+      ...base, requestId: 'retry-2', requestIndex: 2,
+      geometry: {columns: controller.terminal.cols + 10, rows: controller.terminal.rows,
+        cursorX: controller.terminal.buffer.active.cursorX, cursorY: controller.terminal.buffer.active.cursorY},
+    }});
+    callback?.({event: 'terminal-prompt-origin-request', id: 3, payload: {
+      ...base, requestId: 'retry-3', requestIndex: 3, timeoutMs: 8000,
+      geometry: {columns: controller.terminal.cols, rows: controller.terminal.rows,
+        cursorX: controller.terminal.buffer.active.cursorX, cursorY: controller.terminal.buffer.active.cursorY},
+    }});
+    await vi.waitFor(() => expect(ipc.invokeRespondTerminalPromptOrigin).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(ipc.invokeRespondTerminalPromptOrigin).mock.calls[0][0].requestId).toBe('retry-3');
+    controller.dispose();
+  });
+
+  it('answers an in-flight pre-resize prompt origin request from the captured pre-resize snapshot after fit resizes xterm', async () => {
+    const ipc = await import('@/lib/ipc/tauri');
+    vi.mocked(ipc.invokeRespondTerminalPromptOrigin).mockClear();
+    useTerminalStore.getState().addSession({sessionId: 'origin-resize-snap', title: 'owned', host: 'local', port: 0, username: 'test', terminalSessionId: 'origin-resize-terminal', terminalGeneration: 11});
+    const controller = createController('origin-resize-snap', {transportKind: 'windowsConPty', inputMode: 'native-inline', nativeDisplayBinding: {
+      protocol: 'shellspan.native-input', inputMode: 'native-inline', oscIdentifier: 1337,
+      enterPayload: 'SetUserVar=ShellSpanNativeInput=MQ==', exitPayload: 'SetUserVar=ShellSpanNativeInput=MA==',
+      unicodeVersion: '15-graphemes', unicodeScope: 'session', ownedReflowCursorLine: false,
+    }});
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    controller.attach(host);
+    await controller.whenOutputReady();
+    controller.terminal.resize(90, 30);
+    await new Promise<void>(resolve => controller.terminal.write('PS 界> ', resolve));
+    const preCols = controller.terminal.cols;
+    const preRows = controller.terminal.rows;
+    const preX = controller.terminal.buffer.active.cursorX;
+    const preY = controller.terminal.buffer.active.cursorY;
+    const proposeSpy = vi.spyOn(controller.fitAddon, 'proposeDimensions').mockReturnValue({cols: 119, rows: 49});
+    const fitSpy = vi.spyOn(controller.fitAddon, 'fit').mockImplementation(() => {
+      controller.terminal.resize(119, 49);
+    });
+    try {
+      controller.fit();
+      expect(controller.terminal.cols).toBe(119);
+      expect(controller.terminal.rows).toBe(49);
+      const calls = vi.mocked(ipc.listenToTerminalPromptOrigin).mock.calls;
+      const callback = calls[calls.length - 1]?.[0];
+      expect(callback).toBeDefined();
+      // Mismatched cursorY must not consume the pre-resize snapshot.
+      callback?.({event: 'terminal-prompt-origin-request', id: 1, payload: {
+        sessionId: 'origin-resize-snap', terminalSessionId: 'origin-resize-terminal', terminalGeneration: 11,
+        requestId: 'wrong-cursor-origin', requestIndex: 1, timeoutMs: 100,
+        geometry: {columns: preCols, rows: preRows, cursorX: preX, cursorY: preY + 1},
+      }});
+      await act(async () => {await new Promise(resolve => setTimeout(resolve, 25));});
+      expect(ipc.invokeRespondTerminalPromptOrigin).not.toHaveBeenCalled();
+      // Exact pre-resize geometry/cursor matches the captured pre-resize snapshot.
+      callback?.({event: 'terminal-prompt-origin-request', id: 2, payload: {
+        sessionId: 'origin-resize-snap', terminalSessionId: 'origin-resize-terminal', terminalGeneration: 11,
+        requestId: 'pre-resize-origin', requestIndex: 2, timeoutMs: 250,
+        geometry: {columns: preCols, rows: preRows, cursorX: preX, cursorY: preY},
+      }});
+      await vi.waitFor(() => expect(ipc.invokeRespondTerminalPromptOrigin).toHaveBeenCalledTimes(1));
+      expect(vi.mocked(ipc.invokeRespondTerminalPromptOrigin).mock.calls[0][0].requestId).toBe('pre-resize-origin');
+      expect(vi.mocked(ipc.invokeRespondTerminalPromptOrigin).mock.calls[0][1]).toEqual({
+        requestId: 2, columns: preCols, rows: preRows, cursorX: preX, cursorY: preY,
+        cellWidths: [1, 1, 1, 2, 1, 1], wrapPending: false,
+      });
+      // Submitting a line break invalidates any newly captured pre-resize snapshot.
+      const midCols = controller.terminal.cols;
+      const midRows = controller.terminal.rows;
+      const midX = controller.terminal.buffer.active.cursorX;
+      const midY = controller.terminal.buffer.active.cursorY;
+      proposeSpy.mockReturnValue({cols: 140, rows: 55});
+      fitSpy.mockImplementation(() => {controller.terminal.resize(140, 55);});
+      controller.fit();
+      await controller.writeUserInput('\r');
+      callback?.({event: 'terminal-prompt-origin-request', id: 3, payload: {
+        sessionId: 'origin-resize-snap', terminalSessionId: 'origin-resize-terminal', terminalGeneration: 11,
+        requestId: 'post-enter-stale-origin', requestIndex: 3, timeoutMs: 80,
+        geometry: {columns: midCols, rows: midRows, cursorX: midX, cursorY: midY},
+      }});
+      await act(async () => {await new Promise(resolve => setTimeout(resolve, 100));});
+      expect(ipc.invokeRespondTerminalPromptOrigin).toHaveBeenCalledTimes(1);
+    } finally {
+      proposeSpy.mockRestore();
+      fitSpy.mockRestore();
+      controller.dispose();
+      host.remove();
+    }
+  });
+
   it.each([47, 199])('keeps the native prompt cursor at width %i when rejected input produces deduplicated feedback', async columns => {
     const ipc = await import('@/lib/ipc/tauri');
     const controller = createController(`origin-write-feedback-${columns}`, {transportKind: 'windowsConPty', inputMode: 'native-inline'});

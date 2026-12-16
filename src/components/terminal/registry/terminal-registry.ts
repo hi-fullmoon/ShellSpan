@@ -16,7 +16,7 @@ import { installTerminalCommandDecorations } from './terminal-command-decoration
 import { attachNativeInputDisplay, type NativeInputDisplayController } from '@/lib/terminal/native-input-display';
 import { createPartialLinePromptWriter, type PartialLinePromptWriter } from '@/lib/terminal/partial-line-prompt';
 import { attachRawInputDisplay } from '@/lib/terminal/raw-input-display';
-import { observeNativePromptOrigin } from '@/lib/terminal/native-prompt-origin';
+import { observeNativePromptOrigin, type NativePromptOriginObservation } from '@/lib/terminal/native-prompt-origin';
 import { terminalInputReadiness } from '../terminal-input-readiness';
 import { TerminalSearchAddon } from '../terminal-search-addon';
 import { useToastStore } from '@/stores/toastStore';
@@ -160,6 +160,15 @@ const OUTPUT_RESUME_LOW_WATERMARK = 128 * 1024;
 const OUTPUT_RESUME_RETRY_BASE_MS = 250;
 const OUTPUT_RESUME_RETRY_MAX_MS = 2000;
 const MAX_LIVE_WEBGL_ADDONS = 6;
+const MAX_PRE_RESIZE_ORIGIN_SNAPSHOTS = 4;
+const PRE_RESIZE_ORIGIN_TTL_MS = 2_000;
+
+interface PreResizeOriginSnapshot {
+  readonly terminalSessionId: string;
+  readonly terminalGeneration: number;
+  readonly observation: NativePromptOriginObservation;
+  readonly capturedAt: number;
+}
 
 type WebglAddonInstance = import('@xterm/addon-webgl').WebglAddon;
 type WebglAddonConstructor = new (preserveDrawingBuffer?: boolean) => WebglAddonInstance;
@@ -262,8 +271,10 @@ class TerminalControllerImpl implements TerminalController {
   private originUnlisten?: () => void;
   private readonly originPending = new Set<string>();
   private readonly originWaitCancelers = new Set<() => void>();
-  private originWaitingRequest?: { requestIndex: number; cancel: () => void };
+  private originWaitingRequest?: { requestId: string; requestIndex: number; cancel: () => void };
+  private originHighestRequestIndex = 0;
   private originTail: Promise<void> = Promise.resolve();
+  private originPreResizeSnapshots: PreResizeOriginSnapshot[] = [];
   private readonly removeFromRegistry: (sessionId: string) => void;
   sessionId: string;
   terminal: Terminal;
@@ -738,7 +749,7 @@ class TerminalControllerImpl implements TerminalController {
 
   private clearListeners(): number {
     this.listenerGeneration += 1;
-    this.originUnlisten?.();this.originUnlisten = undefined;this.originPending.clear();this.originWaitingRequest = undefined;this.originTail = Promise.resolve();
+    this.originUnlisten?.();this.originUnlisten = undefined;this.originPending.clear();this.originWaitingRequest = undefined;this.originHighestRequestIndex = 0;this.originTail = Promise.resolve();this.originPreResizeSnapshots = [];
     for (const cancel of [...this.originWaitCancelers]) cancel();
     this.originWaitCancelers.clear();
     this.unlisten.data?.();
@@ -1148,7 +1159,13 @@ class TerminalControllerImpl implements TerminalController {
     this.updateElementStyles();
 
     try {
+      const previousCols = this.terminal.cols;
+      const previousRows = this.terminal.rows;
+      const preResize = this.snapshotOriginObservation();
       this.fitAddon.fit();
+      if (this.terminal.cols !== previousCols || this.terminal.rows !== previousRows) {
+        this.recordPreResizeOriginSnapshot(preResize);
+      }
     } catch {
       // fit() can fail without a measurable container; harmless.
     }
@@ -1158,6 +1175,10 @@ class TerminalControllerImpl implements TerminalController {
         this.terminal, this.fitAddon, this.container,
         (cols, rows) => this.sendResize(cols, rows),
         this.isResizeSuspended,
+        () => {
+          const preResize = this.snapshotOriginObservation();
+          return () => this.recordPreResizeOriginSnapshot(preResize);
+        },
       );
       this.resizeObserver = new ResizeObserver(this.resizeHandler.schedule);
       this.resizeObserver.observe(this.container);
@@ -1285,8 +1306,12 @@ class TerminalControllerImpl implements TerminalController {
       try {
         const proposed = this.fitAddon.proposeDimensions();
         if (!proposed || proposed.cols !== previousCols || proposed.rows !== previousRows) {
+          const preResize = this.snapshotOriginObservation();
           this.fitAddon.fit();
           dimensionsChanged = this.terminal.cols !== previousCols || this.terminal.rows !== previousRows;
+          if (dimensionsChanged) {
+            this.recordPreResizeOriginSnapshot(preResize);
+          }
         }
       } catch {
         // The host can still be unmeasurable during a section transition.
@@ -1408,6 +1433,60 @@ class TerminalControllerImpl implements TerminalController {
     return true;
   }
 
+  private snapshotOriginObservation(): PreResizeOriginSnapshot | undefined {
+    if (this.disposed || !this.originEligible) return undefined;
+    const session = useTerminalStore.getState().sessions.find(value => value.sessionId === this.sessionId);
+    if (!session?.terminalSessionId || session.terminalGeneration === undefined) return undefined;
+    const buffer = this.terminal.buffer.active;
+    if (buffer.type !== 'normal' || this.terminal.cols < 1 || this.terminal.rows < 1) return undefined;
+    const cursorX = Math.min(buffer.cursorX, this.terminal.cols - 1);
+    const observation = observeNativePromptOrigin(this.terminal, {
+      requestId: 1,
+      columns: this.terminal.cols,
+      rows: this.terminal.rows,
+      cursorX,
+      cursorY: buffer.cursorY,
+    });
+    if (!observation) return undefined;
+    return {
+      terminalSessionId: session.terminalSessionId,
+      terminalGeneration: session.terminalGeneration,
+      observation,
+      capturedAt: Date.now(),
+    };
+  }
+
+  private recordPreResizeOriginSnapshot(snapshot: PreResizeOriginSnapshot | undefined): void {
+    if (!snapshot || this.disposed || !this.originEligible) return;
+    const now = snapshot.capturedAt;
+    this.originPreResizeSnapshots = this.originPreResizeSnapshots
+      .filter(entry => now - entry.capturedAt <= PRE_RESIZE_ORIGIN_TTL_MS
+        && !(entry.terminalSessionId === snapshot.terminalSessionId
+          && entry.terminalGeneration === snapshot.terminalGeneration
+          && entry.observation.columns === snapshot.observation.columns
+          && entry.observation.rows === snapshot.observation.rows))
+      .slice(-(MAX_PRE_RESIZE_ORIGIN_SNAPSHOTS - 1));
+    this.originPreResizeSnapshots.push(snapshot);
+  }
+
+  private takePreResizeOriginSnapshot(request: TerminalPromptOriginRequest): NativePromptOriginObservation | undefined {
+    const now = Date.now();
+    this.originPreResizeSnapshots = this.originPreResizeSnapshots.filter(
+      entry => now - entry.capturedAt <= PRE_RESIZE_ORIGIN_TTL_MS,
+    );
+    const index = this.originPreResizeSnapshots.findIndex(entry =>
+      entry.terminalSessionId === request.terminalSessionId
+      && entry.terminalGeneration === request.terminalGeneration
+      && entry.observation.columns === request.geometry.columns
+      && entry.observation.rows === request.geometry.rows
+      && entry.observation.cursorX === request.geometry.cursorX
+      && entry.observation.cursorY === request.geometry.cursorY,
+    );
+    if (index < 0) return undefined;
+    const [matched] = this.originPreResizeSnapshots.splice(index, 1);
+    return { ...matched.observation, requestId: request.requestIndex };
+  }
+
   private async answerPromptOrigin(request: TerminalPromptOriginRequest, sessionId: string, generation: number): Promise<void> {
     const current = () => {
       const session = useTerminalStore.getState().sessions.find(value => value.sessionId === sessionId);
@@ -1419,10 +1498,16 @@ class TerminalControllerImpl implements TerminalController {
       || request.timeoutMs < 1 || request.timeoutMs > 10_000 || !request.geometry
       || !Number.isSafeInteger(request.requestIndex) || request.requestIndex < 1 || request.requestIndex > 0x7fffffff
       || typeof request.requestId !== 'string' || request.requestId.length > 128
-      || !current() || this.originPending.has(request.requestId) || this.originPending.size >= 2) return;
+      || !current() || this.originPending.has(request.requestId)
+      || request.requestIndex < this.originHighestRequestIndex) return;
     if (this.originWaitingRequest && request.requestIndex > this.originWaitingRequest.requestIndex) {
-      this.originWaitingRequest.cancel();
+      const superseded = this.originWaitingRequest;
+      this.originWaitingRequest = undefined;
+      this.originPending.delete(superseded.requestId);
+      superseded.cancel();
     }
+    if (this.originPending.size >= 2) return;
+    this.originHighestRequestIndex = Math.max(this.originHighestRequestIndex, request.requestIndex);
     this.originPending.add(request.requestId);
     const end = Date.now() + request.timeoutMs;
     // The transport can emit its next request before the IPC acknowledgement
@@ -1433,7 +1518,8 @@ class TerminalControllerImpl implements TerminalController {
     this.originTail = new Promise<void>(resolve => {release = resolve;});
     try {
       await previous;
-      while (current() && Date.now() < end) {
+      let timedOut = false;
+      while (current() && Date.now() < end && request.requestIndex >= this.originHighestRequestIndex) {
         const drained = await new Promise<boolean>(resolve => {
           let settled = false;
           const finish = (value: boolean) => {
@@ -1445,17 +1531,28 @@ class TerminalControllerImpl implements TerminalController {
             resolve(value);
           };
           const cancel = () => finish(false);
-          const timer = setTimeout(cancel, Math.max(1, end - Date.now()));
+          const timer = setTimeout(() => {
+            timedOut = true;
+            finish(false);
+          }, Math.max(1, end - Date.now()));
           this.originWaitCancelers.add(cancel);
-          this.originWaitingRequest = { requestIndex: request.requestIndex, cancel };
+          this.originWaitingRequest = { requestId: request.requestId, requestIndex: request.requestIndex, cancel };
           this.terminalWriter.write('', () => finish(true));
         });
-        if (!drained) return;
+        if (!drained) break;
         if (!current()) return;
         const observation = observeNativePromptOrigin(this.terminal, {...request.geometry, requestId: request.requestIndex});
         if (observation) {
+          this.originPreResizeSnapshots = [];
           await invokeRespondTerminalPromptOrigin(request, observation);
           return;
+        }
+        if (this.terminal.cols !== request.geometry.columns || this.terminal.rows !== request.geometry.rows) {
+          const preResizeObservation = this.takePreResizeOriginSnapshot(request);
+          if (preResizeObservation) {
+            await invokeRespondTerminalPromptOrigin(request, preResizeObservation);
+            return;
+          }
         }
         const progressed = await new Promise<boolean>(resolve => {
           let settled = false;
@@ -1470,16 +1567,32 @@ class TerminalControllerImpl implements TerminalController {
             resolve(value);
           };
           const cancel = () => finish(false);
-          const timer = setTimeout(cancel, Math.max(1, end - Date.now()));
+          const timer = setTimeout(() => {
+            timedOut = true;
+            finish(false);
+          }, Math.max(1, end - Date.now()));
           this.originWaitCancelers.add(cancel);
-          this.originWaitingRequest = { requestIndex: request.requestIndex, cancel };
+          this.originWaitingRequest = { requestId: request.requestId, requestIndex: request.requestIndex, cancel };
           disposables.push(
             this.terminal.onWriteParsed(() => finish(true)),
             this.terminal.onCursorMove(() => finish(true)),
             this.terminal.onResize(() => finish(true)),
           );
         });
-        if (!progressed) return;
+        if (!progressed) break;
+      }
+      const geometryMatched = this.terminal.cols === request.geometry.columns && this.terminal.rows === request.geometry.rows;
+      if (current() && timedOut) {
+        const buffer = this.terminal.buffer.active;
+        const message =
+          `Display origin observation timed out session_id=${sessionId} request_index=${request.requestIndex} `
+          + `requested=${request.geometry.columns}x${request.geometry.rows}@${request.geometry.cursorX},${request.geometry.cursorY} `
+          + `actual=${this.terminal.cols}x${this.terminal.rows}@${buffer.cursorX},${buffer.cursorY} buffer=${buffer.type}`;
+        if (geometryMatched || request.timeoutMs > 500) {
+          logger.warn(message);
+        } else {
+          logger.debug(message);
+        }
       }
     } catch (error) {
       if (current()) logger.warn('Display origin observation could not be delivered', error);
@@ -1511,6 +1624,7 @@ class TerminalControllerImpl implements TerminalController {
     if (session?.foregroundHandoffActive) return this.writeInput(data).then(() => true);
     this.reconcileSubmittedContinuation();
     if (/[\r\n\u0003]/.test(data)) {
+      this.originPreResizeSnapshots = [];
       // Do not parse shell syntax to decide whether Enter completed a command.
       // Only a newer, trusted prompt event confirms that no accepted
       // continuation lines remain. Ctrl+U and ordinary PTY output cannot do so.
@@ -1530,6 +1644,9 @@ class TerminalControllerImpl implements TerminalController {
       return Promise.resolve(false);
     }
     if (!this.canWriteUserInput()) return Promise.resolve(false);
+    if (bytes.some(byte => byte === 0x0d || byte === 0x0a || byte === 0x03)) {
+      this.originPreResizeSnapshots = [];
+    }
     const written = invokeWriteSessionBytes(this.sessionId, bytes).then(() => true);
     if (broadcast) this.broadcastInput((target) => target.writeUserBinaryInput(bytes));
     return written;
@@ -1812,7 +1929,11 @@ class TerminalControllerImpl implements TerminalController {
       const previousCols = this.terminal.cols;
       const previousRows = this.terminal.rows;
       try {
+        const preResize = this.snapshotOriginObservation();
         this.fitAddon.fit();
+        if (this.terminal.cols !== previousCols || this.terminal.rows !== previousRows) {
+          this.recordPreResizeOriginSnapshot(preResize);
+        }
       } catch {
         // The host can briefly be unmeasurable while switching sections.
       }
