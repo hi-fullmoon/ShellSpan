@@ -33,7 +33,7 @@ export const UpdateRestartDialog: React.FC<UpdateRestartDialogProps> = ({
   const { t } = useI18n();
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next) onLater(); }}>
+    <Dialog open={open} disablePointerDismissal onOpenChange={(next) => { if (!next) onLater(); }}>
       <CompactDialogContent className="max-w-sm" showCloseButton={false}>
         <CompactDialogHeader
           title={t('update.restartDialog.title')}

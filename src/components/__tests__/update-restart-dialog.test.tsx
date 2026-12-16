@@ -64,4 +64,30 @@ describe('UpdateRestartDialog', () => {
 
     expect(screen.getByText('update.restartDialog.activePortForwardWarning')).toBeInTheDocument();
   });
+
+  it('ignores backdrop clicks while still allowing Escape to defer', () => {
+    const onLater = vi.fn();
+
+    render(
+      <UpdateRestartDialog
+        open
+        version="2.1.0"
+        hasActiveSessions={false}
+        activeTransferCount={0}
+        activePortForwardCount={0}
+        onInstallNow={vi.fn()}
+        onLater={onLater}
+      />,
+    );
+
+    const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay!);
+    fireEvent.mouseDown(overlay!);
+    fireEvent.click(overlay!);
+    expect(onLater).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onLater).toHaveBeenCalledTimes(1);
+  });
 });
