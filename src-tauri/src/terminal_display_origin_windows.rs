@@ -126,12 +126,21 @@ fn serve(
                 registry.cancel(&binding, &request.request_id);
                 return Err("TERMINAL_DISPLAY_ORIGIN_UNAVAILABLE".into());
             }
-            let end = Instant::now() + DISPLAY_ORIGIN_REQUEST_TIMEOUT;
             let widths = loop {
-                if stop.load(Ordering::Acquire) || Instant::now() >= end {
+                if stop.load(Ordering::Acquire) {
                     break None;
                 }
-                match receiver.recv_timeout(Duration::from_millis(20)) {
+                let Some(deadline) = registry.pending_deadline(&binding, &request.request_id)
+                else {
+                    break receiver.try_recv().ok();
+                };
+                if Instant::now() >= deadline {
+                    break receiver.try_recv().ok();
+                }
+                let wait = deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(20));
+                match receiver.recv_timeout(wait) {
                     Ok(widths) => break Some(widths),
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break None,
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -140,6 +149,29 @@ fn serve(
             registry.cancel(&binding, &request.request_id);
             if stop.load(Ordering::Acquire) {
                 return Ok(());
+            }
+            if widths.is_none() {
+                if registry.is_stale_geometry(&binding, &request.geometry) {
+                    log::debug!(
+                        "Display origin stale resize geometry expired session_id={} request_index={} geometry={}x{}@{},{}",
+                        session_id,
+                        index,
+                        request.geometry.columns,
+                        request.geometry.rows,
+                        request.geometry.cursor_x,
+                        request.geometry.cursor_y
+                    );
+                } else {
+                    log::warn!(
+                        "Display origin response unavailable session_id={} request_index={} geometry={}x{}@{},{}",
+                        session_id,
+                        index,
+                        request.geometry.columns,
+                        request.geometry.rows,
+                        request.geometry.cursor_x,
+                        request.geometry.cursor_y
+                    );
+                }
             }
             write_all_nonblocking(
                 &mut file,

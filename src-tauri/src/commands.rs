@@ -2198,6 +2198,7 @@ pub(crate) fn resize_session(
     state: State<'_, SessionManager>,
     recorder: State<'_, crate::terminal_recorder::TerminalRecorder>,
     agent_runtime: State<'_, crate::agent_runtime::AgentRuntime>,
+    display_origin: State<'_, crate::terminal_display_origin::DisplayOriginRegistry>,
     session_id: String,
     cols: u32,
     rows: u32,
@@ -2212,6 +2213,7 @@ pub(crate) fn resize_session(
         );
     }
     if result.is_ok() {
+        display_origin.notify_resize(&session_id, cols, rows);
         recorder.resize(&session_id, cols, rows);
         if let Err(error) = agent_runtime.resize_terminal_broker(&session_id, cols, rows) {
             warn!("Failed to update terminal broker geometry session_id={session_id}: {error}");

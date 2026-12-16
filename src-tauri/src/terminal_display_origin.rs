@@ -7,6 +7,8 @@ use std::time::Duration;
 use std::time::Instant;
 
 const MAX_CELLS: usize = 65_536;
+#[cfg(any(windows, test))]
+const STALE_RESIZE_GRACE: Duration = Duration::from_millis(250);
 type DisplayOriginCells = (Vec<u8>, bool);
 #[cfg(any(windows, test))]
 type DisplayOriginPending = (DisplayOriginRequest, mpsc::Receiver<DisplayOriginCells>);
@@ -104,6 +106,8 @@ struct Session {
     binding: DisplayOriginBinding,
     #[cfg(any(windows, test))]
     last_request_index: u32,
+    #[cfg(any(windows, test))]
+    latest_geometry: Option<(u16, u16)>,
     pending: Option<Pending>,
 }
 #[derive(Default)]
@@ -141,6 +145,7 @@ impl DisplayOriginRegistry {
                 Session {
                     binding: binding.clone(),
                     last_request_index: 0,
+                    latest_geometry: None,
                     pending: None,
                 },
             );
@@ -179,23 +184,88 @@ impl DisplayOriginRegistry {
         {
             return Err("TERMINAL_DISPLAY_ORIGIN_BUSY".into());
         }
+        let effective_timeout = match session.latest_geometry {
+            Some((cols, rows)) if cols != geometry.columns || rows != geometry.rows => {
+                timeout.min(STALE_RESIZE_GRACE)
+            }
+            _ => timeout,
+        };
         let request = DisplayOriginRequest {
             session_id: binding.session_id.clone(),
             terminal_session_id: binding.terminal_session_id.clone(),
             terminal_generation: binding.terminal_generation,
             request_id: uuid::Uuid::new_v4().to_string(),
             request_index,
-            timeout_ms: timeout.as_millis() as u32,
+            timeout_ms: effective_timeout.as_millis() as u32,
             geometry,
         };
         let (sender, receiver) = mpsc::sync_channel(1);
         session.last_request_index = request_index;
         session.pending = Some(Pending {
             request: request.clone(),
-            deadline: Instant::now() + timeout,
+            deadline: Instant::now() + effective_timeout,
             result: sender,
         });
         Ok((request, receiver))
+    }
+
+    pub(crate) fn notify_resize(&self, session_id: &str, cols: u32, rows: u32) {
+        #[cfg(any(windows, test))]
+        {
+            let cols = cols.clamp(1, u16::MAX as u32) as u16;
+            let rows = rows.clamp(1, u16::MAX as u32) as u16;
+            if let Ok(mut sessions) = self.sessions.lock() {
+                if let Some(session) = sessions.get_mut(session_id) {
+                    session.latest_geometry = Some((cols, rows));
+                    if let Some(pending) = session.pending.as_mut() {
+                        if pending.request.geometry.columns != cols
+                            || pending.request.geometry.rows != rows
+                        {
+                            let shortened = Instant::now() + STALE_RESIZE_GRACE;
+                            if shortened < pending.deadline {
+                                pending.deadline = shortened;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        #[cfg(not(any(windows, test)))]
+        {
+            let _ = (session_id, cols, rows);
+        }
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn pending_deadline(
+        &self,
+        binding: &DisplayOriginBinding,
+        request_id: &str,
+    ) -> Option<Instant> {
+        let sessions = self.sessions.lock().ok()?;
+        let session = sessions
+            .get(&binding.session_id)
+            .filter(|s| s.binding == *binding)?;
+        session
+            .pending
+            .as_ref()
+            .filter(|p| p.request.request_id == request_id)
+            .map(|p| p.deadline)
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn is_stale_geometry(
+        &self,
+        binding: &DisplayOriginBinding,
+        geometry: &DisplayOriginGeometry,
+    ) -> bool {
+        self.sessions.lock().ok().is_some_and(|sessions| {
+            sessions
+                .get(&binding.session_id)
+                .filter(|s| s.binding == *binding)
+                .and_then(|s| s.latest_geometry)
+                .is_some_and(|(cols, rows)| cols != geometry.columns || rows != geometry.rows)
+        })
     }
 
     pub(crate) fn respond(&self, response: DisplayOriginResponse) -> Result<(), String> {
@@ -530,5 +600,68 @@ mod tests {
             })
             .unwrap();
         assert_eq!(second_receiver.recv().unwrap(), (vec![1, 2, 1], false));
+    }
+
+    #[test]
+    fn resize_notification_shortens_stale_geometry_wait_without_binding_unbound_sessions() {
+        let registry = DisplayOriginRegistry::default();
+        registry.notify_resize("unbound-ui", 119, 49);
+        assert!(registry.sessions.lock().unwrap().is_empty());
+
+        let binding = registry.bind("ui", "terminal", 4).unwrap();
+        let (pending_req, _pending_rx) = registry
+            .request(&binding, 1, geometry(), Duration::from_secs(8))
+            .unwrap();
+        let before = registry
+            .pending_deadline(&binding, &pending_req.request_id)
+            .unwrap();
+        // Matching resize leaves the 8s deadline intact.
+        registry.notify_resize("ui", 47, 33);
+        assert!(!registry.is_stale_geometry(&binding, &geometry()));
+        assert_eq!(
+            registry
+                .pending_deadline(&binding, &pending_req.request_id)
+                .unwrap(),
+            before
+        );
+        // Divergent resize shortens the pending stale-geometry deadline to the grace window.
+        registry.notify_resize("ui", 119, 49);
+        assert!(registry.is_stale_geometry(&binding, &geometry()));
+        let after = registry
+            .pending_deadline(&binding, &pending_req.request_id)
+            .unwrap();
+        assert!(after < before);
+        assert!(after.saturating_duration_since(Instant::now()) <= STALE_RESIZE_GRACE);
+
+        registry.cancel(&binding, &pending_req.request_id);
+        // A follow-up request still carrying the old geometry gets the shortened grace timeout.
+        let (stale_req, _stale_rx) = registry
+            .request(&binding, 2, geometry(), Duration::from_secs(8))
+            .unwrap();
+        assert_eq!(stale_req.timeout_ms, STALE_RESIZE_GRACE.as_millis() as u32);
+        registry.cancel(&binding, &stale_req.request_id);
+
+        // A retry carrying the new resized geometry receives the full 8s timeout.
+        let resized = DisplayOriginGeometry {
+            columns: 119,
+            rows: 49,
+            cursor_x: 24,
+            cursor_y: 2,
+        };
+        let (fresh_req, fresh_rx) = registry
+            .request(&binding, 3, resized.clone(), Duration::from_secs(8))
+            .unwrap();
+        assert!(!registry.is_stale_geometry(&binding, &resized));
+        assert_eq!(fresh_req.timeout_ms, 8_000);
+        registry
+            .respond(DisplayOriginResponse {
+                request: fresh_req,
+                cell_widths: vec![1; 24],
+                wrap_pending: false,
+            })
+            .unwrap();
+        assert_eq!(fresh_rx.recv().unwrap(), (vec![1; 24], false));
+        registry.unbind(&binding);
+        assert!(!registry.is_stale_geometry(&binding, &geometry()));
     }
 }
