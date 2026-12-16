@@ -93,6 +93,7 @@ export const SftpUploadConflictDialog: React.FC<SftpUploadConflictDialogProps> =
   return (
     <Dialog
       open={open}
+      disablePointerDismissal
       onOpenChange={(next) => {
         if (!next) {
           setApplyToRemaining(false);

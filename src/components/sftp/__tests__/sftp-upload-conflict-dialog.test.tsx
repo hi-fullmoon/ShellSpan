@@ -154,4 +154,31 @@ describe('SftpUploadConflictDialog', () => {
     expect(screen.getByText('sftp.conflict.newer')).toBeInTheDocument();
     expect(screen.getByText('sftp.conflict.larger')).toBeInTheDocument();
   });
+
+  it('ignores backdrop clicks while still allowing Escape to dismiss', () => {
+    const onClose = vi.fn();
+    render(
+      <SftpUploadConflictDialog
+        open
+        conflict={{
+          localPath: '/tmp/todo-api',
+          targetName: 'todo-api',
+          existingKind: 'directory',
+          remainingConflicts: 0,
+        }}
+        onClose={onClose}
+        onResolve={vi.fn()}
+      />,
+    );
+
+    const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay!);
+    fireEvent.mouseDown(overlay!);
+    fireEvent.click(overlay!);
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

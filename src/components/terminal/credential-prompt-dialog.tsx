@@ -33,6 +33,7 @@ export const CredentialPromptDialog: React.FC = () => {
   return (
     <Dialog
       open={!!pending}
+      disablePointerDismissal
       onOpenChange={(next) => {
         if (!next) handleCancel();
       }}
