@@ -1,19 +1,49 @@
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    mpsc, Arc, Mutex,
+};
 
-use super::{AgentScopedPayload, AgentSessionStore};
+use super::{AgentScopedPayload, AgentSessionEventPayload, AgentSessionStore};
+
+const MAX_STREAM_WRITER_QUEUED_BYTES: usize = 16 * 1024 * 1024;
 
 enum Command {
-    Append(Vec<AgentScopedPayload>),
+    Append {
+        payloads: Vec<AgentScopedPayload>,
+        estimated_bytes: usize,
+    },
     Fence(mpsc::SyncSender<Result<(), String>>),
 }
 
+fn estimate_payloads_bytes(payloads: &[AgentScopedPayload]) -> usize {
+    payloads
+        .iter()
+        .map(|item| {
+            let content = match &item.payload {
+                AgentSessionEventPayload::AssistantChunk {
+                    text_delta,
+                    reasoning_delta,
+                    ..
+                } => {
+                    text_delta.as_deref().map_or(0, str::len)
+                        + reasoning_delta.as_deref().map_or(0, str::len)
+                }
+                _ => 256,
+            };
+            content.saturating_add(128)
+        })
+        .sum()
+}
+
 /// A single ordered disk writer per request. Producers push batches through a
-/// non-blocking channel so async model streaming never occupies a blocking
-/// worker thread, while `fence()` enforces strict persistence ordering before
-/// step settlement, retry, or tool dispatch.
+/// non-blocking channel bounded by `MAX_STREAM_WRITER_QUEUED_BYTES` so async
+/// model streaming never occupies a blocking worker thread while keeping memory
+/// strictly bounded; `fence()` enforces strict persistence ordering before step
+/// settlement, retry, or tool dispatch.
 pub(super) struct StreamWriter {
     sender: mpsc::Sender<Command>,
     error: Arc<Mutex<Option<String>>>,
+    queued_bytes: Arc<AtomicUsize>,
 }
 
 impl StreamWriter {
@@ -21,18 +51,24 @@ impl StreamWriter {
         let (sender, receiver) = mpsc::channel();
         let error = Arc::new(Mutex::new(None));
         let failure = Arc::clone(&error);
+        let queued_bytes = Arc::new(AtomicUsize::new(0));
+        let worker_queued = Arc::clone(&queued_bytes);
         std::thread::Builder::new()
             .name("agent-stream-writer".into())
             .spawn(move || {
                 while let Ok(command) = receiver.recv() {
                     match command {
-                        Command::Append(payloads) => {
-                            if failure.lock().expect("stream writer error lock").is_some() {
-                                continue;
+                        Command::Append {
+                            payloads,
+                            estimated_bytes,
+                        } => {
+                            if failure.lock().expect("stream writer error lock").is_none() {
+                                if let Err(error) = sessions.append_batch(&session_id, payloads) {
+                                    *failure.lock().expect("stream writer error lock") =
+                                        Some(error);
+                                }
                             }
-                            if let Err(error) = sessions.append_batch(&session_id, payloads) {
-                                *failure.lock().expect("stream writer error lock") = Some(error);
-                            }
+                            worker_queued.fetch_sub(estimated_bytes, Ordering::AcqRel);
                         }
                         Command::Fence(reply) => {
                             let result = failure
@@ -46,7 +82,11 @@ impl StreamWriter {
                 }
             })
             .map_err(|error| format!("failed to start stream writer: {error}"))?;
-        Ok(Self { sender, error })
+        Ok(Self {
+            sender,
+            error,
+            queued_bytes,
+        })
     }
 
     pub(super) fn check(&self) -> Result<(), String> {
@@ -59,9 +99,27 @@ impl StreamWriter {
 
     pub(super) fn append(&self, payloads: Vec<AgentScopedPayload>) -> Result<(), String> {
         self.check()?;
-        self.sender
-            .send(Command::Append(payloads))
-            .map_err(|_| "model stream writer stopped".to_string())?;
+        let estimated_bytes = estimate_payloads_bytes(&payloads);
+        let previous = self
+            .queued_bytes
+            .fetch_add(estimated_bytes, Ordering::AcqRel);
+        if previous.saturating_add(estimated_bytes) > MAX_STREAM_WRITER_QUEUED_BYTES {
+            self.queued_bytes
+                .fetch_sub(estimated_bytes, Ordering::AcqRel);
+            return Err("model stream writer backpressure limit exceeded".into());
+        }
+        if self
+            .sender
+            .send(Command::Append {
+                payloads,
+                estimated_bytes,
+            })
+            .is_err()
+        {
+            self.queued_bytes
+                .fetch_sub(estimated_bytes, Ordering::AcqRel);
+            return Err("model stream writer stopped".into());
+        }
         self.check()
     }
 

@@ -862,9 +862,19 @@ impl SubAgentManager {
                     .map_err(|_| "Fleet coordinator is unavailable".to_string())?;
                 let fleet = fleets.get_mut(fleet_id).expect("Fleet remains registered");
                 if fleet.status == "aborted"
-                    || ((fleet.status == "paused" || fleet.status == "failed")
-                        && role == AgentSubagentRole::Explorer)
+                    || (fleet.status == "paused" && role == AgentSubagentRole::Explorer)
+                    || (fleet.status == "failed" && role == AgentSubagentRole::Explorer)
                 {
+                    return Ok(());
+                }
+                if fleet.status == "failed" && role == AgentSubagentRole::Operator {
+                    let mut updated = fleet.clone();
+                    updated.targets[index].state = "planned".into();
+                    updated.targets[index].recovery = Some(
+                        "Stopped before Operator because Fleet exceeded failure threshold".into(),
+                    );
+                    self.persist_fleet(&updated)?;
+                    *fleet = updated;
                     return Ok(());
                 }
                 if cancellation.is_cancelled() {

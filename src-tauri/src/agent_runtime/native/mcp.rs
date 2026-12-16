@@ -443,17 +443,38 @@ pub(crate) fn summarize_enabled_mcp_servers_native(workspace_root: &Path) -> Opt
         return None;
     }
     servers.sort_by(|a, b| a["serverId"].as_str().cmp(&b["serverId"].as_str()));
-    let payload = json!({
-        "schema": "shellspan.mcp-catalog.v1",
-        "note": "Configured MCP servers and allowed tools for call_mcp_tool(serverId, toolName, arguments). Tools execute only after native authorization.",
-        "servers": servers,
-    });
-    let serialized = serde_json::to_string(&payload).ok()?;
-    if serialized.len() <= MAX_CATALOG_BYTES {
-        Some(serialized)
-    } else {
-        Some(truncate_chars(&serialized, MAX_CATALOG_BYTES))
+    let mut included = Vec::with_capacity(servers.len());
+    let mut truncated = false;
+    for server in servers {
+        included.push(server);
+        let candidate = json!({
+            "schema": "shellspan.mcp-catalog.v1",
+            "note": "Configured MCP servers and allowed tools for call_mcp_tool(serverId, toolName, arguments). Tools execute only after native authorization.",
+            "servers": included,
+            "truncated": true,
+        });
+        let encoded_len = serde_json::to_vec(&candidate).ok()?.len();
+        if encoded_len > MAX_CATALOG_BYTES {
+            included.pop();
+            truncated = true;
+            break;
+        }
     }
+    let payload = if truncated {
+        json!({
+            "schema": "shellspan.mcp-catalog.v1",
+            "note": "Configured MCP servers and allowed tools for call_mcp_tool(serverId, toolName, arguments). Tools execute only after native authorization.",
+            "servers": included,
+            "truncated": true,
+        })
+    } else {
+        json!({
+            "schema": "shellspan.mcp-catalog.v1",
+            "note": "Configured MCP servers and allowed tools for call_mcp_tool(serverId, toolName, arguments). Tools execute only after native authorization.",
+            "servers": included,
+        })
+    };
+    serde_json::to_string(&payload).ok()
 }
 
 pub(super) fn load_mcp_server_native(
@@ -1074,6 +1095,7 @@ fn post_http_jsonrpc(
     headers: &HashMap<String, String>,
     bearer: Option<&str>,
     session_id: Option<&str>,
+    allow_expired_session_404: bool,
     payload: &Value,
     expected_id: Option<u64>,
     deadline: Instant,
@@ -1129,7 +1151,8 @@ fn post_http_jsonrpc(
         .and_then(|value| value.to_str().ok())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if status == reqwest::StatusCode::NOT_FOUND && session_id.is_some() {
+    if allow_expired_session_404 && status == reqwest::StatusCode::NOT_FOUND && session_id.is_some()
+    {
         return Ok((None, None, status));
     }
     if !status.is_success() {
@@ -1229,6 +1252,7 @@ fn initialize_http_session(
         &config.headers,
         bearer,
         None,
+        false,
         &json!({
             "jsonrpc":"2.0", "id":1, "method":"initialize",
             "params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"ShellSpan","version":"2.1.0"}}
@@ -1243,6 +1267,7 @@ fn initialize_http_session(
         &config.headers,
         bearer,
         sid.as_deref(),
+        false,
         &json!({"jsonrpc":"2.0","method":"notifications/initialized","params":{}}),
         None,
         deadline,
@@ -1254,6 +1279,7 @@ fn initialize_http_session(
         &config.headers,
         bearer,
         sid.as_deref(),
+        false,
         &json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
         Some(2),
         deadline,
@@ -1345,6 +1371,7 @@ fn discover_and_invoke_http_tool(
             &config.headers,
             bearer.as_deref(),
             active.session_id.as_deref(),
+            reused,
             &json!({"jsonrpc":"2.0","id":call_id,"method":"tools/call","params":{"name":tool_name,"arguments":arguments}}),
             Some(call_id),
             deadline,
@@ -2373,5 +2400,113 @@ printf '{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"leak
             "Streamable HTTP session should initialize once and reuse Mcp-Session-Id"
         );
         server_thread.join().unwrap();
+    }
+
+    #[test]
+    fn streamable_http_fresh_session_404_reports_status_404() {
+        use std::io::{BufRead as _, Read as _, Write as _};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_thread = std::thread::spawn(move || {
+            for _ in 0..4 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut content_length = 0usize;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(rest) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        content_length = rest.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0u8; content_length];
+                let _ = reader.read_exact(&mut body);
+                let req: Value = serde_json::from_slice(&body).unwrap();
+                let (status_line, resp_body) = match req["method"].as_str().unwrap_or("") {
+                    "initialize" => ("HTTP/1.1 200 OK", r#"{"jsonrpc":"2.0","id":1,"result":{}}"#),
+                    "notifications/initialized" => ("HTTP/1.1 202 Accepted", ""),
+                    "tools/list" => (
+                        "HTTP/1.1 200 OK",
+                        r#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"ping","inputSchema":{"type":"object"}}]}}"#,
+                    ),
+                    _ => ("HTTP/1.1 404 Not Found", ""),
+                };
+                let response = format!(
+                    "{status_line}\r\nContent-Type: application/json\r\nMcp-Session-Id: sid-fresh\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                    resp_body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+
+        let root = tempfile::tempdir().unwrap();
+        let credentials = CredentialManager::in_memory_for_tests();
+        let server = McpServerConfigNative {
+            id: "http-404".into(),
+            transport: McpTransportNative::StreamableHttp,
+            command: String::new(),
+            args: Vec::new(),
+            cwd: None,
+            url: Some(format!("http://{addr}/mcp")),
+            bearer_credential_id: None,
+            headers: HashMap::new(),
+            enabled: true,
+            credential_refs: Vec::new(),
+            tool_policies: HashMap::from([("ping".into(), McpToolPolicyNative::ReadOnly)]),
+        };
+        let err = execute_mcp_tool_native(
+            &server,
+            root.path(),
+            &credentials,
+            "ping",
+            &json!({}),
+            &CancellationToken::new(),
+        )
+        .unwrap_err();
+        assert!(err.contains("status 404"), "{err}");
+        server_thread.join().unwrap();
+    }
+
+    #[test]
+    fn oversized_mcp_catalog_summary_truncates_to_valid_json() {
+        let root = tempfile::tempdir().unwrap();
+        let config_dir = root.path().join(".shellspan");
+        fs::create_dir_all(&config_dir).unwrap();
+        let servers: Vec<Value> = (0..12)
+            .map(|i| {
+                let mut policies = serde_json::Map::new();
+                for t in 0..30 {
+                    policies.insert(
+                        format!("server_{i}_very_long_tool_identifier_name_{t}"),
+                        json!("readOnly"),
+                    );
+                }
+                json!({
+                    "id": format!("srv-{i:02}"),
+                    "transport": "stdio",
+                    "command": "/bin/echo",
+                    "enabled": true,
+                    "toolPolicies": policies
+                })
+            })
+            .collect();
+        fs::write(
+            config_dir.join("mcp.json"),
+            serde_json::to_vec(&json!({ "version": 1, "servers": servers })).unwrap(),
+        )
+        .unwrap();
+
+        let summary = summarize_enabled_mcp_servers_native(root.path()).unwrap();
+        assert!(summary.len() <= MAX_CATALOG_BYTES, "len={}", summary.len());
+        let parsed: Value =
+            serde_json::from_str(&summary).expect("truncated catalog must be valid JSON");
+        assert_eq!(parsed["truncated"], true);
     }
 }

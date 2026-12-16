@@ -316,6 +316,7 @@ fn prompt_cache_key_for_session(session_id: &str) -> String {
 
 async fn assemble_fresh_step_request(
     ctx: &StepContext<'_>,
+    active_model: &crate::llm::runtime::PreparedModel,
     request_id: &str,
     pre_step_assembly: Option<PreStepAssembly>,
 ) -> Result<ModelRequest, String> {
@@ -334,7 +335,7 @@ async fn assemble_fresh_step_request(
             cached.assembly
         }
         _ => {
-            let context_window = crate::llm::catalog::resolve(&ctx.model.provider)
+            let context_window = crate::llm::catalog::resolve(&active_model.provider)
                 .ok()
                 .map(|definition| definition.context_window);
             assemble_step_input(
@@ -428,7 +429,7 @@ async fn assemble_fresh_step_request(
         .apply_ephemeral_terminal_results(&ctx.entry.session_id, ctx.turn_id, &mut request)?;
     apply_file_edit_budget(
         &mut request,
-        crate::llm::catalog::resolve(&ctx.model.provider)?.output_token_budget(),
+        crate::llm::catalog::resolve(&active_model.provider)?.output_token_budget(),
         ctx.sessions
             .read_turn_events(&ctx.entry.session_id, |events| {
                 output_limit_continuation_count(events, ctx.turn_id)
@@ -482,36 +483,55 @@ async fn prepare_step_attempt(
     let mut request = if let Some(call) = &state.prepared_call {
         call.request(request_id.clone())
     } else {
-        assemble_fresh_step_request(ctx, &request_id, state.pre_step_assembly.take()).await?
+        let pre_step = if state.fallback_model.is_some() {
+            state.pre_step_assembly.take();
+            None
+        } else {
+            state.pre_step_assembly.take()
+        };
+        let active_model = state.fallback_model.as_ref().unwrap_or(ctx.model);
+        assemble_fresh_step_request(ctx, active_model, &request_id, pre_step).await?
     };
     let request_surface_generation = request.surface_generation;
-    let budget = if !was_prepared {
-        let raw_budget =
-            estimate_request_budget(ctx.sessions, &ctx.entry.session_id, ctx.model, &request)?;
-        if raw_budget.requires_compaction() {
-            ctx.compactions.record_budget(
+    let budget = {
+        let active_model = state.fallback_model.as_ref().unwrap_or(ctx.model);
+        if !was_prepared {
+            let raw_budget = estimate_request_budget(
+                ctx.sessions,
                 &ctx.entry.session_id,
-                ctx.turn_id,
-                ctx.step_id,
+                active_model,
                 &request,
-                &raw_budget,
             )?;
-            request = ctx
-                .tools
-                .bound_request_results(
+            if raw_budget.requires_compaction() {
+                ctx.compactions.record_budget(
                     &ctx.entry.session_id,
                     ctx.turn_id,
                     ctx.step_id,
-                    request,
-                    raw_budget,
-                )
-                .await?;
-            estimate_request_budget(ctx.sessions, &ctx.entry.session_id, ctx.model, &request)?
+                    &request,
+                    &raw_budget,
+                )?;
+                request = ctx
+                    .tools
+                    .bound_request_results(
+                        &ctx.entry.session_id,
+                        ctx.turn_id,
+                        ctx.step_id,
+                        request,
+                        raw_budget,
+                    )
+                    .await?;
+                estimate_request_budget(
+                    ctx.sessions,
+                    &ctx.entry.session_id,
+                    active_model,
+                    &request,
+                )?
+            } else {
+                raw_budget
+            }
         } else {
-            raw_budget
+            estimate_request_budget(ctx.sessions, &ctx.entry.session_id, active_model, &request)?
         }
-    } else {
-        estimate_request_budget(ctx.sessions, &ctx.entry.session_id, ctx.model, &request)?
     };
     // Retries retain the same prepared request. Its input was already
     // admitted; compaction is only appropriate when assembling a new call.
@@ -693,6 +713,7 @@ fn record_step_request_events(
     attempt: &PreparedStepAttempt,
     call: &crate::llm::runtime::PreparedCall,
 ) -> Result<(), String> {
+    let active_model = state.fallback_model.as_ref().unwrap_or(ctx.model);
     let estimated_input_tokens = Some(attempt.budget.estimated_input_tokens);
     let mut events = ctx
         .sessions
@@ -700,7 +721,7 @@ fn record_step_request_events(
             request_events(
                 events,
                 ctx.entry,
-                &ctx.model.provider,
+                &active_model.provider,
                 &attempt.request,
                 &call.snapshot,
                 state.request_reason,
