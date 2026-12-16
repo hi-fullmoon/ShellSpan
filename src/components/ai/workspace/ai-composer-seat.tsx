@@ -73,6 +73,9 @@ export interface AiComposerSeatProps extends ComposerHistoryProps {
   readonly maxOutputTokens?: number;
   readonly requestOutputTokens?: number;
   readonly contextUsage?: AiContextUsage;
+  readonly onCompactSession?: () => void;
+  readonly compactingSession?: boolean;
+  readonly compactDisabled?: boolean;
   readonly permissionControl?: React.ReactNode;
   readonly executionSurfaceControl?: React.ReactNode;
   readonly sandboxToggleControl?: React.ReactNode;
@@ -146,6 +149,9 @@ export function AiComposerSeat({
   maxOutputTokens,
   requestOutputTokens,
   contextUsage,
+  onCompactSession,
+  compactingSession = false,
+  compactDisabled = false,
   permissionControl,
   executionSurfaceControl,
   sandboxToggleControl,
@@ -843,7 +849,12 @@ export function AiComposerSeat({
                   </Button>
                   </AiControlTooltip>
                 ))}
-                <AiContextMeter usage={contextUsage} />
+                <AiContextMeter
+                  usage={contextUsage}
+                  onCompact={onCompactSession}
+                  compacting={compactingSession}
+                  compactDisabled={compactDisabled}
+                />
                 <AiControlTooltip
                   menuOpen={submitDisabled && !waitingApproval && !unavailableReason && !terminal}
                   controlDisabled={submitDisabled}

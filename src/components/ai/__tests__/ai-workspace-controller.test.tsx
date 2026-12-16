@@ -3109,4 +3109,52 @@ describe('Queue mutation controller', () => {
     act(() => useTerminalStore.getState().setActiveSession('terminal-a'));
     await waitFor(() => expect(result.current.view?.summary.id).toBe('agent-a'));
   });
+
+  it('intercepts /compact locally via adapter.compactSession and handles shellspan:new-ai-session', async () => {
+    connectedTerminal('terminal-1');
+    const base = runningAgentView('agent-compact-1', 'terminal-1');
+    const idleView: AiSessionView = {
+      ...base,
+      status: 'idle',
+      summary: { ...base.summary, status: 'idle' },
+      snapshot: { ...base.snapshot, value: { ...base.snapshot.value, status: 'idle' } },
+    };
+    const compactedView: AiSessionView = {
+      ...idleView,
+      contextUsage: {
+        source: 'pending',
+        usedTokens: null,
+        contextWindow: 128_000,
+        afterCompaction: true,
+      },
+    };
+    const submit = vi.fn(async () => ({
+      sessionId: 'agent-compact-1',
+      clientOperationId: 'op-1',
+      mode: 'nextTurn' as const,
+      revision: 2,
+    }));
+    const compactSession = vi.fn(async () => compactedView);
+    const agent = adapter({
+      list: vi.fn(async () => ({ sessions: [idleView.summary] })),
+      open: vi.fn(async () => idleView),
+      submit,
+      compactSession,
+    });
+
+    const { result } = renderHook(() => useAiSessionController({ scope: 'terminal', adapter: agent }));
+    await waitFor(() => expect(result.current.view?.summary.id).toBe('agent-compact-1'));
+
+    act(() => {
+      result.current.setDraft('/compact');
+    });
+    act(() => {
+      result.current.submit('keyboard');
+    });
+
+    await waitFor(() => expect(compactSession).toHaveBeenCalledWith('agent-compact-1'));
+    expect(submit).not.toHaveBeenCalled();
+    expect(result.current.composer.draft).toBe('');
+    await waitFor(() => expect(result.current.view?.contextUsage?.afterCompaction).toBe(true));
+  });
 });

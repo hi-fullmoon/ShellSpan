@@ -221,6 +221,8 @@ export interface AiSessionController {
   readonly retryingModel: boolean;
   readonly wakeRetry: () => void;
   readonly wakingRetry: boolean;
+  readonly compactSession: () => void;
+  readonly compacting: boolean;
   readonly openSessions: () => void;
   readonly openSession: (summary: AiSessionSummary) => void;
   readonly newSession: () => void;
@@ -534,8 +536,10 @@ export function useAiSessionController({
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [retryingModelSession, setRetryingModelSession] = useState<string | null>(null);
   const [wakingRetrySession, setWakingRetrySession] = useState<string | null>(null);
+  const [compactingSession, setCompactingSession] = useState<string | null>(null);
   const modelRetryPending = useRef(false);
   const wakeRetryPending = useRef(false);
+  const compactPending = useRef(false);
   const settingsPending = useRef(false);
   const currentProviderConfig = useCallback((): AiProviderConfig => {
     const selection = viewRef.current?.snapshot.value.header.modelSelection;
@@ -2529,6 +2533,37 @@ export function useAiSessionController({
     });
   }, [adapter, historicalTargetUnavailable, readOnlySession, t]);
 
+  const compactSession = useCallback(() => {
+    const current = viewRef.current;
+    const context = submissionContextRef.current;
+    if (!current || !adapter.compactSession) {
+      toast.info(t('ai.workspace.contextUsage.compactUnavailable'), { id: 'ai-compact-unavailable' });
+      return;
+    }
+    if (readOnlySession || historicalTargetUnavailable || current.snapshot.value.header.subagent) return;
+    if (current.status !== 'idle' || current.snapshot.value.ended || current.summary.archived) {
+      toast.info(t('ai.error.compactRequiresIdleSession'), { id: `ai-compact-busy:${current.summary.id}` });
+      return;
+    }
+    if (compactPending.current) return;
+    const sessionId = current.summary.id;
+    compactPending.current = true;
+    setCompactingSession(sessionId);
+    void adapter.compactSession(sessionId).then((updated) => {
+      if (!mountedRef.current || submissionContextRef.current !== context || viewRef.current?.summary.id !== sessionId) return;
+      viewRef.current = updated;
+      setView(updated);
+      toast.success(t('ai.workspace.contextUsage.compactedToast'), { id: `ai-compact-ok:${sessionId}` });
+    }).catch((error: unknown) => {
+      if (mountedRef.current && submissionContextRef.current === context) {
+        toast.error(aiErrorMessage(normalizeAiSessionError(error).message, t), { id: `ai-compact-err:${sessionId}` });
+      }
+    }).finally(() => {
+      compactPending.current = false;
+      if (mountedRef.current) setCompactingSession(null);
+    });
+  }, [adapter, historicalTargetUnavailable, readOnlySession, t]);
+
   const waitingForNetworkSessionId = view?.status === 'waiting' && view.statusReason === 'waitingForNetwork'
     ? view.summary.id
     : null;
@@ -2752,6 +2787,11 @@ export function useAiSessionController({
         setAnnouncement('sessionUnavailable');
         return;
       }
+      if (!imageDraft.draft?.images.length && composerRef.current.draft.trim() === '/compact') {
+        dispatch({ type: 'draft.changed', value: '' });
+        compactSession();
+        return;
+      }
       if (imageDraft.draft?.images.length) {
         const decision = resolveAiSubmission({ sessionId: composer.sessionId, sessionStatus: composer.runtimeStatus,
           terminal: composer.terminal, waitingApproval: composer.waitingApproval, waitingQuestion: composer.waitingQuestion,
@@ -2836,6 +2876,10 @@ export function useAiSessionController({
     submitPrompt: (input) => {
       const content = input.content.trim();
       if (!content) return;
+      if (content === '/compact') {
+        compactSession();
+        return;
+      }
       if (terminalSessionRestoring || sandboxChecking || sandboxUnavailableReason || focusCommandsUnavailable || needsDirectFallback
         || viewRef.current?.storageFaultAtSeq !== undefined) return;
       const child = viewRef.current?.snapshot.value.header.subagent;
@@ -2930,6 +2974,8 @@ export function useAiSessionController({
     retryingModel: retryingModelSession === view?.summary.id,
     wakingRetry: wakingRetrySession === view?.summary.id,
     wakeRetry,
+    compacting: compactingSession === view?.summary.id,
+    compactSession,
     retryModel: (turnId) => {
       const current = viewRef.current;
       const recovery = current && latestFailureRecovery(current);

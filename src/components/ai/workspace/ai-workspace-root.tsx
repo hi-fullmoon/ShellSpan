@@ -288,6 +288,8 @@ export interface AiWorkspaceRootProps {
   readonly retryingModel?: boolean;
   readonly onWakeRetry?: () => void;
   readonly wakingRetry?: boolean;
+  readonly onCompactSession?: () => void;
+  readonly compactingSession?: boolean;
   readonly onNewSession?: () => void;
   readonly onHistory?: () => void;
   readonly onRefreshSessions?: () => void;
@@ -401,6 +403,8 @@ export function AiWorkspaceRoot({
   retryingModel = false,
   onWakeRetry,
   wakingRetry = false,
+  onCompactSession,
+  compactingSession = false,
   onNewSession,
   onHistory,
   onRefreshSessions,
@@ -1261,6 +1265,10 @@ export function AiWorkspaceRoot({
           requestOutputTokens={requestOutputTokens}
           contextUsage={surfaceMode === 'agent' && !readOnlySession
             ? contextUsageForModel(view?.contextUsage, contextWindow) : undefined}
+          onCompactSession={surfaceMode === 'agent' && !readOnlySession && !subagent && view
+            ? onCompactSession : undefined}
+          compactingSession={compactingSession}
+          compactDisabled={compactingSession || status !== 'idle' || Boolean(view?.snapshot.value.ended || view?.summary.archived)}
           permissionControl={surfaceMode === 'agent' ? permissionControl : undefined}
           executionSurfaceControl={surfaceMode === 'agent' ? executionSurfaceControl : undefined}
           sandboxToggleControl={surfaceMode === 'agent' ? sandboxToggleControl : undefined}

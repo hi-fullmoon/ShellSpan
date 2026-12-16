@@ -36,7 +36,7 @@
   box-sizing: border-box;
   border: 0;
   border-radius: 10px;
-  padding: 10px;
+  padding: 12px;
   background: var(--ai-menu);
   box-shadow:
     var(--ai-shadow-dialog),
@@ -47,11 +47,29 @@
   cursor: default;
 }
 
-.ai-context-meter-header > strong,
+.ai-context-meter-label {
+  color: var(--ai-text-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.ai-context-meter-header > strong {
+  color: var(--ai-text);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
 .ai-context-meter-figures {
   color: var(--ai-text);
+  font-size: 11px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+}
+
+.ai-context-meter-capacity {
+  color: var(--ai-text-muted);
+  font-weight: 400;
 }
 
 .ai-context-meter-bar {
@@ -60,8 +78,19 @@
 }
 
 .ai-context-meter-bar > span {
-  border-radius: 1px;
+  border-radius: 1.5px;
   background: var(--ai-context-meter-color, var(--ai-text-muted));
+}
+
+.ai-context-meter-threshold {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 1.5px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--popover-foreground) 42%, transparent);
+  pointer-events: none;
 }
 
 .ai-context-meter [data-color='system'],
@@ -79,24 +108,34 @@
   --ai-context-meter-color: var(--ai-accent);
 }
 
+.ai-context-meter-estimate {
+  color: var(--ai-text-muted);
+}
+
+.ai-context-meter-value,
+.ai-context-meter-rows dd,
+.ai-context-meter-budget dd {
+  color: var(--ai-text);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
 .ai-context-meter-rows dt {
   color: var(--ai-text-secondary);
 }
 
 .ai-context-meter-rows dt > span {
-  border-radius: 2px;
   background: var(--ai-context-meter-color);
 }
 
-.ai-context-meter-rows dd {
-  color: var(--ai-text);
-  font-variant-numeric: tabular-nums;
+.ai-context-meter-footer {
+  border-top: 0.5px solid var(--ai-border-subtle);
 }
 
 .ai-context-meter-note {
   border-top: 0.5px solid var(--ai-border-subtle);
   color: var(--ai-text-muted);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 15px;
 }
 

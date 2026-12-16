@@ -1,6 +1,6 @@
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { AiContextMeter } from '../workspace/ai-context-meter';
 import { projectContextUsage } from '@/lib/ai/context-usage';
 import type { AgentSessionEvent } from '@/types/agent-session';
@@ -62,4 +62,35 @@ it.each(['zh-CN', 'en-US'] as const)('clears pre-compaction usage without displa
   expect(panel).toHaveTextContent(locale === 'zh-CN' ? '已确认占用' : 'Confirmed usage');
   expect(panel.querySelector('.ai-context-meter-note')).toBeNull();
   expect(panel).not.toHaveTextContent(locale === 'zh-CN' ? '旧用量已清除' : 'previous usage was cleared');
+});
+
+it.each(['zh-CN', 'en-US'] as const)('renders manual compact action and handles click, disabled, and loading states in %s', async locale => {
+  useAppStore.setState({ locale });
+  await initI18n(locale);
+  const user = userEvent.setup();
+  const onCompact = vi.fn();
+  const events = capture.requestTransitions as readonly AgentSessionEvent[];
+  const { rerender } = render(
+    <AiContextMeter usage={usageAt(events, 6507)} onCompact={onCompact} />,
+  );
+
+  await user.click(screen.getByRole('button'));
+  const compactButton = within(screen.getByRole('dialog')).getByRole('button', {
+    name: locale === 'zh-CN' ? '压缩上下文' : 'Compact context',
+  });
+  expect(compactButton).toBeEnabled();
+  await user.click(compactButton);
+  expect(onCompact).toHaveBeenCalledTimes(1);
+
+  rerender(<AiContextMeter usage={usageAt(events, 6507)} onCompact={onCompact} compactDisabled />);
+  expect(within(screen.getByRole('dialog')).getByRole('button', {
+    name: locale === 'zh-CN' ? '压缩上下文' : 'Compact context',
+  })).toBeDisabled();
+
+  rerender(<AiContextMeter usage={usageAt(events, 6507)} onCompact={onCompact} compacting />);
+  const loadingButton = within(screen.getByRole('dialog')).getByRole('button', {
+    name: locale === 'zh-CN' ? '压缩中…' : 'Compacting…',
+  });
+  expect(loadingButton).toBeDisabled();
+  expect(loadingButton).toHaveAttribute('aria-busy', 'true');
 });

@@ -76,6 +76,17 @@ export function AiWorkspaceController({
       }
     };
   }, [scope, focusMode, displayedSessionId]);
+  useEffect(() => {
+    if (!active) return;
+    const myScope = focusMode ? 'focus' : scope;
+    const handleNewSession = (event: Event): void => {
+      const targetScope = (event as CustomEvent<{ scope?: string }>).detail?.scope;
+      if (targetScope && targetScope !== myScope) return;
+      controller.newSession();
+    };
+    document.addEventListener('shellspan:new-ai-session', handleNewSession);
+    return () => document.removeEventListener('shellspan:new-ai-session', handleNewSession);
+  }, [active, controller.newSession, focusMode, scope]);
   const modelResolution = useResolvedModel(controller.selectedProvider);
   const sessionModel = controller.view?.snapshot.value.header.modelSelection;
   // Display the current route capacity even when its revision has changed and
@@ -646,6 +657,8 @@ export function AiWorkspaceController({
       retryingModel={controller.retryingModel}
       onWakeRetry={controller.wakeRetry}
       wakingRetry={controller.wakingRetry}
+      onCompactSession={controller.compactSession}
+      compactingSession={controller.compacting}
       onOpenModel={openAiSettings}
       onHistory={controller.openSessions}
       onRefreshSessions={controller.refreshSessions}
