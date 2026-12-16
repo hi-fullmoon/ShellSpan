@@ -37,7 +37,7 @@ import { isRuntimeArtifact } from '@/lib/ai/conversation-artifact';
 import { requestErrorMessageKey, requestRetryMessageKey } from '@/lib/ai/request-error';
 import { aiErrorMessage } from '@/lib/ai/error-message';
 import { AiToolCopyButton, AiToolGroupRow, AiToolRow, AiToolTextSection, toolLiveActionSummary } from './ai-tool-presentation';
-import { groupTurnProcessChildren } from './ai-conversation-rows';
+import { groupTurnProcessChildren, isHiddenInternalTool } from './ai-conversation-rows';
 import { AiTurnFooter } from './ai-turn-footer';
 import { AiProcessingStatus } from './ai-processing-status';
 import { AiCompactionStatus } from './ai-compaction-status';
@@ -810,9 +810,18 @@ function turnProcessLabelKey(status: AiTurnProcessStatus): LocaleKey {
   }
 }
 
+export function isVisibleTurnProcessChild(
+  child: AiConversationNodeOf<'turnProcess'>['children'][number],
+): boolean {
+  if (child.kind === 'contextInjection') return isUserVisibleContextInjection(child);
+  if (isHiddenInternalTool(child)) return false;
+  return true;
+}
+
 function turnProcessSummary(node: AiConversationNodeOf<'turnProcess'>, t: ReturnType<typeof useI18n>['t']): string {
   const counts = new Map<AiConversationNodeOf<'turnProcess'>['children'][number]['kind'], number>();
   for (const child of node.children) {
+    if (!isVisibleTurnProcessChild(child)) continue;
     const kind = child.kind === 'question' ? 'tool' : child.kind;
     counts.set(kind, (counts.get(kind) ?? 0) + 1);
   }
@@ -836,7 +845,7 @@ function liveTurnProcessAction(
   if (node.status !== 'running') return null;
   for (let index = node.children.length - 1; index >= 0; index -= 1) {
     const child = node.children[index];
-    if (child.kind === 'tool' && (child.state === 'running' || child.state === 'preparing' || child.state === 'approval')) {
+    if (child.kind === 'tool' && !isHiddenInternalTool(child) && (child.state === 'running' || child.state === 'preparing' || child.state === 'approval')) {
       return toolLiveActionSummary(child, t);
     }
   }
@@ -967,7 +976,7 @@ function TurnProcessRow({
   hasResponse,
   processPanelIds,
 }: AiConversationNodeRendererProps<'turnProcess'>) {
-  if (!node.children.some((child) => child.kind !== 'contextInjection' || isUserVisibleContextInjection(child))
+  if (!node.children.some(isVisibleTurnProcessChild)
     && !(processControlOnly && hasResponse && !node.hasEndBoundary)) return null;
   const key = turnProcessDisclosureKey(node);
   return <TurnProcessDisclosure key={key} node={node} renderers={renderers} onOpenStoredOutput={onOpenStoredOutput} onOpenArtifact={onOpenArtifact} processControlOnly={processControlOnly} processPanelIds={processPanelIds} />;

@@ -12,7 +12,7 @@ import { useConversationHistory } from './use-conversation-history';
 import { AiNoticeAction } from './ai-notice-action';
 import { AiProcessingStatus, AiSlowResponseContext } from './ai-processing-status';
 import { MessageScroller } from '../chat-primitives';
-import { AiConversationNodeSeat, isUserVisibleContextInjection, type AiConversationNodeRendererMap } from './ai-conversation-node-seat';
+import { AiConversationNodeSeat, isVisibleTurnProcessChild, type AiConversationNodeRendererMap } from './ai-conversation-node-seat';
 import { AiTurnFileBaselinesContext, buildConversationTurnBaselines } from './ai-turn-changes-summary';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import { conversationRows, type AiConversationRow } from './ai-conversation-rows';
@@ -296,7 +296,7 @@ export const AiConversation = memo(function AiConversation({
     allNodes.flatMap((node) => (node.kind === 'turnProcess' && node.hasStartBoundary ? [`${node.sessionId}:${node.turnId}`] : [])),
   );
   const showAskThinking = (running || pending) && runningIndicator === 'ask' && !visibleResponseStarted;
-  const processResponseStarted = latestProcess?.children.some((node) => node.kind !== 'contextInjection' || isUserVisibleContextInjection(node));
+  const processResponseStarted = latestProcess?.children.some(isVisibleTurnProcessChild);
   const showAgentThinking =
     status === 'running' &&
     runningIndicator === 'agent' &&
@@ -314,7 +314,7 @@ export const AiConversation = memo(function AiConversation({
   );
   const processingAtTail =
     (lastNode?.kind === 'turnProcess' && lastNode.status === 'running'
-      && lastNode.children.some(node => node.kind !== 'contextInjection' || isUserVisibleContextInjection(node)))
+      && lastNode.children.some(isVisibleTurnProcessChild))
     || (sameActiveTurn && lastNode?.kind === 'assistantMessage'
       && (lastNode.state === 'streaming' || lastNode.partialReason !== undefined))
     || (sameActiveTurn && Boolean(processResponseStarted)

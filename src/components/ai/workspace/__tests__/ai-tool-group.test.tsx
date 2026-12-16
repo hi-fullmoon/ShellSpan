@@ -193,4 +193,43 @@ describe('consecutive read-only tool grouping', () => {
     expect(aiConversationNodeRevision(withExitedBackground)).not.toBe(aiConversationNodeRevision(withBackground));
     expect(aiConversationNodeRevision(withRecovery)).not.toBe(aiConversationNodeRevision({ ...base, state: 'failed' }));
   });
+
+  it('hides succeeded and running read_tool_result rows in turn process timelines while keeping failed ones visible', () => {
+    const cmd = toolNode('cmd-1', 'run_terminal_command', {
+      effect: 'stateChange',
+      input: { command: 'fail2ban-client status sshd' },
+      output: { combinedOutput: 'truncated...' },
+    });
+    const internalReadSucceeded = toolNode('rtr-ok', 'read_tool_result', {
+      summary: 'Read stored tool result range',
+      input: { artifactId: `artifact-${'a'.repeat(32)}`, offset: 0 },
+      output: { artifactRef: `artifact-${'a'.repeat(32)}`, untrustedExcerpt: 'rest of output' },
+    });
+    const internalReadRunning = toolNode('rtr-run', 'read_tool_result', {
+      state: 'running',
+      summary: 'Read stored tool result range',
+      input: { artifactId: `artifact-${'a'.repeat(32)}`, offset: 8192 },
+      output: null,
+    });
+    const internalReadFailed = toolNode('rtr-fail', 'read_tool_result', {
+      state: 'failed',
+      summary: 'Artifact not found',
+      error: 'Artifact not found',
+      output: 'Artifact not found',
+    });
+
+    const entries = groupTurnProcessChildren([cmd, internalReadSucceeded, internalReadRunning, internalReadFailed]);
+    expect(entries.map((entry) => entry.node.key)).toEqual(['tool:cmd-1', 'tool:rtr-fail']);
+
+    const process = turnProcessNode([cmd, internalReadSucceeded, internalReadRunning], {
+      sessionId: 'sess-group:hidden-rtr',
+      status: 'completed',
+      hasEndBoundary: true,
+    });
+    const { container } = render(
+      <AiConversation nodes={[process]} status="idle" throughSeq={10} />,
+    );
+    expect(container.textContent).not.toContain('Read stored tool result range');
+    expect(container.querySelector('.ai-turn-process-trigger')).toHaveTextContent('1 tool');
+  });
 });

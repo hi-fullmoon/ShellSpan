@@ -20,8 +20,15 @@ export interface AiConversationRow {
   readonly processChildKeys?: readonly string[];
 }
 
+export function isHiddenInternalTool(node: AiConversationNode): boolean {
+  if (node.kind !== 'tool') return false;
+  if (node.name !== 'read_tool_result' && node.nativeName !== 'read_tool_result') return false;
+  return node.state === 'succeeded' || node.state === 'preparing' || node.state === 'running';
+}
+
 export function isGroupableReadOnlyTool(node: AiConversationNode): node is AiConversationNodeOf<'tool'> {
   if (node.kind !== 'tool') return false;
+  if (isHiddenInternalTool(node)) return false;
   if (node.state !== 'succeeded') return false;
   if (node.recoveredByToolKey) return false;
   if (isSubagentDelegationTool(node.name, node.nativeName) || subagentToolAction(node.name, node.nativeName) !== null) {
@@ -51,6 +58,7 @@ export function groupTurnProcessChildren(
     run = [];
   };
   for (const child of children) {
+    if (isHiddenInternalTool(child)) continue;
     if (isGroupableReadOnlyTool(child)) {
       run.push(child);
     } else {
