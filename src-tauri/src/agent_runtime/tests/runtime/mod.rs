@@ -5848,3 +5848,106 @@ async fn manual_compact_session_compacts_completed_turns_and_rejects_empty_or_ar
         "expected COMPACT_REQUIRES_IDLE_SESSION, got: {archived_err}"
     );
 }
+
+#[tokio::test]
+async fn manual_compact_session_blocks_concurrent_mutations_and_cancels_on_stop() {
+    let adapter = FakeAdapter::new(vec![
+        reply("First turn answer.", &[]),
+        FakeScript::Wait { response: None },
+    ]);
+    let (_root, runtime) = configured(Arc::clone(&adapter));
+    create(&runtime, "session-compact-lock");
+    runtime
+        .start("session-compact-lock", provider(), None)
+        .unwrap();
+    runtime
+        .followup(
+            "session-compact-lock",
+            "msg-1".into(),
+            "Inspect service status.".into(),
+        )
+        .unwrap();
+    runtime.await_idle("session-compact-lock").await.unwrap();
+    // Consume the permit stored by the completed first turn.
+    adapter.started.notified().await;
+
+    let compact_runtime = runtime.clone();
+    let compact_task = tokio::spawn(async move {
+        compact_runtime
+            .compact_session("session-compact-lock")
+            .await
+    });
+    adapter.started.notified().await;
+
+    // Duplicate compaction, concurrent submission, and archive must all be rejected.
+    let dup_err = runtime
+        .compact_session("session-compact-lock")
+        .await
+        .expect_err("duplicate compact_session must be rejected");
+    assert!(
+        dup_err.starts_with("COMPACT_REQUIRES_IDLE_SESSION:"),
+        "expected COMPACT_REQUIRES_IDLE_SESSION, got: {dup_err}"
+    );
+
+    let submit_err = runtime
+        .followup(
+            "session-compact-lock",
+            "msg-2".into(),
+            "Concurrent message during compaction.".into(),
+        )
+        .expect_err("submission during compaction must be rejected");
+    assert!(
+        submit_err.starts_with("COMPACT_REQUIRES_IDLE_SESSION:"),
+        "expected COMPACT_REQUIRES_IDLE_SESSION, got: {submit_err}"
+    );
+
+    let archive_err = runtime
+        .archive_session("session-compact-lock")
+        .expect_err("archive during compaction must be rejected");
+    assert_eq!(archive_err, "AGENT_SESSION_ARCHIVE_BUSY");
+
+    let restore_err = match runtime.acquire_checkpoint_restore_guard("session-compact-lock") {
+        Ok(_) => panic!("checkpoint restore during compaction must be rejected"),
+        Err(error) => error,
+    };
+    assert!(
+        restore_err.starts_with("CHECKPOINT_RESTORE_BUSY:"),
+        "expected CHECKPOINT_RESTORE_BUSY, got: {restore_err}"
+    );
+
+    // Stopping the session cancels in-flight compaction cleanly without deadlocking.
+    runtime.interrupt("session-compact-lock").await.unwrap();
+    let compact_result = compact_task.await.unwrap();
+    assert!(
+        compact_result.is_err(),
+        "stopping the session must cancel in-flight compaction"
+    );
+}
+
+#[tokio::test]
+async fn cold_session_checkpoint_restore_and_compaction_are_mutually_exclusive() {
+    let adapter = FakeAdapter::new(vec![]);
+    let (_root, runtime) = configured(adapter);
+    create(&runtime, "session-cold-mutex");
+
+    // Cold session (no AgentEntry mounted): holding checkpoint restore guard blocks compaction & archive.
+    let (guard, _snapshot) = runtime
+        .acquire_checkpoint_restore_guard("session-cold-mutex")
+        .expect("cold idle session should acquire checkpoint restore guard");
+
+    let compact_err = runtime
+        .compact_session("session-cold-mutex")
+        .await
+        .expect_err("compaction during cold checkpoint restore must be rejected");
+    assert!(
+        compact_err.starts_with("COMPACT_REQUIRES_IDLE_SESSION:"),
+        "expected COMPACT_REQUIRES_IDLE_SESSION, got: {compact_err}"
+    );
+
+    let archive_err = runtime
+        .archive_session("session-cold-mutex")
+        .expect_err("archive during cold checkpoint restore must be rejected");
+    assert_eq!(archive_err, "AGENT_SESSION_ARCHIVE_BUSY");
+
+    drop(guard);
+}

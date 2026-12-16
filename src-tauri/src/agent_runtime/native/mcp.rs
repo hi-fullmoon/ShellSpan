@@ -443,38 +443,67 @@ pub(crate) fn summarize_enabled_mcp_servers_native(workspace_root: &Path) -> Opt
         return None;
     }
     servers.sort_by(|a, b| a["serverId"].as_str().cmp(&b["serverId"].as_str()));
+    let build_catalog = |items: &[Value], is_truncated: bool| {
+        if is_truncated {
+            json!({
+                "schema": "shellspan.mcp-catalog.v1",
+                "note": "Configured MCP servers and allowed tools for call_mcp_tool(serverId, toolName, arguments). Tools execute only after native authorization.",
+                "servers": items,
+                "truncated": true,
+            })
+        } else {
+            json!({
+                "schema": "shellspan.mcp-catalog.v1",
+                "note": "Configured MCP servers and allowed tools for call_mcp_tool(serverId, toolName, arguments). Tools execute only after native authorization.",
+                "servers": items,
+            })
+        }
+    };
+    let fits = |items: &[Value]| -> Option<bool> {
+        let encoded_len = serde_json::to_vec(&build_catalog(items, true)).ok()?.len();
+        Some(encoded_len <= MAX_CATALOG_BYTES)
+    };
+
     let mut included = Vec::with_capacity(servers.len());
     let mut truncated = false;
     for server in servers {
         included.push(server);
-        let candidate = json!({
-            "schema": "shellspan.mcp-catalog.v1",
-            "note": "Configured MCP servers and allowed tools for call_mcp_tool(serverId, toolName, arguments). Tools execute only after native authorization.",
-            "servers": included,
-            "truncated": true,
-        });
-        let encoded_len = serde_json::to_vec(&candidate).ok()?.len();
-        if encoded_len > MAX_CATALOG_BYTES {
-            included.pop();
+        if !fits(&included)? {
+            let overflow = included.pop().expect("server just pushed");
             truncated = true;
+            // Retain as many tools as fit from the overflowing server so a
+            // single large server does not collapse the catalog to `servers: []`.
+            if let Some(tools) = overflow.get("tools").and_then(Value::as_array) {
+                let mut partial_tools = Vec::new();
+                for tool in tools {
+                    partial_tools.push(tool.clone());
+                    let partial_server = json!({
+                        "serverId": overflow["serverId"],
+                        "transport": overflow["transport"],
+                        "tools": partial_tools,
+                        "truncated": true,
+                    });
+                    included.push(partial_server);
+                    let ok = fits(&included)?;
+                    included.pop();
+                    if !ok {
+                        partial_tools.pop();
+                        break;
+                    }
+                }
+                if !partial_tools.is_empty() {
+                    included.push(json!({
+                        "serverId": overflow["serverId"],
+                        "transport": overflow["transport"],
+                        "tools": partial_tools,
+                        "truncated": true,
+                    }));
+                }
+            }
             break;
         }
     }
-    let payload = if truncated {
-        json!({
-            "schema": "shellspan.mcp-catalog.v1",
-            "note": "Configured MCP servers and allowed tools for call_mcp_tool(serverId, toolName, arguments). Tools execute only after native authorization.",
-            "servers": included,
-            "truncated": true,
-        })
-    } else {
-        json!({
-            "schema": "shellspan.mcp-catalog.v1",
-            "note": "Configured MCP servers and allowed tools for call_mcp_tool(serverId, toolName, arguments). Tools execute only after native authorization.",
-            "servers": included,
-        })
-    };
-    serde_json::to_string(&payload).ok()
+    serde_json::to_string(&build_catalog(&included, truncated)).ok()
 }
 
 pub(super) fn load_mcp_server_native(
@@ -2508,5 +2537,50 @@ printf '{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"leak
         let parsed: Value =
             serde_json::from_str(&summary).expect("truncated catalog must be valid JSON");
         assert_eq!(parsed["truncated"], true);
+    }
+
+    #[test]
+    fn single_oversized_mcp_server_retains_fitting_tools_instead_of_empty_catalog() {
+        let root = tempfile::tempdir().unwrap();
+        let config_dir = root.path().join(".shellspan");
+        fs::create_dir_all(&config_dir).unwrap();
+        let mut policies = serde_json::Map::new();
+        for t in 0..240 {
+            policies.insert(
+                format!("single_server_very_long_tool_identifier_name_{t:03}"),
+                json!("readOnly"),
+            );
+        }
+        fs::write(
+            config_dir.join("mcp.json"),
+            serde_json::to_vec(&json!({
+                "version": 1,
+                "servers": [{
+                    "id": "srv-huge",
+                    "transport": "stdio",
+                    "command": "/bin/echo",
+                    "enabled": true,
+                    "toolPolicies": policies
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let summary = summarize_enabled_mcp_servers_native(root.path()).unwrap();
+        assert!(summary.len() <= MAX_CATALOG_BYTES, "len={}", summary.len());
+        let parsed: Value =
+            serde_json::from_str(&summary).expect("truncated catalog must be valid JSON");
+        assert_eq!(parsed["truncated"], true);
+        let servers = parsed["servers"].as_array().unwrap();
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0]["serverId"], "srv-huge");
+        assert_eq!(servers[0]["truncated"], true);
+        let tools = servers[0]["tools"].as_array().unwrap();
+        assert!(
+            !tools.is_empty() && tools.len() < 240,
+            "expected partial tools, got {}",
+            tools.len()
+        );
     }
 }

@@ -689,6 +689,7 @@ fn execute_write_file(
             &preview.after,
             preview.before_sha256.as_deref(),
             true,
+            None,
             context.database,
             context.credentials,
             context.known_hosts_path,
@@ -784,6 +785,7 @@ fn execute_apply_patch(
             &preview.after,
             Some(&preview.before_sha256),
             false,
+            None,
             context.database,
             context.credentials,
             context.known_hosts_path,
@@ -904,6 +906,7 @@ fn execute_transfer_file(
                 &remote_destination,
                 &bytes,
                 existing.as_deref().map(sha256_hex).as_deref(),
+                None,
                 operation,
             ) {
                 discard_checkpoint_on_error(context, Some(&checkpoint));
@@ -1633,6 +1636,7 @@ fn restore_loaded_checkpoint_native(
                 original,
                 current_sha.as_deref(),
                 false,
+                loaded.permissions,
                 database,
                 credentials,
                 known_hosts_path,
@@ -1644,26 +1648,6 @@ fn restore_loaded_checkpoint_native(
             {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = fs::set_permissions(&resolved_path, fs::Permissions::from_mode(mode));
-            }
-            if let (AgentToolTargetNative::Remote { .. }, Some(mode)) =
-                (&io_target, loaded.permissions)
-            {
-                if let Ok(connected) =
-                    operation.connect(&io_target, database, credentials, known_hosts_path)
-                {
-                    let sftp = connected.sftp();
-                    let _ = sftp.setstat(
-                        Path::new(&resolved_path),
-                        ssh2::FileStat {
-                            size: None,
-                            uid: None,
-                            gid: None,
-                            perm: Some(mode & 0o7777),
-                            atime: None,
-                            mtime: None,
-                        },
-                    );
-                }
             }
             "restored"
         }
@@ -2050,6 +2034,7 @@ fn write_target_file(
     content: &[u8],
     expected_before: Option<&str>,
     create_missing_parents: bool,
+    override_permissions: Option<u32>,
     database: &Database,
     credentials: &CredentialManager,
     known_hosts_path: &Path,
@@ -2082,7 +2067,15 @@ fn write_target_file(
             let sftp = connected.sftp();
             let root = resolve_remote_root(&sftp, root)?;
             let path = resolve_remote_path(&sftp, &root, requested_path, true)?;
-            write_remote_atomic(&sftp, &root, &path, content, expected_before, operation)
+            write_remote_atomic(
+                &sftp,
+                &root,
+                &path,
+                content,
+                expected_before,
+                override_permissions,
+                operation,
+            )
         }
         _ => Err("File write requires a path-scoped host target".into()),
     }
@@ -3109,12 +3102,23 @@ fn read_remote_open_bounded(
     read_stream_bounded(&mut file, limit, operation)
 }
 
+fn effective_remote_permissions(
+    override_permissions: Option<u32>,
+    existing_permissions: Option<u32>,
+) -> Option<u32> {
+    override_permissions
+        .map(|mode| mode & 0o7777)
+        .or(existing_permissions)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn write_remote_atomic(
     sftp: &AgentSftp<'_>,
     root: &str,
     destination: &str,
     content: &[u8],
     expected_before: Option<&str>,
+    override_permissions: Option<u32>,
     operation: &FileOperationGuardNative,
 ) -> Result<(), String> {
     operation.ensure_active()?;
@@ -3150,8 +3154,10 @@ fn write_remote_atomic(
         .map_err(|error| format!("Failed to flush remote temp file: {error}"))?;
     temp.close()
         .map_err(|error| format!("Failed to close remote temp file: {error}"))?;
-    if let Some(permissions) = existing_permissions {
-        sftp.setstat(
+    if let Some(permissions) =
+        effective_remote_permissions(override_permissions, existing_permissions)
+    {
+        if let Err(error) = sftp.setstat(
             Path::new(&temp_path),
             ssh2::FileStat {
                 size: None,
@@ -3161,8 +3167,18 @@ fn write_remote_atomic(
                 atime: None,
                 mtime: None,
             },
-        )
-        .map_err(|error| format!("Failed to preserve remote permissions: {error}"))?;
+        ) {
+            if override_permissions.is_some() {
+                log::warn!(
+                    "Failed to restore remote checkpoint permissions on {}: {}",
+                    crate::redaction::redact_sensitive_text(destination),
+                    error
+                );
+            } else {
+                let _ = sftp.unlink(Path::new(&temp_path));
+                return Err(format!("Failed to preserve remote permissions: {error}"));
+            }
+        }
     }
     let staged = read_remote_bounded(sftp, &temp_path, MAX_TRANSFER_BYTES, operation)?;
     if staged != content {
@@ -5646,5 +5662,22 @@ mod tests {
         )
         .unwrap_err();
         assert!(escape_err.contains("escapes the frozen root"));
+    }
+
+    #[test]
+    fn effective_remote_permissions_prefers_masked_checkpoint_mode() {
+        assert_eq!(
+            effective_remote_permissions(Some(0o100600), Some(0o100644)),
+            Some(0o600)
+        );
+        assert_eq!(
+            effective_remote_permissions(Some(0o104755), None),
+            Some(0o4755)
+        );
+        assert_eq!(
+            effective_remote_permissions(None, Some(0o100644)),
+            Some(0o100644)
+        );
+        assert_eq!(effective_remote_permissions(None, None), None);
     }
 }

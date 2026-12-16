@@ -105,6 +105,20 @@ impl Drop for AgentStopGuard {
     }
 }
 
+struct AgentCompactGuard {
+    sessions: Arc<Mutex<HashMap<String, tokio_util::sync::CancellationToken>>>,
+    session_id: String,
+    _driver_lease: Option<ActiveDriverLease>,
+}
+
+impl Drop for AgentCompactGuard {
+    fn drop(&mut self) {
+        if let Ok(mut sessions) = self.sessions.lock() {
+            sessions.remove(&self.session_id);
+        }
+    }
+}
+
 pub(crate) struct TerminalCloseGuard {
     terminals: Arc<Mutex<HashSet<String>>>,
     terminal_id: String,
@@ -224,6 +238,7 @@ impl AgentRuntimeBuilder {
             app_configured: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             terminal_submission_gate: Arc::new(Mutex::new(())),
             stopping_sessions: Arc::new(Mutex::new(HashSet::new())),
+            compacting_sessions: Arc::new(Mutex::new(HashMap::new())),
             recovering_sessions: Arc::new(Mutex::new(HashSet::new())),
             restoring_checkpoints: Arc::new(Mutex::new(HashSet::new())),
             closing_terminals: Arc::new(Mutex::new(HashSet::new())),
@@ -250,6 +265,7 @@ pub(crate) struct AgentRuntime {
     app_configured: Arc<std::sync::atomic::AtomicBool>,
     terminal_submission_gate: Arc<Mutex<()>>,
     stopping_sessions: Arc<Mutex<HashSet<String>>>,
+    compacting_sessions: Arc<Mutex<HashMap<String, tokio_util::sync::CancellationToken>>>,
     recovering_sessions: Arc<Mutex<HashSet<String>>>,
     restoring_checkpoints: Arc<Mutex<HashSet<String>>>,
     closing_terminals: Arc<Mutex<HashSet<String>>>,
@@ -2021,6 +2037,7 @@ impl AgentRuntime {
         wake: bool,
     ) -> Result<AgentSessionSnapshot, String> {
         self.require_session_not_stopping(session_id)?;
+        self.require_session_not_compacting(session_id)?;
         self.require_open_terminal_target(session_id)?;
         if self.agents.get(session_id)?.is_some() {
             if wake {
@@ -2292,6 +2309,7 @@ impl AgentRuntime {
             return Ok(None);
         }
         self.require_session_not_stopping(session_id)?;
+        self.require_session_not_compacting(session_id)?;
         let snapshot = self.sessions.snapshot(session_id)?;
         let entry = self
             .handles
@@ -2665,46 +2683,8 @@ impl AgentRuntime {
         &self,
         session_id: &str,
     ) -> Result<AgentSessionSnapshot, String> {
-        let snapshot = self.sessions.snapshot(session_id)?;
-        if snapshot.archived || snapshot.ended || snapshot.header.subagent.is_some() {
-            return Err(
-                "COMPACT_REQUIRES_IDLE_SESSION: only an active idle root session can be compacted"
-                    .into(),
-            );
-        }
-        if snapshot.status != super::AgentSessionStatus::Idle {
-            return Err(
-                "COMPACT_REQUIRES_IDLE_SESSION: wait for the current run to finish before compacting"
-                    .into(),
-            );
-        }
-        let (primary_model, compaction_model, cancellation) = if let Some(entry) =
-            self.agents.get(session_id)?
-        {
-            if entry.phase()? != AgentLifecyclePhase::Idle {
-                return Err(
-                        "COMPACT_REQUIRES_IDLE_SESSION: wait for the current run to finish before compacting"
-                            .into(),
-                    );
-            }
-            let primary = entry.prepare_model()?;
-            let utility = entry
-                .prepare_utility_model()
-                .unwrap_or_else(|_| primary.clone());
-            (primary, utility, entry.cancellation().child_token())
-        } else {
-            let selection = snapshot
-                .header
-                .model_selection
-                .as_ref()
-                .ok_or_else(|| "MODEL_SELECTION_REQUIRED".to_string())?;
-            let primary = self.models.prepare_from_session_selection(selection)?;
-            let utility = self
-                .models
-                .prepare_configured_utility()
-                .unwrap_or_else(|| primary.clone());
-            (primary, utility, tokio_util::sync::CancellationToken::new())
-        };
+        let (_compact_guard, primary_model, compaction_model, cancellation) =
+            self.begin_session_compact(session_id)?;
         let surface = self.sessions.model_surface(session_id)?;
         let request = crate::llm::types::ModelRequest::from_surface(
             format!("manual-compact-{}", uuid::Uuid::new_v4().simple()),
@@ -2742,6 +2722,135 @@ impl AgentRuntime {
                 "NOTHING_TO_COMPACT: there are no completed turns available to compact yet".into(),
             ),
             Err(error) => Err(error),
+        }
+    }
+
+    fn begin_session_compact(
+        &self,
+        session_id: &str,
+    ) -> Result<
+        (
+            AgentCompactGuard,
+            crate::llm::runtime::PreparedModel,
+            crate::llm::runtime::PreparedModel,
+            tokio_util::sync::CancellationToken,
+        ),
+        String,
+    > {
+        // Serialize session-level admission with start/submission/stop so
+        // compaction cannot race with a newly started turn or duplicate request.
+        let _terminal_gate = self
+            .terminal_submission_gate
+            .lock()
+            .map_err(|_| "TERMINAL_ADMISSION_UNAVAILABLE")?;
+        self.require_session_not_stopping(session_id)?;
+        if self.is_session_compacting(session_id)? {
+            return Err(
+                "COMPACT_REQUIRES_IDLE_SESSION: context compaction is already in progress".into(),
+            );
+        }
+        if self.is_session_restoring_checkpoint(session_id)? {
+            return Err(
+                "COMPACT_REQUIRES_IDLE_SESSION: wait for file rollback to finish before compacting"
+                    .into(),
+            );
+        }
+        let snapshot = self.sessions.snapshot(session_id)?;
+        if snapshot.archived || snapshot.ended || snapshot.header.subagent.is_some() {
+            return Err(
+                "COMPACT_REQUIRES_IDLE_SESSION: only an active idle root session can be compacted"
+                    .into(),
+            );
+        }
+        if snapshot.status != super::AgentSessionStatus::Idle {
+            return Err(
+                "COMPACT_REQUIRES_IDLE_SESSION: wait for the current run to finish before compacting"
+                    .into(),
+            );
+        }
+        let (driver_lease, primary_model, compaction_model, cancellation) = if let Some(entry) =
+            self.agents.get(session_id)?
+        {
+            if entry.phase()? != AgentLifecyclePhase::Idle
+                || entry.scope()?.is_some()
+                || !entry.try_acquire_driver()?
+            {
+                return Err(
+                        "COMPACT_REQUIRES_IDLE_SESSION: wait for the current run to finish before compacting"
+                            .into(),
+                    );
+            }
+            let lease = ActiveDriverLease(Arc::clone(&entry));
+            let primary = entry.prepare_model()?;
+            let utility = entry
+                .prepare_utility_model()
+                .unwrap_or_else(|_| primary.clone());
+            (
+                Some(lease),
+                primary,
+                utility,
+                entry.cancellation().child_token(),
+            )
+        } else {
+            let selection = snapshot
+                .header
+                .model_selection
+                .as_ref()
+                .ok_or_else(|| "MODEL_SELECTION_REQUIRED".to_string())?;
+            let primary = self.models.prepare_from_session_selection(selection)?;
+            let utility = self
+                .models
+                .prepare_configured_utility()
+                .unwrap_or_else(|| primary.clone());
+            (
+                None,
+                primary,
+                utility,
+                tokio_util::sync::CancellationToken::new(),
+            )
+        };
+        self.compacting_sessions
+            .lock()
+            .map_err(|_| "Agent compaction registry is unavailable")?
+            .insert(session_id.to_string(), cancellation.clone());
+        let guard = AgentCompactGuard {
+            sessions: Arc::clone(&self.compacting_sessions),
+            session_id: session_id.to_string(),
+            _driver_lease: driver_lease,
+        };
+        Ok((guard, primary_model, compaction_model, cancellation))
+    }
+
+    fn is_session_compacting(&self, session_id: &str) -> Result<bool, String> {
+        Ok(self
+            .compacting_sessions
+            .lock()
+            .map_err(|_| "Agent compaction registry is unavailable")?
+            .contains_key(session_id))
+    }
+
+    fn is_session_restoring_checkpoint(&self, session_id: &str) -> Result<bool, String> {
+        Ok(self
+            .restoring_checkpoints
+            .lock()
+            .map_err(|_| "Agent checkpoint restore registry is unavailable")?
+            .contains(session_id))
+    }
+
+    fn require_session_not_compacting(&self, session_id: &str) -> Result<(), String> {
+        if self.is_session_compacting(session_id)? {
+            return Err(
+                "COMPACT_REQUIRES_IDLE_SESSION: wait for context compaction to finish".into(),
+            );
+        }
+        Ok(())
+    }
+
+    fn cancel_session_compaction(&self, session_id: &str) {
+        if let Ok(sessions) = self.compacting_sessions.lock() {
+            if let Some(token) = sessions.get(session_id) {
+                token.cancel();
+            }
         }
     }
 
@@ -2857,6 +2966,7 @@ impl AgentRuntime {
         if let Some(entry) = self.agents.get(session_id)? {
             entry.stop_admission()?;
         }
+        self.cancel_session_compaction(session_id);
         Ok(stop)
     }
 
@@ -3164,36 +3274,48 @@ impl AgentRuntime {
     }
 
     pub(crate) fn archive_session(&self, session_id: &str) -> Result<AgentSessionSnapshot, String> {
-        let entry = self.agents.get(session_id)?;
-        let lease = if let Some(entry) = &entry {
-            if !entry.try_acquire_archive() {
+        let result = {
+            let _terminal_gate = self
+                .terminal_submission_gate
+                .lock()
+                .map_err(|_| "TERMINAL_ADMISSION_UNAVAILABLE")?;
+            if self.is_session_compacting(session_id)?
+                || self.is_session_restoring_checkpoint(session_id)?
+            {
                 return Err("AGENT_SESSION_ARCHIVE_BUSY".into());
             }
-            Some(ActiveDriverLease(Arc::clone(entry)))
-        } else {
-            None
-        };
-        let result = (|| {
-            if let Some(entry) = &entry {
-                if !self.sessions.snapshot(session_id)?.ended
-                    && (entry.phase()? != AgentLifecyclePhase::Idle || entry.scope()?.is_some())
-                {
+            let entry = self.agents.get(session_id)?;
+            let lease = if let Some(entry) = &entry {
+                if !entry.try_acquire_archive() {
                     return Err("AGENT_SESSION_ARCHIVE_BUSY".into());
                 }
-            }
-            let archived = self.sessions.archive(session_id)?;
-            if let Some(entry) = entry {
-                entry.stop_admission()?;
-                entry.set_phase(AgentLifecyclePhase::Disposed)?;
-                self.agents.detach(session_id)?;
-                self.handles
-                    .lock()
-                    .map_err(|_| "Agent handle registry is unavailable".to_string())?
-                    .remove(session_id);
-            }
-            Ok(archived)
-        })();
-        drop(lease);
+                Some(ActiveDriverLease(Arc::clone(entry)))
+            } else {
+                None
+            };
+            let result = (|| {
+                if let Some(entry) = &entry {
+                    if !self.sessions.snapshot(session_id)?.ended
+                        && (entry.phase()? != AgentLifecyclePhase::Idle || entry.scope()?.is_some())
+                    {
+                        return Err("AGENT_SESSION_ARCHIVE_BUSY".into());
+                    }
+                }
+                let archived = self.sessions.archive(session_id)?;
+                if let Some(entry) = entry {
+                    entry.stop_admission()?;
+                    entry.set_phase(AgentLifecyclePhase::Disposed)?;
+                    self.agents.detach(session_id)?;
+                    self.handles
+                        .lock()
+                        .map_err(|_| "Agent handle registry is unavailable".to_string())?
+                        .remove(session_id);
+                }
+                Ok(archived)
+            })();
+            drop(lease);
+            result
+        };
         if result.is_err()
             && self.sessions.snapshot(session_id).is_ok_and(|snapshot| {
                 !snapshot.ended
@@ -3210,6 +3332,7 @@ impl AgentRuntime {
     }
 
     pub(crate) fn delete_session(&self, session_id: &str) -> Result<(), String> {
+        self.cancel_session_compaction(session_id);
         let _blobs = self.models.images.lock_blobs()?;
         #[cfg(windows)]
         let windows_sandbox_cwd = self
@@ -3531,7 +3654,17 @@ impl AgentRuntime {
         &self,
         session_id: &str,
     ) -> Result<(CheckpointRestoreGuard, AgentSessionSnapshot), String> {
+        let _terminal_gate = self
+            .terminal_submission_gate
+            .lock()
+            .map_err(|_| "TERMINAL_ADMISSION_UNAVAILABLE")?;
         self.require_session_not_stopping(session_id)?;
+        if self.is_session_compacting(session_id)? {
+            return Err(
+                "CHECKPOINT_RESTORE_BUSY: wait for context compaction to finish before rolling back files"
+                    .into(),
+            );
+        }
         {
             let mut restoring = self
                 .restoring_checkpoints
@@ -3914,12 +4047,8 @@ impl AgentRuntime {
                 WakeOutcome::NotStarted
             });
         }
-        let restoring = self
-            .restoring_checkpoints
-            .lock()
-            .map_err(|_| "Agent checkpoint restore registry is unavailable")?
-            .contains(session_id);
-        if restoring {
+        let restoring = self.is_session_restoring_checkpoint(session_id)?;
+        if restoring || self.is_session_compacting(session_id)? {
             entry.release_driver();
             return Ok(WakeOutcome::NotStarted);
         }
