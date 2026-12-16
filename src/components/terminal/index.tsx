@@ -259,7 +259,10 @@ const Terminal: React.FC = () => {
   }, [restoreWorkspace, sessions, split, workspace]);
 
   useEffect(() => {
-    const handleNewTabRequest = (): void => setNewSessionDialogOpen((previous) => !previous);
+    const handleNewTabRequest = (event: Event): void => {
+      const mode = (event as CustomEvent<{ mode?: 'open' | 'toggle' }>).detail?.mode;
+      setNewSessionDialogOpen((previous) => (mode === 'open' ? true : !previous));
+    };
     document.addEventListener('shellspan:new-terminal-tab', handleNewTabRequest);
     return () => document.removeEventListener('shellspan:new-terminal-tab', handleNewTabRequest);
   }, []);

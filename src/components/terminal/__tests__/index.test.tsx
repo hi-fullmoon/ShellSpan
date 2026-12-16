@@ -204,6 +204,16 @@ describe('Terminal', () => {
       document.dispatchEvent(new Event('shellspan:new-terminal-tab'));
     });
     expect(screen.queryByTestId('new-session-dialog')).not.toBeInTheDocument();
+
+    act(() => {
+      document.dispatchEvent(new CustomEvent('shellspan:new-terminal-tab', { detail: { mode: 'open' } }));
+    });
+    expect(screen.getByTestId('new-session-dialog')).toBeInTheDocument();
+
+    act(() => {
+      document.dispatchEvent(new CustomEvent('shellspan:new-terminal-tab', { detail: { mode: 'open' } }));
+    });
+    expect(screen.getByTestId('new-session-dialog')).toBeInTheDocument();
   });
 
   it('opens the terminal tab switcher event and activates the chosen tab', () => {
