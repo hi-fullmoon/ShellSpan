@@ -7,6 +7,17 @@ import { useAppStore } from '@/stores/appStore';
 import { terminalRegistry } from '../registry/terminal-registry';
 
 const mockConnect = vi.fn();
+let capturedTerminalFileDrop: ((sessionId: string, paths: string[]) => void) | undefined;
+
+vi.mock('@/hooks/useTerminalFileDrop', () => ({
+  useTerminalFileDrop: (
+    _area: unknown,
+    _enabled: boolean,
+    onDrop: (sessionId: string, paths: string[]) => void,
+  ) => {
+    capturedTerminalFileDrop = onDrop;
+  },
+}));
 
 vi.mock('@/lib/terminal/terminal-workspace-persistence', () => ({
   clearTerminalWorkspace: vi.fn().mockResolvedValue(undefined),
@@ -1067,5 +1078,38 @@ describe('Terminal', () => {
     expect(useTerminalStore.getState().activeSessionId).toBe('s2');
     expect(document.activeElement).toBe(inactiveSearch);
     expect(document.activeElement).not.toBe(second.terminal.textarea);
+  });
+
+  it('ignores backdrop clicks on the remote file drop dialog while allowing Escape to dismiss', () => {
+    useAppStore.getState().setActiveSection('terminal');
+    useTerminalStore.getState().addSession({
+      sessionId: 'remote-drop-1',
+      title: 'Prod',
+      host: '10.0.0.10',
+      port: 22,
+      username: 'ops',
+    });
+    useTerminalStore.getState().setStatus('remote-drop-1', {
+      sessionId: 'remote-drop-1',
+      status: 'connected',
+    });
+
+    render(<Terminal />);
+    expect(capturedTerminalFileDrop).toBeTypeOf('function');
+
+    act(() => {
+      capturedTerminalFileDrop!('remote-drop-1', ['/tmp/deploy.tar.gz']);
+    });
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay!);
+    fireEvent.mouseDown(overlay!);
+    fireEvent.click(overlay!);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

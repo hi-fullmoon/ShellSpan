@@ -1391,7 +1391,7 @@ const Terminal: React.FC = () => {
         onUnsplit={() => setSplit(null)}
         vertical={isSideTabBar}
       />
-      <Dialog open={remoteFileDrop !== null} onOpenChange={(open) => { if (!open) setRemoteFileDrop(null); }}>
+      <Dialog open={remoteFileDrop !== null} disablePointerDismissal onOpenChange={(open) => { if (!open) setRemoteFileDrop(null); }}>
         {remoteFileDrop && <CompactDialogContent className="max-w-md">
           <CompactDialogHeader title={t('terminal.drop.title')} description={t('terminal.drop.description', {
             count: remoteFileDrop.paths.length,
