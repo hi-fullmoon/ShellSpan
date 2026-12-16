@@ -863,7 +863,6 @@ async fn execute_model_stream(
                 }
             }
         };
-        drop(stream_future);
         response
     };
     // No response, retry, cancellation settlement or tool dispatch may pass

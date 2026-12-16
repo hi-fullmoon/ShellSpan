@@ -241,11 +241,11 @@ fn shared_http_session_pool() -> &'static Mutex<McpHttpSessionPool> {
     POOL.get_or_init(|| Mutex::new(McpHttpSessionPool::default()))
 }
 
-fn shared_discovered_metadata_cache(
-) -> &'static Mutex<HashMap<(PathBuf, String), HashMap<String, CachedToolSummaryNative>>> {
-    static CACHE: OnceLock<
-        Mutex<HashMap<(PathBuf, String), HashMap<String, CachedToolSummaryNative>>>,
-    > = OnceLock::new();
+type DiscoveredToolMetadataCache =
+    HashMap<(PathBuf, String), HashMap<String, CachedToolSummaryNative>>;
+
+fn shared_discovered_metadata_cache() -> &'static Mutex<DiscoveredToolMetadataCache> {
+    static CACHE: OnceLock<Mutex<DiscoveredToolMetadataCache>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 

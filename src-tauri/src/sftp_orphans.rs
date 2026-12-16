@@ -114,7 +114,8 @@ impl SftpOrphanRegistry {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         active
             .iter()
-            .filter_map(|(entry_host, path)| (entry_host == host_key).then(|| path.clone()))
+            .filter(|(entry_host, _)| entry_host == host_key)
+            .map(|(_, path)| path.clone())
             .collect()
     }
 

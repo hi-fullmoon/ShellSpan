@@ -23,9 +23,7 @@ pub(crate) fn load_project_rules_native(workspace_root: &Path) -> Option<String>
         return None;
     }
     let canonical = std::fs::canonicalize(workspace_root).ok()?;
-    if canonical.parent().is_none() {
-        return None;
-    }
+    canonical.parent()?;
     let root_str = canonical.to_str()?;
     let reader = LocalScopedReader::open(root_str).ok()?;
     let control = ReadControl {

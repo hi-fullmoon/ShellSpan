@@ -318,6 +318,7 @@ impl RouteStore {
             .map(|v| v.clone())
             .map_err(|_| "ROUTE_STORE_UNAVAILABLE".into())
     }
+    #[cfg(test)]
     pub fn save(
         &self,
         routes: Vec<ProviderRoute>,
