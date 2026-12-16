@@ -232,4 +232,60 @@ describe('consecutive read-only tool grouping', () => {
     expect(container.textContent).not.toContain('Read stored tool result range');
     expect(container.querySelector('.ai-turn-process-trigger')).toHaveTextContent('1 tool');
   });
+
+  it('hides succeeded skill tool rows superseded by a matching skill-invocation context node', () => {
+    const skillTool = toolNode('call-skill-1', 'skill', {
+      summary: 'Loaded Skill node-todo-app',
+      input: { name: 'node-todo-app' },
+      output: {
+        name: 'node-todo-app',
+        instructions: '# Node.js Todo',
+        provenance: {
+          protocolVersion: 1,
+          rendererVersion: 1,
+          providerIdentity: 'shellspan.frozen-local.v1',
+          relativePath: '.agents/skills/node-todo-app/SKILL.md',
+          resourceBase: '.agents/skills',
+          invocation: 'model',
+          catalogRevision: 'rev-1',
+          fileHash: 'fh-1',
+          instructionHash: 'ih-1',
+          messageIds: [],
+          requestId: 'req-1',
+          callId: 'call-skill-1',
+          scope: {
+            root: '/tmp',
+            rootIdentity: '1:1',
+            target: { kind: 'local', targetId: 'local-target', sessionId: 'terminal', cwd: '/tmp' },
+          },
+        },
+        rendered: '<skill_content/>',
+        renderedHash: 'rh-1',
+      },
+    });
+    const skillContext: AiConversationNodeOf<'contextInjection'> = {
+      kind: 'contextInjection',
+      key: 'ctx:skill:1',
+      sourceKind: 'agent',
+      sessionId: 'sess-group',
+      turnId: 'turn-1',
+      stepId: 'step-1',
+      firstSeq: 3,
+      lastSeq: 3,
+      timestamp: '2026-11-22T12:00:01.000Z',
+      messageId: 'msg-skill-1',
+      provenance: { kind: 'skill-invocation', label: '/node-todo-app', producerId: 'shellspan.skills.v1', metadata: {} },
+      content: '# Node.js Todo',
+      loadedSkill: skillTool.output as NonNullable<AiConversationNodeOf<'contextInjection'>['loadedSkill']>,
+    };
+    const failedSkillTool = toolNode('call-skill-2', 'skill', {
+      state: 'failed',
+      summary: 'Skill not found',
+      error: 'Skill not found',
+      output: 'Skill not found',
+    });
+
+    const entries = groupTurnProcessChildren([skillTool, skillContext, failedSkillTool]);
+    expect(entries.map((entry) => entry.node.key)).toEqual(['ctx:skill:1', 'tool:call-skill-2']);
+  });
 });

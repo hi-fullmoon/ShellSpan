@@ -382,8 +382,9 @@ describe('AI tool presentation', () => {
       ? '已移入系统回收站。请在系统回收站中恢复；当前不支持应用内一键撤销。'
       : 'Moved to the system trash. Restore it there; in-app undo is not available.')).toBeVisible();
     const trashSurface = document.querySelector('[data-ai-tool-view="trash"]');
-    expect(trashSurface).toHaveClass('my-1', 'ml-1', 'min-w-0', 'max-w-[calc(100%-4px)]');
-    expect(trashSurface?.querySelector('[data-slot="alert"]')).toBeInTheDocument();
+    expect(trashSurface).toHaveClass('ai-read-block', 'my-1', 'ml-1', 'min-w-0', 'max-w-[calc(100%-4px)]');
+    expect(trashSurface?.querySelector('[role="note"]')).toBeInTheDocument();
+    expect(trashSurface?.querySelector('svg')).toBeNull();
     expect(screen.queryByRole('button', { name: /撤销删除|Undo deletion/u })).not.toBeInTheDocument();
   });
 

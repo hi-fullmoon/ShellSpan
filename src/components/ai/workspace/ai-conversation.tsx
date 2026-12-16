@@ -296,7 +296,7 @@ export const AiConversation = memo(function AiConversation({
     allNodes.flatMap((node) => (node.kind === 'turnProcess' && node.hasStartBoundary ? [`${node.sessionId}:${node.turnId}`] : [])),
   );
   const showAskThinking = (running || pending) && runningIndicator === 'ask' && !visibleResponseStarted;
-  const processResponseStarted = latestProcess?.children.some(isVisibleTurnProcessChild);
+  const processResponseStarted = latestProcess?.children.some((node) => isVisibleTurnProcessChild(node, latestProcess.children));
   const showAgentThinking =
     status === 'running' &&
     runningIndicator === 'agent' &&
@@ -314,7 +314,7 @@ export const AiConversation = memo(function AiConversation({
   );
   const processingAtTail =
     (lastNode?.kind === 'turnProcess' && lastNode.status === 'running'
-      && lastNode.children.some(isVisibleTurnProcessChild))
+      && lastNode.children.some((node) => isVisibleTurnProcessChild(node, lastNode.children)))
     || (sameActiveTurn && lastNode?.kind === 'assistantMessage'
       && (lastNode.state === 'streaming' || lastNode.partialReason !== undefined))
     || (sameActiveTurn && Boolean(processResponseStarted)

@@ -52,9 +52,11 @@ describe('skill invocation content layout', () => {
     expect(viewport.closest('.ai-tool-scroll-area')).toHaveClass('max-h-65');
     const content = viewport.querySelector('pre');
     expect(content).toHaveClass('ai-content-code', 'whitespace-pre-wrap');
-    expect(content?.textContent).toContain(node.loadedSkill.instructions);
-    expect(content?.textContent).toContain(JSON.stringify(node.loadedSkill.provenance, null, 2));
-    expect(content?.textContent).toContain(`renderedHash: ${node.loadedSkill.renderedHash}`);
+    expect(content?.textContent).toContain(node.loadedSkill.instructions.trim());
+    expect(content?.textContent).toContain(node.loadedSkill.provenance.relativePath);
+    expect(content?.textContent).not.toContain('renderedHash');
+    expect(content?.textContent).not.toContain('catalogRevision');
+    expect(content?.textContent).not.toContain('fileHash');
     expect(container.querySelector('.ai-semantic-note-body')).toBeNull();
     const copy = screen.getByRole('button', { name: locale === 'zh-CN' ? '复制' : 'Copy' });
     expect(copy.closest('[data-ai-copy-region]')).toContainElement(viewport);

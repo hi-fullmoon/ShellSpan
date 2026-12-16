@@ -156,7 +156,7 @@ describe('App control tool presentation', () => {
       expect(surface?.textContent).toContain('密码');
       expect(surface?.textContent).toContain('跳板机');
       expect(surface?.textContent).toContain('2 条端口转发');
-      expect(surface?.textContent).toContain('已显示 1 / 7 项');
+      expect(surface?.textContent).toContain('仅显示前 1 项（共 7 项）');
       expect(surface?.textContent).not.toContain('mwyo68qy-xio7jas');
       expect(surface?.textContent).not.toContain('"limit"');
       expect(container.querySelector('[data-ai-tool-view="generic"]')).toBeNull();
@@ -513,6 +513,120 @@ describe('App control tool presentation', () => {
     }
   });
 
+  it('renders a clean SkillToolSurface for standalone skill tool results without raw JSON', async () => {
+    try {
+      useAppStore.setState({ locale: 'zh-CN' });
+      await initI18n('zh-CN');
+
+      const { container } = render(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-skill-standalone',
+            name: 'skill',
+            nativeName: 'skill',
+            title: 'Load Skill',
+            summary: 'Loaded Skill node-todo-app',
+            input: { name: 'node-todo-app' },
+            output: {
+              name: 'node-todo-app',
+              instructions: '\n# Node.js Todo 应用脚手架\n\n使用内置模块实现。',
+              provenance: {
+                relativePath: '.agents/skills/node-todo-app/SKILL.md',
+                fileHash: 'secret-file-hash',
+                catalogRevision: 'secret-catalog-rev',
+              },
+              renderedHash: 'secret-rendered-hash',
+            },
+          })}
+        />,
+      );
+
+      expect(container.querySelector('.ai-disclosure-title')).toHaveTextContent('加载技能');
+      expect(container.querySelector('.ai-disclosure-summary')).toHaveTextContent('/node-todo-app');
+      expect(container.textContent).not.toContain('Loaded Skill');
+
+      const trigger = container.querySelector('button.ai-tool-row') as HTMLButtonElement;
+      fireEvent.click(trigger);
+
+      const surface = container.querySelector('[data-ai-tool-view="skill"]');
+      expect(surface).not.toBeNull();
+      expect(surface?.textContent).toContain('# Node.js Todo 应用脚手架');
+      expect(surface?.textContent).toContain('.agents/skills/node-todo-app/SKILL.md');
+      expect(surface?.textContent).not.toContain('secret-file-hash');
+      expect(surface?.textContent).not.toContain('secret-rendered-hash');
+      expect(surface?.textContent).not.toContain('"instructions"');
+      expect(container.querySelector('[data-ai-tool-view="generic"]')).toBeNull();
+    } finally {
+      await act(async () => {
+        useAppStore.setState({ locale: 'en-US' });
+        await initI18n('en-US');
+      });
+    }
+  });
+
+  it('renders call_mcp_tool in a unified McpSurface with localized title, concise summary, and unwrapped MCP content', async () => {
+    try {
+      useAppStore.setState({ locale: 'zh-CN' });
+      await initI18n('zh-CN');
+
+      const { container } = render(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-mcp-1',
+            name: 'call_mcp_tool',
+            nativeName: 'call_mcp_tool',
+            title: 'cloudflare.list_firewall_rules',
+            summary: 'cloudflare.list_firewall_rules',
+            input: {
+              serverId: 'cloudflare',
+              toolName: 'list_firewall_rules',
+              arguments: { zone: 'example.com' },
+            },
+            output: {
+              content: [{ type: 'text', text: 'matched: 2\n- block-ssh-scanner\n- rate-limit-login' }],
+            },
+          })}
+        />,
+      );
+
+      expect(container.querySelector('.ai-disclosure-title')).toHaveTextContent('MCP 工具');
+      expect(container.querySelector('.ai-disclosure-summary')).toHaveTextContent('cloudflare / list_firewall_rules');
+
+      const trigger = container.querySelector('button.ai-tool-row') as HTMLButtonElement;
+      fireEvent.click(trigger);
+
+      const surface = container.querySelector('[data-ai-tool-view="mcp"]');
+      expect(surface).not.toBeNull();
+      expect(surface?.querySelector('[data-mcp-arguments]')).toHaveTextContent('zone');
+      expect(surface?.querySelector('[data-mcp-arguments]')).toHaveTextContent('example.com');
+      expect(surface?.textContent).toContain('block-ssh-scanner');
+      expect(surface?.textContent).not.toContain('"serverId"');
+      expect(surface?.textContent).not.toContain('"type": "text"');
+      expect(container.querySelector('[data-ai-tool-view="generic"]')).toBeNull();
+
+      const { container: failedContainer } = render(
+        <AiToolRow
+          node={createToolNode({
+            key: 'tool-mcp-failed',
+            name: 'call_mcp_tool',
+            nativeName: 'call_mcp_tool',
+            state: 'failed',
+            summary: '',
+            error: 'MCP timeout',
+            input: { serverId: 'cloudflare', toolName: 'list_firewall_rules' },
+            output: null,
+          })}
+        />,
+      );
+      expect(failedContainer.querySelector('.ai-disclosure-summary')).toHaveTextContent('cloudflare / list_firewall_rules');
+    } finally {
+      await act(async () => {
+        useAppStore.setState({ locale: 'en-US' });
+        await initI18n('en-US');
+      });
+    }
+  });
+
   it('renders an Open draft form button for app_propose_action results', () => {
     const draftListener = vi.fn();
     const originalRaf = window.requestAnimationFrame;
@@ -740,7 +854,7 @@ describe('App control tool presentation', () => {
           })}
         />,
       );
-      expect(container.querySelector('.ai-disclosure-summary')).toHaveTextContent('已打开终端（1/5 项）');
+      expect(container.querySelector('.ai-disclosure-summary')).toHaveTextContent('已打开终端（5 项）');
 
       rerender(
         <AiToolRow

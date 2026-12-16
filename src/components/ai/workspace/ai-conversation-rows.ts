@@ -26,6 +26,55 @@ export function isHiddenInternalTool(node: AiConversationNode): boolean {
   return node.state === 'succeeded' || node.state === 'preparing' || node.state === 'running';
 }
 
+const supersededSkillToolKeysCache = new WeakMap<readonly AiTurnProcessChildNode[], ReadonlySet<string>>();
+
+function supersededSkillToolKeys(children: readonly AiTurnProcessChildNode[]): ReadonlySet<string> {
+  const cached = supersededSkillToolKeysCache.get(children);
+  if (cached) return cached;
+  const invocationCallIds = new Set<string>();
+  const invocationNames = new Set<string>();
+  for (const child of children) {
+    if (child.kind !== 'contextInjection' || child.provenance.kind !== 'skill-invocation' || !child.loadedSkill) {
+      continue;
+    }
+    if (child.loadedSkill.provenance.callId) {
+      invocationCallIds.add(child.loadedSkill.provenance.callId);
+    }
+    if (child.loadedSkill.name) {
+      invocationNames.add(child.loadedSkill.name);
+    }
+  }
+  const hidden = new Set<string>();
+  if (invocationCallIds.size > 0 || invocationNames.size > 0) {
+    for (const child of children) {
+      if (child.kind !== 'tool' || child.state !== 'succeeded') continue;
+      if (child.name !== 'skill' && child.nativeName !== 'skill') continue;
+      if (invocationCallIds.has(child.callId)) {
+        hidden.add(child.key);
+        continue;
+      }
+      const output = typeof child.output === 'object' && child.output !== null && !Array.isArray(child.output)
+        ? child.output as Record<string, unknown>
+        : null;
+      const skillName = typeof output?.name === 'string' ? output.name : null;
+      if (skillName && invocationNames.has(skillName)) {
+        hidden.add(child.key);
+      }
+    }
+  }
+  supersededSkillToolKeysCache.set(children, hidden);
+  return hidden;
+}
+
+export function isHiddenTurnProcessTool(
+  node: AiConversationNode,
+  siblings?: readonly AiTurnProcessChildNode[],
+): boolean {
+  if (isHiddenInternalTool(node)) return true;
+  if (!siblings || node.kind !== 'tool') return false;
+  return supersededSkillToolKeys(siblings).has(node.key);
+}
+
 export function isGroupableReadOnlyTool(node: AiConversationNode): node is AiConversationNodeOf<'tool'> {
   if (node.kind !== 'tool') return false;
   if (isHiddenInternalTool(node)) return false;
@@ -58,7 +107,7 @@ export function groupTurnProcessChildren(
     run = [];
   };
   for (const child of children) {
-    if (isHiddenInternalTool(child)) continue;
+    if (isHiddenTurnProcessTool(child, children)) continue;
     if (isGroupableReadOnlyTool(child)) {
       run.push(child);
     } else {

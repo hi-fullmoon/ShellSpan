@@ -2,10 +2,10 @@ import { cleanup, render } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 import { AiConversation } from '../workspace/ai-conversation';
 import { AiConversationNodeSeat, aiConversationNodeRenderers } from '../workspace/ai-conversation-node-seat';
+import { isHiddenTurnProcessTool } from '../workspace/ai-conversation-rows';
 import { createAgentChatProjector, projectAgentChatNodes } from '@/lib/ai/conversation-projection';
 import type { AiConversationNodeOf } from '@/lib/ai/conversation-node';
-import type { AgentSessionEvent } from '@/types/agent-session';
-import skillsCapture from '@/tests/fixtures/agent-skills-runtime.json';
+import { conversationFoldRecording } from '@/tests/fixtures/conversation-fold-runtime';
 import { taskTokenBudgetEvidence } from '@/tests/fixtures/task-token-budget';
 import { initI18n } from '@/locales';
 
@@ -34,15 +34,15 @@ it('does not rerender the transcript when only its parent updates', async () => 
 
 it('skips unchanged tools inside an updating process without losing focus', async () => {
   await initI18n('en-US');
-  const events = skillsCapture as unknown as readonly AgentSessionEvent[];
+  const events = conversationFoldRecording.completed.events;
   const project = createAgentChatProjector();
   let pair: { before: AiConversationNodeOf<'turnProcess'>; after: AiConversationNodeOf<'turnProcess'> } | undefined;
   let previous: AiConversationNodeOf<'turnProcess'> | undefined;
   for (let length = 1; length <= events.length; length += 1) {
     const current = project(events.slice(0, length)).find((node) => node.kind === 'turnProcess');
     if (previous && current && current !== previous && current.status === 'running') {
-      const tools = previous.children.filter((node) => node.kind === 'tool');
-      const nextTools = current.children.filter((node) => node.kind === 'tool');
+      const tools = previous.children.filter((node) => node.kind === 'tool' && !isHiddenTurnProcessTool(node, previous!.children));
+      const nextTools = current.children.filter((node) => node.kind === 'tool' && !isHiddenTurnProcessTool(node, current.children));
       if (tools.length > 0 && tools.length === nextTools.length
         && tools.every((tool, index) => tool === nextTools[index])) {
         pair = { before: previous, after: current };

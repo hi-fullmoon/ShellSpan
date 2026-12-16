@@ -298,6 +298,7 @@ function titleKey(variant: AiToolVariant): LocaleKey {
 function toolInputSummary(node: ToolNode, variant: AiToolVariant): string | undefined {
   const input = asRecord(node.input);
   if (node.name === 'trash_file') return firstString(input, ['path']) ?? node.name;
+  if (node.name === 'call_mcp_tool' || node.nativeName === 'call_mcp_tool') return localizedMcpToolSummary(node) ?? undefined;
   const path = variant === 'write' || variant === 'edit' ? toolFilePath(node) : null;
   if (path) return path.split('\n')[0] ?? path;
   const keys: Record<AiToolVariant, readonly string[]> = {
@@ -425,12 +426,8 @@ function localizedAppControlSummary(
     if (!resourceKey) return null;
     const resourceLabel = t(resourceKey);
     const total = firstNumber(output, ['total']);
-    const items = Array.isArray(output?.items) ? output.items : null;
     if (total !== null) {
-      const shown = items ? items.length : total;
-      return shown < total
-        ? t('ai.workspace.tool.appInspect.partialCount', { resource: resourceLabel, shown, total })
-        : t('ai.workspace.tool.appInspect.count', { resource: resourceLabel, total });
+      return t('ai.workspace.tool.appInspect.count', { resource: resourceLabel, total });
     }
     return resourceLabel;
   }
@@ -577,6 +574,10 @@ export function toolDisplaySummary(node: ToolNode, t: ReturnType<typeof useI18n>
     if (appSummary) return appSummary;
     const transferSummary = localizedTransferSummary(node, t);
     if (transferSummary) return transferSummary;
+    const skillSummary = localizedSkillToolSummary(node);
+    if (skillSummary) return skillSummary;
+    const mcpSummary = localizedMcpToolSummary(node);
+    if (mcpSummary) return mcpSummary;
   }
   const raw = toolSummary(node, variant);
   if (node.state === 'failed' || node.state === 'rejected') {
@@ -643,6 +644,7 @@ function toolTitle(
   if (node.name === 'app_session' || node.nativeName === 'app_session') return t('ai.workspace.tool.title.appSession');
   if (node.name === 'trash_file') return t('ai.workspace.approval.action.trashFile');
   if (node.name === 'transfer_file' || node.nativeName === 'transfer_file') return t('ai.workspace.tool.title.transferFile');
+  if (node.name === 'call_mcp_tool' || node.nativeName === 'call_mcp_tool') return t('ai.workspace.tool.title.mcp');
   if (node.name === 'probe_http' || node.nativeName === 'probe_http') return t('ai.workspace.tool.title.httpProbe');
   const fleetTitleKey = FLEET_TOOL_TITLE_KEYS[node.nativeName ?? node.name] ?? FLEET_TOOL_TITLE_KEYS[node.name];
   if (fleetTitleKey) return t(fleetTitleKey);
@@ -2917,11 +2919,188 @@ function TransferSurface({
   );
 }
 
+interface LoadedSkillToolPayload {
+  readonly name: string | null;
+  readonly instructions: string;
+  readonly relativePath: string | null;
+}
+
+function extractLoadedSkillToolPayload(node: ToolNode): LoadedSkillToolPayload | null {
+  if (node.name !== 'skill' && node.nativeName !== 'skill') return null;
+  const output = asRecord(node.output);
+  if (typeof output?.instructions !== 'string') return null;
+  const input = asRecord(node.input);
+  const provenance = asRecord(output.provenance);
+  return {
+    name: firstString(output, ['name']) ?? firstString(input, ['name']),
+    instructions: output.instructions.trim(),
+    relativePath: firstString(provenance, ['relativePath']),
+  };
+}
+
+function localizedSkillToolSummary(node: ToolNode): string | null {
+  if (node.name !== 'skill' && node.nativeName !== 'skill') return null;
+  const input = asRecord(node.input);
+  const output = asRecord(node.output);
+  const name = firstString(output, ['name']) ?? firstString(input, ['name']);
+  return name ? `/${name}` : null;
+}
+
+function SkillToolSurface({
+  payload,
+  showCopyActions,
+  scrollable,
+}: {
+  readonly payload: LoadedSkillToolPayload;
+  readonly showCopyActions: boolean;
+  readonly scrollable: boolean;
+}) {
+  const { t } = useI18n();
+  const body = payload.relativePath
+    ? `${payload.instructions}\n\n${t('ai.workspace.skills.source')}: ${payload.relativePath}`
+    : payload.instructions;
+  return (
+    <div className="ai-io-card my-1 ml-1 flex min-w-0 max-w-[calc(100%-4px)] flex-col gap-2" data-ai-tool-view="skill">
+      <AiToolTextSection
+        title={t('ai.workspace.skills.instructions')}
+        text={body}
+        copyText={showCopyActions ? `${t('ai.workspace.skills.instructions')}\n${body}` : undefined}
+        copyLabel={t('ai.workspace.tool.copyOutput')}
+        scrollable={scrollable}
+      />
+    </div>
+  );
+}
+
+interface McpToolPayload {
+  readonly serverId: string | null;
+  readonly toolName: string | null;
+  readonly args: ReadonlyArray<readonly [string, string]>;
+  readonly outputText: string | null;
+  readonly isError: boolean;
+}
+
+function formatMcpArgValue(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return formatToolValue(value);
+}
+
+function extractMcpOutputText(output: unknown): { text: string | null; isError: boolean } {
+  if (output === null || output === undefined) return { text: null, isError: false };
+  if (typeof output === 'string') return { text: output, isError: false };
+  const record = asRecord(output);
+  if (!record) return { text: formatToolValue(output), isError: false };
+  const isError = record.isError === true;
+  if (Array.isArray(record.content)) {
+    const textParts = record.content
+      .map((part) => {
+        const entry = asRecord(part);
+        return entry?.type === 'text' && typeof entry.text === 'string' ? entry.text : null;
+      })
+      .filter((part): part is string => part !== null);
+    if (textParts.length > 0) return { text: textParts.join('\n'), isError };
+  }
+  if (record.structuredContent !== undefined) {
+    return { text: formatToolValue(record.structuredContent), isError };
+  }
+  return { text: formatToolValue(output), isError };
+}
+
+function extractMcpToolPayload(node: ToolNode): McpToolPayload | null {
+  if (node.name !== 'call_mcp_tool' && node.nativeName !== 'call_mcp_tool') return null;
+  const input = asRecord(node.input);
+  const serverId = firstString(input, ['serverId', 'server']);
+  const toolName = firstString(input, ['toolName', 'tool']);
+  const rawArgs = asRecord(input?.arguments) ?? (input
+    ? Object.fromEntries(Object.entries(input).filter(([key]) => !['serverId', 'server', 'toolName', 'tool'].includes(key)))
+    : null);
+  const args = rawArgs
+    ? Object.entries(rawArgs)
+        .filter(([, value]) => value !== undefined)
+        .map(([key, value]) => [key, formatMcpArgValue(value)] as const)
+    : [];
+  const extracted = extractMcpOutputText(node.output);
+  return {
+    serverId,
+    toolName,
+    args,
+    outputText: extracted.text,
+    isError: extracted.isError || node.state === 'failed' || node.state === 'rejected',
+  };
+}
+
+function localizedMcpToolSummary(node: ToolNode): string | null {
+  if (node.name !== 'call_mcp_tool' && node.nativeName !== 'call_mcp_tool') return null;
+  const input = asRecord(node.input);
+  const serverId = firstString(input, ['serverId', 'server']);
+  const toolName = firstString(input, ['toolName', 'tool']);
+  if (serverId && toolName) return `${serverId} / ${toolName}`;
+  return toolName ?? serverId;
+}
+
+function McpSurface({
+  payload,
+  showCopyActions,
+  showInput,
+  scrollable,
+  headerAction,
+}: {
+  readonly payload: McpToolPayload;
+  readonly showCopyActions: boolean;
+  readonly showInput: boolean;
+  readonly scrollable: boolean;
+  readonly headerAction?: ReactNode;
+}) {
+  const { t } = useI18n();
+  const output = payload.outputText ? bounded(payload.outputText) : null;
+  const hasArgs = showInput && payload.args.length > 0;
+  return (
+    <div
+      className="ai-read-block my-1 ml-1 min-w-0 max-w-[calc(100%-4px)] overflow-hidden"
+      data-ai-tool-view="mcp"
+    >
+      {headerAction && (
+        <ToolSurfaceHeader title={payload.serverId && payload.toolName ? `${payload.serverId} / ${payload.toolName}` : t('ai.workspace.tool.title.mcp')}>
+          {headerAction}
+        </ToolSurfaceHeader>
+      )}
+      {hasArgs && (
+        <div className="flex min-w-0 flex-col gap-1 px-3.5 py-2 font-sans text-xs" data-mcp-arguments="">
+          {payload.args.map(([key, value]) => (
+            <div key={key} className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="shrink-0 text-muted-foreground">{key}</span>
+              <span className="min-w-0 font-mono text-foreground [overflow-wrap:anywhere]">{value}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {output && (
+        <div className={cn('min-w-0', hasArgs && 'border-t border-border/50')}>
+          <AiToolContentRegion text={showCopyActions ? payload.outputText ?? undefined : undefined} label={t('ai.workspace.tool.copyOutput')}>
+            <ToolScrollArea className="max-h-65 min-w-0 max-w-full" scrollable={scrollable}>
+              <pre
+                className={cn(AI_CONTENT_CODE_CLASS, 'ai-io-text whitespace-pre-wrap [overflow-wrap:anywhere]')}
+                data-error={payload.isError || undefined}
+              >
+                {output}
+              </pre>
+            </ToolScrollArea>
+          </AiToolContentRegion>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TrashSurface({ node, showCopyActions, scrollable, showInput, headerAction }: { readonly node: ToolNode; readonly showCopyActions: boolean; readonly scrollable: boolean; readonly showInput: boolean; readonly headerAction?: ReactNode }) {
+  const { t } = useI18n();
   if (node.state !== 'succeeded') return <IoSurface node={node} compact={false} showCopyActions={showCopyActions} scrollable={scrollable} showInput={showInput} headerAction={headerAction} />;
   return (
-    <div className="my-1 ml-1 min-w-0 max-w-[calc(100%-4px)]" data-ai-tool-view="trash">
-      <AiTrashRecoveryNotice />
+    <div className="ai-read-block my-1 ml-1 min-w-0 max-w-[calc(100%-4px)] overflow-hidden" data-ai-tool-view="trash">
+      <div className="px-3.5 py-2.5 font-sans text-xs text-muted-foreground" role="note">
+        {t('ai.workspace.tool.trashRecovery')}
+      </div>
     </div>
   );
 }
@@ -2974,6 +3153,22 @@ export function AiToolExpandedContent({
   const transferPayload = node.state === 'succeeded' ? extractTransferFilePayload(node) : null;
   if (transferPayload) {
     return <TransferSurface payload={transferPayload} headerAction={headerAction} />;
+  }
+  const skillPayload = node.state === 'succeeded' ? extractLoadedSkillToolPayload(node) : null;
+  if (skillPayload) {
+    return <SkillToolSurface payload={skillPayload} showCopyActions={showCopyActions} scrollable={scrollable} />;
+  }
+  const mcpPayload = extractMcpToolPayload(node);
+  if (mcpPayload && ((showInput && mcpPayload.args.length > 0) || Boolean(mcpPayload.outputText) || Boolean(headerAction))) {
+    return (
+      <McpSurface
+        payload={mcpPayload}
+        showCopyActions={showCopyActions}
+        showInput={showInput}
+        scrollable={scrollable}
+        headerAction={headerAction}
+      />
+    );
   }
   switch (variant) {
     case 'terminal': return <TerminalSurface node={node} showCopyActions={showCopyActions} scrollable={scrollable} showInput={showInput} headerAction={headerAction} />;

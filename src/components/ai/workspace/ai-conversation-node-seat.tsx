@@ -37,7 +37,7 @@ import { isRuntimeArtifact } from '@/lib/ai/conversation-artifact';
 import { requestErrorMessageKey, requestRetryMessageKey } from '@/lib/ai/request-error';
 import { aiErrorMessage } from '@/lib/ai/error-message';
 import { AiToolCopyButton, AiToolGroupRow, AiToolRow, AiToolTextSection, toolLiveActionSummary } from './ai-tool-presentation';
-import { groupTurnProcessChildren, isHiddenInternalTool } from './ai-conversation-rows';
+import { groupTurnProcessChildren, isHiddenTurnProcessTool } from './ai-conversation-rows';
 import { AiTurnFooter } from './ai-turn-footer';
 import { AiProcessingStatus } from './ai-processing-status';
 import { AiCompactionStatus } from './ai-compaction-status';
@@ -174,9 +174,11 @@ export function isUserVisibleContextInjection(node: AiConversationNodeOf<'contex
 function ContextInjectionRow({ node }: { readonly node: AiConversationNodeOf<'contextInjection'> }) {
   const { t } = useI18n();
   if (!isUserVisibleContextInjection(node)) return null;
-  const skillBody = node.loadedSkill
-    ? `${node.loadedSkill.instructions}\n\n${t('ai.workspace.skills.source')}\n${JSON.stringify(node.loadedSkill.provenance, null, 2)}\nrenderedHash: ${node.loadedSkill.renderedHash}`
-    : node.content;
+  const instructions = node.loadedSkill ? node.loadedSkill.instructions.trim() : node.content;
+  const sourcePath = node.loadedSkill?.provenance.relativePath?.trim() || null;
+  const skillBody = node.loadedSkill && sourcePath
+    ? `${instructions}\n\n${t('ai.workspace.skills.source')}: ${sourcePath}`
+    : instructions;
   const body = node.loadedSkill ? `${t('ai.workspace.skills.instructions')}\n${skillBody}` : node.content;
   const content = node.provenance.kind === 'skill-invocation' ? (
     <div className="ai-io-card my-1 ml-1 flex min-w-0 max-w-[calc(100%-4px)] flex-col gap-3">
@@ -812,16 +814,17 @@ function turnProcessLabelKey(status: AiTurnProcessStatus): LocaleKey {
 
 export function isVisibleTurnProcessChild(
   child: AiConversationNodeOf<'turnProcess'>['children'][number],
+  siblings?: readonly AiConversationNodeOf<'turnProcess'>['children'][number][],
 ): boolean {
   if (child.kind === 'contextInjection') return isUserVisibleContextInjection(child);
-  if (isHiddenInternalTool(child)) return false;
+  if (isHiddenTurnProcessTool(child, siblings)) return false;
   return true;
 }
 
 function turnProcessSummary(node: AiConversationNodeOf<'turnProcess'>, t: ReturnType<typeof useI18n>['t']): string {
   const counts = new Map<AiConversationNodeOf<'turnProcess'>['children'][number]['kind'], number>();
   for (const child of node.children) {
-    if (!isVisibleTurnProcessChild(child)) continue;
+    if (!isVisibleTurnProcessChild(child, node.children)) continue;
     const kind = child.kind === 'question' ? 'tool' : child.kind;
     counts.set(kind, (counts.get(kind) ?? 0) + 1);
   }
@@ -845,7 +848,7 @@ function liveTurnProcessAction(
   if (node.status !== 'running') return null;
   for (let index = node.children.length - 1; index >= 0; index -= 1) {
     const child = node.children[index];
-    if (child.kind === 'tool' && !isHiddenInternalTool(child) && (child.state === 'running' || child.state === 'preparing' || child.state === 'approval')) {
+    if (child.kind === 'tool' && !isHiddenTurnProcessTool(child, node.children) && (child.state === 'running' || child.state === 'preparing' || child.state === 'approval')) {
       return toolLiveActionSummary(child, t);
     }
   }
@@ -976,7 +979,7 @@ function TurnProcessRow({
   hasResponse,
   processPanelIds,
 }: AiConversationNodeRendererProps<'turnProcess'>) {
-  if (!node.children.some(isVisibleTurnProcessChild)
+  if (!node.children.some((child) => isVisibleTurnProcessChild(child, node.children))
     && !(processControlOnly && hasResponse && !node.hasEndBoundary)) return null;
   const key = turnProcessDisclosureKey(node);
   return <TurnProcessDisclosure key={key} node={node} renderers={renderers} onOpenStoredOutput={onOpenStoredOutput} onOpenArtifact={onOpenArtifact} processControlOnly={processControlOnly} processPanelIds={processPanelIds} />;
