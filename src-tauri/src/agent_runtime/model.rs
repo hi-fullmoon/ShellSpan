@@ -250,6 +250,35 @@ impl ModelRegistry {
             .ok()
     }
 
+    pub(crate) fn prepare_from_session_selection(
+        &self,
+        selected: &super::AgentSubagentModel,
+    ) -> Result<crate::llm::runtime::PreparedModel, String> {
+        let runtime = self
+            .runtime
+            .lock()
+            .map_err(|_| "LLM_RUNTIME_UNAVAILABLE")?
+            .clone()
+            .ok_or_else(|| "LLM_RUNTIME_UNAVAILABLE".to_string())?;
+        runtime.prepare_model(
+            &crate::llm::routes::ModelSelection {
+                route_id: selected.route_id.clone(),
+                model_id: selected.model_id.clone(),
+                reasoning_effort: selected.reasoning_effort.clone(),
+            },
+            Arc::new(self.images.clone()),
+        )
+    }
+
+    pub(crate) fn prepare_configured_utility(&self) -> Option<crate::llm::runtime::PreparedModel> {
+        let runtime = self.runtime.lock().ok()?.clone()?;
+        let snapshot = runtime.routes.snapshot().ok()?;
+        let utility = snapshot.utility_selection.as_ref()?;
+        runtime
+            .prepare_model(utility, Arc::new(self.images.clone()))
+            .ok()
+    }
+
     #[cfg(test)]
     pub(crate) fn with_factory(factory: Arc<dyn ModelAdapterFactory>) -> Self {
         Self {

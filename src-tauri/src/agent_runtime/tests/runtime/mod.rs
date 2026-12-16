@@ -5782,3 +5782,69 @@ async fn capability_denied_tool_call_commits_rejected_result_and_lets_model_reco
             ))
     )));
 }
+
+#[tokio::test]
+async fn manual_compact_session_compacts_completed_turns_and_rejects_empty_or_archived() {
+    let adapter = FakeAdapter::new(vec![
+        reply("First turn answer with details about nginx config.", &[]),
+        reply("Concise summary of the completed turn.", &[]),
+    ]);
+    let (_root, runtime) = configured(adapter);
+    create(&runtime, "session-manual-compact");
+    runtime
+        .start("session-manual-compact", provider(), None)
+        .unwrap();
+    runtime.await_idle("session-manual-compact").await.unwrap();
+
+    // 1. Empty idle session has no completed turns to compact.
+    let empty_err = runtime
+        .compact_session("session-manual-compact")
+        .await
+        .expect_err("empty idle session must reject manual compaction");
+    assert!(
+        empty_err.starts_with("NOTHING_TO_COMPACT:"),
+        "expected NOTHING_TO_COMPACT, got: {empty_err}"
+    );
+
+    // 2. Complete a turn, then trigger manual compaction.
+    runtime
+        .followup(
+            "session-manual-compact",
+            "msg-1".into(),
+            "Inspect nginx config and summarize.".into(),
+        )
+        .unwrap();
+    runtime.await_idle("session-manual-compact").await.unwrap();
+
+    let compacted = runtime
+        .compact_session("session-manual-compact")
+        .await
+        .expect("manual compaction should succeed after a completed turn");
+    assert!(
+        compacted.surface.generation >= 1,
+        "compaction should advance surface generation"
+    );
+    let events = all_events(&runtime, "session-manual-compact");
+    assert!(events.iter().any(|event| matches!(
+        &event.payload,
+        AgentSessionEventPayload::CompactionStart { reason, .. } if reason == "manualCompact"
+    )));
+    assert!(events.iter().any(|event| matches!(
+        &event.payload,
+        AgentSessionEventPayload::CompactionEnd {
+            status: super::super::AgentCompactionStatus::Completed,
+            ..
+        }
+    )));
+
+    // 3. Archived session cannot be compacted.
+    runtime.sessions.archive("session-manual-compact").unwrap();
+    let archived_err = runtime
+        .compact_session("session-manual-compact")
+        .await
+        .expect_err("archived session must reject manual compaction");
+    assert!(
+        archived_err.starts_with("COMPACT_REQUIRES_IDLE_SESSION:"),
+        "expected COMPACT_REQUIRES_IDLE_SESSION, got: {archived_err}"
+    );
+}

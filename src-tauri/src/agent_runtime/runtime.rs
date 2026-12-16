@@ -2661,6 +2661,90 @@ impl AgentRuntime {
         self.sessions.resume(session_id)
     }
 
+    pub(crate) async fn compact_session(
+        &self,
+        session_id: &str,
+    ) -> Result<AgentSessionSnapshot, String> {
+        let snapshot = self.sessions.snapshot(session_id)?;
+        if snapshot.archived || snapshot.ended || snapshot.header.subagent.is_some() {
+            return Err(
+                "COMPACT_REQUIRES_IDLE_SESSION: only an active idle root session can be compacted"
+                    .into(),
+            );
+        }
+        if snapshot.status != super::AgentSessionStatus::Idle {
+            return Err(
+                "COMPACT_REQUIRES_IDLE_SESSION: wait for the current run to finish before compacting"
+                    .into(),
+            );
+        }
+        let (primary_model, compaction_model, cancellation) = if let Some(entry) =
+            self.agents.get(session_id)?
+        {
+            if entry.phase()? != AgentLifecyclePhase::Idle {
+                return Err(
+                        "COMPACT_REQUIRES_IDLE_SESSION: wait for the current run to finish before compacting"
+                            .into(),
+                    );
+            }
+            let primary = entry.prepare_model()?;
+            let utility = entry
+                .prepare_utility_model()
+                .unwrap_or_else(|_| primary.clone());
+            (primary, utility, entry.cancellation().child_token())
+        } else {
+            let selection = snapshot
+                .header
+                .model_selection
+                .as_ref()
+                .ok_or_else(|| "MODEL_SELECTION_REQUIRED".to_string())?;
+            let primary = self.models.prepare_from_session_selection(selection)?;
+            let utility = self
+                .models
+                .prepare_configured_utility()
+                .unwrap_or_else(|| primary.clone());
+            (primary, utility, tokio_util::sync::CancellationToken::new())
+        };
+        let surface = self.sessions.model_surface(session_id)?;
+        let request = crate::llm::types::ModelRequest::from_surface(
+            format!("manual-compact-{}", uuid::Uuid::new_v4().simple()),
+            &surface,
+            String::new(),
+            Vec::new(),
+        );
+        let budget =
+            super::budget::estimate_model_surface_budget(&primary_model.provider, &request)?;
+        let compactions = self.compactions.clone().with_model(
+            compaction_model.adapter.clone(),
+            compaction_model.provider.clone(),
+            compaction_model
+                .provider
+                .retry_policy
+                .unwrap_or(self.driver_config.retry_policy),
+        );
+        let turn_id = format!("manual-compact-turn-{}", uuid::Uuid::new_v4().simple());
+        let step_id = format!("manual-compact-step-{}", uuid::Uuid::new_v4().simple());
+        match compactions
+            .compact(
+                session_id,
+                &turn_id,
+                &step_id,
+                None,
+                "manualCompact",
+                &budget,
+                true,
+                &cancellation,
+            )
+            .await
+        {
+            Ok(_) => self.sessions.snapshot(session_id),
+            Err(error) if error.contains("no completed safe Step or Turn prefix") => Err(
+                "NOTHING_TO_COMPACT: there are no completed turns available to compact yet".into(),
+            ),
+            Err(error) => Err(error),
+        }
+    }
+
     async fn stop_session(
         &self,
         session_id: &str,

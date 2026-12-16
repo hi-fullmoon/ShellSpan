@@ -752,6 +752,10 @@ export async function invokeWakeAgentRetry(input: AgentSessionIdInput): Promise<
   return invokeLogged<boolean>('agent_runtime_wake_retry', { input });
 }
 
+export async function invokeCompactAgentSession(sessionId: string): Promise<AgentSessionSnapshot> {
+  return invokeLogged<AgentSessionSnapshot>('agent_runtime_compact_session', { sessionId });
+}
+
 export async function invokeApproveAgentRuntimeTool(
   input: AgentRuntimeToolDecisionInput,
 ): Promise<AgentSessionSnapshot> {

@@ -30,6 +30,7 @@ import {
   invokeResumeAgentRuntime,
   invokeRetryAgentModel,
   invokeWakeAgentRetry,
+  invokeCompactAgentSession,
   invokeCreateAgentRuntimeSession,
   invokeContinueAgentRuntimeOnTarget,
   invokeReconnectAgentTerminal,
@@ -111,6 +112,7 @@ export interface AgentSessionAdapterDependencies {
   readonly resume?: typeof invokeResumeAgentRuntime;
   readonly retryModel?: typeof invokeRetryAgentModel;
   readonly wakeRetry?: typeof invokeWakeAgentRetry;
+  readonly compactSession?: typeof invokeCompactAgentSession;
   readonly approve: typeof invokeApproveAgentRuntimeTool;
   readonly reject: typeof invokeRejectAgentRuntimeTool;
   readonly approvalArguments?: typeof invokeGetPendingAgentRuntimeApprovalArguments;
@@ -143,6 +145,7 @@ const defaultDependencies: AgentSessionAdapterDependencies = {
   resume: invokeResumeAgentRuntime,
   retryModel: invokeRetryAgentModel,
   wakeRetry: invokeWakeAgentRetry,
+  compactSession: invokeCompactAgentSession,
   approve: invokeApproveAgentRuntimeTool,
   reject: invokeRejectAgentRuntimeTool,
   approvalArguments: invokeGetPendingAgentRuntimeApprovalArguments,
@@ -1331,6 +1334,15 @@ export function createAgentSessionAdapter(
     async wakeRetry(sessionId): Promise<boolean> {
       return (dependencies.wakeRetry ?? invokeWakeAgentRetry)({ sessionId });
     },
+    async compactSession(sessionId: string): Promise<AiSessionView> {
+      await (dependencies.compactSession ?? invokeCompactAgentSession)(sessionId);
+      const entry = ensureEntry(sessionId);
+      const state = await entry.client.reconnect();
+      const view = entry.project(state);
+      entry.view = view;
+      for (const listener of entry.listeners) listener(view);
+      return view;
+    },
     async loadOlder(_sessionId: string, _cursor: string): Promise<readonly AiConversationNode[]> {
       return [];
     },
@@ -1387,5 +1399,6 @@ export function createAgentSessionAdapter(
     retrySync: protect(adapter.retrySync, id => id),
     retryModel: protect(adapter.retryModel, id => id),
     wakeRetry: protect(adapter.wakeRetry, id => id),
+    compactSession: protect(adapter.compactSession, id => id),
   };
 }

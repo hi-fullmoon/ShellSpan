@@ -1303,6 +1303,16 @@ pub(crate) fn agent_runtime_fleet_reconcile(
 }
 
 #[tauri::command]
+pub(crate) async fn agent_runtime_compact_session(
+    app: AppHandle,
+    runtime: State<'_, AgentRuntime>,
+    session_id: String,
+) -> Result<AgentSessionSnapshot, String> {
+    configure_runtime(&app, &runtime)?;
+    runtime.compact_session(&session_id).await
+}
+
+#[tauri::command]
 pub(crate) fn agent_runtime_start(
     app: AppHandle,
     runtime: State<'_, AgentRuntime>,

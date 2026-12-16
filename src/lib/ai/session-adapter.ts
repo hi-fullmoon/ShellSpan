@@ -258,6 +258,7 @@ export interface AiSessionAdapter<Kind extends AiSessionKind = AiSessionKind> {
   retrySync?(sessionId: string): Promise<AiSessionView>;
   retryModel?(sessionId: string, turnId: string): Promise<void>;
   wakeRetry?(sessionId: string): Promise<boolean>;
+  compactSession?(sessionId: string): Promise<AiSessionView>;
   loadOlder(sessionId: string, cursor: string): Promise<readonly AiConversationNode[]>;
   loadArtifact(sessionId: string, artifactId: string, maxBytes: number): Promise<AgentArtifactResponse>;
   dispose(): void;
