@@ -164,4 +164,51 @@ describe('PermissionsDialog', () => {
     expect(input.selectionStart).toBe(3);
     expect(input.selectionEnd).toBe(3);
   });
+
+  it('ignores backdrop clicks in PromptDialog and PermissionsDialog while still allowing Escape', () => {
+    const onPromptClose = vi.fn();
+    const { unmount } = render(
+      <PromptDialog
+        open
+        onClose={onPromptClose}
+        onConfirm={vi.fn()}
+        title="common.rename"
+        label="common.rename"
+        confirmText="common.save"
+        defaultValue="notes.txt"
+      />,
+    );
+
+    const promptOverlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    expect(promptOverlay).not.toBeNull();
+    fireEvent.pointerDown(promptOverlay!);
+    fireEvent.mouseDown(promptOverlay!);
+    fireEvent.click(promptOverlay!);
+    expect(onPromptClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onPromptClose).toHaveBeenCalledTimes(1);
+    unmount();
+
+    const onPermissionsClose = vi.fn();
+    render(
+      <PermissionsDialog
+        open
+        onClose={onPermissionsClose}
+        onConfirm={vi.fn()}
+        defaultValue={0o644}
+        targetName="notes.txt"
+      />,
+    );
+
+    const permissionsOverlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    expect(permissionsOverlay).not.toBeNull();
+    fireEvent.pointerDown(permissionsOverlay!);
+    fireEvent.mouseDown(permissionsOverlay!);
+    fireEvent.click(permissionsOverlay!);
+    expect(onPermissionsClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onPermissionsClose).toHaveBeenCalledTimes(1);
+  });
 });

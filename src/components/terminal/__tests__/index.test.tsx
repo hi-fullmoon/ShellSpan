@@ -124,6 +124,7 @@ describe('Terminal', () => {
       terminalHideSingleTabBar: false,
     });
     mockConnect.mockReset();
+    capturedTerminalFileDrop = undefined;
   });
 
   afterEach(async () => {

@@ -438,7 +438,7 @@ export function FileCheckpointRollbackDialog({
           <TooltipContent>{triggerLabel}</TooltipContent>
         </Tooltip>
       )}
-      <Dialog open={open} onOpenChange={handleOpenChange}>
+      <Dialog open={open} disablePointerDismissal onOpenChange={handleOpenChange}>
         <DialogContent
           data-slot="file-checkpoint-rollback-dialog"
           className="ai-checkpoint-rollback-dialog @container flex h-[min(86vh,820px)] w-[min(74rem,calc(100vw-2rem))] max-w-none flex-col gap-0 overflow-hidden border-border/60 bg-card p-0 [&_[data-slot=dialog-close]]:size-8 sm:rounded-2xl"

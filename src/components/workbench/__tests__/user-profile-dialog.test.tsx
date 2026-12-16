@@ -153,4 +153,32 @@ describe('UserProfileDialog', () => {
     const input = screen.getByLabelText('Display name');
     expect(input).toHaveAttribute('maxlength', '32');
   });
+
+  it('ignores backdrop clicks while editing profile, allows Escape when idle, and blocks closing while picking an avatar', async () => {
+    let resolvePick!: (value: string | null) => void;
+    ipcMocks.pickProfileAvatar.mockImplementationOnce(
+      () => new Promise<string | null>((resolve) => { resolvePick = resolve; }),
+    );
+    const { onOpenChange } = renderDialog();
+
+    const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay!);
+    fireEvent.mouseDown(overlay!);
+    fireEvent.click(overlay!);
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change image' }));
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolvePick(null);
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled());
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
 });

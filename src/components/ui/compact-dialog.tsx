@@ -105,7 +105,7 @@ export const CompactPromptDialog: React.FC<CompactPromptDialogProps> = ({
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+    <Dialog open={open} disablePointerDismissal onOpenChange={(next) => { if (!next) onClose(); }}>
       <CompactDialogContent className="max-w-sm" showCloseButton={false}>
         <CompactDialogHeader title={title} />
         <CompactDialogBody>

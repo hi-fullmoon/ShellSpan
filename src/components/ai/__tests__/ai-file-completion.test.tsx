@@ -126,4 +126,21 @@ describe('composer path completion', () => {
     expect(query.mock.calls[0]?.[2]).toBe('/project');
     expect(screen.getByTestId('ai-workspace-composer').textContent).toBe('@');
   });
+  it('ignores backdrop clicks in the project root dialog while allowing Escape to close', async () => {
+    const user=userEvent.setup();const query=vi.fn(async()=>result);
+    render(<AiComposerSeat phase="hero" status="idle" skillsNeedsRoot projectTargetLabel="Remote target" onListFileReferences={query}/>);
+    await user.type(screen.getByRole('textbox'),'@');
+    await user.click(await screen.findByRole('option', { name: 'Add folder' }));
+    await screen.findByRole('dialog');
+
+    const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay!);
+    fireEvent.mouseDown(overlay!);
+    fireEvent.click(overlay!);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
 });

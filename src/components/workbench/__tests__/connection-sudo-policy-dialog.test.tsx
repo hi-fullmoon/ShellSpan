@@ -402,7 +402,7 @@ describe('ConnectionSudoPolicyDialog', () => {
     );
   });
 
-  it('ignores backdrop clicks while editing sudo policy settings', async () => {
+  it('ignores backdrop clicks while editing sudo policy settings and still allows Escape', async () => {
     render(<ConnectionSudoPolicyDialog profileId="profile-1" />);
     fireEvent.click(screen.getByRole('button', { name: 'connection.sudo.manage' }));
     await screen.findByRole('switch', { name: 'connection.sudo.runnerEnabled' });
@@ -414,5 +414,8 @@ describe('ConnectionSudoPolicyDialog', () => {
     fireEvent.click(overlay!);
 
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });

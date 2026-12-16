@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AiSkillProposalSeat } from '../workspace/ai-skill-proposal-panel';
@@ -227,5 +227,23 @@ describe('AiSkillProposalSeat', () => {
     await user.click(screen.getByRole('button', { name: 'Save skill' }));
     expect(await screen.findByText('SKILL_CONFLICT: changed on disk')).toBeVisible();
     expect(useToastStore.getState().toasts).toHaveLength(0);
+  });
+
+  it('ignores backdrop clicks in the proposal edit dialog while allowing Escape to close', async () => {
+    const user = userEvent.setup();
+    render(<AiSkillProposalSeat proposal={makeProposal()} onResolve={vi.fn(async () => undefined)} />);
+
+    await user.click(screen.getByRole('button', { name: 'Edit / Preview' }));
+    await screen.findByRole('dialog');
+
+    const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay!);
+    fireEvent.mouseDown(overlay!);
+    fireEvent.click(overlay!);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });

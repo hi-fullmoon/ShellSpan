@@ -91,7 +91,7 @@ export const PromptDialog: React.FC<PromptDialogProps> = ({
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+    <Dialog open={open} disablePointerDismissal onOpenChange={(next) => { if (!next) onClose(); }}>
       <SftpDialogContent className="max-w-sm" showCloseButton={false}>
         <SftpDialogHeader title={title} description={description} />
         <SftpDialogBody>
@@ -183,7 +183,7 @@ export const PermissionsDialog: React.FC<PermissionsDialogProps> = ({
   };
 
   return (
-    <Dialog open={open} onOpenChange={(nextOpen: boolean) => { if (!nextOpen) onClose(); }}>
+    <Dialog open={open} disablePointerDismissal onOpenChange={(nextOpen: boolean) => { if (!nextOpen) onClose(); }}>
       <SftpDialogContent className="max-w-sm" showCloseButton={false}>
         <SftpDialogHeader title={t('common.permissions')} description={targetName} />
         <SftpDialogBody className="gap-3">

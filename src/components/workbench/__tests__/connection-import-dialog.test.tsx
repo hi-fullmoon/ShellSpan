@@ -68,4 +68,27 @@ describe('ConnectionImportDialog', () => {
       expect(badge).toHaveClass('border-transparent', ...getWorkbenchTagToneClass('openssh').split(' '));
     }
   });
+
+  it('ignores backdrop clicks while still allowing Escape to close when not importing', () => {
+    const onClose = vi.fn();
+    render(
+      <ConnectionImportDialog
+        open={true}
+        candidates={candidates}
+        importing={false}
+        onClose={onClose}
+        onImport={vi.fn(async () => undefined)}
+      />,
+    );
+
+    const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay!);
+    fireEvent.mouseDown(overlay!);
+    fireEvent.click(overlay!);
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

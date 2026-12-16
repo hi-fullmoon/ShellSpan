@@ -1298,7 +1298,7 @@ describe('sandbox installation copy', () => {
     expect(report).not.toHaveTextContent('connection.sandbox.report.workspaceNotWritable');
   });
 
-  it('ignores backdrop clicks while editing sandbox settings', async () => {
+  it('ignores backdrop clicks while editing sandbox settings and still allows Escape', async () => {
     render(<ConnectionSandboxDialog profileId="profile" />);
     fireEvent.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
     const save = await screen.findByRole('button', { name: 'common.save' });
@@ -1311,5 +1311,8 @@ describe('sandbox installation copy', () => {
     fireEvent.click(overlay!);
 
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });

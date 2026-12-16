@@ -773,6 +773,31 @@ describe('SettingsPanel', () => {
     expect(screen.queryByText('settings.shortcuts.recordPrompt')).not.toBeInTheDocument();
   });
 
+  it('ignores backdrop clicks on the shortcut recorder while allowing Escape to close it', async () => {
+    render(<SettingsPanel />);
+    await waitFor(() => {});
+
+    await openRecorder('settings.shortcuts.closeTerminalTab');
+
+    const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay!);
+    fireEvent.mouseDown(overlay!);
+    fireEvent.click(overlay!);
+
+    const settingsTitle = screen.getByText('workbench.settings.title');
+    fireEvent.pointerDown(settingsTitle);
+    fireEvent.mouseDown(settingsTitle);
+    fireEvent.click(settingsTitle);
+
+    expect(screen.getByText('settings.shortcuts.recordPrompt')).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByText('settings.shortcuts.recordPrompt')).not.toBeInTheDocument();
+    });
+  });
+
   it('allows a chord that is only used in a different section scope', async () => {
     render(<SettingsPanel />);
     await waitFor(() => {});

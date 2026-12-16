@@ -192,7 +192,7 @@ function PromptDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog open={open} disablePointerDismissal onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>

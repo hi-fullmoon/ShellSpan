@@ -180,13 +180,13 @@ describe('AiSkillsDialog', () => {
     expect(useToastStore.getState().toasts).toHaveLength(1);
   });
 
-  it('ignores backdrop clicks while editing a skill but allows them on the skill list', async () => {
+  it('ignores backdrop clicks while creating or editing a skill but allows them on list and builtin view', async () => {
     const user = userEvent.setup();
     const onOpenChange = vi.fn();
     render(<AiSkillsDialog onOpenChange={onOpenChange} />);
     await screen.findByText('/deploy-orders');
 
-    await user.click(screen.getByRole('button', { name: 'Edit skill /deploy-orders' }));
+    await user.click(screen.getByRole('button', { name: 'New skill' }));
     const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
     expect(overlay).not.toBeNull();
     fireEvent.pointerDown(overlay!);
@@ -195,9 +195,50 @@ describe('AiSkillsDialog', () => {
     expect(onOpenChange).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole('button', { name: 'Back to list' }));
+    await user.click(screen.getByRole('button', { name: 'Edit skill /deploy-orders' }));
+    fireEvent.pointerDown(overlay!);
+    fireEvent.mouseDown(overlay!);
+    fireEvent.click(overlay!);
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Back to list' }));
+    await user.click(screen.getByRole('button', { name: 'View skill /system-status' }));
     fireEvent.pointerDown(overlay!);
     fireEvent.mouseDown(overlay!);
     fireEvent.click(overlay!);
     expect(onOpenChange).toHaveBeenCalledWith(false);
+
+    onOpenChange.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Back to list' }));
+    fireEvent.pointerDown(overlay!);
+    fireEvent.mouseDown(overlay!);
+    fireEvent.click(overlay!);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('ignores backdrop clicks while deleting a skill from the list', async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    let resolveDelete!: () => void;
+    mocks.deleteUser.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { resolveDelete = resolve; }),
+    );
+    render(<AiSkillsDialog onOpenChange={onOpenChange} />);
+    await screen.findByText('/deploy-orders');
+
+    await user.click(screen.getByRole('button', { name: 'Move skill /deploy-orders to trash' }));
+    await screen.findByRole('alertdialog');
+    await user.click(screen.getByRole('button', { name: 'Move to trash' }));
+    await waitFor(() => expect(mocks.deleteUser).toHaveBeenCalledTimes(1));
+
+    const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay!);
+    fireEvent.mouseDown(overlay!);
+    fireEvent.click(overlay!);
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    resolveDelete();
+    await waitFor(() => expect(useToastStore.getState().toasts).toHaveLength(1));
   });
 });

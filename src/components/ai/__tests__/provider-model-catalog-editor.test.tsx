@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { DiscoveredModel, ModelDefinition } from '@/lib/ai/provider-contract';
@@ -155,6 +155,25 @@ describe('ProviderModelCatalogEditor', () => {
     expect(await screen.findByText('settings.ai.modelSelectionLimit:50')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'settings.ai.selectAll' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'settings.ai.addSelectedModels' })).toBeDisabled();
+  });
+
+  it('ignores backdrop clicks in the discovered model picker while allowing Escape to close', async () => {
+    const user = userEvent.setup();
+    const discover = vi.fn().mockResolvedValue([{ id: 'model-b' }]);
+    render(<Editor discover={discover} />);
+
+    await user.click(screen.getByRole('button', { name: 'settings.ai.loadModels' }));
+    await screen.findByRole('dialog', { name: 'settings.ai.chooseModelsTitle' });
+
+    const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay!);
+    fireEvent.mouseDown(overlay!);
+    fireEvent.click(overlay!);
+    expect(screen.getByRole('dialog', { name: 'settings.ai.chooseModelsTitle' })).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'settings.ai.chooseModelsTitle' })).toBeNull());
   });
 
   it('validates empty, duplicate, and invalid-capacity catalogs', () => {

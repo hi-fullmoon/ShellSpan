@@ -267,7 +267,7 @@ export function SandboxSyncDialog({
         </TooltipTrigger>
         <TooltipContent>{triggerLabel}</TooltipContent>
       </Tooltip>
-      <Dialog open={open} onOpenChange={handleOpenChange}>
+      <Dialog open={open} disablePointerDismissal onOpenChange={handleOpenChange}>
         <DialogContent className="flex h-[min(680px,85dvh)] flex-col overflow-hidden sm:max-w-3xl">
           <DialogHeader className="shrink-0">
             <DialogTitle>{t('ai.sandboxSync.title')}</DialogTitle>

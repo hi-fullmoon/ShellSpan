@@ -39,7 +39,7 @@ export const ConnectionImportDialog: React.FC<ConnectionImportDialogProps> = ({
   }, [candidates, open]);
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next && !importing) onClose(); }}>
+    <Dialog open={open} disablePointerDismissal onOpenChange={(next) => { if (!next && !importing) onClose(); }}>
       <CompactDialogContent className="max-w-2xl" showCloseButton={!importing}>
         <CompactDialogHeader
           title={t('workbench.connections.importPreviewTitle')}

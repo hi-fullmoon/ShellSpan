@@ -686,4 +686,45 @@ describe('FileCheckpointRollbackDialog', () => {
     expect(await screen.findByText('first-refreshed')).toBeInTheDocument();
     expect(invokePreviewFileCheckpoint).toHaveBeenCalledTimes(3);
   });
+
+  it('ignores backdrop clicks while reviewing checkpoints and still allows Escape to close', async () => {
+    const cp = {
+      checkpointId: 'cp-backdrop',
+      taskId: 'task-1',
+      targetId: 'remote-1',
+      targetKind: 'remote' as const,
+      targetPath: '/srv/app/config.yaml',
+      originalSha256: 'sha-1',
+      originalByteLength: 10,
+      createdAtUnixMs: 1_700_000_000_001,
+      expiresAtUnixMs: 1_700_604_800_001,
+    };
+    invokeListFileCheckpoints.mockResolvedValue([cp]);
+    invokePreviewFileCheckpoint.mockResolvedValue({
+      checkpointId: 'cp-backdrop',
+      targetPath: '/srv/app/config.yaml',
+      targetKind: 'remote',
+      existedBefore: true,
+      currentExists: true,
+      unchanged: false,
+      modifiedAfterAgent: false,
+      isBinary: false,
+      truncated: false,
+      unifiedDiff: '@@ -1 +1 @@\n-curr\n+orig\n',
+    });
+
+    render(<FileCheckpointRollbackDialog sessionId="session-backdrop" />);
+    fireEvent.click(await screen.findByTestId('file-checkpoint-rollback-trigger'));
+    await screen.findByRole('dialog');
+
+    const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay!);
+    fireEvent.mouseDown(overlay!);
+    fireEvent.click(overlay!);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
 });

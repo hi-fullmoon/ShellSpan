@@ -503,7 +503,7 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
       {hasProvider && <FieldError>{failureMessage(failure, t)}</FieldError>}
       {(pickerError ?? discoveryError) && <FieldError>{pickerError ?? discoveryError}</FieldError>}
 
-      <Dialog open={candidates !== undefined} onOpenChange={(open) => { if (!open) closePicker(); }}>
+      <Dialog open={candidates !== undefined} disablePointerDismissal onOpenChange={(open) => { if (!open) closePicker(); }}>
         <CompactDialogContent className="max-w-lg border-border/60 bg-card sm:rounded-2xl" showCloseButton={false}>
           <CompactDialogHeader
             title={t('settings.ai.chooseModelsTitle')}

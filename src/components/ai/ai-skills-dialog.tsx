@@ -279,7 +279,7 @@ export function AiSkillsDialog({
     <>
       <Dialog
         open
-        disablePointerDismissal={editor !== null && editor.kind !== 'viewBuiltin'}
+        disablePointerDismissal={busy || (editor !== null && editor.kind !== 'viewBuiltin')}
         onOpenChange={(open) => { if (!busy) onOpenChange(open); }}
       >
         <DialogContent

@@ -1026,7 +1026,7 @@ describe('ProviderSetupDialog', () => {
     expect(within(feedback).getByRole('button',{name:/REVISION_CONFLICT/})).toBeVisible();
   });
 
-  it('does not dismiss on backdrop click while editing a provider', () => {
+  it('does not dismiss on backdrop click while editing a provider and still allows Escape', () => {
     const provider = useAiSettingsStore.getState().providers[0];
     const onOpenChange = vi.fn();
     render(<ProviderSetupDialog open provider={provider} onOpenChange={onOpenChange} onSaved={vi.fn()} />);
@@ -1038,6 +1038,9 @@ describe('ProviderSetupDialog', () => {
     fireEvent.click(overlay!);
 
     expect(onOpenChange).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });
 

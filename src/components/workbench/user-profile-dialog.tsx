@@ -64,7 +64,7 @@ export const UserProfileDialog: React.FC<UserProfileDialogProps> = ({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} disablePointerDismissal onOpenChange={(next) => { if (next || !picking) onOpenChange(next); }}>
       <CompactDialogContent className="max-w-sm" showCloseButton={false}>
         <CompactDialogHeader
           title={t('workbench.userMenu.editProfile')}
@@ -121,7 +121,7 @@ export const UserProfileDialog: React.FC<UserProfileDialogProps> = ({
           </div>
         </CompactDialogBody>
         <CompactDialogFooter>
-          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" size="sm" disabled={picking} onClick={() => onOpenChange(false)}>
             {t('common.cancel')}
           </Button>
           <Button size="sm" onClick={handleSave}>

@@ -1425,6 +1425,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
           <Dialog
           open={editingAction !== null}
+          disablePointerDismissal
           onOpenChange={(open) => {
             if (!open) closeRecorder();
           }}

@@ -265,7 +265,7 @@ export function useFileCompletion({ text, update, query, listDirectories, scopeK
         </div>}
       </div>
     </div> : null;
-  const dialog = <Dialog open={rootOpen} onOpenChange={value => { setRootOpen(value); if (!value) { rootAbort.current?.abort(); setBinding(false); } }}>
+  const dialog = <Dialog open={rootOpen} disablePointerDismissal onOpenChange={value => { setRootOpen(value); if (!value) { rootAbort.current?.abort(); setBinding(false); } }}>
       <DialogContent className="w-[calc(100%-2rem)]" finalFocus={() => editor.current?.element ?? null} onClick={event => event.stopPropagation()}>
         <DialogHeader className="pr-6">
           <DialogTitle>{t('ai.workspace.files.chooseRoot')}</DialogTitle>

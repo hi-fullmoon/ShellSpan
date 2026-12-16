@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as tauri from '@/lib/ipc/tauri';
@@ -199,5 +199,31 @@ describe('SandboxSyncDialog', () => {
         useAppStore.setState({ locale: previousLocale });
       });
     }
+  });
+
+  it('ignores backdrop clicks while open and still allows Escape to close', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(tauri, 'invokeSandboxDiff').mockResolvedValue({
+      sourceRoot: '/Users/demo/project',
+      totalChanges: 1,
+      conflictCount: 0,
+      changes: [
+        { path: 'src/app.ts', kind: 'modified', conflict: false, sandboxSize: 42, sourceSize: 40 },
+      ],
+    });
+
+    render(<SandboxSyncDialog sessionId="session-backdrop" />);
+    await user.click(await screen.findByRole('button', { name: /1/ }));
+    await screen.findByRole('dialog');
+
+    const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay!);
+    fireEvent.mouseDown(overlay!);
+    fireEvent.click(overlay!);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });
