@@ -54,14 +54,14 @@ describe('Agent permission selector', () => {
     connectSession();
   });
 
-  it('exposes all four runtime modes including Plan mode and confirms full access for the named target', async () => {
+  it('exposes the three runtime modes including Plan mode and confirms full access for the named target', async () => {
     render(<AgentPermissionSelector sessionId="session-1" />);
     expect(useAgentPermissionStore.getState().getMode('session-1')).toBe('autoApproveReadOnly');
     fireEvent.click(screen.getByRole('button', { name: 'agent.permission' }));
-    expect(await screen.findAllByRole('menuitemradio')).toHaveLength(4);
+    expect(await screen.findAllByRole('menuitemradio')).toHaveLength(3);
     expect(screen.getByText('推荐')).toBeVisible();
     expect(screen.getByRole('menuitemradio', { name: /^规划模式（只读）/ })).toBeVisible();
-    expect(screen.getByRole('menuitemradio', { name: /^请求批准/ })).toBeVisible();
+    expect(screen.queryByRole('menuitemradio', { name: /^请求批准/ })).toBeNull();
     fireEvent.click(await screen.findByRole('menuitemradio', { name: /^规划模式（只读）/ }));
     expect(useAgentPermissionStore.getState().getMode('session-1')).toBe('plan');
     fireEvent.click(screen.getByRole('button', { name: 'agent.permission' }));
@@ -94,23 +94,24 @@ describe('Agent permission selector', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'agent.permission.composerAria' }));
     const options = await screen.findAllByRole('menuitemradio');
-    expect(options).toHaveLength(4);
+    expect(options).toHaveLength(3);
     expect(options[0]).toHaveTextContent('帮我批准');
     expect(options[0]).toHaveTextContent('推荐');
     expect(options[1]).toHaveTextContent('规划模式');
-    expect(options[2]).toHaveTextContent('请求批准');
-    expect(options[3]).toHaveTextContent('完全访问权限');
-    expect(options[3]).toHaveTextContent('高风险');
+    expect(options[1]).toHaveTextContent('只读');
+    expect(options[2]).toHaveTextContent('完全访问权限');
+    expect(options[2]).toHaveTextContent('高风险');
     for (const option of options) {
       expect(option).not.toHaveClass('focus:**:text-accent-foreground');
     }
     expect(screen.getByText('仅对检测到的风险操作请求批准。'))
       .toHaveClass('text-muted-foreground');
     expect(screen.getByText('高风险')).toHaveClass('text-destructive');
-    expect(options[3].querySelector('.lucide-shield-alert')).toHaveClass('text-app-warning');
+    expect(options[2].querySelector('.lucide-shield-alert')).toHaveClass('text-app-warning');
     expect(screen.getByRole('menuitemradio', { name: /^帮我批准/ })).toBeVisible();
+    expect(screen.getByRole('menuitemradio', { name: /^规划模式/ })).toBeVisible();
     expect(screen.getByRole('menuitemradio', { name: /^完全访问权限/ })).toBeVisible();
-    expect(screen.getByRole('menuitemradio', { name: '请求批准' })).toBeVisible();
+    expect(screen.queryByRole('menuitemradio', { name: /^请求批准/ })).toBeNull();
     expect(screen.getByText('仅对检测到的风险操作请求批准。')).toBeVisible();
     expect(screen.getByText('冻结工作区内自动执行；工作区外写入仍会被拦截。')).toBeVisible();
     expect(screen.queryByText('工作区内修改')).toBeNull();
@@ -129,11 +130,11 @@ describe('Agent permission selector', () => {
     });
   });
 
-  it('switches to request-approval mode through the Composer menu', async () => {
+  it('switches to plan mode through the Composer menu', async () => {
     render(<AgentPermissionSelector sessionId="session-1" variant="composer" />);
     fireEvent.click(screen.getByRole('button', { name: 'agent.permission.composerAria' }));
-    fireEvent.click(await screen.findByRole('menuitemradio', { name: '请求批准' }));
-    expect(useAgentPermissionStore.getState().getMode('session-1')).toBe('requestApproval');
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /^规划模式/ }));
+    expect(useAgentPermissionStore.getState().getMode('session-1')).toBe('plan');
   });
 
   it('closes an open full-access confirmation when the connection target changes', async () => {
@@ -171,13 +172,18 @@ describe('Agent permission selector', () => {
     expect(screen.getByRole('button', { name: 'agent.permission' })).toBeDisabled();
   });
 
-  it('displays the persisted default permission preference including fullAccess when connected', () => {
+  it('displays persisted default permission preferences and maps legacy requestApproval to approve-for-me', () => {
     useAiSettingsStore.setState({ agentPermissionMode: 'requestApproval' });
     useAgentPermissionStore.setState({ preferences: {}, bindings: {} });
 
     const { container, rerender } = render(<AgentPermissionSelector sessionId="session-1" variant="composer" />);
     expect(container.querySelector('[data-slot="agent-permission-trigger-content"]'))
-      .toHaveTextContent(/^请求批准$/);
+      .toHaveTextContent(/^帮我批准$/);
+
+    useAiSettingsStore.setState({ agentPermissionMode: 'plan' });
+    rerender(<AgentPermissionSelector sessionId="session-1" variant="composer" />);
+    expect(container.querySelector('[data-slot="agent-permission-trigger-content"]'))
+      .toHaveTextContent(/^规划模式$/);
 
     useAiSettingsStore.setState({ agentPermissionMode: 'fullAccess' });
     rerender(<AgentPermissionSelector sessionId="session-1" variant="composer" />);

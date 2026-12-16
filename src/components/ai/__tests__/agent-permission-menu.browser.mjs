@@ -62,7 +62,7 @@ try {
           }),
         };
       });
-      assert.equal(layout.titles.length, 4);
+      assert.equal(layout.titles.length, 3);
       assert.ok(layout.left >= 0 && layout.right <= width, `${locale}/${width}: menu must fit the viewport`);
       assert.equal(layout.overflow, false, `${locale}/${width}: menu must not clip horizontally`);
       for (const title of layout.titles) {

@@ -137,11 +137,13 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
     () => [
       { value: 'autoApproveReadOnly', label: t('agent.permission.autoApproveReadOnly') },
       { value: 'plan', label: t('agent.permission.plan') },
-      { value: 'requestApproval', label: t('agent.permission.requestApproval') },
       { value: 'fullAccess', label: t('agent.permission.fullAccess') },
     ],
     [t],
   );
+  const displayedPermissionMode: AgentPermissionMode = agentPermissionMode === 'requestApproval'
+    ? 'autoApproveReadOnly'
+    : agentPermissionMode;
   const busyPreferenceItems = useMemo<{ value: AiBusyPreference; label: string }[]>(
     () => [
       { value: 'queue', label: t('ai.workspace.queue.action') },
@@ -469,10 +471,10 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
           >
             <Select
               items={permissionModeItems}
-              value={agentPermissionMode}
+              value={displayedPermissionMode}
               disabled={!preferencesReady}
               onValueChange={(value) => {
-                if (value !== 'plan' && value !== 'autoApproveReadOnly' && value !== 'requestApproval' && value !== 'fullAccess') return;
+                if (value !== 'plan' && value !== 'autoApproveReadOnly' && value !== 'fullAccess') return;
                 if (value === agentPermissionMode) return;
                 if (value === 'fullAccess') {
                   setFullAccessDefaultOpen(true);

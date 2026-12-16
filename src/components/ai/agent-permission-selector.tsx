@@ -4,7 +4,6 @@ import {
   ClipboardListIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
-  ShieldIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -48,15 +47,6 @@ const PERMISSION_OPTIONS = [
     composerLabel: 'agent.permission.composer.plan',
     composerDescription: 'agent.permission.composer.planDescription',
     description: 'agent.permission.planDescription',
-  },
-  {
-    mode: 'requestApproval',
-    icon: ShieldIcon,
-    iconClassName: 'bg-muted text-muted-foreground',
-    label: 'agent.permission.requestApproval',
-    composerLabel: 'agent.permission.requestApproval',
-    composerDescription: 'agent.permission.requestApprovalDescription',
-    description: 'agent.permission.requestApprovalDescription',
   },
   {
     mode: 'fullAccess',

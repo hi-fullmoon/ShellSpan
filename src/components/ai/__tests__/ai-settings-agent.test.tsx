@@ -125,11 +125,11 @@ describe('Agent Session settings', () => {
     expect(select).toBeEnabled();
 
     await user.click(select);
-    await user.click(await screen.findByRole('option', { name: 'agent.permission.requestApproval' }));
-    await waitFor(() => expect(useAiSettingsStore.getState().agentPermissionMode).toBe('requestApproval'));
+    await user.click(await screen.findByRole('option', { name: 'agent.permission.plan' }));
+    await waitFor(() => expect(useAiSettingsStore.getState().agentPermissionMode).toBe('plan'));
     expect(useAiSettingsStore.getState().agentPermissionFullAccessConfirmed).toBe(false);
-    expect(select).toHaveTextContent('agent.permission.requestApproval');
-    expect(useAgentPermissionStore.getState().getMode('term-untouched')).toBe('requestApproval');
+    expect(select).toHaveTextContent('agent.permission.plan');
+    expect(useAgentPermissionStore.getState().getMode('term-untouched')).toBe('plan');
 
     await user.click(select);
     await user.click(await screen.findByRole('option', { name: 'agent.permission.fullAccess' }));
@@ -137,11 +137,11 @@ describe('Agent Session settings', () => {
     expect(dialog).toHaveTextContent('settings.ai.agent.defaultPermissionFullAccessTitle');
     expect(dialog).toHaveTextContent('settings.ai.agent.defaultPermissionFullAccessDescription');
     expect(dialog.querySelector('.lucide-shield-alert')).toBeInTheDocument();
-    expect(useAiSettingsStore.getState().agentPermissionMode).toBe('requestApproval');
+    expect(useAiSettingsStore.getState().agentPermissionMode).toBe('plan');
 
     await user.click(screen.getByRole('button', { name: 'common.cancel' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
-    expect(useAiSettingsStore.getState().agentPermissionMode).toBe('requestApproval');
+    expect(useAiSettingsStore.getState().agentPermissionMode).toBe('plan');
 
     await user.click(select);
     await user.click(await screen.findByRole('option', { name: 'agent.permission.fullAccess' }));
