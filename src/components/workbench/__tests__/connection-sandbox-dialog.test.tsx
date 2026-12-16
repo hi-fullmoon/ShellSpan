@@ -1297,4 +1297,19 @@ describe('sandbox installation copy', () => {
     expect(report).toHaveTextContent('connection.sandbox.report.policyFailed');
     expect(report).not.toHaveTextContent('connection.sandbox.report.workspaceNotWritable');
   });
+
+  it('ignores backdrop clicks while editing sandbox settings', async () => {
+    render(<ConnectionSandboxDialog profileId="profile" />);
+    fireEvent.click(screen.getByRole('button', { name: 'connection.sandbox.manage' }));
+    const save = await screen.findByRole('button', { name: 'common.save' });
+    await waitFor(() => expect(save).toBeEnabled());
+
+    const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay!);
+    fireEvent.mouseDown(overlay!);
+    fireEvent.click(overlay!);
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
 });

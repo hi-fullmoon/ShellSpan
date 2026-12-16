@@ -725,7 +725,7 @@ export function ConnectionSandboxDialog({
 
   return (
     <>
-      <Dialog open={open} onOpenChange={(next) => { if (!saving && !runningAsyncOp && !trusting) setOpen(next); }}>
+      <Dialog open={open} disablePointerDismissal onOpenChange={(next) => { if (!saving && !runningAsyncOp && !trusting) setOpen(next); }}>
         {renderTrigger && (
           <DialogTrigger
             render={
