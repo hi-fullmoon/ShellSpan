@@ -712,4 +712,40 @@ describe('useConnectSession', () => {
     expect(invokeStoreProfilePassword).toHaveBeenCalledWith('p1', 'fallback-password');
     expect(useTerminalStore.getState().sessions).toHaveLength(1);
   });
+
+  it('deduplicates concurrent connect calls for the same profile while password prompt is pending', async () => {
+    let resolvePrompt!: (resolved: ConnectionProfile) => void;
+    vi.mocked(promptForMissingPassword).mockImplementationOnce(() =>
+      new Promise<ConnectionProfile>((resolve) => {
+        resolvePrompt = resolve;
+      }),
+    );
+    vi.mocked(invokeCreateSession).mockResolvedValueOnce(SUMMARY);
+
+    const { result } = renderHook(() => useConnectSession());
+    let first!: Promise<void>;
+    let second!: Promise<void>;
+
+    act(() => {
+      first = result.current.connect(profile);
+      second = result.current.connect(profile);
+    });
+
+    await act(async () => {
+      await second;
+    });
+
+    await waitFor(() => {
+      expect(promptForMissingPassword).toHaveBeenCalledTimes(1);
+    });
+
+    await act(async () => {
+      resolvePrompt(profile);
+      await first;
+    });
+
+    expect(promptForMissingPassword).toHaveBeenCalledTimes(1);
+    expect(invokeCreateSession).toHaveBeenCalledTimes(1);
+    expect(useTerminalStore.getState().sessions).toHaveLength(1);
+  });
 });

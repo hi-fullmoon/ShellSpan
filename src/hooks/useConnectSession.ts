@@ -42,6 +42,8 @@ type LocalSessionOptions = Pick<ConnectSessionOptions, 'insertAfterId' | 'onAtte
 
 const logger = createLogger('connect');
 
+const inFlightTerminalConnects = new Set<string>();
+
 export function useConnectSession(): {
   connect: (
     profile: ConnectionProfile,
@@ -90,6 +92,14 @@ export function useConnectSession(): {
     profile: ConnectionProfile,
     options?: ConnectSessionOptions,
   ): Promise<void> => {
+    const trackInFlight = !options?.connectionAttemptId && Boolean(profile.id);
+    if (trackInFlight) {
+      if (inFlightTerminalConnects.has(profile.id)) {
+        setActiveSection('terminal');
+        return;
+      }
+      inFlightTerminalConnects.add(profile.id);
+    }
     const originalSection = useAppStore.getState().activeSection;
     const originalSessionId = useTerminalStore.getState().activeSessionId;
     let connectionAttemptId = options?.connectionAttemptId;
@@ -211,6 +221,9 @@ export function useConnectSession(): {
         }
       }
     } finally {
+      if (trackInFlight) {
+        inFlightTerminalConnects.delete(profile.id);
+      }
       attempt?.finish();
       if (connectionAttemptId) {
         const terminal = useTerminalStore.getState();
