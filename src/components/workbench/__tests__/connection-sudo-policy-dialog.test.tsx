@@ -401,4 +401,18 @@ describe('ConnectionSudoPolicyDialog', () => {
       'connection.sudo.runnerEmptyWarning',
     );
   });
+
+  it('ignores backdrop clicks while editing sudo policy settings', async () => {
+    render(<ConnectionSudoPolicyDialog profileId="profile-1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'connection.sudo.manage' }));
+    await screen.findByRole('switch', { name: 'connection.sudo.runnerEnabled' });
+
+    const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.pointerDown(overlay!);
+    fireEvent.mouseDown(overlay!);
+    fireEvent.click(overlay!);
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
 });

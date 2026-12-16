@@ -443,7 +443,7 @@ export function ConnectionSudoPolicyDialog({
   const host = policy?.host.includes(':') ? `[${policy.host}]` : policy?.host;
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!saving) setOpen(next); }}>
+    <Dialog open={open} disablePointerDismissal onOpenChange={(next) => { if (!saving) setOpen(next); }}>
       {renderTrigger && (
         <DialogTrigger
           render={
