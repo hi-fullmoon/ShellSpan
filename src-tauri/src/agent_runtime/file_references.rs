@@ -1,5 +1,5 @@
 //! Path-only discovery. Remote directory snapshots are briefly cached; no content reads.
-mod cache;
+pub(crate) mod cache;
 use super::{
     native::scoped_read::*, skills::SkillScope, AgentSessionEventPayload, AgentSessionStore,
     AgentSessionTarget, NativeToolRuntime,
@@ -119,6 +119,65 @@ pub(crate) fn query_parts(query: &str) -> Result<(&str, &str), ScopeReadError> {
     }
     Ok((directory, prefix))
 }
+pub(crate) fn build_file_reference_list(
+    scope: SkillScope,
+    directory: &str,
+    prefix: &str,
+    entries: Vec<ScopedEntry>,
+    control: &ReadControl,
+) -> Result<FileReferenceList, ScopeReadError> {
+    let mut result = FileReferenceList {
+        entries: vec![],
+        scope: Some(scope),
+        status: "ready".into(),
+        code: None,
+        excluded: 0,
+    };
+    let mut bytes = 0;
+    for entry in entries {
+        control.check()?;
+        let path = if directory.is_empty() {
+            entry.name.clone()
+        } else {
+            format!("{directory}/{}", entry.name)
+        };
+        if (!entry.directory && !entry.file)
+            || !representable(&entry.name)
+            || entry.name.contains('/')
+            || path.len() > MAX_PATH
+            || entry.name == "."
+            || entry.name == ".."
+        {
+            result.excluded += 1;
+            continue;
+        }
+        if !entry
+            .name
+            .to_lowercase()
+            .starts_with(&prefix.to_lowercase())
+        {
+            continue;
+        }
+        bytes += path.len();
+        if bytes > MAX_BYTES {
+            return Err(ScopeReadError::Limit);
+        }
+        result.entries.push(FileCandidate {
+            path,
+            kind: if entry.directory { "directory" } else { "file" }.into(),
+        });
+    }
+    // Directories first, then UTF-8 lexical order. No locale or filesystem-order dependency.
+    result
+        .entries
+        .sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.path.cmp(&b.path)));
+    if result.entries.len() > MAX_RESULTS {
+        result.status = "truncated".into();
+        result.entries.truncate(MAX_RESULTS);
+    }
+    Ok(result)
+}
+
 pub(crate) fn discover(
     reader: &dyn ScopedReader,
     request: &FileReferenceRequest,
@@ -149,55 +208,7 @@ pub(crate) fn discover(
         } else {
             reader.list_paths(directory, MAX_ENTRIES, &control)?
         };
-        let mut result = FileReferenceList {
-            entries: vec![],
-            scope: Some(scope),
-            status: "ready".into(),
-            code: None,
-            excluded: 0,
-        };
-        let mut bytes = 0;
-        for entry in entries {
-            control.check()?;
-            let path = if directory.is_empty() {
-                entry.name.clone()
-            } else {
-                format!("{directory}/{}", entry.name)
-            };
-            if (!entry.directory && !entry.file)
-                || !representable(&entry.name)
-                || entry.name.contains('/')
-                || path.len() > MAX_PATH
-                || entry.name == "."
-                || entry.name == ".."
-            {
-                result.excluded += 1;
-                continue;
-            }
-            if !entry
-                .name
-                .to_lowercase()
-                .starts_with(&prefix.to_lowercase())
-            {
-                continue;
-            }
-            bytes += path.len();
-            if bytes > MAX_BYTES {
-                return Err(ScopeReadError::Limit);
-            }
-            result.entries.push(FileCandidate {
-                path,
-                kind: if entry.directory { "directory" } else { "file" }.into(),
-            });
-        }
-        // Directories first, then UTF-8 lexical order. No locale or filesystem-order dependency.
-        result
-            .entries
-            .sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.path.cmp(&b.path)));
-        if result.entries.len() > MAX_RESULTS {
-            result.status = "truncated".into();
-            result.entries.truncate(MAX_RESULTS);
-        }
+        let result = build_file_reference_list(scope, directory, prefix, entries, &control)?;
         reader.check_root()?;
         control.check()?;
         Ok(result)

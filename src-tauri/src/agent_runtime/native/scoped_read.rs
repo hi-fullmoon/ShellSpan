@@ -617,6 +617,30 @@ impl<'a> RemoteScopedReader<'a> {
             identity,
         })
     }
+    pub(crate) fn list_paths_once(
+        session: &ssh2::Session,
+        root: &str,
+        expected_identity: Option<&str>,
+        directory: &str,
+        limit: usize,
+        control: &ReadControl,
+    ) -> Result<(String, Vec<ScopedEntry>), ScopeReadError> {
+        control.check()?;
+        if !root.starts_with('/') || root.contains('\\') {
+            return Err(ScopeReadError::Denied);
+        }
+        let mut payload = serde_json::json!({
+            "root": root,
+            "operation": "listPaths",
+            "path": directory,
+            "limit": limit,
+        });
+        if let Some(identity) = expected_identity {
+            payload["identity"] = serde_json::Value::String(identity.into());
+        }
+        let response = remote_read(session, payload)?;
+        parse_list_paths_once_response(&response, limit, control)
+    }
     fn request(
         &self,
         operation: &str,
@@ -740,6 +764,26 @@ fn remote_read(
         });
     }
     Ok(value)
+}
+
+fn parse_list_paths_once_response(
+    response: &serde_json::Value,
+    limit: usize,
+    control: &ReadControl,
+) -> Result<(String, Vec<ScopedEntry>), ScopeReadError> {
+    let identity = response
+        .get("identity")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(ScopeReadError::Denied)?
+        .into();
+    let entries: Vec<ScopedEntry> =
+        serde_json::from_value(response.get("entries").cloned().ok_or(ScopeReadError::Io)?)
+            .map_err(|_| ScopeReadError::Denied)?;
+    if entries.len() > limit {
+        return Err(ScopeReadError::Limit);
+    }
+    control.check()?;
+    Ok((identity, entries))
 }
 
 #[cfg(unix)]
@@ -1010,5 +1054,86 @@ mod tests {
             }),
             Err(ScopeReadError::Cancelled)
         );
+    }
+    #[test]
+    fn remote_list_paths_once_response_parsing_enforces_identity_limit_and_cancel() {
+        let control = ReadControl {
+            cancellation: CancellationToken::new(),
+            deadline: Instant::now() + std::time::Duration::from_secs(5),
+        };
+        let valid = serde_json::json!({
+            "identity": "1:42",
+            "entries": [{"name": "poem.txt", "directory": false, "file": true}]
+        });
+        let (identity, entries) = parse_list_paths_once_response(&valid, 10, &control).unwrap();
+        assert_eq!(identity, "1:42");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "poem.txt");
+
+        assert_eq!(
+            parse_list_paths_once_response(&valid, 0, &control),
+            Err(ScopeReadError::Limit)
+        );
+        assert_eq!(
+            parse_list_paths_once_response(&serde_json::json!({"entries": []}), 10, &control),
+            Err(ScopeReadError::Denied)
+        );
+        assert_eq!(
+            parse_list_paths_once_response(&serde_json::json!({"identity": "1:42"}), 10, &control),
+            Err(ScopeReadError::Io)
+        );
+        control.cancellation.cancel();
+        assert_eq!(
+            parse_list_paths_once_response(&valid, 10, &control),
+            Err(ScopeReadError::Cancelled)
+        );
+    }
+    #[test]
+    #[cfg(unix)]
+    fn remote_list_paths_once_helper_returns_identity_and_detects_drift_in_single_call() {
+        use std::io::Write;
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        fs::write(root.join("poem.txt"), b"hello").unwrap();
+        let run = |payload: serde_json::Value| -> serde_json::Value {
+            let mut child = std::process::Command::new("python3")
+                .args(["-I", "-c", include_str!("skill_reader.py")])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(serde_json::to_string(&payload).unwrap().as_bytes())
+                .unwrap();
+            let output = child.wait_with_output().unwrap();
+            assert!(output.status.success());
+            serde_json::from_slice(&output.stdout).unwrap()
+        };
+        let first = run(serde_json::json!({
+            "root": root,
+            "operation": "listPaths",
+            "path": "",
+            "limit": 1024
+        }));
+        let control = ReadControl {
+            cancellation: CancellationToken::new(),
+            deadline: Instant::now() + std::time::Duration::from_secs(5),
+        };
+        let (identity, entries) = parse_list_paths_once_response(&first, 1024, &control).unwrap();
+        assert!(!identity.is_empty());
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "poem.txt");
+
+        let drifted = run(serde_json::json!({
+            "root": root,
+            "identity": "0:0",
+            "operation": "listPaths",
+            "path": "",
+            "limit": 1024
+        }));
+        assert_eq!(drifted["error"], "Drift");
     }
 }
