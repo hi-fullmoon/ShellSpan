@@ -410,7 +410,9 @@ mod tests {
         let restored = exact(&reopened, &original.owner);
         assert_eq!(restored.text, original.text);
         assert_eq!(restored.images[0].data, original.images[0].data);
-        assert!(directory.path().join(DATABASE_NAME).is_file());
+        assert!(crate::storage_layout::StorageLayout::new(directory.path())
+            .frontend_state_db_path()
+            .is_file());
     }
 
     #[test]

@@ -39,7 +39,10 @@ const START_FAILED: &str = "WINDOWS_SANDBOX_START_FAILED";
 
 fn managed_workspace_roots(data: &Path) -> [PathBuf; 2] {
     let layout = crate::storage_layout::StorageLayout::new(data);
-    [layout.sandboxes_dir(), layout.legacy_windows_sandboxes_dir()]
+    [
+        layout.sandboxes_dir(),
+        layout.legacy_windows_sandboxes_dir(),
+    ]
 }
 
 fn remove_legacy_workspaces_dir_if_empty(data: &Path) {
@@ -257,7 +260,11 @@ fn parse_managed_workspace_path(data: &Path, cwd: &Path) -> io::Result<(PathBuf,
         .file_name()
         .and_then(OsStr::to_str)
         .filter(|name| name.len() == 32 && uuid::Uuid::parse_str(name).is_ok())
-        .filter(|_| bases.iter().any(|base| path.parent() == Some(base.as_path())))
+        .filter(|_| {
+            bases
+                .iter()
+                .any(|base| path.parent() == Some(base.as_path()))
+        })
         .ok_or_else(|| io::Error::other("Invalid managed workspace path"))?
         .to_string();
     Ok((path, name))

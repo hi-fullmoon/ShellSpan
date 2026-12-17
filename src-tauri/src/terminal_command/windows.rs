@@ -543,21 +543,21 @@ mod path_tests {
             }
             Err(error) => (false, Some(error)),
         };
-        let remaining_startups = match fs::read_dir(
-            crate::storage_layout::StorageLayout::new(&data).tmp_terminal_dir(),
-        ) {
-            Ok(entries) => entries
-                .map(|entry| entry.unwrap())
-                .filter(|entry| {
-                    entry
-                        .file_name()
-                        .to_string_lossy()
-                        .starts_with("shellspan-nip-")
-                })
-                .count(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
-            Err(_) => panic!("Owned startup directory could not be inspected"),
-        };
+        let remaining_startups =
+            match fs::read_dir(crate::storage_layout::StorageLayout::new(&data).tmp_terminal_dir())
+            {
+                Ok(entries) => entries
+                    .map(|entry| entry.unwrap())
+                    .filter(|entry| {
+                        entry
+                            .file_name()
+                            .to_string_lossy()
+                            .starts_with("shellspan-nip-")
+                    })
+                    .count(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+                Err(_) => panic!("Owned startup directory could not be inspected"),
+            };
         fs::write(evidence.join("result.json"),serde_json::to_vec_pretty(&serde_json::json!({
             "host":host,"scenario":scenario,"prepared":prepared,"expectedError":expected_error,"actualError":actual_error,
             "remainingStartupDirectories":remaining_startups,"sourceOperationsRequested":0,

@@ -573,8 +573,7 @@ impl PreparedLocalShellIntegration {
         if !shell.supported() {
             return Err("TERMINAL_INTEGRATION_UNSUPPORTED_SHELL".into());
         }
-        let temporary_root =
-            crate::storage_layout::StorageLayout::new(data_dir).tmp_terminal_dir();
+        let temporary_root = crate::storage_layout::StorageLayout::new(data_dir).tmp_terminal_dir();
         fs::create_dir_all(&temporary_root).map_err(|error| {
             format!("failed to create shell integration temporary root: {error}")
         })?;

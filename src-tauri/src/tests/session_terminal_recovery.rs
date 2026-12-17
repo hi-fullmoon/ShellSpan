@@ -632,7 +632,7 @@ fn connect_saved_profile(
     let stream = crate::connection::connect_tcp_stream(&host, port)
         .expect("connect to the selected remote SSH host");
     let socket = stream.try_clone().unwrap();
-    let known_hosts = data.join("known_hosts");
+    let known_hosts = crate::storage_layout::StorageLayout::new(&data).known_hosts_path();
     let session = crate::connection::open_authenticated_session(
         stream,
         &username,

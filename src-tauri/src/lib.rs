@@ -381,17 +381,8 @@ pub fn run() {
                 std::env::var_os("SHELLSPAN_DATA_DIR").map(std::path::PathBuf::from),
             )?;
             let shellspan_dir = shellspan_data_dir(&home_dir);
-            storage_migration::migrate_if_needed(&shellspan_dir)?;
             let layout = storage_layout::StorageLayout::new(&shellspan_dir);
-            let database = db::Database::open(&layout.main_db_path())?;
-            #[cfg(all(feature = "native-input-acceptance", debug_assertions, target_os = "macos", target_arch = "aarch64"))]
-            if agent_runtime::mac_sandbox_preview_active()
-                && !database.load_preferences()?.iter().any(|(key, _)| key == "ai.agentPermissionMode")
-            {
-                database.save_preferences(&[("ai.agentPermissionMode".into(), "\"requestApproval\"".into())])?;
-            }
-            app.manage(frontend_storage::FrontendStorage::open(&shellspan_dir)?);
-            let log_directory = path_utils::shellspan_log_dir(&home_dir);
+            let log_directory = layout.logs_dir();
             let backend = Target::new(TargetKind::Folder {
                 path: log_directory.clone(),
                 file_name: Some("backend".into()),
@@ -433,6 +424,15 @@ pub fn run() {
                     .targets(targets)
                     .build(),
             )?;
+            storage_migration::migrate_if_needed(&shellspan_dir)?;
+            let database = db::Database::open(&layout.main_db_path())?;
+            #[cfg(all(feature = "native-input-acceptance", debug_assertions, target_os = "macos", target_arch = "aarch64"))]
+            if agent_runtime::mac_sandbox_preview_active()
+                && !database.load_preferences()?.iter().any(|(key, _)| key == "ai.agentPermissionMode")
+            {
+                database.save_preferences(&[("ai.agentPermissionMode".into(), "\"requestApproval\"".into())])?;
+            }
+            app.manage(frontend_storage::FrontendStorage::open(&shellspan_dir)?);
             let credentials = keychain::CredentialManager::new();
             #[cfg(all(
                 feature = "native-input-acceptance",

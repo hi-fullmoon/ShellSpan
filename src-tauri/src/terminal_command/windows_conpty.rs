@@ -253,8 +253,10 @@ mod tests {
     #[test]
     fn prepare_prunes_stale_conpty_hash_directories() {
         let data = tempfile::tempdir().unwrap();
-        let cache_parent = crate::storage_layout::StorageLayout::new(data.path()).conpty_cache_dir();
-        let stale = cache_parent.join("0000000000000000000000000000000000000000000000000000000000000000");
+        let cache_parent =
+            crate::storage_layout::StorageLayout::new(data.path()).conpty_cache_dir();
+        let stale =
+            cache_parent.join("0000000000000000000000000000000000000000000000000000000000000000");
         fs::create_dir_all(&stale).unwrap();
         fs::write(stale.join("conpty.dll"), b"stale").unwrap();
 

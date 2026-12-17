@@ -132,7 +132,7 @@ async function prepare(page, terminalId, sourceKind, toolArgument = null) {
   const workspace = created.header.target.cwd;
   assert.equal(created.header.target.windowsSandboxRequired, true);
   assert.equal(workspace, created.header.target.localRoot);
-  const childPath = relative(join(directory, 'data/windows-agent-workspaces'), workspace);
+  const childPath = relative(join(directory, 'data/sandboxes'), workspace);
   assert.match(childPath, /^[0-9a-f]{32}$/);
   assert.match(await rejection(invoke(page, 'agent_runtime_set_execution_surface', {
     input: { sessionId, surface: 'boundTerminal' },

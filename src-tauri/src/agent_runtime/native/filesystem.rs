@@ -3329,26 +3329,32 @@ fn managed_sandbox_root(checkpoint_root: &Path, target: &AgentToolTargetNative) 
     };
     let layout = crate::storage_layout::StorageLayout::new(&canonical_data);
     let sandboxes = layout.sandboxes_dir();
-    if canonical_root.file_name().and_then(|n| n.to_str()) == Some("workspace") {
-        if let Some(anchor) = canonical_root.parent() {
-            if anchor.parent() == Some(sandboxes.as_path())
-                && anchor
+    #[cfg(not(windows))]
+    {
+        if canonical_root.file_name().and_then(|n| n.to_str()) == Some("workspace") {
+            if let Some(anchor) = canonical_root.parent() {
+                if anchor.parent() == Some(sandboxes.as_path())
+                    && anchor
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(is_hex32)
+                {
+                    return Some(canonical_root);
+                }
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        for win_root in [sandboxes, layout.legacy_windows_sandboxes_dir()] {
+            if canonical_root.parent() == Some(win_root.as_path())
+                && canonical_root
                     .file_name()
                     .and_then(|n| n.to_str())
                     .is_some_and(is_hex32)
             {
                 return Some(canonical_root);
             }
-        }
-    }
-    for win_root in [sandboxes, layout.legacy_windows_sandboxes_dir()] {
-        if canonical_root.parent() == Some(win_root.as_path())
-            && canonical_root
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(is_hex32)
-        {
-            return Some(canonical_root);
         }
     }
     None
@@ -5688,5 +5694,50 @@ mod tests {
             Some(0o100644)
         );
         assert_eq!(effective_remote_permissions(None, None), None);
+    }
+
+    #[test]
+    fn managed_sandbox_root_enforces_platform_layout_boundaries() {
+        let data = tempfile::tempdir().unwrap();
+        let hex32 = "0123456789abcdef0123456789abcdef";
+        let layout = crate::storage_layout::StorageLayout::new(data.path());
+        let anchor = layout.sandboxes_dir().join(hex32);
+        let mac_workspace = anchor.join("workspace");
+        let legacy_win = layout.legacy_windows_sandboxes_dir().join(hex32);
+        let unrelated = data.path().join("other").join(hex32);
+        fs::create_dir_all(&mac_workspace).unwrap();
+        fs::create_dir_all(&legacy_win).unwrap();
+        fs::create_dir_all(&unrelated).unwrap();
+
+        let local_target = |cwd: &Path| AgentToolTargetNative::Local {
+            target_id: "local-1".into(),
+            session_id: "session-1".into(),
+            cwd: Some(cwd.to_string_lossy().into_owned()),
+        };
+
+        assert!(managed_sandbox_root(data.path(), &local_target(&unrelated)).is_none());
+
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                managed_sandbox_root(data.path(), &local_target(&anchor)),
+                Some(fs::canonicalize(&anchor).unwrap())
+            );
+            assert_eq!(
+                managed_sandbox_root(data.path(), &local_target(&legacy_win)),
+                Some(fs::canonicalize(&legacy_win).unwrap())
+            );
+            assert!(managed_sandbox_root(data.path(), &local_target(&mac_workspace)).is_none());
+        }
+
+        #[cfg(not(windows))]
+        {
+            assert_eq!(
+                managed_sandbox_root(data.path(), &local_target(&mac_workspace)),
+                Some(fs::canonicalize(&mac_workspace).unwrap())
+            );
+            assert!(managed_sandbox_root(data.path(), &local_target(&anchor)).is_none());
+            assert!(managed_sandbox_root(data.path(), &local_target(&legacy_win)).is_none());
+        }
     }
 }

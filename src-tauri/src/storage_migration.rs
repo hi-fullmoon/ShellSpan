@@ -2,7 +2,7 @@
 //! layout to the layered `StorageLayout` (`data/`, `agent-runtime/`, `state/`,
 //! `cache/`, `sandboxes/`, `tmp/`, `skills/`, `logs/`).
 use crate::storage_layout::StorageLayout;
-use log::warn;
+use log::{error, warn};
 use rusqlite::{Connection, OpenFlags};
 use std::ffi::OsString;
 use std::fs;
@@ -85,6 +85,28 @@ fn migrate_if_needed_with_recycler(
     Ok(())
 }
 
+fn ensure_private_directory(path: &Path) -> io::Result<()> {
+    fs::create_dir_all(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+fn validate_optional_regular_file(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("refusing to migrate non-regular file: {}", path.display()),
+        )),
+        Ok(_) => Ok(true),
+    }
+}
+
 fn sqlite_sidecar_path(db_path: &Path, suffix: &str) -> PathBuf {
     let mut name: OsString = db_path.as_os_str().to_os_string();
     name.push(suffix);
@@ -127,22 +149,25 @@ fn migrate_sqlite_database(src_db: &Path, dst_db: &Path) -> io::Result<()> {
     let dst_wal = sqlite_sidecar_path(dst_db, "-wal");
     let dst_shm = sqlite_sidecar_path(dst_db, "-shm");
 
-    if fs::symlink_metadata(&src_wal).is_ok() {
+    let has_wal = validate_optional_regular_file(&src_wal)?;
+    let _ = validate_optional_regular_file(&src_shm)?;
+
+    if has_wal {
         checkpoint_sqlite_best_effort(src_db);
     }
 
     if let Some(parent) = dst_db.parent() {
-        fs::create_dir_all(parent)?;
+        ensure_private_directory(parent)?;
     }
 
     fs::rename(src_db, dst_db)?;
-    if fs::symlink_metadata(&src_wal).is_ok() {
+    if validate_optional_regular_file(&src_wal)? {
         if let Err(error) = fs::rename(&src_wal, &dst_wal) {
             let _ = fs::rename(dst_db, src_db);
             return Err(error);
         }
     }
-    if fs::symlink_metadata(&src_shm).is_ok() {
+    if validate_optional_regular_file(&src_shm)? {
         if let Err(error) = fs::rename(&src_shm, &dst_shm) {
             let _ = fs::remove_file(&src_shm);
             warn!(
@@ -170,7 +195,7 @@ fn migrate_regular_file(src: &Path, dst: &Path) -> io::Result<()> {
         return Ok(());
     }
     if let Some(parent) = dst.parent() {
-        fs::create_dir_all(parent)?;
+        ensure_private_directory(parent)?;
     }
     fs::rename(src, dst)
 }
@@ -194,13 +219,14 @@ fn migrate_directory(src: &Path, dst: &Path) -> io::Result<()> {
         return Ok(());
     }
     if let Some(parent) = dst.parent() {
-        fs::create_dir_all(parent)?;
+        ensure_private_directory(parent)?;
     }
     fs::rename(src, dst)
 }
 
 fn migrate_terminal_submissions(root: &Path, layout: &StorageLayout) -> io::Result<()> {
-    // Reject competing legacy journal namespaces at root, matching journal.rs.
+    // Never touch competing legacy journal namespaces; leave them untouched so
+    // SubmissionJournal::initialize fails closed lazily without blocking app startup.
     for entry in fs::read_dir(root)? {
         let entry = entry?;
         if entry.file_name().to_str().is_some_and(|name| {
@@ -208,9 +234,11 @@ fn migrate_terminal_submissions(root: &Path, layout: &StorageLayout) -> io::Resu
                 && name != LEGACY_TERMINAL_SUBMISSIONS_DIR
                 && name != LEGACY_TERMINAL_SUBMISSIONS_INIT
         }) {
-            return Err(io::Error::other(
-                "TERMINAL_SUBMISSION_JOURNAL_MIGRATION_REQUIRED",
-            ));
+            error!(
+                "Skipping terminal submission journal migration due to competing namespace {:?}; journal will remain fail-closed",
+                entry.file_name()
+            );
+            return Ok(());
         }
     }
 
@@ -228,32 +256,35 @@ fn migrate_terminal_submissions(root: &Path, layout: &StorageLayout) -> io::Resu
     let has_target_dir = fs::symlink_metadata(&target_dir).is_ok();
     let has_target_init = fs::symlink_metadata(&target_init).is_ok();
     if has_target_dir || has_target_init {
-        return Err(io::Error::other(
-            "TERMINAL_SUBMISSION_JOURNAL_MIGRATION_REQUIRED",
-        ));
+        error!(
+            "Skipping terminal submission journal migration because both legacy and target namespaces exist; journal will remain fail-closed"
+        );
+        return Ok(());
     }
 
     if has_legacy_init {
         let meta = fs::symlink_metadata(&legacy_init)?;
         if meta.file_type().is_symlink() || !meta.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "TERMINAL_SUBMISSION_JOURNAL_INVALID",
-            ));
+            error!(
+                "Skipping terminal submission journal migration because {} is not a regular file",
+                legacy_init.display()
+            );
+            return Ok(());
         }
     }
     if has_legacy_dir {
         let meta = fs::symlink_metadata(&legacy_dir)?;
         if meta.file_type().is_symlink() || !meta.is_dir() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "TERMINAL_SUBMISSION_JOURNAL_INVALID",
-            ));
+            error!(
+                "Skipping terminal submission journal migration because {} is not a regular directory",
+                legacy_dir.display()
+            );
+            return Ok(());
         }
     }
 
     let state_terminal = layout.terminal_state_dir();
-    fs::create_dir_all(&state_terminal)?;
+    ensure_private_directory(&state_terminal)?;
 
     // Move the sentinel marker BEFORE the ledger directory so any crash mid-migration
     // leaves the sentinel without the directory (fail-closed, never allowing replay).
@@ -324,7 +355,7 @@ fn migrate_agent_scratch_temp_dirs(layout: &StorageLayout) -> io::Result<()> {
         if fs::symlink_metadata(&dst).is_ok() {
             continue;
         }
-        fs::create_dir_all(&new_tmp)?;
+        ensure_private_directory(&new_tmp)?;
         if let Err(error) = fs::rename(&src, &dst) {
             warn!(
                 "Could not migrate agent scratch workspace {} -> {}: {error}",
@@ -559,10 +590,15 @@ mod tests {
             .collect();
         assert_eq!(
             recycled_names,
-            ["sessions", "shellspan.db", "shellspan.db-shm", "shellspan.db-wal"]
-                .into_iter()
-                .map(String::from)
-                .collect()
+            [
+                "sessions",
+                "shellspan.db",
+                "shellspan.db-shm",
+                "shellspan.db-wal"
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect()
         );
 
         // Verify root directory contains ZERO loose files and only layered top-level folders
@@ -620,27 +656,88 @@ mod tests {
     }
 
     #[test]
-    fn refuses_migration_when_competing_or_duplicate_terminal_submission_namespaces_exist() {
+    fn leaves_competing_or_duplicate_terminal_submission_namespaces_untouched_and_fail_closed() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        fs::create_dir_all(root.join("terminal-submissions-obsolete")).unwrap();
+        let competing = root.join("terminal-submissions-obsolete");
+        fs::create_dir_all(&competing).unwrap();
 
         let mut recycled = Vec::new();
-        let err = migrate_if_needed_with_recycler(root, mock_recycler(&mut recycled)).unwrap_err();
-        assert!(err
-            .to_string()
-            .contains("TERMINAL_SUBMISSION_JOURNAL_MIGRATION_REQUIRED"));
+        migrate_if_needed_with_recycler(root, mock_recycler(&mut recycled)).unwrap();
+        assert!(competing.is_dir());
+
+        let journal = crate::terminal_command::journal::SubmissionJournal::unconfigured();
+        journal.configure(root).unwrap();
+        assert_eq!(
+            journal
+                .ensure_new_operation("agent", "task", "op")
+                .unwrap_err(),
+            "TERMINAL_SUBMISSION_JOURNAL_MIGRATION_REQUIRED"
+        );
 
         let temp2 = tempfile::tempdir().unwrap();
         let root2 = temp2.path();
         let layout2 = StorageLayout::new(root2);
         fs::create_dir_all(root2.join("terminal-submissions")).unwrap();
         fs::create_dir_all(layout2.terminal_submissions_dir()).unwrap();
-        let err2 =
-            migrate_if_needed_with_recycler(root2, mock_recycler(&mut recycled)).unwrap_err();
-        assert!(err2
-            .to_string()
-            .contains("TERMINAL_SUBMISSION_JOURNAL_MIGRATION_REQUIRED"));
+        migrate_if_needed_with_recycler(root2, mock_recycler(&mut recycled)).unwrap();
+        assert!(root2.join("terminal-submissions").is_dir());
+        assert!(layout2.terminal_submissions_dir().is_dir());
+
+        let journal2 = crate::terminal_command::journal::SubmissionJournal::unconfigured();
+        journal2.configure(root2).unwrap();
+        assert_eq!(
+            journal2
+                .ensure_new_operation("agent", "task", "op")
+                .unwrap_err(),
+            "TERMINAL_SUBMISSION_JOURNAL_MIGRATION_REQUIRED"
+        );
+    }
+
+    #[test]
+    fn rejects_non_regular_sqlite_sidecar_without_moving_database() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("shellspan-main.db"), b"db-bytes").unwrap();
+        fs::create_dir(root.join("shellspan-main.db-wal")).unwrap();
+
+        let mut recycled = Vec::new();
+        let err = migrate_if_needed_with_recycler(root, mock_recycler(&mut recycled)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(root.join("shellspan-main.db").is_file());
+        assert!(!StorageLayout::new(root).main_db_path().exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn migrated_private_directories_keep_owner_only_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let scratch_key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        fs::create_dir_all(root.join("agent-runtime/scratch/records")).unwrap();
+        fs::write(
+            root.join("agent-runtime/scratch/records")
+                .join(format!("{scratch_key}.json")),
+            b"{}",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("tmp").join(&scratch_key[..16])).unwrap();
+        fs::write(root.join("known_hosts"), b"host ssh-ed25519 AAAA\n").unwrap();
+
+        let mut recycled = Vec::new();
+        migrate_if_needed_with_recycler(root, mock_recycler(&mut recycled)).unwrap();
+
+        let layout = StorageLayout::new(root);
+        for dir in [layout.data_dir(), layout.tmp_agent_dir()] {
+            assert_eq!(
+                fs::metadata(&dir).unwrap().permissions().mode() & 0o077,
+                0,
+                "expected 0700 permissions on {}",
+                dir.display()
+            );
+        }
     }
 
     #[test]
