@@ -432,4 +432,85 @@ describe('workbench table columns', () => {
     expect(headerIds).toEqual(['name', 'notes', 'address']);
     expect(bodyCellIds).toEqual(['name', 'notes', 'address', 'actions']);
   });
+
+  it('locks col-resize cursor and suppresses header hover highlights and non-active resizers while resizing', () => {
+    render(<TestTable />);
+    const table = screen.getByRole('table', { name: 'Test table' });
+    const headerRow = table.querySelector('thead tr') as HTMLTableRowElement;
+    const nameHead = table.querySelector('th[data-workbench-column-id="name"]') as HTMLTableCellElement;
+    const addressHead = table.querySelector('th[data-workbench-column-id="address"]') as HTMLTableCellElement;
+    const notesHead = table.querySelector('th[data-workbench-column-id="notes"]') as HTMLTableCellElement;
+    const actionsHead = headerRow.lastElementChild as HTMLTableCellElement;
+    const [nameResizer, addressResizer] = within(table).getAllByRole('separator');
+
+    // Idle state suppresses header hover highlight when hovering the resizer handle directly
+    expect(nameHead.className).toContain('cursor-grab');
+    expect(nameHead.className).toContain('hover:bg-accent');
+    expect(nameHead.className).toContain('has-[[data-slot=workbench-column-resizer]:hover]:bg-transparent');
+
+    // Start resizing 'name' column
+    fireEvent.pointerDown(nameResizer, { button: 0, buttons: 1, clientX: 200, clientY: 16, pointerId: 1 });
+
+    expect(nameHead).toHaveAttribute('data-resizing', 'true');
+    expect(addressHead).not.toHaveAttribute('data-resizing');
+    expect(document.body.style.cursor).toBe('col-resize');
+
+    // All headers switch to col-resize without grab cursor or hover accent highlight
+    for (const head of [nameHead, addressHead, notesHead]) {
+      expect(head.className).toContain('cursor-col-resize');
+      expect(head.className).not.toContain('cursor-grab');
+      expect(head.className).not.toContain('hover:bg-accent');
+      expect(head.firstElementChild?.className).toContain('pointer-events-none');
+    }
+    expect(actionsHead.className).toContain('cursor-col-resize');
+
+    // Non-active resizers are hidden while active resizer remains visible
+    expect(nameResizer.className).not.toContain('pointer-events-none');
+    expect(addressResizer.className).toContain('pointer-events-none');
+    expect(addressResizer.className).toContain('opacity-0');
+
+    // Full-viewport overlay stays unmounted before drag movement so double-click is never intercepted
+    expect(document.body.querySelector('[data-slot="workbench-column-resize-overlay"]')).toBeNull();
+
+    // Drag movement activates full-viewport col-resize overlay
+    fireEvent.pointerMove(window, { buttons: 1, clientX: 240, clientY: 16, pointerType: 'mouse' });
+    const overlay = document.body.querySelector('[data-slot="workbench-column-resize-overlay"]');
+    expect(overlay).not.toBeNull();
+    expect(overlay?.className).toContain('cursor-col-resize');
+    expect(overlay?.className).toContain('fixed');
+    expect(overlay?.className).toContain('inset-0');
+
+    // Releasing pointer cleans up overlay, cursor, and header states
+    fireEvent.pointerUp(window, { button: 0, buttons: 0, clientX: 240, clientY: 16, pointerType: 'mouse' });
+    expect(document.body.querySelector('[data-slot="workbench-column-resize-overlay"]')).toBeNull();
+    expect(document.body.style.cursor).toBe('');
+    expect(nameHead).not.toHaveAttribute('data-resizing');
+    expect(nameHead.className).toContain('cursor-grab');
+    expect(nameHead.className).toContain('hover:bg-accent');
+    expect(actionsHead.className).not.toContain('cursor-col-resize');
+  });
+
+  it('cleans up column resize overlay and cursor if mouse button release is missed or window blurs', () => {
+    render(<TestTable />);
+    const table = screen.getByRole('table', { name: 'Test table' });
+    const [nameResizer] = within(table).getAllByRole('separator');
+
+    // Missed pointerup on mouse move (buttons === 0)
+    fireEvent.pointerDown(nameResizer, { button: 0, buttons: 1, clientX: 200, clientY: 16 });
+    fireEvent.pointerMove(window, { buttons: 1, clientX: 230, clientY: 16, pointerType: 'mouse' });
+    expect(document.body.querySelector('[data-slot="workbench-column-resize-overlay"]')).not.toBeNull();
+
+    fireEvent.pointerMove(window, { buttons: 0, clientX: 240, clientY: 16, pointerType: 'mouse' });
+    expect(document.body.querySelector('[data-slot="workbench-column-resize-overlay"]')).toBeNull();
+    expect(document.body.style.cursor).toBe('');
+
+    // Window blur mid-resize
+    fireEvent.pointerDown(nameResizer, { button: 0, buttons: 1, clientX: 200, clientY: 16 });
+    fireEvent.pointerMove(window, { buttons: 1, clientX: 230, clientY: 16, pointerType: 'mouse' });
+    expect(document.body.querySelector('[data-slot="workbench-column-resize-overlay"]')).not.toBeNull();
+
+    fireEvent.blur(window);
+    expect(document.body.querySelector('[data-slot="workbench-column-resize-overlay"]')).toBeNull();
+    expect(document.body.style.cursor).toBe('');
+  });
 });
