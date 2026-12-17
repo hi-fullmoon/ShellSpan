@@ -3,7 +3,7 @@ import { createEmptyHistoryState, registerHistory } from '@lexical/history';
 import { registerPlainText } from '@lexical/plain-text';
 import {
   $createLineBreakNode, $createParagraphNode, $createTextNode, $getRoot, $getSelection,
-  $isRangeSelection, $isTextNode, $isElementNode, createEditor, TextNode,
+  $isRangeSelection, $isTextNode, $isElementNode, $isLineBreakNode, createEditor, TextNode,
   HISTORY_PUSH_TAG, KEY_DOWN_COMMAND, COMMAND_PRIORITY_CRITICAL,
   type EditorConfig, type NodeKey, type SerializedTextNode, type LexicalNode,
 } from 'lexical';
@@ -177,12 +177,42 @@ export function AiComposerEditor({ ref, value, historyKey, markdown = false, dis
       }
       if (node instanceof CommandNode || node instanceof ChatReferenceNode || !node.isSimpleText()) return;
       const content = node.getTextContent();
-      // Directory references are atomic, just like selected skill commands.
+      const previous = node.getPreviousSibling();
+      if (previous instanceof DirectoryReferenceNode && content.length > 0 && !/^\s/u.test(content)) {
+        const selection = $getSelection();
+        const caret = $isRangeSelection(selection) && selection.isCollapsed() && selection.anchor.getNode() === node
+          ? previous.getTextContentSize() + selection.anchor.offset
+          : null;
+        const merged = $createTextNode(previous.getTextContent() + content);
+        previous.remove();
+        node.replace(merged);
+        if (caret !== null) merged.select(caret, caret);
+        return;
+      }
+      const next = node.getNextSibling();
+      if (next instanceof DirectoryReferenceNode && content.length > 0 && !/\s$/u.test(content)) {
+        const selection = $getSelection();
+        const caret = $isRangeSelection(selection) && selection.isCollapsed() && selection.anchor.getNode() === node
+          ? selection.anchor.offset
+          : null;
+        const merged = $createTextNode(content + next.getTextContent());
+        next.remove();
+        node.replace(merged);
+        if (caret !== null) merged.select(caret, caret);
+        return;
+      }
+      // Directory references become atomic once terminated by whitespace or line break,
+      // matching selected skill commands so ongoing path typing never splits across a token.
       for (let end = content.length; end > 0; end--) {
         if (content[end - 1] !== '/') continue;
         const token = activeFileToken(content, end);
         if (!token || token.query.length <= 1 || isCodeAt(token.start)) continue;
-        const referenceEnd = token.quoted && content[end] === '"' ? end + 1 : end;
+        if (token.quoted && content[end] !== '"') continue;
+        const referenceEnd = token.quoted ? end + 1 : end;
+        const terminated = referenceEnd < content.length
+          ? /\s/u.test(content[referenceEnd])
+          : $isLineBreakNode(node.getNextSibling());
+        if (!terminated) continue;
         const pieces = node.splitText(token.start, referenceEnd);
         pieces[token.start === 0 ? 0 : 1].replace(new DirectoryReferenceNode(content.slice(token.start, referenceEnd)).setMode('token'));
         return;

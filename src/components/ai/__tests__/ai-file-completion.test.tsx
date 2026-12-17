@@ -231,8 +231,8 @@ describe('composer path completion', () => {
     expect(query).toHaveBeenCalledTimes(1);
 
     await user.type(editor, 'oem');
+    await waitFor(() => expect(screen.queryByRole('option', { name: 'package.json' })).toBeNull());
     expect(screen.getByRole('option', { name: 'poem.txt' })).toBeVisible();
-    expect(screen.queryByRole('option', { name: 'package.json' })).toBeNull();
     await waitFor(() => expect(query).toHaveBeenCalledTimes(2));
     expect(query).toHaveBeenLastCalledWith('poem', expect.any(AbortSignal));
 
