@@ -2011,6 +2011,21 @@ describe('findHttpLinksInLine', () => {
     expect(findHttpLinksInLine('javascript:alert(1) file:///tmp/test')).toEqual([]);
   });
 
+  it('stops HTTP links before adjacent Chinese punctuation, CJK prose, and emojis', () => {
+    expect(
+      findHttpLinksInLine('访问 https://8.216.9.10:8443/bijie-report/（首次会提示证书不受信任）'),
+    ).toEqual([
+      { text: 'https://8.216.9.10:8443/bijie-report/', start: 4, end: 40 },
+    ]);
+
+    expect(
+      findHttpLinksInLine('打开 https://example.com/a，https://example.com/b🚀完成'),
+    ).toEqual([
+      { text: 'https://example.com/a', start: 4, end: 24 },
+      { text: 'https://example.com/b', start: 26, end: 46 },
+    ]);
+  });
+
   it('maps links after wide cells to terminal columns', async () => {
     const controller = createController('wide-link');
     controller.terminal.resize(40, 4);

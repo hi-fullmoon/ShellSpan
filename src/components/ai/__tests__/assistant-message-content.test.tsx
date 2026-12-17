@@ -486,4 +486,24 @@ describe('AssistantMessageContent', () => {
     expect(blocks[1]).toHaveAttribute('data-language', 'sh');
     expect(screen.getByText('Explanation between blocks.')).toBeInTheDocument();
   });
+
+  it('stops bare URL autolinks before adjacent Chinese punctuation and prose', () => {
+    render(
+      <AssistantMessageContent
+        blocks={[{
+          type: 'text',
+          text: '放通后浏览器访问 https://8.216.9.10:8443/bijie-report/（首次会提示证书不受信任，点“高级 → 继续前往”即可）。完成后选择下方继续验证。',
+        }]}
+        streaming={false}
+      />,
+    );
+
+    const link = screen.getByRole('link', { name: 'https://8.216.9.10:8443/bijie-report/' });
+    expect(link).toHaveAttribute('href', 'https://8.216.9.10:8443/bijie-report/');
+    expect(link.closest('p')).toHaveTextContent(
+      '放通后浏览器访问 https://8.216.9.10:8443/bijie-report/（首次会提示证书不受信任，点“高级 → 继续前往”即可）。完成后选择下方继续验证。',
+    );
+    fireEvent.click(link);
+    expect(invokeOpenUrl).toHaveBeenCalledWith('https://8.216.9.10:8443/bijie-report/');
+  });
 });

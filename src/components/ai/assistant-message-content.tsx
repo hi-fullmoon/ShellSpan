@@ -29,6 +29,7 @@ import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
 import { aiLocalFileReference } from '@/lib/ai/file-reference';
+import { remarkAutolinkBoundaries } from '@/lib/markdown-autolink';
 import { isTerminalInsertLanguage, sanitizeSingleLineTerminalCommand } from '@/lib/ai/terminal-insert';
 import { invokeOpenUrl, isTauriRuntime } from '@/lib/ipc/tauri';
 import { createStreamingMarkdownSplitter, normalizeNestedMarkdownFences } from '@/lib/streaming-markdown';
@@ -433,7 +434,7 @@ export const MarkdownContent = React.memo(function MarkdownContent({
   );
 });
 
-const MARKDOWN_PLUGINS = [remarkGfm];
+const MARKDOWN_PLUGINS = [remarkGfm, remarkAutolinkBoundaries];
 const STREAMING_TEXT_PLUGINS = [rehypeStreamingText];
 
 const LARGE_MARKDOWN_CHUNK = 8_192;

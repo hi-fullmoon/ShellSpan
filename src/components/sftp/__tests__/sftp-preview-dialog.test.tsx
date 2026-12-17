@@ -1003,4 +1003,21 @@ describe('SftpPreviewDialog', () => {
       '[&>[data-slot=scroll-area-scrollbar][data-orientation=vertical]>[data-slot=scroll-area-thumb]]:before:-inset-y-2.5',
     );
   });
+
+  it('stops bare URL autolinks before adjacent Chinese punctuation in markdown preview', () => {
+    render(
+      <SftpPreviewDialog
+        open
+        content={response({
+          path: '/srv/README.md',
+          name: 'README.md',
+          content: '访问 https://8.216.9.10:8443/bijie-report/（首次会提示证书不受信任）。',
+        })}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const link = screen.getByRole('link', { name: 'https://8.216.9.10:8443/bijie-report/' });
+    expect(link).toHaveAttribute('href', 'https://8.216.9.10:8443/bijie-report/');
+  });
 });
