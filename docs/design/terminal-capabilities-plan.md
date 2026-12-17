@@ -210,11 +210,11 @@
 ### WP 2.5 SSH 传输层核心扩展：动态 SOCKS5 转发、SSH Agent 与 2FA
 
 1. **动态端口转发（SOCKS5 / `-D`）**
-   - **涉及文件**：[模型定义](../../src-tauri/src/models.rs)、[端口转发引擎](../../src-tauri/src/port_forward.rs)、[前端类型](../../src/types/index.ts)、[端口转发弹框](../../src/components/workbench/port-forward-dialog.tsx)
+   - **涉及文件**：[模型定义](../../src-tauri/src/models.rs)、[端口转发引擎](../../src-tauri/src/port_forward.rs)、[前端类型](../../src/types/index.ts)、[端口转发面板](../../src/components/workbench/port-forward-panel.tsx)
    - **具体方案**：
      - `PortForwardKind` 增加 `Dynamic`（前端 `'dynamic'`）。
      - `port_forward.rs` 在遇到 `Dynamic` 规则时，监听本地端口并按 RFC 1928 完成 SOCKS5 握手（仅开放无认证 `0x00`，解析 `CONNECT` 目标支持 IPv4 / 域名 / IPv6），校验目标合法性后通过现有 `session.channel_direct_tcpip` 建立远端隧道，沿用当前非阻塞转发循环、`bytes_sent`/`bytes_received` 统计与 `CancellationToken` 生命周期。
-     - `port-forward-dialog.tsx` 选中「动态代理（SOCKS5）」时隐藏远端主机/端口输入框，仅需配置本地监听端口。
+     - `port-forward-panel.tsx` 选中「动态代理（SOCKS5）」时隐藏远端主机/端口输入框，仅需配置本地监听端口。
 2. **本机 SSH Agent 认证**
    - **涉及文件**：[数据库模块](../../src-tauri/src/db.rs)、[连接与预检](../../src-tauri/src/connection.rs)、[连接表单抽屉](../../src/components/workbench/connection-form-drawer.tsx)、[模型定义](../../src-tauri/src/models.rs)、[前端类型](../../src/types/index.ts)
    - **具体方案**：
