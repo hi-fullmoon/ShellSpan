@@ -26,7 +26,7 @@
 - [用户审批与提问](../protocol/agent/runtime/user-interactions.md)
 - [可靠提交](../protocol/agent/runtime/reliable-submission.md)
 - [上下文预算](../protocol/agent/runtime/context-budget.md)
-- [流式追加的性能边界](../protocol/agent/runtime/streaming-append-performance.md)
+- [流式追加的性能边界](../protocol/agent/runtime/streaming-append-performance.md)与[工具实时输出](../protocol/agent/runtime/tool-live-output.md)
 - [内容脱敏](../protocol/agent/runtime/content-redaction.md)
 - [诊断工具](../protocol/agent/runtime/diagnostic-tools.md)
 - [切换工作区焦点](../protocol/agent/runtime/focus-workspace.md)与[会话标题](../protocol/agent/runtime/session-titles.md)
@@ -53,6 +53,9 @@
 
 - [终端能力增强实施计划](design/terminal-capabilities-plan.md)：按三阶段规划终端交互、Shell Integration 体验释放、运维核心能力与 SSH 协议扩展。
 - [应用控制面实施计划](design/agent-app-control-plane-plan.md)：按三阶段规划 ShellSpan 应用控制面、人机统一 Action 总线、独立会话调度与 `shellspan://` Deep Link。
+- [Agent 流程优化方案](design/agent-flow-optimization-plan.md)与 [Phase 5A 压缩与会话控制实施计划](design/phase-5a-implementation-plan.md)：记录提示词缓存、工具模型、手动上下文压缩与权限收敛等演进规划。
+- [Agent 沙箱采用设计](design/agent-sandbox-adoption.md)与[远端安全模式可用性设计](design/agent-sandbox-usability.md)：记录本地/远端沙箱与安全分级方案。
+- [用户自定义 Skills 与起草方案](design/agent-user-skills-and-creation.md)：记录用户级/项目级技能发现、起草与安全边界设计。
 - [终端兼容与分阶段上线记录](../protocol/agent/runtime/terminal-execution-compatibility.md)
 - [in-band 完成帧阶段 0 攻击记录](design/agent-direct-shell-execution-stage-0-gate.md)及[独立实验夹具](../tests/agent-direct-shell-gate/README.md)：保留被否决方案的反例，避免将终端输出当成可信完成信号。
 
