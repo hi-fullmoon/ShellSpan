@@ -433,4 +433,57 @@ describe('AssistantMessageContent', () => {
 
     expect(screen.queryByRole('button', { name: /actionInsertCommand/ })).not.toBeInTheDocument();
   });
+
+  it('keeps a markdown code block unbroken when it wraps nested labelled fences statically and across streaming completion', () => {
+    const partial = [
+      'Draft:',
+      '',
+      '```markdown',
+      '## Step 3',
+      '```sh',
+      'cd $REMOTE_BASE',
+      'mv web-new web',
+      '```',
+      '- Roll back on failure.',
+    ].join('\n');
+    const complete = `${partial}\n\`\`\`\n\nOutside summary.`;
+
+    const { container, rerender } = render(
+      <AssistantMessageContent blocks={[{ type: 'text', text: partial }]} streaming />,
+    );
+    rerender(
+      <AssistantMessageContent blocks={[{ type: 'text', text: complete }]} streaming={false} />,
+    );
+
+    const blocks = container.querySelectorAll('.ai-markdown-code-block');
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toHaveAttribute('data-language', 'markdown');
+    expect(blocks[0].querySelector('pre')?.textContent).toContain('```sh\ncd $REMOTE_BASE\nmv web-new web\n```');
+    expect(blocks[0].querySelector('pre')?.textContent).toContain('- Roll back on failure.');
+    expect(screen.getByText('Outside summary.')).toBeInTheDocument();
+  });
+
+  it('does not merge separate prose and code blocks after a closed markdown fence', () => {
+    const markdown = [
+      '```markdown',
+      '# Title',
+      '```',
+      '',
+      'Explanation between blocks.',
+      '',
+      '```sh',
+      'echo ok',
+      '```',
+    ].join('\n');
+
+    const { container } = render(
+      <AssistantMessageContent blocks={[{ type: 'text', text: markdown }]} streaming={false} />,
+    );
+
+    const blocks = container.querySelectorAll('.ai-markdown-code-block');
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]).toHaveAttribute('data-language', 'markdown');
+    expect(blocks[1]).toHaveAttribute('data-language', 'sh');
+    expect(screen.getByText('Explanation between blocks.')).toBeInTheDocument();
+  });
 });

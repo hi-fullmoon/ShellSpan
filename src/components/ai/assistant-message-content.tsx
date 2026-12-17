@@ -31,7 +31,7 @@ import { useI18n } from '@/hooks/useI18n';
 import { aiLocalFileReference } from '@/lib/ai/file-reference';
 import { isTerminalInsertLanguage, sanitizeSingleLineTerminalCommand } from '@/lib/ai/terminal-insert';
 import { invokeOpenUrl, isTauriRuntime } from '@/lib/ipc/tauri';
-import { createStreamingMarkdownSplitter } from '@/lib/streaming-markdown';
+import { createStreamingMarkdownSplitter, normalizeNestedMarkdownFences } from '@/lib/streaming-markdown';
 import type { AgentSessionAssistantContentBlock, AgentSessionTarget } from '@/types/agent-session';
 import { cn } from '@/lib/utils';
 import { CopyMenuItem } from '@/components/ui/copy-menu-item';
@@ -368,11 +368,17 @@ export const MarkdownContent = React.memo(function MarkdownContent({
   const targetKind = useContext(AiMarkdownTargetContext)?.kind;
   const markdownUrlTransform: UrlTransform = (value, key) =>
     key === 'href' && aiLocalFileReference(value, 'link', targetKind) ? value : defaultUrlTransform(value);
+  const normalizedChildren = useMemo(() => normalizeNestedMarkdownFences(children), [children]);
   const previousSource = useRef(initialSource);
   const fallbackImageAlt = t('ai.workspace.images.fallbackAlt');
-  const revealFrom = children.startsWith(previousSource.current) ? previousSource.current.length : children.length;
-  useLayoutEffect(() => { previousSource.current = children; }, [children]);
-  const markdownSource = useMemo(() => ({ source: children, streaming }), [children, streaming]);
+  const revealFrom = normalizedChildren.startsWith(previousSource.current)
+    ? previousSource.current.length
+    : normalizedChildren.length;
+  useLayoutEffect(() => { previousSource.current = normalizedChildren; }, [normalizedChildren]);
+  const markdownSource = useMemo(
+    () => ({ source: normalizedChildren, streaming }),
+    [normalizedChildren, streaming],
+  );
   // Stable element types preserve code/table DOM (focus and horizontal scroll)
   // when the growing chunk is parsed again.
   const components = useMemo<Components>(() => ({
@@ -419,7 +425,7 @@ export const MarkdownContent = React.memo(function MarkdownContent({
             skipHtml
             components={components}
           >
-            {children}
+            {normalizedChildren}
           </Markdown>
         </StreamingTextBoundaryContext.Provider>
       </MarkdownSourceContext.Provider>
@@ -482,7 +488,7 @@ const AssistantMessageContentComponent: React.FC<{
   showCodeBlockActions?: boolean;
 }> = ({ blocks, streaming, showCodeBlockActions = true }) => {
   const { t } = useI18n();
-  const answer = useMemo(() => answerFromBlocks(blocks), [blocks]);
+  const answer = useMemo(() => normalizeNestedMarkdownFences(answerFromBlocks(blocks)), [blocks]);
   const splitMarkdown = useMemo(() => createStreamingMarkdownSplitter(), []);
   const answerChunks = useMemo(() => splitMarkdown(answer), [answer, splitMarkdown]);
   const previousSource = useRef('');
