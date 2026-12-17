@@ -8,11 +8,11 @@ ShellSpan is a desktop SSH client for remote system administration, with an inte
 
 ## Features
 
-- **Terminal**: SSH and local terminals, top or side tab bars with split-pane grouping, jump hosts, port forwarding, automatic SSH reconnect with working directory recovery, optional WebGL rendering, native terminal input with visible command blocks, output export and session recording (plain text, ANSI, and asciinema v2), remote Vim/Neovim buffer collaboration, and shortcut hint overlays
+- **Terminal**: SSH and local terminals, top or left tab bars with split-pane grouping and managed sandbox terminal grouping, jump hosts, port forwarding, automatic SSH reconnect with working directory recovery, optional WebGL rendering, native terminal input with visible command blocks, output export and session recording (plain text, ANSI, and asciinema v2), remote Vim/Neovim buffer collaboration, and shortcut hint overlays
 - **File management**: Dual-pane local and remote SFTP browsing, history navigation, local bookmarks, hidden file toggles, multi-select drag-and-drop, resumable transfers with queue controls (ETA, batch retry/cancel) and conflict comparison, visual permission editing, and built-in previews (syntax-highlighted code, JSON formatting, images, PDFs, archives, and in-file search)
-- **Connection management**: Saved connections with customizable card/table views, groups and tags, one-click `~/.ssh/config` host sync, OpenSSH auto authentication (private keys, SSH Agent, default keys, and password fallback), Known Hosts trust tracking, and credentials managed through the system keychain
+- **Connection management**: Saved connections with customizable card/table views and persisted sorting, groups and tags, quick connection info copying, one-click `~/.ssh/config` host sync, OpenSSH auto authentication (private keys, SSH Agent, default keys, and password fallback), Known Hosts trust tracking, and credentials managed through the system keychain
 - **Administration tools**: Local and remote monitoring, connection health checks, log viewing, cross-platform desktop notifications, and `shellspan://` deep links
-- **AI assistant**: Runs tasks within terminal sessions with operation approvals, instant stop and input takeover, file checkpoints with diff rollback, custom Skills, subagents, app control tools, and host-level security controls—including read-only diagnostics, safe-ops backup and undo, restricted remote sudo, and local/remote sandboxes (macOS `nono`, Windows AppContainer, and SSH Bubblewrap)
+- **AI assistant**: Runs tasks within terminal sessions with per-session permission modes (Approve for me, read-only Plan mode, and Full access), session-scoped approvals, instant stop and input takeover, automatic and manual (`/compact`) context compaction, file checkpoints with diff rollback, MCP tools (stdio and Streamable HTTP), custom Skills, host ops memory and workspace project rules (`AGENTS.md` / `.shellspan/rules/*.md`), subagents, app control tools, and host-level security controls—including read-only diagnostics, safe-ops backup and undo, restricted remote sudo, and local/remote sandboxes (macOS `nono`, Windows AppContainer, and SSH Bubblewrap)
 
 ## Runtime requirements
 
@@ -24,7 +24,13 @@ The top navigation uses `text-box: trim-both text alphabetic` to center text usi
 
 ## Screenshots
 
-These screenshots show the macOS development build, including local monitoring, a local terminal, project file browsing, and the terminal agent.
+These screenshots show the macOS development build, including connection management, local monitoring, a local terminal, project file browsing, and the terminal agent.
+
+### Connections
+
+Manage saved SSH profiles with groups, tags, favorites, and customizable card or table views.
+
+![ShellSpan connections: saved SSH profiles organized by groups, tags, and authentication methods](./docs/screenshots/connections.jpg)
 
 ### Workbench
 
