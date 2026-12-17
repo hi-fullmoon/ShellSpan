@@ -16,7 +16,7 @@ import { AiConversationNodeSeat, isVisibleTurnProcessChild, type AiConversationN
 import { AiTurnFileBaselinesContext, buildConversationTurnBaselines } from './ai-turn-changes-summary';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import { conversationRows, type AiConversationRow } from './ai-conversation-rows';
-import { processDisclosureKey, registerProcessMember, useProcessDisclosure } from './ai-process-disclosure';
+import { processDisclosureKey, processFoldsOnCompletion, registerProcessMember, useProcessDisclosure } from './ai-process-disclosure';
 
 const statusItemClassName = '[content-visibility:visible] [contain-intrinsic-size:none]';
 const HISTORY_PAGE_SIZE = 80;
@@ -215,6 +215,15 @@ export interface AiConversationProps {
   readonly onLoadOlder?: () => void;
 }
 
+function normalizeCompactionNode(
+  node: AiConversationNodeOf<'compaction'>,
+  status: AiSessionStatus,
+): AiConversationNodeOf<'compaction'> {
+  return node.state === 'running' && status !== 'running'
+    ? { ...node, state: 'cancelled', durationMs: null }
+    : node;
+}
+
 export const AiConversation = memo(function AiConversation({
   nodes: projectedNodes,
   renderers,
@@ -236,22 +245,39 @@ export const AiConversation = memo(function AiConversation({
 }: AiConversationProps): React.ReactNode {
   const { t } = useI18n();
   const panelPrefix = useId();
-  // Compaction remains independent of process folding and is visible before
-  // a model step has been admitted.
+  // Keep in-turn compactions inside their turn process so they stay in
+  // chronological order and fold on completion; standalone preparation remains
+  // directly visible before a turn has other visible process steps.
   const allNodes = useMemo(
     () =>
       projectedNodes.flatMap((node): AiConversationNode[] => {
-        if (node.kind === 'compaction' && node.state === 'running' && status !== 'running') {
-          return [{ ...node, state: 'cancelled', durationMs: null }];
+        if (node.kind === 'compaction') {
+          return [normalizeCompactionNode(node, status)];
         }
         if (node.kind !== 'turnProcess') return [node];
-        const children = node.children.filter((child) => child.kind !== 'compaction');
-        const messages = node.children.filter(
-          (child) => child.kind === 'compaction',
-        ).map(child => child.kind === 'compaction' && child.state === 'running' && status !== 'running'
-          ? { ...child, state: 'cancelled' as const, durationMs: null } : child);
-        if (children.length === node.children.length) return [node];
-        return [{ ...node, children, childKeys: children.map((child) => child.key) }, ...messages];
+        let changed = false;
+        const normalizedChildren = node.children.map((child) => {
+          if (child.kind !== 'compaction') return child;
+          const normalized = normalizeCompactionNode(child, status);
+          if (normalized !== child) changed = true;
+          return normalized;
+        });
+        const compactions = normalizedChildren.filter((child) => child.kind === 'compaction');
+        if (compactions.length === 0) return [node];
+        const nonCompactionChildren = normalizedChildren.filter((child) => child.kind !== 'compaction');
+        const keepInProcess = processFoldsOnCompletion(node)
+          || nonCompactionChildren.some((child) => isVisibleTurnProcessChild(child, normalizedChildren));
+        if (keepInProcess) {
+          return [changed ? { ...node, children: normalizedChildren } : node];
+        }
+        return [
+          {
+            ...node,
+            children: nonCompactionChildren,
+            childKeys: nonCompactionChildren.map((child) => child.key),
+          },
+          ...compactions,
+        ];
       }),
     [projectedNodes, status],
   );
@@ -319,7 +345,12 @@ export const AiConversation = memo(function AiConversation({
       && (lastNode.state === 'streaming' || lastNode.partialReason !== undefined))
     || (sameActiveTurn && Boolean(processResponseStarted)
       && (lastNode?.kind === 'artifact' || lastNode?.kind === 'compaction'));
-  const compacting = allNodes.some(node => node.kind === 'compaction' && node.state === 'running');
+  const compacting = allNodes.some(
+    (node) =>
+      (node.kind === 'compaction' && node.state === 'running')
+      || (node.kind === 'turnProcess'
+        && node.children.some((child) => child.kind === 'compaction' && child.state === 'running')),
+  );
   const hasRunningTool = Boolean(latestProcess?.children.some(node => node.kind === 'tool' && node.state === 'running'));
   const activeFollowKey = followKey(nodes, throughSeq);
   const trackSlowModelResponse = (status === 'running' || showAskThinking)

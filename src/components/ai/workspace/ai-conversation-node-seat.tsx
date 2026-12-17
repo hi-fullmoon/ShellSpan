@@ -894,6 +894,7 @@ function turnProcessSummary(node: AiConversationNodeOf<'turnProcess'>, t: Return
   const parts = [
     ['tool', 'ai.workspace.turnProcess.toolCount'],
     ['retry', 'ai.workspace.turnProcess.retryCount'],
+    ['compaction', 'ai.workspace.turnProcess.compactionCount'],
     ['error', 'ai.workspace.turnProcess.errorCount'],
   ] as const;
   return parts
@@ -911,6 +912,9 @@ function liveTurnProcessAction(
   if (node.status !== 'running') return null;
   for (let index = node.children.length - 1; index >= 0; index -= 1) {
     const child = node.children[index];
+    if (child.kind === 'compaction' && child.state === 'running') {
+      return t('ai.workspace.compaction.running');
+    }
     if (child.kind === 'tool' && !isHiddenTurnProcessTool(child, node.children) && (child.state === 'running' || child.state === 'preparing' || child.state === 'approval')) {
       return toolLiveActionSummary(child, t);
     }
@@ -1163,7 +1167,7 @@ export function aiConversationNodeRevision(node: AiConversationNode): string {
     case 'compaction':
       return `${base}:${node.state}:${node.durationMs ?? 'unknown'}`;
     case 'turnProcess':
-      return `${base}:${node.status}:${node.answerGeneration}:${node.hasStartBoundary}:${node.hasEndBoundary}:${node.hasFinalAnswer}:${node.hasInterleavedInput}:${node.children.length}`;
+      return `${base}:${node.status}:${node.answerGeneration}:${node.hasStartBoundary}:${node.hasEndBoundary}:${node.hasFinalAnswer}:${node.hasInterleavedInput}:${node.children.length}:${node.children.some((child) => child.kind === 'compaction' && child.state === 'running') ? 1 : 0}`;
     case 'turnTail':
       return `${base}:${node.status}`;
     case 'systemPrompt':

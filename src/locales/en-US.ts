@@ -2731,6 +2731,7 @@ export default {
   'ai.workspace.turnProcess.reasoningCount': '{count} reasoning',
   'ai.workspace.turnProcess.toolCount': '{count} tools',
   'ai.workspace.turnProcess.retryCount': '{count} retries',
+  'ai.workspace.turnProcess.compactionCount': '{count} compactions',
   'ai.workspace.turnProcess.errorCount': '{count} errors',
   'ai.workspace.turnProcess.separator': ' · ',
   'ai.workspace.turnProcess.preparingTool': 'Preparing {tool}',

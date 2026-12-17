@@ -2729,6 +2729,7 @@ export default {
   'ai.workspace.turnProcess.reasoningCount': '{count} 段思考',
   'ai.workspace.turnProcess.toolCount': '{count} 次工具调用',
   'ai.workspace.turnProcess.retryCount': '{count} 次重试',
+  'ai.workspace.turnProcess.compactionCount': '{count} 次上下文压缩',
   'ai.workspace.turnProcess.errorCount': '{count} 个错误',
   'ai.workspace.turnProcess.separator': ' · ',
   'ai.workspace.turnProcess.preparingTool': '准备 {tool}',
