@@ -823,6 +823,7 @@ class TerminalControllerImpl implements TerminalController {
           this.terminal.resize(snapshot.columns, snapshot.rows);
           this.terminalWriter.reset();
           this.terminal.reset();
+          this.originPreResizeSnapshots = [];
           clearTerminalOutput(sessionId);
           this.recentOutputTail = '';
           replay.apply(snapshot);
@@ -1500,15 +1501,20 @@ class TerminalControllerImpl implements TerminalController {
       || typeof request.requestId !== 'string' || request.requestId.length > 128
       || !current() || this.originPending.has(request.requestId)
       || request.requestIndex < this.originHighestRequestIndex) return;
+    let supersededWait = false;
     if (this.originWaitingRequest && request.requestIndex > this.originWaitingRequest.requestIndex) {
       const superseded = this.originWaitingRequest;
       this.originWaitingRequest = undefined;
       this.originPending.delete(superseded.requestId);
       superseded.cancel();
+      supersededWait = true;
     }
     if (this.originPending.size >= 2) return;
     this.originHighestRequestIndex = Math.max(this.originHighestRequestIndex, request.requestIndex);
     this.originPending.add(request.requestId);
+    if (supersededWait) {
+      this.originWaitingRequest = { requestId: request.requestId, requestIndex: request.requestIndex, cancel: () => {} };
+    }
     const end = Date.now() + request.timeoutMs;
     // The transport can emit its next request before the IPC acknowledgement
     // for our previous response returns. Keep one successor and answer it only
@@ -1540,7 +1546,7 @@ class TerminalControllerImpl implements TerminalController {
           this.terminalWriter.write('', () => finish(true));
         });
         if (!drained) break;
-        if (!current()) return;
+        if (!current() || request.requestIndex < this.originHighestRequestIndex) return;
         const observation = observeNativePromptOrigin(this.terminal, {...request.geometry, requestId: request.requestIndex});
         if (observation) {
           this.originPreResizeSnapshots = [];
@@ -1596,7 +1602,11 @@ class TerminalControllerImpl implements TerminalController {
       }
     } catch (error) {
       if (current()) logger.warn('Display origin observation could not be delivered', error);
-    } finally {this.originPending.delete(request.requestId);release?.();}
+    } finally {
+      this.originPending.delete(request.requestId);
+      if (this.originWaitingRequest?.requestId === request.requestId) this.originWaitingRequest = undefined;
+      release?.();
+    }
   }
 
   pasteUserText(text: string, broadcast = false): void {
@@ -1621,10 +1631,13 @@ class TerminalControllerImpl implements TerminalController {
     }
     if (!this.canWriteUserInput()) return Promise.resolve(false);
     const session = useTerminalStore.getState().sessions.find(item => item.sessionId === this.sessionId);
+    const hasLineBreakOrInterrupt = /[\r\n\u0003]/.test(data);
+    if (hasLineBreakOrInterrupt) {
+      this.originPreResizeSnapshots = [];
+    }
     if (session?.foregroundHandoffActive) return this.writeInput(data).then(() => true);
     this.reconcileSubmittedContinuation();
-    if (/[\r\n\u0003]/.test(data)) {
-      this.originPreResizeSnapshots = [];
+    if (hasLineBreakOrInterrupt) {
       // Do not parse shell syntax to decide whether Enter completed a command.
       // Only a newer, trusted prompt event confirms that no accepted
       // continuation lines remain. Ctrl+U and ordinary PTY output cannot do so.

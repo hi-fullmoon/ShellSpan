@@ -20,6 +20,54 @@ import { useComposerMenuGroups } from './ai-composer-menu-content';
 import { isTopLevelAiSession } from '@/lib/ai/session-list';
 import { cn } from '@/lib/utils';
 
+const DIRECTORY_CACHE_TTL_MS = 15_000;
+const DIRECTORY_CACHE_CAPACITY = 32;
+const QUERY_DEBOUNCE_MS = 100;
+const ROOT_PREFETCH_DELAY_MS = 180;
+
+interface DirectoryCacheEntry {
+  readonly fetchedPrefix: string;
+  readonly result: FileReferenceList;
+  readonly fetchedAt: number;
+}
+
+interface InflightDirectoryQuery {
+  readonly scopeKey: string | undefined;
+  readonly directory: string;
+  readonly fetchedPrefix: string;
+  readonly abort: AbortController;
+  readonly generation: number;
+}
+
+function splitQueryDirectory(value: string): { directory: string; prefix: string } {
+  const slash = value.lastIndexOf('/');
+  return slash >= 0
+    ? { directory: value.slice(0, slash + 1), prefix: value.slice(slash + 1) }
+    : { directory: '', prefix: value };
+}
+
+function prefixExtends(currentPrefix: string, fetchedPrefix: string): boolean {
+  return currentPrefix.toLocaleLowerCase().startsWith(fetchedPrefix.toLocaleLowerCase());
+}
+
+function filterFileReferenceList(
+  list: FileReferenceList,
+  directory: string,
+  prefix: string,
+): FileReferenceList {
+  const lowered = prefix.toLocaleLowerCase();
+  if (!lowered) return list;
+  return {
+    ...list,
+    entries: list.entries.filter(entry => {
+      const name = directory && entry.path.startsWith(directory)
+        ? entry.path.slice(directory.length)
+        : entry.path.slice(entry.path.lastIndexOf('/') + 1);
+      return name.toLocaleLowerCase().startsWith(lowered);
+    }),
+  };
+}
+
 export function useFileCompletion({ text, update, query, listDirectories, scopeKey, needsRoot, targetLabel, disabled, context }: {
   text: string; update: (value: string, selectedSkill?: string) => void; query?: ListFileReferences; scopeKey?: string;
   needsRoot?: boolean; targetLabel?: string; disabled: boolean;
@@ -43,6 +91,12 @@ export function useFileCompletion({ text, update, query, listDirectories, scopeK
   const historyRequested = useRef(false);
   const rootAbort = useRef<AbortController | null>(null);
   const version = useRef(0);
+  const directoryCache = useRef<Map<string, DirectoryCacheEntry>>(new Map());
+  const inflight = useRef<InflightDirectoryQuery | null>(null);
+  const lastAbort = useRef<AbortController | null>(null);
+  const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prefetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastQueryTarget = useRef<{ scopeKey: string | undefined; directory: string } | null>(null);
   const id = useId();
   const token = activeFileToken(text, ...selection);
   const key = JSON.stringify([scopeKey, text, ...selection]);
@@ -52,8 +106,96 @@ export function useFileCompletion({ text, update, query, listDirectories, scopeK
   useEffect(() => { setDismissed(previous => previous === key ? previous : null); }, [key]);
   const open = Boolean((query || context) && token && !disabled && !composing && focused && dismissed !== key && editor.current?.completionAllowed !== false);
   const queryText = token?.query ?? '';
+  const { directory, prefix } = splitQueryDirectory(queryText);
   const rootRequired = needsRoot || Boolean(error && /RootRequired/.test(error));
   const showFiles = Boolean(query && (!context || browsing || queryText));
+  const hasContext = context !== undefined;
+  const latestState = useRef({ scopeKey, directory, prefix, queryText, open, rootOpen, showFiles, needsRoot, hasContext, query });
+  latestState.current = { scopeKey, directory, prefix, queryText, open, rootOpen, showFiles, needsRoot, hasContext, query };
+  const clearTimers = () => {
+    if (debounceTimer.current !== null) { clearTimeout(debounceTimer.current); debounceTimer.current = null; }
+    if (prefetchTimer.current !== null) { clearTimeout(prefetchTimer.current); prefetchTimer.current = null; }
+  };
+  const abortInflight = () => {
+    if (inflight.current) {
+      inflight.current.abort.abort();
+      inflight.current = null;
+    }
+  };
+  const abortSessionQueries = () => {
+    abortInflight();
+    if (lastAbort.current) {
+      lastAbort.current.abort();
+      lastAbort.current = null;
+    }
+  };
+  const writeDirectoryCache = (dir: string, fetchedPrefix: string, value: FileReferenceList) => {
+    if (value.status !== 'ready' && value.status !== 'truncated') return;
+    const cache = directoryCache.current;
+    const existing = cache.get(dir);
+    if (
+      existing
+      && Date.now() - existing.fetchedAt < DIRECTORY_CACHE_TTL_MS
+      && existing.result.status === 'ready'
+      && existing.fetchedPrefix.length < fetchedPrefix.length
+      && prefixExtends(fetchedPrefix, existing.fetchedPrefix)
+    ) {
+      return;
+    }
+    cache.delete(dir);
+    if (cache.size >= DIRECTORY_CACHE_CAPACITY) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+    cache.set(dir, { fetchedPrefix, result: value, fetchedAt: Date.now() });
+  };
+  const startDirectoryQuery = (dir: string, fetchedPrefix: string) => {
+    const activeQuery = latestState.current.query;
+    if (!activeQuery) return;
+    abortInflight();
+    const generation = ++version.current;
+    const abort = new AbortController();
+    const activeScope = latestState.current.scopeKey;
+    inflight.current = { scopeKey: activeScope, directory: dir, fetchedPrefix, abort, generation };
+    lastAbort.current = abort;
+    const requestedQuery = `${dir}${fetchedPrefix}`;
+    void activeQuery(requestedQuery, abort.signal).then(value => {
+      if (inflight.current?.generation === generation) inflight.current = null;
+      if (abort.signal.aborted || generation !== version.current) return;
+      const latest = latestState.current;
+      if (latest.scopeKey !== activeScope) return;
+      writeDirectoryCache(dir, fetchedPrefix, value);
+      if (!latest.open || latest.rootOpen || !latest.showFiles || latest.directory !== dir) return;
+      if (value.status === 'error') {
+        setResult(value); setError(value.code); setLoading(false);
+        return;
+      }
+      if (latest.prefix === fetchedPrefix) {
+        setResult(value); setError(value.code); setLoading(false);
+        return;
+      }
+      if (prefixExtends(latest.prefix, fetchedPrefix)) {
+        const filtered = filterFileReferenceList(value, dir, latest.prefix);
+        if (value.status === 'truncated') {
+          // Keep locally filtered results visible while refreshing the narrower prefix from warm cache.
+          setResult(filtered); setError(null); setLoading(true);
+          startDirectoryQuery(dir, latest.prefix);
+        } else {
+          setResult(filtered); setError(value.code); setLoading(false);
+        }
+        return;
+      }
+      setLoading(true);
+      startDirectoryQuery(dir, latest.prefix);
+    }, failure => {
+      if (inflight.current?.generation === generation) inflight.current = null;
+      if (abort.signal.aborted || generation !== version.current) return;
+      const latest = latestState.current;
+      if (latest.scopeKey === activeScope && latest.open && !latest.rootOpen && latest.showFiles && latest.directory === dir) {
+        setError(String(failure)); setLoading(false);
+      }
+    });
+  };
   useEffect(() => {
     if (!open) { historyRequested.current = false; setBrowsing(false); return; }
     if (context && queryText.trim() && !historyRequested.current) {
@@ -62,24 +204,94 @@ export function useFileCompletion({ text, update, query, listDirectories, scopeK
     }
   }, [open, queryText, context]);
   useEffect(() => {
-    const generation = ++version.current;
-    const abort = new AbortController();
-    setResult(null); setError(null); setIndex(0); setLoading(false);
-    if (!open || rootOpen || !query || !showFiles || (context && needsRoot)) return () => { abort.abort(); version.current++; };
+    clearTimers();
+    abortSessionQueries();
+    version.current++;
+    directoryCache.current.clear();
+    lastQueryTarget.current = null;
+    setResult(null); setError(null); setLoading(false); setIndex(0);
+    setRootOpen(false); setRoot(''); setBinding(false); rootAbort.current?.abort();
+  }, [scopeKey]);
+  useEffect(() => {
+    if (!open || rootOpen || !query || (hasContext && needsRoot)) {
+      clearTimers();
+      abortSessionQueries();
+      version.current++;
+      lastQueryTarget.current = null;
+      if (!query) directoryCache.current.clear();
+      setResult(null); setError(null); setLoading(false); setIndex(0);
+      return;
+    }
+    if (!showFiles) {
+      if (debounceTimer.current !== null) { clearTimeout(debounceTimer.current); debounceTimer.current = null; }
+      if (inflight.current && (inflight.current.directory !== '' || inflight.current.fetchedPrefix !== '')) {
+        abortInflight();
+        version.current++;
+      }
+      lastQueryTarget.current = null;
+      setResult(null); setError(null); setLoading(false); setIndex(0);
+      const cachedRoot = directoryCache.current.get('');
+      const rootFresh = Boolean(cachedRoot && Date.now() - cachedRoot.fetchedAt < DIRECTORY_CACHE_TTL_MS && cachedRoot.fetchedPrefix === '');
+      const rootInflight = Boolean(inflight.current && inflight.current.scopeKey === scopeKey && inflight.current.directory === '' && inflight.current.fetchedPrefix === '');
+      if (!needsRoot && !rootFresh && !rootInflight && prefetchTimer.current === null) {
+        prefetchTimer.current = setTimeout(() => {
+          prefetchTimer.current = null;
+          const latest = latestState.current;
+          if (!latest.open || latest.rootOpen || latest.needsRoot || !latest.query) return;
+          if (inflight.current && inflight.current.scopeKey === latest.scopeKey && inflight.current.directory === '') return;
+          startDirectoryQuery('', '');
+        }, ROOT_PREFETCH_DELAY_MS);
+      }
+      return;
+    }
+    if (prefetchTimer.current !== null) { clearTimeout(prefetchTimer.current); prefetchTimer.current = null; }
+    const directoryChanged = lastQueryTarget.current?.scopeKey !== scopeKey || lastQueryTarget.current?.directory !== directory;
+    lastQueryTarget.current = { scopeKey, directory };
+    setIndex(0);
+
+    const cached = directoryCache.current.get(directory);
+    const cacheFresh = Boolean(cached && Date.now() - cached.fetchedAt < DIRECTORY_CACHE_TTL_MS);
+    const extendsFreshCache = Boolean(cacheFresh && cached && prefixExtends(prefix, cached.fetchedPrefix));
+    if (directoryChanged || !extendsFreshCache) {
+      setResult(null);
+      setError(null);
+    }
+
+    if (cacheFresh && cached) {
+      const samePrefix = prefix === cached.fetchedPrefix;
+      if ((cached.result.status === 'ready' && extendsFreshCache) || (cached.result.status === 'truncated' && samePrefix)) {
+        if (debounceTimer.current !== null) { clearTimeout(debounceTimer.current); debounceTimer.current = null; }
+        abortInflight();
+        version.current++;
+        const nextResult = samePrefix ? cached.result : filterFileReferenceList(cached.result, directory, prefix);
+        setResult(nextResult); setError(nextResult.code); setLoading(false);
+        return;
+      }
+      if (cached.result.status === 'truncated' && extendsFreshCache) {
+        setResult(filterFileReferenceList(cached.result, directory, prefix));
+        setError(null);
+      }
+    }
+
+    const activeInflight = inflight.current;
+    if (activeInflight && activeInflight.scopeKey === scopeKey && activeInflight.directory === directory && prefixExtends(prefix, activeInflight.fetchedPrefix)) {
+      if (debounceTimer.current !== null) { clearTimeout(debounceTimer.current); debounceTimer.current = null; }
+      setError(null);
+      setLoading(true);
+      return;
+    }
+
+    abortInflight();
+    version.current++;
+    if (debounceTimer.current !== null) { clearTimeout(debounceTimer.current); debounceTimer.current = null; }
+    setError(null);
     setLoading(true);
-    const timer = setTimeout(() => {
-      void query(queryText, abort.signal).then(value => {
-        if (!abort.signal.aborted && generation === version.current && currentKey.current === key) {
-          setResult(value); setError(value.code); setLoading(false);
-        }
-      }, failure => {
-        if (!abort.signal.aborted && generation === version.current && currentKey.current === key) { setError(String(failure)); setLoading(false); }
-      });
-    }, 100);
-    return () => { clearTimeout(timer); abort.abort(); version.current++; };
-  }, [key, open, query, queryText, needsRoot, rootOpen, showFiles, context !== undefined]);
-  useEffect(() => { setRootOpen(false); setRoot(''); setBinding(false); rootAbort.current?.abort(); }, [scopeKey]);
-  useEffect(() => () => { rootAbort.current?.abort(); }, []);
+    debounceTimer.current = setTimeout(() => {
+      debounceTimer.current = null;
+      startDirectoryQuery(directory, prefix);
+    }, QUERY_DEBOUNCE_MS);
+  }, [key, open, query, scopeKey, directory, prefix, needsRoot, rootOpen, showFiles, hasContext]);
+  useEffect(() => () => { clearTimers(); abortSessionQueries(); rootAbort.current?.abort(); }, []);
   const errorText = (code: string): string => {
     if (/RootRequired/.test(code)) return t('ai.workspace.files.rootRequired');
     if (/Absent/.test(code)) return t('ai.workspace.files.absent');
@@ -112,6 +324,7 @@ export function useFileCompletion({ text, update, query, listDirectories, scopeK
       const value = await query(queryText, abort.signal, root);
       if (abort.signal.aborted || currentKey.current !== expected) return;
       if (value.status === 'error') { setError(value.code ?? 'Unavailable'); return; }
+      writeDirectoryCache(directory, prefix, value);
       setRootOpen(false); setBrowsing(true); setFocused(true); editor.current?.focus();
     } catch (failure) { if (!abort.signal.aborted && currentKey.current === expected) setError(String(failure)); }
     finally { if (rootAbort.current === abort) setBinding(false); }
@@ -164,8 +377,7 @@ export function useFileCompletion({ text, update, query, listDirectories, scopeK
     onAddFolder: browse,
     onSkill: name => replaceToken(`/${name} `, name),
   });
-  const groups: MentionGroup[] = context ? [
-    ...(!browsing ? [
+  const baseGroups: MentionGroup[] = context && !browsing ? [
     ...menuGroups.slice(0, -1).map(group => ({ ...group, options: group.options.filter(option => matches(option.label, option.detail ?? '', option.searchText ?? '')) })),
     { label: t('ai.workspace.addMenu.history'), options: normalized && !context.sessionsLoading && !context.sessionsError && context.onSession
       ? (context.sessions ?? []).filter(session => session.id !== context.currentSessionId && !session.archived && isTopLevelAiSession(session, context.sessions ?? []) && matches(session.title))
@@ -176,11 +388,26 @@ export function useFileCompletion({ text, update, query, listDirectories, scopeK
       notice: !normalized ? t(context.agent ? 'ai.workspace.addMenu.mentionSearchHint' : 'ai.workspace.addMenu.searchHistoryHint') : context.sessionsLoading ? t('ai.workspace.addMenu.loading') : undefined,
       showEmptyLabel: !normalized,
     },
-    ] satisfies MentionGroup[] : []),
-    ...(showFiles ? [{ label: t(foldersOnly ? 'ai.workspace.mentions.folders' : 'ai.workspace.mentions.project'), options: rootRequired
-      ? [{ key: 'root', label: t('ai.workspace.files.chooseRoot'), detail: targetLabel, icon: <FolderOpenIcon data-icon="inline-start" />, choose: () => { setError(null); setRootOpen(true); } }]
-      : candidates.map(candidate => ({ key: `file:${candidate.path}`, label: `${candidate.path}${candidate.kind === 'directory' ? '/' : ''}`, detail: fileSource, icon: candidate.kind === 'directory' ? <FolderIcon data-icon="inline-start" /> : <FileIcon data-icon="inline-start" />, choose: () => choose(candidate), enterDirectory: candidate.kind === 'directory' ? () => choose(candidate, 'browse') : undefined })),
-      notice: <>{loading && <p>{t('ai.workspace.files.loading')}</p>}{error && <p>{errorText(error)}</p>}{result?.status === 'truncated' && <p>{t('ai.workspace.files.truncated')}</p>}{Boolean(result?.excluded) && <p>{t('ai.workspace.files.excluded')}</p>}{result?.status === 'ready' && !hasEntries && <p>{t('ai.workspace.files.empty')}</p>}</>,
+  ] : [];
+  const fileOptions: MentionOption[] = showFiles ? (rootRequired
+    ? [{ key: 'root', label: t('ai.workspace.files.chooseRoot'), detail: targetLabel, icon: <FolderOpenIcon data-icon="inline-start" />, choose: () => { setError(null); setRootOpen(true); } }]
+    : candidates.map(candidate => ({ key: `file:${candidate.path}`, label: `${candidate.path}${candidate.kind === 'directory' ? '/' : ''}`, detail: fileSource, icon: candidate.kind === 'directory' ? <FolderIcon data-icon="inline-start" /> : <FileIcon data-icon="inline-start" />, choose: () => choose(candidate), enterDirectory: candidate.kind === 'directory' ? () => choose(candidate, 'browse') : undefined }))) : [];
+  const hasAnyOption = baseGroups.some(group => group.options.length > 0) || fileOptions.length > 0;
+  const historyPendingOrFailed = !browsing && Boolean(context?.sessionsLoading || context?.sessionsError);
+  const filesPending = Boolean(showFiles && !rootRequired && !rootOpen && !result && !error);
+  const mentionEmpty = Boolean(context && !hasAnyOption && !loading && !filesPending && !historyPendingOrFailed && !error);
+  const filesEmpty = Boolean(showFiles && result?.status === 'ready' && !hasEntries);
+  const fileNoticeItems = [
+    loading && <span key="loading" className="flex items-center gap-1"><Spinner />{t('ai.workspace.files.loading')}</span>,
+    error && <p key="error">{errorText(error)}</p>,
+    result?.status === 'truncated' && <p key="truncated">{t('ai.workspace.files.truncated')}</p>,
+    Boolean(result?.excluded) && <p key="excluded">{t('ai.workspace.files.excluded')}</p>,
+    filesEmpty && !mentionEmpty && <p key="empty">{t('ai.workspace.files.empty')}</p>,
+  ].filter(Boolean);
+  const groups: MentionGroup[] = context ? [
+    ...baseGroups,
+    ...(showFiles ? [{ label: t(foldersOnly ? 'ai.workspace.mentions.folders' : 'ai.workspace.mentions.project'), options: fileOptions,
+      notice: fileNoticeItems.length > 0 ? <>{fileNoticeItems}</> : undefined,
     }] : []),
   ] : [];
   const options: readonly MentionOption[] = groups.flatMap(group => group.options);
@@ -224,7 +451,7 @@ export function useFileCompletion({ text, update, query, listDirectories, scopeK
           {error && <AiErrorNotice title={t('ai.workspace.recovery.title')}>{errorText(error)}</AiErrorNotice>}
           {result?.status === 'truncated' && <p>{t('ai.workspace.files.truncated')}</p>}
           {Boolean(result?.excluded) && <p>{t('ai.workspace.files.excluded')}</p>}
-          {result?.status === 'ready' && !hasEntries && <EmptyState title={t('ai.workspace.files.empty')} />}
+          {result?.status === 'ready' && !hasEntries && <EmptyState size="sm" title={t('ai.workspace.files.empty')} />}
         </div>
         <div id={id} role="listbox" aria-label={t('ai.workspace.files.title')} className="flex min-h-0 min-w-0 shrink-0 flex-col gap-0.5">
           {candidates.map((candidate, i) => {
@@ -296,8 +523,9 @@ export function useFileCompletion({ text, update, query, listDirectories, scopeK
       {targetDetails && scope?.root && <span aria-hidden="true" className="shrink-0">·</span>}
       {scope?.root && <span className="min-w-0 flex-1 truncate">{scope.root}</span>}
     </div> : undefined}
-    empty={!options.length && !loading && !context.sessionsLoading && !error && !context.sessionsError
-      && !(showFiles && result?.status === 'ready' && !hasEntries)} /> : panel, dialog, open, editor, browse,
+    empty={mentionEmpty}
+    emptyLabel={filesEmpty ? t('ai.workspace.files.empty') : undefined}
+    loadingSkeleton={Boolean(loading && !hasAnyOption)} /> : panel, dialog, open, editor, browse,
     dismiss: () => setDismissed(key),
     editorProps: {
       ref: editor,

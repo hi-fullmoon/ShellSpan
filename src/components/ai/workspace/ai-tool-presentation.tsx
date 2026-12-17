@@ -8,6 +8,7 @@ import {
   scheduleDiffLinesHighlight,
 } from '@/lib/ai/diff-highlight';
 import {
+  ActivityIcon,
   ArrowUpRightIcon,
   BotIcon,
   BracesIcon,
@@ -28,6 +29,7 @@ import {
   LoaderCircleIcon,
   OctagonAlertIcon,
   SearchIcon,
+  ServerIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
   SparklesIcon,
@@ -159,7 +161,9 @@ function mergeTerminalOutput(base: string, observed: string): string {
 function formatByteSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024 * 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+  return `${(bytes / (1024 * 1024 * 1024 * 1024)).toFixed(1)} TB`;
 }
 
 function formatDirectoryEntries(entries: readonly unknown[]): string | null {
@@ -185,7 +189,19 @@ function outputText(node: ToolNode): string {
   if (typeof node.output === 'string') return mergeTerminalOutput(node.output, observedOutput);
   const record = asRecord(node.output);
   const variant = classifyAiTool(node.name, node.nativeName);
+  if (record && (node.name === 'probe_http' || node.nativeName === 'probe_http') && typeof record.body === 'string') {
+    return mergeTerminalOutput(record.body, observedOutput);
+  }
+  if (record && (node.name === 'query_logs' || node.nativeName === 'query_logs')) {
+    const logs = extractDiagnosticLogsPayload(node);
+    if (logs) return mergeTerminalOutput(formatDiagnosticLogsText(logs), observedOutput);
+  }
   if (record && variant === 'terminal') {
+    if (node.name === 'read_terminal' || node.nativeName === 'read_terminal'
+      || node.name === 'wait_terminal' || node.nativeName === 'wait_terminal') {
+      const screen = extractTerminalScreenText(record);
+      if (screen !== null) return mergeTerminalOutput(screen, observedOutput);
+    }
     // Bound terminals have one shared PTY stream. An empty capture is still
     // an output value; it must not fall through to the protocol envelope.
     if (typeof record.combinedOutput === 'string') return mergeTerminalOutput(record.combinedOutput, observedOutput);
@@ -212,6 +228,10 @@ function outputText(node: ToolNode): string {
     if (record.encoding === 'metadataOnly' || (record.content === null && typeof record.byteLength === 'number')) {
       return observedOutput;
     }
+  }
+  if (record && variant === 'search' && Array.isArray(record.matches)) {
+    const formatted = formatSearchMatchesText(record);
+    return mergeTerminalOutput(formatted, observedOutput);
   }
   const direct = firstString(record, [
     'output', 'stdout', 'content', 'text', 'result', 'body', 'data', 'message',
@@ -578,6 +598,14 @@ export function toolDisplaySummary(node: ToolNode, t: ReturnType<typeof useI18n>
     if (skillSummary) return skillSummary;
     const mcpSummary = localizedMcpToolSummary(node);
     if (mcpSummary) return mcpSummary;
+    const httpProbeSummary = localizedHttpProbeSummary(node, t);
+    if (httpProbeSummary) return httpProbeSummary;
+    const diagnosticSummary = localizedDiagnosticSummary(node, t);
+    if (diagnosticSummary) return diagnosticSummary;
+    const terminalInteractiveSummary = localizedTerminalInteractiveSummary(node, t);
+    if (terminalInteractiveSummary) return terminalInteractiveSummary;
+    const vimSummary = localizedVimBridgeSummary(node, t);
+    if (vimSummary) return vimSummary;
   }
   const raw = toolSummary(node, variant);
   if (node.state === 'failed' || node.state === 'rejected') {
@@ -646,6 +674,20 @@ function toolTitle(
   if (node.name === 'transfer_file' || node.nativeName === 'transfer_file') return t('ai.workspace.tool.title.transferFile');
   if (node.name === 'call_mcp_tool' || node.nativeName === 'call_mcp_tool') return t('ai.workspace.tool.title.mcp');
   if (node.name === 'probe_http' || node.nativeName === 'probe_http') return t('ai.workspace.tool.title.httpProbe');
+  if (node.name === 'inspect_host' || node.nativeName === 'inspect_host') return t('ai.workspace.tool.title.inspectHost');
+  if (node.name === 'inspect_service' || node.nativeName === 'inspect_service') return t('ai.workspace.tool.title.inspectService');
+  if (node.name === 'query_logs' || node.nativeName === 'query_logs') return t('ai.workspace.tool.title.queryLogs');
+  if (node.name === 'diagnose_endpoint' || node.nativeName === 'diagnose_endpoint') return t('ai.workspace.tool.title.diagnoseEndpoint');
+  if (node.name === 'read_terminal' || node.nativeName === 'read_terminal') return t('ai.workspace.tool.title.readTerminal');
+  if (node.name === 'wait_terminal' || node.nativeName === 'wait_terminal') return t('ai.workspace.tool.title.waitTerminal');
+  if (node.name === 'write_terminal_input' || node.nativeName === 'write_terminal_input') return t('ai.workspace.tool.title.writeTerminalInput');
+  if (node.name === 'write_process_input' || node.nativeName === 'write_process_input'
+    || node.name === 'write_stdin' || node.nativeName === 'write_stdin') return t('ai.workspace.tool.title.writeProcessInput');
+  if (node.name === 'kill_process' || node.nativeName === 'kill_process') return t('ai.workspace.tool.title.killProcess');
+  if (node.name === 'inspect_vim_buffer' || node.nativeName === 'inspect_vim_buffer') return t('ai.workspace.tool.title.inspectVim');
+  if (node.name === 'insert_vim_text' || node.nativeName === 'insert_vim_text') return t('ai.workspace.tool.title.insertVim');
+  if (node.name === 'save_vim_buffer' || node.nativeName === 'save_vim_buffer') return t('ai.workspace.tool.title.saveVim');
+  if (node.name === 'close_vim_editor' || node.nativeName === 'close_vim_editor') return t('ai.workspace.tool.title.closeVim');
   const fleetTitleKey = FLEET_TOOL_TITLE_KEYS[node.nativeName ?? node.name] ?? FLEET_TOOL_TITLE_KEYS[node.name];
   if (fleetTitleKey) return t(fleetTitleKey);
   const subagentAction = subagentToolAction(node.name, node.nativeName);
@@ -1206,13 +1248,100 @@ function ReadSurface({ node, showCopyActions, showInput, scrollable, headerActio
   );
 }
 
+interface StructuredSearchMatch {
+  readonly path: string;
+  readonly displayPath: string;
+  readonly line: number | null;
+  readonly preview: string | null;
+}
+
+interface StructuredSearchPayload {
+  readonly matches: readonly StructuredSearchMatch[];
+  readonly truncated: boolean;
+}
+
+function stripSearchRootPrefix(path: string, rootPath: string | null): string {
+  if (!rootPath) return path;
+  const normalizedRoot = rootPath.replace(/[\\/]+$/u, '');
+  if (!normalizedRoot || path === normalizedRoot) return path;
+  if (path.startsWith(`${normalizedRoot}/`) || path.startsWith(`${normalizedRoot}\\`)) {
+    return path.slice(normalizedRoot.length + 1);
+  }
+  return path;
+}
+
+function extractStructuredSearchPayload(output: unknown): StructuredSearchPayload | null {
+  const record = asRecord(output);
+  if (!record || !Array.isArray(record.matches)) return null;
+  const rootPath = firstString(record, ['rootPath']);
+  const matches: StructuredSearchMatch[] = [];
+  for (const item of record.matches) {
+    const entry = asRecord(item);
+    const path = firstString(entry, ['path']);
+    if (!path) continue;
+    matches.push({
+      path,
+      displayPath: stripSearchRootPrefix(path, rootPath),
+      line: firstNumber(entry, ['line']),
+      preview: typeof entry?.preview === 'string' ? entry.preview : null,
+    });
+  }
+  return {
+    matches,
+    truncated: record.truncated === true,
+  };
+}
+
+function formatSearchMatchesText(record: UnknownRecord): string {
+  const payload = extractStructuredSearchPayload(record);
+  if (!payload || payload.matches.length === 0) return '';
+  return payload.matches
+    .map((match) => {
+      const location = match.line !== null ? `${match.path}:${match.line}` : match.path;
+      return match.preview !== null ? `${location}: ${match.preview}` : location;
+    })
+    .join('\n');
+}
+
+function renderHighlightedPreview(preview: string, query: string): ReactNode {
+  const needle = query.trim();
+  if (!needle || needle.length > 120) return preview;
+  const lowerPreview = preview.toLowerCase();
+  const lowerNeedle = needle.toLowerCase();
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  let matchIndex = lowerPreview.indexOf(lowerNeedle, cursor);
+  if (matchIndex < 0) return preview;
+  let key = 0;
+  while (matchIndex >= 0 && key < 32) {
+    if (matchIndex > cursor) {
+      parts.push(preview.slice(cursor, matchIndex));
+    }
+    const end = matchIndex + needle.length;
+    parts.push(
+      <mark key={key} className="rounded-xs bg-primary/15 px-0.5 text-foreground">
+        {preview.slice(matchIndex, end)}
+      </mark>,
+    );
+    key += 1;
+    cursor = end;
+    matchIndex = lowerPreview.indexOf(lowerNeedle, cursor);
+  }
+  if (cursor < preview.length) {
+    parts.push(preview.slice(cursor));
+  }
+  return parts;
+}
+
 function SearchSurface({ node, showCopyActions, showInput, scrollable, headerAction }: { node: ToolNode; showCopyActions: boolean; showInput: boolean; scrollable: boolean; headerAction?: ReactNode }) {
   const { t } = useI18n();
   const input = asRecord(node.input);
-  const query = firstString(input, ['query', 'pattern'])
-    ?? (node.state === 'failed' || node.state === 'rejected' ? t('ai.workspace.tool.title.search') : node.summary || node.name);
+  const highlightQuery = firstString(input, ['query', 'pattern']) ?? '';
+  const query = highlightQuery
+    || (node.state === 'failed' || node.state === 'rejected' ? t('ai.workspace.tool.title.search') : node.summary || node.name);
+  const structured = useMemo(() => extractStructuredSearchPayload(node.output), [node.output]);
   const output = outputText(node);
-  const lines = bounded(output).split('\n').filter(Boolean);
+  const lines = structured ? [] : bounded(output).split('\n').filter(Boolean);
   return (
     <div className="ai-search-block my-1 ml-1 min-w-0 max-w-[calc(100%-4px)] overflow-hidden" data-ai-tool-view="search">
       {(showInput || Boolean(headerAction)) && (
@@ -1220,11 +1349,60 @@ function SearchSurface({ node, showCopyActions, showInput, scrollable, headerAct
           {headerAction}
         </ToolSurfaceHeader>
       )}
-      <AiToolContentRegion text={showCopyActions ? output : undefined} label={t('ai.workspace.tool.copyOutput')}>
-        <div className={cn('ai-search-results m-0 flex max-w-full flex-col gap-1 px-3.5 pt-1 pb-3', scrollable ? 'max-h-65 overflow-auto' : 'overflow-visible')} tabIndex={0}>
-          {lines.map((line, index) => <div key={index} className="ai-search-result min-w-0 [overflow-wrap:anywhere]">{line}</div>)}
-        </div>
-      </AiToolContentRegion>
+      {structured ? (
+        structured.matches.length === 0 ? (
+          <div className="px-3.5 py-2.5 font-sans text-xs text-muted-foreground" data-search-empty="">
+            {t('ai.workspace.tool.searchNoMatches')}
+          </div>
+        ) : (
+          <>
+            <AiToolContentRegion text={showCopyActions && output ? output : undefined} label={t('ai.workspace.tool.copyOutput')}>
+              <div
+                className={cn(
+                  'ai-search-results m-0 flex max-w-full flex-col divide-y divide-border/50',
+                  scrollable ? 'max-h-65 overflow-auto' : 'overflow-visible',
+                )}
+                tabIndex={0}
+              >
+                {structured.matches.map((match, index) => (
+                  <div
+                    key={`${match.path}:${match.line ?? 'file'}:${index}`}
+                    className="ai-search-result flex min-w-0 flex-col gap-0.5 px-3.5 py-1.5 first:pr-12"
+                  >
+                    <div className="flex min-w-0 flex-wrap items-baseline gap-x-0.5 font-sans text-xs">
+                      <span className="min-w-0 font-medium text-foreground [overflow-wrap:anywhere]">
+                        {match.displayPath}
+                      </span>
+                      {match.line !== null && (
+                        <span className="shrink-0 font-mono text-muted-foreground">:{match.line}</span>
+                      )}
+                    </div>
+                    {match.preview !== null && (
+                      <div className="min-w-0 font-mono text-xs text-muted-foreground whitespace-pre-wrap [overflow-wrap:anywhere]">
+                        {renderHighlightedPreview(bounded(match.preview), highlightQuery)}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </AiToolContentRegion>
+            {structured.truncated && (
+              <div
+                className="border-t border-border/50 px-3.5 py-1.5 font-sans text-xs text-muted-foreground"
+                data-search-truncated=""
+              >
+                {t('ai.workspace.tool.searchTruncated', { count: structured.matches.length })}
+              </div>
+            )}
+          </>
+        )
+      ) : (
+        <AiToolContentRegion text={showCopyActions ? output : undefined} label={t('ai.workspace.tool.copyOutput')}>
+          <div className={cn('ai-search-results m-0 flex max-w-full flex-col gap-1 px-3.5 pt-1 pb-3', scrollable ? 'max-h-65 overflow-auto' : 'overflow-visible')} tabIndex={0}>
+            {lines.map((line, index) => <div key={index} className="ai-search-result min-w-0 [overflow-wrap:anywhere]">{line}</div>)}
+          </div>
+        </AiToolContentRegion>
+      )}
     </div>
   );
 }
@@ -1250,6 +1428,61 @@ function webSources(value: unknown): readonly WebSource[] {
   });
 }
 
+interface HttpProbePayload {
+  readonly method: string | null;
+  readonly url: string | null;
+  readonly status: number | null;
+  readonly contentType: string | null;
+  readonly body: string | null;
+  readonly bodyBytes: number | null;
+  readonly truncated: boolean;
+}
+
+function extractHttpProbePayload(node: ToolNode): HttpProbePayload | null {
+  if (node.name !== 'probe_http' && node.nativeName !== 'probe_http') return null;
+  const input = asRecord(node.input);
+  const output = asRecord(node.output);
+  const rawMethod = firstString(output, ['method']) ?? firstString(input, ['method']);
+  const method = rawMethod ? rawMethod.toUpperCase() : null;
+  const port = firstNumber(input, ['port']);
+  const path = firstString(input, ['path']);
+  const derivedUrl = port !== null
+    ? `http://127.0.0.1:${port}${path ? (path.startsWith('/') ? path : `/${path}`) : '/'}`
+    : null;
+  const url = firstString(output, ['url']) ?? firstString(input, ['url']) ?? derivedUrl;
+  const status = firstNumber(output, ['status']);
+  const rawContentType = firstString(output, ['contentType']);
+  const contentType = rawContentType ? rawContentType.split(';')[0]?.trim() || null : null;
+  const body = typeof output?.body === 'string' ? output.body : null;
+  const bodyBytes = firstNumber(output, ['bodyBytes']);
+  const truncated = output?.truncated === true;
+  if (!method && !url && status === null && body === null) return null;
+  return { method, url, status, contentType, body, bodyBytes, truncated };
+}
+
+function localizedHttpProbeSummary(
+  node: ToolNode,
+  t: ReturnType<typeof useI18n>['t'],
+): string | null {
+  const payload = extractHttpProbePayload(node);
+  if (!payload) return null;
+  const separator = t('ai.workspace.turnProcess.separator');
+  const compactUrl = payload.url?.replace(/^http:\/\//iu, '') ?? null;
+  const requestLabel = payload.method && compactUrl
+    ? `${payload.method} ${compactUrl}`
+    : compactUrl ?? payload.method;
+  const statusLabel = payload.status !== null ? `HTTP ${payload.status}` : null;
+  if (requestLabel && statusLabel) return `${requestLabel}${separator}${statusLabel}`;
+  return requestLabel ?? statusLabel;
+}
+
+function httpStatusBadgeTone(status: number): string {
+  if (status >= 500) return BADGE_TONES.rose;
+  if (status >= 400) return BADGE_TONES.amber;
+  if (status >= 200 && status < 300) return BADGE_TONES.emerald;
+  return BADGE_TONES.sky;
+}
+
 function WebSurface({ node, showCopyActions, showInput, scrollable, headerAction }: { node: ToolNode; showCopyActions: boolean; showInput: boolean; scrollable: boolean; headerAction?: ReactNode }) {
   const { t } = useI18n();
   const input = asRecord(node.input);
@@ -1259,6 +1492,61 @@ function WebSurface({ node, showCopyActions, showInput, scrollable, headerAction
   const diagnostic = node.error || node.summary || outputText(node);
   const timeoutKind = node.state === 'failed' && (node.name === 'probe_http' || node.nativeName === 'probe_http')
     ? httpProbeTimeoutKind(diagnostic) : null;
+  const probePayload = !timeoutKind && node.state !== 'failed' && node.state !== 'rejected'
+    ? extractHttpProbePayload(node)
+    : null;
+  if (probePayload) {
+    const headerTitle = probePayload.method && probePayload.url
+      ? `${probePayload.method} ${probePayload.url}`
+      : probePayload.url ?? toolTitle(node, 'web', t);
+    const bodyText = probePayload.body ?? '';
+    const hasEmptyBody = probePayload.body === '';
+    return (
+      <div className="ai-web-block my-1 ml-1 min-w-0 max-w-[calc(100%-4px)] overflow-hidden" data-ai-tool-view="web">
+        {(showInput || probePayload.status !== null || Boolean(probePayload.contentType) || Boolean(headerAction)) && (
+          <ToolSurfaceHeader title={headerTitle} icon={GlobeIcon}>
+            {probePayload.status !== null && (
+              <Badge variant="secondary" size="sm" className={httpStatusBadgeTone(probePayload.status)}>
+                {`HTTP ${probePayload.status}`}
+              </Badge>
+            )}
+            {probePayload.contentType && (
+              <Badge variant="outline" size="sm" className="font-normal text-muted-foreground">
+                {probePayload.contentType}
+              </Badge>
+            )}
+            {probePayload.bodyBytes !== null && probePayload.bodyBytes > 0 && (
+              <span className="shrink-0 font-sans text-[11px] text-muted-foreground">
+                {formatByteSize(probePayload.bodyBytes)}
+              </span>
+            )}
+            {headerAction}
+          </ToolSurfaceHeader>
+        )}
+        {hasEmptyBody ? (
+          <div className="px-3.5 py-2.5 font-sans text-xs text-muted-foreground" data-http-probe-empty="">
+            {t('ai.workspace.tool.httpProbe.emptyBody')}
+          </div>
+        ) : (
+          <AiToolContentRegion text={showCopyActions && bodyText ? bodyText : undefined} label={t('ai.workspace.tool.copyOutput')}>
+            <div className={cn('ai-web-content min-w-0 max-w-full', scrollable ? 'max-h-65 overflow-auto' : 'overflow-visible')} tabIndex={0}>
+              <pre className={cn(AI_CONTENT_CODE_CLASS, 'ai-detail-code ai-tool-text whitespace-pre-wrap break-words')}>
+                {bounded(bodyText || outputText(node))}
+              </pre>
+            </div>
+          </AiToolContentRegion>
+        )}
+        {probePayload.truncated && (
+          <div
+            className="border-t border-border/50 px-3.5 py-1.5 font-sans text-xs text-muted-foreground"
+            data-http-probe-truncated=""
+          >
+            {t('ai.workspace.tool.httpProbe.truncated')}
+          </div>
+        )}
+      </div>
+    );
+  }
   const label = url ?? (node.state === 'failed' || node.state === 'rejected'
     ? toolTitle(node, 'web', t) : node.summary || node.name);
   const output = timeoutKind ? diagnostic : outputText(node);
@@ -3093,6 +3381,972 @@ function McpSurface({
   );
 }
 
+const DIAGNOSTIC_TOOL_NAMES = new Set([
+  'inspect_host',
+  'inspect_service',
+  'query_logs',
+  'diagnose_endpoint',
+]);
+
+function isDiagnosticTool(node: ToolNode): boolean {
+  return DIAGNOSTIC_TOOL_NAMES.has(node.name) || (node.nativeName ? DIAGNOSTIC_TOOL_NAMES.has(node.nativeName) : false);
+}
+
+function unwrapDiagnosticEnvelope(output: unknown): {
+  readonly data: UnknownRecord | null;
+  readonly errorDetail: string | null;
+} {
+  const record = asRecord(output);
+  if (!record) return { data: null, errorDetail: null };
+  const envelopeStatus = firstString(record, ['status']);
+  if (envelopeStatus && envelopeStatus !== 'ok') {
+    const detail = firstString(record, ['detail']) ?? firstString(record, ['code']);
+    return { data: null, errorDetail: detail ?? envelopeStatus };
+  }
+  return { data: asRecord(record.data) ?? record, errorDetail: null };
+}
+
+interface DiagnosticObservation {
+  readonly status: 'ok' | 'unavailable';
+  readonly data: UnknownRecord | null;
+  readonly detail: string | null;
+}
+
+function unwrapObservation(value: unknown): DiagnosticObservation | null {
+  const record = asRecord(value);
+  if (!record) return null;
+  const status = firstString(record, ['status']);
+  if (status === 'unavailable') {
+    return { status: 'unavailable', data: null, detail: firstString(record, ['detail', 'code']) };
+  }
+  const inner = asRecord(record.data);
+  if (inner) return { status: 'ok', data: inner, detail: null };
+  return { status: 'ok', data: record, detail: null };
+}
+
+interface DiagnosticHostPayload {
+  readonly system: DiagnosticObservation | null;
+  readonly cpu: DiagnosticObservation | null;
+  readonly memory: DiagnosticObservation | null;
+  readonly disk: DiagnosticObservation | null;
+  readonly capabilities: DiagnosticObservation | null;
+}
+
+function extractDiagnosticHostPayload(node: ToolNode): DiagnosticHostPayload | null {
+  if (node.name !== 'inspect_host' && node.nativeName !== 'inspect_host') return null;
+  const { data } = unwrapDiagnosticEnvelope(node.output);
+  const observations = asRecord(data?.observations);
+  if (!observations) return null;
+  const system = unwrapObservation(observations.system);
+  const cpu = unwrapObservation(observations.cpu);
+  const memory = unwrapObservation(observations.memory);
+  const disk = unwrapObservation(observations.disk);
+  const capabilities = unwrapObservation(observations.capabilities);
+  if (!system && !cpu && !memory && !disk && !capabilities) return null;
+  return { system, cpu, memory, disk, capabilities };
+}
+
+interface DiagnosticServicePayload {
+  readonly manager: string | null;
+  readonly service: string;
+  readonly activeState: string | null;
+  readonly subState: string | null;
+  readonly loadState: string | null;
+  readonly result: string | null;
+  readonly mainPid: number | null;
+  readonly restarts: number | null;
+  readonly serviceType: string | null;
+}
+
+function extractDiagnosticServicePayload(node: ToolNode): DiagnosticServicePayload | null {
+  if (node.name !== 'inspect_service' && node.nativeName !== 'inspect_service') return null;
+  const { data } = unwrapDiagnosticEnvelope(node.output);
+  const properties = asRecord(data?.properties);
+  const service = firstString(data, ['service']) ?? firstString(asRecord(node.input), ['service']);
+  if (!service || !properties) return null;
+  return {
+    manager: firstString(data, ['manager']),
+    service,
+    activeState: firstString(properties, ['ActiveState']),
+    subState: firstString(properties, ['SubState']),
+    loadState: firstString(properties, ['LoadState']),
+    result: firstString(properties, ['Result']),
+    mainPid: firstNumber(properties, ['MainPID']),
+    restarts: firstNumber(properties, ['NRestarts']),
+    serviceType: firstString(properties, ['Type']),
+  };
+}
+
+interface DiagnosticLogEntry {
+  readonly timestamp: string | null;
+  readonly level: 'err' | 'warn' | 'info' | 'debug' | null;
+  readonly message: string;
+}
+
+interface DiagnosticLogsPayload {
+  readonly service: string | null;
+  readonly keyword: string | null;
+  readonly entries: readonly DiagnosticLogEntry[];
+  readonly truncated: boolean;
+}
+
+function formatJournalTimestamp(timestampUnixUs: number): string | null {
+  if (!Number.isFinite(timestampUnixUs) || timestampUnixUs <= 0) return null;
+  const date = new Date(Math.floor(timestampUnixUs / 1000));
+  if (Number.isNaN(date.getTime())) return null;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function journalPriorityLevel(priority: unknown): DiagnosticLogEntry['level'] {
+  const num = typeof priority === 'number'
+    ? priority
+    : typeof priority === 'string' && /^\d+$/u.test(priority.trim())
+      ? Number(priority.trim())
+      : null;
+  if (num === null) return null;
+  if (num <= 3) return 'err';
+  if (num === 4) return 'warn';
+  if (num <= 6) return 'info';
+  return 'debug';
+}
+
+function extractDiagnosticLogsPayload(node: ToolNode): DiagnosticLogsPayload | null {
+  if (node.name !== 'query_logs' && node.nativeName !== 'query_logs') return null;
+  const { data } = unwrapDiagnosticEnvelope(node.output);
+  if (!data || !Array.isArray(data.entries)) return null;
+  const input = asRecord(node.input);
+  const entries: DiagnosticLogEntry[] = [];
+  for (const item of data.entries) {
+    const entry = asRecord(item);
+    if (!entry || typeof entry.message !== 'string') continue;
+    const ts = firstNumber(entry, ['timestampUnixUs']);
+    entries.push({
+      timestamp: ts !== null ? formatJournalTimestamp(ts) : null,
+      level: journalPriorityLevel(entry.priority),
+      message: entry.message,
+    });
+  }
+  return {
+    service: firstString(data, ['service']) ?? firstString(input, ['service']),
+    keyword: firstString(input, ['keyword']),
+    entries,
+    truncated: data.hasMore === true || data.truncated === true,
+  };
+}
+
+function formatDiagnosticLogsText(payload: DiagnosticLogsPayload): string {
+  return payload.entries
+    .map((entry) => {
+      const prefix = [entry.timestamp, entry.level ? entry.level.toUpperCase() : null].filter(Boolean).join(' ');
+      return prefix ? `${prefix} ${entry.message}` : entry.message;
+    })
+    .join('\n');
+}
+
+interface DiagnosticEndpointStage {
+  readonly key: 'dns' | 'tcp' | 'tls' | 'http';
+  readonly status: 'ok' | 'failed' | 'denied';
+  readonly detail: string | null;
+  readonly durationMs: number | null;
+}
+
+interface DiagnosticEndpointPayload {
+  readonly target: string;
+  readonly stages: readonly DiagnosticEndpointStage[];
+  readonly headline: string | null;
+}
+
+function formatEndpointTarget(host: string, port: number | null, protocol: string | null, path: string | null): string {
+  const scheme = protocol?.toLowerCase() ?? null;
+  const omitPort = (scheme === 'http' && port === 80) || (scheme === 'https' && port === 443);
+  const authority = port !== null && !omitPort ? `${host}:${port}` : host;
+  const suffix = (scheme === 'http' || scheme === 'https') && path ? (path.startsWith('/') ? path : `/${path}`) : '';
+  return scheme ? `${scheme}://${authority}${suffix}` : `${authority}${suffix}`;
+}
+
+function extractDiagnosticEndpointPayload(
+  node: ToolNode,
+  t: ReturnType<typeof useI18n>['t'],
+): DiagnosticEndpointPayload | null {
+  if (node.name !== 'diagnose_endpoint' && node.nativeName !== 'diagnose_endpoint') return null;
+  const { data } = unwrapDiagnosticEnvelope(node.output);
+  const stagesRecord = asRecord(data?.stages);
+  const input = asRecord(node.input);
+  const host = firstString(data, ['host']) ?? firstString(input, ['host']);
+  if (!host || !stagesRecord) return null;
+  const port = firstNumber(data, ['port']) ?? firstNumber(input, ['port']);
+  const protocol = firstString(data, ['protocol']) ?? firstString(input, ['protocol']);
+  const path = firstString(input, ['path']);
+  const target = formatEndpointTarget(host, port, protocol, path);
+  const separator = t('ai.workspace.turnProcess.separator');
+  const stages: DiagnosticEndpointStage[] = [];
+  let headline: string | null = null;
+  for (const key of ['dns', 'tcp', 'tls', 'http'] as const) {
+    const stage = asRecord(stagesRecord[key]);
+    const rawStatus = firstString(stage, ['status']);
+    if (!stage || !rawStatus || rawStatus === 'notRun') continue;
+    const status: DiagnosticEndpointStage['status'] = rawStatus === 'ok'
+      ? 'ok'
+      : rawStatus === 'denied'
+        ? 'denied'
+        : 'failed';
+    let durationMs = firstNumber(stage, ['durationMs']);
+    const parts: string[] = [];
+    if (key === 'dns') {
+      const addresses = Array.isArray(stage.addresses)
+        ? stage.addresses.filter((item): item is string => typeof item === 'string' && item.length > 0)
+        : [];
+      if (addresses.length > 0) {
+        parts.push(addresses.length <= 3 ? addresses.join(', ') : `${addresses.slice(0, 3).join(', ')} +${addresses.length - 3}`);
+      }
+      const err = firstString(stage, ['detail', 'code']);
+      if (status !== 'ok' && err) parts.push(err);
+    } else if (key === 'tcp') {
+      const attempts = Array.isArray(stage.attempts) ? stage.attempts : [];
+      const okAttempt = attempts.map(asRecord).find((attempt) => attempt?.status === 'ok');
+      if (okAttempt) {
+        const address = firstString(okAttempt, ['address']);
+        if (address) parts.push(address);
+        if (durationMs === null) durationMs = firstNumber(okAttempt, ['durationMs']);
+      } else {
+        const firstAttempt = attempts.map(asRecord).find(Boolean) ?? null;
+        const address = firstString(firstAttempt, ['address']) ?? firstString(stage, ['address']);
+        const code = firstString(firstAttempt, ['code']) ?? firstString(stage, ['code']);
+        if (address) parts.push(address);
+        if (code) parts.push(code);
+      }
+    } else if (key === 'tls') {
+      const version = firstString(stage, ['version']);
+      const cipher = firstString(stage, ['cipher']);
+      const daysRemaining = firstNumber(stage, ['daysRemaining']);
+      if (version) parts.push(version);
+      if (cipher) parts.push(cipher);
+      if (daysRemaining !== null) {
+        parts.push(t('ai.workspace.tool.diagnostic.tlsDaysRemaining', { days: Math.round(daysRemaining) }));
+      }
+      if (status !== 'ok') {
+        const err = firstString(stage, ['detail', 'code']);
+        if (err) parts.push(err);
+      }
+    } else if (key === 'http') {
+      const method = firstString(stage, ['method']);
+      const statusCode = firstNumber(stage, ['statusCode']);
+      const rawContentType = firstString(stage, ['contentType']);
+      const contentType = rawContentType ? rawContentType.split(';')[0]?.trim() || null : null;
+      if (statusCode !== null) {
+        parts.push(method ? `${method} ${statusCode}` : `HTTP ${statusCode}`);
+        headline = `HTTP ${statusCode}`;
+      }
+      if (contentType) parts.push(contentType);
+      if (status !== 'ok') {
+        const err = firstString(stage, ['detail', 'code']);
+        if (err) parts.push(err);
+      }
+    }
+    if (status !== 'ok' && !headline) {
+      headline = `${key.toUpperCase()} ${t(status === 'denied' ? 'ai.workspace.tool.diagnostic.stageDenied' : 'ai.workspace.tool.diagnostic.stageFailed')}`;
+    }
+    stages.push({
+      key,
+      status,
+      detail: parts.length > 0 ? parts.join(separator) : null,
+      durationMs,
+    });
+  }
+  if (stages.length === 0) return null;
+  return { target, stages, headline };
+}
+
+function localizedDiagnosticSummary(
+  node: ToolNode,
+  t: ReturnType<typeof useI18n>['t'],
+): string | null {
+  if (!isDiagnosticTool(node)) return null;
+  const separator = t('ai.workspace.turnProcess.separator');
+  const input = asRecord(node.input);
+  if (node.name === 'inspect_host' || node.nativeName === 'inspect_host') {
+    const payload = extractDiagnosticHostPayload(node);
+    const sys = payload?.system?.status === 'ok' ? payload.system.data : null;
+    const hostname = firstString(sys, ['hostname']);
+    const os = firstString(sys, ['os']);
+    const arch = firstString(sys, ['architecture']);
+    const osArch = [os, arch].filter(Boolean).join(' ');
+    if (hostname && osArch) return `${hostname}${separator}${osArch}`;
+    if (hostname || osArch) return hostname ?? osArch;
+    const fields = Array.isArray(input?.fields)
+      ? input.fields.filter((item): item is string => typeof item === 'string' && item.length > 0)
+      : [];
+    return fields.length > 0 ? fields.join(', ') : null;
+  }
+  if (node.name === 'inspect_service' || node.nativeName === 'inspect_service') {
+    const payload = extractDiagnosticServicePayload(node);
+    if (payload) {
+      const state = payload.activeState
+        ? (payload.subState ? `${payload.activeState} (${payload.subState})` : payload.activeState)
+        : null;
+      return state ? `${payload.service}${separator}${state}` : payload.service;
+    }
+    return firstString(input, ['service']);
+  }
+  if (node.name === 'query_logs' || node.nativeName === 'query_logs') {
+    const payload = extractDiagnosticLogsPayload(node);
+    const service = payload?.service ?? firstString(input, ['service']);
+    const keyword = payload?.keyword ?? firstString(input, ['keyword']);
+    const parts: string[] = [];
+    if (service) parts.push(service);
+    if (keyword) parts.push(`"${keyword}"`);
+    if (payload) parts.push(t('ai.workspace.tool.diagnostic.logCount', { count: payload.entries.length }));
+    return parts.length > 0 ? parts.join(separator) : null;
+  }
+  if (node.name === 'diagnose_endpoint' || node.nativeName === 'diagnose_endpoint') {
+    const payload = extractDiagnosticEndpointPayload(node, t);
+    if (payload) {
+      return payload.headline ? `${payload.target}${separator}${payload.headline}` : payload.target;
+    }
+    const host = firstString(input, ['host']);
+    if (!host) return null;
+    return formatEndpointTarget(
+      host,
+      firstNumber(input, ['port']),
+      firstString(input, ['protocol']),
+      firstString(input, ['path']),
+    );
+  }
+  return null;
+}
+
+function DiagnosticHostSurface({
+  payload,
+  headerAction,
+}: {
+  readonly payload: DiagnosticHostPayload;
+  readonly headerAction?: ReactNode;
+}) {
+  const { t } = useI18n();
+  const separator = t('ai.workspace.turnProcess.separator');
+  const rows: Array<{ readonly key: string; readonly label: string; readonly value: string; readonly muted?: boolean }> = [];
+
+  if (payload.system) {
+    if (payload.system.status === 'unavailable') {
+      rows.push({ key: 'system', label: t('ai.workspace.tool.diagnostic.system'), value: payload.system.detail ?? t('ai.workspace.tool.diagnostic.unavailable'), muted: true });
+    } else if (payload.system.data) {
+      const hostname = firstString(payload.system.data, ['hostname']);
+      const os = firstString(payload.system.data, ['os']);
+      const release = firstString(payload.system.data, ['release']);
+      const arch = firstString(payload.system.data, ['architecture']);
+      const osLine = [[os, release].filter(Boolean).join(' '), arch ? `(${arch})` : null].filter(Boolean).join(' ');
+      const value = [hostname, osLine].filter(Boolean).join(separator);
+      if (value) rows.push({ key: 'system', label: t('ai.workspace.tool.diagnostic.system'), value });
+    }
+  }
+
+  if (payload.cpu) {
+    if (payload.cpu.status === 'unavailable') {
+      rows.push({ key: 'cpu', label: t('ai.workspace.tool.diagnostic.cpu'), value: payload.cpu.detail ?? t('ai.workspace.tool.diagnostic.unavailable'), muted: true });
+    } else if (payload.cpu.data) {
+      const cores = firstNumber(payload.cpu.data, ['logicalCount']);
+      const loads = Array.isArray(payload.cpu.data.loadAverage1m5m15m)
+        ? payload.cpu.data.loadAverage1m5m15m.filter((item): item is number => typeof item === 'number' && Number.isFinite(item))
+        : [];
+      const parts: string[] = [];
+      if (cores !== null) parts.push(t('ai.workspace.tool.diagnostic.cpuCores', { count: cores }));
+      if (loads.length > 0) parts.push(t('ai.workspace.tool.diagnostic.load', { load: loads.map((item) => item.toFixed(2)).join(' / ') }));
+      if (parts.length > 0) rows.push({ key: 'cpu', label: t('ai.workspace.tool.diagnostic.cpu'), value: parts.join(separator) });
+    }
+  }
+
+  if (payload.memory) {
+    if (payload.memory.status === 'unavailable') {
+      rows.push({ key: 'memory', label: t('ai.workspace.tool.diagnostic.memory'), value: payload.memory.detail ?? t('ai.workspace.tool.diagnostic.unavailable'), muted: true });
+    } else if (payload.memory.data) {
+      const total = firstNumber(payload.memory.data, ['totalBytes']);
+      const available = firstNumber(payload.memory.data, ['availableBytes']);
+      const parts: string[] = [];
+      if (total !== null) parts.push(t('ai.workspace.tool.diagnostic.memoryTotal', { total: formatByteSize(total) }));
+      if (available !== null) parts.push(t('ai.workspace.tool.diagnostic.memoryAvailable', { available: formatByteSize(available) }));
+      if (parts.length > 0) rows.push({ key: 'memory', label: t('ai.workspace.tool.diagnostic.memory'), value: parts.join(separator) });
+    }
+  }
+
+  if (payload.disk) {
+    if (payload.disk.status === 'unavailable') {
+      rows.push({ key: 'disk', label: t('ai.workspace.tool.diagnostic.disk', { path: '/' }), value: payload.disk.detail ?? t('ai.workspace.tool.diagnostic.unavailable'), muted: true });
+    } else if (payload.disk.data) {
+      const diskPath = firstString(payload.disk.data, ['path']) ?? '/';
+      const total = firstNumber(payload.disk.data, ['totalBytes']);
+      const used = firstNumber(payload.disk.data, ['usedBytes']);
+      const available = firstNumber(payload.disk.data, ['availableBytes', 'freeBytes']);
+      const parts: string[] = [];
+      if (used !== null && total !== null) {
+        parts.push(t('ai.workspace.tool.diagnostic.diskUsage', { used: formatByteSize(used), total: formatByteSize(total) }));
+      }
+      if (available !== null) {
+        parts.push(t('ai.workspace.tool.diagnostic.memoryAvailable', { available: formatByteSize(available) }));
+      }
+      if (parts.length > 0) rows.push({ key: 'disk', label: t('ai.workspace.tool.diagnostic.disk', { path: diskPath }), value: parts.join(separator) });
+    }
+  }
+
+  const availableCommands: string[] = [];
+  if (payload.capabilities?.status === 'ok' && payload.capabilities.data) {
+    const commands = asRecord(payload.capabilities.data.commands);
+    if (commands) {
+      for (const [name, present] of Object.entries(commands)) {
+        if (present === true) availableCommands.push(name);
+      }
+    }
+  }
+
+  return (
+    <div
+      className="ai-read-block my-1 ml-1 min-w-0 max-w-[calc(100%-4px)] overflow-hidden"
+      data-ai-tool-view="diagnostic-host"
+    >
+      {headerAction && (
+        <ToolSurfaceHeader title={t('ai.workspace.tool.title.inspectHost')} icon={ServerIcon}>
+          {headerAction}
+        </ToolSurfaceHeader>
+      )}
+      <div className="flex min-w-0 flex-col divide-y divide-border/50 px-3.5 py-1 font-sans text-xs">
+        {rows.length === 0 && availableCommands.length === 0 ? (
+          <div className="py-1.5 text-muted-foreground" data-diagnostic-host-empty="">
+            {t('ai.workspace.tool.noOutput')}
+          </div>
+        ) : (
+          <>
+            {rows.map((row) => (
+              <div key={row.key} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1.5">
+                <span className="shrink-0 text-muted-foreground">{row.label}</span>
+                <span className={cn('min-w-0 [overflow-wrap:anywhere]', row.muted ? 'text-muted-foreground' : 'font-mono text-foreground')}>
+                  {row.value}
+                </span>
+              </div>
+            ))}
+            {availableCommands.length > 0 && (
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-1.5">
+                <span className="shrink-0 text-muted-foreground">{t('ai.workspace.tool.diagnostic.capabilities')}</span>
+                <div className="flex flex-wrap items-center justify-end gap-1">
+                  {availableCommands.map((cmd) => (
+                    <Badge key={cmd} variant="outline" size="sm" className="font-mono font-normal text-muted-foreground">
+                      {cmd}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function serviceStateBadgeTone(activeState: string | null): string {
+  if (activeState === 'active') return BADGE_TONES.emerald;
+  if (activeState === 'failed') return BADGE_TONES.rose;
+  if (activeState === 'activating' || activeState === 'reloading' || activeState === 'deactivating') return BADGE_TONES.amber;
+  return BADGE_TONES.neutral;
+}
+
+function DiagnosticServiceSurface({
+  payload,
+  headerAction,
+}: {
+  readonly payload: DiagnosticServicePayload;
+  readonly headerAction?: ReactNode;
+}) {
+  const { t } = useI18n();
+  const stateLabel = payload.activeState
+    ? (payload.subState ? `${payload.activeState} (${payload.subState})` : payload.activeState)
+    : null;
+  const metaRows: Array<{ readonly key: string; readonly label: string; readonly value: string }> = [];
+  if (payload.mainPid !== null && payload.mainPid > 0) {
+    metaRows.push({ key: 'pid', label: t('ai.workspace.tool.diagnostic.pid'), value: String(payload.mainPid) });
+  }
+  if (payload.restarts !== null) {
+    metaRows.push({ key: 'restarts', label: t('ai.workspace.tool.diagnostic.restarts'), value: String(payload.restarts) });
+  }
+  if (payload.serviceType) {
+    metaRows.push({ key: 'type', label: t('ai.workspace.tool.diagnostic.type'), value: payload.serviceType });
+  }
+  if (payload.loadState) {
+    metaRows.push({ key: 'loadState', label: t('ai.workspace.tool.diagnostic.loadState'), value: payload.loadState });
+  }
+  if (payload.result) {
+    metaRows.push({ key: 'result', label: t('ai.workspace.tool.diagnostic.result'), value: payload.result });
+  }
+
+  return (
+    <div
+      className="ai-read-block my-1 ml-1 min-w-0 max-w-[calc(100%-4px)] overflow-hidden"
+      data-ai-tool-view="diagnostic-service"
+    >
+      <ToolSurfaceHeader title={payload.service} icon={ActivityIcon}>
+        {stateLabel && (
+          <Badge variant="secondary" size="sm" className={serviceStateBadgeTone(payload.activeState)}>
+            {stateLabel}
+          </Badge>
+        )}
+        {payload.manager && (
+          <Badge variant="outline" size="sm" className="font-normal text-muted-foreground">
+            {payload.manager}
+          </Badge>
+        )}
+        {headerAction}
+      </ToolSurfaceHeader>
+      {metaRows.length > 0 && (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 px-3.5 py-2 font-sans text-xs">
+          {metaRows.map((row) => (
+            <div key={row.key} className="inline-flex items-baseline gap-1.5">
+              <span className="text-muted-foreground">{row.label}</span>
+              <span className="font-mono text-foreground">{row.value}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DiagnosticLogsSurface({
+  payload,
+  showCopyActions,
+  scrollable,
+  headerAction,
+}: {
+  readonly payload: DiagnosticLogsPayload;
+  readonly showCopyActions: boolean;
+  readonly scrollable: boolean;
+  readonly headerAction?: ReactNode;
+}) {
+  const { t } = useI18n();
+  const separator = t('ai.workspace.turnProcess.separator');
+  const copyText = useMemo(() => formatDiagnosticLogsText(payload), [payload]);
+  const titleParts: string[] = [];
+  if (payload.service) titleParts.push(payload.service);
+  if (payload.keyword) titleParts.push(`"${payload.keyword}"`);
+  const headerTitle = titleParts.length > 0 ? titleParts.join(separator) : t('ai.workspace.tool.title.queryLogs');
+
+  return (
+    <div
+      className="ai-read-block my-1 ml-1 min-w-0 max-w-[calc(100%-4px)] overflow-hidden"
+      data-ai-tool-view="diagnostic-logs"
+    >
+      <ToolSurfaceHeader
+        title={headerTitle}
+        icon={FileTextIcon}
+        copyText={showCopyActions && copyText ? copyText : undefined}
+        copyLabel={t('ai.workspace.tool.copyOutput')}
+      >
+        <Badge variant="outline" size="sm" className="font-normal text-muted-foreground">
+          {t('ai.workspace.tool.diagnostic.logCount', { count: payload.entries.length })}
+        </Badge>
+        {headerAction}
+      </ToolSurfaceHeader>
+      {payload.entries.length === 0 ? (
+        <div className="px-3.5 py-2.5 font-sans text-xs text-muted-foreground" data-diagnostic-logs-empty="">
+          {t('ai.workspace.tool.diagnostic.logEmpty')}
+        </div>
+      ) : (
+        <>
+          <ToolScrollArea className="max-h-65 min-w-0 max-w-full" scrollable={scrollable}>
+            <div className="flex min-w-0 flex-col divide-y divide-border/40 px-3.5 py-1.5 font-mono text-xs">
+              {payload.entries.map((entry, index) => (
+                <div key={index} className="flex min-w-0 items-baseline gap-2 py-1 leading-relaxed">
+                  {entry.timestamp && (
+                    <span className="shrink-0 tabular-nums text-muted-foreground">{entry.timestamp}</span>
+                  )}
+                  {entry.level && (entry.level === 'err' || entry.level === 'warn') && (
+                    <Badge
+                      variant="secondary"
+                      size="sm"
+                      className={cn('shrink-0 font-mono text-[10px]', entry.level === 'err' ? BADGE_TONES.rose : BADGE_TONES.amber)}
+                    >
+                      {entry.level.toUpperCase()}
+                    </Badge>
+                  )}
+                  <span className="min-w-0 flex-1 whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
+                    {entry.message}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </ToolScrollArea>
+          {payload.truncated && (
+            <div
+              className="border-t border-border/50 px-3.5 py-1.5 font-sans text-xs text-muted-foreground"
+              data-diagnostic-logs-truncated=""
+            >
+              {t('ai.workspace.tool.diagnostic.logTruncated', { count: payload.entries.length })}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function DiagnosticEndpointSurface({
+  payload,
+  headerAction,
+}: {
+  readonly payload: DiagnosticEndpointPayload;
+  readonly headerAction?: ReactNode;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      className="ai-read-block my-1 ml-1 min-w-0 max-w-[calc(100%-4px)] overflow-hidden"
+      data-ai-tool-view="diagnostic-endpoint"
+    >
+      <ToolSurfaceHeader title={payload.target} icon={GlobeIcon}>
+        {headerAction}
+      </ToolSurfaceHeader>
+      <div className="flex min-w-0 flex-col divide-y divide-border/50 px-3.5 py-1 font-sans text-xs">
+        {payload.stages.map((stage) => (
+          <div key={stage.key} className="flex min-w-0 items-start justify-between gap-x-3 py-1.5">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              <Badge variant="outline" size="sm" className="font-mono font-normal text-muted-foreground">
+                {stage.key.toUpperCase()}
+              </Badge>
+              <Badge
+                variant="secondary"
+                size="sm"
+                className={stage.status === 'ok' ? BADGE_TONES.emerald : stage.status === 'denied' ? BADGE_TONES.amber : BADGE_TONES.rose}
+              >
+                {t(
+                  stage.status === 'ok'
+                    ? 'ai.workspace.tool.diagnostic.stageOk'
+                    : stage.status === 'denied'
+                      ? 'ai.workspace.tool.diagnostic.stageDenied'
+                      : 'ai.workspace.tool.diagnostic.stageFailed',
+                )}
+              </Badge>
+              {stage.detail && (
+                <span className="min-w-0 font-mono text-foreground [overflow-wrap:anywhere]">
+                  {stage.detail}
+                </span>
+              )}
+            </div>
+            {stage.durationMs !== null && (
+              <span className="shrink-0 pt-0.5 tabular-nums text-muted-foreground">
+                {formatToolDuration(stage.durationMs, t)}
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const TERMINAL_WAIT_REASON_KEYS: Readonly<Record<string, LocaleKey>> = {
+  screenChanged: 'ai.workspace.tool.terminalInteractive.wait.screenChanged',
+  outputObserved: 'ai.workspace.tool.terminalInteractive.wait.outputObserved',
+  lifecycleObserved: 'ai.workspace.tool.terminalInteractive.wait.lifecycleObserved',
+  textFound: 'ai.workspace.tool.terminalInteractive.wait.textFound',
+  idle: 'ai.workspace.tool.terminalInteractive.wait.idle',
+  closed: 'ai.workspace.tool.terminalInteractive.wait.closed',
+  timedOut: 'ai.workspace.tool.terminalInteractive.wait.timedOut',
+};
+
+function extractTerminalScreenText(record: UnknownRecord): string | null {
+  const snapshot = asRecord(record.snapshot);
+  if (!snapshot || !Array.isArray(snapshot.content)) return null;
+  const lines = snapshot.content.filter((line): line is string => typeof line === 'string');
+  let end = lines.length;
+  while (end > 0 && lines[end - 1].trim() === '') {
+    end -= 1;
+  }
+  return lines.slice(0, end).join('\n');
+}
+
+interface TerminalScreenPayload {
+  readonly title: string | null;
+  readonly dimensions: string | null;
+  readonly waitReason: string | null;
+  readonly redacted: boolean;
+  readonly screenText: string;
+}
+
+function extractTerminalScreenPayload(
+  node: ToolNode,
+  t: ReturnType<typeof useI18n>['t'],
+): TerminalScreenPayload | null {
+  const isRead = node.name === 'read_terminal' || node.nativeName === 'read_terminal';
+  const isWait = node.name === 'wait_terminal' || node.nativeName === 'wait_terminal';
+  if (!isRead && !isWait) return null;
+  const output = asRecord(node.output);
+  if (!output) return null;
+  const snapshot = asRecord(output.snapshot);
+  const screenText = extractTerminalScreenText(output);
+  const rawReason = firstString(output, ['reason']);
+  const waitReason = rawReason && TERMINAL_WAIT_REASON_KEYS[rawReason]
+    ? t(TERMINAL_WAIT_REASON_KEYS[rawReason])
+    : null;
+  if (screenText === null && !waitReason) return null;
+  const cols = firstNumber(snapshot, ['columns']);
+  const rows = firstNumber(snapshot, ['rows']);
+  return {
+    title: firstString(snapshot, ['title']),
+    dimensions: cols !== null && rows !== null ? `${cols}×${rows}` : null,
+    waitReason,
+    redacted: output.credentialLikePrompt === true,
+    screenText: screenText ?? '',
+  };
+}
+
+function isActionOnlyTerminalControl(node: ToolNode): boolean {
+  const name = node.nativeName ?? node.name;
+  return (
+    node.name === 'write_terminal_input' || name === 'write_terminal_input'
+    || node.name === 'write_process_input' || name === 'write_process_input'
+    || node.name === 'write_stdin' || name === 'write_stdin'
+    || node.name === 'kill_process' || name === 'kill_process'
+  );
+}
+
+function localizedTerminalInteractiveSummary(
+  node: ToolNode,
+  t: ReturnType<typeof useI18n>['t'],
+): string | null {
+  const separator = t('ai.workspace.turnProcess.separator');
+  const input = asRecord(node.input);
+  const output = asRecord(node.output);
+  if (node.name === 'read_terminal' || node.nativeName === 'read_terminal') {
+    const payload = extractTerminalScreenPayload(node, t);
+    if (!payload) return null;
+    const parts = [payload.title, payload.dimensions, payload.redacted ? t('ai.workspace.tool.terminalInteractive.redacted') : null]
+      .filter((item): item is string => Boolean(item));
+    return parts.length > 0 ? parts.join(separator) : null;
+  }
+  if (node.name === 'wait_terminal' || node.nativeName === 'wait_terminal') {
+    const payload = extractTerminalScreenPayload(node, t);
+    const matchText = firstString(input, ['text']);
+    const parts = [payload?.waitReason, matchText ? `"${matchText.split('\n')[0]}"` : null]
+      .filter((item): item is string => Boolean(item));
+    return parts.length > 0 ? parts.join(separator) : null;
+  }
+  if (node.name === 'write_terminal_input' || node.nativeName === 'write_terminal_input') {
+    if (input?.contentPersisted === false) {
+      return t('ai.workspace.tool.terminalInteractive.privateInput');
+    }
+    const key = firstString(input, ['key']);
+    if (key) return t('ai.workspace.tool.terminalInteractive.keyInput', { key });
+    const text = firstString(input, ['text']);
+    return text ? text.split('\n')[0] : null;
+  }
+  if (node.name === 'write_process_input' || node.nativeName === 'write_process_input'
+    || node.name === 'write_stdin' || node.nativeName === 'write_stdin') {
+    const acceptedBytes = firstNumber(output, ['acceptedBytes']);
+    const closed = output?.closed === true || input?.close === true;
+    const parts: string[] = [];
+    if (acceptedBytes !== null) {
+      parts.push(t('ai.workspace.tool.terminalInteractive.sentBytes', { bytes: formatByteSize(acceptedBytes) }));
+    } else {
+      const text = firstString(input, ['input', 'text']);
+      if (text) parts.push(text.split('\n')[0]);
+    }
+    if (closed) parts.push(t('ai.workspace.tool.terminalInteractive.stdinClosed'));
+    return parts.length > 0 ? parts.join(separator) : null;
+  }
+  if ((node.name === 'kill_process' || node.nativeName === 'kill_process') && !node.linkedBackgroundJob) {
+    if (output?.terminationConfirmed === true || firstString(output, ['state']) === 'exited') {
+      return t('ai.workspace.tool.terminalInteractive.terminated');
+    }
+    return t('ai.workspace.tool.terminalInteractive.signalSent');
+  }
+  return null;
+}
+
+function TerminalScreenSurface({
+  payload,
+  title,
+  showCopyActions,
+  scrollable,
+  headerAction,
+}: {
+  readonly payload: TerminalScreenPayload;
+  readonly title: string;
+  readonly showCopyActions: boolean;
+  readonly scrollable: boolean;
+  readonly headerAction?: ReactNode;
+}) {
+  const { t } = useI18n();
+  const headerTitle = payload.title || title;
+  return (
+    <div
+      className="ai-read-block my-1 ml-1 min-w-0 max-w-[calc(100%-4px)] overflow-hidden"
+      data-ai-tool-view="terminal-screen"
+    >
+      <ToolSurfaceHeader
+        title={headerTitle}
+        icon={SquareTerminalIcon}
+        copyText={showCopyActions && payload.screenText ? payload.screenText : undefined}
+        copyLabel={t('ai.workspace.tool.copyOutput')}
+      >
+        {payload.waitReason && (
+          <Badge variant="outline" size="sm" className="font-normal text-muted-foreground">
+            {payload.waitReason}
+          </Badge>
+        )}
+        {payload.dimensions && (
+          <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{payload.dimensions}</span>
+        )}
+        {payload.redacted && (
+          <Badge variant="secondary" size="sm" className={BADGE_TONES.amber}>
+            {t('ai.workspace.tool.terminalInteractive.redacted')}
+          </Badge>
+        )}
+        {headerAction}
+      </ToolSurfaceHeader>
+      {payload.screenText ? (
+        <ToolScrollArea className="max-h-65 min-w-0 max-w-full" scrollable={scrollable}>
+          <pre className={cn(AI_CONTENT_CODE_CLASS, 'ai-detail-code ai-tool-text whitespace-pre-wrap [overflow-wrap:anywhere]')}>
+            {bounded(payload.screenText)}
+          </pre>
+        </ToolScrollArea>
+      ) : (
+        <div className="px-3.5 py-2.5 font-sans text-xs text-muted-foreground" data-terminal-screen-empty="">
+          {t('ai.workspace.tool.terminalInteractive.emptyScreen')}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const VIM_BRIDGE_TOOL_NAMES = new Set([
+  'inspect_vim_buffer',
+  'insert_vim_text',
+  'save_vim_buffer',
+  'close_vim_editor',
+]);
+
+function isVimBridgeTool(node: ToolNode): boolean {
+  return VIM_BRIDGE_TOOL_NAMES.has(node.name) || (node.nativeName ? VIM_BRIDGE_TOOL_NAMES.has(node.nativeName) : false);
+}
+
+const VIM_OUTCOME_KEYS: Readonly<Record<string, LocaleKey>> = {
+  observed: 'ai.workspace.tool.vim.outcome.observed',
+  inserted: 'ai.workspace.tool.vim.outcome.inserted',
+  saved: 'ai.workspace.tool.vim.outcome.saved',
+  closed: 'ai.workspace.tool.vim.outcome.closed',
+};
+
+interface VimBridgePayload {
+  readonly editor: string | null;
+  readonly outcomeKey: LocaleKey | null;
+  readonly path: string | null;
+  readonly line: number | null;
+  readonly lineCount: number | null;
+  readonly modified: boolean;
+  readonly readOnly: boolean;
+  readonly insertedText: string | null;
+}
+
+function extractVimBridgePayload(node: ToolNode): VimBridgePayload | null {
+  if (!isVimBridgeTool(node)) return null;
+  const output = asRecord(node.output);
+  const snapshot = asRecord(output?.snapshot);
+  if (!snapshot) return null;
+  const input = asRecord(node.input);
+  const rawEditor = firstString(output, ['editor'])?.toLowerCase();
+  const editor = rawEditor === 'neovim' ? 'Neovim' : rawEditor === 'vim' ? 'Vim' : rawEditor ?? null;
+  const rawOutcome = firstString(output, ['outcome']);
+  const outcomeKey = rawOutcome && VIM_OUTCOME_KEYS[rawOutcome] ? VIM_OUTCOME_KEYS[rawOutcome] : null;
+  const insertedText = (node.name === 'insert_vim_text' || node.nativeName === 'insert_vim_text')
+    ? firstString(input, ['text'])
+    : null;
+  return {
+    editor,
+    outcomeKey,
+    path: firstString(snapshot, ['path']) ?? firstString(input, ['path']),
+    line: firstNumber(snapshot, ['line']),
+    lineCount: firstNumber(snapshot, ['lineCount']),
+    modified: snapshot.modified === true,
+    readOnly: snapshot.readOnly === true,
+    insertedText,
+  };
+}
+
+function localizedVimBridgeSummary(
+  node: ToolNode,
+  t: ReturnType<typeof useI18n>['t'],
+): string | null {
+  if (!isVimBridgeTool(node)) return null;
+  const separator = t('ai.workspace.turnProcess.separator');
+  const payload = extractVimBridgePayload(node);
+  const path = payload?.path ?? firstString(asRecord(node.input), ['path']);
+  const parts: string[] = [];
+  if (path) parts.push(path);
+  if (payload?.editor) parts.push(payload.editor);
+  if (payload?.line !== null && payload?.line !== undefined) {
+    parts.push(`L${payload.line}`);
+  }
+  return parts.length > 0 ? parts.join(separator) : null;
+}
+
+function VimBridgeSurface({
+  payload,
+  showCopyActions,
+  scrollable,
+  headerAction,
+}: {
+  readonly payload: VimBridgePayload;
+  readonly showCopyActions: boolean;
+  readonly scrollable: boolean;
+  readonly headerAction?: ReactNode;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      className="ai-read-block my-1 ml-1 min-w-0 max-w-[calc(100%-4px)] overflow-hidden"
+      data-ai-tool-view="vim"
+    >
+      <ToolSurfaceHeader title={payload.path ?? payload.editor ?? 'Vim'}>
+        {payload.editor && (
+          <Badge variant="outline" size="sm" className="font-normal text-muted-foreground">
+            {payload.editor}
+          </Badge>
+        )}
+        {payload.outcomeKey && (
+          <Badge variant="secondary" size="sm" className={BADGE_TONES.emerald}>
+            {t(payload.outcomeKey)}
+          </Badge>
+        )}
+        {payload.modified && (
+          <Badge variant="secondary" size="sm" className={BADGE_TONES.amber}>
+            {t('ai.workspace.tool.vim.modified')}
+          </Badge>
+        )}
+        {payload.readOnly && (
+          <Badge variant="outline" size="sm" className="font-normal text-muted-foreground">
+            {t('ai.workspace.tool.vim.readOnly')}
+          </Badge>
+        )}
+        {headerAction}
+      </ToolSurfaceHeader>
+      {payload.line !== null && payload.lineCount !== null && (
+        <div className="px-3.5 py-2 font-sans text-xs text-muted-foreground">
+          {t('ai.workspace.tool.vim.position', { line: payload.line, total: payload.lineCount })}
+        </div>
+      )}
+      {payload.insertedText && (
+        <div className={cn('min-w-0', payload.line !== null && payload.lineCount !== null && 'border-t border-border/50')}>
+          <AiToolContentRegion text={showCopyActions ? payload.insertedText : undefined} label={t('ai.workspace.tool.copyInput')}>
+            <ToolScrollArea className="max-h-48 min-w-0 max-w-full" scrollable={scrollable}>
+              <pre className={cn(AI_CONTENT_CODE_CLASS, 'ai-detail-code ai-tool-text whitespace-pre-wrap [overflow-wrap:anywhere]')}>
+                {bounded(payload.insertedText)}
+              </pre>
+            </ToolScrollArea>
+          </AiToolContentRegion>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TrashSurface({ node, showCopyActions, scrollable, showInput, headerAction }: { readonly node: ToolNode; readonly showCopyActions: boolean; readonly scrollable: boolean; readonly showInput: boolean; readonly headerAction?: ReactNode }) {
   const { t } = useI18n();
   if (node.state !== 'succeeded') return <IoSurface node={node} compact={false} showCopyActions={showCopyActions} scrollable={scrollable} showInput={showInput} headerAction={headerAction} />;
@@ -3140,10 +4394,53 @@ export function AiToolExpandedContent({
   readonly diffCopyAction?: ReactNode;
   readonly headerAction?: ReactNode;
 }) {
+  const { t } = useI18n();
   const variant = classifyAiTool(node.name, node.nativeName);
   const diagnostic = failureOnly(node);
   if (diagnostic && !httpProbeTimeoutKind(diagnostic)) {
     return <FailureSurface node={node} diagnostic={diagnostic} showCopyActions={showCopyActions} scrollable={scrollable} headerAction={headerAction} />;
+  }
+  if (isDiagnosticTool(node)) {
+    const { errorDetail } = unwrapDiagnosticEnvelope(node.output);
+    if (errorDetail) {
+      return <FailureSurface node={node} diagnostic={errorDetail} showCopyActions={showCopyActions} scrollable={scrollable} headerAction={headerAction} />;
+    }
+    const hostPayload = extractDiagnosticHostPayload(node);
+    if (hostPayload) return <DiagnosticHostSurface payload={hostPayload} headerAction={headerAction} />;
+    const servicePayload = extractDiagnosticServicePayload(node);
+    if (servicePayload) return <DiagnosticServiceSurface payload={servicePayload} headerAction={headerAction} />;
+    const logsPayload = extractDiagnosticLogsPayload(node);
+    if (logsPayload) {
+      return <DiagnosticLogsSurface payload={logsPayload} showCopyActions={showCopyActions} scrollable={scrollable} headerAction={headerAction} />;
+    }
+    const endpointPayload = extractDiagnosticEndpointPayload(node, t);
+    if (endpointPayload) return <DiagnosticEndpointSurface payload={endpointPayload} headerAction={headerAction} />;
+  }
+  const vimPayload = node.state === 'succeeded' ? extractVimBridgePayload(node) : null;
+  if (vimPayload) {
+    return <VimBridgeSurface payload={vimPayload} showCopyActions={showCopyActions} scrollable={scrollable} headerAction={headerAction} />;
+  }
+  const terminalScreenPayload = node.state !== 'failed' && node.state !== 'rejected'
+    ? extractTerminalScreenPayload(node, t)
+    : null;
+  if (terminalScreenPayload) {
+    return (
+      <TerminalScreenSurface
+        payload={terminalScreenPayload}
+        title={toolTitle(node, variant, t)}
+        showCopyActions={showCopyActions}
+        scrollable={scrollable}
+        headerAction={headerAction}
+      />
+    );
+  }
+  if (isActionOnlyTerminalControl(node) && node.state !== 'failed' && node.state !== 'rejected' && node.state !== 'uncertain') {
+    const actionSummary = localizedTerminalInteractiveSummary(node, t) ?? toolTitle(node, variant, t);
+    return (
+      <div className="ai-read-block my-1 ml-1 min-w-0 max-w-[calc(100%-4px)] overflow-hidden" data-ai-tool-view="terminal-action">
+        <div className="px-3.5 py-2.5 font-sans text-xs text-muted-foreground">{actionSummary}</div>
+      </div>
+    );
   }
   if (node.name === 'trash_file') return <TrashSurface node={node} showCopyActions={showCopyActions} scrollable={scrollable} showInput={showInput} headerAction={headerAction} />;
   const appInspectPayload = extractAppInspectPayload(node);
@@ -3492,9 +4789,17 @@ function StandardAiToolRow({
     ? BotIcon
     : node.name === 'trash_file'
       ? Trash2Icon
-      : isQuestionTool
-        ? CircleHelpIcon
-        : iconFor(variant);
+      : node.name === 'inspect_host' || node.nativeName === 'inspect_host'
+        ? ServerIcon
+        : node.name === 'inspect_service' || node.nativeName === 'inspect_service'
+          ? ActivityIcon
+          : node.name === 'query_logs' || node.nativeName === 'query_logs'
+            ? FileTextIcon
+            : node.name === 'diagnose_endpoint' || node.nativeName === 'diagnose_endpoint'
+              ? GlobeIcon
+              : isQuestionTool
+                ? CircleHelpIcon
+                : iconFor(variant);
   const displayState = isPreparationValidationFailure(node) ? 'failed' : node.state;
   const stateKey = `ai.workspace.tool.${displayState}` as LocaleKey;
   const subagentSummary = (subagentAction === 'inspect' || subagentAction === 'cancel')
@@ -3589,14 +4894,20 @@ function StandardAiToolRow({
   );
   const isFleetTool = Boolean(FLEET_TOOL_TITLE_KEYS[node.nativeName ?? node.name] ?? FLEET_TOOL_TITLE_KEYS[node.name]);
   const isSubagentControlTool = subagentAction === 'inspect' || subagentAction === 'cancel';
+  const isActionOnlyTerminal = isActionOnlyTerminalControl(node);
   const isPendingStructuredTool = (
     (node.name === 'app_inspect' || node.nativeName === 'app_inspect'
-      || node.name === 'transfer_file' || node.nativeName === 'transfer_file')
+      || node.name === 'transfer_file' || node.nativeName === 'transfer_file'
+      || node.name === 'probe_http' || node.nativeName === 'probe_http'
+      || isDiagnosticTool(node)
+      || isVimBridgeTool(node)
+      || node.name === 'read_terminal' || node.nativeName === 'read_terminal'
+      || node.name === 'wait_terminal' || node.nativeName === 'wait_terminal')
     && (node.state === 'preparing' || node.state === 'running')
   );
   const isStaticStatusRow = !hasError
     && node.state !== 'uncertain'
-    && (((isActionOnlyAppControl || isSubagentControlTool || isFleetTool)
+    && (((isActionOnlyAppControl || isSubagentControlTool || isFleetTool || isActionOnlyTerminal)
       && (node.state === 'succeeded' || node.state === 'preparing' || node.state === 'running'))
       || isPendingStructuredTool);
 

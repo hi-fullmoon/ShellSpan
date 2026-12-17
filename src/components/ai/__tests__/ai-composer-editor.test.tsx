@@ -44,20 +44,59 @@ describe('composer layout', () => {
 });
 
 describe('rich composer commands', () => {
-  it('highlights directory references while keeping following prose editable', async () => {
+  it('highlights confirmed directory references while keeping following prose editable', async () => {
     const user = userEvent.setup();
-    render(<AiComposerSeat phase="hero" status="idle" defaultDraft={'/system-status @zhengbiwen/.nvm/'} />);
+    render(<AiComposerSeat phase="hero" status="idle" defaultDraft={'/system-status @zhengbiwen/.nvm/ '} />);
     const editor = screen.getByRole('textbox');
     expect(editor.querySelector('[data-composer-directory]')).toHaveClass('ai-composer-command', 'ai-composer-directory-reference');
     expect(editor.querySelector('[data-composer-directory]')).toHaveTextContent('@zhengbiwen/.nvm/');
     await user.click(editor);
     await act(async () => selectEditorText(editor, editor.textContent!.length, editor.textContent!.length));
     await user.type(editor, 'cache/');
-    expect(editor.textContent).toBe('/system-status @zhengbiwen/.nvm/cache/');
+    expect(editor.textContent).toBe('/system-status @zhengbiwen/.nvm/ cache/');
     expect(editor.querySelector('[data-composer-directory]')).toHaveTextContent('@zhengbiwen/.nvm/');
     await act(async () => selectEditorText(editor, editor.textContent!.length - 1, editor.textContent!.length));
     await user.keyboard('{Backspace}');
-    expect(editor.textContent).toBe('/system-status @zhengbiwen/.nvm/cache');
+    expect(editor.textContent).toBe('/system-status @zhengbiwen/.nvm/ cache');
+  });
+
+  it('keeps in-progress directory paths editable without splitting until terminated by whitespace or line break', async () => {
+    const user = userEvent.setup();
+    render(<AiComposerSeat phase="hero" status="idle" />);
+    const editor = screen.getByRole('textbox');
+    await user.type(editor, '@.vim/a');
+    expect(editor.textContent).toBe('@.vim/a');
+    expect(editor.querySelector('[data-composer-directory]')).toBeNull();
+
+    await user.type(editor, 'utoload/ ');
+    expect(editor.textContent).toBe('@.vim/autoload/ ');
+    expect(editor.querySelectorAll('[data-composer-directory]')).toHaveLength(1);
+    expect(editor.querySelector('[data-composer-directory]')).toHaveTextContent('@.vim/autoload/');
+
+    await user.type(editor, '@.config/');
+    expect(editor.querySelectorAll('[data-composer-directory]')).toHaveLength(1);
+    await user.keyboard('{Shift>}{Enter}{/Shift}');
+    expect(editor.querySelectorAll('[data-composer-directory]')).toHaveLength(2);
+    expect(editor.querySelectorAll('[data-composer-directory]')[1]).toHaveTextContent('@.config/');
+  });
+
+  it('unwraps a confirmed directory chip when its trailing space is removed and more path characters are typed', async () => {
+    const user = userEvent.setup();
+    render(<AiComposerSeat phase="hero" status="idle" defaultDraft="@.vim/autoload/ " />);
+    const editor = screen.getByRole('textbox');
+    expect(editor.querySelector('[data-composer-directory]')).toHaveTextContent('@.vim/autoload/');
+
+    await user.click(editor);
+    await act(async () => selectEditorText(editor, editor.textContent!.length - 1, editor.textContent!.length));
+    await user.keyboard('{Backspace}');
+    await user.type(editor, 'airline');
+    expect(editor.textContent).toBe('@.vim/autoload/airline');
+    expect(editor.querySelector('[data-composer-directory]')).toBeNull();
+
+    await user.type(editor, '/ ');
+    expect(editor.textContent).toBe('@.vim/autoload/airline/ ');
+    expect(editor.querySelectorAll('[data-composer-directory]')).toHaveLength(1);
+    expect(editor.querySelector('[data-composer-directory]')).toHaveTextContent('@.vim/autoload/airline/');
   });
 
   it.each(['@.abu/skills/', '@"space dir/skills/"'])('deletes the whole directory %s and restores it with undo', async reference => {
@@ -76,11 +115,11 @@ describe('rich composer commands', () => {
     expect(editor.querySelector('[data-composer-directory]')).toHaveTextContent(reference);
   });
 
-  it('highlights quoted directory paths without decorating ordinary paths or email addresses', () => {
-    render(<AiComposerSeat phase="hero" status="idle" defaultDraft={'/var/log/ person@example.com/ @"project files/source/'} />);
+  it('highlights terminated quoted directory paths without decorating ordinary paths, email addresses, or unclosed quotes', () => {
+    render(<AiComposerSeat phase="hero" status="idle" defaultDraft={'/var/log/ person@example.com/ @"project files/source/" @"unclosed/dir/'} />);
     const editor = screen.getByRole('textbox');
     expect(editor.querySelectorAll('[data-composer-directory]')).toHaveLength(1);
-    expect(editor.querySelector('[data-composer-directory]')).toHaveTextContent('@"project files/source/');
+    expect(editor.querySelector('[data-composer-directory]')).toHaveTextContent('@"project files/source/"');
   });
 
   it.each(['session', 'workspace'] as const)('isolates undo and redo when the %s changes', async kind => {

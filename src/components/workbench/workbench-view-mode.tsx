@@ -251,7 +251,7 @@ export const WORKBENCH_TABLE_HEAD_CLASS =
   'h-8 border-b border-app-border/60 px-3 text-[11px] font-semibold tracking-[0.02em] text-muted-foreground first:pl-3.5 last:pr-3.5 in-data-[has-overflow-y]:last:pr-4';
 
 export const WORKBENCH_TABLE_ROW_CLASS =
-  'group border-0 bg-card transition-colors hover:bg-accent/65 dark:bg-background dark:hover:bg-accent/55';
+  'group border-0 bg-card transition-colors hover:bg-[color-mix(in_srgb,var(--foreground)_3%,var(--card))] dark:bg-background dark:hover:bg-accent/55';
 
 export const WORKBENCH_TABLE_CELL_CLASS =
   'min-w-0 overflow-hidden border-b border-app-border/45 px-3 py-2 align-middle first:pl-3.5 last:pr-3.5 in-data-[has-overflow-y]:last:pr-4';

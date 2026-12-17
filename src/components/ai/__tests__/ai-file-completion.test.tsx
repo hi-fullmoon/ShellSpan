@@ -143,4 +143,146 @@ describe('composer path completion', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
+  it('reuses an in-flight same-directory query across narrower prefixes and shows loading skeleton', async () => {
+    const user = userEvent.setup();
+    const calls: { query: string; signal: AbortSignal; work: ReturnType<typeof deferred<FileReferenceList>> }[] = [];
+    const query = vi.fn((value: string, signal: AbortSignal) => {
+      const work = deferred<FileReferenceList>();
+      calls.push({ query: value, signal, work });
+      return work.promise;
+    });
+    render(<AiComposerSeat phase="active" status="idle" onListFileReferences={query} />);
+    const editor = screen.getByRole('textbox');
+    await user.type(editor, '@p');
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].query).toBe('p');
+    expect(screen.getByText('Listing paths…')).toBeVisible();
+
+    await user.type(editor, 'oem.txt');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].signal.aborted).toBe(false);
+    expect(document.body.querySelector('[data-slot="ai-mention-loading-skeleton"]')).not.toBeNull();
+
+    await act(async () => {
+      calls[0].work.resolve({
+        entries: [
+          { path: 'package.json', kind: 'file' },
+          { path: 'poem.txt', kind: 'file' },
+        ],
+        scope: null,
+        status: 'ready',
+        code: null,
+        excluded: 0,
+      });
+    });
+    expect(await screen.findByRole('option', { name: 'poem.txt' })).toBeVisible();
+    expect(screen.queryByRole('option', { name: 'package.json' })).toBeNull();
+    expect(document.body.querySelector('[data-slot="ai-mention-loading-skeleton"]')).toBeNull();
+    expect(calls).toHaveLength(1);
+  });
+  it('filters cached non-truncated directories locally with zero extra queries', async () => {
+    const user = userEvent.setup();
+    const query = vi.fn(async (value: string): Promise<FileReferenceList> => ({
+      entries: ([
+        { path: 'package.json', kind: 'file' },
+        { path: 'poem.txt', kind: 'file' },
+        { path: 'public', kind: 'directory' },
+      ] as const).filter(entry => entry.path.startsWith(value)),
+      scope: null,
+      status: 'ready',
+      code: null,
+      excluded: 0,
+    }));
+    render(<AiComposerSeat phase="active" status="idle" onListFileReferences={query} />);
+    const editor = screen.getByRole('textbox');
+    await user.type(editor, '@p');
+    expect(await screen.findByRole('option', { name: 'poem.txt' })).toBeVisible();
+    expect(screen.getByRole('option', { name: 'package.json' })).toBeVisible();
+    expect(query).toHaveBeenCalledTimes(1);
+
+    await user.type(editor, 'oe');
+    await waitFor(() => expect(screen.queryByRole('option', { name: 'package.json' })).toBeNull());
+    expect(screen.getByRole('option', { name: 'poem.txt' })).toBeVisible();
+    expect(screen.queryByText('Listing paths…')).toBeNull();
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+  it('keeps filtered stale matches visible while refreshing a truncated directory', async () => {
+    const user = userEvent.setup();
+    const second = deferred<FileReferenceList>();
+    const query = vi.fn((value: string) => {
+      if (value === 'p') {
+        return Promise.resolve<FileReferenceList>({
+          entries: [
+            { path: 'package.json', kind: 'file' },
+            { path: 'poem.txt', kind: 'file' },
+          ],
+          scope: null,
+          status: 'truncated',
+          code: null,
+          excluded: 0,
+        });
+      }
+      return second.promise;
+    });
+    render(<AiComposerSeat phase="active" status="idle" onListFileReferences={query} />);
+    const editor = screen.getByRole('textbox');
+    await user.type(editor, '@p');
+    expect(await screen.findByRole('option', { name: 'poem.txt' })).toBeVisible();
+    expect(query).toHaveBeenCalledTimes(1);
+
+    await user.type(editor, 'oem');
+    await waitFor(() => expect(screen.queryByRole('option', { name: 'package.json' })).toBeNull());
+    expect(screen.getByRole('option', { name: 'poem.txt' })).toBeVisible();
+    await waitFor(() => expect(query).toHaveBeenCalledTimes(2));
+    expect(query).toHaveBeenLastCalledWith('poem', expect.any(AbortSignal));
+
+    await act(async () => {
+      second.resolve({
+        entries: [{ path: 'poem.txt', kind: 'file' }],
+        scope: null,
+        status: 'ready',
+        code: null,
+        excluded: 0,
+      });
+    });
+    expect(await screen.findByRole('option', { name: 'poem.txt' })).toBeVisible();
+    expect(screen.queryByText('Listing paths…')).toBeNull();
+  });
+  it('clears stale same-directory results immediately when switching to a non-extending prefix', async () => {
+    const user = userEvent.setup();
+    const next = deferred<FileReferenceList>();
+    const query = vi.fn((value: string) => {
+      if (value === 'poem') {
+        return Promise.resolve<FileReferenceList>({
+          entries: [{ path: 'poem.txt', kind: 'file' }],
+          scope: null,
+          status: 'ready',
+          code: null,
+          excluded: 0,
+        });
+      }
+      return next.promise;
+    });
+    render(<AiComposerSeat phase="active" status="idle" onListFileReferences={query} />);
+    const editor = screen.getByRole('textbox');
+    await user.type(editor, '@poem');
+    expect(await screen.findByRole('option', { name: 'poem.txt' })).toBeVisible();
+
+    await user.clear(editor);
+    await user.type(editor, '@zzz');
+    expect(screen.queryByRole('option', { name: 'poem.txt' })).toBeNull();
+    expect(screen.getByText('Listing paths…')).toBeVisible();
+    await waitFor(() => expect(query).toHaveBeenLastCalledWith('zzz', expect.any(AbortSignal)));
+
+    await act(async () => {
+      next.resolve({
+        entries: [{ path: 'zzz.log', kind: 'file' }],
+        scope: null,
+        status: 'ready',
+        code: null,
+        excluded: 0,
+      });
+    });
+    expect(await screen.findByRole('option', { name: 'zzz.log' })).toBeVisible();
+  });
 });

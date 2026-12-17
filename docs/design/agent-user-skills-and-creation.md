@@ -72,7 +72,7 @@ disable-model-invocation: false
 - `name`：必填，满足 `valid_name`（仅小写字母、数字、单连字符，最长 64 字符），且必须与目录名 `<name>` 一致。
 - `description`：必填，非空字符串，规范化后不超过 500 字符；需明确写清**何时触发**与**做什么**。
 - `user-invocable`：默认 `true`（出现在 `/` 和 `@` 选单）。
-- `disable-model-invocation`：默认 `false`（`true` 时仅用户显式 `/` 调用才生效，适合高危部署 SOP，防止模型误自动触发）。
+- `disable-model-invocation`：默认 `false`（`true` 时不进入 `<skill_catalog>`，仅用户显式 `/` 调用才生效，适用于不应被自然语言主动联想的纯手动快捷模板；带预检与确认门禁的部署/运维 SOP 应保持默认 `false`，避免模型看不到护栏而临场绕开执行）。
 - 单文件上限 `128 KiB`（`MAX_SKILL_FILE`），全局 + 工作区合并上限沿用 `MAX_SKILLS = 256`。
 
 ---
@@ -139,7 +139,7 @@ sequenceDiagram
    - **提炼护栏**：重点保留用户中途打断、纠正、强调过的前置检查、审批节点与回滚条件。
    - **参数化**：将特定 IP、主机名、临时版本号、一次性容器/目录名抽象为占位参数或“执行前确认项”。
    - **强脱敏**：严禁把密码、API Key、Token、私钥内容、含凭据的 URL 写入草稿；一律改写为环境变量占位符、钥匙串引用或手动步骤。
-3. **按风险设触发策略**：对于涉及生产重启、数据迁移、破坏性操作的高风险部署技能，默认建议 `disableModelInvocation: true`（仅允许用户显式 `/name` 调用），防止模型在普通问答中误触发。
+3. **合理设置触发策略**：默认保持 `userInvocable: true`、`disableModelInvocation: false`。涉及部署、重启、迁移等带护栏的运维 SOP 必须对模型可见，通过正文中的 `ask_user_question` / `request_user_action` 确认门禁与校验约束来控制风险，而非隐藏技能导致模型临场绕开；仅在用户明确要求仅手动 `/name` 触发或纯手动快捷模板场景下，才设置 `disableModelInvocation: true`。
 4. **信息不足先澄清**：若对话跨越多件事、边界不清，先用 `ask_user_question` 简短确认要沉淀哪一段流程，再调用 `propose_skill`。
 5. **严禁绕过工具**：明确指示不得调用 `write_file` 或 shell 重定向去写 `~/.shellspan/skills/` 或 `.agents/skills/`，必须且只能通过 `propose_skill` 提交给用户审阅。
 
@@ -231,7 +231,7 @@ Runtime 收到 `propose_skill` 调用后，在向前端推送待确认事件前�
 - **元数据表单行**：
   - **保存位置**：Base UI `Select`（传入同源 i18n `{ value, label }` `items`：`用户全局 (~/.shellspan/skills)`、`当前本地项目 (.agents/skills)`；远端/未绑定会话禁用项目级选项并说明原因）。
   - **技能名称**：slug 输入框（实时校验 `valid_name`，提示调用方式 `/name`）。
-  - **触发开关**：勾选“仅手动 `/name` 触发”（映射 `disable-model-invocation`，高危部署默认提示推荐开启）。
+  - **触发开关**：勾选“仅手动 `/name` 触发（不参与自动匹配）”（映射 `disable-model-invocation`，默认关闭；仅纯手动快捷模板或明确不需要自动匹配时开启）。
   - **触发描述**：多行文本（带 500 字符计数，说明该字段决定模型何时自动匹配）。
 - **内容区**：
   - `create` 模式：Markdown 编辑 / 渲染预览切换。
@@ -253,7 +253,7 @@ Runtime 收到 `propose_skill` 调用后，在向前端推送待确认事件前�
 | :--- | :--- |
 | **敏感凭据泄漏到 `SKILL.md`** | 三道防线：① `skill-creator` 提示词要求脱敏；② 提案预览时跑 `redact_json_value` 高亮告警；③ 后端落盘前强制 `unchanged_by_redaction` 拦截，无法绕过。 |
 | **模型越权修改 `~/.shellspan` 其他文件** | `call_policy.rs` 保持 `.shellspan` 敏感路径封锁不变；落盘只允许由用户点击确认触发 Tauri 受控命令，且仅限 `<data_dir>/skills/<valid_name>/SKILL.md`。 |
-| **提示词注入 / 静默持久化恶意指令** | 强制 Human-in-the-Loop，禁止静默自动保存；保存前展示完整正文或 Diff；高危操作引导开启 `disable-model-invocation: true`。 |
+| **提示词注入 / 静默持久化恶意指令** | 强制 Human-in-the-Loop，禁止静默自动保存；保存前展示完整正文或 Diff；高危操作通过技能正文内的显式确认门禁与既有工具审批边界双重保护。 |
 | **远端 SSH 环境污染** | v1 严禁向远端主机写技能；远端会话创建的技能一律保存在本机 `~/.shellspan/skills/`。 |
 | **符号链接穿越与竞态覆盖** | 校验目录链无 symlink 越界 + 原子 temp-rename 写入 + `expectedBaseHash` CAS 校验。 |
 | **删除技能误操作** | 后续管理面板删除用户技能时，沿用 ShellSpan 既有回收站实现，不做不可恢复的直接删除。 |
@@ -280,4 +280,4 @@ Runtime 收到 `propose_skill` 调用后，在向前端推送待确认事件前�
 
 1. **触发时机**：v1 仅在用户明确提出“总结/创建/更新技能”或调用 `/skill-creator` 时发起 `propose_skill`，不做模型静默弹窗；会话末弱打扰推荐留到 Phase 2。
 2. **作用域层级**：v1 保持 `Workspace (.agents/skills)` > `User (~/.shellspan/skills)` > `Builtin` 三层；外部 `~/.agents/skills/` 只读兼容源可作为后续可选扩展。
-3. **高危部署技能的默认触发策略**：默认保持 `user-invocable: true`，对于涉及生产发布、重启、数据库变更的高危技能，由 `skill-creator` 默认勾选 `disable-model-invocation: true`（用户可在审阅弹框中自由调整）。
+3. **高危部署技能的默认触发策略**：默认保持 `user-invocable: true` 且 `disable-model-invocation: false`，确保自然语言触发部署时能够命中技能并强制遵守其中的预检、确认卡、校验与回滚护栏；仅在用户明确要求仅手动 `/name` 触发或纯手动快捷模板时启用 `disable-model-invocation: true`（用户可在审阅弹框或技能管理面板中随时调整）。

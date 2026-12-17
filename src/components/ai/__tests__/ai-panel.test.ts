@@ -80,4 +80,30 @@ describe('AI panel shell divider contract', () => {
     expect(transcriptCss).toMatch(/\.ai-assistant-markdown\s+ol\s*\{[^}]*list-style-type:\s*decimal;/);
     expect(transcriptCss).toMatch(/\.ai-assistant-markdown\s+ul\.contains-task-list\s*\{[^}]*list-style-type:\s*none;/);
   });
+
+  it('gives Agent floating menus and popovers an omnidirectional ambient shadow without a stroke ring', () => {
+    const foundationCss = readFileSync('src/components/ai/styles/foundation.css', 'utf8');
+    const contextMenusCss = readFileSync('src/components/ai/styles/context-menus.css', 'utf8');
+    const workspaceCss = readFileSync('src/components/ai/styles/workspace.css', 'utf8');
+    const subagentsCss = readFileSync('src/components/ai/styles/subagents.css', 'utf8');
+    const turnFooterCss = readFileSync('src/components/ai/styles/turn-footer.css', 'utf8');
+
+    const popoverShadows = [...foundationCss.matchAll(/--ai-shadow-popover:\s*([^;]+);/g)]
+      .map(([, value]) => value.replace(/\s+/g, ' ').trim());
+    expect(popoverShadows).toHaveLength(2);
+    for (const shadow of popoverShadows) {
+      expect(shadow).not.toMatch(/0\s+0\s+0\s+/);
+      expect(shadow).toContain('0 0 24px 0');
+    }
+
+    expect(contextMenusCss).toMatch(/\.ai-context-meter-panel\s*\{[^}]*box-shadow:\s*var\(--ai-shadow-popover\);/);
+    expect(contextMenusCss).toMatch(
+      /\.ai-model-menu,\s*\.ai-permission-menu,\s*\.ai-execution-surface-menu,\s*\.ai-composer-add-menu,\s*\.ai-completion-popup\s*\{[^}]*box-shadow:\s*var\(--ai-shadow-popover\);/,
+    );
+    expect(contextMenusCss).toMatch(/\.ai-remote-security-popover\s*\{[^}]*box-shadow:\s*var\(--ai-shadow-popover\);/);
+    expect(workspaceCss).toMatch(/\.ai-active-tasks-popover\s*\{[^}]*box-shadow:\s*var\(--ai-shadow-popover\);/);
+    expect(subagentsCss).toMatch(/\.ai-subagent-popover\s*\{[^}]*box-shadow:\s*var\(--ai-shadow-popover\);/);
+    expect(turnFooterCss).toMatch(/\.ai-turn-stat-panel\s*\{[^}]*box-shadow:\s*var\(--ai-shadow-popover\);/);
+    expect(turnFooterCss).toMatch(/\.ai-turn-changes-jump-popover\s*\{[^}]*box-shadow:\s*var\(--ai-shadow-popover\);/);
+  });
 });

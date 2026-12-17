@@ -199,9 +199,7 @@
   border-radius: 10px;
   background: var(--popover);
   color: var(--popover-foreground);
-  box-shadow:
-    var(--shadow-dialog),
-    0 0 0 0.5px var(--ai-border-soft);
+  box-shadow: var(--ai-shadow-popover);
 }
 
 .ai-active-tasks-row {

@@ -429,7 +429,7 @@ export function AiSessionBrowser({
 
       <ScrollArea className="ai-session-browser-scroll min-h-0 min-w-0 flex-1" aria-label={t('ai.workspace.sessions.title')}>
         <ScrollAreaContent
-          className="ai-session-browser-list min-h-full px-[calc(var(--ai-shell-clearance)-4px)] pt-0 pb-4"
+          className="ai-session-browser-list flex min-h-full flex-col px-[calc(var(--ai-shell-clearance)-4px)] pt-0 pb-4"
           style={{ minWidth: 0 }}
         >
           {loading && sessions.length === 0 && <SessionBrowserLoading label={t('common.loading')} />}

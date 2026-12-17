@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { hostname } from 'node:os';
 
-import { AiToolExpandedContent, AiToolGroupRow, AiToolRow, classifyAiTool } from '@/components/ai/workspace/ai-tool-presentation';
+import { AiToolExpandedContent, AiToolGroupRow, AiToolRow, classifyAiTool, toolOutputForCopy } from '@/components/ai/workspace/ai-tool-presentation';
 import type { AiConversationNodeOf } from '@/lib/ai/conversation-node';
 import { initI18n } from '@/locales';
 import { useAppStore } from '@/stores/appStore';
@@ -927,6 +927,398 @@ describe('AI tool presentation', () => {
     const { container } = render(<AiToolRow node={failedQuestion} />);
     expect(container.querySelector('.ai-disclosure-title')).toHaveTextContent(locale === 'zh-CN' ? '提问' : 'Question');
     expect(container.querySelector('.ai-tool-meta')).toHaveTextContent(locale === 'zh-CN' ? '失败' : 'Failed');
+  });
+
+  it('renders structured search_text matches cleanly without dumping raw protocol JSON', async () => {
+    useAppStore.setState({ locale: 'zh-CN' });
+    await initI18n('zh-CN');
+
+    const structuredSearch: AiConversationNodeOf<'tool'> = {
+      ...node,
+      key: 'tool:structured-search',
+      name: 'search_text',
+      input: { query: 'd01.lis-china.com' },
+      output: {
+        rootPath: '/Users/zhengbiwen/.shellspan',
+        matches: [
+          {
+            path: '/Users/zhengbiwen/.shellspan/logs/backend.log',
+            line: 192,
+            column: 93,
+            preview: '[2026-12-16][16:35:32][INFO] SFTP pool connection inserted xhlis@d01.lis-china.com:22',
+            sensitive: true,
+          },
+          {
+            path: '/Users/zhengbiwen/.shellspan/logs/ssh.log',
+            line: 45,
+            column: 12,
+            preview: 'Connected to d01.lis-china.com',
+            sensitive: false,
+          },
+        ],
+        nextCursor: 'cursor-1',
+        truncated: true,
+        sensitive: true,
+        untrusted: true,
+      },
+    };
+
+    const { container, rerender } = render(<AiToolRow node={structuredSearch} />);
+    const trigger = container.querySelector('button.ai-tool-row') as HTMLButtonElement;
+    await userEvent.setup().click(trigger);
+
+    const searchView = container.querySelector('[data-ai-tool-view="search"]');
+    expect(searchView).not.toBeNull();
+    expect(searchView?.querySelectorAll('.ai-search-result')).toHaveLength(2);
+    expect(searchView?.textContent).toContain('logs/backend.log');
+    expect(searchView?.textContent).toContain(':192');
+    expect(searchView?.textContent).toContain('SFTP pool connection inserted');
+    expect(searchView?.querySelector('mark')).toHaveTextContent('d01.lis-china.com');
+    expect(searchView?.querySelector('[data-search-truncated]')).toHaveTextContent('仅显示前 2 条匹配');
+    expect(searchView?.textContent).not.toContain('"matches"');
+    expect(searchView?.textContent).not.toContain('"sensitive"');
+    expect(searchView?.textContent).not.toContain('"column"');
+    expect(searchView?.textContent).not.toContain('cursor-1');
+    expect(toolOutputForCopy(structuredSearch)).toBe(
+      '/Users/zhengbiwen/.shellspan/logs/backend.log:192: [2026-12-16][16:35:32][INFO] SFTP pool connection inserted xhlis@d01.lis-china.com:22\n/Users/zhengbiwen/.shellspan/logs/ssh.log:45: Connected to d01.lis-china.com',
+    );
+
+    const emptySearch: AiConversationNodeOf<'tool'> = {
+      ...structuredSearch,
+      key: 'tool:structured-search-empty',
+      output: {
+        rootPath: '/Users/zhengbiwen/.shellspan',
+        matches: [],
+        truncated: false,
+        sensitive: false,
+        untrusted: true,
+      },
+    };
+    rerender(<AiToolRow node={emptySearch} />);
+    expect(container.querySelector('[data-search-empty]')).toHaveTextContent('未找到匹配项');
+    expect(container.textContent).not.toContain('"matches"');
+    expect(toolOutputForCopy(emptySearch)).toBe('');
+  });
+
+  it('renders diagnostic tools (inspect_host, inspect_service, query_logs, diagnose_endpoint) as structured readable views', async () => {
+    useAppStore.setState({ locale: 'zh-CN' });
+    await initI18n('zh-CN');
+    try {
+      const user = userEvent.setup();
+      const hostNode: AiConversationNodeOf<'tool'> = {
+        ...node,
+        key: 'tool:inspect-host',
+        name: 'inspect_host',
+        nativeName: 'inspect_host',
+        title: null,
+        summary: 'Collected host telemetry',
+        input: { fields: ['system', 'cpu', 'memory', 'disk', 'capabilities'] },
+        output: {
+          schemaVersion: 1,
+          collectedAtUnixMs: 1797470000000,
+          targetId: 'remote-prod-hk',
+          truncated: false,
+          status: 'ok',
+          data: {
+            observations: {
+              system: { status: 'ok', data: { hostname: 'prod-hk-01', os: 'Linux', release: '6.6.0', architecture: 'x86_64' }, durationMs: 2 },
+              cpu: { status: 'ok', data: { logicalCount: 8, loadAverage1m5m15m: [0.42, 0.35, 0.28], limitations: ['load note'] }, durationMs: 1 },
+              memory: { status: 'ok', data: { totalBytes: 16 * 1024 ** 3, availableBytes: 10.5 * 1024 ** 3 }, durationMs: 1 },
+              disk: { status: 'ok', data: { path: '/', totalBytes: 200 * 1024 ** 3, usedBytes: 84 * 1024 ** 3, availableBytes: 116 * 1024 ** 3 }, durationMs: 1 },
+              capabilities: { status: 'ok', data: { commands: { systemctl: true, docker: true, nginx: false } }, durationMs: 2 },
+            },
+          },
+        },
+      };
+      const serviceNode: AiConversationNodeOf<'tool'> = {
+        ...node,
+        key: 'tool:inspect-service',
+        name: 'inspect_service',
+        nativeName: 'inspect_service',
+        title: null,
+        summary: 'Collected service telemetry',
+        input: { service: 'nginx.service' },
+        output: {
+          schemaVersion: 1,
+          status: 'ok',
+          data: {
+            manager: 'systemd',
+            service: 'nginx.service',
+            properties: {
+              ActiveState: 'active',
+              SubState: 'running',
+              LoadState: 'loaded',
+              Result: 'success',
+              MainPID: 1482,
+              NRestarts: 0,
+              Type: 'forking',
+            },
+            consistency: 'single systemctl query',
+            limitations: ['unit state only'],
+          },
+        },
+      };
+      const logsNode: AiConversationNodeOf<'tool'> = {
+        ...node,
+        key: 'tool:query-logs',
+        name: 'query_logs',
+        nativeName: 'query_logs',
+        title: null,
+        summary: 'Collected logs',
+        input: { service: 'nginx.service', keyword: '502' },
+        output: {
+          schemaVersion: 1,
+          status: 'ok',
+          data: {
+            source: 'systemdJournal',
+            service: 'nginx.service',
+            entries: [
+              { timestampUnixUs: 1797470100000000, bootId: 'boot-1', priority: '3', source: 'nginx.service', message: 'upstream prematurely closed connection (502)', messageTruncated: false },
+            ],
+            scannedRecords: 400,
+            nextCursor: 'cursor-secret',
+            hasMore: true,
+            truncated: true,
+          },
+        },
+      };
+      const endpointNode: AiConversationNodeOf<'tool'> = {
+        ...node,
+        key: 'tool:diagnose-endpoint',
+        name: 'diagnose_endpoint',
+        nativeName: 'diagnose_endpoint',
+        title: null,
+        summary: 'Endpoint diagnosed',
+        input: { host: 'api.example.com', port: 443, protocol: 'https', path: '/health' },
+        output: {
+          schemaVersion: 1,
+          status: 'ok',
+          data: {
+            host: 'api.example.com',
+            port: 443,
+            protocol: 'https',
+            vantagePoint: 'frozenTarget',
+            stages: {
+              dns: { status: 'ok', addresses: ['203.0.113.10'], durationMs: 8 },
+              tcp: { status: 'ok', attempts: [{ address: '203.0.113.10', status: 'ok', durationMs: 14 }] },
+              tls: { status: 'ok', verified: true, version: 'TLSv1.3', cipher: 'TLS_AES_256_GCM_SHA384', daysRemaining: 62.4, durationMs: 23 },
+              http: { status: 'ok', statusCode: 200, method: 'HEAD', contentType: 'application/json; charset=utf-8', durationMs: 19 },
+            },
+            limitations: ['sampled one address'],
+          },
+        },
+      };
+
+      const { container } = render(
+        <div>
+          <AiToolRow node={hostNode} />
+          <AiToolRow node={serviceNode} />
+          <AiToolRow node={logsNode} />
+          <AiToolRow node={endpointNode} />
+        </div>,
+      );
+
+      for (const trigger of Array.from(container.querySelectorAll<HTMLButtonElement>('button.ai-tool-row'))) {
+        await user.click(trigger);
+      }
+
+      const hostView = container.querySelector('[data-ai-tool-view="diagnostic-host"]');
+      expect(hostView?.textContent).toContain('prod-hk-01');
+      expect(hostView?.textContent).toContain('8 核');
+      expect(hostView?.textContent).toContain('16.0 GB');
+      expect(hostView?.textContent).toContain('docker');
+      expect(hostView?.textContent).not.toContain('schemaVersion');
+      expect(hostView?.textContent).not.toContain('limitations');
+
+      const serviceView = container.querySelector('[data-ai-tool-view="diagnostic-service"]');
+      expect(serviceView?.textContent).toContain('nginx.service');
+      expect(serviceView?.textContent).toContain('active (running)');
+      expect(serviceView?.textContent).toContain('1482');
+      expect(serviceView?.textContent).not.toContain('consistency');
+
+      const logsView = container.querySelector('[data-ai-tool-view="diagnostic-logs"]');
+      expect(logsView?.textContent).toContain('upstream prematurely closed connection (502)');
+      expect(logsView?.querySelector('[data-diagnostic-logs-truncated]')).toBeInTheDocument();
+      expect(logsView?.textContent).not.toContain('cursor-secret');
+      expect(logsView?.textContent).not.toContain('boot-1');
+
+      const endpointView = container.querySelector('[data-ai-tool-view="diagnostic-endpoint"]');
+      expect(endpointView?.textContent).toContain('https://api.example.com/health');
+      expect(endpointView?.textContent).toContain('203.0.113.10');
+      expect(endpointView?.textContent).toContain('TLSv1.3');
+      expect(endpointView?.textContent).toContain('HEAD 200');
+      expect(endpointView?.textContent).not.toContain('vantagePoint');
+    } finally {
+      useAppStore.setState({ locale: 'en-US' });
+      await initI18n('en-US');
+    }
+  });
+
+  it('renders structured probe_http headers, empty response notice, interactive terminal screens, and Vim bridge views without raw JSON', async () => {
+    useAppStore.setState({ locale: 'zh-CN' });
+    await initI18n('zh-CN');
+    try {
+      const user = userEvent.setup();
+      const emptyProbe: AiConversationNodeOf<'tool'> = {
+        ...node,
+        key: 'tool:probe-empty',
+        name: 'probe_http',
+        nativeName: 'probe_http',
+        title: null,
+        summary: 'Loopback HTTP head returned status 204 from 127.0.0.1:8080.',
+        input: { method: 'head', port: 8080, path: '/healthz' },
+        output: {
+          method: 'head',
+          url: 'http://127.0.0.1:8080/healthz',
+          status: 204,
+          contentType: 'text/plain; charset=utf-8',
+          body: '',
+          bodyBytes: 0,
+          truncated: false,
+          redirectsFollowed: false,
+          networkScope: 'targetLoopback',
+        },
+      };
+      const readTerm: AiConversationNodeOf<'tool'> = {
+        ...node,
+        key: 'tool:read-term',
+        name: 'read_terminal',
+        nativeName: 'read_terminal',
+        title: null,
+        summary: 'Terminal screen was read.',
+        input: {},
+        output: {
+          contractVersion: 1,
+          credentialLikePrompt: false,
+          snapshot: {
+            columns: 120,
+            rows: 36,
+            title: 'root@prod-hk',
+            content: ['root@prod-hk:~# systemctl status nginx', '● nginx.service - active (running)', '', ''],
+          },
+        },
+      };
+      const writeTermInput: AiConversationNodeOf<'tool'> = {
+        ...node,
+        key: 'tool:write-term-input',
+        name: 'write_terminal_input',
+        nativeName: 'write_terminal_input',
+        title: null,
+        summary: 'Terminal input was accepted by the active Agent lease.',
+        input: { inputKind: 'key', key: 'Enter' },
+        output: { contractVersion: 1, receipt: { accepted: true } },
+      };
+      const inspectVim: AiConversationNodeOf<'tool'> = {
+        ...node,
+        key: 'tool:inspect-vim',
+        name: 'inspect_vim_buffer',
+        nativeName: 'inspect_vim_buffer',
+        title: null,
+        summary: 'Inspected the active editor buffer.',
+        input: {},
+        output: {
+          outcome: 'observed',
+          editor: 'neovim',
+          snapshot: {
+            id: 'snap-1',
+            path: '/etc/nginx/nginx.conf',
+            windowId: 1000,
+            bufferId: 2,
+            changedTick: 9,
+            line: 42,
+            byteColumn: 5,
+            lineCount: 128,
+            modified: true,
+            modifiable: true,
+            readOnly: false,
+          },
+        },
+      };
+
+      const { container } = render(
+        <div>
+          <AiToolRow node={emptyProbe} />
+          <AiToolRow node={readTerm} />
+          <AiToolRow node={writeTermInput} />
+          <AiToolRow node={inspectVim} />
+        </div>,
+      );
+
+      // write_terminal_input succeeds as a static non-expandable status row
+      expect(container.querySelector('[data-ai-tool-static]')).toHaveTextContent('终端输入');
+      expect(container.querySelector('[data-ai-tool-static]')).toHaveTextContent('按键 Enter');
+
+      for (const trigger of Array.from(container.querySelectorAll<HTMLButtonElement>('button.ai-tool-row'))) {
+        await user.click(trigger);
+      }
+
+      const webView = container.querySelector('[data-ai-tool-view="web"]');
+      expect(webView?.textContent).toContain('HEAD http://127.0.0.1:8080/healthz');
+      expect(webView?.textContent).toContain('HTTP 204');
+      expect(webView?.querySelector('[data-http-probe-empty]')).toHaveTextContent('无响应体');
+      expect(webView?.textContent).not.toContain('networkScope');
+      expect(toolOutputForCopy(emptyProbe)).toBe('');
+
+      const screenView = container.querySelector('[data-ai-tool-view="terminal-screen"]');
+      expect(screenView?.textContent).toContain('systemctl status nginx');
+      expect(screenView?.textContent).not.toContain('contractVersion');
+
+      const vimView = container.querySelector('[data-ai-tool-view="vim"]');
+      expect(vimView?.textContent).toContain('/etc/nginx/nginx.conf');
+      expect(vimView?.textContent).toContain('Neovim');
+      expect(vimView?.textContent).toContain('第 42 / 128 行');
+      expect(vimView?.textContent).not.toContain('changedTick');
+      expect(vimView?.textContent).not.toContain('windowId');
+
+      // Pending probe_http stays a non-expandable static status row
+      const pendingProbe: AiConversationNodeOf<'tool'> = {
+        ...emptyProbe,
+        key: 'tool:probe-running',
+        state: 'running',
+        output: null,
+      };
+      const emptyCapabilitiesHost: AiConversationNodeOf<'tool'> = {
+        ...node,
+        key: 'tool:host-empty-cap',
+        name: 'inspect_host',
+        nativeName: 'inspect_host',
+        output: {
+          schemaVersion: 1,
+          status: 'ok',
+          data: {
+            observations: {
+              capabilities: { status: 'ok', data: { commands: { docker: false, nginx: false } } },
+            },
+          },
+        },
+      };
+      const searchNoQuery: AiConversationNodeOf<'tool'> = {
+        ...node,
+        key: 'tool:search-no-query',
+        name: 'search_text',
+        nativeName: 'search_text',
+        summary: 'Search',
+        input: {},
+        output: {
+          matches: [{ path: '/app/main.ts', line: 3, preview: 'Search something here' }],
+          truncated: false,
+        },
+      };
+
+      const { container: edgeContainer } = render(
+        <div>
+          <AiToolRow node={pendingProbe} />
+          <AiToolExpandedContent node={emptyCapabilitiesHost} />
+          <AiToolExpandedContent node={searchNoQuery} />
+        </div>,
+      );
+      expect(edgeContainer.querySelector('[data-ai-tool-static]')).toHaveTextContent('HTTP 检查');
+      expect(edgeContainer.querySelector('[data-diagnostic-host-empty]')).toHaveTextContent('无输出');
+      expect(edgeContainer.querySelector('[data-ai-tool-view="search"] mark')).toBeNull();
+    } finally {
+      useAppStore.setState({ locale: 'en-US' });
+      await initI18n('en-US');
+    }
   });
 });
 

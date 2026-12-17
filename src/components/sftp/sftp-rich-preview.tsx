@@ -28,6 +28,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
+import { remarkAutolinkBoundaries } from '@/lib/markdown-autolink';
 import { usePlatform } from '@/hooks/usePlatform';
 import { formatSize } from '@/lib/sftp/sftp-utils';
 import {
@@ -865,6 +866,8 @@ const MarkdownCodeBlock: React.FC<{ children?: React.ReactNode }> = ({ children 
   );
 };
 
+const MARKDOWN_PREVIEW_PLUGINS = [remarkGfm, remarkAutolinkBoundaries];
+
 export const MarkdownPreview: React.FC<{
   content: string;
   fileName?: string;
@@ -881,7 +884,7 @@ export const MarkdownPreview: React.FC<{
     <SftpPreviewScrollArea>
       <SftpPreviewPage className="gap-4 text-sm leading-6 wrap-anywhere">
         <Markdown
-          remarkPlugins={[remarkGfm]}
+          remarkPlugins={MARKDOWN_PREVIEW_PLUGINS}
           skipHtml
           components={{
             a: ({ children, href }) => <a href={href} target="_blank" rel="noreferrer" className="font-medium underline underline-offset-4">{children}</a>,

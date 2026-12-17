@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   DndContext,
   type CollisionDetection,
@@ -36,6 +37,7 @@ const WORKBENCH_TABLE_WEIGHT_MIN = 1;
 const WORKBENCH_TABLE_WEIGHT_MAX = 1000;
 const KEYBOARD_RESIZE_STEP_PX = 16;
 const KEYBOARD_RESIZE_LARGE_STEP_PX = 40;
+const RESIZE_OVERLAY_ACTIVATION_PX = 2;
 
 export interface WorkbenchTableColumnDef<TId extends string = string> {
   id: TId;
@@ -549,6 +551,7 @@ function InteractiveColumnHead<TId extends string, TSortColumn extends string>({
       aria-sort={ariaSort}
       data-workbench-column-id={column.id}
       data-dragging={isDragging ? 'true' : undefined}
+      data-resizing={isThisResizing ? 'true' : undefined}
       style={{
         width: widthStyle,
         transform: translateStyle,
@@ -562,19 +565,21 @@ function InteractiveColumnHead<TId extends string, TSortColumn extends string>({
       className={cn(
         WORKBENCH_TABLE_HEAD_CLASS,
         'group/head relative select-none',
-        canDrag &&
-          (isDragging
-            ? 'z-30 cursor-grabbing bg-[color-mix(in_srgb,var(--foreground)_5%,color-mix(in_srgb,var(--muted)_75%,var(--background)))] dark:bg-[color-mix(in_srgb,var(--foreground)_5%,color-mix(in_srgb,var(--muted)_80%,var(--background)))]'
-            : isAnyDragging
-              ? 'cursor-grabbing border-b-transparent'
-              : 'cursor-grab hover:bg-accent'),
+        isAnyResizing
+          ? 'cursor-col-resize'
+          : canDrag &&
+            (isDragging
+              ? 'z-30 cursor-grabbing bg-[color-mix(in_srgb,var(--foreground)_3%,color-mix(in_srgb,var(--muted)_75%,var(--background)))] dark:bg-[color-mix(in_srgb,var(--foreground)_3%,color-mix(in_srgb,var(--muted)_80%,var(--background)))]'
+              : isAnyDragging
+                ? 'cursor-grabbing border-b-transparent'
+                : 'cursor-grab hover:bg-accent/60 has-[[data-slot=workbench-column-resizer]:hover]:bg-transparent'),
         column.responsiveClassName,
       )}
     >
       <div
         className={cn(
           'flex min-w-0 items-center overflow-hidden',
-          isAnyDragging && 'pointer-events-none',
+          (isAnyDragging || isAnyResizing) && 'pointer-events-none',
         )}
       >
         {isSortable && column.sortColumn && onSort ? (
@@ -634,7 +639,7 @@ function InteractiveColumnHead<TId extends string, TSortColumn extends string>({
           className={cn(
             'group/resizer absolute top-0 -right-1.5 z-20 flex h-full w-3 cursor-col-resize touch-none items-center justify-center select-none outline-none',
             'focus-visible:[&>span]:h-5 focus-visible:[&>span]:w-0.5 focus-visible:[&>span]:bg-primary focus-visible:[&>span]:opacity-100',
-            isAnyDragging && 'pointer-events-none opacity-0',
+            (isAnyDragging || (isAnyResizing && !isThisResizing)) && 'pointer-events-none opacity-0',
           )}
         >
           <span
@@ -674,6 +679,7 @@ export function WorkbenchInteractiveTableHeader<
   const [rootFontSizePx, setRootFontSizePx] = useState<number>(16);
   const [draggingColumnId, setDraggingColumnId] = useState<TId | null>(null);
   const [resizingColumnId, setResizingColumnId] = useState<TId | null>(null);
+  const [isResizeOverlayActive, setIsResizeOverlayActive] = useState(false);
   const suppressSortClickRef = useRef(false);
   const suppressTimerRef = useRef<number | undefined>(undefined);
   const activeResizeCleanupRef = useRef<(() => void) | null>(null);
@@ -858,20 +864,43 @@ export function WorkbenchInteractiveTableHeader<
       activeResizeCleanupRef.current?.();
 
       const startX = event.clientX;
+      const startY = event.clientY;
+      const resizerEl = event.currentTarget;
+      const pointerId = event.pointerId;
       const startWeights = { ...weights };
       const [leftStartPx, rightStartPx] = measurePairPixels(leftId, rightId, startWeights);
       const leftMinPx = columnMap.get(leftId)?.minWidth ?? WORKBENCH_TABLE_COLUMN_MIN_WIDTH;
       const rightMinPx = columnMap.get(rightId)?.minWidth ?? WORKBENCH_TABLE_COLUMN_MIN_WIDTH;
       let latestWeights = startWeights;
+      let overlayActivated = false;
+      let finished = false;
+
+      if (typeof resizerEl.setPointerCapture === 'function') {
+        try {
+          resizerEl.setPointerCapture(pointerId);
+        } catch {
+          // Synthetic events in tests may not carry an active pointerId.
+        }
+      }
 
       setResizingColumnId(leftId);
+      setIsResizeOverlayActive(false);
       const previousCursor = document.body.style.cursor;
       const previousUserSelect = document.body.style.userSelect;
       document.body.style.cursor = 'col-resize';
       document.body.style.userSelect = 'none';
 
       const handlePointerMove = (moveEvent: PointerEvent) => {
+        if (moveEvent.pointerType === 'mouse' && (moveEvent.buttons & 1) === 0) {
+          finishResize();
+          return;
+        }
         const deltaX = moveEvent.clientX - startX;
+        const deltaY = moveEvent.clientY - startY;
+        if (!overlayActivated && Math.hypot(deltaX, deltaY) >= RESIZE_OVERLAY_ACTIVATION_PX) {
+          overlayActivated = true;
+          setIsResizeOverlayActive(true);
+        }
         latestWeights = resizeAdjacentWorkbenchTableColumns(
           startWeights,
           leftId,
@@ -886,6 +915,8 @@ export function WorkbenchInteractiveTableHeader<
       };
 
       const finishResize = (endEvent?: PointerEvent) => {
+        if (finished) return;
+        finished = true;
         if (endEvent) {
           const deltaX = endEvent.clientX - startX;
           latestWeights = resizeAdjacentWorkbenchTableColumns(
@@ -903,20 +934,36 @@ export function WorkbenchInteractiveTableHeader<
         onWeightsChange(latestWeights, true);
       };
 
+      const handlePointerCancel = () => finishResize();
+      const handleWindowBlur = () => finishResize();
+
       const cleanup = () => {
         window.removeEventListener('pointermove', handlePointerMove);
         window.removeEventListener('pointerup', finishResize);
-        window.removeEventListener('pointercancel', finishResize);
+        window.removeEventListener('pointercancel', handlePointerCancel);
+        window.removeEventListener('blur', handleWindowBlur);
+        if (
+          typeof resizerEl.hasPointerCapture === 'function' &&
+          resizerEl.hasPointerCapture(pointerId)
+        ) {
+          try {
+            resizerEl.releasePointerCapture(pointerId);
+          } catch {
+            // Ignore if pointer capture was already released by the browser.
+          }
+        }
         document.body.style.cursor = previousCursor;
         document.body.style.userSelect = previousUserSelect;
         setResizingColumnId(null);
+        setIsResizeOverlayActive(false);
         activeResizeCleanupRef.current = null;
       };
 
       activeResizeCleanupRef.current = cleanup;
       window.addEventListener('pointermove', handlePointerMove);
       window.addEventListener('pointerup', finishResize);
-      window.addEventListener('pointercancel', finishResize);
+      window.addEventListener('pointercancel', handlePointerCancel);
+      window.addEventListener('blur', handleWindowBlur);
     },
     [columnMap, measurePairPixels, onWeightsChange, weights],
   );
@@ -1008,6 +1055,7 @@ export function WorkbenchInteractiveTableHeader<
                 WORKBENCH_TABLE_HEAD_CLASS,
                 actionWidthClass,
                 'text-right',
+                resizingColumnId !== null && 'cursor-col-resize',
                 draggingColumnId !== null && 'border-b-transparent',
                 actionHeaderClassName,
               )}
@@ -1017,6 +1065,16 @@ export function WorkbenchInteractiveTableHeader<
           </TableRow>
         </SortableContext>
       </DndContext>
+      {isResizeOverlayActive &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            aria-hidden="true"
+            data-slot="workbench-column-resize-overlay"
+            className="fixed inset-0 z-[1800] cursor-col-resize select-none"
+          />,
+          document.body,
+        )}
     </TableHeader>
   );
 }

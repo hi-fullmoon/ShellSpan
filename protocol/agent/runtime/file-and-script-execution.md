@@ -239,7 +239,7 @@ capability checks still apply.
 
 ## Execution safety, first release
 
-The experimental Agent sandbox requires the user to enable it in AI Settings. It is off by default. An SSH profile keeps its saved policy when the setting is off, and Agent operations that require the sandbox are rejected before dispatch, including calls authorized before the setting was turned off. Local Direct and ordinary SSH profiles keep their existing execution behavior.
+The local Agent sandbox toggle in AI Settings controls local sandbox execution independently and is off by default; it does not block or override remote security modes configured on individual SSH connections. Each SSH connection manages its own remote security mode (such as read-only diagnostics, guarded operations, or remote Bubblewrap sandbox) in its Agent Security panel. Local Direct and ordinary SSH profiles without a sandbox policy keep their existing execution behavior.
 
 A newly created SSH Agent Session records the connection's sandbox requirement. If that requirement changes, existing sessions pause before a new tool call. Start a new session to use the updated configuration, or restore the previous requirement. Older sessions on an SSH profile with a removed sandbox policy also require a new session. Direct execution rechecks the approved policy at dispatch. In a visible SSH terminal, saving the connection policy and enqueuing the executable input share the same admission lock. A policy saved while the Agent waits for the terminal can reject the submission before the shell executes it. SSH profiles with Bubblewrap support Direct execution only.
 
@@ -289,10 +289,7 @@ bounded read executor, not a general-purpose process sandbox or a guarantee that
 an innocuously named file contains no secrets. It trusts the system executables
 and OS; ordinary structured reads retain their existing runtime boundaries.
 
-`requestApproval` still asks before reads; `operator` / `fullAccess` keeps its
-original automatic execution through the normal shell. Neither mode is silently
-rerouted into this reviewer. Waiting for or stopping an owned process retains
-the existing no-extra-approval behavior.
+`plan` mode restricts sessions to read-only inspection and planning (disabling shell execution, file mutations, MCP calls, and subagent delegation). `requestApproval` is retained only for legacy event replay (and still asks before reads when replayed), while new-session defaults and UI selections migrate `requestApproval` to `scopedAutopilot`. `operator` / `fullAccess` keeps its original automatic execution through the normal shell. No mode is silently rerouted into this reviewer. Waiting for or stopping an owned process retains the existing no-extra-approval behavior.
 
 ### Full access and recoverable deletion
 
@@ -303,8 +300,8 @@ rules still apply in every mode. Structured writes to protected
 system resources (except concrete resources deleted through `trash_file`) and
 local ShellSpan application storage are denied. Deleting concrete application
 resources such as `/usr/local/bin/mihomo` or `/etc/systemd/system/mihomo.service`
-uses normal approval: request-approval and automatic modes require approval,
-while Full access auto-authorizes. Recognized deletion of whole protected system
+uses normal approval: `scopedAutopilot` (and legacy `requestApproval`) require approval,
+while `plan` blocks mutations and Full access auto-authorizes. Recognized deletion of whole protected system
 trees, kernel resources and formatting commands remains denied in every mode; complex
 scripts are not proven safe by this check; operator nevertheless auto-authorizes
 them as requested by the user.

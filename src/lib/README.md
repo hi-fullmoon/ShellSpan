@@ -4,6 +4,7 @@
 in the matching directory instead of the library root.
 
 - `ai/`: AI session state, projections, provider contracts, and composer policy.
+- `app-actions/`: unified UI and Agent app-action registry, deduplication, and typed action contracts.
 - `connections/`: connection import and credential prompt workflows.
 - `host/`: host actions, host health, monitoring, and overview projections.
 - `ipc/`: typed Tauri command and event adapters.

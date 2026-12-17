@@ -63,6 +63,16 @@ pub(crate) fn start(
             &session_id,
             &terminal_session_id,
             generation,
+            || {
+                app.try_state::<crate::agent_runtime::AgentRuntime>()
+                    .and_then(|runtime| runtime.terminal_broker_snapshot(Some(&session_id)).ok())
+                    .and_then(|snapshot| snapshot.session)
+                    .filter(|session| {
+                        session.terminal_session_id == terminal_session_id
+                            && session.terminal_generation == generation
+                    })
+                    .map(|session| (session.geometry.columns, session.geometry.rows))
+            },
             |request| {
                 app.emit("terminal-prompt-origin-request", request)
                     .map_err(|_| "TERMINAL_DISPLAY_ORIGIN_UNAVAILABLE".into())
@@ -82,11 +92,15 @@ fn serve(
     session_id: &str,
     terminal_session_id: &str,
     generation: u64,
+    initial_geometry: impl FnOnce() -> Option<(u32, u32)>,
     emit: impl Fn(&DisplayOriginRequest) -> Result<(), String>,
 ) -> Result<(), String> {
     let Ok(binding) = registry.bind(session_id, terminal_session_id, generation) else {
         return Err("TERMINAL_DISPLAY_ORIGIN_UNAVAILABLE".into());
     };
+    if let Some((cols, rows)) = initial_geometry() {
+        registry.seed_initial_geometry(&binding, cols, rows);
+    }
     let _result = (|| -> Result<(), String> {
         loop {
             loop {
@@ -326,6 +340,7 @@ try{{$value=$origin.Observe(47,33,{cursor_x},3);$record=@{{accepted=$true;widths
                         "test-ui",
                         "test-terminal",
                         1,
+                        || None,
                         |request| {
                             count.set(count.get() + 1);
                             if mode == "cancel" {

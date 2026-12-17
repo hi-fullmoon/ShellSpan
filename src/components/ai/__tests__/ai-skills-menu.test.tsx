@@ -99,7 +99,14 @@ describe('slash skill menu', () => {
     expect(submit).not.toHaveBeenCalled();
     fireEvent.compositionStart(editor); fireEvent.keyDown(editor, { key: 'Enter', isComposing: true, keyCode: 229 });
     expect(submit).not.toHaveBeenCalled(); fireEvent.compositionEnd(editor);
-    await act(async () => resolve(builtinSkillPreview)); await screen.findByText('No matching skills');
+    await act(async () => resolve(builtinSkillPreview));
+    const emptyTitle = await screen.findByText('No matching skills');
+    expect(screen.queryByRole('group', { name: 'Skills' })).toBeNull();
+    expect(screen.getByRole('listbox')).toContainElement(emptyTitle);
+    expect(emptyTitle).toHaveClass('text-xs', 'leading-5', 'font-normal', 'text-muted-foreground');
+    expect(emptyTitle.closest('[data-slot="empty-state"]')).toHaveAttribute('data-size', 'sm');
+    expect(emptyTitle.closest('[data-slot="panel-empty-state"]')).toHaveClass('min-h-0', 'flex-1', 'items-center', 'justify-center');
+    expect(emptyTitle.closest('[data-slot="panel-empty-state"]')?.parentElement).toHaveClass('min-h-full', 'justify-center');
     await user.keyboard('{Enter}'); expect(submit).not.toHaveBeenCalled();
   });
   it('keeps an unavailable-skills notice inset from the popup edge', async () => {
@@ -110,6 +117,8 @@ describe('slash skill menu', () => {
     await user.type(screen.getByRole('textbox'), '/');
     const notice = await screen.findByText('Skills unavailable for this target');
     expect(notice.closest('[role="status"]')).toHaveClass('px-2', 'pt-2');
+    expect(screen.queryByRole('group', { name: 'Skills' })).toBeNull();
+    expect(screen.queryByText('No matching skills')).toBeNull();
   });
   it('drops old results across scope changes including A to B to A', async () => {
     const calls: ((value: SkillUserList) => void)[] = [];

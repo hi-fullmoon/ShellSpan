@@ -275,20 +275,67 @@ describe('terminalRegistry', () => {
         cursorX: controller.terminal.buffer.active.cursorX, cursorY: controller.terminal.buffer.active.cursorY},
     }});
     await act(async () => {await new Promise(resolve => setTimeout(resolve, 20));});
-    // Two rapid retries arrive before retry-1's microtask cleanup runs.
+    // Three rapid retries arrive before retry-1's microtask cleanup runs (matching MaxResizeRetries=3).
     callback?.({event: 'terminal-prompt-origin-request', id: 2, payload: {
       ...base, requestId: 'retry-2', requestIndex: 2,
       geometry: {columns: controller.terminal.cols + 10, rows: controller.terminal.rows,
         cursorX: controller.terminal.buffer.active.cursorX, cursorY: controller.terminal.buffer.active.cursorY},
     }});
     callback?.({event: 'terminal-prompt-origin-request', id: 3, payload: {
-      ...base, requestId: 'retry-3', requestIndex: 3, timeoutMs: 8000,
+      ...base, requestId: 'retry-3', requestIndex: 3,
+      geometry: {columns: controller.terminal.cols + 5, rows: controller.terminal.rows,
+        cursorX: controller.terminal.buffer.active.cursorX, cursorY: controller.terminal.buffer.active.cursorY},
+    }});
+    callback?.({event: 'terminal-prompt-origin-request', id: 4, payload: {
+      ...base, requestId: 'retry-4', requestIndex: 4, timeoutMs: 8000,
       geometry: {columns: controller.terminal.cols, rows: controller.terminal.rows,
         cursorX: controller.terminal.buffer.active.cursorX, cursorY: controller.terminal.buffer.active.cursorY},
     }});
     await vi.waitFor(() => expect(ipc.invokeRespondTerminalPromptOrigin).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(ipc.invokeRespondTerminalPromptOrigin).mock.calls[0][0].requestId).toBe('retry-3');
+    expect(vi.mocked(ipc.invokeRespondTerminalPromptOrigin).mock.calls[0][0].requestId).toBe('retry-4');
     controller.dispose();
+  });
+
+  it('skips IPC response when a newer requestIndex arrives right after terminal drain resolves', async () => {
+    const ipc = await import('@/lib/ipc/tauri');
+    vi.mocked(ipc.invokeRespondTerminalPromptOrigin).mockClear();
+    useTerminalStore.getState().addSession({sessionId: 'origin-post-drain', title: 'owned', host: 'local', port: 0, username: 'test', terminalSessionId: 'origin-post-drain-terminal', terminalGeneration: 12});
+    const controller = createController('origin-post-drain', {transportKind: 'windowsConPty', inputMode: 'native-inline', nativeDisplayBinding: {
+      protocol: 'shellspan.native-input', inputMode: 'native-inline', oscIdentifier: 1337,
+      enterPayload: 'SetUserVar=ShellSpanNativeInput=MQ==', exitPayload: 'SetUserVar=ShellSpanNativeInput=MA==',
+      unicodeVersion: '15-graphemes', unicodeScope: 'session', ownedReflowCursorLine: false,
+    }});
+    await controller.whenOutputReady();
+    await new Promise<void>(resolve => controller.terminal.write('PS> ', resolve));
+    const calls = vi.mocked(ipc.listenToTerminalPromptOrigin).mock.calls;
+    const callback = calls[calls.length - 1]?.[0];expect(callback).toBeDefined();
+    const geometry = {
+      columns: controller.terminal.cols, rows: controller.terminal.rows,
+      cursorX: controller.terminal.buffer.active.cursorX, cursorY: controller.terminal.buffer.active.cursorY,
+    };
+    const base = {sessionId: 'origin-post-drain', terminalSessionId: 'origin-post-drain-terminal', terminalGeneration: 12, timeoutMs: 2000, geometry};
+    const originalWrite = controller.terminal.write.bind(controller.terminal);
+    let injectedSuccessor = false;
+    const writeSpy = vi.spyOn(controller.terminal, 'write').mockImplementation((data, cb) => {
+      if (data === '' && cb && !injectedSuccessor) {
+        injectedSuccessor = true;
+        return originalWrite(data, () => {
+          cb();
+          // Arrive synchronously right after req1's drain callback cleared originWaitingRequest,
+          // before req1's await continuation runs.
+          callback?.({event: 'terminal-prompt-origin-request', id: 2, payload: {...base, requestId: 'post-drain-2', requestIndex: 2}});
+        });
+      }
+      return originalWrite(data, cb);
+    });
+    try {
+      callback?.({event: 'terminal-prompt-origin-request', id: 1, payload: {...base, requestId: 'post-drain-1', requestIndex: 1}});
+      await vi.waitFor(() => expect(ipc.invokeRespondTerminalPromptOrigin).toHaveBeenCalledTimes(1));
+      expect(vi.mocked(ipc.invokeRespondTerminalPromptOrigin).mock.calls[0][0].requestId).toBe('post-drain-2');
+    } finally {
+      writeSpy.mockRestore();
+      controller.dispose();
+    }
   });
 
   it('answers an in-flight pre-resize prompt origin request from the captured pre-resize snapshot after fit resizes xterm', async () => {
@@ -1962,6 +2009,21 @@ describe('findHttpLinksInLine', () => {
 
   it('ignores non-HTTP schemes', () => {
     expect(findHttpLinksInLine('javascript:alert(1) file:///tmp/test')).toEqual([]);
+  });
+
+  it('stops HTTP links before adjacent Chinese punctuation, CJK prose, and emojis', () => {
+    expect(
+      findHttpLinksInLine('访问 https://8.216.9.10:8443/bijie-report/（首次会提示证书不受信任）'),
+    ).toEqual([
+      { text: 'https://8.216.9.10:8443/bijie-report/', start: 4, end: 40 },
+    ]);
+
+    expect(
+      findHttpLinksInLine('打开 https://example.com/a，https://example.com/b🚀完成'),
+    ).toEqual([
+      { text: 'https://example.com/a', start: 4, end: 24 },
+      { text: 'https://example.com/b', start: 26, end: 46 },
+    ]);
   });
 
   it('maps links after wide cells to terminal columns', async () => {

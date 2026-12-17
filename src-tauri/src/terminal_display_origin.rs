@@ -209,6 +209,25 @@ impl DisplayOriginRegistry {
         Ok((request, receiver))
     }
 
+    #[cfg(any(windows, test))]
+    pub(crate) fn seed_initial_geometry(
+        &self,
+        binding: &DisplayOriginBinding,
+        cols: u32,
+        rows: u32,
+    ) {
+        let cols = cols.clamp(1, u16::MAX as u32) as u16;
+        let rows = rows.clamp(1, u16::MAX as u32) as u16;
+        if let Ok(mut sessions) = self.sessions.lock() {
+            if let Some(session) = sessions
+                .get_mut(&binding.session_id)
+                .filter(|s| s.binding == *binding)
+            {
+                session.latest_geometry.get_or_insert((cols, rows));
+            }
+        }
+    }
+
     pub(crate) fn notify_resize(&self, session_id: &str, cols: u32, rows: u32) {
         #[cfg(any(windows, test))]
         {
@@ -663,5 +682,40 @@ mod tests {
         assert_eq!(fresh_rx.recv().unwrap(), (vec![1; 24], false));
         registry.unbind(&binding);
         assert!(!registry.is_stale_geometry(&binding, &geometry()));
+    }
+
+    #[test]
+    fn seed_initial_geometry_tracks_pre_bind_resize_without_overwriting_newer_resizes() {
+        let registry = DisplayOriginRegistry::default();
+        let binding = registry.bind("ui", "terminal", 5).unwrap();
+        // Seeding reflects a resize already applied to the broker before bind() completed.
+        registry.seed_initial_geometry(&binding, 119, 49);
+        assert!(registry.is_stale_geometry(&binding, &geometry()));
+        let (stale_req, _stale_rx) = registry
+            .request(&binding, 1, geometry(), Duration::from_secs(8))
+            .unwrap();
+        assert_eq!(stale_req.timeout_ms, STALE_RESIZE_GRACE.as_millis() as u32);
+        registry.cancel(&binding, &stale_req.request_id);
+
+        // A live resize notification takes precedence over any later seed call.
+        registry.notify_resize("ui", 140, 55);
+        registry.seed_initial_geometry(&binding, 80, 24);
+        let latest = DisplayOriginGeometry {
+            columns: 140,
+            rows: 55,
+            cursor_x: 10,
+            cursor_y: 1,
+        };
+        assert!(!registry.is_stale_geometry(&binding, &latest));
+        let (fresh_req, _fresh_rx) = registry
+            .request(&binding, 2, latest, Duration::from_secs(8))
+            .unwrap();
+        assert_eq!(fresh_req.timeout_ms, 8_000);
+        registry.cancel(&binding, &fresh_req.request_id);
+
+        // A stale binding cannot seed a replacement session.
+        let replacement = registry.bind("ui", "terminal", 6).unwrap();
+        registry.seed_initial_geometry(&binding, 119, 49);
+        assert!(!registry.is_stale_geometry(&replacement, &geometry()));
     }
 }

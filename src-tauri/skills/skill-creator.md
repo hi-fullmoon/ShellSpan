@@ -15,7 +15,7 @@ Distill a verified, reusable workflow from the current conversation into a struc
 3. **Parameterize environment specifics**: Replace one-off hostnames, IP addresses, release versions, temporary directories, or container IDs with clear input parameters or explicit pre-execution confirmation items.
 4. **Scrub all secrets**: Never include passwords, API keys, tokens, private keys, certificates with private material, or credential-bearing URLs. Refer to existing environment variables, system keychain entries, or manual user steps instead.
 5. **Write a crisp trigger description**: Set `description` (<= 500 chars) to state clearly *when* the skill applies and *what* it does. Keep `name` as lowercase kebab-case (`a-z`, `0-9`, `-`, <= 64 chars).
-6. **Set invocation safety by risk**: Keep `userInvocable: true`. For high-risk procedures (production deployments, service restarts, database migrations, destructive cleanups), set `disableModelInvocation: true` by default so the skill runs only when the user explicitly invokes `/name`.
+6. **Set invocation mode appropriately**: Keep `userInvocable: true` and default to `disableModelInvocation: false`. Keep deployment and operational skills discoverable in `<skill_catalog>` and protect risky steps with explicit confirmation gates (`ask_user_question` / `request_user_action`) inside the instructions. Set `disableModelInvocation: true` only when the user explicitly requests manual `/name`-only triggering or for manual-only shortcuts/templates.
 
 ## Submit through `propose_skill`
 

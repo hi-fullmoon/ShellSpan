@@ -32,15 +32,12 @@
   --ai-text-muted: var(--muted-foreground);
   --ai-border-subtle: var(--border);
   --ai-accent: var(--primary);
-  --ai-shadow-dialog: var(--shadow-dialog);
   box-sizing: border-box;
   border: 0;
   border-radius: 10px;
   padding: 12px;
   background: var(--ai-menu);
-  box-shadow:
-    var(--ai-shadow-dialog),
-    0 0 0 0.5px var(--ai-border-subtle);
+  box-shadow: var(--ai-shadow-popover);
   color: var(--ai-text-secondary);
   font-size: 12px;
   line-height: 18px;
@@ -152,16 +149,14 @@
 .ai-completion-popup {
   border-radius: 10px;
   background: var(--popover);
-  box-shadow: var(--shadow-dialog);
+  box-shadow: var(--ai-shadow-popover);
 }
 
 .ai-remote-security-popover {
   border-radius: 10px;
   background: var(--popover);
   color: var(--popover-foreground);
-  box-shadow:
-    var(--shadow-dialog),
-    0 0 0 0.5px var(--ai-border-soft);
+  box-shadow: var(--ai-shadow-popover);
 }
 
 .ai-model-menu-cell [data-slot='ai-model-menu-value'] {

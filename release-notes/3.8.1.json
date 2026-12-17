@@ -1,0 +1,9 @@
+{
+  "version": "3.8.1",
+  "repository": "hi-fullmoon/ShellSpan",
+  "baseTag": "v3.8.0",
+  "baseSha": "e68de25ef13caec6afe347d23ff7218560a6d68a",
+  "headSha": "04be1d1f9b4590abff39f363a8829fc65c35edbf",
+  "qualityRunId": 50003985577,
+  "date": "2026-12-17"
+}

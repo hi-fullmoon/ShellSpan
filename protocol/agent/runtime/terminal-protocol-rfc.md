@@ -977,8 +977,7 @@ destination scope. Known network-capable commands and general-purpose runtimes
 are conservatively classified as `externalSideEffect` and
 subject to the current permission mode. Permission controls confirmation; it
 does not create network isolation or an exact destination scope.
-`requestApproval` MUST require confirmation for every native tool call.
-`scopedAutopilot` MAY automatically execute only ordinary `readOnly` effects;
+`plan` is read-only planning mode: it permits read-only workspace/host inspection and planning, and MUST block shell execution, file mutations, MCP calls, and subagent delegation. `requestApproval` is retained for legacy event replay (requiring confirmation for every native tool call when replayed), while UI selection and persisted defaults migrate `requestApproval` to `scopedAutopilot`. `scopedAutopilot` MAY automatically execute only ordinary `readOnly` effects;
 `sensitiveRead`, `stateChange`, `destructive`, and `externalSideEffect` effects
 MUST require confirmation. `operator` is full access: native calls, including
 remote commands, visible terminal input, and configured MCP tools, MUST NOT

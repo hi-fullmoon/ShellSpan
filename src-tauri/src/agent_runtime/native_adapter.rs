@@ -2981,6 +2981,109 @@ mod tests {
     include!("tests/native_adapter/core.rs");
 }
 
+const DISCOVERY_SSH_POOL_IDLE_TTL: std::time::Duration = std::time::Duration::from_secs(45);
+const DISCOVERY_SSH_POOL_CAPACITY: usize = 8;
+
+struct PooledDiscoverySsh {
+    session: ssh2::Session,
+    last_used: std::time::Instant,
+}
+
+#[derive(Default)]
+struct RemoteDiscoverySshPool {
+    entries: std::sync::Mutex<HashMap<crate::sftp_pool::ConnectionKey, PooledDiscoverySsh>>,
+}
+
+impl RemoteDiscoverySshPool {
+    fn global() -> &'static Self {
+        static POOL: std::sync::OnceLock<RemoteDiscoverySshPool> = std::sync::OnceLock::new();
+        POOL.get_or_init(RemoteDiscoverySshPool::default)
+    }
+
+    fn disconnect_in_background(evicted: Vec<PooledDiscoverySsh>) {
+        if evicted.is_empty() {
+            return;
+        }
+        let _ = std::thread::Builder::new()
+            .name("discovery-ssh-evict".to_string())
+            .spawn(move || {
+                for entry in evicted {
+                    let _ = entry.session.disconnect(None, "", None);
+                }
+            });
+    }
+
+    fn take(&self, key: &crate::sftp_pool::ConnectionKey) -> Option<ssh2::Session> {
+        let mut evicted = Vec::new();
+        let taken = {
+            let Ok(mut map) = self.entries.lock() else {
+                return None;
+            };
+            let expired: Vec<_> = map
+                .iter()
+                .filter(|(_, entry)| entry.last_used.elapsed() > DISCOVERY_SSH_POOL_IDLE_TTL)
+                .map(|(k, _)| k.clone())
+                .collect();
+            for expired_key in expired {
+                if let Some(entry) = map.remove(&expired_key) {
+                    evicted.push(entry);
+                }
+            }
+            map.remove(key).map(|entry| entry.session)
+        };
+        Self::disconnect_in_background(evicted);
+        taken
+    }
+
+    fn put(&self, key: crate::sftp_pool::ConnectionKey, session: ssh2::Session) {
+        let mut evicted = Vec::new();
+        {
+            let Ok(mut map) = self.entries.lock() else {
+                let _ = session.disconnect(None, "", None);
+                return;
+            };
+            let expired: Vec<_> = map
+                .iter()
+                .filter(|(_, entry)| entry.last_used.elapsed() > DISCOVERY_SSH_POOL_IDLE_TTL)
+                .map(|(k, _)| k.clone())
+                .collect();
+            for expired_key in expired {
+                if let Some(entry) = map.remove(&expired_key) {
+                    evicted.push(entry);
+                }
+            }
+            if !map.contains_key(&key) && map.len() >= DISCOVERY_SSH_POOL_CAPACITY {
+                if let Some(oldest_key) = map
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.last_used)
+                    .map(|(k, _)| k.clone())
+                {
+                    if let Some(entry) = map.remove(&oldest_key) {
+                        evicted.push(entry);
+                    }
+                }
+            }
+            if let Some(previous) = map.insert(
+                key,
+                PooledDiscoverySsh {
+                    session,
+                    last_used: std::time::Instant::now(),
+                },
+            ) {
+                evicted.push(previous);
+            }
+        }
+        Self::disconnect_in_background(evicted);
+    }
+}
+
+fn discovery_session_timeout_ms(deadline: std::time::Instant) -> u32 {
+    deadline
+        .saturating_duration_since(std::time::Instant::now())
+        .as_millis()
+        .clamp(1, 1000) as u32
+}
+
 pub(crate) fn list_remote_file_references(
     request: super::file_references::FileReferenceRequest,
     database: &Database,
@@ -2988,8 +3091,11 @@ pub(crate) fn list_remote_file_references(
     known_hosts: &std::path::Path,
 ) -> super::file_references::FileReferenceList {
     use super::{
-        file_references::{discover, FileReferenceList},
+        file_references::{
+            build_file_reference_list, cache, discover, query_parts, FileReferenceList, MAX_ENTRIES,
+        },
         native::scoped_read::*,
+        skills::SkillScope,
     };
     let Some(root) = request.target.root_path.as_deref() else {
         return FileReferenceList::failed("RootRequired");
@@ -3021,12 +3127,42 @@ pub(crate) fn list_remote_file_references(
     if let Err(e) = control.check() {
         return FileReferenceList::failed(e.to_string());
     }
+    let (directory, prefix) = match query_parts(&request.query) {
+        Ok(parts) => parts,
+        Err(e) => return FileReferenceList::failed(e.to_string()),
+    };
     if let Some((binding, policy)) = binding
         .as_ref()
         .and_then(|b| b.state.policy.as_ref().map(|p| (b, p)))
     {
         if !policy.contains(root) {
             return FileReferenceList::failed("SandboxWorkspaceMismatch");
+        }
+        let expected_root = root.trim_end_matches('/');
+        if let Some(expected) = request.expected_scope.as_ref() {
+            if expected.target != request.target
+                || expected.root != expected_root
+                || expected.root_identity != binding.digest
+            {
+                return FileReferenceList::failed("Drift");
+            }
+            match cache::peek_remote_entries(expected, directory, &control) {
+                Ok(Some(entries)) => {
+                    if binding.check(database, known_hosts).is_err() {
+                        return FileReferenceList::failed("SandboxPolicyChanged");
+                    }
+                    return build_file_reference_list(
+                        expected.clone(),
+                        directory,
+                        prefix,
+                        entries,
+                        &control,
+                    )
+                    .unwrap_or_else(|e| FileReferenceList::failed(e.to_string()));
+                }
+                Ok(None) => {}
+                Err(e) => return FileReferenceList::failed(e.to_string()),
+            }
         }
         let connection = match crate::remote_sandbox::AgentSftpConnection::connect(
             database,
@@ -3048,46 +3184,227 @@ pub(crate) fn list_remote_file_references(
         }
         return result;
     }
-    crate::connection::with_scoped_connection_io(
-        request.cancellation.clone(),
-        control.deadline,
-        || {
-            let connected =
-                match crate::connection::connect_sftp(&connection, None, Some(known_hosts)) {
-                    Ok(c) => c,
-                    Err(_) => return FileReferenceList::failed("Io"),
-                };
-            let connected = match connected.lock() {
-                Ok(c) => c,
-                Err(_) => return FileReferenceList::failed("Io"),
-            };
-            if let Err(e) = control.check() {
-                return FileReferenceList::failed(e.to_string());
+
+    if let Some(expected) = request.expected_scope.as_ref() {
+        if expected.target != request.target || expected.root != root {
+            return FileReferenceList::failed("Drift");
+        }
+        match cache::peek_remote_entries(expected, directory, &control) {
+            Ok(Some(entries)) => {
+                if binding
+                    .as_ref()
+                    .is_some_and(|b| b.check(database, known_hosts).is_err())
+                {
+                    return FileReferenceList::failed("SandboxPolicyChanged");
+                }
+                if super::connection_for_remote_target(&target, database, credentials).is_err() {
+                    return FileReferenceList::failed("Drift");
+                }
+                return build_file_reference_list(
+                    expected.clone(),
+                    directory,
+                    prefix,
+                    entries,
+                    &control,
+                )
+                .unwrap_or_else(|e| FileReferenceList::failed(e.to_string()));
             }
-            if binding
-                .as_ref()
-                .is_some_and(|b| b.check(database, known_hosts).is_err())
-            {
-                return FileReferenceList::failed("SandboxPolicyChanged");
+            Ok(None) => {}
+            Err(e) => return FileReferenceList::failed(e.to_string()),
+        }
+    }
+
+    let pool_key = crate::sftp_pool::connection_key(&connection);
+    let fetch_remote_once =
+        |expected_identity: Option<&str>| -> Result<(String, Vec<ScopedEntry>), String> {
+            control.check().map_err(|e| e.to_string())?;
+            // Reuse a dedicated lightweight SSH session for direct hosts (no unused SFTP subsystem).
+            if connection.jump_host.is_none() {
+                if let Some(session) = RemoteDiscoverySshPool::global().take(&pool_key) {
+                    session.set_timeout(discovery_session_timeout_ms(control.deadline));
+                    match RemoteScopedReader::list_paths_once(
+                        &session,
+                        root,
+                        expected_identity,
+                        directory,
+                        MAX_ENTRIES,
+                        &control,
+                    ) {
+                        Ok(result) => {
+                            if !control.cancellation.is_cancelled() {
+                                RemoteDiscoverySshPool::global().put(pool_key.clone(), session);
+                            }
+                            return Ok(result);
+                        }
+                        Err(ScopeReadError::Io) => {
+                            // Drop stale pooled connection without blocking on remote disconnect, then retry fresh.
+                            drop(session);
+                        }
+                        Err(e) => {
+                            if matches!(
+                                e,
+                                ScopeReadError::Absent
+                                    | ScopeReadError::Denied
+                                    | ScopeReadError::Drift
+                            ) && !control.cancellation.is_cancelled()
+                            {
+                                RemoteDiscoverySshPool::global().put(pool_key.clone(), session);
+                            } else {
+                                drop(session);
+                            }
+                            return Err(e.to_string());
+                        }
+                    }
+                }
+                control.check().map_err(|e| e.to_string())?;
+                let cancel_token = request.cancellation.clone();
+                let _guard = crate::connection::terminal_deadline::TerminalConnectionGuard::new(
+                    control.deadline,
+                    move || cancel_token.is_cancelled(),
+                );
+                let (session, _) = crate::connection::connect_ssh_session_with_abort(
+                    &connection,
+                    Some(known_hosts),
+                    None,
+                )
+                .map_err(|_| {
+                    control
+                        .check()
+                        .err()
+                        .map_or_else(|| "Io".to_string(), |e| e.to_string())
+                })?;
+                control.check().map_err(|e| e.to_string())?;
+                if binding
+                    .as_ref()
+                    .is_some_and(|b| b.check(database, known_hosts).is_err())
+                {
+                    return Err("SandboxPolicyChanged".into());
+                }
+                session.set_timeout(discovery_session_timeout_ms(control.deadline));
+                let result = RemoteScopedReader::list_paths_once(
+                    &session,
+                    root,
+                    expected_identity,
+                    directory,
+                    MAX_ENTRIES,
+                    &control,
+                );
+                let keep_pooled = result.as_ref().is_ok()
+                    || matches!(
+                        result.as_ref().err(),
+                        Some(
+                            ScopeReadError::Absent | ScopeReadError::Denied | ScopeReadError::Drift
+                        )
+                    );
+                if keep_pooled
+                    && !control.cancellation.is_cancelled()
+                    && crate::connection::terminal_deadline::complete().is_ok()
+                {
+                    RemoteDiscoverySshPool::global().put(pool_key.clone(), session);
+                }
+                return result.map_err(|e| e.to_string());
             }
-            connected.session.set_timeout(
-                control
-                    .deadline
-                    .saturating_duration_since(std::time::Instant::now())
-                    .as_millis()
-                    .clamp(1, 1000) as u32,
-            );
-            let reader = match RemoteScopedReader::open(&connected.session, &connected.sftp, root) {
-                Ok(r) => r,
-                Err(e) => return FileReferenceList::failed(e.to_string()),
-            };
-            let result = discover(&reader, &request);
-            if super::connection_for_remote_target(&target, database, credentials).is_err() {
-                return FileReferenceList::failed("Drift");
+
+            crate::connection::with_scoped_connection_io(
+                request.cancellation.clone(),
+                control.deadline,
+                || {
+                    let (session, _jump) = crate::connection::connect_ssh_session_with_abort(
+                        &connection,
+                        Some(known_hosts),
+                        None,
+                    )
+                    .map_err(|_| {
+                        control
+                            .check()
+                            .err()
+                            .map_or_else(|| "Io".to_string(), |e| e.to_string())
+                    })?;
+                    control.check().map_err(|e| e.to_string())?;
+                    if binding
+                        .as_ref()
+                        .is_some_and(|b| b.check(database, known_hosts).is_err())
+                    {
+                        return Err("SandboxPolicyChanged".into());
+                    }
+                    session.set_timeout(discovery_session_timeout_ms(control.deadline));
+                    RemoteScopedReader::list_paths_once(
+                        &session,
+                        root,
+                        expected_identity,
+                        directory,
+                        MAX_ENTRIES,
+                        &control,
+                    )
+                    .map_err(|e| e.to_string())
+                },
+            )
+        };
+
+    if let Some(expected) = request.expected_scope.as_ref() {
+        let mut custom_error: Option<String> = None;
+        let entries = match cache::remote_entries_with(expected, directory, &control, || {
+            match fetch_remote_once(Some(expected.root_identity.as_str())) {
+                Ok((identity, entries)) => {
+                    if identity != expected.root_identity {
+                        return Err(ScopeReadError::Drift);
+                    }
+                    Ok(entries)
+                }
+                Err(code) => match code.as_str() {
+                    "Absent" => Err(ScopeReadError::Absent),
+                    "Unavailable" => Err(ScopeReadError::Unavailable),
+                    "Denied" => Err(ScopeReadError::Denied),
+                    "Io" => Err(ScopeReadError::Io),
+                    "Drift" => Err(ScopeReadError::Drift),
+                    "Cancelled" => Err(ScopeReadError::Cancelled),
+                    "Limit" => Err(ScopeReadError::Limit),
+                    _ => {
+                        custom_error = Some(code);
+                        Err(ScopeReadError::Unavailable)
+                    }
+                },
             }
-            result
-        },
-    )
+        }) {
+            Ok(entries) => entries,
+            Err(e) => {
+                return FileReferenceList::failed(custom_error.unwrap_or_else(|| e.to_string()));
+            }
+        };
+        if binding
+            .as_ref()
+            .is_some_and(|b| b.check(database, known_hosts).is_err())
+        {
+            return FileReferenceList::failed("SandboxPolicyChanged");
+        }
+        if super::connection_for_remote_target(&target, database, credentials).is_err() {
+            return FileReferenceList::failed("Drift");
+        }
+        return build_file_reference_list(expected.clone(), directory, prefix, entries, &control)
+            .unwrap_or_else(|e| FileReferenceList::failed(e.to_string()));
+    }
+
+    let (identity, entries) = match fetch_remote_once(None) {
+        Ok(result) => result,
+        Err(code) => return FileReferenceList::failed(code),
+    };
+    if binding
+        .as_ref()
+        .is_some_and(|b| b.check(database, known_hosts).is_err())
+    {
+        return FileReferenceList::failed("SandboxPolicyChanged");
+    }
+    if super::connection_for_remote_target(&target, database, credentials).is_err() {
+        return FileReferenceList::failed("Drift");
+    }
+    let scope = SkillScope {
+        target: request.target.clone(),
+        root: root.into(),
+        root_identity: identity,
+    };
+    cache::store_remote_entries(&scope, directory, &entries);
+    build_file_reference_list(scope, directory, prefix, entries, &control)
+        .unwrap_or_else(|e| FileReferenceList::failed(e.to_string()))
 }
 
 pub(crate) fn read_remote_skills(
@@ -3334,6 +3651,131 @@ mod host_memory_tests {
 #[cfg(test)]
 mod skill_sftp_tests {
     include!("tests/native_adapter/skill_sftp.rs");
+}
+
+#[cfg(test)]
+mod file_reference_precache_tests {
+    use super::*;
+    use crate::agent_runtime::{
+        file_references::{cache, FileReferenceRequest, TIMEOUT},
+        native::scoped_read::ScopedEntry,
+        skills::SkillScope,
+    };
+    use crate::models::{ProfileAuthMethod, ProfileRow};
+
+    #[test]
+    fn list_remote_file_references_serves_warm_cache_before_ssh_and_fails_closed_on_drift() {
+        cache::clear_remote_cache();
+        let dir = tempfile::tempdir().unwrap();
+        let database = Database::open(&dir.path().join("test.db")).unwrap();
+        let credentials = CredentialManager::in_memory_for_tests();
+        credentials
+            .store_profile_password("prof-remote", "secret")
+            .unwrap();
+        database
+            .insert_profile(&ProfileRow {
+                id: "prof-remote".into(),
+                name: "Cached Host".into(),
+                host: "127.0.0.1".into(),
+                port: 1,
+                username: "root".into(),
+                auth_method: ProfileAuthMethod::Password,
+                keychain_key_id: None,
+                jump_host_config: None,
+                organization_json: None,
+                created_at: 1,
+                updated_at: 1,
+            })
+            .unwrap();
+        let known_hosts = dir.path().join("known_hosts");
+        let target = AgentSessionTarget {
+            kind: "remote".into(),
+            target_id: "remote-1".into(),
+            session_id: "term-1".into(),
+            label: Some("Cached Host".into()),
+            profile_id: Some("prof-remote".into()),
+            host: Some("127.0.0.1".into()),
+            port: Some(1),
+            username: Some("root".into()),
+            cwd: None,
+            root_path: Some("/root".into()),
+            local_root: None,
+            local_sandbox_required: None,
+            remote_sandbox_required: None,
+        };
+        let scope = SkillScope {
+            target: target.clone(),
+            root: "/root".into(),
+            root_identity: "1:99".into(),
+        };
+        cache::store_remote_entries(
+            &scope,
+            "",
+            &[
+                ScopedEntry {
+                    name: "poem.txt".into(),
+                    directory: false,
+                    file: true,
+                },
+                ScopedEntry {
+                    name: "notes.md".into(),
+                    directory: false,
+                    file: true,
+                },
+            ],
+        );
+
+        let result = list_remote_file_references(
+            FileReferenceRequest {
+                target: target.clone(),
+                expected_scope: Some(scope.clone()),
+                query: "po".into(),
+                cancellation: CancellationToken::new(),
+                deadline: std::time::Instant::now() + TIMEOUT,
+            },
+            &database,
+            &credentials,
+            &known_hosts,
+        );
+        assert_eq!(result.status, "ready");
+        assert_eq!(result.entries.len(), 1);
+        assert_eq!(result.entries[0].path, "poem.txt");
+
+        let mut drifted_scope = scope.clone();
+        drifted_scope.root = "/other".into();
+        let drifted = list_remote_file_references(
+            FileReferenceRequest {
+                target: target.clone(),
+                expected_scope: Some(drifted_scope),
+                query: "po".into(),
+                cancellation: CancellationToken::new(),
+                deadline: std::time::Instant::now() + TIMEOUT,
+            },
+            &database,
+            &credentials,
+            &known_hosts,
+        );
+        assert_eq!(drifted.code.as_deref(), Some("Drift"));
+
+        database.delete_profile("prof-remote").unwrap();
+        let missing_profile = list_remote_file_references(
+            FileReferenceRequest {
+                target,
+                expected_scope: Some(scope),
+                query: "po".into(),
+                cancellation: CancellationToken::new(),
+                deadline: std::time::Instant::now() + TIMEOUT,
+            },
+            &database,
+            &credentials,
+            &known_hosts,
+        );
+        assert!(matches!(
+            missing_profile.code.as_deref(),
+            Some("Drift" | "SandboxPolicyChanged")
+        ));
+        cache::clear_remote_cache();
+    }
 }
 
 #[cfg(test)]

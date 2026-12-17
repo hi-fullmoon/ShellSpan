@@ -27,6 +27,7 @@ type MarkdownBlockKind = 'list' | 'quote' | 'indentedCode' | 'other';
 
 interface MarkdownLine {
   complete: boolean;
+  start: number;
   end: number;
   text: string;
 }
@@ -40,12 +41,176 @@ function markdownLines(content: string): MarkdownLine[] {
     const textEnd = newline === -1 ? end : newline;
     lines.push({
       complete: newline !== -1,
+      start,
       end,
       text: content.slice(start, textEnd).replace(/\r$/, ''),
     });
     start = end;
   }
   return lines;
+}
+
+const MARKDOWN_FENCE_LANGUAGES = new Set(['markdown', 'md', 'mdx', 'mdown', 'mkd', 'mkdn']);
+
+interface ParsedFenceLine {
+  indentLength: number;
+  marker: '`' | '~';
+  length: number;
+  language: string;
+  isClosing: boolean;
+  isOpening: boolean;
+}
+
+function parseFenceLine(line: string): ParsedFenceLine | null {
+  const match = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!match) return null;
+  const [, indent, run, trailing] = match;
+  const marker = run[0] as '`' | '~';
+  const trimmed = trailing.trim();
+  const isClosing = trimmed === '';
+  // CommonMark §4.5: backtick info strings cannot contain backticks.
+  const isOpening = marker === '~' || !trailing.includes('`');
+  const language = isOpening && !isClosing
+    ? (trimmed.split(/\s+/, 1)[0]?.toLowerCase() ?? '')
+    : '';
+  return {
+    indentLength: indent.length,
+    marker,
+    length: run.length,
+    language,
+    isClosing,
+    isOpening,
+  };
+}
+
+/**
+ * Upgrades outer Markdown fenced code blocks (```markdown / ```md / etc.) to a
+ * longer fence when they wrap inner language-labelled same-marker fences
+ * (such as ```sh ... ```) and have a matching outer closing fence.
+ *
+ * Unlabelled inner fences and unclosed blocks are intentionally left untouched
+ * so ordinary prose after a closed block is never swallowed.
+ */
+export function normalizeNestedMarkdownFences(content: string): string {
+  if (!content || (!content.includes('```') && !content.includes('~~~'))) return content;
+
+  const lines = markdownLines(content);
+  const replacements: Array<{ start: number; end: number; value: string }> = [];
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const outer = parseFenceLine(lines[index].text);
+    if (!outer || !outer.isOpening) continue;
+
+    if (!MARKDOWN_FENCE_LANGUAGES.has(outer.language)) {
+      for (let scan = index + 1; scan < lines.length; scan += 1) {
+        const candidate = parseFenceLine(lines[scan].text);
+        if (candidate && candidate.isClosing && candidate.marker === outer.marker && candidate.length >= outer.length) {
+          index = scan;
+          break;
+        }
+        if (scan === lines.length - 1) index = scan;
+      }
+      continue;
+    }
+
+    const nestedStack: Array<{ length: number; isMarkdown: boolean; hasBodyLine: boolean }> = [];
+    let maxNestedRun = 0;
+    let hadConflictNestedFence = false;
+    let closeIndex = -1;
+    let closeFenceLength = 0;
+    let closeIndentLength = 0;
+    let commonMarkCloseIndex = -1;
+
+    for (let scan = index + 1; scan < lines.length; scan += 1) {
+      const candidate = parseFenceLine(lines[scan].text);
+      if (candidate && candidate.marker === outer.marker) {
+        if (commonMarkCloseIndex === -1 && candidate.isClosing && candidate.length >= outer.length) {
+          commonMarkCloseIndex = scan;
+        }
+        if (candidate.isClosing) {
+          if (nestedStack.length > 0) {
+            const top = nestedStack[nestedStack.length - 1];
+            if (candidate.length >= top.length) {
+              nestedStack.pop();
+              if (!top.hasBodyLine) {
+                if (nestedStack.length === 0 && candidate.length >= outer.length) {
+                  closeIndex = scan;
+                  closeFenceLength = candidate.length;
+                  closeIndentLength = candidate.indentLength;
+                  break;
+                }
+              } else {
+                const runLength = Math.max(top.length, candidate.length);
+                if (runLength >= outer.length) {
+                  hadConflictNestedFence = true;
+                  maxNestedRun = Math.max(maxNestedRun, runLength);
+                }
+              }
+            } else {
+              top.hasBodyLine = true;
+            }
+          } else if (candidate.length >= outer.length) {
+            closeIndex = scan;
+            closeFenceLength = candidate.length;
+            closeIndentLength = candidate.indentLength;
+            break;
+          }
+          continue;
+        }
+
+        if (candidate.isOpening) {
+          const canNest = nestedStack.length === 0 || nestedStack[nestedStack.length - 1].isMarkdown;
+          if (canNest) {
+            if (nestedStack.length > 0) {
+              nestedStack[nestedStack.length - 1].hasBodyLine = true;
+            }
+            nestedStack.push({
+              length: candidate.length,
+              isMarkdown: MARKDOWN_FENCE_LANGUAGES.has(candidate.language),
+              hasBodyLine: false,
+            });
+          } else {
+            nestedStack[nestedStack.length - 1].hasBodyLine = true;
+          }
+          continue;
+        }
+      }
+
+      if (nestedStack.length > 0) {
+        nestedStack[nestedStack.length - 1].hasBodyLine = true;
+      }
+    }
+
+    if (closeIndex !== -1) {
+      if (hadConflictNestedFence && maxNestedRun >= outer.length) {
+        const targetLength = maxNestedRun + 1;
+        const openStart = lines[index].start + outer.indentLength;
+        const closeStart = lines[closeIndex].start + closeIndentLength;
+        replacements.push(
+          { start: openStart, end: openStart + outer.length, value: outer.marker.repeat(targetLength) },
+          {
+            start: closeStart,
+            end: closeStart + closeFenceLength,
+            value: outer.marker.repeat(Math.max(closeFenceLength, targetLength)),
+          },
+        );
+      }
+      index = closeIndex;
+    } else {
+      index = commonMarkCloseIndex !== -1 ? commonMarkCloseIndex : lines.length - 1;
+    }
+  }
+
+  if (replacements.length === 0) return content;
+
+  let result = '';
+  let cursor = 0;
+  for (const replacement of replacements) {
+    result += content.slice(cursor, replacement.start) + replacement.value;
+    cursor = replacement.end;
+  }
+  result += content.slice(cursor);
+  return result;
 }
 
 function blockKind(line: string): MarkdownBlockKind {

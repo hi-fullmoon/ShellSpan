@@ -198,7 +198,7 @@ sequenceDiagram
 * **复用范式**：与 [skill_proposals.rs](../../src-tauri/src/agent_runtime/skill_proposals.rs) 保持一致的生命周期（`requested` -> `resolved` / `cancelled`）。
 * **支持草稿类型（v1）**：
   * `connection_profile` -> 预填 [connection-form-drawer.tsx](../../src/components/workbench/connection-form-drawer.tsx)（仅预填 `name/host/port/username/group/tags/jumpHost`，**禁止预填密码/私钥字段**）。
-  * `port_forward` -> 预填 [port-forward-dialog.tsx](../../src/components/workbench/port-forward-dialog.tsx)（`profileId`, `direction`, `localHost`, `localPort`, `remoteHost`, `remotePort`, `autoStart`）。
+  * `port_forward` -> 预填 [port-forward-panel.tsx](../../src/components/workbench/port-forward-panel.tsx)（`profileId`, `direction`, `localHost`, `localPort`, `remoteHost`, `remotePort`, `autoStart`）。
   * `sandbox_policy` / `sudo_policy`（Phase 2）-> 预填对应策略弹窗，禁止静默放宽权限。
 
 ---
@@ -342,7 +342,7 @@ export interface AppActionDispatchContext {
   * 新增 `src/lib/app-actions/`（`types.ts`、`registry.ts`、`dedupe.ts`、`adapters.ts`）。
   * 更新 [tauri.ts](../../src/lib/ipc/tauri.ts)：增加 `invokeAckAppAction`、`invokeResolveAppProposal` 与事件类型定义。
   * 在 AI 会话控制器（[use-ai-session-controller.ts](../../src/components/ai/workspace/use-ai-session-controller.ts)）接入实时 `app_action/dispatched` 派发（历史回放跳过自动执行）。
-  * 新增消息内 `AppActionCard` 组件（遵循 `AGENTS.md` 紧凑卡片 `size="sm"`、`radius="compact"`、`variant="outline"`、`gap-1` 图标间距规范）与提案草稿打开桥接（接入 `connection-form-drawer.tsx`、`port-forward-dialog.tsx` 预填模式）。
+  * 新增消息内 `AppActionCard` 组件（遵循 `AGENTS.md` 紧凑卡片 `size="sm"`、`radius="compact"`、`variant="outline"`、`gap-1` 图标间距规范）与提案草稿打开桥接（接入 `connection-form-drawer.tsx`、`port-forward-panel.tsx` 预填模式）。
   * 同步更新 [zh-CN.ts](../../src/locales/zh-CN.ts) 与 [en-US.ts](../../src/locales/en-US.ts)。
 
 **Phase 1 验收场景**：

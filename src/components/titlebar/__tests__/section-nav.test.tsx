@@ -74,13 +74,19 @@ describe('SectionNav', () => {
     const workbench = screen.getByRole('button', { name: 'section.workbench' });
     const terminal = screen.getByRole('button', { name: 'section.terminal' });
 
-    expect(workbench).toHaveClass('bg-app-surface-muted', 'font-medium');
+    expect(workbench).toHaveClass(
+      'bg-[color-mix(in_srgb,var(--app-surface-muted)_95%,var(--app-text))]',
+      'font-medium',
+    );
     expect(terminal).toHaveClass('font-normal');
     expect(workbench.querySelector('span')).toHaveClass('after:font-medium');
 
     fireEvent.click(terminal, { detail: 0 });
 
-    expect(terminal).toHaveClass('bg-app-surface-muted', 'font-medium');
+    expect(terminal).toHaveClass(
+      'bg-[color-mix(in_srgb,var(--app-surface-muted)_95%,var(--app-text))]',
+      'font-medium',
+    );
     expect(workbench).toHaveClass('font-normal');
   });
 

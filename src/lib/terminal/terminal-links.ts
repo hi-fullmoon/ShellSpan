@@ -3,9 +3,13 @@ import type { TerminalSession } from '@/stores/terminalStore';
 import { getPlatform, type Platform } from '@/lib/platform';
 import { isAbsoluteTerminalPath, openTerminalSftpPath } from '@/lib/terminal/terminal-current-directory';
 import { invokeRevealPath } from '@/lib/ipc/tauri';
+import { AUTOLINK_NON_ASCII_BOUNDARY_SOURCE } from '@/lib/markdown-autolink';
 import { parsePosixPath, parentPosixPath } from '@/lib/path-utils';
 
-const URL_PATTERN = /https?:\/\/[^\s<>"']+/gi;
+const URL_PATTERN = new RegExp(
+  `https?:\\/\\/(?:[^\\s<>"'\`\\u0080-\\u{10FFFF}]|(?!${AUTOLINK_NON_ASCII_BOUNDARY_SOURCE})[\\u0080-\\uFFFF])+`,
+  'giu',
+);
 const ABSOLUTE_PATH = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/;
 const UNC_PATH = /^[\\/]{2}/;
 const PATH_PATTERN = /(?:^|[\s("'\x60[=])((?:(?:[A-Za-z]:[\\/]|\/|\\\\)[^\s"'\x60<>()\[\]]+|[^\s"'\x60<>()\[\]:]+:\d+(?::\d+)?))/g;

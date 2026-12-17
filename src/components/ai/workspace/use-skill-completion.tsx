@@ -2,7 +2,6 @@ import { useEffect, useId, useMemo, useReducer, useRef, useState } from 'react';
 import { BookOpenIcon, TriangleAlertIcon } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { AiMentionPanel } from './ai-mention-panel';
-import { EmptyState } from '@/components/ui/empty-state';
 import { Spinner } from '@/components/ui/spinner';
 import { useI18n } from '@/hooks/useI18n';
 import type { ComposerEditorHandle } from './ai-composer-editor';
@@ -99,15 +98,16 @@ export function useSkillCompletion({ text, update, query, scopeKey, disabled, ed
       }
     });
   };
+  const empty = Boolean(result && !loading && !error && result.status !== 'unavailable' && entries.length === 0);
   const panel = open ? <div className="flex h-full min-h-0 w-full min-w-0 flex-col" data-skill-completion="">
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div role="status" aria-live="polite" className="shrink-0 px-2 pt-2 empty:hidden">
         {(error || result?.status === 'unavailable') && <AiErrorNotice title={t('ai.workspace.recovery.title')}>{t('ai.workspace.skills.unavailable')}</AiErrorNotice>}
         {result?.status === 'stale' && <AiSkillStaleNotice />}
-        {result && !loading && result.status !== 'unavailable' && entries.length === 0 && <EmptyState title={t('ai.workspace.skills.noMatch')} />}
       </div>
-      <AiMentionPanel id={id} label={t('ai.workspace.skills.title')} index={index} onIndexChange={setIndex} empty={false}
-        groups={[{ label: t('ai.workspace.skills.title'), showEmptyLabel: true,
+      <AiMentionPanel id={id} label={t('ai.workspace.skills.title')} index={index} onIndexChange={setIndex}
+        empty={empty} emptyLabel={t('ai.workspace.skills.noMatch')}
+        groups={[{ label: t('ai.workspace.skills.title'), showEmptyLabel: loading,
           notice: loading ? <span className="flex items-center gap-1"><Spinner />{t('ai.workspace.skills.loading')}</span> : undefined,
           options: entries.map(skill => ({
           key: `skill:${skill.name}`,

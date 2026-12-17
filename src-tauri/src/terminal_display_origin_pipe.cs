@@ -79,11 +79,11 @@ namespace ShellSpan.Display {
             return false;
         }
         internal static bool ValidateResizedObservation(int originalColumns,int originalX,int originalY,int observedX,int observedY,int[] widths,bool wrapPending){
-            if(widths==null)return false;
+            if(widths==null||observedX!=originalX||observedY!=originalY)return false;
             int reproduced=Column(widths,originalColumns);
             return wrapPending
                 ?(originalX==originalColumns-1&&reproduced==0&&widths.Length>0)
-                :(observedX==originalX&&observedY==originalY&&reproduced==originalX);
+                :(reproduced==originalX);
         }
         void DetachProvider(){
             if(Thread.CurrentThread.ManagedThreadId!=editorThread||providerField==null||installedProvider==null)return;
