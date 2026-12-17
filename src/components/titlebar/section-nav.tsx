@@ -45,7 +45,7 @@ const NavItem: React.FC<NavItemProps> = ({ section, label, icon: Icon }) => {
       className={cn(
         'flex min-h-7 min-w-20 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-normal transition-colors',
         active
-          ? 'bg-app-surface-muted text-app-text font-medium'
+          ? 'bg-[color-mix(in_srgb,var(--app-surface-muted)_95%,var(--app-text))] text-app-text font-medium dark:bg-app-tab-active'
           : 'text-app-text-soft hover:bg-accent hover:text-app-text',
       )}
     >
