@@ -1305,4 +1305,47 @@ describe('AiConversationNodeList', () => {
     expect(getComputedStyle(main).fontSize).toBe(getComputedStyle(summary).fontSize);
     expect(getComputedStyle(main).lineHeight).toBe(getComputedStyle(summary).lineHeight);
   });
+
+  it('localizes machine-generated approval markers and hides opaque internal terminal UUIDs', async () => {
+    await initI18n('zh-CN');
+    const expiredInternal: AiConversationNodeOf<'approvalMarker'> = {
+      kind: 'approvalMarker',
+      key: 'approval:internal-uuid',
+      sourceKind: 'agent',
+      sessionId: 'session-1',
+      turnId: 'turn-1',
+      stepId: 'step-1',
+      approvalId: 'approval-1',
+      requestId: 'request-1',
+      callId: 'call-1',
+      status: 'expired',
+      risk: 'sensitiveRead',
+      prompt: 'Allow search_text on terminal-93323d4c-62dc-4960-a227-bb46c5112233 for Session task task-1 / turn turn-1 / step step-1?\n\nNative effect: SensitiveRead',
+      reason: 'Approval expired',
+      expiresAtUnixMs: null,
+      firstSeq: 1,
+      lastSeq: 1,
+      timestamp: '2026-12-17T00:00:00Z',
+    };
+    const rejectedNamedHost: AiConversationNodeOf<'approvalMarker'> = {
+      ...expiredInternal,
+      key: 'approval:named-host',
+      approvalId: 'approval-2',
+      status: 'rejected',
+      prompt: 'Allow exec_command on remote-web-01 for Session task task-1?',
+      reason: null,
+    };
+
+    const { container } = render(
+      <AiConversationNodeList nodes={[expiredInternal, rejectedNamedHost]} />,
+    );
+    const notices = container.querySelectorAll('.ai-transcript-notice');
+    expect(notices).toHaveLength(2);
+    expect(notices[0].textContent).toContain('批准请求已过期');
+    expect(notices[0].textContent).toContain('搜索文件名或文件内容');
+    expect(notices[0].textContent).not.toContain('search_text');
+    expect(notices[0].textContent).not.toContain('terminal-93323d4c');
+    expect(notices[1].textContent).toContain('已拒绝');
+    expect(notices[1].textContent).toContain('运行命令 · remote-web-01');
+  });
 });
