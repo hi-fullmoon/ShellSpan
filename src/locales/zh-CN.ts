@@ -291,7 +291,7 @@ export default {
   'ai.workspace.skillProposal.field.name': '技能名称',
   'ai.workspace.skillProposal.field.description': '触发描述',
   'ai.workspace.skillProposal.field.instructions': '技能正文（Markdown）',
-  'ai.workspace.skillProposal.field.manualOnly': '仅手动 /name 触发（高危部署推荐）',
+  'ai.workspace.skillProposal.field.manualOnly': '仅手动 /name 触发（不参与自动匹配）',
   'ai.workspace.skillProposal.field.userInvocable': '在 / 选单中可见',
   'ai.workspace.skillProposal.tab.edit': '编辑',
   'ai.workspace.skillProposal.tab.diff': 'Diff 对比',

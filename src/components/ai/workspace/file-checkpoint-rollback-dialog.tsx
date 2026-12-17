@@ -477,7 +477,7 @@ export function FileCheckpointRollbackDialog({
                 )}
               </div>
               <ScrollArea className="min-h-0 flex-1">
-                <div className="flex flex-col gap-1 px-2.5 py-2 group-data-[has-overflow-y]/scroll-area:pr-4">
+                <div className="flex min-h-full flex-col gap-1 px-2.5 py-2 group-data-[has-overflow-y]/scroll-area:pr-4">
                   {loading && checkpoints.length === 0 ? (
                     <p className="p-3 text-center text-xs text-muted-foreground">
                       {t('ai.checkpointRollback.loading')}

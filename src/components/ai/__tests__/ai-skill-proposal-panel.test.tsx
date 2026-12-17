@@ -144,6 +144,12 @@ describe('AiSkillProposalSeat', () => {
     const editor = dialog.querySelector('textarea[id^="skill-proposal-body"]');
     expect(editor).toHaveClass('min-h-48', 'flex-1', 'basis-0', 'resize-none', 'font-mono', 'text-sm', 'leading-6');
     expect(editor).not.toHaveAttribute('rows');
+    expect(
+      within(dialog).getByRole('checkbox', {
+        name: 'Manual /name invocation only (excluded from automatic matching)',
+      }),
+    ).toBeVisible();
+    expect(dialog.textContent).not.toContain('recommended for risky deploys');
   });
 
   it('blocks saving when redaction issue is present and supports revision request & cancel', async () => {

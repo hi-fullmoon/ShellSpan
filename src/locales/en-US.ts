@@ -291,7 +291,7 @@ export default {
   'ai.workspace.skillProposal.field.name': 'Skill name',
   'ai.workspace.skillProposal.field.description': 'Trigger description',
   'ai.workspace.skillProposal.field.instructions': 'Skill instructions (Markdown)',
-  'ai.workspace.skillProposal.field.manualOnly': 'Manual /name invocation only (recommended for risky deploys)',
+  'ai.workspace.skillProposal.field.manualOnly': 'Manual /name invocation only (excluded from automatic matching)',
   'ai.workspace.skillProposal.field.userInvocable': 'Show in / completion menu',
   'ai.workspace.skillProposal.tab.edit': 'Edit',
   'ai.workspace.skillProposal.tab.diff': 'Diff',

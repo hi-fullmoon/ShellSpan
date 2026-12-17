@@ -2,8 +2,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDownIcon, ChevronRightIcon, SearchIcon } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
+import { EmptyState } from '@/components/ui/empty-state';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { Separator } from '@/components/ui/separator';
+import { cn } from '@/lib/utils';
 import { AiControlTooltip } from '../ai-control-tooltip';
 import { invokeResolveAiSelection, isTauriRuntime } from '@/lib/ipc/tauri';
 import { modelDefinitionOf, useResolvedModel } from '@/lib/ai/provider-contract';
@@ -304,7 +306,7 @@ export function AiComposerModelSelector({
           </>
         )}
         <div ref={listRef} data-slot="ai-model-menu-scroll" className="min-h-0 flex-auto overflow-x-hidden overflow-y-auto">
-          <div data-slot="ai-model-menu-body" className="p-[3px]">
+          <div data-slot="ai-model-menu-body" className={cn('p-[3px]', pane === 'model' && filteredGroups.length === 0 && 'flex min-h-full flex-col')}>
           {(routeStatus==='error'||selectionError||(routeSnapshot && !resolved)) && <DropdownMenuGroup><DropdownMenuLabel role="status">{aiErrorMessage((routeStatus==='error' ? routeError : selectionError) ?? t('settings.ai.capabilitiesLoading'), t)}</DropdownMenuLabel></DropdownMenuGroup>}
           {pane === 'root' && (
             <DropdownMenuGroup>
@@ -338,9 +340,9 @@ export function AiComposerModelSelector({
           )}
 
           {pane === 'model' && filteredGroups.length === 0 && (
-            <p role="status" className="px-2 py-6 text-center text-sm text-muted-foreground">
-              {t('ai.workspace.model.noResults')}
-            </p>
+            <div role="status" className="flex min-h-0 flex-1 items-center justify-center">
+              <EmptyState size="sm" title={t('ai.workspace.model.noResults')} />
+            </div>
           )}
           {pane === 'model' && filteredGroups.map((group) => (
             <DropdownMenuGroup key={group.id}>

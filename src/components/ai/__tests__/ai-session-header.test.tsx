@@ -108,6 +108,11 @@ describe('AiSessionHeader', () => {
         <AiArtifactDetails sessionId="fixture" node={null} load={vi.fn()} onBack={onBack} onClose={onClose} />
       ));
       const header = container.querySelector<HTMLElement>('.ai-route-header')!;
+      if (page === 'history') {
+        const list = container.querySelector<HTMLElement>('.ai-session-browser-list');
+        expect(list).toHaveClass('flex', 'min-h-full', 'flex-col');
+        expect(list?.querySelector('[data-slot="panel-empty-state"]')).toHaveClass('min-h-0', 'flex-1', 'items-center', 'justify-center');
+      }
       const headerButtons = within(header).getAllByRole('button');
       expect(headerButtons).toHaveLength(page === 'history' ? 3 : 2);
       for (const button of headerButtons) {

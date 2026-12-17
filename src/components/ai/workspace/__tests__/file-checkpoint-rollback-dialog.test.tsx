@@ -523,10 +523,13 @@ describe('FileCheckpointRollbackDialog', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'ai.checkpointRollback.confirmConflictOverwrite' }));
     await waitFor(() => expect(showError).toHaveBeenCalledWith('ai.error.checkpointManualEditConflict'));
 
-    // Refreshing into an empty list keeps the dialog open and shows empty state.
+    // Refreshing into an empty list keeps the dialog open and shows centered empty states in both panes.
     fireEvent.click(screen.getByRole('button', { name: 'ai.checkpointRollback.refresh' }));
-    const emptyStates = await screen.findAllByText('ai.checkpointRollback.empty');
-    expect(emptyStates.length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.getAllByText('ai.checkpointRollback.empty')).toHaveLength(2));
+    const emptyStates = screen.getAllByText('ai.checkpointRollback.empty');
+    const leftEmptyState = emptyStates[0].closest('[data-slot="panel-empty-state"]');
+    expect(leftEmptyState).toHaveClass('min-h-0', 'flex-1', 'items-center', 'justify-center');
+    expect(leftEmptyState?.parentElement).toHaveClass('flex', 'min-h-full', 'flex-col');
   });
 
   it('renders clean syntax-highlighted diff without unified headers, with hunk gaps and spacious dialog frame', async () => {

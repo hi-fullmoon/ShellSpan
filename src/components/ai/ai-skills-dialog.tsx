@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { EmptyState } from '@/components/ui/empty-state';
+import { PanelEmptyState } from '@/components/ui/empty-state';
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
@@ -508,9 +508,12 @@ export function AiSkillsDialog({
 
                     <div
                       data-slot="skill-editor-canvas"
-                      className="group/canvas flex min-h-72 min-w-0 flex-1 flex-col @min-[44rem]:min-h-0"
+                      className="flex min-h-72 min-w-0 flex-1 flex-col @min-[44rem]:min-h-0"
                     >
-                      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border/50 px-5 transition-colors group-focus-within/canvas:border-foreground/20">
+                      <div
+                        data-slot="skill-editor-canvas-header"
+                        className="flex h-11 shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border/50 px-5"
+                      >
                         <div className="flex min-w-0 items-center gap-2">
                           <Label htmlFor="managed-skill-body" className="truncate text-xs font-medium text-foreground">
                             {t('ai.workspace.skillProposal.field.instructions')}
@@ -552,7 +555,7 @@ export function AiSkillsDialog({
                           <Textarea
                             id="managed-skill-body"
                             disabled={saving}
-                            className="h-full min-h-60 w-full flex-1 resize-none rounded-none border-0 bg-transparent px-5 py-4 font-mono text-[13px] leading-6 shadow-none focus-visible:ring-0 focus-visible:outline-none!"
+                            className="h-full min-h-60 w-full flex-1 resize-none rounded-none border-0 bg-transparent px-5 py-4 font-mono text-sm leading-6 shadow-none focus-visible:ring-0 focus-visible:outline-none!"
                             value={editor.instructions}
                             onChange={(event) => {
                               setEditor({ ...editor, instructions: event.target.value });
@@ -719,7 +722,7 @@ export function AiSkillsDialog({
                 </div>
               )}
 
-              <div className="min-h-0 flex-1">
+              <div className="flex min-h-0 flex-1 flex-col">
                 {loading && !catalog ? (
                   <div
                     role="status"
@@ -732,13 +735,12 @@ export function AiSkillsDialog({
                     </span>
                   </div>
                 ) : visibleSkills.length === 0 ? (
-                  <EmptyState
+                  <PanelEmptyState
                     title={t('settings.ai.skills.empty')}
                     description={t('settings.ai.skills.emptyDescription')}
-                    className="px-4 py-10"
                   />
                 ) : (
-                  <ScrollArea className="h-full">
+                  <ScrollArea className="min-h-0 flex-1">
                     <div className="flex flex-col px-2 py-2">
                       {visibleSkills.map((item, index) => (
                         <React.Fragment key={`${item.origin}:${item.name}`}>

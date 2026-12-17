@@ -108,6 +108,11 @@ describe('AiSkillsDialog', () => {
       expect(dialog.querySelector('[data-slot="skill-editor-layout"]')).toHaveClass('@min-[44rem]:grid-cols-[18.5rem_minmax(0,1fr)]');
       expect(dialog.querySelector('[data-slot="skill-editor-meta"]')).not.toBeNull();
       expect(dialog.querySelector('[data-slot="skill-editor-canvas"]')).not.toBeNull();
+      const canvasHeader = dialog.querySelector('[data-slot="skill-editor-canvas-header"]');
+      expect(canvasHeader).toHaveClass('border-b-[0.5px]', 'border-border/50');
+      expect(canvasHeader?.className).not.toContain('border-foreground');
+      const bodyInput = screen.getByLabelText('Skill instructions (Markdown)');
+      expect(bodyInput).toHaveClass('font-mono', 'text-sm', 'leading-6');
       const editorModeGroup = dialog.querySelector('[data-slot="toggle-group"]');
       expect(editorModeGroup).toHaveAttribute('data-variant', 'surface');
       expect(editorModeGroup).toHaveClass('h-7', 'rounded-lg');
@@ -240,5 +245,17 @@ describe('AiSkillsDialog', () => {
 
     resolveDelete();
     await waitFor(() => expect(useToastStore.getState().toasts).toHaveLength(1));
+  });
+
+  it('vertically centers the empty state inside the fixed-height skills dialog body', async () => {
+    const user = userEvent.setup();
+    render(<AiSkillsDialog onOpenChange={vi.fn()} />);
+    await screen.findByText('/deploy-orders');
+
+    await user.type(screen.getByRole('searchbox'), 'zzz-no-match');
+    const emptyTitle = await screen.findByText('No matching skills');
+    const panelEmpty = emptyTitle.closest('[data-slot="panel-empty-state"]');
+    expect(panelEmpty).toHaveClass('min-h-0', 'flex-1', 'items-center', 'justify-center');
+    expect(panelEmpty?.parentElement).toHaveClass('flex', 'min-h-0', 'flex-1', 'flex-col');
   });
 });

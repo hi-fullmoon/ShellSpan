@@ -45,4 +45,17 @@ describe('route-backed model selector',()=>{
     expect(await screen.findByText(/The current model configuration/)).toBeVisible();
     expect(screen.queryByRole('menuitem',{name:/ai.workspace.model.reasoning/})).not.toBeInTheDocument();
   });
+
+  it('centers the sm empty state inside the model search menu when no models match',async()=>{
+    const user=userEvent.setup(); render(<AiComposerModelSelector/>);
+    await screen.findByText('Default');
+    await user.click(screen.getByRole('button',{name:/Model selection/}));
+    await user.click(await screen.findByRole('menuitem',{name:/Model.*a-one/}));
+    await user.type(screen.getByRole('textbox',{name:/Search models/}),'zzz-no-model');
+    const emptyTitle=await screen.findByText('No matching models');
+    expect(emptyTitle).toHaveClass('text-xs','leading-5','font-normal','text-muted-foreground');
+    expect(emptyTitle.closest('[data-slot="empty-state"]')).toHaveAttribute('data-size','sm');
+    expect(emptyTitle.closest('[role="status"]')).toHaveClass('flex','min-h-0','flex-1','items-center','justify-center');
+    expect(emptyTitle.closest('[data-slot="ai-model-menu-body"]')).toHaveClass('flex','min-h-full','flex-col');
+  });
 });

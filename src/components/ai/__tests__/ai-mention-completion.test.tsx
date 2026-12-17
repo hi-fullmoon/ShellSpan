@@ -135,8 +135,14 @@ describe('grouped mention completion', () => {
     const editor = screen.getByRole('textbox');
     await user.type(editor, '@no-matching-project-entry');
     const fileNotice = locale === 'en-US' ? 'No matching files or directories' : '没有匹配的文件或目录';
-    expect(await screen.findByText(fileNotice)).toBeVisible();
+    const emptyTitle = await screen.findByText(fileNotice);
+    expect(emptyTitle).toBeVisible();
     expect(screen.getAllByText(fileNotice)).toHaveLength(1);
+    expect(emptyTitle).toHaveClass('text-xs', 'leading-5', 'font-normal', 'text-muted-foreground');
+    expect(emptyTitle.closest('[data-slot="empty-state"]')).toHaveAttribute('data-size', 'sm');
+    expect(emptyTitle.closest('[data-slot="panel-empty-state"]')).toHaveClass('min-h-0', 'flex-1', 'items-center', 'justify-center');
+    expect(emptyTitle.closest('[data-slot="panel-empty-state"]')?.parentElement).toHaveClass('min-h-full', 'justify-center');
+    expect(within(screen.getByRole('listbox')).queryAllByRole('group')).toHaveLength(0);
     expect(screen.queryByText(locale === 'en-US' ? 'No matching items' : '没有匹配的项目')).toBeNull();
     expect(screen.queryAllByRole('option')).toHaveLength(0);
     expect(editor).toHaveFocus();
@@ -204,5 +210,27 @@ describe('grouped mention completion', () => {
     await act(async () => selectEditorText(editor, 16));
     await user.click(await screen.findByRole('option', { name: /Diagnose DNS/ }));
     expect(editor.textContent).toBe('a@b.com /network-diagnosis suffix');
+  });
+
+  it('centers the empty folder state while browsing even if session history failed or is loading', async () => {
+    const user = userEvent.setup();
+    render(
+      <AiComposerSeat
+        phase="active"
+        status="idle"
+        sessionsLoading
+        sessionsError="history failed"
+        onListFileReferences={async () => ({ status: 'ready', code: null, excluded: 0, scope: null, entries: [] })}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Add file or folder' }));
+    await user.keyboard('{ArrowDown}');
+    await user.click(screen.getByRole('menuitem', { name: 'Add folder' }));
+    const emptyTitle = await screen.findByText('No matching files or directories');
+    expect(emptyTitle).toBeVisible();
+    expect(emptyTitle.closest('[data-slot="empty-state"]')).toHaveAttribute('data-size', 'sm');
+    expect(emptyTitle.closest('[data-slot="panel-empty-state"]')).toHaveClass('min-h-0', 'flex-1', 'items-center', 'justify-center');
+    expect(emptyTitle.closest('[data-slot="panel-empty-state"]')?.parentElement).toHaveClass('min-h-full', 'justify-center');
+    expect(within(screen.getByRole('listbox')).queryAllByRole('group')).toHaveLength(0);
   });
 });

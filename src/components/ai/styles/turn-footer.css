@@ -39,9 +39,7 @@
   border-radius: 12px;
   background: var(--popover);
   color: var(--popover-foreground);
-  box-shadow:
-    0 0 0 1px var(--ai-border-subtle),
-    var(--ai-shadow-dialog);
+  box-shadow: var(--ai-shadow-popover);
   font-family: var(--ai-font-family);
   font-size: 13px;
   line-height: 18px;
@@ -272,9 +270,7 @@
   border-radius: 10px;
   background: var(--popover);
   color: var(--popover-foreground);
-  box-shadow:
-    var(--shadow-dialog),
-    0 0 0 0.5px var(--ai-border-soft);
+  box-shadow: var(--ai-shadow-popover);
 }
 
 .ai-turn-changes-jump-search {
