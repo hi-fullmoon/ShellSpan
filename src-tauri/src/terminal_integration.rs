@@ -83,10 +83,11 @@ pub(crate) fn prepare_bundled_powershell_module_for_host(
     // Desktop PowerShell's .NET Framework assembly loader still observes
     // MAX_PATH. Keep the private cache name short without changing system
     // long-path settings, module contents, or their full content identity.
-    let parent = data_dir.join("editors");
+    let parent = crate::storage_layout::StorageLayout::new(data_dir).editors_cache_dir();
     fs::create_dir_all(&parent)
         .map_err(|error| native_editor_cache_error("CREATE_PARENT", error))?;
-    let root = parent.join(&identity[..32]);
+    let active_entry = &identity[..32];
+    let root = parent.join(active_entry);
     if legacy_path_limit
         && BUNDLED_PSREADLINE_FILES.iter().any(|(name, _)| {
             crate::path_utils::portable_local_path(&root.join("PSReadLine/2.4.5").join(name))
@@ -131,6 +132,7 @@ pub(crate) fn prepare_bundled_powershell_module_for_host(
             ));
         }
     }
+    crate::storage_layout::prune_stale_hashed_cache_entries(&parent, active_entry, ".psreadline-");
     Ok(root)
 }
 
@@ -571,7 +573,8 @@ impl PreparedLocalShellIntegration {
         if !shell.supported() {
             return Err("TERMINAL_INTEGRATION_UNSUPPORTED_SHELL".into());
         }
-        let temporary_root = data_dir.join("tmp");
+        let temporary_root =
+            crate::storage_layout::StorageLayout::new(data_dir).tmp_terminal_dir();
         fs::create_dir_all(&temporary_root).map_err(|error| {
             format!("failed to create shell integration temporary root: {error}")
         })?;

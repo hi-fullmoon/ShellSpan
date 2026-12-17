@@ -274,9 +274,9 @@ fn journal_concurrent_connections_preserve_every_fence_and_settlement() {
     restarted.configure(directory.path()).unwrap();
     assert!(restarted.unresolved().unwrap().is_empty());
     let connection = rusqlite::Connection::open(
-        directory
-            .path()
-            .join("terminal-submissions/intentions.sqlite"),
+        crate::storage_layout::StorageLayout::new(directory.path())
+            .terminal_submissions_dir()
+            .join("intentions.sqlite"),
     )
     .unwrap();
     let counts: (i64, i64) = connection
@@ -823,8 +823,9 @@ fn cold_recovery_does_not_replace_a_real_legacy_submission_with_an_empty_ledger(
     previous.configure(root.path()).unwrap();
     previous.record(&identity()).unwrap();
     drop(previous);
-    let current = root.path().join("terminal-submissions");
-    let legacy = root.path().join("terminal-submissions-obsolete");
+    let layout = crate::storage_layout::StorageLayout::new(root.path());
+    let current = layout.terminal_submissions_dir();
+    let legacy = layout.terminal_state_dir().join("submissions-obsolete");
     std::fs::rename(&current, &legacy).unwrap();
     let database = legacy.join("intentions.sqlite");
     let before = std::fs::read(&database).unwrap();
@@ -881,7 +882,7 @@ fn cold_recovery_keeps_a_legacy_call_fence_when_a_current_ledger_also_exists() {
     drop(old);
     drop(current);
     std::fs::rename(
-        old_root.path().join("terminal-submissions"),
+        crate::storage_layout::StorageLayout::new(old_root.path()).terminal_submissions_dir(),
         root.path().join("terminal-submissions-obsolete"),
     )
     .unwrap();
@@ -901,7 +902,9 @@ fn submission_storage_keeps_its_version_inside_the_database() {
     let journal = SubmissionJournal::unconfigured();
     journal.configure(root.path()).unwrap();
     journal.record(&identity()).unwrap();
-    let database = root.path().join("terminal-submissions/intentions.sqlite");
+    let database = crate::storage_layout::StorageLayout::new(root.path())
+        .terminal_submissions_dir()
+        .join("intentions.sqlite");
     let connection = rusqlite::Connection::open(database).unwrap();
     assert_eq!(
         connection
@@ -934,7 +937,9 @@ fn startup_recovery_gate_does_not_treat_live_interactive_input_as_a_restart() {
     let first = SubmissionJournal::unconfigured();
     first.configure(root.path()).unwrap();
     assert!(
-        !root.path().join("terminal-submissions").exists(),
+        !crate::storage_layout::StorageLayout::new(root.path())
+            .terminal_submissions_dir()
+            .exists(),
         "configuration performed filesystem I/O before the background journal operation"
     );
     first.record(&identity()).unwrap();

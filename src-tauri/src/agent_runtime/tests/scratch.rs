@@ -107,6 +107,7 @@ fn scratch_roots_are_private_outside_project_and_isolated_by_session() {
             .canonicalize()
             .unwrap()
             .join("tmp")
+            .join("agent")
             .join(&key("parent", &work.target).unwrap()[..16])
             .canonicalize()
             .unwrap()
@@ -196,6 +197,7 @@ fn scratch_never_adopts_an_occupied_short_directory() {
         .canonicalize()
         .unwrap()
         .join("tmp")
+        .join("agent")
         .join(&key[..16]);
     private_directory(&directory).unwrap();
     let script = directory.join("check.sh");
@@ -337,13 +339,13 @@ fn scratch_collection_rejects_a_replaced_tmp_parent() {
     drop(lease);
 
     let data = work.root.path().canonicalize().unwrap();
-    fs::rename(data.join("tmp"), data.join("original-tmp")).unwrap();
+    fs::rename(data.join("tmp/agent"), data.join("original-tmp")).unwrap();
     let outside = tempfile::tempdir().unwrap();
     let outside = outside.path().canonicalize().unwrap();
     let unrelated = outside.join(directory.file_name().unwrap());
     private_directory(&unrelated).unwrap();
     fs::write(unrelated.join("check.sh"), "pwd -P\n").unwrap();
-    std::os::unix::fs::symlink(&outside, data.join("tmp")).unwrap();
+    std::os::unix::fs::symlink(&outside, data.join("tmp/agent")).unwrap();
 
     assert!(work
         .store

@@ -304,7 +304,7 @@ fn fixed_keys_minimal_persistence_exclusive_writer_and_recovery() {
     let recovered = installation::Installation::open(root.path()).unwrap();
     assert!(!recovered.usage()[1].possibly_busy);
     let data: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(root.path().join("petdex-messages.json")).unwrap())
+        serde_json::from_slice(&std::fs::read(root.path().join("messages.json")).unwrap())
             .unwrap();
     assert_eq!(data.as_object().unwrap().len(), 2);
     assert_eq!(data["slots"].as_array().unwrap().len(), 3);

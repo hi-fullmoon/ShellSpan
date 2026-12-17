@@ -32,9 +32,10 @@ pub(crate) fn prepare(data: &Path) -> Result<PathBuf, String> {
         digest.update([0]);
         digest.update(bytes);
     }
-    let parent = data.join("conpty");
+    let parent = crate::storage_layout::StorageLayout::new(data).conpty_cache_dir();
     fs::create_dir_all(&parent).map_err(|_| "TERMINAL_NATIVE_CONPTY_UNAVAILABLE")?;
-    let root = parent.join(hex::encode(digest.finalize()));
+    let active_digest = hex::encode(digest.finalize());
+    let root = parent.join(&active_digest);
     if !root.exists() {
         let staging = tempfile::Builder::new()
             .prefix(".conpty-")
@@ -65,6 +66,7 @@ pub(crate) fn prepare(data: &Path) -> Result<PathBuf, String> {
             return Err("TERMINAL_NATIVE_CONPTY_MISMATCH".into());
         }
     }
+    crate::storage_layout::prune_stale_hashed_cache_entries(&parent, &active_digest, ".conpty-");
     fs::canonicalize(root.join("conpty.dll"))
         .map_err(|_| "TERMINAL_NATIVE_CONPTY_UNAVAILABLE".into())
 }
@@ -246,5 +248,18 @@ mod tests {
                 pixel_height: 0
             })
             .is_err());
+    }
+
+    #[test]
+    fn prepare_prunes_stale_conpty_hash_directories() {
+        let data = tempfile::tempdir().unwrap();
+        let cache_parent = crate::storage_layout::StorageLayout::new(data.path()).conpty_cache_dir();
+        let stale = cache_parent.join("0000000000000000000000000000000000000000000000000000000000000000");
+        fs::create_dir_all(&stale).unwrap();
+        fs::write(stale.join("conpty.dll"), b"stale").unwrap();
+
+        let library = prepare(data.path()).unwrap();
+        assert!(library.is_file());
+        assert!(!stale.exists());
     }
 }

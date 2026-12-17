@@ -657,10 +657,11 @@ impl AgentSessionStore {
 
     pub(crate) fn configure(&self, app_data_root: PathBuf) -> Result<(), String> {
         self.artifacts.configure(&app_data_root)?;
-        let runtime_root = app_data_root.join("agent-runtime");
+        let layout = crate::storage_layout::StorageLayout::new(&app_data_root);
+        let runtime_root = layout.agent_runtime_dir();
         // Each conversation event carries its own format version.
-        let root = runtime_root.join("sessions");
-        let archive_root = runtime_root.join("archives");
+        let root = layout.agent_sessions_dir();
+        let archive_root = layout.agent_archives_dir();
         let mut inner = self
             .inner
             .lock()

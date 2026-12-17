@@ -35,8 +35,21 @@ use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows_sys::Win32::System::Threading::*;
 
 pub(crate) const EXECUTOR: &str = "windowsAppContainer";
-const WORKSPACES: &str = "windows-agent-workspaces";
 const START_FAILED: &str = "WINDOWS_SANDBOX_START_FAILED";
+
+fn managed_workspace_roots(data: &Path) -> [PathBuf; 2] {
+    let layout = crate::storage_layout::StorageLayout::new(data);
+    [layout.sandboxes_dir(), layout.legacy_windows_sandboxes_dir()]
+}
+
+fn remove_legacy_workspaces_dir_if_empty(data: &Path) {
+    let legacy = crate::storage_layout::StorageLayout::new(data).legacy_windows_sandboxes_dir();
+    if let Ok(mut entries) = fs::read_dir(&legacy) {
+        if entries.next().is_none() {
+            let _ = fs::remove_dir(&legacy);
+        }
+    }
+}
 
 fn win(result: i32) -> io::Result<()> {
     if result == 0 {
@@ -203,7 +216,7 @@ fn temp_root_for(path: &Path) -> PathBuf {
 
 pub(crate) fn create_workspace(data: &Path, session: &str) -> Result<String, String> {
     let create = || -> io::Result<String> {
-        let base = data.join(WORKSPACES);
+        let base = crate::storage_layout::StorageLayout::new(data).sandboxes_dir();
         match fs::create_dir(&base) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -236,14 +249,15 @@ pub(crate) fn create_workspace(data: &Path, session: &str) -> Result<String, Str
 
 fn parse_managed_workspace_path(data: &Path, cwd: &Path) -> io::Result<(PathBuf, String)> {
     let path = PathBuf::from(crate::path_utils::portable_local_path(cwd));
-    let base = PathBuf::from(crate::path_utils::portable_local_path(
-        &data.join(WORKSPACES),
-    ));
+    let bases: Vec<PathBuf> = managed_workspace_roots(data)
+        .into_iter()
+        .map(|root| PathBuf::from(crate::path_utils::portable_local_path(&root)))
+        .collect();
     let name = path
         .file_name()
         .and_then(OsStr::to_str)
         .filter(|name| name.len() == 32 && uuid::Uuid::parse_str(name).is_ok())
-        .filter(|_| path.parent() == Some(base.as_path()))
+        .filter(|_| bases.iter().any(|base| path.parent() == Some(base.as_path())))
         .ok_or_else(|| io::Error::other("Invalid managed workspace path"))?
         .to_string();
     Ok((path, name))
@@ -298,29 +312,31 @@ pub(crate) fn reclaim_orphaned_workspaces(
     data: &Path,
     known_cwds: &std::collections::HashSet<String>,
 ) {
-    let base = data.join(WORKSPACES);
-    let Ok(entries) = fs::read_dir(&base) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+    for base in managed_workspace_roots(data) {
+        let Ok(entries) = fs::read_dir(&base) else {
             continue;
         };
-        if name.len() != 32 || uuid::Uuid::parse_str(name).is_err() {
-            continue;
-        }
-        let portable = crate::path_utils::portable_local_path(&path);
-        if known_cwds.contains(&portable) {
-            continue;
-        }
-        if let Err(error) = remove_workspace(data, &path) {
-            log::warn!(
-                "Failed to reclaim orphaned Windows sandbox workspace: {}",
-                crate::redaction::redact_sensitive_text(&error)
-            );
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+                continue;
+            };
+            if name.len() != 32 || uuid::Uuid::parse_str(name).is_err() {
+                continue;
+            }
+            let portable = crate::path_utils::portable_local_path(&path);
+            if known_cwds.contains(&portable) {
+                continue;
+            }
+            if let Err(error) = remove_workspace(data, &path) {
+                log::warn!(
+                    "Failed to reclaim orphaned Windows sandbox workspace: {}",
+                    crate::redaction::redact_sensitive_text(&error)
+                );
+            }
         }
     }
+    remove_legacy_workspaces_dir_if_empty(data);
 }
 
 pub(crate) fn storage_stats(
@@ -328,33 +344,36 @@ pub(crate) fn storage_stats(
     active_cwds: &std::collections::HashSet<String>,
 ) -> super::sandbox_sync::SandboxStorageStats {
     let mut stats = super::sandbox_sync::SandboxStorageStats::default();
-    let base = data.join(WORKSPACES);
-    let Ok(entries) = fs::read_dir(&base) else {
-        return stats;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+    for base in managed_workspace_roots(data) {
+        let Ok(entries) = fs::read_dir(&base) else {
             continue;
         };
-        if name.len() != 32 || uuid::Uuid::parse_str(name).is_err() {
-            continue;
-        }
-        if fs::symlink_metadata(&path).map_or(true, |m| m.file_type().is_symlink() || !m.is_dir()) {
-            continue;
-        }
-        let portable = crate::path_utils::portable_local_path(&path);
-        let bytes = super::sandbox_sync::directory_size_bytes(&path).saturating_add(
-            super::sandbox_sync::directory_size_bytes(&temp_root_for(&path)),
-        );
-        stats.total_count += 1;
-        stats.total_bytes = stats.total_bytes.saturating_add(bytes);
-        if active_cwds.contains(&portable) {
-            stats.active_count += 1;
-            stats.active_bytes = stats.active_bytes.saturating_add(bytes);
-        } else {
-            stats.reclaimable_count += 1;
-            stats.reclaimable_bytes = stats.reclaimable_bytes.saturating_add(bytes);
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+                continue;
+            };
+            if name.len() != 32 || uuid::Uuid::parse_str(name).is_err() {
+                continue;
+            }
+            if fs::symlink_metadata(&path)
+                .map_or(true, |m| m.file_type().is_symlink() || !m.is_dir())
+            {
+                continue;
+            }
+            let portable = crate::path_utils::portable_local_path(&path);
+            let bytes = super::sandbox_sync::directory_size_bytes(&path).saturating_add(
+                super::sandbox_sync::directory_size_bytes(&temp_root_for(&path)),
+            );
+            stats.total_count += 1;
+            stats.total_bytes = stats.total_bytes.saturating_add(bytes);
+            if active_cwds.contains(&portable) {
+                stats.active_count += 1;
+                stats.active_bytes = stats.active_bytes.saturating_add(bytes);
+            } else {
+                stats.reclaimable_count += 1;
+                stats.reclaimable_bytes = stats.reclaimable_bytes.saturating_add(bytes);
+            }
         }
     }
     stats
@@ -365,42 +384,46 @@ pub(crate) fn cleanup_reclaimable_workspaces(
     active_cwds: &std::collections::HashSet<String>,
 ) -> super::sandbox_sync::SandboxCleanupReport {
     let mut report = super::sandbox_sync::SandboxCleanupReport::default();
-    let base = data.join(WORKSPACES);
-    let Ok(entries) = fs::read_dir(&base) else {
-        return report;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+    for base in managed_workspace_roots(data) {
+        let Ok(entries) = fs::read_dir(&base) else {
             continue;
         };
-        if name.len() != 32 || uuid::Uuid::parse_str(name).is_err() {
-            continue;
-        }
-        if fs::symlink_metadata(&path).map_or(true, |m| m.file_type().is_symlink() || !m.is_dir()) {
-            continue;
-        }
-        let portable = crate::path_utils::portable_local_path(&path);
-        if active_cwds.contains(&portable) {
-            continue;
-        }
-        let bytes = super::sandbox_sync::directory_size_bytes(&path).saturating_add(
-            super::sandbox_sync::directory_size_bytes(&temp_root_for(&path)),
-        );
-        match remove_workspace(data, &path) {
-            Ok(()) => {
-                report.removed_count += 1;
-                report.freed_bytes = report.freed_bytes.saturating_add(bytes);
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+                continue;
+            };
+            if name.len() != 32 || uuid::Uuid::parse_str(name).is_err() {
+                continue;
             }
-            Err(error) => {
-                report.failed_count += 1;
-                log::warn!(
-                    "Failed to clean up Windows sandbox workspace: {}",
-                    crate::redaction::redact_sensitive_text(&error)
-                );
+            if fs::symlink_metadata(&path)
+                .map_or(true, |m| m.file_type().is_symlink() || !m.is_dir())
+            {
+                continue;
+            }
+            let portable = crate::path_utils::portable_local_path(&path);
+            if active_cwds.contains(&portable) {
+                continue;
+            }
+            let bytes = super::sandbox_sync::directory_size_bytes(&path).saturating_add(
+                super::sandbox_sync::directory_size_bytes(&temp_root_for(&path)),
+            );
+            match remove_workspace(data, &path) {
+                Ok(()) => {
+                    report.removed_count += 1;
+                    report.freed_bytes = report.freed_bytes.saturating_add(bytes);
+                }
+                Err(error) => {
+                    report.failed_count += 1;
+                    log::warn!(
+                        "Failed to clean up Windows sandbox workspace: {}",
+                        crate::redaction::redact_sensitive_text(&error)
+                    );
+                }
             }
         }
     }
+    remove_legacy_workspaces_dir_if_empty(data);
     report
 }
 
@@ -919,5 +942,43 @@ mod tests {
             missing_dir.contains("workspace directory is missing"),
             "{missing_dir}"
         );
+    }
+
+    #[test]
+    fn unified_sandboxes_coexist_with_legacy_windows_workspaces_until_empty() {
+        let data = tempfile::tempdir().unwrap();
+        let unified = create_workspace(data.path(), "unified-sandbox-test").unwrap();
+        let unified_path = PathBuf::from(&unified);
+        assert_eq!(
+            unified_path.parent(),
+            Some(
+                PathBuf::from(crate::path_utils::portable_local_path(
+                    &crate::storage_layout::StorageLayout::new(data.path()).sandboxes_dir()
+                ))
+                .as_path()
+            )
+        );
+
+        let legacy_dir =
+            crate::storage_layout::StorageLayout::new(data.path()).legacy_windows_sandboxes_dir();
+        let legacy_ws = legacy_dir.join("0123456789abcdef0123456789abcdef");
+        fs::create_dir_all(&legacy_ws).unwrap();
+        fs::write(legacy_ws.join("legacy.txt"), b"legacy-data").unwrap();
+
+        assert!(parse_managed_workspace_path(data.path(), &unified_path).is_ok());
+        assert!(parse_managed_workspace_path(data.path(), &legacy_ws).is_ok());
+        assert!(parse_managed_workspace_path(data.path(), &data.path().join("other")).is_err());
+
+        let mut active = std::collections::HashSet::new();
+        active.insert(unified.clone());
+        let stats = storage_stats(data.path(), &active);
+        assert_eq!(stats.total_count, 2);
+        assert_eq!(stats.active_count, 1);
+        assert_eq!(stats.reclaimable_count, 1);
+
+        remove_workspace(data.path(), &unified_path).unwrap();
+        fs::remove_dir_all(&legacy_ws).unwrap();
+        remove_legacy_workspaces_dir_if_empty(data.path());
+        assert!(!legacy_dir.exists());
     }
 }

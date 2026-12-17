@@ -543,7 +543,9 @@ mod path_tests {
             }
             Err(error) => (false, Some(error)),
         };
-        let remaining_startups = match fs::read_dir(data.join("tmp")) {
+        let remaining_startups = match fs::read_dir(
+            crate::storage_layout::StorageLayout::new(&data).tmp_terminal_dir(),
+        ) {
             Ok(entries) => entries
                 .map(|entry| entry.unwrap())
                 .filter(|entry| {
@@ -620,7 +622,7 @@ impl PreparedNativePowerShell {
                 .ok_or("TERMINAL_NATIVE_PATH_INVALID")?
                 .join("Modules"),
         );
-        let temporary = data.join("tmp");
+        let temporary = crate::storage_layout::StorageLayout::new(data).tmp_terminal_dir();
         fs::create_dir_all(&temporary).map_err(|_| "TERMINAL_NATIVE_STARTUP_UNAVAILABLE")?;
         let root = tempfile::Builder::new()
             .prefix("shellspan-nip-")

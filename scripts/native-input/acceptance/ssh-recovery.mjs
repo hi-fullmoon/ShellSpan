@@ -200,7 +200,7 @@ async function runCase(root, id, fixture, mountedEvidence = false) {
     save('history-disk-after-failure', inspectSshHistory(fixture, history));
   } catch (error) { save('history-disk-observation-failure', { error: String(error) }); }
   try {
-    const file = resolve(data, 'terminal-submissions/intentions.sqlite');
+    const file = resolve(data, 'state/terminal/submissions/intentions.sqlite');
     let rows = [];
     const exists = existsSync(file);
     if (exists) {

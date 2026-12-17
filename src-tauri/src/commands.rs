@@ -3638,7 +3638,7 @@ pub(crate) async fn open_remote_file(
         .map_err(|error| RemoteFsError::Other {
             message: format!("failed to resolve ShellSpan home directory: {error}"),
         })?;
-    let open_root = crate::shellspan_data_dir(&home).join("open-cache");
+    let open_root = crate::storage_layout::StorageLayout::for_home(&home).open_cache_dir();
     let cancel_flag = remote_file_reads
         .register(operation_id.clone())
         .map_err(|message| RemoteFsError::Other { message })?;

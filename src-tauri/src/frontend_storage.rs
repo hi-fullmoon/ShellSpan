@@ -140,8 +140,11 @@ impl ImageDraft {
 
 impl FrontendStorage {
     pub(crate) fn open(root: &Path) -> Result<Self, String> {
-        std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
-        let connection = Connection::open(root.join(DATABASE_NAME)).map_err(|e| e.to_string())?;
+        let layout = crate::storage_layout::StorageLayout::new(root);
+        let data_dir = layout.data_dir();
+        std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
+        let connection =
+            Connection::open(layout.frontend_state_db_path()).map_err(|e| e.to_string())?;
         connection
             .busy_timeout(std::time::Duration::from_secs(5))
             .map_err(|e| e.to_string())?;

@@ -3327,10 +3327,11 @@ fn managed_sandbox_root(checkpoint_root: &Path, target: &AgentToolTargetNative) 
                 .bytes()
                 .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
     };
-    let mac_sandboxes = canonical_data.join("sandboxes");
+    let layout = crate::storage_layout::StorageLayout::new(&canonical_data);
+    let sandboxes = layout.sandboxes_dir();
     if canonical_root.file_name().and_then(|n| n.to_str()) == Some("workspace") {
         if let Some(anchor) = canonical_root.parent() {
-            if anchor.parent() == Some(mac_sandboxes.as_path())
+            if anchor.parent() == Some(sandboxes.as_path())
                 && anchor
                     .file_name()
                     .and_then(|n| n.to_str())
@@ -3340,14 +3341,15 @@ fn managed_sandbox_root(checkpoint_root: &Path, target: &AgentToolTargetNative) 
             }
         }
     }
-    let win_sandboxes = canonical_data.join("windows-agent-workspaces");
-    if canonical_root.parent() == Some(win_sandboxes.as_path())
-        && canonical_root
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(is_hex32)
-    {
-        return Some(canonical_root);
+    for win_root in [sandboxes, layout.legacy_windows_sandboxes_dir()] {
+        if canonical_root.parent() == Some(win_root.as_path())
+            && canonical_root
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(is_hex32)
+        {
+            return Some(canonical_root);
+        }
     }
     None
 }
@@ -4316,10 +4318,11 @@ mod tests {
         let error = run(&mismatch, &original_sha, false).err().unwrap();
         assert!(error.starts_with("apply_patch diff does not match the file:"));
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
-        assert!(!runtime_root
-            .path()
-            .join("agent-native-call-checkpoints")
-            .exists());
+        assert!(
+            !crate::storage_layout::StorageLayout::new(runtime_root.path())
+                .agent_checkpoints_dir()
+                .exists()
+        );
 
         let changed = "<main>after</main>\n";
         let patch = diffy::create_patch(original, changed).to_string();

@@ -91,7 +91,7 @@ pub(crate) struct AgentArtifactStore {
 
 impl AgentArtifactStore {
     pub(crate) fn configure(&self, app_data_root: &Path) -> Result<(), String> {
-        let root = app_data_root.join("agent-runtime").join("artifacts");
+        let root = crate::storage_layout::StorageLayout::new(app_data_root).agent_artifacts_dir();
         prepare_private_directory(&root)?;
         let mut state = self
             .state

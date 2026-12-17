@@ -30,7 +30,9 @@ fn bundled_powershell_editor_is_content_addressed_and_refuses_modified_cache() {
 #[test]
 fn bundled_editor_cache_failure_records_stage_without_private_path() {
     let directory = tempfile::tempdir().unwrap();
-    fs::write(directory.path().join("editors"), b"occupied cache parent").unwrap();
+    let cache_dir = crate::storage_layout::StorageLayout::new(directory.path()).cache_dir();
+    fs::create_dir_all(&cache_dir).unwrap();
+    fs::write(cache_dir.join("editors"), b"occupied cache parent").unwrap();
     let error = prepare_bundled_powershell_module(directory.path()).unwrap_err();
     assert!(
         error.starts_with("TERMINAL_NATIVE_EDITOR_CACHE_CREATE_PARENT_OS_"),
@@ -151,7 +153,7 @@ fn local_bootstraps_use_app_temporary_storage_and_clean_up_only_their_own_direct
     };
     let (fixture, first) = prepare_test_integration(shell);
     let data_dir = crate::shellspan_data_dir(&fixture.path().join("user home"));
-    let temporary_root = data_dir.join("tmp");
+    let temporary_root = crate::storage_layout::StorageLayout::new(&data_dir).tmp_terminal_dir();
     let second = PreparedLocalShellIntegration::prepare(shell, &data_dir).unwrap();
     let first_root = first.bootstrap_root.path().to_path_buf();
     let second_root = second.bootstrap_root.path().to_path_buf();

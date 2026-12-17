@@ -91,7 +91,8 @@ pub(super) fn owns_target(
         return Ok(false);
     }
     let data_root = fs::canonicalize(data_root).map_err(|e| e.to_string())?;
-    let root = data_root.join("agent-runtime").join("scratch");
+    let layout = crate::storage_layout::StorageLayout::new(&data_root);
+    let root = layout.agent_scratch_dir();
     inspect_directory(&root.join("records"))?;
     let record: Record = read_json(&root.join("records").join(format!("{key}.json")))?;
     validate_record_version(&record)?;
@@ -118,7 +119,7 @@ pub(super) fn owns_target(
         ) => {
             *target_id = target.target_id().into();
             *session_id = current.clone();
-            let files = local_workspace_path(&data_root.join("tmp"), key);
+            let files = local_workspace_path(&layout.tmp_agent_dir(), key);
             inspect_directory(&files)?;
             *cwd = Some(crate::portable_local_path(&files));
         }
@@ -233,12 +234,15 @@ impl ScratchStore {
     pub(super) fn open(data_root: &Path) -> Result<Self, String> {
         let data_root =
             fs::canonicalize(data_root).map_err(|e| format!("scratch data root: {e}"))?;
-        let root = data_root.join("agent-runtime").join("scratch");
-        let temporary_root = data_root.join("tmp");
-        private_directory(&data_root.join("agent-runtime"))?;
+        let layout = crate::storage_layout::StorageLayout::new(&data_root);
+        let root = layout.agent_scratch_dir();
+        let temporary_parent = layout.tmp_dir();
+        let temporary_root = layout.tmp_agent_dir();
+        private_directory(&layout.agent_runtime_dir())?;
         private_directory(&root)?;
         private_directory(&root.join("records"))?;
-        storage::temporary_directory(&temporary_root)?;
+        storage::temporary_directory(&temporary_parent)?;
+        private_directory(&temporary_root)?;
         let instance_path = root.join("instance.json");
         let instance: String = if instance_path.exists() {
             read_json(&instance_path)?

@@ -18,7 +18,6 @@ use crate::models::{
     HostKeyCheckRequest, HostKeyCheckResult, HostKeyCheckStatus, KnownHostEntry, TrustHostRequest,
 };
 
-const KNOWN_HOSTS_FILENAME: &str = "known_hosts";
 const KNOWN_HOST_TRUSTED_AT_PREFIX: &str = "trusted_at=";
 
 /// Serializes writes to the known_hosts file to prevent corruption when multiple
@@ -26,7 +25,7 @@ const KNOWN_HOST_TRUSTED_AT_PREFIX: &str = "trusted_at=";
 pub(crate) static KNOWN_HOSTS_WRITE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 fn known_hosts_path_from_home(home: Result<PathBuf, String>) -> Result<PathBuf, String> {
-    home.map(|path| crate::shellspan_data_dir(&path).join(KNOWN_HOSTS_FILENAME))
+    home.map(|path| crate::storage_layout::StorageLayout::for_home(&path).known_hosts_path())
 }
 
 pub(crate) fn known_hosts_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -515,7 +514,7 @@ mod tests {
 
         assert_eq!(
             known_hosts_path_from_home(Ok(home.clone())).unwrap(),
-            crate::shellspan_data_dir(&home).join("known_hosts")
+            crate::storage_layout::StorageLayout::for_home(&home).known_hosts_path()
         );
     }
 

@@ -317,7 +317,7 @@ impl CheckpointStoreNative {
 }
 
 fn checkpoint_directory(root: &Path) -> PathBuf {
-    root.join("agent-native-call-checkpoints")
+    crate::storage_layout::StorageLayout::new(root).agent_checkpoints_dir()
 }
 
 fn prepare_checkpoint_directory(directory: &Path) -> Result<(), String> {
@@ -575,9 +575,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(checkpoint.task_id, "task-1");
-        assert!(directory
-            .path()
-            .join("agent-native-call-checkpoints")
+        assert!(crate::storage_layout::StorageLayout::new(directory.path())
+            .agent_checkpoints_dir()
             .join(format!("{}.json", checkpoint.checkpoint_id))
             .is_file());
     }
@@ -638,9 +637,8 @@ mod tests {
         assert!(marked.restored_at_unix_ms.is_some());
 
         // Tampering with the backup file must fail digest verification.
-        let backup = directory
-            .path()
-            .join("agent-native-call-checkpoints")
+        let backup = crate::storage_layout::StorageLayout::new(directory.path())
+            .agent_checkpoints_dir()
             .join(format!("{}.bin", cp1.checkpoint_id));
         fs::write(&backup, b"corrupted").unwrap();
         assert!(store
@@ -707,7 +705,8 @@ mod tests {
             .unwrap();
         assert_eq!(loaded.target_scope, Some(scope));
 
-        let checkpoint_dir = directory.path().join("agent-native-call-checkpoints");
+        let checkpoint_dir =
+            crate::storage_layout::StorageLayout::new(directory.path()).agent_checkpoints_dir();
         let orphan_bin = checkpoint_dir.join("checkpoint-deadbeefdeadbeefdeadbeefdeadbeef.bin");
         fs::write(&orphan_bin, b"orphan-payload").unwrap();
 

@@ -20,18 +20,30 @@ fn configured(root: &Path) -> SubmissionJournal {
     journal
 }
 
+fn state_root(root: &Path) -> PathBuf {
+    crate::storage_layout::StorageLayout::new(root).terminal_state_dir()
+}
+
+fn submissions_dir(root: &Path) -> PathBuf {
+    crate::storage_layout::StorageLayout::new(root).terminal_submissions_dir()
+}
+
+fn marker_path(root: &Path) -> PathBuf {
+    crate::storage_layout::StorageLayout::new(root).terminal_submissions_initialized_path()
+}
+
 fn database(root: &Path) -> PathBuf {
-    root.join("terminal-submissions/intentions.sqlite")
+    submissions_dir(root).join("intentions.sqlite")
 }
 
 #[test]
 fn first_initialization_is_lazy_and_records_the_storage_namespace() {
     let root = tempfile::tempdir().unwrap();
     let journal = configured(root.path());
-    assert!(!root.path().join(INITIALIZED_FILE).exists());
+    assert!(!marker_path(root.path()).exists());
     assert!(!database(root.path()).exists());
     journal.record(&identity()).unwrap();
-    assert!(read_initialization_marker(root.path()).unwrap());
+    assert!(read_initialization_marker(&state_root(root.path())).unwrap());
     let connection = Connection::open(database(root.path())).unwrap();
     assert_eq!(
         connection
@@ -74,15 +86,15 @@ fn directory_loss_does_not_create_a_new_namespace_after_restart() {
     let root = tempfile::tempdir().unwrap();
     configured(root.path()).record(&identity()).unwrap();
     fs::rename(
-        root.path().join("terminal-submissions"),
+        submissions_dir(root.path()),
         root.path().join("saved-directory"),
     )
     .unwrap();
     assert!(configured(root.path())
         .ensure_new_operation("agent", "task", "new")
         .is_err());
-    assert!(!root.path().join("terminal-submissions").exists());
-    assert!(root.path().join(INITIALIZED_FILE).is_file());
+    assert!(!submissions_dir(root.path()).exists());
+    assert!(marker_path(root.path()).is_file());
 }
 
 #[test]
@@ -90,18 +102,14 @@ fn marker_loss_is_not_mistaken_for_a_legacy_database() {
     let root = tempfile::tempdir().unwrap();
     let journal = configured(root.path());
     journal.record(&identity()).unwrap();
-    fs::rename(
-        root.path().join(INITIALIZED_FILE),
-        root.path().join("saved-marker"),
-    )
-    .unwrap();
+    fs::rename(marker_path(root.path()), root.path().join("saved-marker")).unwrap();
     assert!(journal
         .ensure_new_operation("agent", "task", "new")
         .is_err());
     assert!(configured(root.path())
         .ensure_new_operation("agent", "task", "new")
         .is_err());
-    assert!(!root.path().join(INITIALIZED_FILE).exists());
+    assert!(!marker_path(root.path()).exists());
 }
 
 #[test]
@@ -109,7 +117,7 @@ fn corrupt_or_non_file_markers_are_not_rewritten() {
     for directory_marker in [false, true] {
         let root = tempfile::tempdir().unwrap();
         configured(root.path()).record(&identity()).unwrap();
-        let marker = root.path().join(INITIALIZED_FILE);
+        let marker = marker_path(root.path());
         fs::rename(&marker, root.path().join("saved-marker")).unwrap();
         if directory_marker {
             fs::create_dir(&marker).unwrap();
@@ -130,12 +138,12 @@ fn corrupt_or_non_file_markers_are_not_rewritten() {
 #[test]
 fn an_existing_empty_directory_is_not_a_first_initialization() {
     let root = tempfile::tempdir().unwrap();
-    fs::create_dir(root.path().join("terminal-submissions")).unwrap();
+    fs::create_dir_all(submissions_dir(root.path())).unwrap();
     assert!(configured(root.path())
         .ensure_new_operation("agent", "task", "new")
         .is_err());
     assert!(!database(root.path()).exists());
-    assert!(!root.path().join(INITIALIZED_FILE).exists());
+    assert!(!marker_path(root.path()).exists());
 }
 
 #[test]
@@ -149,11 +157,7 @@ fn legacy_v1_migration_preserves_settled_and_unsettled_call_fences() {
     original.record(&pending).unwrap();
     original.record(&settled).unwrap();
     original.settle(&settled).unwrap();
-    fs::rename(
-        root.path().join(INITIALIZED_FILE),
-        root.path().join("saved-marker"),
-    )
-    .unwrap();
+    fs::rename(marker_path(root.path()), root.path().join("saved-marker")).unwrap();
     let connection = Connection::open(database(root.path())).unwrap();
     connection.pragma_update(None, "user_version", 1).unwrap();
     let rows = |connection: &Connection| -> Vec<(String, i64)> {
@@ -195,20 +199,20 @@ fn legacy_v1_migration_preserves_settled_and_unsettled_call_fences() {
             .unwrap(),
         SCHEMA_VERSION
     );
-    assert!(read_initialization_marker(root.path()).unwrap());
+    assert!(read_initialization_marker(&state_root(root.path())).unwrap());
 }
 
 #[test]
 fn incomplete_legacy_schema_is_not_repaired_into_an_empty_ledger() {
     let root = tempfile::tempdir().unwrap();
-    fs::create_dir(root.path().join("terminal-submissions")).unwrap();
+    fs::create_dir_all(submissions_dir(root.path())).unwrap();
     let connection = Connection::open(database(root.path())).unwrap();
     connection.pragma_update(None, "user_version", 1).unwrap();
     drop(connection);
     assert!(configured(root.path())
         .ensure_new_operation("agent", "task", "new")
         .is_err());
-    assert!(!root.path().join(INITIALIZED_FILE).exists());
+    assert!(!marker_path(root.path()).exists());
     let connection = Connection::open(database(root.path())).unwrap();
     assert_eq!(
         connection
@@ -244,14 +248,14 @@ fn unknown_database_version_is_not_reset() {
 #[test]
 fn legacy_schema_without_a_unique_call_key_is_rejected() {
     let root = tempfile::tempdir().unwrap();
-    fs::create_dir(root.path().join("terminal-submissions")).unwrap();
+    fs::create_dir_all(submissions_dir(root.path())).unwrap();
     let connection = Connection::open(database(root.path())).unwrap();
     connection.execute_batch("CREATE TABLE submissions(call_key TEXT NOT NULL, agent_session_id TEXT NOT NULL, record_json TEXT NOT NULL, settled INTEGER NOT NULL DEFAULT 0); PRAGMA user_version=1;").unwrap();
     drop(connection);
     assert!(configured(root.path())
         .ensure_new_operation("agent", "task", "new")
         .is_err());
-    assert!(!root.path().join(INITIALIZED_FILE).exists());
+    assert!(!marker_path(root.path()).exists());
 }
 
 #[test]
@@ -292,20 +296,20 @@ fn marker_symlinks_are_rejected_and_permissions_remain_private() {
     let root = tempfile::tempdir().unwrap();
     configured(root.path()).record(&identity()).unwrap();
     assert_eq!(
-        fs::metadata(root.path().join("terminal-submissions"))
+        fs::metadata(submissions_dir(root.path()))
             .unwrap()
             .permissions()
             .mode()
             & 0o777,
         0o700
     );
-    for path in [root.path().join(INITIALIZED_FILE), database(root.path())] {
+    for path in [marker_path(root.path()), database(root.path())] {
         assert_eq!(
             fs::metadata(path).unwrap().permissions().mode() & 0o777,
             0o600
         );
     }
-    let marker = root.path().join(INITIALIZED_FILE);
+    let marker = marker_path(root.path());
     let saved = root.path().join("saved-marker");
     fs::rename(&marker, &saved).unwrap();
     symlink(saved, marker).unwrap();

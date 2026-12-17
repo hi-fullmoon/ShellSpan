@@ -161,7 +161,7 @@ export function attachMacSubmissionWitness(server,token,directory,{cut=process.e
    assert(request.method==='GET'&&(!request.url||request.url==='/'),'Scratch observation is read only');
    const list=async path=>{try{return await readdir(path,{withFileTypes:true});}catch(error){if(error.code==='ENOENT')return [];throw error;}};
    const read=async file=>{const info=await lstat(file);assert(info.isFile()&&info.size<=1024*1024);const bytes=await readFile(file);return {path:file,content:bytes.toString('utf8'),length:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};};
-   const temporary=resolve(directory,'data/tmp'), ownership=resolve(directory,'data/agent-runtime/scratch/records');
+   const temporary=resolve(directory,'data/tmp/agent'), ownership=resolve(directory,'data/agent-runtime/scratch/records');
    const files=[];
    for(const entry of await list(temporary))if(entry.isDirectory()&&/^[a-f0-9]{16}$/.test(entry.name)){
     try{files.push(await read(resolve(temporary,entry.name,'phase3-scratch.sh')));}catch(error){if(error.code!=='ENOENT')throw error;}

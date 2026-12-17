@@ -12,7 +12,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const SCHEMA_VERSION: i64 = 2;
-const INITIALIZED_FILE: &str = "terminal-submissions.initialized";
+const STATE_DIR: &str = "state";
+const TERMINAL_STATE_DIR: &str = "terminal";
+const SUBMISSIONS_DIR: &str = "submissions";
+const INITIALIZED_FILE: &str = "submissions.initialized";
 const INITIALIZED_BYTES: &[u8] = b"shellspan.terminal-submissions.sqlite/2\n";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -103,15 +106,45 @@ impl SubmissionJournal {
             }
             _ => {}
         }
-        // Refuse competing journal namespaces instead of creating an empty
-        // ledger that could permit replay. No foreign record is migrated.
+        // Refuse competing or unmigrated journal namespaces instead of creating
+        // an empty ledger that could permit replay. No foreign record is migrated.
         match fs::read_dir(app_root) {
             Ok(entries) => {
                 for entry in entries {
                     let entry = entry.map_err(io_error)?;
+                    if entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|name| name.starts_with("terminal-submissions"))
+                    {
+                        return Err("TERMINAL_SUBMISSION_JOURNAL_MIGRATION_REQUIRED".into());
+                    }
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(io_error(error)),
+        }
+        let state_parent = app_root.join(STATE_DIR);
+        let state_root = state_parent.join(TERMINAL_STATE_DIR);
+        for ancestor in [&state_parent, &state_root] {
+            match fs::symlink_metadata(ancestor) {
+                Ok(metadata) if !metadata.is_dir() || metadata.file_type().is_symlink() => {
+                    return Err(invalid());
+                }
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(io_error(error));
+                }
+                _ => {}
+            }
+        }
+        match fs::read_dir(&state_root) {
+            Ok(entries) => {
+                for entry in entries {
+                    let entry = entry.map_err(io_error)?;
                     if entry.file_name().to_str().is_some_and(|name| {
-                        name.starts_with("terminal-submissions")
-                            && name != "terminal-submissions"
+                        (name.starts_with(SUBMISSIONS_DIR)
+                            || name.starts_with("terminal-submissions"))
+                            && name != SUBMISSIONS_DIR
                             && name != INITIALIZED_FILE
                     }) {
                         return Err("TERMINAL_SUBMISSION_JOURNAL_MIGRATION_REQUIRED".into());
@@ -121,8 +154,8 @@ impl SubmissionJournal {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(io_error(error)),
         }
-        let initialized = read_initialization_marker(app_root)?;
-        let directory = app_root.join("terminal-submissions");
+        let initialized = read_initialization_marker(&state_root)?;
+        let directory = state_root.join(SUBMISSIONS_DIR);
         let new_namespace = match fs::symlink_metadata(&directory) {
             Ok(_) => false,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
@@ -132,10 +165,10 @@ impl SubmissionJournal {
             if initialized {
                 return Err(unavailable());
             }
-            fs::create_dir_all(app_root).map_err(io_error)?;
+            fs::create_dir_all(&state_root).map_err(io_error)?;
             // Persist outside the ledger directory before creating it. A crash
             // or later loss must leave a refusal, not a fresh empty namespace.
-            write_initialization_marker(app_root)?;
+            write_initialization_marker(&state_root)?;
             fs::create_dir(&directory).map_err(io_error)?;
         }
         if !fs::symlink_metadata(&directory)
@@ -249,7 +282,7 @@ impl SubmissionJournal {
         };
         if version == 1 {
             if !initialized {
-                write_initialization_marker(app_root)?;
+                write_initialization_marker(&state_root)?;
             }
             connection
                 .pragma_update(None, "user_version", SCHEMA_VERSION)
@@ -259,7 +292,7 @@ impl SubmissionJournal {
             let _ = connection.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
         }
         #[cfg(unix)]
-        for parent in [&directory, app_root] {
+        for parent in [&directory, &state_root] {
             fs::File::open(parent)
                 .and_then(|file| file.sync_all())
                 .map_err(io_error)?;

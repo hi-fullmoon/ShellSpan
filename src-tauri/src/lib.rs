@@ -38,6 +38,8 @@ mod runbook;
 mod session;
 mod sftp_orphans;
 mod sftp_pool;
+mod storage_layout;
+mod storage_migration;
 mod sudo_policy;
 pub mod terminal_broker;
 mod terminal_command;
@@ -379,7 +381,9 @@ pub fn run() {
                 std::env::var_os("SHELLSPAN_DATA_DIR").map(std::path::PathBuf::from),
             )?;
             let shellspan_dir = shellspan_data_dir(&home_dir);
-            let database = db::Database::open(&shellspan_dir.join(db::DATABASE_FILE_NAME))?;
+            storage_migration::migrate_if_needed(&shellspan_dir)?;
+            let layout = storage_layout::StorageLayout::new(&shellspan_dir);
+            let database = db::Database::open(&layout.main_db_path())?;
             #[cfg(all(feature = "native-input-acceptance", debug_assertions, target_os = "macos", target_arch = "aarch64"))]
             if agent_runtime::mac_sandbox_preview_active()
                 && !database.load_preferences()?.iter().any(|(key, _)| key == "ai.agentPermissionMode")
@@ -444,7 +448,7 @@ pub fn run() {
             };
             let petdex = petdex::PetdexAdapter::new(home_dir.clone());
             let message_adapter = petdex.clone();
-            let message_directory = shellspan_dir.clone();
+            let message_directory = layout.petdex_state_dir();
             tauri::async_runtime::spawn_blocking(move || {
                 message_adapter.initialize_messages(&message_directory);
             });

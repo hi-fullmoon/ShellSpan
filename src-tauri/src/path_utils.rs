@@ -37,7 +37,7 @@ pub(crate) fn shellspan_data_dir(home_dir: &Path) -> PathBuf {
 }
 
 pub(crate) fn shellspan_log_dir(home_dir: &Path) -> PathBuf {
-    shellspan_data_dir(home_dir).join("logs")
+    crate::storage_layout::StorageLayout::for_home(home_dir).logs_dir()
 }
 
 #[cfg(windows)]
@@ -103,7 +103,8 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         for development in [false, true] {
             let root = shellspan_data_dir_for_mode(home.path(), development);
-            let database_path = root.join(crate::db::DATABASE_FILE_NAME);
+            let database_path = crate::storage_layout::StorageLayout::new(&root).main_db_path();
+            std::fs::create_dir_all(database_path.parent().unwrap()).unwrap();
             let _database = crate::db::Database::open(&database_path).unwrap();
             let sessions = AgentSessionStore::default();
             sessions.configure(root.clone()).unwrap();

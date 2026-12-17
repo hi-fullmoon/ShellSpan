@@ -609,7 +609,7 @@ fn connect_saved_profile(
         .expect("user home required");
     let data = crate::shellspan_data_dir(&home);
     let database = rusqlite::Connection::open_with_flags(
-        data.join("shellspan-main.db"),
+        crate::storage_layout::StorageLayout::new(&data).main_db_path(),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .unwrap();

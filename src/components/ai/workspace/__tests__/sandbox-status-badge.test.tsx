@@ -12,7 +12,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useFocusStore } from '@/stores/focusStore';
 import { AiConversation } from '../ai-conversation';
 import { AiSessionHeader } from '../ai-session-header';
-import { SandboxStatusBadge } from '../sandbox-status-badge';
+import { formatSandboxWorkspacePath, SandboxStatusBadge } from '../sandbox-status-badge';
 
 const initialAiSettings = useAiSettingsStore.getState();
 const initialAiPanel = useAiPanelStore.getState();
@@ -567,5 +567,32 @@ describe('SandboxStatusBadge', () => {
 
     tauriSpy.mockRestore();
     infoSpy.mockRestore();
+  });
+
+  it('formats unified sandboxes and legacy Windows sandbox workspace paths consistently', () => {
+    expect(
+      formatSandboxWorkspacePath(
+        '/Users/demo/.shellspan/sandboxes/76a89ce70123456789abcdef01234567/workspace/src',
+        true,
+      ),
+    ).toBe('sandbox/76a89ce7…/workspace/src');
+    expect(
+      formatSandboxWorkspacePath(
+        'C:/Users/demo/.shellspan/sandboxes/76a89ce70123456789abcdef01234567',
+        true,
+      ),
+    ).toBe('sandbox/76a89ce7…');
+    expect(
+      formatSandboxWorkspacePath(
+        'C:/Users/demo/.shellspan/sandboxes/76a89ce70123456789abcdef01234567/subdir',
+        true,
+      ),
+    ).toBe('sandbox/76a89ce7…/subdir');
+    expect(
+      formatSandboxWorkspacePath(
+        'C:/Users/demo/.shellspan/windows-agent-workspaces/76a89ce70123456789abcdef01234567',
+        true,
+      ),
+    ).toBe('sandbox/76a89ce7…');
   });
 });

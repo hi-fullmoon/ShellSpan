@@ -48,13 +48,15 @@ interface SandboxStatusBadgeProps {
   readonly openSandboxTerminalDisabled?: boolean;
 }
 
-function formatSandboxWorkspacePath(path: string, isLocalManaged: boolean): string {
+export function formatSandboxWorkspacePath(path: string, isLocalManaged: boolean): string {
   if (!isLocalManaged) return path;
   const macMatch = path.match(/(?:^|[\\/])sandboxes[\\/]([0-9a-f]{12,})[\\/](workspace(?:[\\/].*)?)$/i);
   if (macMatch) {
     return `sandbox/${macMatch[1].slice(0, 8)}…/${macMatch[2]}`;
   }
-  const winMatch = path.match(/(?:^|[\\/])windows-agent-workspaces[\\/]([0-9a-f]{12,})(?:[\\/](.*))?$/i);
+  const winMatch = path.match(
+    /(?:^|[\\/])(?:sandboxes|windows-agent-workspaces)[\\/]([0-9a-f]{12,})(?:[\\/](.*))?$/i,
+  );
   if (winMatch) {
     return winMatch[2]
       ? `sandbox/${winMatch[1].slice(0, 8)}…/${winMatch[2]}`

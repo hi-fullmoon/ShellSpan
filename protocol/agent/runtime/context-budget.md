@@ -2,7 +2,7 @@
 
 ## 本地存储目录
 
-Agent 与数据库共用 ShellSpan 数据根目录：正式版为 `~/.shellspan`，开发版为 `~/.shellspan-dev`；显式 `SHELLSPAN_DATA_DIR` 配置优先。会话和归档位于 `agent-runtime/sessions`、`agent-runtime/archives`，产物位于 `agent-runtime/artifacts`，图片位于 `agent-runtime/images`，临时执行文件位于 `tmp/<shortId>`（会话与目标摘要的前 16 位十六进制字符），临时工作区所有权与清理记录位于 `agent-runtime/scratch`，内部仍保留完整摘要进行所有权校验，原生命令恢复记录位于 `agent-native-call-checkpoints`。这些路径均相对于同一个数据根目录，原生工具的数据保护也使用该根目录。
+Agent 与数据库共用 ShellSpan 数据根目录：正式版为 `~/.shellspan`，开发版为 `~/.shellspan-dev`；显式 `SHELLSPAN_DATA_DIR` 配置优先。目录按生命周期与领域分层：核心持久数据位于 `data/`（`shellspan-main.db`、`frontend-state.db`、`known_hosts`）；Agent 运行态位于 `agent-runtime/`（会话 `sessions`、归档 `archives`、产物 `artifacts`、图片 `images`、原生命令恢复记录 `checkpoints`、临时工作区所有权与清理记录 `scratch`，内部仍保留完整摘要进行所有权校验）；内部状态与集成协调位于 `state/`（终端提交账本 `state/terminal/submissions` 及初始化标识 `state/terminal/submissions.initialized`，Petdex 状态 `state/petdex/`）；可重建缓存位于 `cache/`（`conpty/`、`editors/`、`open-cache/`）；本地沙箱工作区统一位于 `sandboxes/`（Windows 兼容识别遗留 `windows-agent-workspaces/` 直至清空）；临时执行文件位于 `tmp/agent/<shortId>`（会话与目标摘要的前 16 位十六进制字符），终端启动临时文件位于 `tmp/terminal/`；用户技能与日志保持在顶层 `skills/` 与 `logs/`。这些路径均相对于同一个数据根目录，原生工具的数据保护也使用该根目录。
 
 目录名不携带格式版本。会话与归档的 JSONL 事件使用 `version: 5`，图片引用与临时工作区所有权记录使用 `version: 1`；产物存储通过 `artifacts/format.json` 中的 `{"version":2}` 声明格式，初始化时拒绝未知版本或无效元信息。版本变化由数据格式与读取校验负责，不通过更换目录名实现。
 
@@ -12,7 +12,7 @@ Agent 与数据库共用 ShellSpan 数据根目录：正式版为 `~/.shellspan`
 
 不读取或迁移 Tauri 应用数据目录中的旧 Agent 数据。Tauri identifier 不再隔离 Agent 存储，独立验证必须显式指定 `SHELLSPAN_DATA_DIR`。
 
-应用日志的写入和读取统一使用数据根目录下的 `logs/`。远程文件打开缓存必须使用 `open-cache/`，无法解析数据目录时直接报错，不回退系统临时目录。UI 偏好与图片草稿保存在同一根目录的 `frontend-state.db`；主题继续使用主数据库中的偏好。应用不再使用 localStorage 或 IndexedDB 持久化这些数据，也不迁移或读取旧 WebView 记录。
+应用日志的写入和读取统一使用数据根目录下的 `logs/`。远程文件打开缓存必须使用 `cache/open-cache/`，无法解析数据目录时直接报错，不回退系统临时目录。UI 偏好与图片草稿保存在 `data/frontend-state.db`；主题继续使用主数据库 `data/shellspan-main.db` 中的偏好。应用不再使用 localStorage 或 IndexedDB 持久化这些数据，也不迁移或读取旧 WebView 记录。
 
 图片草稿的正文、图片与待发送身份以 SQLite 事务保存。写入、从编辑器移交至待发送记录、取消恢复和确认删除均检查相关记录的版本；任一版本冲突时整批回滚，保留较新的编辑内容。SQLite 操作在阻塞工作线程执行，IPC 不记录草稿正文、图片或参数内容。
 

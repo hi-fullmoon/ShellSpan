@@ -391,7 +391,12 @@ async fn scratch_reconnected_process_uses_original_files_and_current_termination
     let root = std::path::PathBuf::from(saved["scratchRoot"].as_str().unwrap());
     let data_root = scenario.root.path().join("state").canonicalize().unwrap();
     let key = crate::agent_runtime::scratch::key(session, &owner).unwrap();
-    assert_eq!(root, data_root.join("tmp").join(&key[..16]));
+    assert_eq!(
+        root,
+        crate::storage_layout::StorageLayout::new(&data_root)
+            .tmp_agent_dir()
+            .join(&key[..16])
+    );
     run(vec![file_call("run_terminal_command", "reconnected-start", json!({
         "command":format!("/bin/sh {}", shlex::try_quote(root.join("wait.sh").to_str().unwrap()).unwrap()),
         "explanation":"Run the owned gate until its actual release file appears", "background":true, "timeoutMs":60000

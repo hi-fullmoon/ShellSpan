@@ -422,7 +422,7 @@ impl SkillRuntime {
             .user_skills_root
             .lock()
             .map_err(|_| "Skill runtime configuration unavailable")?;
-        *guard = Some(app_data_root.join("skills"));
+        *guard = Some(crate::storage_layout::StorageLayout::new(app_data_root).skills_dir());
         if let Ok(mut cache) = self.turn_cache.lock() {
             cache.clear();
         }

@@ -494,7 +494,7 @@ impl ImageStore {
         cancelled(token)
     }
     pub(crate) fn configure(&self, root: &Path) -> Result<(), String> {
-        let root = root.join("agent-runtime/images");
+        let root = crate::storage_layout::StorageLayout::new(root).agent_images_dir();
         let mut inner = self.inner.lock().map_err(|_| "IMAGE_STORE_UNAVAILABLE")?;
         if let Some(existing) = &inner.root {
             return if *existing == root {
