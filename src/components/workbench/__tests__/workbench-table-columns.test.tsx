@@ -445,7 +445,7 @@ describe('workbench table columns', () => {
 
     // Idle state suppresses header hover highlight when hovering the resizer handle directly
     expect(nameHead.className).toContain('cursor-grab');
-    expect(nameHead.className).toContain('hover:bg-accent');
+    expect(nameHead.className).toContain('hover:bg-accent/60');
     expect(nameHead.className).toContain('has-[[data-slot=workbench-column-resizer]:hover]:bg-transparent');
 
     // Start resizing 'name' column
@@ -459,7 +459,7 @@ describe('workbench table columns', () => {
     for (const head of [nameHead, addressHead, notesHead]) {
       expect(head.className).toContain('cursor-col-resize');
       expect(head.className).not.toContain('cursor-grab');
-      expect(head.className).not.toContain('hover:bg-accent');
+      expect(head.className).not.toContain('hover:bg-accent/60');
       expect(head.firstElementChild?.className).toContain('pointer-events-none');
     }
     expect(actionsHead.className).toContain('cursor-col-resize');
@@ -486,7 +486,7 @@ describe('workbench table columns', () => {
     expect(document.body.style.cursor).toBe('');
     expect(nameHead).not.toHaveAttribute('data-resizing');
     expect(nameHead.className).toContain('cursor-grab');
-    expect(nameHead.className).toContain('hover:bg-accent');
+    expect(nameHead.className).toContain('hover:bg-accent/60');
     expect(actionsHead.className).not.toContain('cursor-col-resize');
   });
 

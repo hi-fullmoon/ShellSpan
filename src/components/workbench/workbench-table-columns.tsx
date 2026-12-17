@@ -569,10 +569,10 @@ function InteractiveColumnHead<TId extends string, TSortColumn extends string>({
           ? 'cursor-col-resize'
           : canDrag &&
             (isDragging
-              ? 'z-30 cursor-grabbing bg-[color-mix(in_srgb,var(--foreground)_5%,color-mix(in_srgb,var(--muted)_75%,var(--background)))] dark:bg-[color-mix(in_srgb,var(--foreground)_5%,color-mix(in_srgb,var(--muted)_80%,var(--background)))]'
+              ? 'z-30 cursor-grabbing bg-[color-mix(in_srgb,var(--foreground)_3%,color-mix(in_srgb,var(--muted)_75%,var(--background)))] dark:bg-[color-mix(in_srgb,var(--foreground)_3%,color-mix(in_srgb,var(--muted)_80%,var(--background)))]'
               : isAnyDragging
                 ? 'cursor-grabbing border-b-transparent'
-                : 'cursor-grab hover:bg-accent has-[[data-slot=workbench-column-resizer]:hover]:bg-transparent'),
+                : 'cursor-grab hover:bg-accent/60 has-[[data-slot=workbench-column-resizer]:hover]:bg-transparent'),
         column.responsiveClassName,
       )}
     >
