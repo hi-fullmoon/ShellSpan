@@ -8,6 +8,7 @@
 | `dev/` | Tauri 开发启动和 Cargo runner | `pnpm tauri:dev` |
 | `generators/` | Petdex 校验器和应用图标生成 | `node scripts/generators/generate-petdex-validators.mjs --check` |
 | `verification/` | Agent、应用、SFTP 和各平台终端专项验证 | [专项验证命令](../docs/testing.md) |
+| `evals/` | Agent 评测运行器与评分脚本 | [Agent 评测说明](../evals/agent/README.md) |
 | `native-input/` | 原生输入构建、冻结、样本导出和分平台验收 | [原生输入构建与验收](native-input/README.md) |
 | `dependency-builds/` | 固定版本依赖的补丁、构建配置与重建入口 | [xterm](dependency-builds/xterm/README.md)、[PSReadLine](dependency-builds/psreadline/README.md)、[Bash](dependency-builds/bash-native/README.md) |
 | `release/` | 版本准备、发布检查、签名和恢复 | [发布流程](../docs/releasing.md) |
