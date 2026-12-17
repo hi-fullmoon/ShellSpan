@@ -670,10 +670,19 @@ describe('SettingsPanel', () => {
       '[data-slot="dialog-content"][data-nested-dialog-open]',
     );
     expect(parentDialog).toHaveClass(
+      'data-[nested-dialog-open]:pointer-events-none',
       'data-[nested-dialog-open]:after:bg-black/20',
       'data-[nested-dialog-open]:after:backdrop-blur-[1px]',
       "data-[nested-dialog-open]:after:content-['']",
     );
+
+    const nestedOverlay = document.querySelector<HTMLElement>(
+      '[data-slot="dialog-overlay"][data-nested]',
+    );
+    expect(nestedOverlay).toHaveClass('fixed', 'inset-0', 'z-50', 'bg-transparent');
+    expect(
+      parentDialog!.compareDocumentPosition(nestedOverlay!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it('renders when persisted shortcuts come from an older version', async () => {

@@ -1,4 +1,5 @@
-import { render } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import {
   AlertDialog,
@@ -9,6 +10,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
+import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
 import {
   CompactDialogBody,
   CompactDialogContent,
@@ -127,5 +129,159 @@ describe('Overlay popups transition isolation', () => {
 
     expect(document.querySelector('[data-slot="popover-content"]')).toHaveClass('transition-none', 'duration-100');
     expect(document.querySelector('[data-slot="combobox-content"]')).toHaveClass('transition-none', 'duration-100', 'outline-none');
+  });
+});
+
+describe('Nested dialog overlay pointer blocking', () => {
+  it('renders a z-50 nested backdrop between parent and child dialogs and disables pointer events on the parent', async () => {
+    function NestedDialogs({ disablePointerDismissal = false }: { disablePointerDismissal?: boolean }) {
+      const [parentOpen, setParentOpen] = useState(true);
+      const [childOpen, setChildOpen] = useState(true);
+      return (
+        <Dialog open={parentOpen} onOpenChange={setParentOpen}>
+          <DialogContent showCloseButton={false}>
+            <DialogTitle>Parent Dialog</DialogTitle>
+            <Dialog
+              open={childOpen}
+              disablePointerDismissal={disablePointerDismissal}
+              onOpenChange={setChildOpen}
+            >
+              <DialogContent showCloseButton={false}>
+                <DialogTitle>Child Dialog</DialogTitle>
+              </DialogContent>
+            </Dialog>
+          </DialogContent>
+        </Dialog>
+      );
+    }
+
+    const { unmount } = render(<NestedDialogs />);
+
+    const overlays = document.querySelectorAll<HTMLElement>('[data-slot="dialog-overlay"]');
+    expect(overlays).toHaveLength(2);
+    expect(overlays[0]).not.toHaveAttribute('data-nested');
+    expect(overlays[1]).toHaveAttribute('data-nested', '');
+    expect(overlays[1]).toHaveClass('fixed', 'inset-0', 'z-50', 'bg-transparent');
+
+    const parentContent = document.querySelector<HTMLElement>(
+      '[data-slot="dialog-content"][data-nested-dialog-open]',
+    );
+    const childContent = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]'),
+    ).find((node) => node !== parentContent);
+    expect(parentContent).toHaveClass('data-[nested-dialog-open]:pointer-events-none');
+    expect(childContent).toBeDefined();
+
+    // DOM order ensures the nested z-50 backdrop sits above the parent dialog and below the child dialog.
+    expect(parentContent!.compareDocumentPosition(overlays[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(overlays[1].compareDocumentPosition(childContent!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // Clicking the nested backdrop closes only the dismissible nested dialog.
+    fireEvent.pointerDown(overlays[1]);
+    fireEvent.mouseDown(overlays[1]);
+    fireEvent.click(overlays[1]);
+    await waitFor(() => {
+      expect(screen.queryByText('Child Dialog')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('Parent Dialog')).toBeInTheDocument();
+
+    unmount();
+
+    // With disablePointerDismissal, clicking the nested backdrop keeps both dialogs open.
+    render(<NestedDialogs disablePointerDismissal />);
+    const lockedNestedOverlay = document.querySelector<HTMLElement>(
+      '[data-slot="dialog-overlay"][data-nested]',
+    );
+    expect(lockedNestedOverlay).not.toBeNull();
+    fireEvent.pointerDown(lockedNestedOverlay!);
+    fireEvent.mouseDown(lockedNestedOverlay!);
+    fireEvent.click(lockedNestedOverlay!);
+    expect(screen.getByText('Child Dialog')).toBeInTheDocument();
+    expect(screen.getByText('Parent Dialog')).toBeInTheDocument();
+  });
+
+  it('renders nested z-50 overlays for Drawer and AlertDialog stacked inside Dialog', () => {
+    render(
+      <Dialog open>
+        <DialogContent showCloseButton={false}>
+          <DialogTitle>Outer Dialog</DialogTitle>
+          <Drawer open>
+            <DrawerContent showCloseButton={false}>
+              <DrawerTitle>Nested Drawer</DrawerTitle>
+              <AlertDialog open>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Nested Alert</AlertDialogTitle>
+                    <AlertDialogDescription>Confirm</AlertDialogDescription>
+                  </AlertDialogHeader>
+                </AlertDialogContent>
+              </AlertDialog>
+            </DrawerContent>
+          </Drawer>
+        </DialogContent>
+      </Dialog>,
+    );
+
+    const dialogContent = document.querySelector<HTMLElement>('[data-slot="dialog-content"][data-nested-dialog-open]');
+    const drawerOverlay = document.querySelector<HTMLElement>('[data-slot="drawer-overlay"][data-nested]');
+    const drawerContent = document.querySelector<HTMLElement>('[data-slot="drawer-content"][data-nested-dialog-open]');
+    const alertOverlay = document.querySelector<HTMLElement>('[data-slot="alert-dialog-overlay"][data-nested]');
+    const alertContent = document.querySelector<HTMLElement>('[data-slot="alert-dialog-content"]');
+
+    expect(dialogContent).toHaveClass('data-[nested-dialog-open]:pointer-events-none');
+    expect(drawerContent).toHaveClass('data-[nested-dialog-open]:pointer-events-none');
+    expect(drawerOverlay).toHaveClass('fixed', 'inset-0', 'z-50', 'bg-transparent');
+    expect(alertOverlay).toHaveClass('fixed', 'inset-0', 'z-50', 'bg-transparent');
+
+    expect(dialogContent!.compareDocumentPosition(drawerOverlay!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(drawerOverlay!.compareDocumentPosition(drawerContent!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(drawerContent!.compareDocumentPosition(alertOverlay!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(alertOverlay!.compareDocumentPosition(alertContent!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('treats sibling AlertDialog inside an open Dialog as nested without double-dimming', () => {
+    render(
+      <Dialog open>
+        <DialogContent showCloseButton={false}>
+          <DialogTitle>Records Dialog</DialogTitle>
+        </DialogContent>
+        <AlertDialog open>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Delete Record</AlertDialogTitle>
+              <AlertDialogDescription>Confirm delete</AlertDialogDescription>
+            </AlertDialogHeader>
+          </AlertDialogContent>
+        </AlertDialog>
+      </Dialog>,
+    );
+
+    const parentContent = document.querySelector<HTMLElement>(
+      '[data-slot="dialog-content"][data-nested-dialog-open]',
+    );
+    const alertOverlay = document.querySelector<HTMLElement>('[data-slot="alert-dialog-overlay"]');
+    expect(parentContent).toHaveClass('data-[nested-dialog-open]:pointer-events-none');
+    expect(alertOverlay).toHaveAttribute('data-nested', '');
+    expect(alertOverlay).toHaveClass('fixed', 'inset-0', 'z-50', 'bg-transparent');
+    expect(alertOverlay).not.toHaveClass('bg-black/30');
+  });
+
+  it('keeps a visible backdrop when a Dialog opens inside a closed keepMounted Drawer', () => {
+    render(
+      <Drawer open={false}>
+        <DrawerContent keepMounted showCloseButton={false}>
+          <DrawerTitle>Hidden Drawer</DrawerTitle>
+          <Dialog open>
+            <DialogContent showCloseButton={false}>
+              <DialogTitle>Standalone Modal</DialogTitle>
+            </DialogContent>
+          </Dialog>
+        </DrawerContent>
+      </Drawer>,
+    );
+
+    const dialogOverlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]');
+    expect(dialogOverlay).not.toHaveAttribute('data-nested');
+    expect(dialogOverlay).toHaveClass('fixed', 'inset-0', 'z-50', 'bg-black/30', 'backdrop-blur-sm');
   });
 });

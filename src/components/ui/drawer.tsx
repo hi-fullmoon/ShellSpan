@@ -6,10 +6,31 @@ import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { useI18n } from "@/hooks/useI18n";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { DialogNestingContext, useDialogNesting, useIsNestedDialog } from "@/components/ui/dialog";
 import { XIcon } from "lucide-react";
 
-function Drawer({ ...props }: DialogPrimitive.Root.Props) {
-  return <DialogPrimitive.Root data-slot="drawer" {...props} />;
+function Drawer({
+  open,
+  defaultOpen,
+  onOpenChange,
+  ...props
+}: DialogPrimitive.Root.Props) {
+  const { nestingValue, handleOpenChange } = useDialogNesting(
+    open,
+    defaultOpen,
+    onOpenChange,
+  );
+  return (
+    <DialogNestingContext.Provider value={nestingValue}>
+      <DialogPrimitive.Root
+        data-slot="drawer"
+        open={open}
+        defaultOpen={defaultOpen}
+        onOpenChange={handleOpenChange}
+        {...props}
+      />
+    </DialogNestingContext.Provider>
+  );
 }
 
 function DrawerTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
@@ -26,13 +47,20 @@ function DrawerClose({ ...props }: DialogPrimitive.Close.Props) {
 
 function DrawerOverlay({
   className,
+  forceRender = true,
   ...props
 }: DialogPrimitive.Backdrop.Props) {
+  const nested = useIsNestedDialog();
   return (
     <DialogPrimitive.Backdrop
       data-slot="drawer-overlay"
+      data-nested={nested ? "" : undefined}
+      forceRender={forceRender}
       className={cn(
-        "fixed inset-0 z-50 bg-black/30 backdrop-blur-sm transition-opacity duration-200 data-starting-style:opacity-0 data-ending-style:opacity-0",
+        "fixed inset-0 z-50",
+        nested
+          ? "bg-transparent"
+          : "bg-black/30 backdrop-blur-sm transition-opacity duration-200 data-starting-style:opacity-0 data-ending-style:opacity-0",
         className
       )}
       {...props}
@@ -59,7 +87,7 @@ function DrawerContent({
       <DialogPrimitive.Popup
         data-slot="drawer-content"
         className={cn(
-          "fixed top-0 right-0 z-50 flex h-full w-[360px] max-w-[90vw] flex-col gap-2 rounded-l-xl border-l border-app-border bg-background p-4 shadow-[var(--shadow-dialog)] outline-none transition-opacity duration-150 data-starting-style:opacity-0 data-ending-style:opacity-0 data-[nested-dialog-open]:after:pointer-events-none data-[nested-dialog-open]:after:absolute data-[nested-dialog-open]:after:inset-0 data-[nested-dialog-open]:after:rounded-[inherit] data-[nested-dialog-open]:after:bg-black/20 data-[nested-dialog-open]:after:backdrop-blur-[1px] data-[nested-dialog-open]:after:content-['']",
+          "fixed top-0 right-0 z-50 flex h-full w-[360px] max-w-[90vw] flex-col gap-2 rounded-l-xl border-l border-app-border bg-background p-4 shadow-[var(--shadow-dialog)] outline-none transition-opacity duration-150 data-starting-style:opacity-0 data-ending-style:opacity-0 data-[nested-dialog-open]:pointer-events-none data-[nested-dialog-open]:after:pointer-events-none data-[nested-dialog-open]:after:absolute data-[nested-dialog-open]:after:inset-0 data-[nested-dialog-open]:after:rounded-[inherit] data-[nested-dialog-open]:after:bg-black/20 data-[nested-dialog-open]:after:backdrop-blur-[1px] data-[nested-dialog-open]:after:content-['']",
           className
         )}
         {...props}
