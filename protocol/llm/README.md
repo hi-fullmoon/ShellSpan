@@ -121,3 +121,9 @@ Verified on 2026-10-21 against the official
 [model guide](https://platform.minimax.cn/docs/guides/text-generation),
 [OpenAI SDK guide](https://platform.minimax.cn/docs/api-reference/text-openai-api)
 and [Chat Completions reference](https://platform.minimax.cn/docs/api-reference/text-chat-openai).
+
+## Prompt caching, utility model, and route fallback
+
+- **Prompt caching**: Agent requests attach a session-scoped `prompt_cache_key` (sent on OpenAI Responses routes) and `ephemeral_tail_messages` cache breakpoints (sent on Anthropic Messages routes) to improve multi-turn prefix cache hit rates without altering tool or approval identity.
+- **Utility model**: `RouteSnapshot.utilitySelection` optionally designates a dedicated route and model for lightweight background runtime tasks (such as session title generation and context compaction). When omitted or unavailable, those tasks fall back to the session's primary model configuration.
+- **Route fallback**: A `ProviderRoute` may declare `fallbackSelection` pointing to a different route and model (`fallback.routeId !== route.id`). When primary retries are exhausted on a step, the driver may switch once to the configured fallback route and re-evaluate context budget against the fallback model's capacity.
