@@ -17,6 +17,19 @@ describe the restrictions for that approval. A command without such a binding
 retains the ordinary account-permission warning. The invocation result carries
 the evidence of whether a sandboxed process actually started.
 
+Default native approval validity is 5 minutes (`300,000 ms`), scoped independently
+per session. The composer permission selector applies only to the active terminal
+session, while new sessions inherit the global default permission mode from AI
+Settings (preserving the session mode on a verified same-login reconnect and
+resetting to the default on a different connection or account). The approval card
+supports `Cmd/Ctrl + Enter` to approve and `Esc` to reject, and may offer
+session-scoped approval (`allow_for_session`) when `derive_session_allow_rule`
+can construct a safe target-scoped rule. Session allowlist derivation fails closed
+for `plan` mode, `destructive` effects, sensitive paths, elevated/background or
+`sudoOperationId` commands, `..` path traversal, shells/interpreters, destructive
+or network-transfer CLIs, and dangerous subcommands; session allowlists are cleared
+when the session stops or resets.
+
 The macOS local sandbox preview accepts foreground Direct commands. Local terminal
 sessions reject visible execution when created or switched. The launcher remains
 behind its startup gate until the process group is durable, the Agent admits
