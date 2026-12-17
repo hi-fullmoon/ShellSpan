@@ -1967,3 +1967,65 @@ async fn skill_observation_reuses_turn_cache_across_steps_and_refreshes_on_new_t
         "starting a new turn should re-observe skills from disk"
     );
 }
+
+#[test]
+fn builtin_skill_creator_defaults_operational_skills_to_model_discoverable() {
+    let definitions = crate::agent_runtime::builtin_skills::definitions();
+    let creator = definitions
+        .iter()
+        .find(|def| def.entry.name == "skill-creator")
+        .expect("builtin skill-creator should exist");
+
+    assert!(creator.entry.model_invocable);
+    assert!(creator.entry.user_invocable);
+
+    let policy_lines: Vec<String> = creator
+        .instructions
+        .lines()
+        .filter(|line| line.contains("disableModelInvocation"))
+        .map(str::to_ascii_lowercase)
+        .collect();
+    assert!(
+        !policy_lines.is_empty(),
+        "skill-creator should document disableModelInvocation guidance"
+    );
+    assert!(
+        policy_lines
+            .iter()
+            .any(|line| line.contains("disablemodelinvocation: false") && line.contains("default")),
+        "skill-creator should keep operational/deployment skills discoverable by default"
+    );
+    assert!(
+        policy_lines
+            .iter()
+            .all(|line| !line.contains("disablemodelinvocation: true` by default")),
+        "skill-creator must not instruct hiding deployment skills from model discovery by default"
+    );
+
+    let deploy_md = "---\nname: deploy-web\ndescription: Deploy web assets with confirmation gates\nuser-invocable: true\ndisable-model-invocation: false\n---\n# Deploy\n";
+    let (deploy_def, _) = parse_skill("user/deploy-web/SKILL.md", deploy_md.as_bytes()).unwrap();
+    assert!(deploy_def.entry.model_invocable);
+    let snapshot = SkillSnapshot::new(
+        crate::agent_runtime::builtin_skills::scope(AgentSessionTarget {
+            kind: "local".into(),
+            target_id: "local-target".into(),
+            session_id: "terminal".into(),
+            label: None,
+            profile_id: None,
+            host: None,
+            port: None,
+            username: None,
+            cwd: None,
+            root_path: None,
+            local_root: None,
+            remote_sandbox_required: None,
+            local_sandbox_required: None,
+        }),
+        &[deploy_def],
+    );
+    let catalog = SkillCatalogPublication::new(Some(&snapshot), true);
+    assert!(
+        catalog.content.contains("deploy-web:"),
+        "deployment skill with disable-model-invocation: false must appear in <skill_catalog>"
+    );
+}
