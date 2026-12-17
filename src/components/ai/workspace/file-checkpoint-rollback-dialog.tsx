@@ -587,13 +587,6 @@ export function FileCheckpointRollbackDialog({
                     )}
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    {previewLoading && preview && (
-                      <Spinner
-                        className="size-3.5 text-muted-foreground"
-                        aria-label={t('ai.checkpointRollback.previewLoading')}
-                        data-testid="file-checkpoint-preview-inline-spinner"
-                      />
-                    )}
                     {!previewLoading && parsedDiff && (parsedDiff.addedCount > 0 || parsedDiff.removedCount > 0) && (
                       <span
                         className="ai-turn-changes-counts inline-flex shrink-0 items-center gap-1.5 font-mono text-xs font-medium tabular-nums"
@@ -625,67 +618,80 @@ export function FileCheckpointRollbackDialog({
                 </div>
               )}
 
-              {previewLoading ? (
-                !preview ? (
-                  <PanelLoadingState label={t('ai.checkpointRollback.previewLoading')} />
-                ) : staleDiff ? (
-                  <div
-                    className="pointer-events-none flex min-h-0 flex-1 flex-col opacity-50 transition-opacity duration-150"
-                    aria-busy="true"
-                  >
-                    <AiDiffModelView
-                      key={`stale:${preview.checkpointId}`}
-                      model={staleDiff.model}
-                      foldContext
-                      scrollable
-                      maxInitialRows={CHECKPOINT_DIFF_INITIAL_ROWS}
-                    />
-                  </div>
-                ) : (
-                  <div className="min-h-0 flex-1" aria-busy="true" />
-                )
-              ) : !activePreview ? (
-                <PanelEmptyState
-                  size="sm"
-                  title={t(checkpoints.length === 0 ? 'ai.checkpointRollback.empty' : 'ai.checkpointRollback.selectPrompt')}
-                />
-              ) : activePreview.unchanged ? (
-                <PanelEmptyState size="sm" title={t('ai.checkpointRollback.unchanged')} />
-              ) : (
-                <div className="flex min-h-0 flex-1 flex-col">
-                  {activePreview.modifiedAfterAgent && (
-                    <div className="shrink-0 px-4 pt-3 pb-2">
-                      <Alert variant="destructive" size="sm" data-testid="file-checkpoint-conflict-alert">
-                        <AlertTriangleIcon aria-hidden="true" />
-                        <AlertDescription>
-                          {t('ai.checkpointRollback.conflictBanner')}
-                        </AlertDescription>
-                      </Alert>
-                    </div>
-                  )}
-                  {activePreview.isBinary ? (
-                    <PanelEmptyState size="sm" title={t('ai.checkpointRollback.binaryPreview')} />
-                  ) : (
+              <div
+                className="relative flex min-h-0 flex-1 flex-col"
+                aria-busy={previewLoading || undefined}
+              >
+                {previewLoading ? (
+                  preview && staleDiff ? (
                     <>
-                      {activePreview.truncated && (
-                        <div className="shrink-0 border-b-[0.5px] border-border/50 bg-muted/20 px-4 py-1.5 text-xs text-muted-foreground">
-                          {t('ai.checkpointRollback.truncatedDiff')}
-                        </div>
-                      )}
-                      {parsedDiff && (
+                      <div className="pointer-events-none flex min-h-0 flex-1 flex-col select-none opacity-45 transition-opacity duration-150">
                         <AiDiffModelView
-                          key={activePreview.checkpointId}
-                          model={parsedDiff.model}
+                          key={`stale:${preview.checkpointId}`}
+                          model={staleDiff.model}
                           foldContext
                           scrollable
                           maxInitialRows={CHECKPOINT_DIFF_INITIAL_ROWS}
-                          testId="file-checkpoint-diff-viewer"
                         />
-                      )}
+                      </div>
+                      <div
+                        data-testid="file-checkpoint-preview-loading-overlay"
+                        role="status"
+                        aria-live="polite"
+                        className="absolute inset-0 z-10 flex items-center justify-center bg-card/55 px-4 backdrop-blur-[1px] motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150"
+                      >
+                        <div className="inline-flex max-w-full items-center gap-1 rounded-lg border border-border/60 bg-card/95 px-3 py-1.5 text-xs font-medium text-muted-foreground shadow-[var(--shadow-card)]">
+                          <Spinner className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                          <span>{t('ai.checkpointRollback.previewLoading')}</span>
+                        </div>
+                      </div>
                     </>
-                  )}
-                </div>
-              )}
+                  ) : (
+                    <PanelLoadingState label={t('ai.checkpointRollback.previewLoading')} />
+                  )
+                ) : !activePreview ? (
+                  <PanelEmptyState
+                    size="sm"
+                    title={t(checkpoints.length === 0 ? 'ai.checkpointRollback.empty' : 'ai.checkpointRollback.selectPrompt')}
+                  />
+                ) : activePreview.unchanged ? (
+                  <PanelEmptyState size="sm" title={t('ai.checkpointRollback.unchanged')} />
+                ) : (
+                  <div className="flex min-h-0 flex-1 flex-col">
+                    {activePreview.modifiedAfterAgent && (
+                      <div className="shrink-0 px-4 pt-3 pb-2">
+                        <Alert variant="destructive" size="sm" data-testid="file-checkpoint-conflict-alert">
+                          <AlertTriangleIcon aria-hidden="true" />
+                          <AlertDescription>
+                            {t('ai.checkpointRollback.conflictBanner')}
+                          </AlertDescription>
+                        </Alert>
+                      </div>
+                    )}
+                    {activePreview.isBinary ? (
+                      <PanelEmptyState size="sm" title={t('ai.checkpointRollback.binaryPreview')} />
+                    ) : (
+                      <>
+                        {activePreview.truncated && (
+                          <div className="shrink-0 border-b-[0.5px] border-border/50 bg-muted/20 px-4 py-1.5 text-xs text-muted-foreground">
+                            {t('ai.checkpointRollback.truncatedDiff')}
+                          </div>
+                        )}
+                        {parsedDiff && (
+                          <AiDiffModelView
+                            key={activePreview.checkpointId}
+                            model={parsedDiff.model}
+                            foldContext
+                            scrollable
+                            maxInitialRows={CHECKPOINT_DIFF_INITIAL_ROWS}
+                            testId="file-checkpoint-diff-viewer"
+                          />
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 

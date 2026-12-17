@@ -600,7 +600,7 @@ describe('FileCheckpointRollbackDialog', () => {
     expect(screen.getByTestId('file-checkpoint-diff-stats')).toHaveTextContent('+2-3');
   });
 
-  it('caches viewed previews for instant switching and uses inline header spinner instead of full-pane loading', async () => {
+  it('caches viewed previews for instant switching and shows a floating loading overlay over stale diff', async () => {
     const cp1 = {
       checkpointId: 'cp-cache-1',
       taskId: 'task-1',
@@ -653,10 +653,13 @@ describe('FileCheckpointRollbackDialog', () => {
     fireEvent.click(await screen.findByTestId('file-checkpoint-rollback-trigger'));
     expect(await screen.findByText('first-curr')).toBeInTheDocument();
 
-    // Switching to an uncached item shows a quiet inline header spinner instead of blanking the pane.
+    // Switching to an uncached item keeps the stale diff underneath with a floating loading overlay on top.
     fireEvent.click(screen.getByText('second.conf'));
-    expect(screen.getByTestId('file-checkpoint-preview-inline-spinner')).toBeInTheDocument();
-    expect(screen.queryByText('ai.checkpointRollback.previewLoading')).toBeNull();
+    const loadingOverlay = screen.getByTestId('file-checkpoint-preview-loading-overlay');
+    expect(loadingOverlay).toBeInTheDocument();
+    expect(loadingOverlay).toHaveAttribute('role', 'status');
+    expect(loadingOverlay).toHaveTextContent('ai.checkpointRollback.previewLoading');
+    expect(loadingOverlay.parentElement).toHaveAttribute('aria-busy', 'true');
     expect(screen.getByText('first-curr')).toBeInTheDocument();
 
     resolveSecond({
@@ -672,13 +675,13 @@ describe('FileCheckpointRollbackDialog', () => {
       unifiedDiff: '@@ -1 +1 @@\n-second-curr\n+second-orig\n',
     });
     expect(await screen.findByText('second-curr')).toBeInTheDocument();
-    expect(screen.queryByTestId('file-checkpoint-preview-inline-spinner')).toBeNull();
+    expect(screen.queryByTestId('file-checkpoint-preview-loading-overlay')).toBeNull();
     expect(invokePreviewFileCheckpoint).toHaveBeenCalledTimes(2);
 
-    // Switching back to cp1 uses the in-session cache with zero extra RPC calls or spinner.
+    // Switching back to cp1 uses the in-session cache with zero extra RPC calls or loading overlay.
     fireEvent.click(screen.getByText('first.conf'));
     expect(screen.getByText('first-curr')).toBeInTheDocument();
-    expect(screen.queryByTestId('file-checkpoint-preview-inline-spinner')).toBeNull();
+    expect(screen.queryByTestId('file-checkpoint-preview-loading-overlay')).toBeNull();
     expect(invokePreviewFileCheckpoint).toHaveBeenCalledTimes(2);
 
     // Explicit refresh invalidates cache and reloads cp1.
