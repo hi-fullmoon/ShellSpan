@@ -3220,4 +3220,115 @@ describe('Queue mutation controller', () => {
     });
     await waitFor(() => expect(useAiPanelStore.getState().activeSessionByScope.terminal).toBeNull());
   });
+
+  it('offers Reconnect terminal and Continue in Direct instead of Verify and continue when a reconnected bound-terminal loses integration', async () => {
+    useTerminalStore.setState({
+      activeSessionId: 'terminal-new',
+      sessions: [{
+        sessionId: 'terminal-new',
+        replacesSessionId: 'terminal-old',
+        replacedSessionIds: ['terminal-old'],
+        brokerReplacedSessionIds: ['terminal-old'],
+        title: 'Remote',
+        host: '8.216.9.10',
+        port: 22,
+        username: 'root',
+        profileId: 'p-remote',
+        status: 'connected',
+        integrationState: 'unavailable',
+        integrationReason: 'nativeUploadFailed',
+        promptReady: false,
+      }],
+    });
+    const base = runningAgentView('agent-visible', 'terminal-old');
+    if (base.snapshot.kind !== 'agent') throw new Error('Agent fixture required');
+    const previousVisible: AiSessionView = {
+      ...base,
+      status: 'idle',
+      summary: { ...base.summary, status: 'idle' },
+      snapshot: {
+        kind: 'agent',
+        value: {
+          ...base.snapshot.value,
+          status: 'idle',
+          ended: false,
+          header: {
+            ...base.snapshot.value.header,
+            executionSurface: 'boundTerminal',
+            target: {
+              kind: 'remote',
+              targetId: 'terminal-old',
+              sessionId: 'terminal-old',
+              profileId: 'p-remote',
+              host: '8.216.9.10',
+              port: 22,
+              username: 'root',
+            },
+          },
+          recovery: { kind: 'terminal', status: 'none', summary: '', lastCommittedSeq: 10 },
+        },
+      },
+    };
+    const reconnectTerminal = vi.fn();
+    const agent = adapter({
+      list: vi.fn(async () => ({ sessions: [previousVisible.summary] })),
+      open: vi.fn(async () => previousVisible),
+      reconnectTerminal,
+    });
+
+    const { result } = renderHook(() => useAiSessionController({ scope: 'terminal', adapter: agent }));
+    await waitFor(() => expect(result.current.view?.summary.id).toBe('agent-visible'));
+
+    expect(result.current.continueOnReconnectedTerminal).toBeNull();
+    expect(result.current.boundTerminalReconnectUnavailable).toBe(true);
+    expect(result.current.agentUnavailableTone).toBe('warning');
+    expect(result.current.agentUnavailableAction).toBe('reconnect');
+    expect(result.current.agentUnavailableReason).toBe(t('ai.workspace.reconnectUploadFailed'));
+    expect(result.current.historicalContinuationAvailable).toBe(false);
+    expect(result.current.continueReconnectedInDirect).toBeTruthy();
+    expect(reconnectTerminal).not.toHaveBeenCalled();
+
+    // Non-retryable host limitation drops the reconnect button and promotes Continue in Direct.
+    act(() => {
+      useTerminalStore.setState((state) => ({
+        sessions: state.sessions.map((session) => ({
+          ...session,
+          integrationReason: 'unsupportedRemoteShell',
+        })),
+      }));
+    });
+    expect(result.current.agentUnavailableAction).toBe('continueInDirect');
+    expect(result.current.agentUnavailableReason).toBe(t('ai.workspace.reconnectUnsupportedShell'));
+
+    // Initializing integration shows a neutral initializing notice without dead-end actions.
+    act(() => {
+      useTerminalStore.setState((state) => ({
+        sessions: state.sessions.map((session) => ({
+          ...session,
+          integrationState: 'initializing',
+          integrationReason: undefined,
+        })),
+      }));
+    });
+    expect(result.current.agentUnavailableAction).toBe('none');
+    expect(result.current.agentUnavailableTone).toBe('info');
+    expect(result.current.agentUnavailableReason).toBe(t('ai.workspace.reconnectInitializing'));
+
+    // Opting into Direct unlocks historical continuation and switches surface to Direct.
+    act(() => {
+      useTerminalStore.setState((state) => ({
+        sessions: state.sessions.map((session) => ({
+          ...session,
+          integrationState: 'unavailable',
+          integrationReason: 'nativeUploadFailed',
+        })),
+      }));
+    });
+    act(() => result.current.setDraft('Continue investigating'));
+    act(() => result.current.continueReconnectedInDirect?.());
+    expect(result.current.historicalContinuationAvailable).toBe(true);
+    expect(result.current.selectedExecutionSurface).toBe('direct');
+    expect(result.current.agentUnavailableReason).toBeNull();
+    expect(result.current.composer.draft).toBe('Continue investigating');
+  });
 });

@@ -1,6 +1,133 @@
 import type { TerminalSession } from '@/stores/terminalStore';
 import type { AgentSessionSnapshot } from '@/types/agent-session';
+import { remoteGlibcMismatch, windowsPowerShell7Unavailable } from '@/lib/terminal/terminal-surface-semantics';
+import { canContinueHistoricalConversation } from './historical-continuation';
 import { terminalLoginScopeKey } from './terminal-login-scope';
+
+export type BoundTerminalReconnectIntegrationState = 'ready' | 'initializing' | 'unavailable';
+
+export type BoundTerminalReconnectUnavailableCopy =
+  | { readonly key: 'ai.workspace.reconnectUploadFailed' }
+  | { readonly key: 'ai.workspace.reconnectStartupTimedOut' }
+  | { readonly key: 'ai.workspace.reconnectControlClosed' }
+  | { readonly key: 'ai.workspace.reconnectNativeResourcesUnavailable' }
+  | { readonly key: 'ai.workspace.reconnectUnsupportedShell' }
+  | { readonly key: 'ai.workspace.reconnectEnvironmentUnsupported' }
+  | { readonly key: 'ai.workspace.reconnectRemoteGlibcTooOld'; readonly params: { readonly actual: string; readonly minimum: string } }
+  | { readonly key: 'ai.workspace.reconnectWindowsPowerShell7Missing'; readonly params: { readonly minimum: string } }
+  | { readonly key: 'ai.workspace.reconnectWindowsPowerShell7TooOld'; readonly params: { readonly actual: string; readonly minimum: string } }
+  | { readonly key: 'ai.workspace.reconnectWindowsPowerShell7Untrusted' }
+  | { readonly key: 'ai.workspace.reconnectIntegrationUnavailable' };
+
+function hasBlockingReconnectRecovery(snapshot: AgentSessionSnapshot): boolean {
+  return snapshot.recovery.kind !== 'executionInFlight' && (
+    snapshot.recovery.status === 'available'
+    || snapshot.recovery.status === 'required'
+    || snapshot.recovery.status === 'reconciling'
+    || snapshot.recovery.kind === 'authorizedBeforeExecute'
+  );
+}
+
+/** Visible-command rebinding requires terminal integration; Direct sessions do not. */
+export function boundTerminalReconnectIntegrationState(
+  snapshot: AgentSessionSnapshot | null | undefined,
+  terminal: TerminalSession | null | undefined,
+): BoundTerminalReconnectIntegrationState {
+  if (!snapshot || !terminal || snapshot.header.executionSurface !== 'boundTerminal') {
+    return 'ready';
+  }
+  if (terminal.integrationState === 'initializing') {
+    return 'initializing';
+  }
+  if (
+    terminal.integrationState === 'unavailable'
+    || terminal.integrationState === 'degraded'
+    || terminal.integrationState === 'invalidated'
+  ) {
+    return 'unavailable';
+  }
+  return 'ready';
+}
+
+/** Transient upload, timeout, or channel drops can recover via reconnect; host/build limits cannot. */
+export function isRetryableTerminalIntegrationUnavailable(
+  reason: string | undefined,
+): boolean {
+  if (!reason) return true;
+  if (remoteGlibcMismatch(reason) !== null || windowsPowerShell7Unavailable(reason) !== null) {
+    return false;
+  }
+  switch (reason) {
+    case 'nativeResourcesUnavailable':
+    case 'unsupportedRemoteShell':
+    case 'unsupportedShell':
+    case 'remoteBoundTerminalDisabled':
+    case 'nativeProfileMismatch':
+    case 'nativeCapabilityMissing':
+      return false;
+    default:
+      return true;
+  }
+}
+
+export function boundTerminalReconnectUnavailableCopy(
+  reason: string | undefined,
+): BoundTerminalReconnectUnavailableCopy {
+  const glibc = remoteGlibcMismatch(reason);
+  if (glibc) {
+    return { key: 'ai.workspace.reconnectRemoteGlibcTooOld', params: glibc };
+  }
+  const pwsh7 = windowsPowerShell7Unavailable(reason);
+  if (pwsh7) {
+    if (pwsh7.kind === 'missing') {
+      return { key: 'ai.workspace.reconnectWindowsPowerShell7Missing', params: { minimum: pwsh7.minimum } };
+    }
+    if (pwsh7.kind === 'tooOld') {
+      return {
+        key: 'ai.workspace.reconnectWindowsPowerShell7TooOld',
+        params: { actual: pwsh7.actual, minimum: pwsh7.minimum },
+      };
+    }
+    return { key: 'ai.workspace.reconnectWindowsPowerShell7Untrusted' };
+  }
+  switch (reason) {
+    case 'nativeUploadFailed':
+      return { key: 'ai.workspace.reconnectUploadFailed' };
+    case 'nativeStartupTimedOut':
+      return { key: 'ai.workspace.reconnectStartupTimedOut' };
+    case 'nativeControlClosed':
+    case 'controlChannelClosed':
+      return { key: 'ai.workspace.reconnectControlClosed' };
+    case 'nativeResourcesUnavailable':
+      return { key: 'ai.workspace.reconnectNativeResourcesUnavailable' };
+    case 'unsupportedRemoteShell':
+    case 'unsupportedShell':
+      return { key: 'ai.workspace.reconnectUnsupportedShell' };
+    case 'remoteBoundTerminalDisabled':
+    case 'nativeProfileMismatch':
+    case 'nativeCapabilityMissing':
+      return { key: 'ai.workspace.reconnectEnvironmentUnsupported' };
+    default:
+      return { key: 'ai.workspace.reconnectIntegrationUnavailable' };
+  }
+}
+
+/** Explicit opt-in to continue a degraded visible-command conversation in Direct mode. */
+export function canContinueBoundTerminalReconnectInDirect(
+  snapshot: AgentSessionSnapshot | null | undefined,
+  terminal: TerminalSession | null | undefined,
+): boolean {
+  if (!snapshot || !terminal || snapshot.archived || snapshot.header.subagent || snapshot.header.capabilityScope) {
+    return false;
+  }
+  if (['running', 'waiting'].includes(snapshot.status) || snapshot.uncertainNativeEffects) {
+    return false;
+  }
+  if (hasBlockingReconnectRecovery(snapshot)) {
+    return false;
+  }
+  return canContinueHistoricalConversation(snapshot, terminal);
+}
 
 /** An explicit restore may verify a fresh connection even after ancestry was lost. */
 export function canVerifyTerminalContinuation(
@@ -45,9 +172,7 @@ export function canContinueOnReconnectedTerminal(
     || ['running', 'waiting'].includes(snapshot.status)
     || snapshot.header.capabilityScope
     || snapshot.inbox.nextTurn.length || snapshot.inbox.nextStep.length) return false;
-  if (snapshot.recovery.kind !== 'executionInFlight' && (snapshot.recovery.status === 'available' || snapshot.recovery.status === 'required'
-    || snapshot.recovery.status === 'reconciling'
-    || snapshot.recovery.kind === 'authorizedBeforeExecute')) return false;
+  if (hasBlockingReconnectRecovery(snapshot)) return false;
   return terminal.status === 'connected'
     && (snapshot.header.executionSurface !== 'boundTerminal'
       || (terminal.integrationState === 'ready' && terminal.promptReady === true));

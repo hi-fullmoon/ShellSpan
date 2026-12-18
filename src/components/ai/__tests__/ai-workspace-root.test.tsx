@@ -402,6 +402,63 @@ describe('AiWorkspaceRoot conversation structure', () => {
     expect(container.querySelector('output')).toHaveTextContent('continued');
   });
 
+  it('renders warning reconnect and Direct continuation actions together without decorative icons', async () => {
+    const user = userEvent.setup();
+    const onReconnect = vi.fn();
+    const onContinueInDirect = vi.fn();
+    const { container } = render(
+      <AiWorkspaceRoot
+        scope="terminal"
+        view={agentView('failed')}
+        readOnlySession
+        agentUnavailableTone="warning"
+        agentUnavailableAction="reconnect"
+        agentUnavailableReason="Terminal integration failed to upload on this connection and fell back to standard SSH, so visible commands cannot resume. Your history and draft are preserved."
+        defaultDraft="Keep this draft"
+        onReconnectTerminal={onReconnect}
+        onContinueInDirect={onContinueInDirect}
+      />,
+    );
+    const notices = container.querySelector<HTMLElement>('[data-slot="ai-workspace-status-notices"]')!;
+    const alert = within(notices).getByRole('status', { name: 'Agent is unavailable' });
+    expect(alert).toHaveClass('border-app-warning/40', 'bg-app-warning/10');
+    expect(within(alert).queryByRole('button', { name: 'Verify and continue' })).toBeNull();
+
+    const reconnectButton = within(alert).getByRole('button', { name: 'Reconnect terminal' });
+    const directButton = within(alert).getByRole('button', { name: 'Continue in Direct' });
+    expect(reconnectButton.querySelector('svg')).toBeNull();
+    expect(directButton.querySelector('svg')).toBeNull();
+    expect(reconnectButton).toHaveClass('h-6', 'text-[11px]');
+    expect(directButton).toHaveClass('h-6', 'text-[11px]');
+
+    await user.click(reconnectButton);
+    await user.click(directButton);
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+    expect(onContinueInDirect).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('textbox')).toHaveTextContent('Keep this draft');
+  });
+
+  it('renders Continue in Direct as the sole action when integration is permanently unsupported', async () => {
+    const user = userEvent.setup();
+    const onContinueInDirect = vi.fn();
+    render(
+      <AiWorkspaceRoot
+        scope="terminal"
+        view={agentView('failed')}
+        readOnlySession
+        agentUnavailableTone="warning"
+        agentUnavailableAction="continueInDirect"
+        agentUnavailableReason="This shell does not support terminal integration, so visible commands cannot resume. Your history and draft are preserved."
+        onContinueInDirect={onContinueInDirect}
+      />,
+    );
+    const alert = screen.getByRole('status', { name: 'Agent is unavailable' });
+    expect(alert).toHaveClass('border-app-warning/40', 'bg-app-warning/10');
+    expect(within(alert).queryByRole('button', { name: 'Reconnect terminal' })).toBeNull();
+    await user.click(within(alert).getByRole('button', { name: 'Continue in Direct' }));
+    expect(onContinueInDirect).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ['reconnect', 'Reconnect terminal'],
     ['settings', 'Open AI settings'],

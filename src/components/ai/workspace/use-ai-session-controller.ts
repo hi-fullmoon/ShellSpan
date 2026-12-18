@@ -44,7 +44,16 @@ import {
   type AiOptimisticSubmission,
 } from '@/lib/ai/optimistic-submission';
 import { AiPreparationTimeoutError, normalizeAiSessionError, sessionArchiveErrorMessage } from '@/lib/ai/session-error';
-import { canContinueOnReconnectedTerminal, canVerifyTerminalContinuation, isDirectReconnectedTerminal, terminalReconnectErrorKey } from '@/lib/ai/reconnected-terminal';
+import {
+  boundTerminalReconnectIntegrationState,
+  boundTerminalReconnectUnavailableCopy,
+  canContinueBoundTerminalReconnectInDirect,
+  canContinueOnReconnectedTerminal,
+  canVerifyTerminalContinuation,
+  isDirectReconnectedTerminal,
+  isRetryableTerminalIntegrationUnavailable,
+  terminalReconnectErrorKey,
+} from '@/lib/ai/reconnected-terminal';
 import {
   type AiConversationNode,
   type AiConversationNodeOf,
@@ -138,7 +147,8 @@ export interface UseAiSessionControllerInput {
   readonly resolveTerminalDirectory?: (session: TerminalSession) => Promise<string | null>;
 }
 
-export type AiAvailabilityAction = 'reconnect' | 'continue' | 'openSettings' | 'none';
+export type AiAvailabilityAction = 'reconnect' | 'continue' | 'continueInDirect' | 'openSettings' | 'none';
+export type AiAvailabilityTone = 'info' | 'warning';
 
 export interface AiSessionController {
   readonly selectedProvider?: AiProviderConfig;
@@ -183,6 +193,9 @@ export interface AiSessionController {
   readonly realTerminalState: RealTerminalPresentationState;
   readonly agentUnavailableReason: string | null;
   readonly agentUnavailableAction: AiAvailabilityAction;
+  readonly agentUnavailableTone: AiAvailabilityTone;
+  readonly boundTerminalReconnectUnavailable: boolean;
+  readonly continueReconnectedInDirect: (() => void) | null;
   readonly terminalConflict: boolean;
   readonly historyScopeLabel: string | null;
   readonly readOnlySession: boolean;
@@ -472,6 +485,7 @@ export function useAiSessionController({
   const terminalReconnectAttempt = useRef<string | null>(null);
   const terminalReconnectPending = useRef(false);
   const [terminalReconnectBusy, setTerminalReconnectBusy] = useState(false);
+  const [directContinuationScope, setDirectContinuationScope] = useState<string | null>(null);
   const [openedSessionId, setOpenedSessionId] = useState<string | null>(initialFocusSessionId);
   const [optimistic, setOptimistic] = useState<readonly AiOptimisticSubmission[]>([]);
   const [announcement, setAnnouncement] = useState<AiAnnouncement | null>(null);
@@ -1622,17 +1636,51 @@ export function useAiSessionController({
   const canContinueReconnectedView = scope === 'terminal' && visibleView?.snapshot.kind === 'agent'
     && canContinueOnReconnectedTerminal(visibleView.snapshot.value, activeTerminal)
     && Boolean(adapter.reconnectTerminal);
-  const canVerifyCurrentTerminal = scope === 'terminal' && visibleView?.snapshot.kind === 'agent'
+  const canVerifyTerminalIdentity = scope === 'terminal' && visibleView?.snapshot.kind === 'agent'
     && canVerifyTerminalContinuation(visibleView.snapshot.value, activeTerminal)
     && Boolean(adapter.reconnectTerminal);
+  const boundTerminalIntegrationStatus = canVerifyTerminalIdentity
+    ? boundTerminalReconnectIntegrationState(visibleView.snapshot.value, activeTerminal)
+    : null;
+  const boundTerminalReconnectInitializing = boundTerminalIntegrationStatus === 'initializing';
+  const boundTerminalReconnectUnavailableRaw = boundTerminalIntegrationStatus === 'unavailable';
+  const directContinuationScopeKey = visibleView && activeTerminal
+    ? `${visibleView.summary.id}:${activeTerminal.sessionId}`
+    : null;
+  const canOfferDirectContinuation = Boolean(
+    boundTerminalReconnectUnavailableRaw
+    && !focusMode
+    && provider
+    && !sandboxChecking
+    && visibleView?.snapshot.kind === 'agent'
+    && canContinueBoundTerminalReconnectInDirect(visibleView.snapshot.value, activeTerminal),
+  );
+  const directContinuationOptedIn = Boolean(
+    directContinuationScopeKey
+    && directContinuationScope === directContinuationScopeKey
+    && canOfferDirectContinuation,
+  );
+  const boundTerminalReconnectUnavailable = boundTerminalReconnectUnavailableRaw && !directContinuationOptedIn;
+  const boundTerminalReconnectRetryable = boundTerminalReconnectUnavailable
+    && isRetryableTerminalIntegrationUnavailable(activeTerminal?.integrationReason);
+  const canVerifyCurrentTerminal = boundTerminalIntegrationStatus === 'ready';
   const directTerminalReconnect = scope === 'terminal'
     && isDirectReconnectedTerminal(visibleView?.snapshot.value, activeTerminal);
+  const directTerminalReconnecting = directTerminalReconnect
+    && Boolean(activeTerminal?.reconnecting || activeTerminal?.status === 'connecting');
+  const boundTerminalReconnectBlocked = boundTerminalReconnectInitializing || boundTerminalReconnectUnavailable;
   const canContinueHistoricalView = scope === 'terminal' && historicalTargetUnavailable
-    && !directTerminalReconnect && !canVerifyCurrentTerminal
+    && (directContinuationOptedIn || (!directTerminalReconnect && !canVerifyCurrentTerminal && !boundTerminalReconnectBlocked))
     && visibleView?.snapshot.kind === 'agent'
     && Boolean(provider)
     && (focusMode ? !sandboxDirectOnly && !sandboxChecking && canSwitchFocusTarget(visibleView, activeTerminal)
       : canContinueHistoricalConversation(visibleView.snapshot.value, activeTerminal));
+  const continueReconnectedInDirect = useCallback((): void => {
+    if (!directContinuationScopeKey || !canOfferDirectContinuation) return;
+    dispatch({ type: 'error.dismissed' });
+    setHistoricalContinuationError(null);
+    setDirectContinuationScope(directContinuationScopeKey);
+  }, [canOfferDirectContinuation, directContinuationScopeKey, dispatch]);
   const reconnectAgentTerminal = useCallback((): void => {
     const current = viewRef.current;
     if (!adapter.reconnectTerminal || !current || !activeTerminal || terminalReconnectPending.current
@@ -1726,23 +1774,49 @@ export function useAiSessionController({
   );
   const terminalConflict = !terminalSessionRestoring && !isSubagent && scope === 'terminal' && selectedExecutionSurface === 'boundTerminal'
     && Boolean(terminalOccupancy && !terminalOwnedByCurrentSession);
+  const boundTerminalUnavailableNotice: {
+    readonly reason: string;
+    readonly action: AiAvailabilityAction;
+    readonly tone: AiAvailabilityTone;
+  } | null = boundTerminalReconnectUnavailable
+    ? (() => {
+      const copy = boundTerminalReconnectUnavailableCopy(activeTerminal?.integrationReason);
+      const reason = 'params' in copy ? t(copy.key, copy.params) : t(copy.key);
+      const action: AiAvailabilityAction = boundTerminalReconnectRetryable && activeTerminal
+        ? 'reconnect'
+        : canOfferDirectContinuation
+          ? 'continueInDirect'
+          : 'none';
+      return { reason, action, tone: 'warning' };
+    })()
+    : null;
   const terminalUnavailable: { readonly reason: string; readonly action: AiAvailabilityAction } | null =
     terminalUnavailableReason
       ? { reason: terminalUnavailableReason, action: activeTerminal ? 'reconnect' : 'none' }
       : null;
-  const agentUnavailable: { readonly reason: string | null; readonly action: AiAvailabilityAction } =
+  const agentUnavailable: {
+    readonly reason: string | null;
+    readonly action: AiAvailabilityAction;
+    readonly tone?: AiAvailabilityTone;
+  } =
     terminalSessionRestoring
       ? { reason: null, action: 'none' }
     : sandboxUnavailable
       ? sandboxUnavailable
     : terminalConflict
-      ? { reason: t('terminal.occupancy.submitBlocked'), action: 'none' }
+      ? { reason: t('terminal.occupancy.submitBlocked'), action: 'none', tone: 'warning' }
     : visibleExecutionRequired
       ? { reason: t('focus.visibleRequired'), action: 'none' }
     : oneShotSubagent
       ? { reason: t('ai.workspace.subagents.oneShotReadOnly'), action: 'none' }
     : subagentBudgetExhausted
       ? { reason: t('ai.error.childRecoveryBudgetExhausted'), action: 'none' }
+    : directTerminalReconnecting
+      ? { reason: t('ai.workspace.reconnectConnecting'), action: 'none' }
+    : boundTerminalReconnectInitializing
+      ? { reason: t('ai.workspace.reconnectInitializing'), action: 'none' }
+    : boundTerminalUnavailableNotice
+      ? boundTerminalUnavailableNotice
     : canVerifyCurrentTerminal
       ? { reason: t(terminalReconnectBusy ? 'ai.workspace.reconnectChecking' : 'ai.workspace.reconnectAvailable'), action: 'continue' }
     : canContinueHistoricalView
@@ -1754,6 +1828,7 @@ export function useAiSessionController({
     : terminalUnavailable ?? { reason: null, action: 'none' };
   const agentUnavailableReason = agentUnavailable.reason;
   const agentUnavailableAction = agentUnavailable.action;
+  const agentUnavailableTone: AiAvailabilityTone = agentUnavailable.tone ?? (terminalConflict ? 'warning' : 'info');
   const pendingNodes = useMemo(() => (
     view ? [] : withOptimisticConversationNodes([], retainedOptimistic, workspaceScopeKey, null)
   ), [retainedOptimistic, view, workspaceScopeKey]);
@@ -2745,6 +2820,10 @@ export function useAiSessionController({
     realTerminalState,
     agentUnavailableReason,
     agentUnavailableAction,
+    agentUnavailableTone,
+    boundTerminalReconnectUnavailable,
+    continueReconnectedInDirect: boundTerminalReconnectUnavailable && canOfferDirectContinuation
+      ? continueReconnectedInDirect : null,
     terminalConflict,
     historyScopeLabel: scope === 'terminal' && activeTerminal
       ? terminalLoginLabel(activeTerminal) : null,
@@ -2795,7 +2874,8 @@ export function useAiSessionController({
         && !viewRef.current?.snapshot.value.header.subagent;
       if (scope === 'terminal' && !matchesActiveTerminalTarget(viewRef.current, activeTerminal)
         && viewRef.current?.snapshot.kind === 'agent'
-        && !canVerifyCurrentTerminal
+        && canContinueHistoricalView
+        && viewRef.current.summary.id === visibleView?.summary.id
         && (focusMode ? canSwitchFocusTarget(viewRef.current, activeTerminal) : canContinueHistoricalConversation(viewRef.current.snapshot.value, activeTerminal))) {
         startHistoricalContinuation(composerRef.current.draft);
         return;
@@ -2926,7 +3006,8 @@ export function useAiSessionController({
       claimWorkspace();
       if (scope === 'terminal' && !matchesActiveTerminalTarget(viewRef.current, activeTerminal)
         && viewRef.current?.snapshot.kind === 'agent'
-        && !canVerifyCurrentTerminal
+        && canContinueHistoricalView
+        && viewRef.current.summary.id === visibleView?.summary.id
         && (focusMode ? canSwitchFocusTarget(viewRef.current, activeTerminal) : canContinueHistoricalConversation(viewRef.current.snapshot.value, activeTerminal))) {
         startHistoricalContinuation(content);
         return;
