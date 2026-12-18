@@ -282,6 +282,14 @@ impl TerminalSessionBroker {
         self.submission_journal.configure(root)
     }
 
+    pub(crate) fn settled_submission_stats(&self) -> Result<(usize, u64), String> {
+        self.submission_journal.settled_stats()
+    }
+
+    pub(crate) fn prune_settled_submissions(&self) -> Result<(usize, u64), String> {
+        self.submission_journal.prune_settled()
+    }
+
     #[cfg(all(test, unix))]
     pub(crate) fn unresolved_submissions(
         &self,

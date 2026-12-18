@@ -403,9 +403,100 @@ impl AgentArtifactStore {
         &self,
         referenced: &HashSet<(String, String)>,
     ) -> Result<usize, String> {
+        let (removed, _) = self.cleanup_unreferenced_with_retention(
+            referenced,
+            Some(ARTIFACT_RETENTION_MS),
+            false,
+        )?;
+        Ok(removed)
+    }
+
+    pub(crate) fn inspect_storage(
+        &self,
+        referenced: &HashSet<(String, String)>,
+    ) -> Result<(u64, usize, u64, usize), String> {
+        let Ok(root) = self.root() else {
+            return Ok((0, 0, 0, 0));
+        };
+        if !root.exists() {
+            return Ok((0, 0, 0, 0));
+        }
+        let mut total_bytes = 0_u64;
+        let mut total_count = 0_usize;
+        let mut reclaimable_bytes = 0_u64;
+        let mut reclaimable_count = 0_usize;
+        for session_entry in fs::read_dir(&root)
+            .map_err(|error| format!("failed to inspect Agent artifact root: {error}"))?
+        {
+            let session_entry = session_entry
+                .map_err(|error| format!("failed to inspect Agent artifact session: {error}"))?;
+            if session_entry.file_name() == ARTIFACT_STORE_FORMAT_FILE
+                || is_ignorable_os_metadata_entry(&session_entry)?
+            {
+                continue;
+            }
+            let Ok(file_type) = session_entry.file_type() else {
+                continue;
+            };
+            if !file_type.is_dir() || file_type.is_symlink() {
+                continue;
+            }
+            let session_id = session_entry.file_name().to_string_lossy().to_string();
+            let Ok(entries) = fs::read_dir(session_entry.path()) else {
+                continue;
+            };
+            for artifact_entry in entries.flatten() {
+                if is_ignorable_os_metadata_entry(&artifact_entry).unwrap_or(false) {
+                    continue;
+                }
+                let path = artifact_entry.path();
+                let Ok(metadata) = fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                if metadata.file_type().is_symlink() || !metadata.is_file() {
+                    continue;
+                }
+                let size = metadata.len();
+                total_bytes = total_bytes.saturating_add(size);
+                total_count = total_count.saturating_add(1);
+                let Some(artifact_id) = path
+                    .file_stem()
+                    .and_then(|value| value.to_str())
+                    .map(str::to_string)
+                else {
+                    continue;
+                };
+                if !referenced.contains(&(session_id.clone(), artifact_id)) {
+                    reclaimable_bytes = reclaimable_bytes.saturating_add(size);
+                    reclaimable_count = reclaimable_count.saturating_add(1);
+                }
+            }
+        }
+        Ok((
+            total_bytes,
+            total_count,
+            reclaimable_bytes,
+            reclaimable_count,
+        ))
+    }
+
+    pub(crate) fn cleanup_unreferenced_immediate(
+        &self,
+        referenced: &HashSet<(String, String)>,
+    ) -> Result<(usize, u64), String> {
+        self.cleanup_unreferenced_with_retention(referenced, None, true)
+    }
+
+    fn cleanup_unreferenced_with_retention(
+        &self,
+        referenced: &HashSet<(String, String)>,
+        retention_ms: Option<u64>,
+        remove_empty_session_dirs: bool,
+    ) -> Result<(usize, u64), String> {
         let root = self.root()?;
         let now = current_unix_ms();
         let mut removed = 0_usize;
+        let mut freed_bytes = 0_u64;
         for session_entry in fs::read_dir(&root)
             .map_err(|error| format!("failed to inspect Agent artifact root: {error}"))?
         {
@@ -423,8 +514,10 @@ impl AgentArtifactStore {
             {
                 return Err("Agent artifact root contains a non-directory entry".into());
             }
+            let session_dir = session_entry.path();
             let session_id = session_entry.file_name().to_string_lossy().to_string();
-            for artifact_entry in fs::read_dir(session_entry.path())
+            let mut remaining_entries = 0_usize;
+            for artifact_entry in fs::read_dir(&session_dir)
                 .map_err(|error| format!("failed to inspect Agent artifacts: {error}"))?
             {
                 let artifact_entry = artifact_entry
@@ -438,6 +531,7 @@ impl AgentArtifactStore {
                     .and_then(|value| value.to_str())
                     .map(str::to_string)
                 else {
+                    remaining_entries = remaining_entries.saturating_add(1);
                     continue;
                 };
                 let metadata = fs::symlink_metadata(&path)
@@ -451,21 +545,29 @@ impl AgentArtifactStore {
                     .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
                     .map(|value| value.as_millis() as u64)
                     .unwrap_or(0);
-                if !referenced.contains(&(session_id.clone(), artifact_id))
-                    && now.saturating_sub(modified) >= ARTIFACT_RETENTION_MS
-                {
+                let retention_expired = retention_ms
+                    .map(|limit| now.saturating_sub(modified) >= limit)
+                    .unwrap_or(true);
+                if !referenced.contains(&(session_id.clone(), artifact_id)) && retention_expired {
+                    let size = metadata.len();
                     fs::remove_file(&path).map_err(|error| {
                         self.invalidate_quota();
                         format!("failed to remove expired Agent artifact: {error}")
                     })?;
                     removed = removed.saturating_add(1);
+                    freed_bytes = freed_bytes.saturating_add(size);
+                } else {
+                    remaining_entries = remaining_entries.saturating_add(1);
                 }
+            }
+            if remove_empty_session_dirs && remaining_entries == 0 {
+                let _ = fs::remove_dir(&session_dir);
             }
         }
         if removed > 0 {
             self.invalidate_quota();
         }
-        Ok(removed)
+        Ok((removed, freed_bytes))
     }
 
     fn ensure_capacity_cached(

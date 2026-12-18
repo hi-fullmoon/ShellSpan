@@ -108,6 +108,10 @@ impl NativeToolAdapter {
         runtime.reconcile_remote_visible_rollout()?;
         Ok(())
     }
+
+    pub(crate) fn scratch_store(&self) -> super::scratch::ScratchStore {
+        self.scratch.clone()
+    }
 }
 
 #[derive(Debug, Deserialize)]

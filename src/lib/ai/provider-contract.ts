@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type { AiProviderConfig, AiProviderPreset, AiProviderKind } from '@/types/ai';
 
 // Presentation identities only. All model facts come from ai_resolve_model.
-export const PROVIDER_PROFILE_IDS = ['openai', 'anthropic', 'ollama', 'deepseek', 'minimax', 'qwen', 'glm', 'kimi', 'openrouter', 'generic'] as const;
+export const PROVIDER_PROFILE_IDS = ['openai', 'anthropic', 'ollama', 'deepseek', 'minimax', 'qwen', 'glm', 'kimi', 'volcengine', 'openrouter', 'generic'] as const;
 export type ProviderProfileId = typeof PROVIDER_PROFILE_IDS[number];
 export type Support = 'supported' | 'unsupported' | 'unknown';
 export interface ModelCompat {
@@ -32,6 +32,7 @@ export interface DiscoveredModel {
   name?: string;
   contextWindow?: number;
   maxOutputTokens?: number;
+  imageInput?: Support;
   definition?: ModelDefinition;
 }
 
@@ -75,31 +76,49 @@ const unresolved: ModelResolution = { status: 'loading' };
 const cache = new Map<string, ModelResolution>();
 const pending = new Map<string, Promise<ResolvedModel>>();
 const listeners = new Set<() => void>();
+let cacheVersion = 0;
 function capabilityConfig(provider: Provider): AiProviderConfig {
   return { id: provider.id ?? 'draft', kind: provider.kind, model: provider.model, baseUrl: provider.baseUrl,
     profile: resolveProviderProfile(provider), modelDefinition: provider.modelDefinition, requiresApiKey: false };
 }
 export function modelResolutionKey(provider: Provider): string { return JSON.stringify(capabilityConfig(provider)); }
 function publish(key: string, value: ModelResolution) { cache.set(key, value); listeners.forEach(listener => listener()); }
+export function invalidateResolvedModelCache(): void {
+  cacheVersion += 1;
+  cache.clear();
+  pending.clear();
+  listeners.forEach(listener => listener());
+}
 export function modelResolution(provider: Provider): ModelResolution { return cache.get(modelResolutionKey(provider)) ?? unresolved; }
 export function loadResolvedModel(provider: Provider, retry = false): Promise<ResolvedModel> {
   const key = modelResolutionKey(provider);
   const existing = cache.get(key);
   if (!retry && existing?.status === 'ready') return Promise.resolve(existing.model);
   if (pending.has(key)) return pending.get(key)!;
+  const requestVersion = cacheVersion;
   publish(key, unresolved);
   const promise = invoke<ResolvedModel>('ai_resolve_model', { provider: capabilityConfig(provider) }).then(model => {
     if (!model || model.modelId !== provider.model || model.routeId !== (provider.id ?? 'draft') || model.kind !== provider.kind) throw new Error('MODEL_RESOLUTION_INVALID: backend model identity mismatch');
-    publish(key, { status: 'ready', model }); return model;
-  }).catch(error => { publish(key, { status: 'error', error: String(error) }); throw error; }).finally(() => pending.delete(key));
+    if (requestVersion === cacheVersion) publish(key, { status: 'ready', model });
+    return model;
+  }).catch(error => {
+    if (requestVersion === cacheVersion) publish(key, { status: 'error', error: String(error) });
+    throw error;
+  }).finally(() => {
+    if (pending.get(key) === promise) pending.delete(key);
+  });
   pending.set(key, promise);
   return promise;
 }
 export function useResolvedModel(provider: Provider | undefined): ModelResolution {
   const key = provider ? modelResolutionKey(provider) : undefined;
+  const version = useSyncExternalStore(
+    listener => { listeners.add(listener); return () => listeners.delete(listener); },
+    () => cacheVersion,
+  );
   const state = useSyncExternalStore(listener => { listeners.add(listener); return () => listeners.delete(listener); },
     () => key ? cache.get(key) ?? unresolved : unresolved);
-  useEffect(() => { if (provider) void loadResolvedModel(provider).catch(() => {}); }, [key]);
+  useEffect(() => { if (provider) void loadResolvedModel(provider).catch(() => {}); }, [key, version]);
   return state;
 }
 export function providerCapabilities(provider: Provider) {

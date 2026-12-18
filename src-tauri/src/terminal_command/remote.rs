@@ -727,15 +727,22 @@ fn upload(sftp: &ssh2::Sftp, path: &str, bytes: &[u8], mode: u32) -> Result<(), 
     if bytes.len() > 32 * 1024 * 1024 {
         return Err("TERMINAL_NATIVE_ARTIFACT_LIMIT".into());
     }
-    let mut file = sftp
-        .create(Path::new(path))
-        .map_err(|_| "TERMINAL_NATIVE_UPLOAD_FAILED")?;
+    let artifact_name = Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("artifact");
+    let mut file = sftp.create(Path::new(path)).map_err(|error| {
+        warn!("Native SSH artifact upload create failed artifact={artifact_name}: {error}");
+        "TERMINAL_NATIVE_UPLOAD_FAILED"
+    })?;
     for chunk in bytes.chunks(NATIVE_SFTP_TRANSFER_WINDOW) {
         if let Some(error) = crate::connection::terminal_deadline::failure_reason() {
             return Err(error);
         }
-        file.write_all(chunk)
-            .map_err(|_| "TERMINAL_NATIVE_UPLOAD_FAILED")?;
+        file.write_all(chunk).map_err(|error| {
+            warn!("Native SSH artifact upload write failed artifact={artifact_name}: {error}");
+            "TERMINAL_NATIVE_UPLOAD_FAILED"
+        })?;
     }
     drop(file);
     sftp.setstat(
@@ -749,7 +756,10 @@ fn upload(sftp: &ssh2::Sftp, path: &str, bytes: &[u8], mode: u32) -> Result<(), 
             mtime: None,
         },
     )
-    .map_err(|_| "TERMINAL_NATIVE_UPLOAD_FAILED".into())
+    .map_err(|error| {
+        warn!("Native SSH artifact upload setstat failed artifact={artifact_name}: {error}");
+        "TERMINAL_NATIVE_UPLOAD_FAILED".into()
+    })
 }
 fn remote_sha_and_length(sftp: &ssh2::Sftp, path: &str) -> Result<(String, u64), String> {
     let mut file = sftp

@@ -208,5 +208,79 @@ describe('ProviderModelCatalogEditor', () => {
         },
       },
     }])).toEqual({ kind: 'invalidDefinition', index: 0 });
+    expect(validateProviderModels([{
+      id: 'override-enable-image',
+      imageInput: 'supported',
+      definition,
+    }])).toBeUndefined();
+    expect(validateProviderModels([{
+      id: 'override-disable-image',
+      contextWindow: 2_000,
+      imageInput: 'unsupported',
+      definition: {
+        ...definition,
+        imageInput: 'supported',
+        vision: {
+          maxRequestImages: 1,
+          maxRequestImageBytes: 1024,
+          reservedTokensPerImage: 4_096,
+          imageTokenBudgetPolicy: 'fixture',
+        },
+      },
+    }])).toBeUndefined();
+  });
+
+  it('lets users toggle image input and carries discovered image support into the draft', async () => {
+    const user = userEvent.setup();
+    const discover = vi.fn().mockResolvedValue([
+      { id: 'MiniMax/MiniMax-M4', imageInput: 'supported' as const },
+    ]);
+    render(<Editor discover={discover} />);
+
+    await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:1' }));
+    const firstSwitch = screen.getByRole('switch', { name: 'settings.ai.imageSupport' });
+    expect(firstSwitch).not.toBeChecked();
+    await user.click(firstSwitch);
+    expect(firstSwitch).toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:1' }));
+
+    await user.click(screen.getByRole('button', { name: 'settings.ai.loadModels' }));
+    await user.click(await screen.findByRole('checkbox', { name: 'MiniMax/MiniMax-M4' }));
+    await user.click(screen.getByRole('button', { name: 'settings.ai.addSelectedModels' }));
+
+    await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:2' }));
+    expect(screen.getByRole('switch', { name: 'settings.ai.imageSupport' })).toBeChecked();
+    expect(screen.getByText('settings.ai.imageSupportDescription')).toBeVisible();
+  });
+
+  it('reflects resolved built-in image support on an undeclared default model until overridden', async () => {
+    const user = userEvent.setup();
+    function BuiltinDefaultEditor() {
+      const [models, setModels] = useState<ProviderModelDraft[]>([{ id: 'MiniMax-M4' }]);
+      return (
+        <ProviderModelCatalogEditor
+          models={models}
+          defaultModelId="MiniMax-M4"
+          defaultModelImageInput="supported"
+          inherited
+          canReset={false}
+          disabled={false}
+          discovering={false}
+          onChange={setModels}
+          onDefaultChange={() => undefined}
+          onDiscover={async () => []}
+          onDeclare={async () => undefined}
+          onReset={() => undefined}
+        />
+      );
+    }
+    render(<BuiltinDefaultEditor />);
+
+    await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:1' }));
+    const imageSwitch = screen.getByRole('switch', { name: 'settings.ai.imageSupport' });
+    expect(imageSwitch).toBeChecked();
+
+    await user.click(imageSwitch);
+    expect(imageSwitch).not.toBeChecked();
   });
 });

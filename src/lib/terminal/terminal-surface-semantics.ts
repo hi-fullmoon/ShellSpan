@@ -51,6 +51,7 @@ export function windowsPowerShell7Unavailable(
 }
 
 export type TerminalIntegrationUnavailableKind =
+  | 'uploadFailed'
   | 'startupTimedOut'
   | 'controlClosed'
   | 'unsupportedShell'
@@ -60,12 +61,15 @@ export function terminalIntegrationUnavailableKind(
   reason: string | undefined,
 ): TerminalIntegrationUnavailableKind | null {
   switch (reason) {
+    case 'nativeUploadFailed':
+      return 'uploadFailed';
     case 'nativeStartupTimedOut':
       return 'startupTimedOut';
     case 'nativeControlClosed':
     case 'controlChannelClosed':
       return 'controlClosed';
     case 'unsupportedShell':
+    case 'unsupportedRemoteShell':
       return 'unsupportedShell';
     case 'nativeCapabilityMissing':
     case 'nativeProfileMismatch':

@@ -509,6 +509,75 @@ impl SubmissionJournal {
             .filter(|record| recovered.contains(&key(&record.identity)))
             .collect())
     }
+
+    fn existing_db_path(&self) -> Result<Option<PathBuf>, String> {
+        if let Some(path) = self.root.lock().map_err(|_| unavailable())?.clone() {
+            return Ok(path.exists().then_some(path));
+        }
+        let configured = self
+            .configured_root
+            .lock()
+            .map_err(|_| unavailable())?
+            .clone();
+        let Some(app_root) = configured else {
+            return Ok(None);
+        };
+        let path = app_root
+            .join(STATE_DIR)
+            .join(TERMINAL_STATE_DIR)
+            .join(SUBMISSIONS_DIR)
+            .join("intentions.sqlite");
+        Ok(path.exists().then_some(path))
+    }
+
+    pub fn settled_stats(&self) -> Result<(usize, u64), String> {
+        let Some(path) = self.existing_db_path()? else {
+            return Ok((0, 0));
+        };
+        let bytes = sqlite_file_group_bytes(&path);
+        let settled_count = self.with_connection(|connection| {
+            let count: i64 = connection
+                .query_row(
+                    "SELECT COUNT(*) FROM submissions WHERE settled=1",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(db_error)?;
+            Ok(usize::try_from(count).unwrap_or(0))
+        })?;
+        Ok((settled_count, bytes))
+    }
+
+    pub fn prune_settled(&self) -> Result<(usize, u64), String> {
+        let Some(path) = self.existing_db_path()? else {
+            return Ok((0, 0));
+        };
+        let before = sqlite_file_group_bytes(&path);
+        let deleted = self.with_connection(|connection| {
+            let deleted = connection
+                .execute("DELETE FROM submissions WHERE settled=1", [])
+                .map_err(db_error)?;
+            let _ = connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;");
+            Ok(deleted)
+        })?;
+        let after = sqlite_file_group_bytes(&path);
+        Ok((deleted, before.saturating_sub(after)))
+    }
+}
+
+fn sqlite_file_group_bytes(db_path: &Path) -> u64 {
+    let mut total = 0_u64;
+    let base = db_path.as_os_str().to_os_string();
+    for suffix in ["", "-wal", "-shm"] {
+        let mut candidate = base.clone();
+        candidate.push(suffix);
+        if let Ok(meta) = fs::symlink_metadata(Path::new(&candidate)) {
+            if !meta.file_type().is_symlink() && meta.is_file() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
 }
 fn connect(path: &Path, create: bool) -> Result<Connection, String> {
     if let Ok(metadata) = fs::symlink_metadata(path) {

@@ -346,11 +346,14 @@ async fn respond(socket: &mut tokio::net::TcpStream, mime: &str, body: String) {
 
 #[tokio::test]
 async fn image_kimi_k3_submission_reaches_chat_transport_with_pixels() {
-    for (model, caption) in ["k3", "k3-256k"].into_iter().flat_map(|model| {
-        ["Describe this image", "", " \n\t "]
-            .into_iter()
-            .map(move |caption| (model, caption))
-    }) {
+    for (model, caption) in ["k3.1-pro", "k3.1-pro-highspeed"]
+        .into_iter()
+        .flat_map(|model| {
+            ["Describe this image", "", " \n\t "]
+                .into_iter()
+                .map(move |caption| (model, caption))
+        })
+    {
         let storage = tempfile::tempdir().unwrap();
         let runtime = AgentRuntime::default();
         runtime.configure(storage.path().to_path_buf()).unwrap();

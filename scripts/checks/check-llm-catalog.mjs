@@ -31,9 +31,9 @@ for (const [presetId, preset] of Object.entries(catalog.presets)) {
 }
 for (const mutate of [
   c => { c.presets.qwen.compat.unknownPatch = {}; },
-  c => { c.presets.qwen.models.qwen3.compat.protocol = 'ollama'; },
-  c => { c.presets.qwen.models.qwen3.maxOutputTokens = 0; },
-  c => { c.presets.qwen.models.qwen3.reasoning[0].id = 'ultra'; },
+  c => { c.presets.qwen.models['qwen4-max'].compat.protocol = 'ollama'; },
+  c => { c.presets.qwen.models['qwen4-max'].maxOutputTokens = 0; },
+  c => { c.presets.qwen.models['qwen4-max'].reasoning[0].id = 'ultra'; },
   c => { c.presets.qwen.defaultModel = ' '; },
 ]) {
   const invalid = structuredClone(catalog);

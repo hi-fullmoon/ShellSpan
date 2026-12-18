@@ -25,7 +25,7 @@
             id: "anthropic-route".into(),
             kind: crate::llm::config::AiProviderKind::AnthropicMessages,
             base_url,
-            model: "claude-sonnet-5".into(),
+            model: "claude-sonnet-5-5".into(),
             reasoning_effort: Some("high".into()),
             requires_api_key: true,
             api_key: None,

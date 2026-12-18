@@ -228,8 +228,9 @@ describe('Nested dialog overlay pointer blocking', () => {
     const alertOverlay = document.querySelector<HTMLElement>('[data-slot="alert-dialog-overlay"][data-nested]');
     const alertContent = document.querySelector<HTMLElement>('[data-slot="alert-dialog-content"]');
 
-    expect(dialogContent).toHaveClass('data-[nested-dialog-open]:pointer-events-none');
-    expect(drawerContent).toHaveClass('data-[nested-dialog-open]:pointer-events-none');
+    expect(dialogContent).toHaveClass('data-[nested-dialog-open]:pointer-events-none', 'bg-clip-padding');
+    expect(drawerContent).toHaveClass('data-[nested-dialog-open]:pointer-events-none', 'bg-clip-padding');
+    expect(alertContent).toHaveClass('bg-clip-padding');
     expect(drawerOverlay).toHaveClass('fixed', 'inset-0', 'z-50', 'bg-transparent');
     expect(alertOverlay).toHaveClass('fixed', 'inset-0', 'z-50', 'bg-transparent');
 

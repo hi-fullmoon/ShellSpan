@@ -84,6 +84,10 @@ import type {
   LogChunk,
   LogCursor,
   LogFileInfo,
+  NetworkEnvironmentResult,
+  NetworkProbeRequest,
+  NetworkProbeResult,
+  NetworkSelfCheckResult,
   ProfileRow,
   ProfileSudoPolicy,
   PortForwardRuntime,
@@ -619,6 +623,46 @@ export function invokeListAiRouteModels(routeId: string): Promise<{revision:numb
 }
 export function invokeResolveAiSelection(selection: import('@/types/ai').ModelSelection, expectedRevision: number): Promise<import('@/lib/ai/provider-contract').ResolvedModel> {
   return invokeLogged('ai_resolve_selection', { input: { selection, expectedRevision } });
+}
+
+export interface AiCatalogDefaultsSnapshot {
+  readonly hasOverrides: boolean;
+  readonly defaults: Record<string, string>;
+}
+
+export interface AiCatalogOverrideModelInput {
+  readonly id: string;
+  readonly displayName?: string;
+  readonly contextWindow: number;
+  readonly maxOutputTokens: number;
+  readonly toolCalling?: import('@/lib/ai/provider-contract').Support;
+  readonly imageInput?: import('@/lib/ai/provider-contract').Support;
+}
+
+export interface AiCatalogOverrideApplyInput {
+  readonly profile: string;
+  readonly defaultModel?: string;
+  readonly models?: readonly AiCatalogOverrideModelInput[];
+}
+
+export function invokeGetAiCatalogDefaults(): Promise<AiCatalogDefaultsSnapshot> {
+  return invokeLogged<AiCatalogDefaultsSnapshot>('ai_get_catalog_defaults');
+}
+
+export function invokeApplyAiCatalogOverrideDraft(
+  draft: AiCatalogOverrideApplyInput,
+): Promise<AiCatalogDefaultsSnapshot> {
+  return invokeLogged<AiCatalogDefaultsSnapshot>('ai_apply_catalog_override_draft', {
+    draft: {
+      profile: draft.profile,
+      ...(draft.defaultModel ? { defaultModel: draft.defaultModel } : {}),
+      models: draft.models ?? [],
+    },
+  });
+}
+
+export function invokeResetAiCatalogOverrides(): Promise<AiCatalogDefaultsSnapshot> {
+  return invokeLogged<AiCatalogDefaultsSnapshot>('ai_reset_catalog_overrides');
 }
 export async function invokeCreateAgentRuntimeSession(
   input: CreateAgentSessionRequest,
@@ -1635,6 +1679,82 @@ export async function invokeCleanupSandboxWorkspaces(): Promise<SandboxCleanupRe
   return invokeLogged<SandboxCleanupReport>('agent_runtime_cleanup_sandbox_workspaces');
 }
 
+export type StorageCleanupCategory =
+  | 'remoteOpenCache'
+  | 'tempFiles'
+  | 'logs'
+  | 'agentRuntimeCache'
+  | 'sandboxWorkspaces'
+  | 'databaseMaintenance';
+
+export interface StorageCategoryStats {
+  readonly id: StorageCleanupCategory;
+  readonly totalBytes: number;
+  readonly reclaimableBytes: number;
+  readonly itemCount: number;
+  readonly reclaimableCount: number;
+  readonly supported: boolean;
+}
+
+export interface StorageOverview {
+  readonly dataDir: string;
+  readonly totalBytes: number;
+  readonly reclaimableBytes: number;
+  readonly categories: readonly StorageCategoryStats[];
+  readonly aiSessionsBytes: number;
+  readonly aiSessionsCount: number;
+  readonly aiArchivedSessionsCount: number;
+  readonly coreDataBytes: number;
+}
+
+export interface StorageCleanupCategoryReport {
+  readonly category: StorageCleanupCategory;
+  readonly removedCount: number;
+  readonly freedBytes: number;
+  readonly skippedCount: number;
+  readonly failedCount: number;
+}
+
+export interface StorageCleanupReport {
+  readonly freedBytes: number;
+  readonly removedCount: number;
+  readonly skippedCount: number;
+  readonly failedCount: number;
+  readonly results: readonly StorageCleanupCategoryReport[];
+}
+
+export async function invokeGetStorageOverview(): Promise<StorageOverview> {
+  if (!isTauriRuntime()) {
+    return {
+      dataDir: '',
+      totalBytes: 0,
+      reclaimableBytes: 0,
+      categories: [],
+      aiSessionsBytes: 0,
+      aiSessionsCount: 0,
+      aiArchivedSessionsCount: 0,
+      coreDataBytes: 0,
+    };
+  }
+  // Inspecting storage includes active log sizes, so refreshing must not append lifecycle logs.
+  return invokeLogged<StorageOverview>('storage_get_overview', undefined, { logLifecycle: false });
+}
+
+export async function invokeCleanupStorage(
+  categories: readonly StorageCleanupCategory[],
+): Promise<StorageCleanupReport> {
+  // Clearing logs truncates frontend.log; suppress lifecycle logs so cleared logs stay empty.
+  return invokeLogged<StorageCleanupReport>(
+    'storage_cleanup',
+    { categories },
+    { logLifecycle: !categories.includes('logs') },
+  );
+}
+
+export async function invokeOpenStorageDataDir(): Promise<void> {
+  return invokeLogged<void>('storage_open_data_dir');
+}
+
 export async function invokeAllowSessionSandboxDomain(
   sessionId: string,
   domain: string,
@@ -1997,4 +2117,30 @@ export function listenToDeepLink(
   callback: EventCallback<import('@/types/agent-app-action').DeepLinkDispatch>,
 ): Promise<UnlistenFn> {
   return listen<import('@/types/agent-app-action').DeepLinkDispatch>('shellspan-deep-link', callback);
+}
+
+// ============================================================================
+// Network Diagnostics
+// ============================================================================
+
+export function invokeGetNetworkEnvironment(
+  includeEgressIp = false,
+  operationId?: string,
+): Promise<NetworkEnvironmentResult> {
+  return invokeLogged<NetworkEnvironmentResult>('network_get_environment', {
+    includeEgressIp,
+    operationId,
+  });
+}
+
+export function invokeRunNetworkSelfCheck(operationId: string): Promise<NetworkSelfCheckResult> {
+  return invokeLogged<NetworkSelfCheckResult>('network_run_self_check', { operationId });
+}
+
+export function invokeRunNetworkProbe(request: NetworkProbeRequest): Promise<NetworkProbeResult> {
+  return invokeLogged<NetworkProbeResult>('network_run_probe', { request });
+}
+
+export function invokeCancelNetworkCheck(operationId: string): Promise<void> {
+  return invokeLogged<void>('network_cancel_check', { operationId });
 }

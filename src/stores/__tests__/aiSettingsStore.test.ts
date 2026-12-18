@@ -134,7 +134,7 @@ describe('aiSettingsStore', () => {
       profile: 'anthropic',
       kind: 'anthropicMessages',
       baseUrl: 'https://api.anthropic.com',
-      model: 'claude-sonnet-5',
+      model: 'claude-sonnet-5-5',
       requiresApiKey: true,
     });
     expect(useAiSettingsStore.getState().providers.find((provider) => provider.id === id))
@@ -159,18 +159,23 @@ describe('aiSettingsStore', () => {
     const openaiId = useAiSettingsStore.getState().addProvider('openai');
     const qwenId = useAiSettingsStore.getState().addProvider('qwen');
     const glmId = useAiSettingsStore.getState().addProvider('glm');
+    const volcengineId = useAiSettingsStore.getState().addProvider('volcengine');
 
     expect(useAiSettingsStore.getState().getProviderConfig(minimaxId)).toEqual(expect.objectContaining({
       baseUrl: 'https://api.minimaxi.com',
-      model: 'MiniMax-M3',
+      model: 'MiniMax-M4',
     }));
     expect(useAiSettingsStore.getState().getProviderConfig(kimiId)).toEqual(expect.objectContaining({
       baseUrl: 'https://api.kimi.com/coding',
-      model: 'k3',
+      model: 'k3.1-pro',
     }));
-    expect(useAiSettingsStore.getState().getProviderConfig(openaiId).model).toBe('gpt-5.6');
-    expect(useAiSettingsStore.getState().getProviderConfig(qwenId).model).toBe('qwen3.8-max');
-    expect(useAiSettingsStore.getState().getProviderConfig(glmId).model).toBe('glm-5.2');
+    expect(useAiSettingsStore.getState().getProviderConfig(openaiId).model).toBe('gpt-6.2-sol');
+    expect(useAiSettingsStore.getState().getProviderConfig(qwenId).model).toBe('qwen4-max');
+    expect(useAiSettingsStore.getState().getProviderConfig(glmId).model).toBe('glm-5.4');
+    expect(useAiSettingsStore.getState().getProviderConfig(volcengineId)).toEqual(expect.objectContaining({
+      baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+      model: 'doubao-seed-2-2-turbo-261215',
+    }));
     expect(useAiSettingsStore.getState().getProviderConfig(kimiId))
       .not.toHaveProperty('reasoningEffort');
   });

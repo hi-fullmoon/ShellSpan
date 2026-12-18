@@ -5876,9 +5876,11 @@
           "enum": [
             "appearance",
             "general",
+            "notifications",
             "terminal",
             "sftp",
             "ai",
+            "storage",
             "shortcuts",
             "experimental",
             "feedback"

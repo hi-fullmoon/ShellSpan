@@ -1,20 +1,20 @@
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { fixtureResolve } from '@/tests/llm-resolver-fixture';
-import { loadResolvedModel, modelResolution, providerCapabilities, useResolvedModel, type ResolvedModel } from '../provider-contract';
+import { invalidateResolvedModelCache, loadResolvedModel, modelResolution, providerCapabilities, useResolvedModel, type ResolvedModel } from '../provider-contract';
 import { sessionProviderConfig } from '../session-settings';
 import type { AiProviderConfig } from '@/types/ai';
 
 const mock = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mock.invoke }));
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (error: Error) => void; const promise = new Promise<T>((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
-const provider = (id: string): AiProviderConfig => ({ id, profile: 'qwen', kind: 'openAiCompatible', baseUrl: 'https://proxy.example/v1', model: 'qwen3-vl-plus', requiresApiKey: true });
+const provider = (id: string): AiProviderConfig => ({ id, profile: 'qwen', kind: 'openAiCompatible', baseUrl: 'https://proxy.example/v1', model: 'qwen4-max', requiresApiKey: true });
 async function dto(p: AiProviderConfig) { return await fixtureResolve('ai_resolve_model', { provider: p }) as ResolvedModel; }
 
 describe('backend model resolution', () => {
   it('clears facts immediately and ignores an older connection completion after selection changes', async () => {
     const first = provider('race');
-    const second = { ...first, baseUrl: 'https://second.example/v1', model: 'qwen3-235b-a22b-instruct-2507' };
+    const second: AiProviderConfig = { ...first, profile: 'deepseek', baseUrl: 'https://second.example/v1', model: 'deepseek-v4-pro' };
     const a = deferred<ResolvedModel>(); const b = deferred<ResolvedModel>();
     mock.invoke.mockImplementation((_command, args) => args.provider.baseUrl === first.baseUrl ? a.promise : b.promise);
     const hook = renderHook(({ p }) => useResolvedModel(p), { initialProps: { p: first } });
@@ -68,5 +68,23 @@ describe('backend model resolution', () => {
     }
     expect(() => sessionProviderConfig({ ...selection, routeRevision: 2 }, [{ ...stored, routeRevision: 3 }]))
       .toThrow('INVALID_MODEL_SELECTION');
+  });
+
+  it('invalidates cached ready entries and re-resolves mounted hooks after catalog changes', async () => {
+    const p = provider('invalidate');
+    const initial = await dto(p);
+    const updated: ResolvedModel = { ...initial, contextWindow: 2_000_000, source: 'userDeclaration' };
+    mock.invoke.mockResolvedValueOnce(initial);
+    const hook = renderHook(({ target }) => useResolvedModel(target), { initialProps: { target: p } });
+    await act(async () => { await Promise.resolve(); });
+    expect(hook.result.current).toMatchObject({ status: 'ready', model: { contextWindow: initial.contextWindow } });
+
+    mock.invoke.mockResolvedValueOnce(updated);
+    await act(async () => {
+      invalidateResolvedModelCache();
+      await Promise.resolve();
+    });
+    expect(hook.result.current).toMatchObject({ status: 'ready', model: { contextWindow: 2_000_000 } });
+    hook.unmount();
   });
 });

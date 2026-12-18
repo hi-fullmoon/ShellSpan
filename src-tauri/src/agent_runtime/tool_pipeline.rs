@@ -4687,7 +4687,7 @@ mod ephemeral_terminal_result_tests {
             "id": "ollama",
             "kind": "ollama",
             "baseUrl": "http://127.0.0.1:11434",
-            "model": "qwen3",
+            "model": "qwen3.8",
             "requiresApiKey": false,
         }))
         .unwrap();
@@ -4807,7 +4807,7 @@ mod ephemeral_terminal_result_tests {
             "id": "ollama",
             "kind": "ollama",
             "baseUrl": "http://127.0.0.1:11434",
-            "model": "qwen3",
+            "model": "qwen3.8",
             "requiresApiKey": false,
         }))
         .unwrap();

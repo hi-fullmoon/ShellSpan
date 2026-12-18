@@ -201,6 +201,24 @@ try {
         assert.equal(button.hasSvg, false, `${tag}/${button.text}: text button should not render an icon`);
       }
 
+      // 0. Fast recheck must not flash disabled/checking state.
+      const flashedDuringFastRecheck = await page.evaluate(async (label) => {
+        const button = [...document.querySelectorAll('[data-slot="notification-settings"] [data-slot="button"]')]
+          .find((el) => el.textContent?.trim() === label);
+        let sawBusy = false;
+        const observer = new MutationObserver(() => {
+          if (button.disabled || button.textContent?.trim() !== label) {
+            sawBusy = true;
+          }
+        });
+        observer.observe(button, { attributes: true, subtree: true, characterData: true, childList: true });
+        button.click();
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        observer.disconnect();
+        return sawBusy;
+      }, expectedRecheck);
+      assert.equal(flashedDuringFastRecheck, false, `${tag}: fast recheck should not flash disabled/checking state`);
+
       // 1. Click "Check permission" and hold the IPC promise pending.
       await page.evaluate(() => window.__NOTIFICATION_TEST_BRIDGE__.holdNextRecheck());
       await page.getByRole('button', { name: expectedRecheck, exact: true }).click();

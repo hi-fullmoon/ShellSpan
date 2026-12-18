@@ -8,8 +8,8 @@ import { providerCapabilities, loadResolvedModel } from '@/lib/ai/provider-contr
 import { initI18n } from '@/locales';
 import { useToastStore } from '@/stores/toastStore';
 
-const mock = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn(), prepare: vi.fn(), cancel: vi.fn() }));
-vi.mock('@/lib/ai/image-drafts', () => ({ readImageDraft: mock.read, writeImageDraft: mock.write }));
+const mock = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn(), migrate: vi.fn(), prepare: vi.fn(), cancel: vi.fn() }));
+vi.mock('@/lib/ai/image-drafts', () => ({ readImageDraft: mock.read, writeImageDraft: mock.write, migrateImageDraft: mock.migrate }));
 vi.mock('@/lib/ipc/tauri', () => ({ invokePrepareAgentImages: mock.prepare, invokeCancelAgentImageSubmission: mock.cancel }));
 const image = { name: 'fixture.png', mediaType: 'image/png', data: 'aGVsbG8=' };
 const draft = (owner: string): ImageDraft => ({ owner, revision: 1, text: 'text', images: [image] });
@@ -21,6 +21,7 @@ beforeEach(async () => {
   vi.stubGlobal('indexedDB', {});
   mock.read.mockReset().mockImplementation(async owner => draft(owner));
   mock.write.mockReset().mockResolvedValue(undefined);
+  mock.migrate.mockReset().mockResolvedValue(null);
   mock.prepare.mockReset().mockResolvedValue([image]); mock.cancel.mockReset().mockResolvedValue(false);
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -232,13 +233,62 @@ describe('image draft ownership and transaction boundaries', async () => {
       );
     });
   });
+  it('awaits a pending predecessor text flush before migrating an image draft across reconnect', async () => {
+    const flushWrite = deferred<void>();
+    mock.read.mockImplementation(async (owner: string) => (owner === 'A' ? draft('A') : null));
+    mock.write.mockImplementationOnce(() => flushWrite.promise);
+    mock.migrate.mockResolvedValueOnce({ owner: 'A2', revision: 1, text: 'typed quickly', images: [image] });
+    const restore = vi.fn();
+
+    const hook = renderHook(
+      ({ owner, text, fallbacks }: { owner: string; text: string; fallbacks?: readonly string[] }) =>
+        useImageDraft(owner, text, restore, undefined, fallbacks),
+      { initialProps: { owner: 'A', text: 'text', fallbacks: [] as readonly string[] } },
+    );
+    await waitFor(() => expect(hook.result.current.draft?.owner).toBe('A'));
+    hook.rerender({ owner: 'A', text: 'typed quickly', fallbacks: [] });
+    hook.rerender({ owner: 'A2', text: 'typed quickly', fallbacks: ['A'] });
+
+    await waitFor(() => expect(mock.write).toHaveBeenCalledWith(
+      expect.objectContaining({ owner: 'A', text: 'typed quickly' }),
+      1,
+    ));
+    expect(mock.migrate).not.toHaveBeenCalled();
+
+    await act(async () => { flushWrite.resolve(); });
+    await waitFor(() => expect(hook.result.current.draft).toEqual(
+      expect.objectContaining({ owner: 'A2', text: 'typed quickly', images: [image] }),
+    ));
+    expect(mock.migrate).toHaveBeenCalledWith('A2', ['A']);
+    expect(restore).toHaveBeenLastCalledWith('typed quickly');
+  });
+  it('keeps newer editor text instead of overwriting it with empty migrated image draft text', async () => {
+    mock.read.mockResolvedValue(null);
+    mock.migrate.mockResolvedValueOnce({ owner: 'A2', revision: 1, text: '', images: [image] });
+    const restore = vi.fn();
+
+    const hook = renderHook(
+      ({ owner, text, fallbacks }: { owner: string; text: string; fallbacks?: readonly string[] }) =>
+        useImageDraft(owner, text, restore, undefined, fallbacks),
+      { initialProps: { owner: 'A2', text: 'keep my typed text', fallbacks: ['A'] as readonly string[] } },
+    );
+
+    await waitFor(() => expect(hook.result.current.draft?.images).toEqual([image]));
+    expect(restore).toHaveBeenLastCalledWith('keep my typed text');
+    await waitFor(() => {
+      expect(mock.write).toHaveBeenCalledWith(
+        expect.objectContaining({ owner: 'A2', text: 'keep my typed text', images: [image] }),
+        1,
+      );
+    });
+  });
 });
 it('vision uses exact backend DTOs and refuses unresolved or unknown models', async () => {
-  const provider = { id: 'test', kind: 'openAiCompatible' as const, baseUrl: 'https://proxy.example', profile: 'qwen' as const, model: 'qwen3-vl-plus', requiresApiKey: false };
+  const provider = { id: 'test', kind: 'openAiCompatible' as const, baseUrl: 'https://proxy.example', profile: 'qwen' as const, model: 'qwen4-max', requiresApiKey: false };
   await loadResolvedModel(provider);
   expect(() => requireVision(provider)).not.toThrow();
-  expect(providerCapabilities(provider).contextWindow).toBe(128000);
-  for (const model of ['qwen3-vl-plus-unknown', 'qwen-plus', 'retired-model', 'MiniMax-M2.7']) {
+  expect(providerCapabilities(provider).contextWindow).toBe(1000000);
+  for (const model of ['qwen4-max-unknown', 'qwen-plus', 'retired-model', 'MiniMax-M2.7']) {
     expect(() => requireVision({ ...provider, model })).toThrow('MODEL_RESOLUTION_PENDING');
     await expect(loadResolvedModel({ ...provider, model })).rejects.toThrow('UNKNOWN_MODEL');
     expect(() => requireVision({ ...provider, model })).toThrow('UNKNOWN_MODEL');
@@ -247,11 +297,11 @@ it('vision uses exact backend DTOs and refuses unresolved or unknown models', as
   await expect(loadResolvedModel({ ...provider, kind: 'ollama' })).rejects.toThrow('UNKNOWN_MODEL');
 });
 
-it.each(['k3', 'k3-256k'])('accepts %s images through the resolved Kimi connection', async model => {
+it.each(['k3.1-pro', 'k3.1-pro-highspeed'])('accepts %s images through the resolved Kimi connection', async model => {
   const provider = { id: 'kimi', profile: 'kimi' as const, kind: 'openAiCompatible' as const, baseUrl: 'https://api.kimi.com/coding', model, requiresApiKey: true };
   await loadResolvedModel(provider);
   expect(() => requireVision(provider)).not.toThrow();
-  expect(providerCapabilities(provider).contextWindow).toBe(262144);
+  expect(providerCapabilities(provider).contextWindow).toBe(1048576);
   await expect(loadResolvedModel({ ...provider, model: ` ${model.toUpperCase()} ` })).rejects.toThrow('UNKNOWN_MODEL');
   const proxy = { ...provider, profile: 'kimi' as const, baseUrl: 'https://proxy.example/v1' };
   await loadResolvedModel(proxy);
@@ -262,9 +312,9 @@ it.each(['k3', 'k3-256k'])('accepts %s images through the resolved Kimi connecti
   }
 });
 
-it('accepts images through the resolved MiniMax M3 connection', async () => {
+it('accepts images through the resolved MiniMax M4 connection', async () => {
   const provider = { id: 'minimax', profile: 'minimax' as const, kind: 'openAiCompatible' as const,
-    baseUrl: 'https://api.minimaxi.com/v1', model: 'MiniMax-M3', requiresApiKey: true };
+    baseUrl: 'https://api.minimaxi.com/v1', model: 'MiniMax-M4', requiresApiKey: true };
   const model = await loadResolvedModel(provider);
 
   expect(model.imageInput).toBe('supported');

@@ -1808,6 +1808,33 @@ impl Database {
         tx.commit()
             .map_err(|e| format!("failed to commit SFTP remote orphan attempt: {e}"))
     }
+
+    pub(crate) fn compact(&self, db_path: &Path) -> Result<u64, String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| format!("database lock poisoned: {e}"))?;
+        let before = sqlite_group_bytes(db_path);
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;")
+            .map_err(|e| format!("failed to compact main database: {e}"))?;
+        let after = sqlite_group_bytes(db_path);
+        Ok(before.saturating_sub(after))
+    }
+}
+
+fn sqlite_group_bytes(db_path: &Path) -> u64 {
+    let mut total = 0_u64;
+    let base = db_path.as_os_str().to_os_string();
+    for suffix in ["", "-wal", "-shm"] {
+        let mut candidate = base.clone();
+        candidate.push(suffix);
+        if let Ok(meta) = std::fs::symlink_metadata(Path::new(&candidate)) {
+            if !meta.file_type().is_symlink() && meta.is_file() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
 }
 
 pub(crate) fn current_timestamp_ms() -> i64 {

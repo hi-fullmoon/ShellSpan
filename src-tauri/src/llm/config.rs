@@ -118,6 +118,11 @@ pub(crate) fn endpoint_url(provider: &AiProviderConfig, path: &str) -> Result<Ur
         && url
             .host_str()
             .is_some_and(|host| host.eq_ignore_ascii_case("open.bigmodel.cn"));
+    let is_official_volcengine = matches!(provider.kind, AiProviderKind::OpenAiCompatible)
+        && url.host_str().is_some_and(|host| {
+            host.eq_ignore_ascii_case("volces.com")
+                || host.to_ascii_lowercase().ends_with(".volces.com")
+        });
     let mut base_path = url.path().trim_end_matches('/').to_string();
     let mut had_endpoint = false;
     for endpoint_suffix in [
@@ -140,6 +145,10 @@ pub(crate) fn endpoint_url(provider: &AiProviderConfig, path: &str) -> Result<Ur
     } else if is_official_glm {
         if base_path.is_empty() || base_path == "/v1" {
             base_path = "/api/paas/v4".to_string();
+        }
+    } else if is_official_volcengine {
+        if base_path.is_empty() || base_path == "/v1" {
+            base_path = "/api/v3".to_string();
         }
     } else if !had_endpoint
         && !matches!(provider.kind, AiProviderKind::Ollama)

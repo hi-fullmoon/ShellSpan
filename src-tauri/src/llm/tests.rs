@@ -62,7 +62,7 @@ fn historical_reference_reaches_every_provider_encoder_without_truncation_or_rol
     assert!(content.ends_with(&format!("Current user request:\n{prompt}")));
     let provider: AiProviderConfig = serde_json::from_value(json!({
         "id": "minimax", "profile": "minimax", "kind": "openAiCompatible",
-        "model": "MiniMax-M3", "baseUrl": "https://api.minimax.io/v1", "requiresApiKey": false
+        "model": "MiniMax-M4", "baseUrl": "https://api.minimax.io/v1", "requiresApiKey": false
     }))
     .unwrap();
     let chat = chat_messages(&request.messages, false, provider_capabilities(&provider));
@@ -408,7 +408,7 @@ fn qwen_and_glm_profiles_enable_native_reasoning_and_stream_usage() {
         id: "glm".into(),
         kind: AiProviderKind::OpenAiCompatible,
         base_url: "https://open.bigmodel.cn/api/paas/v4".into(),
-        model: "glm-5.2".into(),
+        model: "glm-5.4".into(),
         reasoning_effort: Some("high".to_string()),
         requires_api_key: true,
         api_key: None,
@@ -429,18 +429,21 @@ fn qwen_and_glm_profiles_enable_native_reasoning_and_stream_usage() {
 fn minimax_cumulative_reasoning_text_and_tool_fragments_are_deduplicated() {
     let recording = Arc::new(RecordingSink::default());
     let sink: Arc<dyn ModelStreamSink> = recording.clone();
-    let provider = AiProviderConfig {
+    let mut provider = AiProviderConfig {
         model_definition: None,
         profile: "minimax".into(),
         retry_policy: None,
         id: "minimax".into(),
         kind: AiProviderKind::OpenAiCompatible,
         base_url: "https://api.minimaxi.com".into(),
-        model: "MiniMax-M2.7".into(),
+        model: "MiniMax-M4".into(),
         reasoning_effort: None,
         requires_api_key: true,
         api_key: None,
     };
+    let mut def = crate::llm::catalog::resolve(&provider).unwrap().definition;
+    def.compat.cumulative_stream = true;
+    provider.model_definition = Some(def);
     let capabilities = provider_capabilities(&provider);
     let mut accumulated = ChatAccumulator::default();
     let mut usage = ProviderUsage::default();
@@ -789,19 +792,19 @@ async fn stream_deadline_resets_idle_on_heartbeat_bytes_and_grades_default_timeo
     assert!(!crate::llm::runtime::is_reasoning_active(&cfg(
         AiProviderKind::OpenAi,
         "openai",
-        "gpt-4.1",
-        None
+        "gpt-6.2-sol",
+        Some("none")
     )));
     assert!(!crate::llm::runtime::is_reasoning_active(&cfg(
         AiProviderKind::AnthropicMessages,
         "anthropic",
-        "claude-sonnet-5",
+        "claude-sonnet-5-5",
         None
     )));
     assert!(crate::llm::runtime::is_reasoning_active(&cfg(
         AiProviderKind::AnthropicMessages,
         "anthropic",
-        "claude-sonnet-5",
+        "claude-sonnet-5-5",
         Some("high")
     )));
     assert!(!crate::llm::runtime::is_reasoning_active(&cfg(
@@ -819,26 +822,26 @@ async fn stream_deadline_resets_idle_on_heartbeat_bytes_and_grades_default_timeo
     assert!(crate::llm::runtime::is_reasoning_active(&cfg(
         AiProviderKind::OpenAi,
         "openai",
-        "o3",
+        "gpt-6.3-astra",
         None
     )));
     assert!(crate::llm::runtime::is_reasoning_active(&cfg(
         AiProviderKind::OpenAiCompatible,
         "glm",
-        "glm-5",
+        "glm-5.4",
         None
     )));
-    assert!(!crate::llm::runtime::is_reasoning_active(&cfg(
+    assert!(crate::llm::runtime::is_reasoning_active(&cfg(
         AiProviderKind::OpenAiCompatible,
         "glm",
-        "glm-5",
-        Some("off")
+        "glm-5.4",
+        Some("low")
     )));
     assert!(crate::llm::runtime::is_reasoning_active(&cfg(
         AiProviderKind::OpenAiCompatible,
         "qwen",
-        "qwen3-thinking-2507",
-        None
+        "qwen4-max",
+        Some("high")
     )));
 
     let timeouts = ModelTimeoutPolicy {
@@ -1317,7 +1320,7 @@ async fn chat_usage_after_finish_reason_in_a_separate_http_chunk_is_retained() {
         id: "split-usage".into(),
         kind: AiProviderKind::OpenAiCompatible,
         base_url,
-        model: "MiniMax-M2.7".into(),
+        model: "MiniMax-M4".into(),
         reasoning_effort: None,
         requires_api_key: false,
         api_key: None,
@@ -1495,7 +1498,7 @@ async fn actual_chat_request_body_matches_the_assembled_prompt_and_canonical_too
         id: "wire-minimax".into(),
         kind: AiProviderKind::OpenAiCompatible,
         base_url,
-        model: "MiniMax-M2.7".into(),
+        model: "MiniMax-M4".into(),
         reasoning_effort: None,
         requires_api_key: false,
         api_key: None,
@@ -2036,7 +2039,7 @@ fn deepseek_replays_reasoning_on_all_assistant_messages_including_non_tool_turns
 async fn qwen_thinking_only_sse_is_not_classified_as_empty() {
     let sse = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"reason only\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".into();
     let (base_url, receiver, server) = serve_recording_sse(sse);
-    let provider: AiProviderConfig = serde_json::from_value(json!({"id":"qwen","profile":"qwen","kind":"openAiCompatible","model":"qwen3-thinking-2507","baseUrl":base_url,"requiresApiKey":false})).unwrap();
+    let provider: AiProviderConfig = serde_json::from_value(json!({"id":"qwen","profile":"qwen","kind":"openAiCompatible","model":"qwen4-max","baseUrl":base_url,"requiresApiKey":false})).unwrap();
     let adapter = HttpModelAdapterFactory.create(provider, None).unwrap();
     let response = adapter
         .stream(

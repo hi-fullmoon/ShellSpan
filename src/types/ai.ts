@@ -1,7 +1,7 @@
 import type { ProviderProfileId } from '@/lib/ai/provider-contract';
 import type { AiRetryPolicy } from '@/lib/ai/retry-policy';
 export type AiProviderKind = 'ollama' | 'openAi' | 'openAiCompatible' | 'anthropicMessages';
-export type AiProviderPreset = 'ollama' | 'openai' | 'anthropic' | 'deepseek' | 'minimax' | 'kimi' | 'qwen' | 'glm' | 'openrouter' | 'custom';
+export type AiProviderPreset = 'ollama' | 'openai' | 'anthropic' | 'deepseek' | 'minimax' | 'kimi' | 'qwen' | 'glm' | 'volcengine' | 'openrouter' | 'custom';
 export type AiReasoningEffort = string;
 export type AiReasoningOption = string;
 

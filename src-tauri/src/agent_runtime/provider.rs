@@ -37,7 +37,7 @@ mod tests {
     }
     #[test]
     fn unsupported_efforts_and_profile_protocol_mismatch_fail_before_network() {
-        let mut provider: AiProviderConfig = serde_json::from_value(json!({"id":"x","profile":"qwen","kind":"openAiCompatible","baseUrl":"https://proxy.example/v1","model":"qwen3-thinking-2507","requiresApiKey":false,"reasoningEffort":"off"})).unwrap();
+        let mut provider: AiProviderConfig = serde_json::from_value(json!({"id":"x","profile":"qwen","kind":"openAiCompatible","baseUrl":"https://proxy.example/v1","model":"qwen4-max","requiresApiKey":false,"reasoningEffort":"medium"})).unwrap();
         assert!(validate(&provider).unwrap_err().contains("Unsupported"));
         provider.reasoning_effort = None;
         provider.profile = "openai".into();

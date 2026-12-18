@@ -16,13 +16,17 @@ describe('shared provider contract', async () => {
     const provider = fixtures[0].provider as AiProviderConfig;
     expect(resolveProviderProfile({ ...provider, profile: 'generic', baseUrl: 'https://api.deepseek.com' })).toBe('generic');
   });
-  it('rejects unsupported fields and separates Qwen parsing from thinking control', async () => {
-    const qwen = fixtures[5].provider as AiProviderConfig;
-    await loadResolvedModel(qwen);
-    await loadResolvedModel(fixtures[6].provider as AiProviderConfig);
-    expect(providerCapabilities(qwen)).toMatchObject({ nativeReasoning: true, reasoningOptions: [], preservesReasoningAcrossTurns: false });
-    expect(() => validateProviderCapabilities({ ...qwen, reasoningEffort: 'off' })).toThrow('Unsupported');
-    expect(providerCapabilities(fixtures[6].provider as AiProviderConfig).nativeReasoning).toBe(false);
-    await expect(loadResolvedModel({ ...qwen, profile: 'openai' })).rejects.toThrow('UNKNOWN_MODEL');
+  it('rejects unsupported fields and separates Qwen toggle vs effort thinking controls', async () => {
+    const qwenToggle = fixtures[4].provider as AiProviderConfig;
+    const qwenEffort = fixtures[5].provider as AiProviderConfig;
+    const generic = fixtures[9].provider as AiProviderConfig;
+    await loadResolvedModel(qwenToggle);
+    await loadResolvedModel(qwenEffort);
+    await loadResolvedModel(generic);
+    expect(providerCapabilities(qwenToggle)).toMatchObject({ nativeReasoning: true, reasoningOptions: ['off', 'on'], preservesReasoningAcrossTurns: false });
+    expect(() => validateProviderCapabilities({ ...qwenToggle, reasoningEffort: 'max' })).toThrow('Unsupported');
+    expect(providerCapabilities(qwenEffort)).toMatchObject({ nativeReasoning: true, reasoningOptions: ['off', 'low', 'high', 'xhigh'], preservesReasoningAcrossTurns: false });
+    expect(providerCapabilities(generic).nativeReasoning).toBe(false);
+    await expect(loadResolvedModel({ ...qwenToggle, profile: 'openai' })).rejects.toThrow('UNKNOWN_MODEL');
   });
 });

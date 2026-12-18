@@ -7,8 +7,11 @@ import type {
   AiProviderProfile,
 } from '@/types/ai';
 import {
+  type AiCatalogDefaultsSnapshot,
+  invokeGetAiCatalogDefaults,
   invokeLoadPreferences,
   invokeSavePreferences,
+  isTauriRuntime,
 } from '@/lib/ipc/tauri';
 import { createLogger } from '@/lib/logger';
 import { generateId } from '@/lib/utils';
@@ -55,6 +58,14 @@ function catalogDefaultModel(
 ): string {
   const preset = llmCatalog.presets[profile] as { defaultModel?: string } | undefined;
   return preset?.defaultModel ?? '';
+}
+
+export function isBundledCatalogModel(
+  profile: import('@/lib/ai/provider-contract').ProviderProfileId,
+  modelId: string,
+): boolean {
+  const preset = llmCatalog.presets[profile] as { models?: Record<string, unknown> } | undefined;
+  return Boolean(preset?.models && Object.prototype.hasOwnProperty.call(preset.models, modelId));
 }
 
 export interface AiProviderPresetDefinition {
@@ -125,6 +136,15 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPresetDefinition[] = [
   { preset: 'qwen', profile: 'qwen', name: 'Qwen', kind: 'openAiCompatible', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: catalogDefaultModel('qwen'), requiresApiKey: true },
   { preset: 'glm', profile: 'glm', name: 'GLM', kind: 'openAiCompatible', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: catalogDefaultModel('glm'), requiresApiKey: true },
   {
+    preset: 'volcengine',
+    profile: 'volcengine',
+    name: 'Volcengine Ark (Doubao)',
+    kind: 'openAiCompatible',
+    baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+    model: catalogDefaultModel('volcengine'),
+    requiresApiKey: true,
+  },
+  {
     preset: 'openrouter',
     profile: 'openrouter',
     name: 'OpenRouter',
@@ -163,8 +183,12 @@ interface AiSettingsState extends AiPreferences {
   agentSandboxNetworkSaving: boolean;
   vimBridgeAutoAttach: boolean;
   vimBridgeAutoAttachSaving: boolean;
+  catalogDefaults: Record<string, string>;
+  hasCatalogOverrides: boolean;
   persistenceStatus: 'idle' | 'pending' | 'saving' | 'saved' | 'error';
   hydrateFromDb: () => Promise<void>;
+  hydrateCatalogDefaults: () => Promise<void>;
+  applyCatalogDefaultsSnapshot: (snapshot: AiCatalogDefaultsSnapshot) => void;
   addProvider: (
     preset: AiProviderPreset,
     changes?: Partial<Omit<AiProviderProfile, 'id' | 'preset'>>,
@@ -348,7 +372,29 @@ export const useAiSettingsStore = create<AiSettingsState>()(
     agentSandboxNetworkSaving: false,
     vimBridgeAutoAttach: false,
     vimBridgeAutoAttachSaving: false,
+    catalogDefaults: Object.fromEntries(
+      AI_PROVIDER_PRESETS
+        .filter((preset) => preset.model.length > 0)
+        .map((preset) => [preset.profile, preset.model]),
+    ),
+    hasCatalogOverrides: false,
     persistenceStatus: 'idle',
+    hydrateCatalogDefaults: async () => {
+      if (!isTauriRuntime()) return;
+      try {
+        const snapshot = await invokeGetAiCatalogDefaults();
+        set({
+          catalogDefaults: snapshot.defaults,
+          hasCatalogOverrides: snapshot.hasOverrides,
+        });
+      } catch (error) {
+        logger.error('failed to load AI catalog defaults', error);
+      }
+    },
+    applyCatalogDefaultsSnapshot: (snapshot) => set({
+      catalogDefaults: snapshot.defaults,
+      hasCatalogOverrides: snapshot.hasOverrides,
+    }),
     hydrateFromDb: async () => {
       try {
         const entries = await invokeLoadPreferences();

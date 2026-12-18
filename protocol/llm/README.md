@@ -61,7 +61,7 @@ Example:
 
 Run `pnpm check:llm:catalog` and `cargo test --manifest-path src-tauri/Cargo.toml llm::catalog_tests --lib`. The Rust fixture test verifies that compact catalog entries still resolve to the complete `ResolvedModel` contract consumed by the UI and runtime.
 
-Custom route `models` and `modelOverrides` remain full `ModelDefinition` values. Unlike trusted built-in entries, they must explicitly carry `compat`; this keeps persisted user declarations self-contained and prevents an absent field from enabling a capability. The provider editor materializes every model before saving: an exact built-in ID inherits its catalog definition, while an uncatalogued ID starts with a 262,144-token context window, 32,768-token output cap, text support, unknown tool support, and no image or reasoning support. Discovered capacities and user edits override those fallbacks in the persisted definition.
+Custom route `models` and `modelOverrides` remain full `ModelDefinition` values. Unlike trusted built-in entries, they must explicitly carry `compat`; this keeps persisted user declarations self-contained and prevents an absent field from enabling a capability. The provider editor materializes every model before saving: an exact built-in ID inherits its catalog definition, while an uncatalogued ID starts with a 262,144-token context window, 32,768-token output cap, text support, unknown tool support, and no image or reasoning support. Discovered capacities, explicitly reported image-input metadata, and user edits (including toggling image input, which attaches or removes the conservative default `vision` budget) override those fallbacks in the persisted definition.
 
 The `openrouter` profile intentionally has no static models. Its catalog changes independently of ShellSpan releases, so the provider editor reads `GET /api/v1/models`, excludes entries carrying an `expiration_date`, retains each exact model slug, and adopts OpenRouter's capacities, tool parameters, reasoning-effort support, and input modalities into a complete persisted definition.
 
@@ -70,7 +70,9 @@ The `openrouter` profile intentionally has no static models. Its catalog changes
 Model discovery requests the configured endpoint (including curated providers)
 and merges its exact IDs with the built-in catalog. Built-in definitions win for
 duplicate IDs so an ID-only response cannot erase reviewed capabilities. New
-IDs retain reported capacities without inheriting another model's capabilities.
+IDs retain reported capacities and explicit image-input metadata (such as
+`input_modalities` containing `"image"` or `capabilities.vision: true`) without
+inheriting another model's capabilities or inferring capabilities from model IDs.
 An empty listing preserves built-ins. Network, HTTP, parsing and 15-second
 timeout failures fall back to built-ins when available; routes without a built-in
 catalog return the error. Discovery only produces candidates: manual addition,
@@ -121,6 +123,13 @@ Verified on 2026-10-21 against the official
 [model guide](https://platform.minimax.cn/docs/guides/text-generation),
 [OpenAI SDK guide](https://platform.minimax.cn/docs/api-reference/text-openai-api)
 and [Chat Completions reference](https://platform.minimax.cn/docs/api-reference/text-chat-openai).
+
+### 2026-12 catalog calibration & Volcengine Ark (Doubao)
+
+- Updated built-in default models and pruned superseded legacy generations across Anthropic (`claude-sonnet-5-5`, `claude-opus-5-5`, `claude-haiku-5-5`, `claude-fable-5-2`), OpenAI (`gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna`), MiniMax (`MiniMax-M4`, `MiniMax-M4-Highspeed`, `MiniMax-M3.1-Flash`), Kimi Code (`k3.1-pro`, `k3.1-pro-highspeed`, `kimi-for-coding`), Qwen (`qwen4-max`, `qwen3.8-max`, `qwen3.7-plus`, `qwen3.8-flash`), GLM (`glm-5.4`, `glm-5.3`, `glm-5.3-flash`), DeepSeek (`deepseek-flash`, `deepseek-v4-pro`), and Ollama (`qwen3.8`, `qwen3.8:27b`, `qwen3-coder:30b`, `gpt-oss:20b`, `gpt-oss:120b`, `deepseek-r1`).
+- Calibrated conservative `contextWindow`, `maxOutputTokens`, and native `imageInput` vision declarations so automatic per-request output budgets (`min(maxOutputTokens, 16384, floor(contextWindow / 8))`) are not artificially capped at 4,096 tokens.
+- Added the `volcengine` OpenAI-compatible preset for Volcengine Ark / Doubao (`https://ark.cn-beijing.volces.com/api/v3`, preserving `/api/v3` and `/api/coding/v3` paths without appending `/v1`).
+- Run `node scripts/llm/sync-resolved-models.mjs` after editing `catalog.json` to keep `fixtures/resolved-models.json` aligned with Rust resolution output.
 
 ## Prompt caching, utility model, and route fallback
 

@@ -2,12 +2,16 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initI18n } from '@/locales';
 import { AppActionDedupeSet } from '../dedupe';
 import {
+  consumePendingAiCatalogOverride,
+  consumePendingAiProviderDraft,
   dispatchAppAction,
   resetAppActionTerminalLinks,
   resolveConnectTerminalTarget,
 } from '../registry';
 import {
   OPEN_AGENT_SESSION_EVENT,
+  OPEN_AI_CATALOG_OVERRIDE_EVENT,
+  OPEN_AI_PROVIDER_DRAFT_EVENT,
   OPEN_CONNECTION_DRAFT_EVENT,
   OPEN_PORT_FORWARD_DRAFT_EVENT,
   PREFILL_AGENT_PROMPT_EVENT,
@@ -149,6 +153,73 @@ describe('app-actions registry', () => {
         profileId: SAMPLE_PROFILE.id,
         draft: expect.objectContaining({ name: 'Web UI', localPort: 8080 }),
       });
+
+      const aiDraftListener = vi.fn();
+      document.addEventListener(OPEN_AI_PROVIDER_DRAFT_EVENT, aiDraftListener);
+      try {
+        const aiResult = dispatchAppAction(
+          {
+            type: 'openProposalDraft',
+            proposalId: 'prop-ai-1',
+            kind: 'aiProviderRoute',
+            draft: {
+              preset: 'volcengine',
+              name: '火山引擎 豆包',
+              model: 'doubao-seed-2-2-turbo-261215',
+            },
+          },
+          { source: 'agent', actionId: 'act-ai-1' },
+          dedupe,
+        );
+        expect(aiResult.status).toBe('applied');
+        expect(aiDraftListener).toHaveBeenCalledTimes(1);
+        expect(useAppStore.getState().settingsDialogOpen).toBe(true);
+        expect(useAppStore.getState().activeSettingsSection).toBe('ai');
+        expect(consumePendingAiProviderDraft()).toMatchObject({
+          proposalId: 'prop-ai-1',
+          draft: expect.objectContaining({
+            preset: 'volcengine',
+            model: 'doubao-seed-2-2-turbo-261215',
+          }),
+        });
+      } finally {
+        document.removeEventListener(OPEN_AI_PROVIDER_DRAFT_EVENT, aiDraftListener);
+      }
+
+      const catalogOverrideListener = vi.fn();
+      document.addEventListener(OPEN_AI_CATALOG_OVERRIDE_EVENT, catalogOverrideListener);
+      try {
+        const overrideResult = dispatchAppAction(
+          {
+            type: 'openProposalDraft',
+            proposalId: 'prop-catalog-1',
+            kind: 'aiCatalogOverride',
+            draft: {
+              profile: 'openai',
+              defaultModel: 'gpt-6.4-sol',
+              models: [{
+                id: 'gpt-6.4-sol',
+                contextWindow: 1050000,
+                maxOutputTokens: 128000,
+                imageInput: 'supported',
+              }],
+            },
+          },
+          { source: 'agent', actionId: 'act-catalog-1' },
+          dedupe,
+        );
+        expect(overrideResult.status).toBe('applied');
+        expect(catalogOverrideListener).toHaveBeenCalledTimes(1);
+        expect(consumePendingAiCatalogOverride()).toMatchObject({
+          proposalId: 'prop-catalog-1',
+          draft: expect.objectContaining({
+            profile: 'openai',
+            defaultModel: 'gpt-6.4-sol',
+          }),
+        });
+      } finally {
+        document.removeEventListener(OPEN_AI_CATALOG_OVERRIDE_EVENT, catalogOverrideListener);
+      }
     } finally {
       window.requestAnimationFrame = originalRaf;
       document.removeEventListener(OPEN_CONNECTION_DRAFT_EVENT, connectionListener);

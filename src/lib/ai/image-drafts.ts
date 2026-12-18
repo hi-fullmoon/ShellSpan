@@ -46,6 +46,59 @@ export async function writeImageDraft(next: ImageDraft, expectedRevision: number
   await invokeCommitImageDrafts({ checks: [{ owner: next.owner, revision: expectedRevision }], writes: [next], deletes: [] });
 }
 
+/** Atomically move an unsent image draft from a reconnected predecessor owner to the active owner. */
+export async function migrateImageDraft(
+  targetOwner: string,
+  sourceOwners: readonly string[],
+): Promise<ImageDraft | null> {
+  const uniqueSources = [...new Set(sourceOwners.filter(owner => owner && owner !== targetOwner))];
+  if (!uniqueSources.length) return null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let conflict = false;
+    for (let offset = 0; offset < uniqueSources.length; offset += 7) {
+      const chunk = uniqueSources.slice(offset, offset + 7);
+      const records = await invokeReadImageDrafts({ keys: [targetOwner, ...chunk] });
+      const byOwner = new Map(records.map(record => [record.owner, record]));
+      const target = byOwner.get(targetOwner);
+      if (target && (target.images.length || target.text)) return target;
+      const sourceOwner = chunk.find(owner => {
+        const record = byOwner.get(owner);
+        return Boolean(
+          record?.images.length
+          && (!record.operation || !activeDetachedOperations.has(record.operation.id)),
+        );
+      });
+      if (!sourceOwner) continue;
+      const source = byOwner.get(sourceOwner)!;
+      const migrated: ImageDraft = {
+        ...source,
+        owner: targetOwner,
+        revision: (target?.revision ?? 0) + 1,
+        ...(source.originOwner === sourceOwner ? { originOwner: targetOwner } : {}),
+      };
+      try {
+        await invokeCommitImageDrafts({
+          checks: [
+            { owner: sourceOwner, revision: source.revision },
+            { owner: targetOwner, revision: target?.revision ?? 0 },
+          ],
+          writes: [migrated],
+          deletes: [sourceOwner],
+        });
+        return migrated;
+      } catch (error) {
+        if (String(error).includes('IMAGE_DRAFT_CONFLICT')) {
+          conflict = true;
+          break;
+        }
+        throw error;
+      }
+    }
+    if (!conflict) return null;
+  }
+  return readImageDraft(targetOwner);
+}
+
 export async function detachImageDraft(value: ImageDraft, signal?: AbortSignal): Promise<ImageDraft> {
   if (!value.operation) throw new Error('IMAGE_OPERATION_REQUIRED');
   signal?.throwIfAborted();

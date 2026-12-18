@@ -19,9 +19,11 @@ import {
   buildSessionCreateRequest,
   invokeAgentTerminalLeaseReady,
   invokeCancelRemoteFileRead,
+  invokeCleanupStorage,
   invokeCreateAgentRuntimeSession,
   invokeCreateLocalSession,
   invokeGetAiRouteApiKey,
+  invokeGetStorageOverview,
   invokeGetTerminalBrokerSnapshot,
   invokeListKeyCredentials,
   invokeListLogFiles,
@@ -67,6 +69,83 @@ describe('log file reads', () => {
 
     expect(loggerDebugMock).not.toHaveBeenCalled();
     expect(loggerErrorMock).toHaveBeenCalledOnce();
+  });
+});
+
+describe('storage maintenance IPC logging', () => {
+  it('does not write lifecycle debug logs when inspecting storage overview or clearing logs', async () => {
+    const tauriWindow = window as Window & { __TAURI_INTERNALS__?: Record<string, unknown> };
+    const hadInternals = '__TAURI_INTERNALS__' in tauriWindow;
+    const prevInternals = tauriWindow.__TAURI_INTERNALS__;
+    tauriWindow.__TAURI_INTERNALS__ = {};
+
+    try {
+      const overview = {
+        dataDir: '/tmp/.shellspan-dev',
+        totalBytes: 1024,
+        reclaimableBytes: 256,
+        categories: [],
+        aiSessionsBytes: 0,
+        aiSessionsCount: 0,
+        aiArchivedSessionsCount: 0,
+        coreDataBytes: 0,
+      };
+      const report = {
+        freedBytes: 256,
+        removedCount: 1,
+        skippedCount: 0,
+        failedCount: 0,
+        results: [],
+      };
+      invokeMock.mockResolvedValueOnce(overview).mockResolvedValueOnce(report);
+
+      await expect(invokeGetStorageOverview()).resolves.toEqual(overview);
+      await expect(invokeCleanupStorage(['logs'])).resolves.toEqual(report);
+
+      expect(invokeMock).toHaveBeenNthCalledWith(1, 'storage_get_overview', undefined);
+      expect(invokeMock).toHaveBeenNthCalledWith(2, 'storage_cleanup', { categories: ['logs'] });
+      expect(loggerDebugMock).not.toHaveBeenCalled();
+      expect(loggerErrorMock).not.toHaveBeenCalled();
+    } finally {
+      if (hadInternals) {
+        tauriWindow.__TAURI_INTERNALS__ = prevInternals;
+      } else {
+        delete tauriWindow.__TAURI_INTERNALS__;
+      }
+    }
+  });
+
+  it('keeps lifecycle debug logs for non-log storage cleanup and records overview failures', async () => {
+    const tauriWindow = window as Window & { __TAURI_INTERNALS__?: Record<string, unknown> };
+    const hadInternals = '__TAURI_INTERNALS__' in tauriWindow;
+    const prevInternals = tauriWindow.__TAURI_INTERNALS__;
+    tauriWindow.__TAURI_INTERNALS__ = {};
+
+    try {
+      const report = {
+        freedBytes: 128,
+        removedCount: 1,
+        skippedCount: 0,
+        failedCount: 0,
+        results: [],
+      };
+      const failure = new Error('scan failed');
+      invokeMock.mockResolvedValueOnce(report).mockRejectedValueOnce(failure);
+
+      await expect(invokeCleanupStorage(['remoteOpenCache'])).resolves.toEqual(report);
+      expect(loggerDebugMock).toHaveBeenCalledTimes(2);
+
+      loggerDebugMock.mockReset();
+      await expect(invokeGetStorageOverview()).rejects.toBe(failure);
+      expect(loggerDebugMock).not.toHaveBeenCalled();
+      expect(loggerErrorMock).toHaveBeenCalledOnce();
+    } finally {
+      if (hadInternals) {
+        tauriWindow.__TAURI_INTERNALS__ = prevInternals;
+      } else {
+        delete tauriWindow.__TAURI_INTERNALS__;
+      }
+    }
   });
 });
 

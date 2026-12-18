@@ -265,7 +265,7 @@ describe('Agent Session settings', () => {
     expect(screen.queryByRole('textbox', { name: 'settings.ai.agent.sandboxAllowlist' })).not.toBeInTheDocument();
   });
 
-  it('displays sandbox workspace storage stats and cleans idle copies after confirmation', async () => {
+  it('displays sandbox workspace storage stats and cleans reclaimable copies after confirmation', async () => {
     render(<AiSettingsSection />);
 
     const cleanupButton = await screen.findByRole('button', { name: 'settings.ai.agent.sandboxStorageCleanup' });
@@ -277,5 +277,22 @@ describe('Agent Session settings', () => {
     fireEvent.click(confirmButton);
 
     await waitFor(() => expect(mocks.cleanupSandbox).toHaveBeenCalledTimes(1));
+  });
+
+  it('explains why cleanup is disabled when all sandbox copies belong to unarchived sessions', async () => {
+    mocks.sandboxStorageStats.mockResolvedValue({
+      totalCount: 16,
+      totalBytes: 475_443,
+      activeCount: 16,
+      activeBytes: 475_443,
+      reclaimableCount: 0,
+      reclaimableBytes: 0,
+    });
+
+    render(<AiSettingsSection />);
+
+    const cleanupButton = await screen.findByRole('button', { name: 'settings.ai.agent.sandboxStorageCleanup' });
+    expect(await screen.findByText('settings.ai.agent.sandboxStorageSummaryActiveOnly')).toBeInTheDocument();
+    expect(cleanupButton).toBeDisabled();
   });
 });

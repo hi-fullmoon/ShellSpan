@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildProviderRequestEndpoint,
+  modelDefinitionForSave,
   ProviderSetupDialog,
 } from '../provider-setup-dialog';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
@@ -121,15 +122,24 @@ describe('ProviderSetupDialog', () => {
       'settings.ai.profileName.qwen',
       'settings.ai.profileName.glm',
       'settings.ai.profileName.kimi',
+      'settings.ai.profileName.volcengine',
       'settings.ai.profileName.openrouter',
       'settings.ai.profileName.generic',
     ]);
     options.forEach((option) => {
-      expect(option.querySelector('svg')).toBeInTheDocument();
+      const svg = option.querySelector('svg');
+      expect(svg).toBeInTheDocument();
+      const parts = svg?.getAttribute('viewBox')?.trim().split(/\s+/).map(Number) ?? [];
+      expect(parts).toHaveLength(4);
+      expect(parts[2]).toBeGreaterThan(0);
+      expect(parts[2]).toBe(parts[3]);
     });
-    for (const profile of ['anthropic', 'qwen', 'glm', 'openrouter']) {
+    for (const profile of ['anthropic', 'qwen', 'glm', 'volcengine', 'openrouter']) {
       const option = options.find(candidate => candidate.textContent === `settings.ai.profileName.${profile}`);
-      expect(option?.querySelector('svg')).not.toHaveAttribute('data-lucide', 'server');
+      const svg = option?.querySelector('svg');
+      expect(svg).not.toHaveAttribute('data-lucide', 'server');
+      expect(svg).toHaveAttribute('aria-hidden', 'true');
+      expect(svg).toHaveClass('size-5');
       expect(option?.querySelector('svg path')).toHaveAttribute('d');
     }
   });
@@ -446,7 +456,7 @@ describe('ProviderSetupDialog', () => {
       profile: 'ollama',
       kind: 'ollama',
       baseUrl: 'http://127.0.0.1:11434',
-      model: 'qwen3',
+      model: 'qwen3.8',
       requiresApiKey: false,
     }));
     expect(useAiSettingsStore.getState().providers).toHaveLength(originalCount);
@@ -647,14 +657,14 @@ describe('ProviderSetupDialog', () => {
     await user.clear(screen.getByLabelText('settings.ai.providerName'));
     await user.type(screen.getByLabelText('settings.ai.providerName'), 'Renamed provider');
     await user.clear(screen.getByLabelText('settings.ai.modelIdNumber:1'));
-    await user.type(screen.getByLabelText('settings.ai.modelIdNumber:1'), 'qwen3:8b');
+    await user.type(screen.getByLabelText('settings.ai.modelIdNumber:1'), 'qwen3.8:27b');
     await user.click(screen.getByRole('button', { name: 'common.save' }));
 
     await waitFor(() => expect(useAiSettingsStore.getState().providers).toHaveLength(1));
     expect(useAiSettingsStore.getState().providers[0]).toEqual(expect.objectContaining({
       id: provider.id,
       name: 'Renamed provider',
-      model: 'qwen3:8b',
+      model: 'qwen3.8:27b',
     }));
     expect(onSaved).toHaveBeenCalledWith(provider.id);
   });
@@ -770,7 +780,7 @@ describe('ProviderSetupDialog', () => {
       'ai_resolve_model',
       { provider: baseProvider },
     ) as import('@/lib/ai/provider-contract').ResolvedModel;
-    const second = { ...first, modelId: 'qwen3:8b' };
+    const second = { ...first, modelId: 'qwen3.8:27b' };
     const provider = {
       ...baseProvider,
       model: second.modelId,
@@ -898,11 +908,38 @@ describe('ProviderSetupDialog', () => {
 
   it('re-resolves explicit model definitions after changing the provider profile', async () => {
     mocks.native = true;
-    const provider = useAiSettingsStore.getState().providers[0];
+    const provider = { ...useAiSettingsStore.getState().providers[0], model: 'qwen3.8' };
     const resolved = await (await import('@/tests/llm-resolver-fixture')).fixtureResolve(
       'ai_resolve_model',
       { provider },
     ) as import('@/lib/ai/provider-contract').ResolvedModel;
+    const qwenFallback = {
+      contextWindow: 131_072,
+      maxOutputTokens: 16_384,
+      toolCalling: 'unknown' as const,
+      textInput: 'supported' as const,
+      imageInput: 'unsupported' as const,
+      reasoning: [],
+      compat: {
+        protocol: 'openAiCompatible' as const,
+        cumulativeStream: false,
+        supportsStreamUsage: true,
+        nativeReasoning: true,
+        splitReasoning: false,
+        replayReasoningContent: true,
+        thinkTagFallback: false,
+        parallelToolCalls: false,
+        strictSchema: false,
+        preservesReasoningAcrossTurns: false,
+        reasoningEncoding: 'none' as const,
+        clearThinking: false,
+        defaultThinking: false,
+      },
+    };
+    mocks.resolveModel.mockImplementation(async (command, args) => {
+      if (command === 'ai_model_declaration_template') return qwenFallback;
+      return (await import('@/tests/llm-resolver-fixture')).fixtureResolve(command, args);
+    });
     const routeSave = vi.fn().mockResolvedValue(undefined);
     useLlmRoutesStore.setState({
       ...initialRoutesState,
@@ -1042,6 +1079,151 @@ describe('ProviderSetupDialog', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
+
+  it('saves user-enabled image input with a valid default vision budget for custom models', async () => {
+    const user = userEvent.setup();
+    const provider = {
+      id: 'custom-minimax-gateway',
+      preset: 'custom' as const,
+      profile: 'generic' as const,
+      name: 'Gateway',
+      kind: 'openAiCompatible' as const,
+      baseUrl: 'https://gateway.example.com/v1',
+      model: 'MiniMax/MiniMax-M4',
+      requiresApiKey: false,
+    };
+    useAiSettingsStore.setState({ providers: [provider], defaultProviderId: provider.id });
+    const fallbackDefinition = {
+      contextWindow: 262_144,
+      maxOutputTokens: 32_768,
+      toolCalling: 'unknown' as const,
+      textInput: 'supported' as const,
+      imageInput: 'unsupported' as const,
+      reasoning: [],
+      compat: {
+        protocol: 'openAiCompatible' as const,
+        cumulativeStream: false,
+        supportsStreamUsage: true,
+        nativeReasoning: false,
+        splitReasoning: false,
+        replayReasoningContent: false,
+        thinkTagFallback: false,
+        parallelToolCalls: true,
+        strictSchema: false,
+        preservesReasoningAcrossTurns: false,
+        reasoningEncoding: 'none' as const,
+        clearThinking: false,
+        defaultThinking: false,
+      },
+    };
+    mocks.resolveModel.mockImplementation(async (command: string) => {
+      if (command === 'ai_resolve_model') throw new Error('UNKNOWN_MODEL: declare capacities and capabilities for generic/MiniMax/MiniMax-M4');
+      if (command === 'ai_model_declaration_template') return fallbackDefinition;
+      return undefined;
+    });
+
+    render(<ProviderSetupDialog open provider={provider} onOpenChange={vi.fn()} onSaved={vi.fn()} />);
+
+    await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:1' }));
+    const imageSwitch = screen.getByRole('switch', { name: 'settings.ai.imageSupport' });
+    expect(imageSwitch).not.toBeChecked();
+    await user.click(imageSwitch);
+    expect(imageSwitch).toBeChecked();
+
+    await user.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      const saved = useAiSettingsStore.getState().providers.find((item) => item.id === provider.id);
+      expect(saved?.modelDefinition?.imageInput).toBe('supported');
+      expect(saved?.modelDefinition?.vision).toEqual({
+        maxRequestImages: 20,
+        maxRequestImageBytes: 20 * 1024 * 1024,
+        reservedTokensPerImage: 4_096,
+        imageTokenBudgetPolicy: expect.any(String),
+      });
+    });
+  });
+
+  it('synthesizes profile-aware vision budgets on enable and clears vision on disable in modelDefinitionForSave', () => {
+    const baseDefinition = {
+      contextWindow: 2_048,
+      maxOutputTokens: 512,
+      toolCalling: 'supported' as const,
+      textInput: 'supported' as const,
+      imageInput: 'unsupported' as const,
+      reasoning: [],
+      compat: {
+        protocol: 'openAiCompatible' as const,
+        cumulativeStream: false,
+        supportsStreamUsage: true,
+        nativeReasoning: false,
+        splitReasoning: false,
+        replayReasoningContent: false,
+        thinkTagFallback: false,
+        parallelToolCalls: true,
+        strictSchema: false,
+        preservesReasoningAcrossTurns: false,
+        reasoningEncoding: 'none' as const,
+        clearThinking: false,
+        defaultThinking: false,
+      },
+    };
+
+    const enabledMinimax = modelDefinitionForSave(
+      { id: 'MiniMax/MiniMax-M4', imageInput: 'supported' },
+      baseDefinition,
+      'minimax',
+    );
+    expect(enabledMinimax.imageInput).toBe('supported');
+    expect(enabledMinimax.vision).toEqual({
+      maxRequestImages: 20,
+      maxRequestImageBytes: 10 * 1024 * 1024,
+      reservedTokensPerImage: 2_048,
+      imageTokenBudgetPolicy: expect.any(String),
+    });
+
+    const disabled = modelDefinitionForSave(
+      { id: 'MiniMax/MiniMax-M4', imageInput: 'unsupported' },
+      enabledMinimax,
+      'minimax',
+    );
+    expect(disabled.imageInput).toBe('unsupported');
+    expect(disabled.vision).toBeUndefined();
+
+    const clampedExisting = modelDefinitionForSave(
+      { id: 'MiniMax-M4', contextWindow: 1_500 },
+      {
+        ...baseDefinition,
+        contextWindow: 128_000,
+        imageInput: 'supported',
+        vision: {
+          maxRequestImages: 20,
+          maxRequestImageBytes: 10 * 1024 * 1024,
+          reservedTokensPerImage: 4_096,
+          imageTokenBudgetPolicy: 'builtin',
+        },
+      },
+      'minimax',
+    );
+    expect(clampedExisting.vision?.reservedTokensPerImage).toBe(1_500);
+    expect(clampedExisting.vision?.maxRequestImageBytes).toBe(10 * 1024 * 1024);
+  });
+
+  it('shows image input enabled before saving when adding a built-in vision preset', async () => {
+    const user = userEvent.setup();
+    render(
+      <ProviderSetupDialog
+        open
+        initialDraft={{ preset: 'minimax' }}
+        onOpenChange={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:1' }));
+    await waitFor(() => {
+      expect(screen.getByRole('switch', { name: 'settings.ai.imageSupport' })).toBeChecked();
+    });
+  });
 });
 
 describe('buildProviderRequestEndpoint', () => {
@@ -1050,6 +1232,18 @@ describe('buildProviderRequestEndpoint', () => {
       'https://api.deepseek.com',
       'openAiCompatible',
     )).toBe('https://api.deepseek.com/chat/completions');
+    expect(buildProviderRequestEndpoint(
+      'https://ark.cn-beijing.volces.com/api/v3',
+      'openAiCompatible',
+    )).toBe('https://ark.cn-beijing.volces.com/api/v3/chat/completions');
+    expect(buildProviderRequestEndpoint(
+      'https://ark.cn-beijing.volces.com/api/coding/v3',
+      'openAiCompatible',
+    )).toBe('https://ark.cn-beijing.volces.com/api/coding/v3/chat/completions');
+    expect(buildProviderRequestEndpoint(
+      'https://ark.cn-beijing.volces.com',
+      'openAiCompatible',
+    )).toBe('https://ark.cn-beijing.volces.com/api/v3/chat/completions');
     expect(buildProviderRequestEndpoint(
       'https://api.minimaxi.com/v1/chat/completions',
       'openAiCompatible',
@@ -1084,5 +1278,81 @@ describe('buildProviderRequestEndpoint', () => {
     ['http://[::1]:11434', 'http://[::1]:11434/api/chat'],
   ])('keeps backend-approved loopback HTTP URL %s', (baseUrl, endpoint) => {
     expect(buildProviderRequestEndpoint(baseUrl, 'ollama')).toBe(endpoint);
+  });
+
+  it('prefills an AI-proposed provider route draft for explicit user review without saving automatically', () => {
+    const onSaved = vi.fn();
+    render(
+      <ProviderSetupDialog
+        open
+        initialDraft={{
+          preset: 'volcengine',
+          name: '火山引擎 豆包',
+          baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+          model: 'doubao-seed-2-2-turbo-261215',
+        }}
+        onOpenChange={vi.fn()}
+        onSaved={onSaved}
+      />,
+    );
+
+    expect(screen.getByLabelText('settings.ai.providerName')).toHaveValue('火山引擎 豆包');
+    expect(screen.getByLabelText('settings.ai.baseUrl')).toHaveValue('https://ark.cn-beijing.volces.com/api/v3');
+    expect(screen.getByLabelText('settings.ai.modelIdNumber:1')).toHaveValue('doubao-seed-2-2-turbo-261215');
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it('keeps inherited catalog mode when proposing another built-in model for a new preset', () => {
+    render(
+      <ProviderSetupDialog
+        open
+        initialDraft={{
+          preset: 'anthropic',
+          model: 'claude-opus-5-5',
+        }}
+        onOpenChange={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByLabelText('settings.ai.modelIdNumber:1')).toHaveValue('claude-opus-5-5');
+    expect(screen.getByText('settings.ai.modelsInherited')).toBeVisible();
+  });
+
+  it('clears stale reasoningEffort when an edit proposal changes the provider model', async () => {
+    const user = userEvent.setup();
+    const provider = {
+      id: 'openai-edit',
+      preset: 'openai' as const,
+      profile: 'openai' as const,
+      name: 'OpenAI',
+      kind: 'openAi' as const,
+      baseUrl: 'https://api.openai.com',
+      model: 'gpt-6.2-sol',
+      reasoningEffort: 'none',
+      requiresApiKey: false,
+    };
+    useAiSettingsStore.setState({ providers: [provider], defaultProviderId: provider.id });
+
+    render(
+      <ProviderSetupDialog
+        open
+        provider={provider}
+        initialDraft={{
+          routeId: provider.id,
+          model: 'gpt-6.3-astra',
+        }}
+        onOpenChange={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      const saved = useAiSettingsStore.getState().providers.find((item) => item.id === provider.id);
+      expect(saved?.model).toBe('gpt-6.3-astra');
+      expect(saved?.reasoningEffort).toBeUndefined();
+    });
   });
 });

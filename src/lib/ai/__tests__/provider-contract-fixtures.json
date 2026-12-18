@@ -2,7 +2,7 @@
   {
     "provider": {
       "profile": "openai",
-      "model": "gpt-5.4-mini",
+      "model": "gpt-6.2-sol",
       "kind": "openAi",
       "baseUrl": "http://127.0.0.1:1234/proxy/v1",
       "id": "fixture",
@@ -18,7 +18,7 @@
   {
     "provider": {
       "profile": "ollama",
-      "model": "qwen3",
+      "model": "qwen3.8",
       "kind": "ollama",
       "baseUrl": "http://127.0.0.1:1234/proxy/v1",
       "id": "fixture",
@@ -49,23 +49,21 @@
   {
     "provider": {
       "profile": "minimax",
-      "model": "MiniMax-M3",
+      "model": "MiniMax-M4",
       "kind": "openAiCompatible",
       "baseUrl": "http://127.0.0.1:1234/proxy/v1",
       "id": "fixture",
       "requiresApiKey": false,
-      "reasoningEffort": "on"
+      "reasoningEffort": "high"
     },
     "reasoningBody": {
-      "thinking": {
-        "type": "adaptive"
-      }
+      "reasoning_effort": "high"
     }
   },
   {
     "provider": {
       "profile": "qwen",
-      "model": "qwen3-235b-a22b",
+      "model": "qwen3.8-max",
       "kind": "openAiCompatible",
       "baseUrl": "http://127.0.0.1:1234/proxy/v1",
       "id": "fixture",
@@ -79,29 +77,21 @@
   {
     "provider": {
       "profile": "qwen",
-      "model": "qwen3-235b-a22b-thinking-2507",
+      "model": "qwen4-max",
       "kind": "openAiCompatible",
       "baseUrl": "http://127.0.0.1:1234/proxy/v1",
       "id": "fixture",
-      "requiresApiKey": false
+      "requiresApiKey": false,
+      "reasoningEffort": "high"
     },
-    "reasoningBody": {}
-  },
-  {
-    "provider": {
-      "profile": "qwen",
-      "model": "qwen3-235b-a22b-instruct-2507",
-      "kind": "openAiCompatible",
-      "baseUrl": "http://127.0.0.1:1234/proxy/v1",
-      "id": "fixture",
-      "requiresApiKey": false
-    },
-    "reasoningBody": {}
+    "reasoningBody": {
+      "reasoning_effort": "high"
+    }
   },
   {
     "provider": {
       "profile": "glm",
-      "model": "glm-5.2",
+      "model": "glm-5.4",
       "kind": "openAiCompatible",
       "baseUrl": "http://127.0.0.1:1234/proxy/v1",
       "id": "fixture",
@@ -119,7 +109,7 @@
   {
     "provider": {
       "profile": "kimi",
-      "model": "k3",
+      "model": "k3.1-pro",
       "kind": "openAiCompatible",
       "baseUrl": "http://127.0.0.1:1234/proxy/v1",
       "id": "fixture",
@@ -128,6 +118,22 @@
     },
     "reasoningBody": {
       "reasoning_effort": "high"
+    }
+  },
+  {
+    "provider": {
+      "profile": "volcengine",
+      "model": "doubao-seed-2-2-turbo-261215",
+      "kind": "openAiCompatible",
+      "baseUrl": "http://127.0.0.1:1234/proxy/v1",
+      "id": "fixture",
+      "requiresApiKey": false,
+      "reasoningEffort": "on"
+    },
+    "reasoningBody": {
+      "thinking": {
+        "type": "enabled"
+      }
     }
   },
   {

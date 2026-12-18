@@ -135,7 +135,7 @@ fn user_operation_journal_keeps_the_execution_barrier_across_restart() {
     let attach = |pipeline: &AgentToolPipeline| {
         let provider: crate::ai::AiProviderConfig = serde_json::from_value(serde_json::json!({
             "profile": "ollama", "id": "ollama", "kind": "ollama",
-            "baseUrl": "http://127.0.0.1:11434", "model": "qwen3", "requiresApiKey": false,
+            "baseUrl": "http://127.0.0.1:11434", "model": "qwen3.8", "requiresApiKey": false,
         }))
         .unwrap();
         let adapter = HttpModelAdapterFactory

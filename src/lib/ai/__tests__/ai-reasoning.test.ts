@@ -25,12 +25,12 @@ async function provider(overrides: Partial<AiProviderProfile> = {}): Promise<AiP
 }
 
 describe('AI reasoning capabilities', async () => {
-  it('exposes only the effort levels supported by Kimi K3 and DeepSeek Flash', async () => {
+  it('exposes only the effort levels supported by Kimi K3.1 and DeepSeek Flash', async () => {
     expect(reasoningEffortOptions(await provider({
       preset: 'kimi',
       profile: 'kimi',
       baseUrl: 'https://api.kimi.com/coding',
-      model: 'k3',
+      model: 'k3.1-pro',
     }))).toEqual(['low', 'high', 'max']);
 
     expect(reasoningEffortOptions(await provider({
@@ -41,23 +41,24 @@ describe('AI reasoning capabilities', async () => {
     }))).toEqual(['off', 'low', 'high', 'max']);
   });
 
-  it('exposes a MiniMax M3 thinking toggle without inventing effort levels for M2.x', async () => {
+  it('exposes MiniMax M4 effort levels without inventing controls for non-reasoning models', async () => {
     expect(reasoningCapability(await provider({
       preset: 'minimax',
       profile: 'minimax',
       baseUrl: 'https://api.minimaxi.com',
-      model: 'MiniMax-M3',
-    }))).toEqual({ kind: 'toggle', options: ['off', 'on'] });
+      model: 'MiniMax-M4',
+    }))).toEqual({ kind: 'effort', options: ['low', 'medium', 'high', 'xhigh', 'max'] });
 
     expect(reasoningEffortOptions(await provider({
-      preset: 'minimax',
-      profile: 'minimax',
-      baseUrl: 'https://api.minimax.io/v1',
-      model: 'MiniMax-M2.7',
+      kind: 'ollama',
+      preset: 'ollama',
+      profile: 'ollama',
+      baseUrl: 'http://127.0.0.1:11434',
+      model: 'qwen3-coder:30b',
     }))).toEqual([]);
   });
 
-  it('uses the official Qwen and GLM compatible-API reasoning controls', async () => {
+  it('uses the official Qwen, Volcengine, and GLM compatible-API reasoning controls', async () => {
     expect(reasoningCapability(await provider({
       profile: 'qwen',
       baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
@@ -66,19 +67,19 @@ describe('AI reasoning capabilities', async () => {
     expect(reasoningEffortOptions(await provider({
       profile: 'qwen',
       baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-      model: 'qwen3-235b-a22b-thinking-2507',
-    }))).toEqual([]);
+      model: 'qwen4-max',
+    }))).toEqual(['off', 'low', 'high', 'xhigh']);
 
     expect(reasoningCapability(await provider({
-      profile: 'glm',
-      baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-      model: 'glm-4.7',
+      profile: 'volcengine',
+      baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+      model: 'doubao-seed-2-2-turbo-261215',
     }))).toEqual({ kind: 'toggle', options: ['off', 'on'] });
     expect(reasoningEffortOptions(await provider({
       profile: 'glm',
       baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-      model: 'glm-5.2',
-    }))).toEqual(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+      model: 'glm-5.4',
+    }))).toEqual(['low', 'high', 'max']);
   });
 
   it('uses model-specific OpenAI effort levels', async () => {
@@ -87,31 +88,15 @@ describe('AI reasoning capabilities', async () => {
       preset: 'openai',
       profile: 'openai',
       baseUrl: 'https://api.openai.com',
-      model: 'gpt-5.4-mini',
-    }))).toEqual(['none', 'low', 'medium', 'high', 'xhigh']);
+      model: 'gpt-6.3-astra',
+    }))).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
 
     expect(reasoningEffortOptions(await provider({
       kind: 'openAi',
       preset: 'openai',
       profile: 'openai',
       baseUrl: 'https://api.openai.com',
-      model: 'gpt-5.2',
-    }))).toEqual(['none', 'low', 'medium', 'high', 'xhigh']);
-
-    expect(reasoningEffortOptions(await provider({
-      kind: 'openAi',
-      preset: 'openai',
-      profile: 'openai',
-      baseUrl: 'https://api.openai.com',
-      model: 'gpt-5.3-codex-spark',
-    }))).toEqual(['low', 'medium', 'high', 'xhigh']);
-
-    expect(reasoningEffortOptions(await provider({
-      kind: 'openAi',
-      preset: 'openai',
-      profile: 'openai',
-      baseUrl: 'https://api.openai.com',
-      model: 'gpt-5.6-sol',
+      model: 'gpt-6.2-sol',
     }))).toEqual(['none', 'low', 'medium', 'high', 'xhigh', 'max']);
   });
 
@@ -121,7 +106,7 @@ describe('AI reasoning capabilities', async () => {
       preset: 'ollama',
       profile: 'ollama',
       baseUrl: 'http://127.0.0.1:11434',
-      model: 'qwen3:8b',
+      model: 'qwen3.8',
     });
     const gptOss = { ...qwen, model: 'gpt-oss:20b' };
     await loadResolvedModel(gptOss);
@@ -140,8 +125,8 @@ describe('AI reasoning capabilities', async () => {
       preset: 'openai',
       profile: 'openai',
       baseUrl: 'https://api.openai.com',
-      model: 'gpt-5.1',
-      reasoningEffort: 'xhigh',
+      model: 'gpt-6.3-astra',
+      reasoningEffort: 'none',
     }))).toBeUndefined();
   });
 });

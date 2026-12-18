@@ -314,6 +314,163 @@ impl CheckpointStoreNative {
         write_record(&directory, &record)?;
         Ok(record.snapshot)
     }
+
+    pub(crate) fn inspect_reclaimable(
+        &self,
+        root: &Path,
+        active_session_ids: &std::collections::HashSet<String>,
+    ) -> Result<(u64, usize, u64, usize), String> {
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| "checkpoint store is unavailable".to_string())?;
+        let directory = checkpoint_directory(root);
+        if !directory.exists() {
+            return Ok((0, 0, 0, 0));
+        }
+        let now = current_unix_ms();
+        let records = load_records(&directory)?;
+        let mut active_backups = std::collections::HashSet::new();
+        let mut total_bytes = 0_u64;
+        let mut total_count = 0_usize;
+        let mut reclaimable_bytes = 0_u64;
+        let mut reclaimable_count = 0_usize;
+
+        for record in &records {
+            let record_bytes = record_disk_bytes(&directory, record);
+            total_bytes = total_bytes.saturating_add(record_bytes);
+            total_count = total_count.saturating_add(1);
+            if let Some(file_name) = record.backup_file.as_ref() {
+                active_backups.insert(file_name.clone());
+            }
+            let is_reclaimable = record.snapshot.expires_at_unix_ms <= now
+                || !active_session_ids.contains(&record.snapshot.task_id);
+            if is_reclaimable {
+                reclaimable_bytes = reclaimable_bytes.saturating_add(record_bytes);
+                reclaimable_count = reclaimable_count.saturating_add(1);
+            }
+        }
+
+        for entry in fs::read_dir(&directory)
+            .map_err(|error| format!("failed to inspect checkpoint directory: {error}"))?
+        {
+            let entry =
+                entry.map_err(|error| format!("failed to inspect checkpoint entry: {error}"))?;
+            let path = entry.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("bin") {
+                continue;
+            }
+            let Some(file_name) = path.file_name().and_then(|value| value.to_str()) else {
+                continue;
+            };
+            if !file_name.starts_with("checkpoint-") || active_backups.contains(file_name) {
+                continue;
+            }
+            if let Ok(metadata) = fs::symlink_metadata(&path) {
+                if !metadata.file_type().is_symlink() && metadata.is_file() {
+                    let size = metadata.len();
+                    total_bytes = total_bytes.saturating_add(size);
+                    total_count = total_count.saturating_add(1);
+                    reclaimable_bytes = reclaimable_bytes.saturating_add(size);
+                    reclaimable_count = reclaimable_count.saturating_add(1);
+                }
+            }
+        }
+
+        Ok((
+            total_bytes,
+            total_count,
+            reclaimable_bytes,
+            reclaimable_count,
+        ))
+    }
+
+    pub(crate) fn cleanup_reclaimable(
+        &self,
+        root: &Path,
+        active_session_ids: &std::collections::HashSet<String>,
+    ) -> Result<(usize, u64), String> {
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| "checkpoint store is unavailable".to_string())?;
+        let directory = checkpoint_directory(root);
+        if !directory.exists() {
+            return Ok((0, 0));
+        }
+        let now = current_unix_ms();
+        let mut active_backups = std::collections::HashSet::new();
+        let mut removed = 0_usize;
+        let mut freed_bytes = 0_u64;
+
+        for record in load_records(&directory)? {
+            let is_reclaimable = record.snapshot.expires_at_unix_ms <= now
+                || !active_session_ids.contains(&record.snapshot.task_id);
+            if is_reclaimable {
+                let bytes = record_disk_bytes(&directory, &record);
+                remove_record_files(&directory, &record)?;
+                removed = removed.saturating_add(1);
+                freed_bytes = freed_bytes.saturating_add(bytes);
+            } else if let Some(file_name) = record.backup_file {
+                active_backups.insert(file_name);
+            }
+        }
+
+        for entry in fs::read_dir(&directory)
+            .map_err(|error| format!("failed to inspect checkpoint directory: {error}"))?
+        {
+            let entry =
+                entry.map_err(|error| format!("failed to inspect checkpoint entry: {error}"))?;
+            let path = entry.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("bin") {
+                continue;
+            }
+            let Some(file_name) = path.file_name().and_then(|value| value.to_str()) else {
+                continue;
+            };
+            if !file_name.starts_with("checkpoint-") || active_backups.contains(file_name) {
+                continue;
+            }
+            let size = fs::symlink_metadata(&path)
+                .ok()
+                .filter(|meta| !meta.file_type().is_symlink() && meta.is_file())
+                .map(|meta| meta.len())
+                .unwrap_or(0);
+            match fs::remove_file(&path) {
+                Ok(()) => {
+                    removed = removed.saturating_add(1);
+                    freed_bytes = freed_bytes.saturating_add(size);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    log::warn!(
+                        "Failed to remove orphan checkpoint backup {}: {error}",
+                        path.display()
+                    );
+                }
+            }
+        }
+        Ok((removed, freed_bytes))
+    }
+}
+
+fn record_disk_bytes(directory: &Path, record: &PersistedCheckpointNative) -> u64 {
+    let mut bytes = 0_u64;
+    let record_path = directory.join(format!("{}.json", record.snapshot.checkpoint_id));
+    if let Ok(meta) = fs::symlink_metadata(&record_path) {
+        if !meta.file_type().is_symlink() && meta.is_file() {
+            bytes = bytes.saturating_add(meta.len());
+        }
+    }
+    if let Some(file_name) = record.backup_file.as_deref() {
+        let backup_path = directory.join(file_name);
+        if let Ok(meta) = fs::symlink_metadata(&backup_path) {
+            if !meta.file_type().is_symlink() && meta.is_file() {
+                bytes = bytes.saturating_add(meta.len());
+            }
+        }
+    }
+    bytes
 }
 
 fn checkpoint_directory(root: &Path) -> PathBuf {
@@ -780,5 +937,59 @@ mod tests {
             .load(directory.path(), "task-other", &other.checkpoint_id)
             .unwrap();
         assert_eq!(loaded.permissions, Some(0o600));
+    }
+
+    #[test]
+    fn cleanup_reclaimable_keeps_active_sessions_and_reclaims_ended() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = CheckpointStoreNative::default();
+        let active_cp = store
+            .create(
+                directory.path(),
+                "sess-active",
+                "local",
+                CheckpointTargetKindNative::Local,
+                "/tmp/project/a.txt",
+                Some(b"original-active"),
+                CheckpointOriginalMetadataNative::default(),
+            )
+            .unwrap();
+        let _ended_cp = store
+            .create(
+                directory.path(),
+                "sess-ended",
+                "local",
+                CheckpointTargetKindNative::Local,
+                "/tmp/project/b.txt",
+                Some(b"original-ended"),
+                CheckpointOriginalMetadataNative::default(),
+            )
+            .unwrap();
+
+        let mut active = std::collections::HashSet::new();
+        active.insert("sess-active".to_string());
+
+        let (_, total_count, reclaim_bytes, reclaim_count) = store
+            .inspect_reclaimable(directory.path(), &active)
+            .unwrap();
+        assert_eq!(total_count, 2);
+        assert_eq!(reclaim_count, 1);
+        assert!(reclaim_bytes > 0);
+
+        let (removed, freed) = store
+            .cleanup_reclaimable(directory.path(), &active)
+            .unwrap();
+        assert_eq!(removed, 1);
+        assert_eq!(freed, reclaim_bytes);
+
+        let remaining = store
+            .list_for_task(directory.path(), "sess-active")
+            .unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].checkpoint_id, active_cp.checkpoint_id);
+        assert!(store
+            .list_for_task(directory.path(), "sess-ended")
+            .unwrap()
+            .is_empty());
     }
 }

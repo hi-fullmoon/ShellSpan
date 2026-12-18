@@ -26,7 +26,7 @@ const usage: AiContextUsage = {
   usedTokens: context.data.inputTokens, contextWindow: context.data.contextWindow, source: 'estimated',
 };
 const root = createRoot(document.getElementById('root')!);
-export const originalWindow = catalog.presets.minimax.models['MiniMax-M3'].contextWindow;
+export const originalWindow = catalog.presets.minimax.models['MiniMax-M4'].contextWindow;
 
 export async function show(locale: Locale, capacity: number) {
   useAppStore.setState({ locale });
@@ -67,7 +67,7 @@ export async function showBudget(locale: Locale) {
   </main>);
 }
 
-const minimax = modelFixtures.find(item => item.provider.model === 'MiniMax-M3')!;
+const minimax = modelFixtures.find(item => item.provider.model === 'MiniMax-M4')!;
 const initialDefinition: ModelDefinition = {
   contextWindow: budgetEvidence.contextWindow,
   maxOutputTokens: minimax.resolved.maxOutputTokens,

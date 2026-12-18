@@ -2789,3 +2789,27 @@
             .stat(Path::new(&remote_root))
             .is_err());
     }
+
+    #[test]
+    fn native_ssh_unavailable_reason_distinguishes_upload_failures() {
+        assert_eq!(
+            native_ssh_unavailable_reason("TERMINAL_NATIVE_UPLOAD_FAILED"),
+            "nativeUploadFailed"
+        );
+        assert_eq!(
+            native_ssh_unavailable_reason("nativeStartupTimedOut"),
+            "nativeStartupTimedOut"
+        );
+        assert_eq!(
+            native_ssh_unavailable_reason("remoteGlibcTooOld:2.27:2.28"),
+            "remoteGlibcTooOld:2.27:2.28"
+        );
+        assert_eq!(
+            native_ssh_unavailable_reason("TERMINAL_NATIVE_ARTIFACTS_UNAVAILABLE"),
+            SSH_NATIVE_RESOURCES_UNAVAILABLE
+        );
+        assert_eq!(
+            native_ssh_unavailable_reason("TERMINAL_NATIVE_PROFILE_UNSUPPORTED"),
+            "nativeProfileMismatch"
+        );
+    }

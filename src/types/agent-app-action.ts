@@ -1,4 +1,5 @@
 import type { AppSection, PortForwardKind, SettingsSection, WorkbenchTab } from '@/types';
+import type { AiProviderPreset } from '@/types/ai';
 
 export type AppActionCardKind =
   | 'navigation'
@@ -8,7 +9,11 @@ export type AppActionCardKind =
   | 'agentSession'
   | 'proposalDraft';
 
-export type AppProposalKind = 'connectionProfile' | 'portForward';
+export type AppProposalKind =
+  | 'connectionProfile'
+  | 'portForward'
+  | 'aiProviderRoute'
+  | 'aiCatalogOverride';
 
 export type AppHostToolKind = 'overview' | 'portForward' | 'agentSecurity';
 
@@ -30,6 +35,38 @@ export interface PortForwardRuleDraft {
   readonly remoteHost?: string;
   readonly remotePort?: number;
   readonly autoStart?: boolean;
+}
+
+export interface AiProviderRouteModelDraft {
+  readonly id: string;
+  readonly displayName?: string;
+  readonly contextWindow?: number;
+  readonly maxOutputTokens?: number;
+  readonly requestOutputTokens?: number;
+}
+
+export interface AiProviderRouteDraft {
+  readonly routeId?: string;
+  readonly preset?: AiProviderPreset;
+  readonly name?: string;
+  readonly baseUrl?: string;
+  readonly model?: string;
+  readonly models?: readonly AiProviderRouteModelDraft[];
+}
+
+export interface AiCatalogOverrideModelDraft {
+  readonly id: string;
+  readonly displayName?: string;
+  readonly contextWindow: number;
+  readonly maxOutputTokens: number;
+  readonly toolCalling?: 'supported' | 'unsupported' | 'unknown';
+  readonly imageInput?: 'supported' | 'unsupported' | 'unknown';
+}
+
+export interface AiCatalogOverrideDraft {
+  readonly profile: string;
+  readonly defaultModel?: string;
+  readonly models?: readonly AiCatalogOverrideModelDraft[];
 }
 
 export type AppUiAction =

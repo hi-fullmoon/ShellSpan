@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { canContinueOnReconnectedTerminal, canVerifyTerminalContinuation, isDirectReconnectedTerminal, terminalReconnectErrorKey } from '../reconnected-terminal';
+import {
+  boundTerminalReconnectIntegrationState,
+  boundTerminalReconnectUnavailableCopy,
+  canContinueBoundTerminalReconnectInDirect,
+  canContinueOnReconnectedTerminal,
+  canVerifyTerminalContinuation,
+  isDirectReconnectedTerminal,
+  isRetryableTerminalIntegrationUnavailable,
+  terminalReconnectErrorKey,
+} from '../reconnected-terminal';
 import type { AgentSessionSnapshot } from '@/types/agent-session';
 import type { TerminalSession } from '@/stores/terminalStore';
 
@@ -123,5 +132,50 @@ describe('reconnected terminal Agent continuation', () => {
     expect(canContinueOnReconnectedTerminal({ ...snapshot, inbox: {
       nextStep: [], nextTurn: [{ messageId: 'pending', content: 'Pending user input', source: { kind: 'user', label: 'User', producerId: 'human' } }],
     } }, terminal)).toBe(false);
+  });
+
+  it('classifies bound-terminal integration readiness and retryability for reconnect recovery', () => {
+    const visible: AgentSessionSnapshot = {
+      ...snapshot,
+      header: { ...snapshot.header, executionSurface: 'boundTerminal' },
+    };
+    expect(boundTerminalReconnectIntegrationState(snapshot, { ...terminal, integrationState: 'unavailable' })).toBe('ready');
+    expect(boundTerminalReconnectIntegrationState(visible, { ...terminal, integrationState: 'initializing' })).toBe('initializing');
+    expect(boundTerminalReconnectIntegrationState(visible, { ...terminal, integrationState: 'unavailable' })).toBe('unavailable');
+    expect(boundTerminalReconnectIntegrationState(visible, { ...terminal, integrationState: 'degraded' })).toBe('unavailable');
+    expect(boundTerminalReconnectIntegrationState(visible, { ...terminal, integrationState: 'invalidated' })).toBe('unavailable');
+    expect(boundTerminalReconnectIntegrationState(visible, { ...terminal, integrationState: 'ready' })).toBe('ready');
+
+    expect(isRetryableTerminalIntegrationUnavailable('nativeUploadFailed')).toBe(true);
+    expect(isRetryableTerminalIntegrationUnavailable('nativeStartupTimedOut')).toBe(true);
+    expect(isRetryableTerminalIntegrationUnavailable('nativeControlClosed')).toBe(true);
+    expect(isRetryableTerminalIntegrationUnavailable(undefined)).toBe(true);
+    expect(isRetryableTerminalIntegrationUnavailable('unsupportedRemoteShell')).toBe(false);
+    expect(isRetryableTerminalIntegrationUnavailable('nativeResourcesUnavailable')).toBe(false);
+    expect(isRetryableTerminalIntegrationUnavailable('nativeProfileMismatch')).toBe(false);
+    expect(isRetryableTerminalIntegrationUnavailable('remoteGlibcTooOld:2.27:2.28')).toBe(false);
+    expect(isRetryableTerminalIntegrationUnavailable('windowsPowerShell7Missing:7.4.0')).toBe(false);
+
+    expect(boundTerminalReconnectUnavailableCopy('nativeUploadFailed')).toEqual({
+      key: 'ai.workspace.reconnectUploadFailed',
+    });
+    expect(boundTerminalReconnectUnavailableCopy('nativeStartupTimedOut')).toEqual({
+      key: 'ai.workspace.reconnectStartupTimedOut',
+    });
+    expect(boundTerminalReconnectUnavailableCopy('unsupportedRemoteShell')).toEqual({
+      key: 'ai.workspace.reconnectUnsupportedShell',
+    });
+    expect(boundTerminalReconnectUnavailableCopy('remoteGlibcTooOld:2.27:2.28')).toEqual({
+      key: 'ai.workspace.reconnectRemoteGlibcTooOld',
+      params: { actual: '2.27', minimum: '2.28' },
+    });
+
+    expect(canContinueBoundTerminalReconnectInDirect(visible, terminal)).toBe(true);
+    expect(canContinueBoundTerminalReconnectInDirect({ ...visible, status: 'running', ended: false }, terminal)).toBe(false);
+    expect(canContinueBoundTerminalReconnectInDirect({ ...visible, uncertainNativeEffects: true }, terminal)).toBe(false);
+    expect(canContinueBoundTerminalReconnectInDirect({
+      ...visible,
+      recovery: { ...visible.recovery, kind: 'artifactIntegrity', status: 'required' },
+    }, terminal)).toBe(false);
   });
 });

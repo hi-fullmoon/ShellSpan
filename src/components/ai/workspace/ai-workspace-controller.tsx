@@ -305,7 +305,11 @@ export function AiWorkspaceController({
         !terminalRecovery
         && !uncertainNativeEffects
         && session
-        && (activeTerminalStatus === 'disconnected' || activeTerminalStatus === 'error')
+        && (
+          activeTerminalStatus === 'disconnected'
+          || activeTerminalStatus === 'error'
+          || controller.boundTerminalReconnectUnavailable
+        )
       ) {
         pendingContinueAfterReconnectRef.current = {
           terminalId: activeTerminalId,
@@ -313,6 +317,7 @@ export function AiWorkspaceController({
           started: false,
         };
       }
+      controller.dismissError();
       void reconnectSession(activeTerminalId);
     }
     : undefined;
@@ -359,7 +364,20 @@ export function AiWorkspaceController({
       }
       const integrationReady = session.header.executionSurface !== 'boundTerminal'
         || (activeTerminal.integrationState === 'ready' && activeTerminal.promptReady === true);
-      if (!integrationReady) return;
+      if (!integrationReady) {
+        if (
+          pending.started
+          && activeTerminal.sessionId !== pending.terminalId
+          && (
+            activeTerminal.integrationState === 'unavailable'
+            || activeTerminal.integrationState === 'degraded'
+            || activeTerminal.integrationState === 'invalidated'
+          )
+        ) {
+          pendingContinueAfterReconnectRef.current = null;
+        }
+        return;
+      }
       if (continueOnReconnectedTerminal && !controller.terminalReconnectBusy) {
         pendingContinueAfterReconnectRef.current = null;
         continueOnReconnectedTerminal();
@@ -520,6 +538,7 @@ export function AiWorkspaceController({
       submissionDisabled={!controller.canSubmitAgent}
       agentUnavailableReason={controller.agentUnavailableReason}
       agentUnavailableAction={controller.agentUnavailableAction}
+      agentUnavailableTone={controller.agentUnavailableTone}
       terminalConflict={controller.terminalConflict}
       historyScopeLabel={controller.historyScopeLabel}
       terminalConnected={activeTerminalStatus === 'connected'}
@@ -650,6 +669,7 @@ export function AiWorkspaceController({
       onSubmitGesture={controller.submit}
       onStop={controller.stop}
       onContinueOnReconnectedTerminal={controller.continueOnReconnectedTerminal ?? undefined}
+      onContinueInDirect={controller.continueReconnectedInDirect ?? undefined}
       terminalReconnectBusy={controller.terminalReconnectBusy}
       onReconnectTerminal={scope === 'terminal' && activeTerminalId
         && (terminalRecovery || controller.agentUnavailableAction === 'reconnect')

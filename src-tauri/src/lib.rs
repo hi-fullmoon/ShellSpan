@@ -24,6 +24,7 @@ mod local_terminal_input;
 mod log_reader;
 mod menu;
 mod models;
+mod network_diagnostics;
 mod notifications;
 mod openssh_config;
 mod path_utils;
@@ -39,6 +40,7 @@ mod session;
 mod sftp_orphans;
 mod sftp_pool;
 mod storage_layout;
+mod storage_maintenance;
 mod storage_migration;
 mod sudo_policy;
 pub mod terminal_broker;
@@ -454,6 +456,7 @@ pub fn run() {
             });
             app.manage(petdex);
             app.manage(credentials.clone());
+            llm::catalog::hydrate_runtime_overrides(&database);
             let routes = llm::routes::RouteStore::open(database.clone(), credentials.clone())
                 .map_err(std::io::Error::other)?;
             app.manage(llm::runtime::LlmRuntime { routes });
@@ -572,6 +575,7 @@ pub fn run() {
         .manage(SftpTransferLimiter::default())
         .manage(RemoteIdentityCache::default())
         .manage(health::HealthState::default())
+        .manage(network_diagnostics::NetworkDiagnosticsCancellationRegistry::default())
         .manage(llm::connection_test::ConnectionTests::default())
         .invoke_handler(tauri::generate_handler![
             ai::ai_list_routes,
@@ -584,6 +588,9 @@ pub fn run() {
             llm::connection_test::ai_cancel_connection_test,
             ai::ai_resolve_model,
             ai::ai_model_declaration_template,
+            ai::ai_get_catalog_defaults,
+            ai::ai_apply_catalog_override_draft,
+            ai::ai_reset_catalog_overrides,
             agent_runtime::agent_runtime_create_session,
             deep_link::drain_pending_deep_links,
             agent_runtime::agent_runtime_local_sandbox_status,
@@ -725,6 +732,9 @@ pub fn run() {
             commands::pick_local_folder,
             commands::open_path,
             commands::reveal_path,
+            storage_maintenance::storage_get_overview,
+            storage_maintenance::storage_cleanup,
+            storage_maintenance::storage_open_data_dir,
             ai_file_actions::inspect_local_path,
             ai_file_actions::inspect_remote_path,
             ai_file_actions::list_local_file_apps,
@@ -807,6 +817,10 @@ pub fn run() {
             commands::save_sftp_workspace,
             commands::clear_sftp_workspace,
             health::get_system_health,
+            network_diagnostics::network_get_environment,
+            network_diagnostics::network_run_self_check,
+            network_diagnostics::network_run_probe,
+            network_diagnostics::network_cancel_check,
             remote_health::collect_remote_health_snapshot,
             remote_health::cancel_remote_health_snapshot,
         ]);

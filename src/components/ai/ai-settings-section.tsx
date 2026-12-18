@@ -18,24 +18,37 @@ import { useToast } from '@/hooks/useToast';
 import { cn } from '@/lib/utils';
 import type { LocaleKey } from '@/locales';
 import {
+  invokeApplyAiCatalogOverrideDraft,
   invokeArchiveAgentRuntimeSession,
   invokeCancelAgentRuntime,
   invokeCleanupSandboxWorkspaces,
   invokeLocalSandboxStatus,
+  invokeResetAiCatalogOverrides,
   invokeSandboxStorageStats,
   isTauriRuntime,
   type LocalSandboxStatus,
   type SandboxStorageStats,
 } from '@/lib/ipc/tauri';
 import { listAllAgentSessionRecords } from '@/lib/ai/session-records';
-import { modelDefinitionOf } from '@/lib/ai/provider-contract';
+import { invalidateResolvedModelCache, isProviderProfile, modelDefinitionOf } from '@/lib/ai/provider-contract';
 import type { AiBusyPreference } from '@/lib/ai/submission-policy';
 import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
 import { type AgentSandboxNetworkMode, useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { validateSandboxAllowlistInput } from '@/lib/terminal/sandbox-terminal';
 import { useLlmRoutesStore } from '@/stores/llmRoutesStore';
 import type { AiProviderPreset } from '@/types/ai';
+import type { AiCatalogOverrideDraft, AiProviderRouteDraft } from '@/types/agent-app-action';
 import type { AgentPermissionMode } from '@/types/agent-approval';
+import {
+  consumePendingAiCatalogOverride,
+  consumePendingAiProviderDraft,
+} from '@/lib/app-actions/registry';
+import {
+  OPEN_AI_CATALOG_OVERRIDE_EVENT,
+  OPEN_AI_PROVIDER_DRAFT_EVENT,
+  type AiCatalogOverrideEventDetail,
+  type AiProviderDraftEventDetail,
+} from '@/lib/app-actions/types';
 import {
   AnthropicBrandIcon,
   DeepSeekBrandIcon,
@@ -46,6 +59,7 @@ import {
   OpenAiBrandIcon,
   OpenRouterBrandIcon,
   QwenBrandIcon,
+  VolcengineBrandIcon,
 } from './provider-brand-icons';
 import { ProviderSetupDialog } from './provider-setup-dialog';
 import { AiSessionRecordsDialog } from './ai-session-records-dialog';
@@ -61,6 +75,7 @@ const PRESET_DESCRIPTION_KEYS: Record<AiProviderPreset, LocaleKey> = {
   kimi: 'settings.ai.preset.kimi',
   qwen: 'settings.ai.preset.qwen',
   glm: 'settings.ai.preset.glm',
+  volcengine: 'settings.ai.preset.volcengine',
   openrouter: 'settings.ai.preset.openrouter',
   custom: 'settings.ai.preset.custom',
 };
@@ -74,6 +89,7 @@ const PRESET_ICONS: Record<AiProviderPreset, React.ComponentType<React.SVGProps<
   kimi: KimiBrandIcon,
   qwen: QwenBrandIcon,
   glm: GlmBrandIcon,
+  volcengine: VolcengineBrandIcon,
   openrouter: OpenRouterBrandIcon,
   custom: ServerIcon,
 };
@@ -249,6 +265,13 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
   const [selectedProviderId, setSelectedProviderId] = useState(defaultProviderId);
   const [addOpen, setAddOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [pendingRouteDraft, setPendingRouteDraft] = useState<AiProviderRouteDraft | undefined>(undefined);
+  const [pendingCatalogOverride, setPendingCatalogOverride] = useState<AiCatalogOverrideDraft | undefined>(undefined);
+  const [catalogOverrideBusy, setCatalogOverrideBusy] = useState(false);
+  const [resetCatalogOpen, setResetCatalogOpen] = useState(false);
+  const hasCatalogOverrides = useAiSettingsStore((state) => state.hasCatalogOverrides);
+  const hydrateCatalogDefaults = useAiSettingsStore((state) => state.hydrateCatalogDefaults);
+  const applyCatalogDefaultsSnapshot = useAiSettingsStore((state) => state.applyCatalogDefaultsSnapshot);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [agentActionBusy, setAgentActionBusy] = useState(false);
   const [fullAccessDefaultOpen, setFullAccessDefaultOpen] = useState(false);
@@ -262,6 +285,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
   const saveRoutes=useLlmRoutesStore(state=>state.save);
   const nativeRouteMode=isTauriRuntime();
   useEffect(()=>{ if(nativeRouteMode&&!routeSnapshot) void hydrateRoutes(); },[nativeRouteMode,routeSnapshot,hydrateRoutes]);
+  useEffect(()=>{ if(nativeRouteMode) void hydrateCatalogDefaults(); },[nativeRouteMode,hydrateCatalogDefaults]);
   const providers = useMemo(() => routeSnapshot ? routeSnapshot.routes.map(route => {
     const resolved=modelsByRoute[route.id]?.find(model=>model.modelId===route.defaults?.modelId) ?? modelsByRoute[route.id]?.[0];
     return { id:route.id,name:route.displayName,preset:normalizeProviderPreset(route.presetId),
@@ -284,6 +308,110 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
       setSelectedProviderId(selectedProvider.id);
     }
   }, [selectedProvider, selectedProviderId]);
+
+  const deferredRouteDraftRef = React.useRef<AiProviderRouteDraft | undefined>(undefined);
+
+  const applyAiProviderDraft = React.useCallback((draft: AiProviderRouteDraft) => {
+    setPendingRouteDraft(draft);
+    if (draft.routeId) {
+      const target = providers.find((item) => item.id === draft.routeId);
+      if (target) {
+        setSelectedProviderId(target.id);
+        setAddOpen(false);
+        setEditOpen(true);
+        return;
+      }
+    }
+    setEditOpen(false);
+    setAddOpen(true);
+  }, [providers]);
+
+  useEffect(() => {
+    if (!providersLoaded) return;
+    const queued = consumePendingAiProviderDraft()?.draft ?? deferredRouteDraftRef.current;
+    deferredRouteDraftRef.current = undefined;
+    if (queued) {
+      applyAiProviderDraft(queued);
+    }
+  }, [providersLoaded, applyAiProviderDraft]);
+
+  useEffect(() => {
+    const onDraftEvent = (event: Event): void => {
+      const custom = event as CustomEvent<AiProviderDraftEventDetail | undefined>;
+      if (!providersLoaded) {
+        if (custom.detail?.draft) {
+          deferredRouteDraftRef.current = custom.detail.draft;
+        }
+        return;
+      }
+      const queued = consumePendingAiProviderDraft();
+      const draft = queued?.draft ?? custom.detail?.draft;
+      if (draft) {
+        applyAiProviderDraft(draft);
+      }
+    };
+    document.addEventListener(OPEN_AI_PROVIDER_DRAFT_EVENT, onDraftEvent);
+    return () => {
+      document.removeEventListener(OPEN_AI_PROVIDER_DRAFT_EVENT, onDraftEvent);
+    };
+  }, [providersLoaded, applyAiProviderDraft]);
+
+  useEffect(() => {
+    const queued = consumePendingAiCatalogOverride();
+    if (queued) {
+      setPendingCatalogOverride(queued.draft);
+    }
+    const onCatalogEvent = (event: Event): void => {
+      const custom = event as CustomEvent<AiCatalogOverrideEventDetail | undefined>;
+      const nextQueued = consumePendingAiCatalogOverride();
+      const draft = nextQueued?.draft ?? custom.detail?.draft;
+      if (draft) {
+        setPendingCatalogOverride(draft);
+      }
+    };
+    document.addEventListener(OPEN_AI_CATALOG_OVERRIDE_EVENT, onCatalogEvent);
+    return () => {
+      document.removeEventListener(OPEN_AI_CATALOG_OVERRIDE_EVENT, onCatalogEvent);
+    };
+  }, []);
+
+  const handleApplyCatalogOverride = async (): Promise<void> => {
+    if (!pendingCatalogOverride || catalogOverrideBusy) return;
+    setCatalogOverrideBusy(true);
+    try {
+      const snapshot = await invokeApplyAiCatalogOverrideDraft(pendingCatalogOverride);
+      applyCatalogDefaultsSnapshot(snapshot);
+      invalidateResolvedModelCache();
+      if (nativeRouteMode) {
+        await hydrateRoutes();
+      }
+      showSuccess(t('settings.ai.catalogOverrideApplied'));
+      setPendingCatalogOverride(undefined);
+    } catch {
+      showError(t('settings.ai.catalogOverrideFailed'));
+    } finally {
+      setCatalogOverrideBusy(false);
+    }
+  };
+
+  const handleResetCatalogOverrides = async (): Promise<void> => {
+    if (catalogOverrideBusy) return;
+    setCatalogOverrideBusy(true);
+    try {
+      const snapshot = await invokeResetAiCatalogOverrides();
+      applyCatalogDefaultsSnapshot(snapshot);
+      invalidateResolvedModelCache();
+      if (nativeRouteMode) {
+        await hydrateRoutes();
+      }
+      showSuccess(t('settings.ai.catalogOverrideResetSuccess'));
+      setResetCatalogOpen(false);
+    } catch {
+      showError(t('settings.ai.catalogOverrideResetFailed'));
+    } finally {
+      setCatalogOverrideBusy(false);
+    }
+  };
 
   const handleDeleteProvider = async (): Promise<void> => {
     if (!selectedProvider) return;
@@ -363,7 +491,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
             >
               <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/40">
-                  <ProviderIcon aria-hidden />
+                  <ProviderIcon aria-hidden className="size-5 shrink-0" />
                 </div>
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -439,6 +567,21 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
             description={t('settings.ai.providersEmptyDescription')}
             className="py-6"
           />
+        )}
+        {nativeRouteMode && hasCatalogOverrides && (
+          <SettingRow
+            label={t('settings.ai.catalogOverridesTitle')}
+            description={t('settings.ai.catalogOverridesDescription')}
+          >
+            <Button
+              variant="soft"
+              size="sm"
+              disabled={catalogOverrideBusy}
+              onClick={() => setResetCatalogOpen(true)}
+            >
+              {t('settings.ai.catalogOverridesReset')}
+            </Button>
+          </SettingRow>
         )}
         <SettingRow
           label={t('settings.ai.contextLines')}
@@ -657,12 +800,18 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
                   ? t('settings.ai.agent.sandboxStorageLoading')
                   : !sandboxStorage || sandboxStorage.totalCount === 0
                     ? t('settings.ai.agent.sandboxStorageEmpty')
-                    : t('settings.ai.agent.sandboxStorageSummary', {
-                        totalCount: sandboxStorage.totalCount,
-                        totalSize: formatSandboxBytes(sandboxStorage.totalBytes),
-                        reclaimableCount: sandboxStorage.reclaimableCount,
-                        reclaimableSize: formatSandboxBytes(sandboxStorage.reclaimableBytes),
-                      })
+                    : sandboxStorage.reclaimableCount === 0
+                      ? t('settings.ai.agent.sandboxStorageSummaryActiveOnly', {
+                          totalCount: sandboxStorage.totalCount,
+                          totalSize: formatSandboxBytes(sandboxStorage.totalBytes),
+                        })
+                      : t('settings.ai.agent.sandboxStorageSummary', {
+                          totalCount: sandboxStorage.totalCount,
+                          totalSize: formatSandboxBytes(sandboxStorage.totalBytes),
+                          activeCount: sandboxStorage.activeCount,
+                          reclaimableCount: sandboxStorage.reclaimableCount,
+                          reclaimableSize: formatSandboxBytes(sandboxStorage.reclaimableBytes),
+                        })
               }
             >
               <Button
@@ -747,14 +896,22 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
 
       <ProviderSetupDialog
         open={addOpen}
-        onOpenChange={setAddOpen}
+        initialDraft={addOpen ? pendingRouteDraft : undefined}
+        onOpenChange={(nextOpen) => {
+          setAddOpen(nextOpen);
+          if (!nextOpen) setPendingRouteDraft(undefined);
+        }}
         onSaved={(providerId) => setSelectedProviderId(providerId)}
       />
 
       <ProviderSetupDialog
         open={editOpen}
         provider={selectedProvider}
-        onOpenChange={setEditOpen}
+        initialDraft={editOpen ? pendingRouteDraft : undefined}
+        onOpenChange={(nextOpen) => {
+          setEditOpen(nextOpen);
+          if (!nextOpen) setPendingRouteDraft(undefined);
+        }}
         onSaved={(providerId) => setSelectedProviderId(providerId)}
         onDelete={providers.length > 1
           ? () => {
@@ -827,6 +984,79 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
         mediaVariant="warning"
         buttonSize="sm"
         onConfirm={() => void handleClearAgentSessions()}
+      />
+
+      <ConfirmationDialog
+        textOnlyActions
+        open={pendingCatalogOverride !== undefined}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && !catalogOverrideBusy) setPendingCatalogOverride(undefined);
+        }}
+        title={t('settings.ai.catalogOverrideConfirmTitle')}
+        description={pendingCatalogOverride
+          ? t('settings.ai.catalogOverrideConfirmDescription', {
+              profile: isProviderProfile(pendingCatalogOverride.profile)
+                ? t(`settings.ai.profileName.${pendingCatalogOverride.profile}` as LocaleKey)
+                : pendingCatalogOverride.profile,
+              defaultModel: pendingCatalogOverride.defaultModel ?? '—',
+              count: pendingCatalogOverride.models?.length ?? 0,
+            })
+          : ''}
+        confirmLabel={t('settings.ai.catalogOverrideConfirmAction')}
+        confirmVariant="default"
+        confirmPending={catalogOverrideBusy}
+        buttonSize="sm"
+        onConfirm={() => void handleApplyCatalogOverride()}
+      >
+        {pendingCatalogOverride?.models && pendingCatalogOverride.models.length > 0 && (
+          <div className="mt-2 flex max-h-48 flex-col gap-1.5 overflow-y-auto rounded-lg border border-border/60 bg-muted/30 p-2.5 text-xs">
+            {pendingCatalogOverride.models.map((model) => (
+              <div key={model.id} className="flex flex-col gap-0.5 border-b border-border/40 pb-1.5 last:border-b-0 last:pb-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono font-medium text-foreground">{model.id}</span>
+                  {model.displayName && (
+                    <span className="text-muted-foreground">({model.displayName})</span>
+                  )}
+                </div>
+                <div className="text-muted-foreground">
+                  {t('settings.ai.profileLimits', {
+                    context: model.contextWindow,
+                    output: model.maxOutputTokens,
+                  })}
+                </div>
+                {(model.toolCalling || model.imageInput) && (
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {model.toolCalling && (
+                      <Badge variant="secondary">
+                        {t('settings.ai.toolSupport')}: {t(`settings.ai.support.${model.toolCalling}` as LocaleKey)}
+                      </Badge>
+                    )}
+                    {model.imageInput && (
+                      <Badge variant="secondary">
+                        {t('settings.ai.imageSupport')}: {t(`settings.ai.support.${model.imageInput}` as LocaleKey)}
+                      </Badge>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </ConfirmationDialog>
+
+      <ConfirmationDialog
+        textOnlyActions
+        open={resetCatalogOpen}
+        onOpenChange={(nextOpen) => {
+          if (!catalogOverrideBusy) setResetCatalogOpen(nextOpen);
+        }}
+        title={t('settings.ai.catalogOverridesResetTitle')}
+        description={t('settings.ai.catalogOverridesResetDescription')}
+        confirmLabel={t('settings.ai.catalogOverridesReset')}
+        confirmVariant="warning"
+        confirmPending={catalogOverrideBusy}
+        buttonSize="sm"
+        onConfirm={() => void handleResetCatalogOverrides()}
       />
     </div>
   );

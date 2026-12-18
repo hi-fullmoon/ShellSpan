@@ -18,7 +18,7 @@ const usage: AiContextUsage = {
   contextWindow: context.data.contextWindow,
   source: 'estimated',
 };
-const originalWindow = catalog.presets.minimax.models['MiniMax-M3'].contextWindow;
+const originalWindow = catalog.presets.minimax.models['MiniMax-M4'].contextWindow;
 
 afterEach(cleanup);
 

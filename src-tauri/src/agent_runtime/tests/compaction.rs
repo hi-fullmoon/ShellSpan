@@ -1761,7 +1761,7 @@
                 content: vec![ModelContentBlock::Text { text }],
                 finish_reason: ModelFinishReason::Stop,
                 usage: ModelUsage {
-                    output_tokens: (self.mode == "overusage").then_some(4097),
+                    output_tokens: (self.mode == "overusage").then_some(16_385),
                     ..ModelUsage::default()
                 },
                 replay: Some(crate::llm::types::AdapterReplayCapture {

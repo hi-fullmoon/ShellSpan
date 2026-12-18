@@ -240,3 +240,24 @@ pub(crate) fn ai_model_declaration_template(
 ) -> Result<crate::llm::catalog::ModelDefinition, String> {
     crate::llm::catalog::declaration_template(&provider)
 }
+
+#[tauri::command]
+pub(crate) fn ai_get_catalog_defaults(
+) -> Result<crate::llm::catalog::CatalogDefaultsSnapshot, String> {
+    Ok(crate::llm::catalog::catalog_defaults_snapshot())
+}
+
+#[tauri::command]
+pub(crate) fn ai_apply_catalog_override_draft(
+    database: tauri::State<'_, crate::db::Database>,
+    draft: crate::llm::catalog::CatalogOverrideApplyInput,
+) -> Result<crate::llm::catalog::CatalogDefaultsSnapshot, String> {
+    crate::llm::catalog::apply_runtime_override_input(database.inner(), draft)
+}
+
+#[tauri::command]
+pub(crate) fn ai_reset_catalog_overrides(
+    llm: tauri::State<'_, crate::llm::runtime::LlmRuntime>,
+) -> Result<crate::llm::catalog::CatalogDefaultsSnapshot, String> {
+    llm.routes.reset_catalog_overrides()
+}
