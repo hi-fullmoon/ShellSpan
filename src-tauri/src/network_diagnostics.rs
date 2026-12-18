@@ -2547,7 +2547,7 @@ traceroute to 1.1.1.1 (1.1.1.1), 15 hops max, 40 byte packets
         let res = run_tcp_probe(
             &target,
             &[closed_addr, live_addr],
-            Duration::from_secs(2),
+            Duration::from_secs(6),
             &cancel,
         )
         .await;

@@ -64,7 +64,7 @@ fn question_completion_waits_until_the_restored_handle_is_registered() {
     let provider = AiProviderConfig {
         base_url: format!("http://{}", listener.local_addr().unwrap()),
         id: "ollama".into(),
-        model: "qwen3".into(),
+        model: "qwen3.8".into(),
         model_definition: None,
         ..provider()
     };

@@ -73,7 +73,7 @@ async fn scratch_scripts_execute_outside_project_with_original_cwd_on_both_surfa
                 .path()
                 .canonicalize()
                 .unwrap()
-                .join("state/tmp")
+                .join("state/tmp/agent")
                 .join(&key[..16])
         );
         assert_eq!(saved["fileScope"], "scratch");
@@ -206,7 +206,7 @@ async fn scratch_write_approval_keeps_scope_and_does_not_save_script_before_deci
     let script = scenario
         .root
         .path()
-        .join("state/tmp")
+        .join("state/tmp/agent")
         .join(&key[..16])
         .join("check.sh");
     assert!(!script.exists());

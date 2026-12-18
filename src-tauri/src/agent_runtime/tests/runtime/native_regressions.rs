@@ -522,7 +522,7 @@ impl Scenario {
         // calls directly and never manufacture a model response or contact a model.
         let provider: AiProviderConfig = serde_json::from_value(json!({
             "id": "native-regression", "kind": "ollama", "profile": "ollama",
-            "baseUrl": "http://127.0.0.1:1", "model": "qwen3:8b", "requiresApiKey": false,
+            "baseUrl": "http://127.0.0.1:1", "model": "qwen3.8", "requiresApiKey": false,
         }))
         .unwrap();
         let adapter = self.runtime.models.resolve(provider.clone(), None).unwrap();

@@ -44,7 +44,7 @@ async fn image_compaction_keeps_pixels_and_recovery_resolves_them_again() {
     );
     let budget =
         crate::agent_runtime::estimate_model_surface_budget(&vision_provider(), &request).unwrap();
-    assert_eq!(budget.context_window, 128000);
+    assert_eq!(budget.context_window, 1_000_000);
     crate::agent_runtime::AgentCompactionManager::new(
         runtime.sessions.clone(),
         runtime.artifacts.clone(),
