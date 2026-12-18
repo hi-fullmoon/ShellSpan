@@ -1,7 +1,7 @@
 use crate::llm::runtime::LlmRuntime;
 use log::info;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::process::{Command, Stdio};
@@ -93,6 +93,9 @@ impl NetworkDiagnosticsCancellationRegistry {
             .operations
             .lock()
             .map_err(|_| "network diagnostics registry poisoned".to_string())?;
+        if let Some(previous) = ops.get(&operation_id) {
+            previous.cancel();
+        }
         let signal = Arc::new(CancelSignal::new());
         ops.insert(operation_id, Arc::clone(&signal));
         Ok(signal)
@@ -110,9 +113,14 @@ impl NetworkDiagnosticsCancellationRegistry {
         Ok(())
     }
 
-    pub(crate) fn remove(&self, operation_id: &str) {
+    pub(crate) fn remove_if_same(&self, operation_id: &str, signal: &Arc<CancelSignal>) {
         if let Ok(mut ops) = self.operations.lock() {
-            ops.remove(operation_id);
+            if ops
+                .get(operation_id)
+                .is_some_and(|current| Arc::ptr_eq(current, signal))
+            {
+                ops.remove(operation_id);
+            }
         }
     }
 }
@@ -120,6 +128,7 @@ impl NetworkDiagnosticsCancellationRegistry {
 struct OperationGuard<'a> {
     registry: &'a NetworkDiagnosticsCancellationRegistry,
     operation_id: String,
+    signal: Arc<CancelSignal>,
 }
 
 impl<'a> OperationGuard<'a> {
@@ -132,6 +141,7 @@ impl<'a> OperationGuard<'a> {
             Self {
                 registry,
                 operation_id,
+                signal: Arc::clone(&signal),
             },
             signal,
         ))
@@ -140,7 +150,8 @@ impl<'a> OperationGuard<'a> {
 
 impl Drop for OperationGuard<'_> {
     fn drop(&mut self) {
-        self.registry.remove(&self.operation_id);
+        self.registry
+            .remove_if_same(&self.operation_id, &self.signal);
     }
 }
 
@@ -415,6 +426,24 @@ fn sanitize_url_credentials(raw: &str) -> String {
         return format!("***@{}", &raw[at_idx + 1..]);
     }
     raw.to_string()
+}
+
+fn sanitize_windows_proxy_server(raw: &str) -> String {
+    raw.split(';')
+        .map(|segment| {
+            let trimmed = segment.trim();
+            if let Some((proto, target)) = trimmed.split_once('=') {
+                format!(
+                    "{}={}",
+                    proto.trim(),
+                    sanitize_url_credentials(target.trim())
+                )
+            } else {
+                sanitize_url_credentials(trimmed)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 fn parse_target(raw_target: &str, port_override: Option<u16>) -> Result<NormalizedTarget, String> {
@@ -721,7 +750,7 @@ fn detect_system_proxies() -> Vec<DetectedProxyEntry> {
                     if let Some(proxy_server) = server {
                         entries.push(DetectedProxyEntry {
                             source: "System Proxy".to_string(),
-                            value: sanitize_url_credentials(&proxy_server),
+                            value: sanitize_windows_proxy_server(&proxy_server),
                         });
                     }
                 }
@@ -872,30 +901,44 @@ async fn run_dns_probe(
     target: &NormalizedTarget,
     timeout: Duration,
     cancel: &CancelSignal,
-) -> DnsProbeResult {
+) -> (DnsProbeResult, Vec<SocketAddr>) {
     if cancel.is_cancelled() {
-        return DnsProbeResult {
-            status: NetworkCheckStatus::Cancelled,
-            latency_ms: 0,
-            ipv4: Vec::new(),
-            ipv6: Vec::new(),
-            detail: "cancelled".to_string(),
-        };
+        return (
+            DnsProbeResult {
+                status: NetworkCheckStatus::Cancelled,
+                latency_ms: 0,
+                ipv4: Vec::new(),
+                ipv6: Vec::new(),
+                detail: "cancelled".to_string(),
+            },
+            Vec::new(),
+        );
     }
 
     if target.is_ip_literal {
-        let (ipv4, ipv6) = match target.host.parse::<IpAddr>() {
-            Ok(IpAddr::V4(v4)) => (vec![v4.to_string()], Vec::new()),
-            Ok(IpAddr::V6(v6)) => (Vec::new(), vec![v6.to_string()]),
-            Err(_) => (Vec::new(), Vec::new()),
+        let (ipv4, ipv6, addrs) = match target.host.parse::<IpAddr>() {
+            Ok(IpAddr::V4(v4)) => (
+                vec![v4.to_string()],
+                Vec::new(),
+                vec![SocketAddr::new(IpAddr::V4(v4), target.port)],
+            ),
+            Ok(IpAddr::V6(v6)) => (
+                Vec::new(),
+                vec![v6.to_string()],
+                vec![SocketAddr::new(IpAddr::V6(v6), target.port)],
+            ),
+            Err(_) => (Vec::new(), Vec::new(), Vec::new()),
         };
-        return DnsProbeResult {
-            status: NetworkCheckStatus::Skipped,
-            latency_ms: 0,
-            ipv4,
-            ipv6,
-            detail: format!("{} is an IP literal; DNS lookup skipped", target.host),
-        };
+        return (
+            DnsProbeResult {
+                status: NetworkCheckStatus::Skipped,
+                latency_ms: 0,
+                ipv4,
+                ipv6,
+                detail: format!("{} is an IP literal; DNS lookup skipped", target.host),
+            },
+            addrs,
+        );
     }
 
     let started = Instant::now();
@@ -906,13 +949,16 @@ async fn run_dns_probe(
     )
     .await
     else {
-        return DnsProbeResult {
-            status: NetworkCheckStatus::Cancelled,
-            latency_ms: started.elapsed().as_millis() as u64,
-            ipv4: Vec::new(),
-            ipv6: Vec::new(),
-            detail: "cancelled".to_string(),
-        };
+        return (
+            DnsProbeResult {
+                status: NetworkCheckStatus::Cancelled,
+                latency_ms: started.elapsed().as_millis() as u64,
+                ipv4: Vec::new(),
+                ipv6: Vec::new(),
+                detail: "cancelled".to_string(),
+            },
+            Vec::new(),
+        );
     };
 
     match lookup_outcome {
@@ -920,7 +966,12 @@ async fn run_dns_probe(
             let latency_ms = started.elapsed().as_millis() as u64;
             let mut ipv4 = BTreeSet::new();
             let mut ipv6 = BTreeSet::new();
+            let mut seen_addrs = HashSet::new();
+            let mut ordered_addrs = Vec::new();
             for addr in addrs {
+                if seen_addrs.insert(addr) {
+                    ordered_addrs.push(addr);
+                }
                 match addr.ip() {
                     IpAddr::V4(v4) => {
                         ipv4.insert(v4.to_string());
@@ -932,43 +983,55 @@ async fn run_dns_probe(
             }
             let total = ipv4.len() + ipv6.len();
             if total == 0 {
-                DnsProbeResult {
-                    status: NetworkCheckStatus::Failed,
-                    latency_ms,
-                    ipv4: Vec::new(),
-                    ipv6: Vec::new(),
-                    detail: "DNS returned no address records".to_string(),
-                }
+                (
+                    DnsProbeResult {
+                        status: NetworkCheckStatus::Failed,
+                        latency_ms,
+                        ipv4: Vec::new(),
+                        ipv6: Vec::new(),
+                        detail: "DNS returned no address records".to_string(),
+                    },
+                    Vec::new(),
+                )
             } else {
-                DnsProbeResult {
-                    status: NetworkCheckStatus::Passed,
-                    latency_ms,
-                    ipv4: ipv4.into_iter().collect(),
-                    ipv6: ipv6.into_iter().collect(),
-                    detail: format!("resolved {total} address record(s)"),
-                }
+                (
+                    DnsProbeResult {
+                        status: NetworkCheckStatus::Passed,
+                        latency_ms,
+                        ipv4: ipv4.into_iter().collect(),
+                        ipv6: ipv6.into_iter().collect(),
+                        detail: format!("resolved {total} address record(s)"),
+                    },
+                    ordered_addrs,
+                )
             }
         }
-        Ok(Err(err)) => DnsProbeResult {
-            status: NetworkCheckStatus::Failed,
-            latency_ms: started.elapsed().as_millis() as u64,
-            ipv4: Vec::new(),
-            ipv6: Vec::new(),
-            detail: format!("DNS lookup failed: {err}"),
-        },
-        Err(_) => DnsProbeResult {
-            status: NetworkCheckStatus::Failed,
-            latency_ms: started.elapsed().as_millis() as u64,
-            ipv4: Vec::new(),
-            ipv6: Vec::new(),
-            detail: format!("DNS lookup timed out after {} ms", timeout.as_millis()),
-        },
+        Ok(Err(err)) => (
+            DnsProbeResult {
+                status: NetworkCheckStatus::Failed,
+                latency_ms: started.elapsed().as_millis() as u64,
+                ipv4: Vec::new(),
+                ipv6: Vec::new(),
+                detail: format!("DNS lookup failed: {err}"),
+            },
+            Vec::new(),
+        ),
+        Err(_) => (
+            DnsProbeResult {
+                status: NetworkCheckStatus::Failed,
+                latency_ms: started.elapsed().as_millis() as u64,
+                ipv4: Vec::new(),
+                ipv6: Vec::new(),
+                detail: format!("DNS lookup timed out after {} ms", timeout.as_millis()),
+            },
+            Vec::new(),
+        ),
     }
 }
 
 async fn run_tcp_probe(
     target: &NormalizedTarget,
-    resolved_ip: Option<IpAddr>,
+    resolved_addrs: &[SocketAddr],
     timeout: Duration,
     cancel: &CancelSignal,
 ) -> TcpProbeResult {
@@ -981,12 +1044,12 @@ async fn run_tcp_probe(
         };
     }
 
+    let fallback_endpoint = resolved_addrs.first().map(ToString::to_string);
     let started = Instant::now();
-    let connect_outcome = if let Some(ip) = resolved_ip {
-        let sock = SocketAddr::new(ip, target.port);
+    let connect_outcome = if !resolved_addrs.is_empty() {
         await_or_cancel(
             cancel,
-            tokio::time::timeout(timeout, tokio::net::TcpStream::connect(sock)),
+            tokio::time::timeout(timeout, tokio::net::TcpStream::connect(resolved_addrs)),
         )
         .await
     } else {
@@ -1004,7 +1067,7 @@ async fn run_tcp_probe(
         return TcpProbeResult {
             status: NetworkCheckStatus::Cancelled,
             latency_ms: started.elapsed().as_millis() as u64,
-            endpoint: resolved_ip.map(|ip| SocketAddr::new(ip, target.port).to_string()),
+            endpoint: fallback_endpoint,
             detail: "cancelled".to_string(),
         };
     };
@@ -1027,13 +1090,13 @@ async fn run_tcp_probe(
         Ok(Err(err)) => TcpProbeResult {
             status: NetworkCheckStatus::Failed,
             latency_ms,
-            endpoint: resolved_ip.map(|ip| SocketAddr::new(ip, target.port).to_string()),
+            endpoint: fallback_endpoint,
             detail: format!("TCP connect failed: {err}"),
         },
         Err(_) => TcpProbeResult {
             status: NetworkCheckStatus::Failed,
             latency_ms,
-            endpoint: resolved_ip.map(|ip| SocketAddr::new(ip, target.port).to_string()),
+            endpoint: fallback_endpoint,
             detail: format!("TCP connect timed out after {} ms", timeout.as_millis()),
         },
     }
@@ -1956,6 +2019,34 @@ async fn check_local_dns_self(cancel: &CancelSignal) -> NetworkSelfCheckItem {
     }
 }
 
+fn classify_service_http_status(
+    code: u16,
+    is_tls: bool,
+    allow_auth_error_as_reachable: bool,
+) -> (NetworkCheckStatus, String) {
+    if (200..400).contains(&code) {
+        (
+            NetworkCheckStatus::Passed,
+            format!("HTTP {code}{}", if is_tls { " · TLS verified" } else { "" }),
+        )
+    } else if allow_auth_error_as_reachable && matches!(code, 400 | 401 | 403 | 404 | 405 | 422) {
+        (
+            NetworkCheckStatus::Passed,
+            format!("HTTP {code} · endpoint reachable (checked without API key)"),
+        )
+    } else if code >= 500 {
+        (
+            NetworkCheckStatus::Failed,
+            format!("HTTP {code} · server responded with error"),
+        )
+    } else {
+        (
+            NetworkCheckStatus::Warning,
+            format!("HTTP {code} · server responded with error"),
+        )
+    }
+}
+
 async fn check_service_endpoint(
     id: String,
     category: SelfCheckCategory,
@@ -1996,26 +2087,9 @@ async fn check_service_endpoint(
 
     let probe = run_http_probe(&parsed.http_url, SELF_CHECK_HTTP_TIMEOUT, cancel).await;
     let (status, detail) = match probe.status_code {
-        Some(code) if (200..400).contains(&code) => (
-            NetworkCheckStatus::Passed,
-            format!(
-                "HTTP {code}{}",
-                if probe.is_tls { " · TLS verified" } else { "" }
-            ),
-        ),
-        Some(code)
-            if allow_auth_error_as_reachable
-                && matches!(code, 400 | 401 | 403 | 404 | 405 | 422) =>
-        {
-            (
-                NetworkCheckStatus::Passed,
-                format!("HTTP {code} · endpoint reachable (checked without API key)"),
-            )
+        Some(code) => {
+            classify_service_http_status(code, probe.is_tls, allow_auth_error_as_reachable)
         }
-        Some(code) => (
-            NetworkCheckStatus::Warning,
-            format!("HTTP {code} · server responded with error"),
-        ),
         None => (probe.status, probe.detail),
     };
 
@@ -2159,29 +2233,47 @@ pub(crate) async fn network_run_probe(
         request.operation_id, normalized.host, normalized.port
     );
 
-    // Run DNS first if requested (or needed) so TCP can reuse a resolved IP
-    let dns = if request.checks.dns {
-        Some(run_dns_probe(&normalized, timeout, &cancel_flag).await)
+    // Run DNS first if requested so TCP can reuse all resolved addresses in OS preference order
+    // without triggering a redundant lookup if DNS already failed.
+    let (dns, resolved_addrs) = if request.checks.dns {
+        let (dns_res, addrs) = run_dns_probe(&normalized, timeout, &cancel_flag).await;
+        (Some(dns_res), addrs)
     } else {
-        None
+        let literal_addrs = normalized
+            .host
+            .parse::<IpAddr>()
+            .ok()
+            .map(|ip| vec![SocketAddr::new(ip, normalized.port)])
+            .unwrap_or_default();
+        (None, literal_addrs)
     };
 
-    let first_resolved_ip = dns
-        .as_ref()
-        .and_then(|d| {
-            d.ipv4
-                .first()
-                .or_else(|| d.ipv6.first())
-                .and_then(|s| s.parse::<IpAddr>().ok())
-        })
-        .or_else(|| normalized.host.parse::<IpAddr>().ok());
-
     let tcp_fut = async {
-        if request.checks.tcp {
-            Some(run_tcp_probe(&normalized, first_resolved_ip, timeout, &cancel_flag).await)
-        } else {
-            None
+        if !request.checks.tcp {
+            return None;
         }
+        if let Some(dns_res) = dns.as_ref() {
+            match dns_res.status {
+                NetworkCheckStatus::Cancelled => {
+                    return Some(TcpProbeResult {
+                        status: NetworkCheckStatus::Cancelled,
+                        latency_ms: 0,
+                        endpoint: None,
+                        detail: "cancelled".to_string(),
+                    });
+                }
+                NetworkCheckStatus::Failed => {
+                    return Some(TcpProbeResult {
+                        status: NetworkCheckStatus::Failed,
+                        latency_ms: 0,
+                        endpoint: None,
+                        detail: dns_res.detail.clone(),
+                    });
+                }
+                _ => {}
+            }
+        }
+        Some(run_tcp_probe(&normalized, &resolved_addrs, timeout, &cancel_flag).await)
     };
     let ping_fut = async {
         if request.checks.ping {
@@ -2398,16 +2490,70 @@ traceroute to 1.1.1.1 (1.1.1.1), 15 hops max, 40 byte packets
         assert_eq!(entries[1].value, "socks5://127.0.0.1:7891");
     }
 
+    #[test]
+    fn sanitize_windows_proxy_server_masks_multi_protocol_credentials() {
+        assert_eq!(
+            sanitize_windows_proxy_server(
+                "http=alice:secret@127.0.0.1:7890;https=bob:p@ss@127.0.0.1:7891"
+            ),
+            "http=***@127.0.0.1:7890;https=***@127.0.0.1:7891"
+        );
+        assert_eq!(
+            sanitize_windows_proxy_server("127.0.0.1:7890"),
+            "127.0.0.1:7890"
+        );
+    }
+
+    #[test]
+    fn classify_service_http_status_marks_server_errors_as_failed() {
+        assert_eq!(
+            classify_service_http_status(200, true, false).0,
+            NetworkCheckStatus::Passed
+        );
+        assert_eq!(
+            classify_service_http_status(401, true, true).0,
+            NetworkCheckStatus::Passed
+        );
+        assert_eq!(
+            classify_service_http_status(404, true, false).0,
+            NetworkCheckStatus::Warning
+        );
+        assert_eq!(
+            classify_service_http_status(500, true, true).0,
+            NetworkCheckStatus::Failed
+        );
+        assert_eq!(
+            classify_service_http_status(503, true, false).0,
+            NetworkCheckStatus::Failed
+        );
+    }
+
     #[tokio::test]
     async fn tcp_probe_connects_to_local_listener() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let target = parse_target("127.0.0.1", Some(port)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let target = parse_target("127.0.0.1", Some(addr.port())).unwrap();
+        let cancel = CancelSignal::new();
+
+        let res = run_tcp_probe(&target, &[addr], Duration::from_secs(2), &cancel).await;
+        assert_eq!(res.status, NetworkCheckStatus::Passed);
+        assert_eq!(res.endpoint.as_deref(), Some(addr.to_string().as_str()));
+    }
+
+    #[tokio::test]
+    async fn tcp_probe_falls_back_across_resolved_addresses() {
+        let closed_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed_addr = closed_listener.local_addr().unwrap();
+        drop(closed_listener);
+
+        let live_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let live_addr = live_listener.local_addr().unwrap();
+        let target = parse_target("127.0.0.1", Some(live_addr.port())).unwrap();
         let cancel = CancelSignal::new();
 
         let res = run_tcp_probe(
             &target,
-            Some("127.0.0.1".parse().unwrap()),
+            &[closed_addr, live_addr],
             Duration::from_secs(2),
             &cancel,
         )
@@ -2415,7 +2561,7 @@ traceroute to 1.1.1.1 (1.1.1.1), 15 hops max, 40 byte packets
         assert_eq!(res.status, NetworkCheckStatus::Passed);
         assert_eq!(
             res.endpoint.as_deref(),
-            Some(format!("127.0.0.1:{port}").as_str())
+            Some(live_addr.to_string().as_str())
         );
     }
 
@@ -2460,6 +2606,25 @@ traceroute to 1.1.1.1 (1.1.1.1), 15 hops max, 40 byte packets
             signal
         };
         assert!(signal.is_cancelled());
+        assert!(registry.operations.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn cancellation_registry_duplicate_id_cancels_previous_and_preserves_new_entry() {
+        let registry = NetworkDiagnosticsCancellationRegistry::default();
+        let (first_guard, first_signal) =
+            OperationGuard::new(&registry, "op-dup".to_string()).unwrap();
+        let (second_guard, second_signal) =
+            OperationGuard::new(&registry, "op-dup".to_string()).unwrap();
+
+        assert!(first_signal.is_cancelled());
+        assert!(!second_signal.is_cancelled());
+
+        drop(first_guard);
+        registry.cancel("op-dup").unwrap();
+        assert!(second_signal.is_cancelled());
+
+        drop(second_guard);
         assert!(registry.operations.lock().unwrap().is_empty());
     }
 }

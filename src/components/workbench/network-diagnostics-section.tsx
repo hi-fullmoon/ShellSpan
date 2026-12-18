@@ -97,6 +97,181 @@ function formatErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+type TranslateFn = (key: LocaleKey, variables?: Record<string, string | number>) => string;
+
+function localizeCommonNetworkDetail(
+  detail: string,
+  status: NetworkCheckStatus,
+  t: TranslateFn,
+): string {
+  if (status === 'cancelled' || detail === 'cancelled') {
+    return t('settings.network.detail.cancelled');
+  }
+  if (detail === 'request timed out') {
+    return t('settings.network.detail.timedOut');
+  }
+  const dnsResMatch = /^DNS resolution failed \((.+)\)$/.exec(detail);
+  if (dnsResMatch) {
+    return t('settings.network.detail.dnsFailed', { reason: dnsResMatch[1] });
+  }
+  const connFailedMatch = /^connection failed \((.+)\)$/.exec(detail);
+  if (connFailedMatch) {
+    return t('settings.network.detail.connectionFailed', { reason: connFailedMatch[1] });
+  }
+  const invalidUrlMatch = /^invalid endpoint URL: (.+)$/.exec(detail);
+  if (invalidUrlMatch) {
+    return t('settings.network.detail.invalidEndpointUrl', { reason: invalidUrlMatch[1] });
+  }
+  const cmdMissingMatch = /^`([^`]+)` is not (?:available|installed) on this system$/.exec(detail);
+  if (cmdMissingMatch) {
+    return t('settings.network.probe.commandUnavailable', { command: cmdMissingMatch[1] });
+  }
+  return detail;
+}
+
+function formatSelfCheckDetail(item: NetworkSelfCheckItem, t: TranslateFn): string {
+  if (item.status === 'cancelled' || item.detail === 'cancelled') {
+    return t('settings.network.detail.cancelled');
+  }
+  if (item.category === 'localDns') {
+    if (item.detail === 'No active non-loopback network interface detected and DNS lookup failed') {
+      return t('settings.network.selfCheck.detail.noInterfaceAndDnsFailed');
+    }
+    const resolvedMatch = /^(\d+) active interface\(s\); resolved (.+)$/.exec(item.detail);
+    if (resolvedMatch) {
+      return t('settings.network.selfCheck.detail.dnsResolved', {
+        count: Number(resolvedMatch[1]),
+        addresses: resolvedMatch[2],
+      });
+    }
+    const partialMatch = /^(\d+) active interface\(s\); partial DNS resolution \((.+)\)$/.exec(item.detail);
+    if (partialMatch) {
+      return t('settings.network.selfCheck.detail.dnsPartial', {
+        count: Number(partialMatch[1]),
+        address: partialMatch[2],
+      });
+    }
+    const failedMatch = /^(\d+) active interface\(s\), but DNS resolution failed$/.exec(item.detail);
+    if (failedMatch) {
+      return t('settings.network.selfCheck.detail.dnsFailed', {
+        count: Number(failedMatch[1]),
+      });
+    }
+  }
+  if (item.httpStatus != null) {
+    if (item.detail.includes('checked without API key')) {
+      return t('settings.network.selfCheck.detail.httpReachableNoKey', { code: item.httpStatus });
+    }
+    if (item.detail.includes('TLS verified')) {
+      return t('settings.network.selfCheck.detail.httpTlsVerified', { code: item.httpStatus });
+    }
+    if (item.status === 'passed') {
+      return t('settings.network.selfCheck.detail.httpOk', { code: item.httpStatus });
+    }
+    return t('settings.network.selfCheck.detail.httpServerError', { code: item.httpStatus });
+  }
+  return localizeCommonNetworkDetail(item.detail, item.status, t);
+}
+
+function formatEgressError(
+  status: NetworkCheckStatus,
+  error: string | undefined,
+  t: TranslateFn,
+): string | null {
+  if (status === 'cancelled' || error === 'cancelled') {
+    return t('settings.network.detail.cancelled');
+  }
+  if (!error) return null;
+  if (error === 'unable to query public IP') {
+    return t('settings.network.environment.egressFailed');
+  }
+  return localizeCommonNetworkDetail(error, status, t);
+}
+
+function formatDnsDetail(
+  detail: string,
+  status: NetworkCheckStatus,
+  host: string,
+  t: TranslateFn,
+): string {
+  if (status === 'cancelled' || detail === 'cancelled') {
+    return t('settings.network.detail.cancelled');
+  }
+  if (status === 'skipped') {
+    return t('settings.network.probe.dns.ipLiteralSkipped', { host });
+  }
+  if (detail === 'DNS returned no address records') {
+    return t('settings.network.probe.dns.noRecords');
+  }
+  const timedOutMatch = /^DNS lookup timed out after (\d+) ms$/.exec(detail);
+  if (timedOutMatch) {
+    return t('settings.network.probe.dns.timedOut', { ms: Number(timedOutMatch[1]) });
+  }
+  const failedMatch = /^DNS lookup failed: (.+)$/.exec(detail);
+  if (failedMatch) {
+    return t('settings.network.probe.dns.failed', { reason: failedMatch[1] });
+  }
+  return localizeCommonNetworkDetail(detail, status, t);
+}
+
+function formatTcpDetail(
+  detail: string,
+  status: NetworkCheckStatus,
+  host: string,
+  t: TranslateFn,
+): string {
+  if (status === 'passed') {
+    return t('settings.network.probe.tcp.connected');
+  }
+  if (status === 'cancelled' || detail === 'cancelled') {
+    return t('settings.network.detail.cancelled');
+  }
+  const timedOutMatch = /^TCP connect timed out after (\d+) ms$/.exec(detail);
+  if (timedOutMatch) {
+    return t('settings.network.probe.tcp.timedOut', { ms: Number(timedOutMatch[1]) });
+  }
+  const failedMatch = /^TCP connect failed: (.+)$/.exec(detail);
+  if (failedMatch) {
+    return t('settings.network.probe.tcp.failed', { reason: failedMatch[1] });
+  }
+  return formatDnsDetail(detail, status, host, t);
+}
+
+function formatPingDetail(
+  detail: string,
+  status: NetworkCheckStatus,
+  t: TranslateFn,
+): string {
+  if (status === 'cancelled' || detail === 'cancelled') {
+    return t('settings.network.detail.cancelled');
+  }
+  if (detail === 'ping timed out') {
+    return t('settings.network.probe.ping.timedOut');
+  }
+  if (detail === 'no ICMP echo replies received') {
+    return t('settings.network.probe.ping.noReplies');
+  }
+  return localizeCommonNetworkDetail(detail, status, t);
+}
+
+function formatTracerouteDetail(
+  detail: string,
+  status: NetworkCheckStatus,
+  t: TranslateFn,
+): string {
+  if (status === 'cancelled' || detail === 'cancelled') {
+    return t('settings.network.detail.cancelled');
+  }
+  const timedOutMatch = /^traceroute timed out after (\d+) s \(0 hop\(s\) captured\)$/.exec(detail);
+  if (timedOutMatch) {
+    return t('settings.network.probe.traceroute.timedOutNoHops', { seconds: Number(timedOutMatch[1]) });
+  }
+  if (detail === 'no route hops recorded') {
+    return t('settings.network.probe.traceroute.noHops');
+  }
+  return localizeCommonNetworkDetail(detail, status, t);
+}
+
 function formatDiagnosticSummary(
   selfCheck: NetworkSelfCheckResult | null,
   environment: NetworkEnvironmentResult | null,
@@ -459,7 +634,7 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
   const hasCopyableData = Boolean(selfCheckResult || probeResult || environment);
 
   return (
-    <div className="flex min-w-0 flex-col gap-5">
+    <div data-slot="network-diagnostics" className="flex min-w-0 flex-col gap-3">
       {/* 1. Local & Service Network Self-Check */}
       <SettingsGroup
         title={t('settings.network.selfCheck.title')}
@@ -526,7 +701,7 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
                 </Badge>
               </div>
               <p className="truncate font-mono text-xs text-muted-foreground">{item.target}</p>
-              <p className="text-xs text-muted-foreground">{item.detail}</p>
+              <p className="text-xs text-muted-foreground">{formatSelfCheckDetail(item, t)}</p>
             </div>
             <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground @min-[32rem]:pt-0.5">
               {formatMs(item.latencyMs)}
@@ -608,11 +783,18 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
                   >
                     {t(STATUS_LABEL_KEYS[environment.egressIp.status])}
                   </Badge>
-                  {environment.egressIp.error && (
-                    <span className="text-xs text-muted-foreground">
-                      {environment.egressIp.error}
-                    </span>
-                  )}
+                  {(() => {
+                    const egressErrorText = formatEgressError(
+                      environment.egressIp.status,
+                      environment.egressIp.error,
+                      t,
+                    );
+                    return egressErrorText ? (
+                      <span className="text-xs text-muted-foreground">
+                        {egressErrorText}
+                      </span>
+                    ) : null;
+                  })()}
                 </>
               )
             ) : (
@@ -894,7 +1076,7 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
                         })()
                       ) : (
                         <span className="truncate text-xs text-muted-foreground">
-                          {probeResult.dns.detail}
+                          {formatDnsDetail(probeResult.dns.detail, probeResult.dns.status, probeResult.host, t)}
                         </span>
                       )}
                     </div>
@@ -929,9 +1111,7 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
                         <span aria-hidden="true" className="shrink-0 text-border">·</span>
                       )}
                       <span className="min-w-0 truncate text-muted-foreground">
-                        {probeResult.tcp.status === 'passed'
-                          ? t('settings.network.probe.tcp.connected')
-                          : probeResult.tcp.detail}
+                        {formatTcpDetail(probeResult.tcp.detail, probeResult.tcp.status, probeResult.host, t)}
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center justify-end gap-2">
@@ -980,7 +1160,9 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
                           )}
                         </>
                       ) : (
-                        <span className="truncate text-muted-foreground">{probeResult.ping.detail}</span>
+                        <span className="truncate text-muted-foreground">
+                          {formatPingDetail(probeResult.ping.detail, probeResult.ping.status, t)}
+                        </span>
                       )}
                     </div>
                     <div className="flex shrink-0 items-center justify-end gap-2">
@@ -1014,7 +1196,7 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
                           ? (probeResult.http.isTls
                             ? t('settings.network.probe.http.tlsVerified')
                             : t('settings.network.probe.http.plainHttp'))
-                          : probeResult.http.detail}
+                          : localizeCommonNetworkDetail(probeResult.http.detail, probeResult.http.status, t)}
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center justify-end gap-2">
@@ -1047,7 +1229,7 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
                         </span>
                         <div className="min-w-0 truncate text-xs text-muted-foreground">
                           {hops.length === 0
-                            ? probeResult.traceroute.detail
+                            ? formatTracerouteDetail(probeResult.traceroute.detail, probeResult.traceroute.status, t)
                             : hasReachableHop
                               ? t('settings.network.probe.traceroute.summary', { count: hops.length })
                               : t('settings.network.probe.traceroute.allTimeout', { count: hops.length })}
@@ -1095,7 +1277,7 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
                               </thead>
                               <tbody className="font-mono tabular-nums">
                                 {hops.map((hop, idx) => (
-                                  <tr key={hop.hop} className={idx > 0 ? 'border-t border-border/40' : undefined}>
+                                  <tr key={`${hop.hop}-${idx}`} className={idx > 0 ? 'border-t border-border/40' : undefined}>
                                     <td className="py-1 pr-3 text-muted-foreground">{hop.hop}</td>
                                     <td className="py-1 pr-3 text-foreground">{hop.address}</td>
                                     {[0, 1, 2].map((slot) => {

@@ -167,6 +167,7 @@ describe('NetworkDiagnosticsSection', () => {
       'settings.network.environment.title',
       'settings.network.probe.title',
     ]);
+    expect(container.querySelector('[data-slot="network-diagnostics"]')).toHaveClass('gap-3');
     expect(container.querySelectorAll('[title]')).toHaveLength(0);
   });
 
@@ -336,5 +337,97 @@ describe('NetworkDiagnosticsSection', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'settings.network.probe.traceroute.showHops' }));
     expect(screen.getByRole('table')).toBeInTheDocument();
+  });
+
+  it('localizes structured backend details for self-check, egress IP, and probe failures', async () => {
+    ipcMocks.runSelfCheck.mockResolvedValueOnce({
+      cancelled: false,
+      totalLatencyMs: 300,
+      items: [
+        {
+          id: 'local-dns',
+          category: 'localDns',
+          label: 'Local network & DNS',
+          target: 'github.com · cloudflare.com',
+          status: 'passed',
+          latencyMs: 12,
+          detail: '1 active interface(s); resolved 20.205.243.166 / 104.16.132.229',
+        },
+        {
+          id: 'updater',
+          category: 'updater',
+          label: 'ShellSpan Update Service',
+          target: 'https://github.com/hi-fullmoon/ShellSpan/releases/latest/download/latest.json',
+          status: 'failed',
+          latencyMs: 140,
+          httpStatus: 503,
+          detail: 'HTTP 503 · server responded with error',
+        },
+        {
+          id: 'ai-route:openai',
+          category: 'aiRoute',
+          label: 'OpenAI',
+          target: 'https://api.openai.com/v1',
+          status: 'passed',
+          latencyMs: 180,
+          httpStatus: 401,
+          detail: 'HTTP 401 · endpoint reachable (checked without API key)',
+        },
+      ],
+    });
+    ipcMocks.runProbe.mockResolvedValueOnce({
+      target: 'bad.invalid',
+      host: 'bad.invalid',
+      port: 443,
+      httpUrl: 'https://bad.invalid/',
+      cancelled: false,
+      totalLatencyMs: 120,
+      dns: {
+        status: 'failed',
+        latencyMs: 30,
+        ipv4: [],
+        ipv6: [],
+        detail: 'DNS lookup timed out after 5000 ms',
+      },
+      tcp: {
+        status: 'failed',
+        latencyMs: 0,
+        detail: 'DNS lookup timed out after 5000 ms',
+      },
+      ping: {
+        status: 'cancelled',
+        transmitted: 0,
+        received: 0,
+        lossPercent: 100,
+        detail: 'cancelled',
+      },
+      http: {
+        status: 'failed',
+        latencyMs: 80,
+        isTls: true,
+        finalUrl: 'https://bad.invalid/',
+        detail: 'request timed out',
+      },
+      traceroute: {
+        status: 'skipped',
+        latencyMs: 1,
+        hops: [],
+        detail: '`traceroute` is not installed on this system',
+      },
+    });
+
+    render(<NetworkDiagnosticsSection />);
+    await screen.findByText('en0');
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings.network.selfCheck.run' }));
+    expect(await screen.findByText('settings.network.selfCheck.detail.dnsResolved')).toBeInTheDocument();
+    expect(screen.getByText('settings.network.selfCheck.detail.httpServerError')).toBeInTheDocument();
+    expect(screen.getByText('settings.network.selfCheck.detail.httpReachableNoKey')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings.network.probe.run' }));
+    expect(await screen.findAllByText('settings.network.probe.dns.timedOut')).toHaveLength(2);
+    expect(screen.getByText('settings.network.detail.cancelled')).toBeInTheDocument();
+    expect(screen.getByText('settings.network.detail.timedOut')).toBeInTheDocument();
+    expect(screen.getByText('settings.network.probe.commandUnavailable')).toBeInTheDocument();
   });
 });
