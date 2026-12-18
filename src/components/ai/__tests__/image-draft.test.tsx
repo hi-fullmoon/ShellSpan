@@ -8,8 +8,8 @@ import { providerCapabilities, loadResolvedModel } from '@/lib/ai/provider-contr
 import { initI18n } from '@/locales';
 import { useToastStore } from '@/stores/toastStore';
 
-const mock = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn(), prepare: vi.fn(), cancel: vi.fn() }));
-vi.mock('@/lib/ai/image-drafts', () => ({ readImageDraft: mock.read, writeImageDraft: mock.write }));
+const mock = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn(), migrate: vi.fn(), prepare: vi.fn(), cancel: vi.fn() }));
+vi.mock('@/lib/ai/image-drafts', () => ({ readImageDraft: mock.read, writeImageDraft: mock.write, migrateImageDraft: mock.migrate }));
 vi.mock('@/lib/ipc/tauri', () => ({ invokePrepareAgentImages: mock.prepare, invokeCancelAgentImageSubmission: mock.cancel }));
 const image = { name: 'fixture.png', mediaType: 'image/png', data: 'aGVsbG8=' };
 const draft = (owner: string): ImageDraft => ({ owner, revision: 1, text: 'text', images: [image] });
@@ -21,6 +21,7 @@ beforeEach(async () => {
   vi.stubGlobal('indexedDB', {});
   mock.read.mockReset().mockImplementation(async owner => draft(owner));
   mock.write.mockReset().mockResolvedValue(undefined);
+  mock.migrate.mockReset().mockResolvedValue(null);
   mock.prepare.mockReset().mockResolvedValue([image]); mock.cancel.mockReset().mockResolvedValue(false);
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -228,6 +229,55 @@ describe('image draft ownership and transaction boundaries', async () => {
     await waitFor(() => {
       expect(mock.write).toHaveBeenCalledWith(
         expect.objectContaining({ owner: 'A', text: 'typed quickly' }),
+        1,
+      );
+    });
+  });
+  it('awaits a pending predecessor text flush before migrating an image draft across reconnect', async () => {
+    const flushWrite = deferred<void>();
+    mock.read.mockImplementation(async (owner: string) => (owner === 'A' ? draft('A') : null));
+    mock.write.mockImplementationOnce(() => flushWrite.promise);
+    mock.migrate.mockResolvedValueOnce({ owner: 'A2', revision: 1, text: 'typed quickly', images: [image] });
+    const restore = vi.fn();
+
+    const hook = renderHook(
+      ({ owner, text, fallbacks }: { owner: string; text: string; fallbacks?: readonly string[] }) =>
+        useImageDraft(owner, text, restore, undefined, fallbacks),
+      { initialProps: { owner: 'A', text: 'text', fallbacks: [] as readonly string[] } },
+    );
+    await waitFor(() => expect(hook.result.current.draft?.owner).toBe('A'));
+    hook.rerender({ owner: 'A', text: 'typed quickly', fallbacks: [] });
+    hook.rerender({ owner: 'A2', text: 'typed quickly', fallbacks: ['A'] });
+
+    await waitFor(() => expect(mock.write).toHaveBeenCalledWith(
+      expect.objectContaining({ owner: 'A', text: 'typed quickly' }),
+      1,
+    ));
+    expect(mock.migrate).not.toHaveBeenCalled();
+
+    await act(async () => { flushWrite.resolve(); });
+    await waitFor(() => expect(hook.result.current.draft).toEqual(
+      expect.objectContaining({ owner: 'A2', text: 'typed quickly', images: [image] }),
+    ));
+    expect(mock.migrate).toHaveBeenCalledWith('A2', ['A']);
+    expect(restore).toHaveBeenLastCalledWith('typed quickly');
+  });
+  it('keeps newer editor text instead of overwriting it with empty migrated image draft text', async () => {
+    mock.read.mockResolvedValue(null);
+    mock.migrate.mockResolvedValueOnce({ owner: 'A2', revision: 1, text: '', images: [image] });
+    const restore = vi.fn();
+
+    const hook = renderHook(
+      ({ owner, text, fallbacks }: { owner: string; text: string; fallbacks?: readonly string[] }) =>
+        useImageDraft(owner, text, restore, undefined, fallbacks),
+      { initialProps: { owner: 'A2', text: 'keep my typed text', fallbacks: ['A'] as readonly string[] } },
+    );
+
+    await waitFor(() => expect(hook.result.current.draft?.images).toEqual([image]));
+    expect(restore).toHaveBeenLastCalledWith('keep my typed text');
+    await waitFor(() => {
+      expect(mock.write).toHaveBeenCalledWith(
+        expect.objectContaining({ owner: 'A2', text: 'keep my typed text', images: [image] }),
         1,
       );
     });

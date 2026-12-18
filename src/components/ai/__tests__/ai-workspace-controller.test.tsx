@@ -3557,4 +3557,170 @@ describe('Queue mutation controller', () => {
     await waitFor(() => expect(fresh.result.current.view?.summary.id).toBe('agent-a'));
     fresh.unmount();
   });
+
+  it('preserves image drafts and unsent text across direct, background, repeated, and remounted terminal reconnects', async () => {
+    const sampleImage = { name: 'screenshot.png', mediaType: 'image/png', data: 'aGVsbG8=' };
+    const storedDrafts = new Map<string, import('@/lib/ai/image-drafts').ImageDraft>();
+    const readSpy = vi.spyOn(tauri, 'invokeReadImageDrafts').mockImplementation(async (input) => (
+      input.keys
+        .map((key) => storedDrafts.get(key))
+        .filter((item): item is import('@/lib/ai/image-drafts').ImageDraft => item !== undefined)
+    ));
+    const commitSpy = vi.spyOn(tauri, 'invokeCommitImageDrafts').mockImplementation(async (input) => {
+      for (const check of input.checks) {
+        const current = storedDrafts.get(check.owner)?.revision ?? 0;
+        if (current !== check.revision) throw new Error('IMAGE_DRAFT_CONFLICT');
+      }
+      for (const draft of input.writes) storedDrafts.set(draft.owner, draft);
+      for (const key of input.deletes) storedDrafts.delete(key);
+    });
+
+    try {
+      storedDrafts.set('new:agent:terminal:terminal-img-1', {
+        owner: 'new:agent:terminal:terminal-img-1',
+        revision: 1,
+        text: '',
+        images: [sampleImage],
+      });
+      useTerminalStore.setState({
+        activeSessionId: 'terminal-img-1',
+        sessions: [
+          {
+            sessionId: 'terminal-img-1',
+            title: 'host-img',
+            host: 'img.test',
+            port: 22,
+            username: 'root',
+            profileId: 'p-img',
+            status: 'connected',
+          },
+          {
+            sessionId: 'terminal-other',
+            title: 'host-other',
+            host: 'other.test',
+            port: 22,
+            username: 'root',
+            profileId: 'p-other',
+            status: 'connected',
+          },
+        ],
+      });
+
+      const agent = adapter({ list: vi.fn(async () => ({ sessions: [] })) });
+      const { result, unmount } = renderHook(() => useAiSessionController({ scope: 'terminal', adapter: agent }));
+      await waitFor(() => expect(result.current.imageDraft.draft?.images).toEqual([sampleImage]));
+
+      // 1. Direct reconnect on the active tab preserves image-only draft (screenshot scenario).
+      act(() => {
+        useTerminalStore.setState({
+          activeSessionId: 'terminal-img-2',
+          sessions: [
+            {
+              sessionId: 'terminal-img-2',
+              replacesSessionId: 'terminal-img-1',
+              replacedSessionIds: ['terminal-img-1'],
+              title: 'host-img',
+              host: 'img.test',
+              port: 22,
+              username: 'root',
+              profileId: 'p-img',
+              status: 'connected',
+            },
+            {
+              sessionId: 'terminal-other',
+              title: 'host-other',
+              host: 'other.test',
+              port: 22,
+              username: 'root',
+              profileId: 'p-other',
+              status: 'connected',
+            },
+          ],
+        });
+      });
+
+      await waitFor(() => {
+        expect(result.current.imageDraft.draft?.owner).toBe('new:agent:terminal:terminal-img-2');
+        expect(result.current.imageDraft.draft?.images).toEqual([sampleImage]);
+      });
+      expect(storedDrafts.has('new:agent:terminal:terminal-img-1')).toBe(false);
+
+      // 2. Add text, switch to another tab, type a different draft on the other tab, reconnect host-img in background, then return:
+      // host-other's draft must not leak into host-img, and both host-img's text and image survive.
+      act(() => result.current.setDraft('check this screenshot'));
+      act(() => useTerminalStore.getState().setActiveSession('terminal-other'));
+      await waitFor(() => expect(result.current.imageDraft.owner).toBe('new:agent:terminal:terminal-other'));
+      act(() => result.current.setDraft('draft belonging to terminal-other'));
+
+      act(() => {
+        useTerminalStore.setState({
+          activeSessionId: 'terminal-other',
+          sessions: [
+            {
+              sessionId: 'terminal-img-3',
+              replacesSessionId: 'terminal-img-2',
+              replacedSessionIds: ['terminal-img-1', 'terminal-img-2'],
+              title: 'host-img',
+              host: 'img.test',
+              port: 22,
+              username: 'root',
+              profileId: 'p-img',
+              status: 'connected',
+            },
+            {
+              sessionId: 'terminal-other',
+              title: 'host-other',
+              host: 'other.test',
+              port: 22,
+              username: 'root',
+              profileId: 'p-other',
+              status: 'connected',
+            },
+          ],
+        });
+      });
+
+      act(() => useTerminalStore.getState().setActiveSession('terminal-img-3'));
+      await waitFor(() => {
+        expect(result.current.composer.draft).toBe('check this screenshot');
+        expect(result.current.imageDraft.draft?.owner).toBe('new:agent:terminal:terminal-img-3');
+        expect(result.current.imageDraft.draft?.images).toEqual([sampleImage]);
+        expect(result.current.imageDraft.draft?.text).toBe('check this screenshot');
+      });
+
+      // 3. Unmount panel, reconnect terminal, queue a terminal insertion under predecessor, then remount: draft + image + insertion survive.
+      unmount();
+      useAiDraftStore.getState().insertTerminalText('terminal:terminal-img-3', 'stderr output');
+      act(() => {
+        useTerminalStore.setState({
+          activeSessionId: 'terminal-img-4',
+          sessions: [
+            {
+              sessionId: 'terminal-img-4',
+              replacesSessionId: 'terminal-img-3',
+              replacedSessionIds: ['terminal-img-1', 'terminal-img-2', 'terminal-img-3'],
+              title: 'host-img',
+              host: 'img.test',
+              port: 22,
+              username: 'root',
+              profileId: 'p-img',
+              status: 'connected',
+            },
+          ],
+        });
+      });
+
+      const remounted = renderHook(() => useAiSessionController({ scope: 'terminal', adapter: agent }));
+      await waitFor(() => {
+        expect(remounted.result.current.imageDraft.draft?.owner).toBe('new:agent:terminal:terminal-img-4');
+        expect(remounted.result.current.imageDraft.draft?.images).toEqual([sampleImage]);
+        expect(remounted.result.current.composer.draft).toBe('check this screenshot\n\nstderr output');
+      });
+      remounted.unmount();
+      useAiDraftStore.getState().saveDraft('new:agent:terminal:terminal-img-4', '');
+    } finally {
+      readSpy.mockRestore();
+      commitSpy.mockRestore();
+    }
+  });
 });

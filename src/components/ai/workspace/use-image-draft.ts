@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useToast } from '@/hooks/useToast';
 import { t } from '@/locales';
-import { detachImageDraft, readImageDraft, restoreCancelledImageDraft, writeImageDraft, type ImageDraft } from '@/lib/ai/image-drafts';
+import { detachImageDraft, migrateImageDraft, readImageDraft, restoreCancelledImageDraft, writeImageDraft, type ImageDraft } from '@/lib/ai/image-drafts';
 import { imageErrorKey } from '@/lib/ai/image-error';
 import { prepareImageFiles } from '@/lib/ai/prepare-image-files';
 import { IMAGE_LIMITS } from '@/lib/ai/vision-contract';
@@ -23,7 +23,8 @@ async function bindImageOperation(
 }
 
 export function useImageDraft(owner: string, text: string, restoreText: (text: string) => void,
-  isManagedSubmission?: (operationId: string) => boolean) {
+  isManagedSubmission?: (operationId: string) => boolean,
+  fallbackOwners?: readonly string[]) {
   const toast = useToast();
   const [draft, setDraft] = useState<ImageDraft | null>(null);
   const [pendingFiles, setPendingFiles] = useState<readonly File[]>([]);
@@ -38,6 +39,7 @@ export function useImageDraft(owner: string, text: string, restoreText: (text: s
   const textRef = useRef(text); textRef.current = text;
   const restoreRef = useRef(restoreText); restoreRef.current = restoreText;
   const managedRef = useRef(isManagedSubmission); managedRef.current = isManagedSubmission;
+  const fallbackOwnersRef = useRef(fallbackOwners); fallbackOwnersRef.current = fallbackOwners;
   const current = useRef<ImageDraft | null>(null);
   const ownerBoxRef = useRef<{ owner: string; draft: ImageDraft | null }>({ owner, draft: null });
   const epoch = useRef(0);
@@ -45,9 +47,19 @@ export function useImageDraft(owner: string, text: string, restoreText: (text: s
   const cancelling = useRef<number | null>(null);
   const ready = useRef(false);
   const saving = useRef<{ generation: number; promise: Promise<void> } | null>(null);
+  const lastWrite = useRef<{ owner: string; promise: Promise<void> } | null>(null);
   const textSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingTextSave = useRef<{ owner: string; text: string } | null>(null);
   const detaching = useRef<AbortController | null>(null);
+  const trackWrite = <T,>(writeOwner: string, promise: Promise<T>): Promise<T> => {
+    const tracked = promise.then(() => undefined, () => undefined);
+    const entry = { owner: writeOwner, promise: tracked };
+    lastWrite.current = entry;
+    void tracked.finally(() => {
+      if (lastWrite.current === entry) lastWrite.current = null;
+    });
+    return promise;
+  };
   const clearTextSaveTimer = () => {
     if (textSaveTimer.current !== null) {
       clearTimeout(textSaveTimer.current);
@@ -61,29 +73,48 @@ export function useImageDraft(owner: string, text: string, restoreText: (text: s
     const inFlight = saving.current?.promise;
     clearTextSaveTimer();
     if (!pending || pending.owner !== box.owner) return;
-    void (inFlight ?? Promise.resolve()).catch(() => undefined).then(() => {
+    const promise = (inFlight ?? Promise.resolve()).catch(() => undefined).then(() => {
       const latest = box.draft;
       if (!latest || !latest.images.length || latest.operation || latest.text === pending.text) return;
       const next: ImageDraft = { ...latest, revision: latest.revision + 1, text: pending.text };
       box.draft = next;
       return writeImageDraft(next, latest.revision);
     }).catch(() => undefined);
+    trackWrite(box.owner, promise);
   };
   useEffect(() => {
     clearTextSaveTimer();
     const generation = ++epoch.current;
+    const prevWrite = lastWrite.current;
+    const fallbacks = fallbackOwnersRef.current?.filter(candidate => candidate && candidate !== owner) ?? [];
     const box = { owner, draft: null as ImageDraft | null };
     ownerBoxRef.current = box;
     setSubmittedOperationId(undefined);
     current.current = null; setDraft(null); setPendingFiles([]); setError(null); setBusy(false); running.current = false; ready.current = false;
-    void readImageDraft(owner).then(async value => {
+    void (async () => {
+      if (prevWrite && fallbacks.includes(prevWrite.owner)) {
+        await prevWrite.promise;
+        if (epoch.current !== generation) return;
+      }
+      let value = await readImageDraft(owner);
       // A restored queue already exposes this operation and its retry action.
       // Do not also put its old text/images over the user's newer editor draft.
       if (value?.operation && managedRef.current?.(value.operation.id)) value = await readImageDraft(owner, true);
       if (epoch.current !== generation) return;
+      if ((!value || (!value.images.length && !value.text)) && fallbacks.length && typeof migrateImageDraft === 'function') {
+        const migrated = await migrateImageDraft(owner, fallbacks);
+        if (migrated) value = migrated;
+      }
+      if (epoch.current !== generation) return;
       ready.current = true; box.draft = value; current.current = value; setDraft(value);
-      if (value?.images.length) restoreRef.current(value.text);
-    }).catch(e => { if (epoch.current === generation) { ready.current = true; reportError(String(e)); } });
+      if (value?.images.length) {
+        const nextText = value.operation ? value.text : (textRef.current || value.text);
+        restoreRef.current(nextText);
+        if (!value.operation && nextText !== value.text) {
+          void saveText(nextText);
+        }
+      }
+    })().catch(e => { if (epoch.current === generation) { ready.current = true; reportError(String(e)); } });
     return () => {
       flushPendingTextSave();
       epoch.current++;
@@ -93,7 +124,7 @@ export function useImageDraft(owner: string, text: string, restoreText: (text: s
   const isCurrent = (generation: number) => epoch.current === generation && ownerRef.current === owner;
   async function persist(value: ImageDraft, generation: number): Promise<void> {
     const box = ownerBoxRef.current;
-    await writeImageDraft(value, value.revision - 1);
+    await trackWrite(value.owner, writeImageDraft(value, value.revision - 1));
     if (box.owner === value.owner) box.draft = value;
     if (!isCurrent(generation)) return;
     current.current = value; setDraft(value);
@@ -167,6 +198,7 @@ export function useImageDraft(owner: string, text: string, restoreText: (text: s
     } catch (e) { if (isCurrent(generation)) reportError(String(e)); }
     finally { if (saving.current?.generation === generation) saving.current = null; } })();
     saving.current = { generation, promise };
+    trackWrite(owner, promise);
     return promise;
   }
   useEffect(() => {
