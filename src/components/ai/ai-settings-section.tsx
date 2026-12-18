@@ -800,12 +800,18 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
                   ? t('settings.ai.agent.sandboxStorageLoading')
                   : !sandboxStorage || sandboxStorage.totalCount === 0
                     ? t('settings.ai.agent.sandboxStorageEmpty')
-                    : t('settings.ai.agent.sandboxStorageSummary', {
-                        totalCount: sandboxStorage.totalCount,
-                        totalSize: formatSandboxBytes(sandboxStorage.totalBytes),
-                        reclaimableCount: sandboxStorage.reclaimableCount,
-                        reclaimableSize: formatSandboxBytes(sandboxStorage.reclaimableBytes),
-                      })
+                    : sandboxStorage.reclaimableCount === 0
+                      ? t('settings.ai.agent.sandboxStorageSummaryActiveOnly', {
+                          totalCount: sandboxStorage.totalCount,
+                          totalSize: formatSandboxBytes(sandboxStorage.totalBytes),
+                        })
+                      : t('settings.ai.agent.sandboxStorageSummary', {
+                          totalCount: sandboxStorage.totalCount,
+                          totalSize: formatSandboxBytes(sandboxStorage.totalBytes),
+                          activeCount: sandboxStorage.activeCount,
+                          reclaimableCount: sandboxStorage.reclaimableCount,
+                          reclaimableSize: formatSandboxBytes(sandboxStorage.reclaimableBytes),
+                        })
               }
             >
               <Button
