@@ -60,6 +60,14 @@ function catalogDefaultModel(
   return preset?.defaultModel ?? '';
 }
 
+export function isBundledCatalogModel(
+  profile: import('@/lib/ai/provider-contract').ProviderProfileId,
+  modelId: string,
+): boolean {
+  const preset = llmCatalog.presets[profile] as { models?: Record<string, unknown> } | undefined;
+  return Boolean(preset?.models && Object.prototype.hasOwnProperty.call(preset.models, modelId));
+}
+
 export interface AiProviderPresetDefinition {
   preset: AiProviderPreset;
   profile: import('@/lib/ai/provider-contract').ProviderProfileId;

@@ -208,6 +208,10 @@ pub(crate) fn propose_action_schema() -> Value {
         "type": "object",
         "description": "Secret-free draft for adding a new AI provider (specify preset) or updating an existing AI route (specify routeId). API keys must never be included.",
         "additionalProperties": false,
+        "anyOf": [
+            { "required": ["preset"] },
+            { "required": ["routeId"] }
+        ],
         "properties": {
             "routeId": { "type": "string", "minLength": 1, "maxLength": 128 },
             "preset": { "type": "string", "enum": ALLOWED_AI_PROVIDER_PRESETS },
@@ -2106,7 +2110,11 @@ fn execute_propose_action(
             let title = format!("Catalog override: {}", draft.profile);
             let subtitle = draft.default_model.clone().or_else(|| {
                 draft.models.first().map(|m| {
-                    format!("{} model(s)", draft.models.len().max(1)).replace("1 model(s)", &m.id)
+                    if draft.models.len() == 1 {
+                        m.id.clone()
+                    } else {
+                        format!("{} model(s)", draft.models.len())
+                    }
                 })
             });
             let value = serde_json::to_value(&draft)
@@ -2991,9 +2999,25 @@ mod tests {
             assert!(branch["properties"].is_object());
         }
         assert_eq!(
+            branches[2]["anyOf"],
+            json!([{ "required": ["preset"] }, { "required": ["routeId"] }])
+        );
+        assert_eq!(
             branches[2]["properties"]["models"]["items"]["additionalProperties"],
             json!(false)
         );
+        let tools = crate::agent_runtime::model_tools::default_model_tools();
+        let inspect_tool = tools
+            .iter()
+            .find(|tool| tool.name == APP_INSPECT_TOOL)
+            .expect("app_inspect tool");
+        assert!(inspect_tool.description.contains("aiProviders"));
+        let propose_tool = tools
+            .iter()
+            .find(|tool| tool.name == APP_PROPOSE_ACTION_TOOL)
+            .expect("app_propose_action tool");
+        assert!(propose_tool.description.contains("aiProviderRoute"));
+        assert!(propose_tool.description.contains("aiCatalogOverride"));
         assert_eq!(
             branches[3]["properties"]["models"]["items"]["additionalProperties"],
             json!(false)
@@ -3086,6 +3110,30 @@ mod tests {
             catalog_ok.data["action"]["draft"]["defaultModel"],
             json!("gpt-6.4-sol")
         );
+
+        let eleven_models: Vec<Value> = (1..=11)
+            .map(|idx| {
+                json!({
+                    "id": format!("gpt-6.4-batch-{idx}"),
+                    "contextWindow": 262144,
+                    "maxOutputTokens": 32768
+                })
+            })
+            .collect();
+        let batch_ok = execute_app_control_tool(
+            call_ctx(&store, false, "call-catalog-11", 0, None, None),
+            APP_PROPOSE_ACTION_TOOL,
+            json!({
+                "kind": "aiCatalogOverride",
+                "summary": "Add 11 models without changing default",
+                "draft": {
+                    "profile": "openai",
+                    "models": eleven_models
+                }
+            }),
+        )
+        .expect("11-model catalog override draft");
+        assert_eq!(batch_ok.data["subtitle"], json!("11 model(s)"));
 
         let catalog_unknown = execute_app_control_tool(
             call_ctx(&store, false, "call-catalog-bad", 0, None, None),

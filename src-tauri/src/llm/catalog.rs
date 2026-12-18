@@ -298,27 +298,8 @@ static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
     value
 });
 
-const MODEL_ALIASES: &[(&str, &str, &str)] = &[
-    ("deepseek", "deepseek-v4-flash", "deepseek-flash"),
-    ("deepseek", "deepseek-v4-flash-vision-exp", "deepseek-flash"),
-];
-
-pub(crate) fn alias_target(profile: &str, model: &str) -> Option<&'static str> {
-    MODEL_ALIASES
-        .iter()
-        .find(|(alias_profile, alias, _)| *alias_profile == profile && *alias == model)
-        .map(|(_, _, target)| *target)
-}
-
-fn catalog_model<'a>(
-    profile: &str,
-    model: &str,
-    preset: &'a Preset,
-) -> Option<&'a CatalogModelDefinition> {
-    preset
-        .models
-        .get(model)
-        .or_else(|| alias_target(profile, model).and_then(|target| preset.models.get(target)))
+fn catalog_model<'a>(model: &str, preset: &'a Preset) -> Option<&'a CatalogModelDefinition> {
+    preset.models.get(model)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -518,7 +499,7 @@ pub(crate) fn resolve(provider: &AiProviderConfig) -> Result<ResolvedModel, Stri
             match override_def {
                 Some(definition) => (definition, true),
                 None => (
-                    catalog_model(profile, &provider.model, &CATALOG.presets[profile])
+                    catalog_model(&provider.model, &CATALOG.presets[profile])
                         .map(|model| model.resolve(&CATALOG.presets[profile].compat))
                         .ok_or_else(|| {
                             format!(
@@ -694,7 +675,7 @@ pub(crate) fn fixture_definition(kind: AiProviderKind, context: u64) -> ModelDef
     }
 }
 
-pub(crate) fn preset_models(
+pub(crate) fn bundled_preset_models(
     id: &str,
     kind: AiProviderKind,
 ) -> Result<BTreeMap<String, ModelDefinition>, String> {
@@ -702,11 +683,25 @@ pub(crate) fn preset_models(
     if preset.kind != kind {
         return Err("UNSUPPORTED_OPTION: preset protocol mismatch".into());
     }
-    let mut resolved: BTreeMap<String, ModelDefinition> = preset
+    Ok(preset
         .models
         .iter()
         .map(|(id, model)| (id.clone(), model.resolve(&preset.compat)))
-        .collect();
+        .collect())
+}
+
+pub(crate) fn bundled_preset_default_model(id: &str) -> Option<&'static str> {
+    CATALOG
+        .presets
+        .get(id)
+        .and_then(|preset| preset.default_model.as_deref())
+}
+
+pub(crate) fn preset_models(
+    id: &str,
+    kind: AiProviderKind,
+) -> Result<BTreeMap<String, ModelDefinition>, String> {
+    let mut resolved = bundled_preset_models(id, kind)?;
     if let Ok(guard) = RUNTIME_OVERRIDES.read() {
         if let Some(override_preset) = guard.presets.get(id) {
             for (model_id, definition) in &override_preset.models {
@@ -810,7 +805,8 @@ pub(crate) fn hydrate_runtime_overrides(db: &crate::db::Database) {
     }
 }
 
-pub(crate) fn save_runtime_overrides(
+fn persist_overrides_locked(
+    guard: &mut CatalogOverridesDocument,
     db: &crate::db::Database,
     mut doc: CatalogOverridesDocument,
 ) -> Result<CatalogDefaultsSnapshot, String> {
@@ -819,23 +815,22 @@ pub(crate) fn save_runtime_overrides(
     validate_overrides(&doc)?;
     let raw = serde_json::to_string(&doc).map_err(|e| e.to_string())?;
     db.save_preferences(&[(CATALOG_OVERRIDES_KEY.into(), raw)])?;
-    let mut guard = RUNTIME_OVERRIDES
-        .write()
-        .map_err(|_| "CATALOG_OVERRIDES_UNAVAILABLE".to_string())?;
     *guard = doc;
-    Ok(snapshot_from_overrides(&guard))
+    Ok(snapshot_from_overrides(guard))
 }
 
 pub(crate) fn reset_runtime_overrides(
     db: &crate::db::Database,
 ) -> Result<CatalogDefaultsSnapshot, String> {
-    db.delete_preferences(&[CATALOG_OVERRIDES_KEY.into()])?;
     let mut guard = RUNTIME_OVERRIDES
         .write()
         .map_err(|_| "CATALOG_OVERRIDES_UNAVAILABLE".to_string())?;
+    db.delete_preferences(&[CATALOG_OVERRIDES_KEY.into()])?;
     *guard = CatalogOverridesDocument::default();
     Ok(snapshot_from_overrides(&guard))
 }
+
+const MAX_OVERRIDE_MODELS: usize = 32;
 
 pub(crate) fn apply_override_input_to_doc(
     base: &CatalogOverridesDocument,
@@ -851,12 +846,20 @@ pub(crate) fn apply_override_input_to_doc(
             input.profile
         ));
     }
+    if input.models.len() > MAX_OVERRIDE_MODELS {
+        return Err(format!(
+            "UNSUPPORTED_OPTION: catalog override supports at most {MAX_OVERRIDE_MODELS} models"
+        ));
+    }
     let mut next = base.clone();
     let entry = next.presets.entry(input.profile.clone()).or_default();
     for model in input.models {
         let model_id = model.id.trim().to_string();
         if model_id.is_empty() || model_id != model.id {
             return Err("UNKNOWN_MODEL: model ID must be nonempty and exact".into());
+        }
+        if model.max_output_tokens > model.context_window {
+            return Err("UNSUPPORTED_OPTION: maxOutputTokens cannot exceed contextWindow".into());
         }
         let existing = entry.models.get(&model_id).cloned().or_else(|| {
             preset
@@ -892,14 +895,27 @@ pub(crate) fn apply_override_input_to_doc(
         if let Some(image_input) = model.image_input {
             def.image_input = image_input;
         }
-        if def.image_input == Support::Supported && def.vision.is_none() {
-            def.vision = Some(VisionBudget {
-                max_request_images: 20,
-                max_request_image_bytes: 20 * 1024 * 1024,
-                reserved_tokens_per_image: 4096.min(def.context_window),
-                image_token_budget_policy: "Application admission estimate of 4096 tokens per image after immutable normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits.".into(),
-            });
-        } else if def.image_input != Support::Supported {
+        if def.image_input == Support::Supported {
+            let max_request_image_bytes = if input.profile == "minimax" {
+                10 * 1024 * 1024
+            } else {
+                20 * 1024 * 1024
+            };
+            match def.vision.as_mut() {
+                Some(vision) => {
+                    vision.reserved_tokens_per_image =
+                        vision.reserved_tokens_per_image.min(def.context_window);
+                }
+                None => {
+                    def.vision = Some(VisionBudget {
+                        max_request_images: 20,
+                        max_request_image_bytes,
+                        reserved_tokens_per_image: 4096.min(def.context_window),
+                        image_token_budget_policy: "Application admission estimate of 4096 tokens per image after immutable normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits.".into(),
+                    });
+                }
+            }
+        } else {
             def.vision = None;
         }
         validate_definition(&model_id, &def, preset.kind)?;
@@ -920,10 +936,9 @@ pub(crate) fn apply_runtime_override_input(
     db: &crate::db::Database,
     input: CatalogOverrideApplyInput,
 ) -> Result<CatalogDefaultsSnapshot, String> {
-    let current = RUNTIME_OVERRIDES
-        .read()
-        .map_err(|_| "CATALOG_OVERRIDES_UNAVAILABLE".to_string())?
-        .clone();
-    let next = apply_override_input_to_doc(&current, input)?;
-    save_runtime_overrides(db, next)
+    let mut guard = RUNTIME_OVERRIDES
+        .write()
+        .map_err(|_| "CATALOG_OVERRIDES_UNAVAILABLE".to_string())?;
+    let next = apply_override_input_to_doc(&guard, input)?;
+    persist_overrides_locked(&mut guard, db, next)
 }

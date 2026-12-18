@@ -30,7 +30,7 @@ import {
   type SandboxStorageStats,
 } from '@/lib/ipc/tauri';
 import { listAllAgentSessionRecords } from '@/lib/ai/session-records';
-import { modelDefinitionOf } from '@/lib/ai/provider-contract';
+import { invalidateResolvedModelCache, isProviderProfile, modelDefinitionOf } from '@/lib/ai/provider-contract';
 import type { AiBusyPreference } from '@/lib/ai/submission-policy';
 import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
 import { type AgentSandboxNetworkMode, useAiSettingsStore } from '@/stores/aiSettingsStore';
@@ -309,6 +309,8 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
     }
   }, [selectedProvider, selectedProviderId]);
 
+  const deferredRouteDraftRef = React.useRef<AiProviderRouteDraft | undefined>(undefined);
+
   const applyAiProviderDraft = React.useCallback((draft: AiProviderRouteDraft) => {
     setPendingRouteDraft(draft);
     if (draft.routeId) {
@@ -326,15 +328,22 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
 
   useEffect(() => {
     if (!providersLoaded) return;
-    const queued = consumePendingAiProviderDraft();
+    const queued = consumePendingAiProviderDraft()?.draft ?? deferredRouteDraftRef.current;
+    deferredRouteDraftRef.current = undefined;
     if (queued) {
-      applyAiProviderDraft(queued.draft);
+      applyAiProviderDraft(queued);
     }
   }, [providersLoaded, applyAiProviderDraft]);
 
   useEffect(() => {
     const onDraftEvent = (event: Event): void => {
       const custom = event as CustomEvent<AiProviderDraftEventDetail | undefined>;
+      if (!providersLoaded) {
+        if (custom.detail?.draft) {
+          deferredRouteDraftRef.current = custom.detail.draft;
+        }
+        return;
+      }
       const queued = consumePendingAiProviderDraft();
       const draft = queued?.draft ?? custom.detail?.draft;
       if (draft) {
@@ -345,7 +354,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
     return () => {
       document.removeEventListener(OPEN_AI_PROVIDER_DRAFT_EVENT, onDraftEvent);
     };
-  }, [applyAiProviderDraft]);
+  }, [providersLoaded, applyAiProviderDraft]);
 
   useEffect(() => {
     const queued = consumePendingAiCatalogOverride();
@@ -372,6 +381,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
     try {
       const snapshot = await invokeApplyAiCatalogOverrideDraft(pendingCatalogOverride);
       applyCatalogDefaultsSnapshot(snapshot);
+      invalidateResolvedModelCache();
       if (nativeRouteMode) {
         await hydrateRoutes();
       }
@@ -390,6 +400,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
     try {
       const snapshot = await invokeResetAiCatalogOverrides();
       applyCatalogDefaultsSnapshot(snapshot);
+      invalidateResolvedModelCache();
       if (nativeRouteMode) {
         await hydrateRoutes();
       }
@@ -978,25 +989,66 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
         title={t('settings.ai.catalogOverrideConfirmTitle')}
         description={pendingCatalogOverride
           ? t('settings.ai.catalogOverrideConfirmDescription', {
-              profile: pendingCatalogOverride.profile,
+              profile: isProviderProfile(pendingCatalogOverride.profile)
+                ? t(`settings.ai.profileName.${pendingCatalogOverride.profile}` as LocaleKey)
+                : pendingCatalogOverride.profile,
               defaultModel: pendingCatalogOverride.defaultModel ?? '—',
               count: pendingCatalogOverride.models?.length ?? 0,
             })
           : ''}
         confirmLabel={t('settings.ai.catalogOverrideConfirmAction')}
         confirmVariant="default"
+        confirmPending={catalogOverrideBusy}
         buttonSize="sm"
         onConfirm={() => void handleApplyCatalogOverride()}
-      />
+      >
+        {pendingCatalogOverride?.models && pendingCatalogOverride.models.length > 0 && (
+          <div className="mt-2 flex max-h-48 flex-col gap-1.5 overflow-y-auto rounded-lg border border-border/60 bg-muted/30 p-2.5 text-xs">
+            {pendingCatalogOverride.models.map((model) => (
+              <div key={model.id} className="flex flex-col gap-0.5 border-b border-border/40 pb-1.5 last:border-b-0 last:pb-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono font-medium text-foreground">{model.id}</span>
+                  {model.displayName && (
+                    <span className="text-muted-foreground">({model.displayName})</span>
+                  )}
+                </div>
+                <div className="text-muted-foreground">
+                  {t('settings.ai.profileLimits', {
+                    context: model.contextWindow,
+                    output: model.maxOutputTokens,
+                  })}
+                </div>
+                {(model.toolCalling || model.imageInput) && (
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {model.toolCalling && (
+                      <Badge variant="secondary">
+                        {t('settings.ai.toolSupport')}: {t(`settings.ai.support.${model.toolCalling}` as LocaleKey)}
+                      </Badge>
+                    )}
+                    {model.imageInput && (
+                      <Badge variant="secondary">
+                        {t('settings.ai.imageSupport')}: {t(`settings.ai.support.${model.imageInput}` as LocaleKey)}
+                      </Badge>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </ConfirmationDialog>
 
       <ConfirmationDialog
         textOnlyActions
         open={resetCatalogOpen}
-        onOpenChange={setResetCatalogOpen}
+        onOpenChange={(nextOpen) => {
+          if (!catalogOverrideBusy) setResetCatalogOpen(nextOpen);
+        }}
         title={t('settings.ai.catalogOverridesResetTitle')}
         description={t('settings.ai.catalogOverridesResetDescription')}
         confirmLabel={t('settings.ai.catalogOverridesReset')}
         confirmVariant="warning"
+        confirmPending={catalogOverrideBusy}
         buttonSize="sm"
         onConfirm={() => void handleResetCatalogOverrides()}
       />

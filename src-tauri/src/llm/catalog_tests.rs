@@ -481,25 +481,16 @@ fn unknown_model_template_is_conservative_and_immediately_resolvable() {
 }
 
 #[test]
-fn deepseek_retired_names_remain_routable_but_are_not_discoverable() {
+fn deepseek_retired_names_are_not_routable_or_discoverable() {
     let mut p = provider("deepseek-v4-flash");
     p.profile = "deepseek".into();
-    let resolved = resolve(&p).unwrap();
-    assert_eq!(resolved.model_id, "deepseek-v4-flash");
-    assert_eq!(
-        resolved.compat.reasoning_encoding,
-        ReasoningEncoding::ThinkingEffort
-    );
+    assert!(resolve(&p).unwrap_err().contains("UNKNOWN_MODEL"));
 
     p.model = "deepseek-v4-flash-vision-exp".into();
-    assert_eq!(resolve(&p).unwrap().image_input, Support::Supported);
+    assert!(resolve(&p).unwrap_err().contains("UNKNOWN_MODEL"));
     assert!(!preset_models("deepseek", p.kind)
         .unwrap()
         .contains_key("deepseek-v4-flash"));
-    assert_eq!(
-        alias_target("deepseek", "deepseek-v4-flash"),
-        Some("deepseek-flash")
-    );
 }
 
 #[test]
@@ -648,6 +639,74 @@ fn runtime_catalog_override_input_merges_and_validates_cleanly() {
     )
     .unwrap_err();
     assert!(bad.contains("UNSUPPORTED_OPTION"));
+
+    // MiniMax vision override enforces the provider's 10 MiB image limit.
+    let minimax = apply_override_input_to_doc(
+        &base,
+        CatalogOverrideApplyInput {
+            profile: "minimax".into(),
+            default_model: None,
+            models: vec![CatalogOverrideModelInput {
+                id: "MiniMax-M4.1-Vision".into(),
+                display_name: None,
+                context_window: 262_144,
+                max_output_tokens: 32_768,
+                tool_calling: Some(Support::Supported),
+                image_input: Some(Support::Supported),
+            }],
+        },
+    )
+    .expect("valid minimax vision override");
+    let minimax_vision = minimax.presets["minimax"].models["MiniMax-M4.1-Vision"]
+        .vision
+        .as_ref()
+        .unwrap();
+    assert_eq!(minimax_vision.max_request_image_bytes, 10 * 1024 * 1024);
+
+    // Calibrating an existing vision model below 4096 tokens clamps reservedTokensPerImage.
+    let clamped = apply_override_input_to_doc(
+        &base,
+        CatalogOverrideApplyInput {
+            profile: "volcengine".into(),
+            default_model: None,
+            models: vec![CatalogOverrideModelInput {
+                id: "doubao-seed-2-2-turbo-261215".into(),
+                display_name: None,
+                context_window: 2048,
+                max_output_tokens: 1024,
+                tool_calling: None,
+                image_input: None,
+            }],
+        },
+    )
+    .expect("clamped vision budget should validate");
+    assert_eq!(
+        clamped.presets["volcengine"].models["doubao-seed-2-2-turbo-261215"]
+            .vision
+            .as_ref()
+            .unwrap()
+            .reserved_tokens_per_image,
+        2048
+    );
+
+    // maxOutputTokens > contextWindow must be rejected directly by catalog layer.
+    let invalid_budget = apply_override_input_to_doc(
+        &base,
+        CatalogOverrideApplyInput {
+            profile: "openai".into(),
+            default_model: None,
+            models: vec![CatalogOverrideModelInput {
+                id: "gpt-6.2-sol".into(),
+                display_name: None,
+                context_window: 8192,
+                max_output_tokens: 16384,
+                tool_calling: None,
+                image_input: None,
+            }],
+        },
+    )
+    .unwrap_err();
+    assert!(invalid_budget.contains("maxOutputTokens"));
 }
 
 #[test]

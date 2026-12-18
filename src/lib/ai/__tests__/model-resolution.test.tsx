@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { fixtureResolve } from '@/tests/llm-resolver-fixture';
-import { loadResolvedModel, modelResolution, providerCapabilities, useResolvedModel, type ResolvedModel } from '../provider-contract';
+import { invalidateResolvedModelCache, loadResolvedModel, modelResolution, providerCapabilities, useResolvedModel, type ResolvedModel } from '../provider-contract';
 import { sessionProviderConfig } from '../session-settings';
 import type { AiProviderConfig } from '@/types/ai';
 
@@ -68,5 +68,23 @@ describe('backend model resolution', () => {
     }
     expect(() => sessionProviderConfig({ ...selection, routeRevision: 2 }, [{ ...stored, routeRevision: 3 }]))
       .toThrow('INVALID_MODEL_SELECTION');
+  });
+
+  it('invalidates cached ready entries and re-resolves mounted hooks after catalog changes', async () => {
+    const p = provider('invalidate');
+    const initial = await dto(p);
+    const updated: ResolvedModel = { ...initial, contextWindow: 2_000_000, source: 'userDeclaration' };
+    mock.invoke.mockResolvedValueOnce(initial);
+    const hook = renderHook(({ target }) => useResolvedModel(target), { initialProps: { target: p } });
+    await act(async () => { await Promise.resolve(); });
+    expect(hook.result.current).toMatchObject({ status: 'ready', model: { contextWindow: initial.contextWindow } });
+
+    mock.invoke.mockResolvedValueOnce(updated);
+    await act(async () => {
+      invalidateResolvedModelCache();
+      await Promise.resolve();
+    });
+    expect(hook.result.current).toMatchObject({ status: 'ready', model: { contextWindow: 2_000_000 } });
+    hook.unmount();
   });
 });

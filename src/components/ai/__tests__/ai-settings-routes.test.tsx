@@ -1,13 +1,21 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ResolvedModel } from '@/lib/ai/provider-contract';
+import { OPEN_AI_CATALOG_OVERRIDE_EVENT, OPEN_AI_PROVIDER_DRAFT_EVENT } from '@/lib/app-actions/types';
+import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { useLlmRoutesStore } from '@/stores/llmRoutesStore';
 import catalogModels from '../../../../protocol/llm/fixtures/resolved-models.json';
 
 const mocks = vi.hoisted(() => ({
   save: vi.fn(),
+  hydrate: vi.fn(),
   toast: vi.fn(),
+  getCatalogDefaults: vi.fn(),
+  applyCatalogOverride: vi.fn(),
+  resetCatalogOverrides: vi.fn(),
+  setupDialogProps: vi.fn(),
+  invalidateCache: vi.fn(),
 }));
 
 vi.mock('@/lib/ipc/tauri', () => ({
@@ -16,7 +24,21 @@ vi.mock('@/lib/ipc/tauri', () => ({
   invokeListAgentRuntimeSessions: vi.fn().mockResolvedValue({ sessions: [] }),
   invokeCancelAgentRuntime: vi.fn(),
   invokeArchiveAgentRuntimeSession: vi.fn(),
+  invokeGetAiCatalogDefaults: (...args: unknown[]) => mocks.getCatalogDefaults(...args),
+  invokeApplyAiCatalogOverrideDraft: (...args: unknown[]) => mocks.applyCatalogOverride(...args),
+  invokeResetAiCatalogOverrides: (...args: unknown[]) => mocks.resetCatalogOverrides(...args),
 }));
+
+vi.mock('@/lib/ai/provider-contract', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/ai/provider-contract')>('@/lib/ai/provider-contract');
+  return {
+    ...actual,
+    invalidateResolvedModelCache: () => {
+      mocks.invalidateCache();
+      actual.invalidateResolvedModelCache();
+    },
+  };
+});
 
 vi.mock('@/hooks/useToast', () => ({
   useToast: () => ({ error: mocks.toast, success: mocks.toast }),
@@ -31,7 +53,10 @@ vi.mock('@/hooks/useI18n', () => ({
 }));
 
 vi.mock('../provider-setup-dialog', () => ({
-  ProviderSetupDialog: () => null,
+  ProviderSetupDialog: (props: Record<string, unknown>) => {
+    mocks.setupDialogProps(props);
+    return null;
+  },
 }));
 
 import { AiSettingsSection } from '../ai-settings-section';
@@ -89,6 +114,11 @@ describe('route-backed AI settings', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.save.mockResolvedValue(undefined);
+    mocks.hydrate.mockResolvedValue(undefined);
+    mocks.getCatalogDefaults.mockResolvedValue({ defaults: {}, hasOverrides: false });
+    mocks.applyCatalogOverride.mockResolvedValue({ defaults: { openai: 'gpt-6.4-sol' }, hasOverrides: true });
+    mocks.resetCatalogOverrides.mockResolvedValue({ defaults: { openai: 'gpt-6.2-sol' }, hasOverrides: false });
+    useAiSettingsStore.setState({ hasCatalogOverrides: false });
     useLlmRoutesStore.setState({
       snapshot: {
         schemaVersion: 1,
@@ -116,6 +146,7 @@ describe('route-backed AI settings', () => {
       error: undefined,
       modelsByRoute: { 'route-a': [model('model-a'), model('model-b')] },
       save: mocks.save,
+      hydrate: mocks.hydrate,
     });
   });
 
@@ -181,5 +212,74 @@ describe('route-backed AI settings', () => {
 
     expect(screen.getByText('settings.ai.providersEmpty')).toBeVisible();
     expect(screen.getByText('settings.ai.providersEmptyDescription')).toBeVisible();
+  });
+
+  it('previews localized catalog override details, invalidates model cache, and refreshes routes on confirm', async () => {
+    render(<AiSettingsSection />);
+    await waitFor(() => expect(mocks.getCatalogDefaults).toHaveBeenCalled());
+
+    act(() => {
+      document.dispatchEvent(new CustomEvent(OPEN_AI_CATALOG_OVERRIDE_EVENT, {
+        detail: {
+          draft: {
+            profile: 'openai',
+            defaultModel: 'gpt-6.4-sol',
+            models: [{
+              id: 'gpt-6.4-sol',
+              displayName: 'GPT 6.4 Sol',
+              contextWindow: 1050000,
+              maxOutputTokens: 128000,
+              toolCalling: 'supported',
+              imageInput: 'supported',
+            }],
+          },
+        },
+      }));
+    });
+
+    expect(await screen.findByText('settings.ai.catalogOverrideConfirmTitle')).toBeVisible();
+    expect(screen.getByText('settings.ai.catalogOverrideConfirmDescription:settings.ai.profileName.openai:gpt-6.4-sol:1')).toBeVisible();
+    expect(screen.getByText('gpt-6.4-sol')).toBeVisible();
+    expect(screen.getByText('(GPT 6.4 Sol)')).toBeVisible();
+    expect(screen.getByText('settings.ai.profileLimits:1050000:128000')).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings.ai.catalogOverrideConfirmAction' }));
+    await waitFor(() => expect(mocks.applyCatalogOverride).toHaveBeenCalledTimes(1));
+    expect(mocks.invalidateCache).toHaveBeenCalledTimes(1);
+    expect(mocks.hydrate).toHaveBeenCalled();
+  });
+
+  it('defers an edit route draft event until routes finish hydrating instead of opening the add dialog', async () => {
+    const loadedSnapshot = useLlmRoutesStore.getState().snapshot!;
+    const loadedModels = useLlmRoutesStore.getState().modelsByRoute;
+    useLlmRoutesStore.setState({ snapshot: undefined, status: 'loading', modelsByRoute: {} });
+
+    render(<AiSettingsSection />);
+    act(() => {
+      document.dispatchEvent(new CustomEvent(OPEN_AI_PROVIDER_DRAFT_EVENT, {
+        detail: { draft: { routeId: 'route-a', model: 'model-a' } },
+      }));
+    });
+
+    const openCallsBeforeLoad = mocks.setupDialogProps.mock.calls
+      .map(([props]) => props as { open?: boolean; provider?: { id: string } })
+      .filter((props) => props.open);
+    expect(openCallsBeforeLoad).toHaveLength(0);
+
+    act(() => {
+      useLlmRoutesStore.setState({
+        snapshot: loadedSnapshot,
+        status: 'ready',
+        modelsByRoute: loadedModels,
+      });
+    });
+
+    await waitFor(() => {
+      const editOpenCall = mocks.setupDialogProps.mock.calls
+        .map(([props]) => props as { open?: boolean; provider?: { id: string }; initialDraft?: { routeId?: string } })
+        .find((props) => props.open && props.provider?.id === 'route-a');
+      expect(editOpenCall).toBeDefined();
+      expect(editOpenCall?.initialDraft).toEqual({ routeId: 'route-a', model: 'model-a' });
+    });
   });
 });

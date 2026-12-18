@@ -55,6 +55,7 @@ import type { LocaleKey } from '@/locales';
 import {
   AI_PROVIDER_PRESETS,
   type AiProviderPresetDefinition,
+  isBundledCatalogModel,
   useAiSettingsStore,
 } from '@/stores/aiSettingsStore';
 import { useLlmRoutesStore } from '@/stores/llmRoutesStore';
@@ -338,20 +339,30 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
       setApiKeyBusy(false);
       return;
     }
+    const currentCatalogDefaults = useAiSettingsStore.getState().catalogDefaults;
     const presetForDraft = !provider && initialDraft?.preset
       ? PRESET_OPTIONS.find((item) => item.preset === initialDraft.preset)
       : undefined;
+    const defaultForPreset = presetForDraft
+      ? (currentCatalogDefaults[presetForDraft.profile] ?? presetForDraft.model)
+      : '';
     const baseDraft: ProviderDraft | undefined = provider
       ? {
           ...provider,
           ...(initialDraft?.name ? { name: initialDraft.name } : {}),
           ...(initialDraft?.baseUrl ? { baseUrl: initialDraft.baseUrl } : {}),
-          ...(initialDraft?.model ? { model: initialDraft.model, modelDefinition: undefined } : {}),
+          ...(initialDraft?.model
+            ? {
+                model: initialDraft.model,
+                modelDefinition: undefined,
+                ...(initialDraft.model !== provider.model ? { reasoningEffort: undefined } : {}),
+              }
+            : {}),
         }
       : presetForDraft
         ? {
             ...presetForDraft,
-            model: effectiveDefaultModel(presetForDraft),
+            model: defaultForPreset,
             ...(initialDraft?.name ? { name: initialDraft.name } : {}),
             ...(initialDraft?.baseUrl ? { baseUrl: initialDraft.baseUrl } : {}),
             ...(initialDraft?.model ? { model: initialDraft.model } : {}),
@@ -397,9 +408,17 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
       mergedModels.unshift({ id: baseDraft.model });
     }
     setProviderModels(mergedModels);
+    const proposedModelKnownInPreset = Boolean(
+      initialDraft?.model
+      && presetForDraft
+      && (
+        initialDraft.model === defaultForPreset
+        || isBundledCatalogModel(presetForDraft.profile, initialDraft.model)
+      ),
+    );
     const hasCustomDraftModels = Boolean(
       initialDraft?.models?.length
-      || (initialDraft?.model && !provider && presetForDraft && initialDraft.model !== presetForDraft.model)
+      || (initialDraft?.model && !provider && presetForDraft && !proposedModelKnownInPreset)
       || (initialDraft?.model && provider && !resolvedModels.some((item) => item.modelId === initialDraft.model)),
     );
     setModelCatalogMode(hasCustomDraftModels
@@ -724,7 +743,7 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
         profile: resolveProviderProfile(draft),
         baseUrl: draft.baseUrl.trim(),
         model: draft.model,
-        ...(draft.reasoningEffort ? { reasoningEffort: draft.reasoningEffort } : {}),
+        reasoningEffort: draft.reasoningEffort,
         requiresApiKey: draft.requiresApiKey,
       };
       if (modelRequestGeneration.current !== saveGeneration) return;

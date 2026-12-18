@@ -586,7 +586,6 @@ pub fn run() {
             ai::ai_resolve_model,
             ai::ai_model_declaration_template,
             ai::ai_get_catalog_defaults,
-            ai::ai_save_catalog_overrides,
             ai::ai_apply_catalog_override_draft,
             ai::ai_reset_catalog_overrides,
             agent_runtime::agent_runtime_create_session,

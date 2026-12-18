@@ -109,7 +109,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: super::app_actions::APP_INSPECT_TOOL.into(),
-            description: "Read-only, secret-free inspection of ShellSpan workspace objects: profiles, terminals, portForwards, or sessions. Does not inspect known hosts, keychain entries, terminal screen output, or host files, and never exposes secrets.".into(),
+            description: "Read-only, secret-free inspection of ShellSpan workspace objects: profiles, terminals, portForwards, sessions, or aiProviders. Does not inspect known hosts, keychain entries, terminal screen output, or host files, and never exposes secrets.".into(),
             input_schema: super::app_actions::inspect_schema(),
         },
         ModelToolDefinition {
@@ -119,7 +119,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: super::app_actions::APP_PROPOSE_ACTION_TOOL.into(),
-            description: "Open a secret-free draft form for a NEW unsaved connectionProfile or portForward for explicit user save. Never edit existing connections, change security/sandbox settings, or embed secrets/instructions in notes. Root session only.".into(),
+            description: "Open a secret-free draft or confirmation form for explicit user review: connectionProfile (new unsaved SSH profile only), portForward, aiProviderRoute (add new AI provider or update an existing route), or aiCatalogOverride (update global built-in catalog defaults/models). Never edit existing SSH connections, change security/sandbox settings, or include secrets. Root session only.".into(),
             input_schema: super::app_actions::propose_action_schema(),
         },
         ModelToolDefinition {

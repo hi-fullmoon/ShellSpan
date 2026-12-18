@@ -112,16 +112,7 @@ impl ProviderRoute {
         }
         let kind = self.kind()?;
         let mut models = self.model_catalog()?;
-        let definition = models
-            .remove(&selection.model_id)
-            .or_else(|| {
-                self.models
-                    .is_none()
-                    .then(|| catalog::alias_target(&self.preset_id, &selection.model_id))
-                    .flatten()
-                    .and_then(|target| models.remove(target))
-            })
-            .ok_or("UNKNOWN_MODEL")?;
+        let definition = models.remove(&selection.model_id).ok_or("UNKNOWN_MODEL")?;
         let provider = AiProviderConfig {
             model_definition: Some(definition),
             // Retry recovery is an application policy, not a route or model setting.
@@ -468,6 +459,153 @@ impl RouteStore {
         }
         Ok(current.clone())
     }
+    /// Resets runtime catalog overrides while reconciling any inherited routes
+    /// or selections that referenced override-only models, so persisted routes
+    /// remain valid both immediately and on next app startup.
+    pub fn reset_catalog_overrides(&self) -> Result<catalog::CatalogDefaultsSnapshot, String> {
+        let mut current = self.current.lock().map_err(|_| "ROUTE_STORE_UNAVAILABLE")?;
+        let mut candidate = (**current).clone();
+        let mut snapshot_changed = false;
+
+        let mut bundled_by_route: BTreeMap<String, BTreeMap<String, ModelDefinition>> =
+            BTreeMap::new();
+        for route in &mut candidate.routes {
+            if route.models.is_some() {
+                continue;
+            }
+            let kind = route.kind()?;
+            let Ok(bundled_models) = catalog::bundled_preset_models(&route.preset_id, kind) else {
+                continue;
+            };
+            let mut route_changed = false;
+            let mut identity_changed = false;
+
+            if let Some(overrides) = route.model_overrides.as_mut() {
+                let before = overrides.len();
+                overrides.retain(|id, _| bundled_models.contains_key(id));
+                if overrides.len() != before {
+                    route_changed = true;
+                    identity_changed = true;
+                }
+                if overrides.is_empty() {
+                    route.model_overrides = None;
+                }
+            }
+
+            if let Some(defaults) = route.defaults.as_mut() {
+                let effective = route
+                    .model_overrides
+                    .as_ref()
+                    .and_then(|o| o.get(&defaults.model_id))
+                    .or_else(|| bundled_models.get(&defaults.model_id));
+                match effective {
+                    None => {
+                        if let Some(default_model) =
+                            catalog::bundled_preset_default_model(&route.preset_id)
+                        {
+                            defaults.model_id = default_model.to_string();
+                            defaults.reasoning_effort = None;
+                        } else {
+                            route.defaults = None;
+                        }
+                        route_changed = true;
+                    }
+                    Some(def) => {
+                        if let Some(effort) = defaults.reasoning_effort.as_deref() {
+                            if !def.reasoning.iter().any(|o| o.id == effort) {
+                                defaults.reasoning_effort = None;
+                                route_changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if route_changed {
+                route.revision = route.revision.saturating_add(1);
+                if identity_changed {
+                    route.replay_domain_id = uuid::Uuid::new_v4().to_string();
+                }
+                snapshot_changed = true;
+            }
+            bundled_by_route.insert(route.id.clone(), bundled_models);
+        }
+
+        let route_defaults: BTreeMap<String, Option<ModelSelection>> = candidate
+            .routes
+            .iter()
+            .map(|route| (route.id.clone(), route.defaults.clone()))
+            .collect();
+        let route_overrides: BTreeMap<String, Option<BTreeMap<String, ModelDefinition>>> =
+            candidate
+                .routes
+                .iter()
+                .map(|route| (route.id.clone(), route.model_overrides.clone()))
+                .collect();
+
+        let reconcile_selection =
+            |selection: &mut Option<ModelSelection>, fallback_to_route_default: bool| -> bool {
+                let Some(sel) = selection.as_mut() else {
+                    return false;
+                };
+                let Some(bundled_models) = bundled_by_route.get(&sel.route_id) else {
+                    return false;
+                };
+                let effective = route_overrides
+                    .get(&sel.route_id)
+                    .and_then(|o| o.as_ref())
+                    .and_then(|o| o.get(&sel.model_id))
+                    .or_else(|| bundled_models.get(&sel.model_id));
+                match effective {
+                    None => {
+                        *selection = if fallback_to_route_default {
+                            route_defaults.get(&sel.route_id).cloned().flatten()
+                        } else {
+                            None
+                        };
+                        true
+                    }
+                    Some(def) => {
+                        if let Some(effort) = sel.reasoning_effort.as_deref() {
+                            if !def.reasoning.iter().any(|o| o.id == effort) {
+                                sel.reasoning_effort = None;
+                                return true;
+                            }
+                        }
+                        false
+                    }
+                }
+            };
+
+        if reconcile_selection(&mut candidate.default_selection, true) {
+            snapshot_changed = true;
+        }
+        if reconcile_selection(&mut candidate.utility_selection, false) {
+            snapshot_changed = true;
+        }
+        for route in &mut candidate.routes {
+            if reconcile_selection(&mut route.fallback_selection, false) {
+                route.revision = route.revision.saturating_add(1);
+                snapshot_changed = true;
+            }
+        }
+
+        if snapshot_changed {
+            let previous_revision = candidate.revision;
+            candidate.revision = candidate
+                .revision
+                .checked_add(1)
+                .ok_or("REVISION_EXHAUSTED")?;
+            candidate.validate()?;
+            let raw = serde_json::to_string(&candidate).map_err(|e| e.to_string())?;
+            self.database
+                .commit_llm_routes(Some(previous_revision), &raw)?;
+            *current = Arc::new(candidate);
+        }
+
+        catalog::reset_runtime_overrides(&self.database)
+    }
+
     pub fn credential(&self, route: &ProviderRoute) -> Result<Option<String>, String> {
         match &route.auth {
             RouteAuth::None => Ok(None),

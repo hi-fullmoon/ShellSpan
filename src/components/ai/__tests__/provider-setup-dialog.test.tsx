@@ -1156,4 +1156,57 @@ describe('buildProviderRequestEndpoint', () => {
     expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
     expect(onSaved).not.toHaveBeenCalled();
   });
+
+  it('keeps inherited catalog mode when proposing another built-in model for a new preset', () => {
+    render(
+      <ProviderSetupDialog
+        open
+        initialDraft={{
+          preset: 'anthropic',
+          model: 'claude-opus-5-5',
+        }}
+        onOpenChange={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByLabelText('settings.ai.modelIdNumber:1')).toHaveValue('claude-opus-5-5');
+    expect(screen.getByText('settings.ai.modelsInherited')).toBeVisible();
+  });
+
+  it('clears stale reasoningEffort when an edit proposal changes the provider model', async () => {
+    const user = userEvent.setup();
+    const provider = {
+      id: 'openai-edit',
+      preset: 'openai' as const,
+      profile: 'openai' as const,
+      name: 'OpenAI',
+      kind: 'openAi' as const,
+      baseUrl: 'https://api.openai.com',
+      model: 'gpt-6.2-sol',
+      reasoningEffort: 'none',
+      requiresApiKey: false,
+    };
+    useAiSettingsStore.setState({ providers: [provider], defaultProviderId: provider.id });
+
+    render(
+      <ProviderSetupDialog
+        open
+        provider={provider}
+        initialDraft={{
+          routeId: provider.id,
+          model: 'gpt-6.3-astra',
+        }}
+        onOpenChange={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      const saved = useAiSettingsStore.getState().providers.find((item) => item.id === provider.id);
+      expect(saved?.model).toBe('gpt-6.3-astra');
+      expect(saved?.reasoningEffort).toBeUndefined();
+    });
+  });
 });

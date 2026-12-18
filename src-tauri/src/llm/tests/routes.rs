@@ -164,41 +164,131 @@
     }
 
     #[test]
-    fn inherited_deepseek_route_accepts_a_hidden_callable_alias() {
-        let route = ProviderRoute {
-            id: "deepseek".into(),
+    fn reset_catalog_overrides_reconciles_inherited_routes_before_clearing_overrides() {
+        struct OverrideCleanupGuard(Database);
+        impl Drop for OverrideCleanupGuard {
+            fn drop(&mut self) {
+                let _ = catalog::reset_runtime_overrides(&self.0);
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("db.sqlite")).unwrap();
+        let _cleanup = OverrideCleanupGuard(db.clone());
+        let credentials = CredentialManager::in_memory_for_tests();
+        let store = RouteStore::open(db.clone(), credentials.clone()).unwrap();
+
+        let applied = catalog::apply_runtime_override_input(
+            &db,
+            catalog::CatalogOverrideApplyInput {
+                profile: "volcengine".into(),
+                default_model: Some("doubao-seed-override-test".into()),
+                models: vec![catalog::CatalogOverrideModelInput {
+                    id: "doubao-seed-override-test".into(),
+                    display_name: Some("Doubao Override Test".into()),
+                    context_window: 262_144,
+                    max_output_tokens: 32_768,
+                    tool_calling: Some(catalog::Support::Supported),
+                    image_input: Some(catalog::Support::Supported),
+                }],
+            },
+        )
+        .expect("apply runtime override");
+        assert!(applied.has_overrides);
+        assert_eq!(
+            applied.defaults.get("volcengine").map(String::as_str),
+            Some("doubao-seed-override-test")
+        );
+
+        let override_model_def =
+            catalog::preset_models("volcengine", AiProviderKind::OpenAiCompatible)
+                .unwrap()
+                .remove("doubao-seed-override-test")
+                .expect("override model present in preset_models");
+        let mut route = ProviderRoute {
+            id: "volc".into(),
             revision: 1,
-            display_name: "DeepSeek".into(),
+            display_name: "Volcengine".into(),
             adapter_id: "chat-completions".into(),
-            base_url: "https://api.deepseek.com".into(),
+            base_url: "https://ark.cn-beijing.volces.com/api/v3".into(),
             auth: RouteAuth::Keychain {
-                reference: "fixture".into(),
+                reference: "pending".into(),
             },
             replay_domain_id: "domain".into(),
-            preset_id: "deepseek".into(),
+            preset_id: "volcengine".into(),
             models: None,
-            model_overrides: None,
+            model_overrides: Some(BTreeMap::from([(
+                "doubao-seed-override-test".into(),
+                override_model_def,
+            )])),
             defaults: Some(ModelSelection {
-                route_id: "deepseek".into(),
-                model_id: "deepseek-v4-flash".into(),
+                route_id: "volc".into(),
+                model_id: "doubao-seed-override-test".into(),
                 reasoning_effort: None,
             }),
             fallback_selection: None,
             retry_policy: Default::default(),
             timeouts: Default::default(),
         };
+        let saved = store
+            .save_with_utility(
+                vec![route.clone()],
+                Some(ModelSelection {
+                    route_id: "volc".into(),
+                    model_id: "doubao-seed-override-test".into(),
+                    reasoning_effort: None,
+                }),
+                Some(ModelSelection {
+                    route_id: "volc".into(),
+                    model_id: "doubao-seed-override-test".into(),
+                    reasoning_effort: None,
+                }),
+                1,
+                BTreeMap::from([("volc".into(), "secret-key".into())]),
+            )
+            .expect("save inherited route referencing override model");
+        assert_eq!(saved.revision, 2);
 
-        assert!(!route
-            .model_catalog()
-            .unwrap()
-            .contains_key("deepseek-v4-flash"));
-        route.validate().unwrap();
+        let reset = store
+            .reset_catalog_overrides()
+            .expect("reset catalog overrides must reconcile routes");
+        assert!(!reset.has_overrides);
+        let bundled_default = catalog::bundled_preset_default_model("volcengine").unwrap();
         assert_eq!(
-            route
-                .provider(route.defaults.as_ref().unwrap())
+            reset.defaults.get("volcengine").map(String::as_str),
+            Some(bundled_default)
+        );
+
+        let after = store.snapshot().unwrap();
+        assert_eq!(after.revision, 3);
+        route = after.route("volc").unwrap().clone();
+        assert!(route.model_overrides.is_none());
+        assert_eq!(
+            route.defaults.as_ref().map(|d| d.model_id.as_str()),
+            Some(bundled_default)
+        );
+        assert_eq!(
+            after
+                .default_selection
+                .as_ref()
+                .map(|d| d.model_id.as_str()),
+            Some(bundled_default)
+        );
+        assert!(after.utility_selection.is_none());
+
+        // Simulating app restart: RouteStore::open must validate cleanly with empty overrides.
+        catalog::hydrate_runtime_overrides(&db);
+        let reopened = RouteStore::open(db, credentials).expect("reopen after reset must succeed");
+        assert_eq!(
+            reopened
+                .snapshot()
                 .unwrap()
-                .model,
-            "deepseek-v4-flash"
+                .route("volc")
+                .unwrap()
+                .defaults
+                .as_ref()
+                .map(|d| d.model_id.as_str()),
+            Some(bundled_default)
         );
     }
 
