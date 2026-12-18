@@ -41,6 +41,8 @@ const TRIGGER_POLICIES: readonly NotificationTriggerPolicy[] = [
 ];
 
 const COMMAND_THRESHOLDS = [0, 5, 10, 30, 60] as const;
+const BUSY_INDICATOR_DELAY_MS = 150;
+const PERMISSION_STATUS_TOAST_ID = 'notification-permission-status';
 
 interface StableActionLabelProps {
   label: string;
@@ -79,21 +81,32 @@ export const NotificationSettingsSection: React.FC = () => {
   const setSftpCompletionNotification = useAppStore((state) => state.setSftpCompletionNotification);
 
   const [status, setStatus] = useState<DesktopNotificationStatus | null>(null);
-  const [checkingPermission, setCheckingPermission] = useState(() => isTauriRuntime());
+  const [checkingPermission, setCheckingPermission] = useState(false);
+  const [permissionCheckFailed, setPermissionCheckFailed] = useState(false);
   const [sendingTest, setSendingTest] = useState(false);
   const [openingSystemSettings, setOpeningSystemSettings] = useState(false);
   const mountedRef = useRef(true);
   const inFlightRef = useRef(false);
+  const manualInFlightRef = useRef(false);
   const requestSeqRef = useRef(0);
+  const busyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tRef = useRef(t);
   tRef.current = t;
 
+  const clearBusyTimer = useCallback((): void => {
+    if (busyTimerRef.current !== null) {
+      clearTimeout(busyTimerRef.current);
+      busyTimerRef.current = null;
+    }
+  }, []);
+
   const refreshPermissionStatus = useCallback(async (
     requestPermission = false,
-    options: { silent?: boolean } = {},
+    options: { silent?: boolean; manual?: boolean } = {},
   ): Promise<void> => {
-    const { silent = false } = options;
+    const { silent = false, manual = false } = options;
     if (!isTauriRuntime()) {
+      clearBusyTimer();
       setStatus({
         supported: false,
         permission: 'unknown',
@@ -101,14 +114,25 @@ export const NotificationSettingsSection: React.FC = () => {
         canOpenSystemSettings: false,
         platform: resolveFallbackPlatform(),
       });
+      setPermissionCheckFailed(false);
       setCheckingPermission(false);
       return;
     }
-    if (!requestPermission && inFlightRef.current) return;
+    if (manual && manualInFlightRef.current) return;
+    if (!manual && !requestPermission && inFlightRef.current) return;
     const seq = ++requestSeqRef.current;
     inFlightRef.current = true;
+    if (manual) {
+      manualInFlightRef.current = true;
+    }
     if (!silent) {
-      setCheckingPermission(true);
+      clearBusyTimer();
+      busyTimerRef.current = setTimeout(() => {
+        busyTimerRef.current = null;
+        if (mountedRef.current && requestSeqRef.current === seq) {
+          setCheckingPermission(true);
+        }
+      }, BUSY_INDICATOR_DELAY_MS);
     }
     try {
       const next = requestPermission
@@ -116,9 +140,24 @@ export const NotificationSettingsSection: React.FC = () => {
         : await invokeGetDesktopNotificationStatus();
       if (mountedRef.current && requestSeqRef.current === seq) {
         setStatus(next);
+        setPermissionCheckFailed(false);
+        if (manual) {
+          const statusLabel = tRef.current(PERMISSION_LABEL_KEYS[next.permission]);
+          const message = tRef.current('settings.notifications.permissionAnnouncement', {
+            status: statusLabel,
+          });
+          if (next.permission === 'granted') {
+            toast.success(message, { id: PERMISSION_STATUS_TOAST_ID });
+          } else if (next.permission === 'denied') {
+            toast.error(message, { id: PERMISSION_STATUS_TOAST_ID });
+          } else {
+            toast.info(message, { id: PERMISSION_STATUS_TOAST_ID });
+          }
+        }
       }
     } catch {
       if (mountedRef.current && requestSeqRef.current === seq) {
+        setPermissionCheckFailed(true);
         setStatus((current) => current ?? {
           supported: true,
           permission: 'unknown',
@@ -126,19 +165,25 @@ export const NotificationSettingsSection: React.FC = () => {
           canOpenSystemSettings: false,
           platform: resolveFallbackPlatform(),
         });
-        if (requestPermission) {
-          toast.error(tRef.current('settings.notifications.permissionCheckFailed'));
+        if (manual || requestPermission) {
+          toast.error(tRef.current('settings.notifications.permissionCheckFailed'), {
+            id: PERMISSION_STATUS_TOAST_ID,
+          });
         }
       }
     } finally {
       if (requestSeqRef.current === seq) {
         inFlightRef.current = false;
-        if (mountedRef.current && !silent) {
-          setCheckingPermission(false);
+        manualInFlightRef.current = false;
+        if (!silent) {
+          clearBusyTimer();
+          if (mountedRef.current) {
+            setCheckingPermission(false);
+          }
         }
       }
     }
-  }, []);
+  }, [clearBusyTimer]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -151,9 +196,13 @@ export const NotificationSettingsSection: React.FC = () => {
     window.addEventListener('focus', handleWindowFocus);
     return () => {
       mountedRef.current = false;
+      requestSeqRef.current += 1;
+      inFlightRef.current = false;
+      manualInFlightRef.current = false;
+      clearBusyTimer();
       window.removeEventListener('focus', handleWindowFocus);
     };
-  }, [refreshPermissionStatus]);
+  }, [clearBusyTimer, refreshPermissionStatus]);
 
   const triggerPolicyItems = useMemo(
     () => TRIGGER_POLICIES.map((value) => ({
@@ -174,7 +223,12 @@ export const NotificationSettingsSection: React.FC = () => {
   );
 
   const permissionState: DesktopNotificationPermission = status?.permission ?? 'unknown';
+  const canInspectPermission = status !== null && (
+    status.canRequestPermission || status.permission !== 'unknown' || permissionCheckFailed
+  );
   const showInitialPermissionChecking = notificationsEnabled && checkingPermission && status === null;
+  const showPermissionBadge = !notificationsEnabled || showInitialPermissionChecking || canInspectPermission;
+  const showPermissionAction = canInspectPermission;
   const permissionBadgeLabel = !notificationsEnabled
     ? t('settings.notifications.permission.disabled')
     : showInitialPermissionChecking
@@ -246,7 +300,7 @@ export const NotificationSettingsSection: React.FC = () => {
       <SettingsGroup
         title={t('settings.notifications.groupDesktop')}
         titleId="desktop-notifications-group-title"
-        action={(
+        action={showPermissionBadge ? (
           <div
             role="status"
             aria-label={t('settings.notifications.permissionAnnouncement', { status: permissionBadgeLabel })}
@@ -258,7 +312,7 @@ export const NotificationSettingsSection: React.FC = () => {
               {permissionBadgeLabel}
             </Badge>
           </div>
-        )}
+        ) : undefined}
       >
         <SettingRow
           controlId="notifications-enabled"
@@ -304,18 +358,20 @@ export const NotificationSettingsSection: React.FC = () => {
             {permissionHint}
           </p>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="soft"
-              disabled={checkingPermission}
-              onClick={() => void refreshPermissionStatus(Boolean(status?.canRequestPermission))}
-            >
-              <StableActionLabel
-                label={checkingPermission ? permissionActionBusyLabel : permissionActionIdleLabel}
-                reserveLabel={checkingPermission ? permissionActionIdleLabel : permissionActionBusyLabel}
-              />
-            </Button>
+            {showPermissionAction && (
+              <Button
+                type="button"
+                size="sm"
+                variant="soft"
+                disabled={checkingPermission}
+                onClick={() => void refreshPermissionStatus(Boolean(status?.canRequestPermission), { manual: true })}
+              >
+                <StableActionLabel
+                  label={checkingPermission ? permissionActionBusyLabel : permissionActionIdleLabel}
+                  reserveLabel={checkingPermission ? permissionActionIdleLabel : permissionActionBusyLabel}
+                />
+              </Button>
+            )}
             {status?.canOpenSystemSettings && (
               <Button
                 type="button"

@@ -189,7 +189,7 @@ describe('NotificationSettingsSection', () => {
     expect(ipcMocks.getStatus).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps the status badge stable and reserves action button label widths during pending recheck and test sends', async () => {
+  it('keeps the status badge stable and defers busy button state until a recheck is actually slow', async () => {
     let resolveRecheck!: (value: {
       supported: boolean;
       permission: 'granted';
@@ -232,9 +232,16 @@ describe('NotificationSettingsSection', () => {
 
     fireEvent.click(recheckButton);
 
+    // Immediately after clicking, avoid flashing disabled/busy state for fast IPC replies.
+    expect(screen.getByRole('status')).toHaveAttribute('aria-busy', 'false');
+    expect(recheckButton).toBeEnabled();
+    expect(recheckButton).toHaveTextContent('settings.notifications.recheckPermission');
+
+    await waitFor(() => {
+      expect(recheckButton).toBeDisabled();
+    });
     expect(screen.getByRole('status')).toHaveAttribute('aria-busy', 'true');
     expect(screen.getByText('settings.notifications.permission.granted')).toBeInTheDocument();
-    expect(recheckButton).toBeDisabled();
     expect(recheckButton).toHaveTextContent('settings.notifications.permission.checking');
     expect(recheckButton.querySelector('[data-slot="stable-action-label"]')).toHaveAttribute(
       'data-reserve-label',
@@ -254,6 +261,10 @@ describe('NotificationSettingsSection', () => {
     });
     expect(recheckButton).toHaveTextContent('settings.notifications.recheckPermission');
     expect(screen.getByRole('status')).toHaveAttribute('aria-busy', 'false');
+    expect(toastMocks.success).toHaveBeenCalledWith(
+      'settings.notifications.permissionAnnouncement',
+      { id: 'notification-permission-status' },
+    );
 
     fireEvent.click(testButton);
 
@@ -270,5 +281,70 @@ describe('NotificationSettingsSection', () => {
       expect(testButton).toBeEnabled();
     });
     expect(testButton).toHaveTextContent('settings.notifications.sendTest');
+  });
+
+  it('does not flash busy state on fast manual rechecks and reports deduplicated status feedback', async () => {
+    ipcMocks.getStatus
+      .mockResolvedValueOnce({
+        supported: true,
+        permission: 'granted',
+        canRequestPermission: false,
+        canOpenSystemSettings: true,
+        platform: 'windows',
+      })
+      .mockResolvedValueOnce({
+        supported: true,
+        permission: 'denied',
+        canRequestPermission: false,
+        canOpenSystemSettings: true,
+        platform: 'windows',
+      })
+      .mockRejectedValueOnce(new Error('registry unavailable'));
+
+    render(<NotificationSettingsSection />);
+
+    expect(await screen.findByText('settings.notifications.permission.granted')).toBeInTheDocument();
+    expect(toastMocks.success).not.toHaveBeenCalled();
+    expect(toastMocks.error).not.toHaveBeenCalled();
+
+    const recheckButton = screen.getByRole('button', { name: 'settings.notifications.recheckPermission' });
+    fireEvent.click(recheckButton);
+
+    expect(recheckButton).toBeEnabled();
+    expect(recheckButton).toHaveTextContent('settings.notifications.recheckPermission');
+
+    expect(await screen.findByText('settings.notifications.permission.denied')).toBeInTheDocument();
+    expect(toastMocks.error).toHaveBeenCalledWith(
+      'settings.notifications.permissionAnnouncement',
+      { id: 'notification-permission-status' },
+    );
+
+    fireEvent.click(recheckButton);
+    await waitFor(() => {
+      expect(toastMocks.error).toHaveBeenCalledWith(
+        'settings.notifications.permissionCheckFailed',
+        { id: 'notification-permission-status' },
+      );
+    });
+  });
+
+  it('hides the permission check button and unknown badge when the platform cannot query or request permission', async () => {
+    ipcMocks.getStatus.mockResolvedValueOnce({
+      supported: true,
+      permission: 'unknown',
+      canRequestPermission: false,
+      canOpenSystemSettings: true,
+      platform: 'macos',
+    });
+
+    render(<NotificationSettingsSection />);
+
+    expect(await screen.findByRole('button', { name: 'settings.notifications.openSystemSettings' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'settings.notifications.recheckPermission' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'settings.notifications.sendTest' })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('switch', { name: 'settings.notifications.enabled' }));
+    expect(screen.getByText('settings.notifications.permission.disabled')).toBeInTheDocument();
   });
 });
