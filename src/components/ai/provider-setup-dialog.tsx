@@ -80,7 +80,7 @@ import {
   VolcengineBrandIcon,
 } from './provider-brand-icons';
 
-import { PROVIDER_PROFILE_IDS, modelDefinitionOf, resolveProviderProfile, useResolvedModel, profileProtocol, type DiscoveredModel, type ModelDefinition, type ProviderProfileId } from '@/lib/ai/provider-contract';
+import { PROVIDER_PROFILE_IDS, modelDefinitionOf, resolveProviderProfile, useResolvedModel, profileProtocol, type DiscoveredModel, type ModelDefinition, type ProviderProfileId, type VisionBudget } from '@/lib/ai/provider-contract';
 import {
   ProviderModelCatalogEditor,
   type ProviderModelDraft,
@@ -230,20 +230,40 @@ function draftConfig(
   };
 }
 
+function defaultVisionBudget(
+  contextWindow: number,
+  profile?: ProviderProfileId,
+): VisionBudget {
+  return {
+    maxRequestImages: 20,
+    maxRequestImageBytes: profile === 'minimax' ? 10 * 1024 * 1024 : 20 * 1024 * 1024,
+    reservedTokensPerImage: Math.min(4_096, Math.max(1, contextWindow)),
+    imageTokenBudgetPolicy: 'Application admission estimate of 4096 tokens per image after normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits.',
+  };
+}
+
 export function modelDefinitionForSave(
   model: ProviderModelDraft,
   definition: ModelDefinition,
+  profile?: ProviderProfileId,
 ): ModelDefinition {
   const displayName = model.displayName === undefined
     ? definition.displayName
     : model.displayName.trim() || undefined;
   const contextWindow = model.contextWindow ?? definition.contextWindow;
   const maxOutputTokens = model.maxOutputTokens ?? definition.maxOutputTokens;
+  const imageInput = model.imageInput ?? definition.imageInput;
+  const { vision: existingVision, ...baseDefinition } = definition;
+  const vision = imageInput === 'supported'
+    ? (existingVision ?? defaultVisionBudget(contextWindow, profile))
+    : undefined;
   return {
-    ...definition,
+    ...baseDefinition,
     ...(displayName ? { displayName } : { displayName: undefined }),
     contextWindow,
     maxOutputTokens,
+    imageInput,
+    ...(vision ? { vision } : {}),
     ...((model.requestOutputTokens ?? definition.requestOutputTokens) === undefined ? {} : {
       requestOutputTokens: model.requestOutputTokens ?? definition.requestOutputTokens,
     }),
@@ -624,12 +644,14 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
         const contextWindow = model.contextWindow ?? model.definition?.contextWindow;
         const maxOutputTokens = model.maxOutputTokens ?? model.definition?.maxOutputTokens;
         const requestOutputTokens = model.requestOutputTokens ?? model.definition?.requestOutputTokens;
+        const imageInput = model.imageInput ?? model.definition?.imageInput;
         return {
           id: model.id,
           ...(model.displayName ? { displayName: model.displayName } : {}),
           ...(contextWindow === undefined ? {} : { contextWindow }),
           ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
           ...(requestOutputTokens === undefined ? {} : { requestOutputTokens }),
+          ...(imageInput === undefined ? {} : { imageInput }),
         };
       }));
       setDraft((current) => current ? {
@@ -714,21 +736,22 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
             return invoke<ModelDefinition & { modelId: string }>('ai_resolve_model', { provider: modelConfig });
           })()
         : undefined;
+      const profile = resolveProviderProfile(draft);
       const resolvedEntries = modelCatalogMode !== 'explicit'
         ? []
         : await Promise.all(providerModels.map(async (model) => {
             if (model.definition) {
-              return [model.id.trim(), modelDefinitionForSave(model, model.definition)] as const;
+              return [model.id.trim(), modelDefinitionForSave(model, model.definition, profile)] as const;
             }
             const config = draftConfig({ ...draft, model: model.id.trim(), modelDefinition: undefined }, provider?.id);
             const { apiKey: _apiKey, ...modelConfig } = config;
             try {
               const resolved = await invoke<ModelDefinition & { modelId: string }>('ai_resolve_model', { provider: modelConfig });
-              return [model.id.trim(), modelDefinitionForSave(model, modelDefinitionOf(resolved))] as const;
+              return [model.id.trim(), modelDefinitionForSave(model, modelDefinitionOf(resolved), profile)] as const;
             } catch (reason) {
               if (!isUnknownModelFailure(reason)) throw reason;
               const fallback = await invoke<ModelDefinition>('ai_model_declaration_template', { provider: modelConfig });
-              return [model.id.trim(), modelDefinitionForSave(model, fallback)] as const;
+              return [model.id.trim(), modelDefinitionForSave(model, fallback, profile)] as const;
             }
           }));
       const selectedDefinition = modelCatalogMode === 'inherited'
@@ -799,7 +822,7 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
       if (selectedModel) {
         const definition = selectedModel.definition ?? await invokeAiSetupModelDefinition(config);
         if (controller.signal.aborted) return;
-        config.modelDefinition = modelDefinitionForSave(selectedModel, definition);
+        config.modelDefinition = modelDefinitionForSave(selectedModel, definition, config.profile);
       }
       const result = await invokeTestAiConnection(config, controller.signal);
       if (controller.signal.aborted || connectionTest.current !== controller) return;

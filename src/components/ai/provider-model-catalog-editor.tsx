@@ -41,9 +41,10 @@ import {
 } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { StableContent } from '@/components/ui/stable-content';
+import { Switch } from '@/components/ui/switch';
 import { useI18n } from '@/hooks/useI18n';
 import { cn } from '@/lib/utils';
-import { requestOutputTokenBudget, type DiscoveredModel, type ModelDefinition } from '@/lib/ai/provider-contract';
+import { requestOutputTokenBudget, type DiscoveredModel, type ModelDefinition, type Support } from '@/lib/ai/provider-contract';
 
 const MAX_DISCOVERY_SELECTION = 50;
 
@@ -53,6 +54,7 @@ export interface ProviderModelDraft {
   contextWindow?: number;
   maxOutputTokens?: number;
   requestOutputTokens?: number;
+  imageInput?: Support;
   definition?: ModelDefinition;
 }
 
@@ -83,25 +85,31 @@ export function validateProviderModels(models: readonly ProviderModelDraft[]): M
     const contextWindow = model.contextWindow ?? definition?.contextWindow;
     const maxOutputTokens = model.maxOutputTokens ?? definition?.maxOutputTokens;
     const requestOutputTokens = draftRequestOutputBudget(model);
+    const hasExplicitImageOverride = model.imageInput !== undefined;
+    const effectiveImageInput = model.imageInput ?? definition?.imageInput;
+    const visionToValidate = hasExplicitImageOverride
+      ? (effectiveImageInput === 'supported' ? definition?.vision : undefined)
+      : definition?.vision;
     if (
       (contextWindow !== undefined && (!Number.isSafeInteger(contextWindow) || contextWindow <= 0))
       || (maxOutputTokens !== undefined && (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens <= 0))
       || (requestOutputTokens !== undefined && (!Number.isSafeInteger(requestOutputTokens) || requestOutputTokens <= 0
         || (maxOutputTokens !== undefined && requestOutputTokens > maxOutputTokens)))
-      || (definition?.vision !== undefined && (
-        definition.imageInput !== 'supported'
-        || !Number.isSafeInteger(definition.vision.maxRequestImages)
-        || definition.vision.maxRequestImages <= 0
-        || definition.vision.maxRequestImages > 20
-        || !Number.isSafeInteger(definition.vision.maxRequestImageBytes)
-        || definition.vision.maxRequestImageBytes <= 0
-        || definition.vision.maxRequestImageBytes > 20_971_520
-        || !Number.isSafeInteger(definition.vision.reservedTokensPerImage)
-        || definition.vision.reservedTokensPerImage <= 0
-        || (contextWindow !== undefined && definition.vision.reservedTokensPerImage > contextWindow)
-        || !definition.vision.imageTokenBudgetPolicy.trim()
+      || (visionToValidate !== undefined && (
+        effectiveImageInput !== 'supported'
+        || !Number.isSafeInteger(visionToValidate.maxRequestImages)
+        || visionToValidate.maxRequestImages <= 0
+        || visionToValidate.maxRequestImages > 20
+        || !Number.isSafeInteger(visionToValidate.maxRequestImageBytes)
+        || visionToValidate.maxRequestImageBytes <= 0
+        || visionToValidate.maxRequestImageBytes > 20_971_520
+        || !Number.isSafeInteger(visionToValidate.reservedTokensPerImage)
+        || visionToValidate.reservedTokensPerImage <= 0
+        || (contextWindow !== undefined && visionToValidate.reservedTokensPerImage > contextWindow)
+        || !visionToValidate.imageTokenBudgetPolicy.trim()
       ))
-      || (definition !== undefined
+      || (!hasExplicitImageOverride
+        && definition !== undefined
         && (definition.imageInput === 'supported') !== Boolean(definition.vision))
     ) return { kind: 'invalidDefinition', index };
     if (contextWindow !== undefined && requestOutputTokens !== undefined
@@ -235,6 +243,7 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
         ...(candidate.name ? { displayName: candidate.name } : {}),
         ...(candidate.contextWindow ? { contextWindow: candidate.contextWindow } : {}),
         ...(candidate.maxOutputTokens ? { maxOutputTokens: candidate.maxOutputTokens } : {}),
+        ...(candidate.imageInput ? { imageInput: candidate.imageInput } : {}),
         ...(candidate.definition ? { definition: candidate.definition } : {}),
       });
     }
@@ -465,6 +474,31 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
                       })}
                     />
                     <FieldDescription>{t('settings.ai.requestOutputDescription')}</FieldDescription>
+                  </Field>
+                  <Field className="@min-[28rem]/model-row:col-span-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <FieldLabel
+                          htmlFor={`ai-model-image-input-${index}`}
+                          className="cursor-pointer text-foreground"
+                        >
+                          {t('settings.ai.imageSupport')}
+                        </FieldLabel>
+                        <FieldDescription id={`ai-model-image-input-${index}-description`}>
+                          {t('settings.ai.imageSupportDescription')}
+                        </FieldDescription>
+                      </div>
+                      <Switch
+                        id={`ai-model-image-input-${index}`}
+                        size="sm"
+                        checked={(model.imageInput ?? model.definition?.imageInput) === 'supported'}
+                        disabled={disabled}
+                        aria-describedby={`ai-model-image-input-${index}-description`}
+                        onCheckedChange={(checked) => patchModel(index, {
+                          imageInput: checked ? 'supported' : 'unsupported',
+                        })}
+                      />
+                    </div>
                   </Field>
                   {!model.definition && (
                     <Field className="@min-[28rem]/model-row:col-span-2">

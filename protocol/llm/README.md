@@ -61,7 +61,7 @@ Example:
 
 Run `pnpm check:llm:catalog` and `cargo test --manifest-path src-tauri/Cargo.toml llm::catalog_tests --lib`. The Rust fixture test verifies that compact catalog entries still resolve to the complete `ResolvedModel` contract consumed by the UI and runtime.
 
-Custom route `models` and `modelOverrides` remain full `ModelDefinition` values. Unlike trusted built-in entries, they must explicitly carry `compat`; this keeps persisted user declarations self-contained and prevents an absent field from enabling a capability. The provider editor materializes every model before saving: an exact built-in ID inherits its catalog definition, while an uncatalogued ID starts with a 262,144-token context window, 32,768-token output cap, text support, unknown tool support, and no image or reasoning support. Discovered capacities and user edits override those fallbacks in the persisted definition.
+Custom route `models` and `modelOverrides` remain full `ModelDefinition` values. Unlike trusted built-in entries, they must explicitly carry `compat`; this keeps persisted user declarations self-contained and prevents an absent field from enabling a capability. The provider editor materializes every model before saving: an exact built-in ID inherits its catalog definition, while an uncatalogued ID starts with a 262,144-token context window, 32,768-token output cap, text support, unknown tool support, and no image or reasoning support. Discovered capacities, explicitly reported image-input metadata, and user edits (including toggling image input, which attaches or removes the conservative default `vision` budget) override those fallbacks in the persisted definition.
 
 The `openrouter` profile intentionally has no static models. Its catalog changes independently of ShellSpan releases, so the provider editor reads `GET /api/v1/models`, excludes entries carrying an `expiration_date`, retains each exact model slug, and adopts OpenRouter's capacities, tool parameters, reasoning-effort support, and input modalities into a complete persisted definition.
 
@@ -70,7 +70,9 @@ The `openrouter` profile intentionally has no static models. Its catalog changes
 Model discovery requests the configured endpoint (including curated providers)
 and merges its exact IDs with the built-in catalog. Built-in definitions win for
 duplicate IDs so an ID-only response cannot erase reviewed capabilities. New
-IDs retain reported capacities without inheriting another model's capabilities.
+IDs retain reported capacities and explicit image-input metadata (such as
+`input_modalities` containing `"image"` or `capabilities.vision: true`) without
+inheriting another model's capabilities or inferring capabilities from model IDs.
 An empty listing preserves built-ins. Network, HTTP, parsing and 15-second
 timeout failures fall back to built-ins when available; routes without a built-in
 catalog return the error. Discovery only produces candidates: manual addition,

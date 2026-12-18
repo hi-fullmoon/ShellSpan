@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildProviderRequestEndpoint,
+  modelDefinitionForSave,
   ProviderSetupDialog,
 } from '../provider-setup-dialog';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
@@ -1077,6 +1078,116 @@ describe('ProviderSetupDialog', () => {
 
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('saves user-enabled image input with a valid default vision budget for custom models', async () => {
+    const user = userEvent.setup();
+    const provider = {
+      id: 'custom-minimax-gateway',
+      preset: 'custom' as const,
+      profile: 'generic' as const,
+      name: 'Gateway',
+      kind: 'openAiCompatible' as const,
+      baseUrl: 'https://gateway.example.com/v1',
+      model: 'MiniMax/MiniMax-M4',
+      requiresApiKey: false,
+    };
+    useAiSettingsStore.setState({ providers: [provider], defaultProviderId: provider.id });
+    const fallbackDefinition = {
+      contextWindow: 262_144,
+      maxOutputTokens: 32_768,
+      toolCalling: 'unknown' as const,
+      textInput: 'supported' as const,
+      imageInput: 'unsupported' as const,
+      reasoning: [],
+      compat: {
+        protocol: 'openAiCompatible' as const,
+        cumulativeStream: false,
+        supportsStreamUsage: true,
+        nativeReasoning: false,
+        splitReasoning: false,
+        replayReasoningContent: false,
+        thinkTagFallback: false,
+        parallelToolCalls: true,
+        strictSchema: false,
+        preservesReasoningAcrossTurns: false,
+        reasoningEncoding: 'none' as const,
+        clearThinking: false,
+        defaultThinking: false,
+      },
+    };
+    mocks.resolveModel.mockImplementation(async (command: string) => {
+      if (command === 'ai_resolve_model') throw new Error('UNKNOWN_MODEL: declare capacities and capabilities for generic/MiniMax/MiniMax-M4');
+      if (command === 'ai_model_declaration_template') return fallbackDefinition;
+      return undefined;
+    });
+
+    render(<ProviderSetupDialog open provider={provider} onOpenChange={vi.fn()} onSaved={vi.fn()} />);
+
+    await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:1' }));
+    const imageSwitch = screen.getByRole('switch', { name: 'settings.ai.imageSupport' });
+    expect(imageSwitch).not.toBeChecked();
+    await user.click(imageSwitch);
+    expect(imageSwitch).toBeChecked();
+
+    await user.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      const saved = useAiSettingsStore.getState().providers.find((item) => item.id === provider.id);
+      expect(saved?.modelDefinition?.imageInput).toBe('supported');
+      expect(saved?.modelDefinition?.vision).toEqual({
+        maxRequestImages: 20,
+        maxRequestImageBytes: 20 * 1024 * 1024,
+        reservedTokensPerImage: 4_096,
+        imageTokenBudgetPolicy: expect.any(String),
+      });
+    });
+  });
+
+  it('synthesizes profile-aware vision budgets on enable and clears vision on disable in modelDefinitionForSave', () => {
+    const baseDefinition = {
+      contextWindow: 2_048,
+      maxOutputTokens: 512,
+      toolCalling: 'supported' as const,
+      textInput: 'supported' as const,
+      imageInput: 'unsupported' as const,
+      reasoning: [],
+      compat: {
+        protocol: 'openAiCompatible' as const,
+        cumulativeStream: false,
+        supportsStreamUsage: true,
+        nativeReasoning: false,
+        splitReasoning: false,
+        replayReasoningContent: false,
+        thinkTagFallback: false,
+        parallelToolCalls: true,
+        strictSchema: false,
+        preservesReasoningAcrossTurns: false,
+        reasoningEncoding: 'none' as const,
+        clearThinking: false,
+        defaultThinking: false,
+      },
+    };
+
+    const enabledMinimax = modelDefinitionForSave(
+      { id: 'MiniMax/MiniMax-M4', imageInput: 'supported' },
+      baseDefinition,
+      'minimax',
+    );
+    expect(enabledMinimax.imageInput).toBe('supported');
+    expect(enabledMinimax.vision).toEqual({
+      maxRequestImages: 20,
+      maxRequestImageBytes: 10 * 1024 * 1024,
+      reservedTokensPerImage: 2_048,
+      imageTokenBudgetPolicy: expect.any(String),
+    });
+
+    const disabled = modelDefinitionForSave(
+      { id: 'MiniMax/MiniMax-M4', imageInput: 'unsupported' },
+      enabledMinimax,
+      'minimax',
+    );
+    expect(disabled.imageInput).toBe('unsupported');
+    expect(disabled.vision).toBeUndefined();
   });
 });
 

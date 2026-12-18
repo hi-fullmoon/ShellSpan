@@ -19,6 +19,8 @@ pub(crate) struct DiscoveredModel {
     #[serde(skip_serializing_if = "Option::is_none")]
     max_output_tokens: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    image_input: Option<Support>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     definition: Option<ModelDefinition>,
 }
 
@@ -40,6 +42,47 @@ fn optional_count(item: &Value, fields: &[&str]) -> Option<u64> {
 
 fn has_string(items: &[Value], expected: &str) -> bool {
     items.iter().any(|value| value.as_str() == Some(expected))
+}
+
+fn has_string_ignore_ascii_case(items: &[Value], expected: &str) -> bool {
+    items.iter().any(|value| {
+        value
+            .as_str()
+            .is_some_and(|item| item.eq_ignore_ascii_case(expected))
+    })
+}
+
+fn optional_image_input(item: &Value) -> Option<Support> {
+    let modality_arrays = [
+        item.get("architecture")
+            .and_then(|architecture| architecture.get("input_modalities")),
+        item.get("input_modalities"),
+        item.get("modalities")
+            .and_then(|modalities| modalities.get("input")),
+    ];
+    if modality_arrays
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_array)
+        .any(|modalities| has_string_ignore_ascii_case(modalities, "image"))
+    {
+        return Some(Support::Supported);
+    }
+    let vision_flags = [
+        item.get("capabilities")
+            .and_then(|capabilities| capabilities.get("vision")),
+        item.get("capabilities")
+            .and_then(|capabilities| capabilities.get("image_input")),
+        item.get("supports_vision"),
+    ];
+    if vision_flags
+        .into_iter()
+        .flatten()
+        .any(|flag| flag.as_bool() == Some(true))
+    {
+        return Some(Support::Supported);
+    }
+    None
 }
 
 fn openrouter_definition(
@@ -138,11 +181,17 @@ fn discovered(
     });
     let definition =
         openrouter_definition(provider, item, &name, context_window, max_output_tokens);
+    let image_input = if definition.is_some() {
+        None
+    } else {
+        optional_image_input(item)
+    };
     Some(DiscoveredModel {
         id: id.to_string(),
         name,
         context_window,
         max_output_tokens,
+        image_input,
         definition,
     })
 }
@@ -163,6 +212,7 @@ pub(crate) fn catalog_models(
                         name: definition.display_name.clone(),
                         context_window: Some(definition.context_window),
                         max_output_tokens: Some(definition.max_output_tokens),
+                        image_input: None,
                         definition: Some(definition),
                     })
                     .collect(),
@@ -500,6 +550,7 @@ mod tests {
                     name: None,
                     context_window: None,
                     max_output_tokens: None,
+                    image_input: None,
                     definition: None,
                 },
                 DiscoveredModel {
@@ -507,6 +558,7 @@ mod tests {
                     name: Some("Claude Sonnet".into()),
                     context_window: Some(1_000_000),
                     max_output_tokens: Some(128_000),
+                    image_input: None,
                     definition: None,
                 },
             ],
@@ -518,5 +570,80 @@ mod tests {
         assert!(lower.contains("x-api-key: stage-e-secret"));
         assert!(lower.contains("anthropic-version: 2023-06-01"));
         assert!(!lower.contains("authorization:"));
+    }
+
+    #[test]
+    fn compatible_discovery_extracts_explicit_image_input_metadata_without_guessing() {
+        let provider = AiProviderConfig {
+            model_definition: None,
+            retry_policy: None,
+            profile: "generic".into(),
+            id: "gateway".into(),
+            kind: AiProviderKind::OpenAiCompatible,
+            base_url: "https://gateway.example.com/v1".into(),
+            model: "MiniMax/MiniMax-M4".into(),
+            reasoning_effort: None,
+            requires_api_key: true,
+            api_key: None,
+        };
+
+        for (item, expected) in [
+            (
+                serde_json::json!({
+                    "id": "MiniMax/MiniMax-M4",
+                    "architecture": { "input_modalities": ["text", "image"] }
+                }),
+                Some(Support::Supported),
+            ),
+            (
+                serde_json::json!({
+                    "id": "gateway/upper-case",
+                    "input_modalities": ["text", "IMAGE"]
+                }),
+                Some(Support::Supported),
+            ),
+            (
+                serde_json::json!({
+                    "id": "gateway/modalities-object",
+                    "modalities": { "input": ["text", "image"] }
+                }),
+                Some(Support::Supported),
+            ),
+            (
+                serde_json::json!({
+                    "id": "gateway/capabilities-vision",
+                    "capabilities": { "vision": true }
+                }),
+                Some(Support::Supported),
+            ),
+            (
+                serde_json::json!({
+                    "id": "gateway/capabilities-image-input",
+                    "capabilities": { "image_input": true }
+                }),
+                Some(Support::Supported),
+            ),
+            (
+                serde_json::json!({
+                    "id": "gateway/supports-vision",
+                    "supports_vision": true
+                }),
+                Some(Support::Supported),
+            ),
+            (
+                serde_json::json!({
+                    "id": "gateway/text-only-vision-name",
+                    "architecture": { "input_modalities": ["text"] },
+                    "capabilities": { "vision": false },
+                    "supports_vision": false
+                }),
+                None,
+            ),
+            (serde_json::json!({ "id": "MiniMax/MiniMax-M4" }), None),
+        ] {
+            let model = discovered(&provider, &item, "id").unwrap();
+            assert_eq!(model.image_input, expected, "{item}");
+            assert!(model.definition.is_none());
+        }
     }
 }

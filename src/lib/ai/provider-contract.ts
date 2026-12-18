@@ -32,6 +32,7 @@ export interface DiscoveredModel {
   name?: string;
   contextWindow?: number;
   maxOutputTokens?: number;
+  imageInput?: Support;
   definition?: ModelDefinition;
 }
 
