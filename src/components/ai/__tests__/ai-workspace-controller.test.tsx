@@ -3331,4 +3331,230 @@ describe('Queue mutation controller', () => {
     expect(result.current.agentUnavailableReason).toBeNull();
     expect(result.current.composer.draft).toBe('Continue investigating');
   });
+
+  it('stays on a new conversation and preserves unsent draft when reconnecting a terminal with prior history', async () => {
+    useTerminalStore.setState({
+      activeSessionId: 'terminal-old',
+      sessions: [{
+        sessionId: 'terminal-old',
+        title: 'Remote',
+        host: '8.216.9.10',
+        port: 22,
+        username: 'root',
+        profileId: 'p-remote',
+        status: 'connected',
+      }],
+    });
+    const base = runningAgentView('agent-recent', 'terminal-old');
+    if (base.snapshot.kind !== 'agent') throw new Error('Agent fixture required');
+    const recent: AiSessionView = {
+      ...base,
+      status: 'idle',
+      summary: { ...base.summary, status: 'idle', targetId: 'terminal-terminal-old' },
+      snapshot: {
+        kind: 'agent',
+        value: {
+          ...base.snapshot.value,
+          status: 'idle',
+          ended: false,
+          header: {
+            ...base.snapshot.value.header,
+            target: {
+              kind: 'remote',
+              targetId: 'terminal-terminal-old',
+              sessionId: 'terminal-old',
+              profileId: 'p-remote',
+              host: '8.216.9.10',
+              port: 22,
+              username: 'root',
+            },
+          },
+        },
+      },
+    };
+    const list = vi.fn(async (query?: { targetId?: string }) => ({
+      sessions: query?.targetId === 'terminal-terminal-old' ? [recent.summary] : [],
+    }));
+    const open = vi.fn(async () => recent);
+    const reconnectTerminal = vi.fn();
+    const agent = adapter({ list, open, reconnectTerminal });
+
+    const { result } = renderHook(() => useAiSessionController({ scope: 'terminal', adapter: agent }));
+    await waitFor(() => expect(result.current.view?.summary.id).toBe('agent-recent'));
+
+    // Start a new conversation on the current terminal before reconnecting it.
+    act(() => result.current.newSession());
+    expect(result.current.view).toBeNull();
+    expect(result.current.composer.sessionId).toBeNull();
+    list.mockClear();
+    open.mockClear();
+
+    act(() => {
+      useTerminalStore.setState({
+        activeSessionId: 'terminal-new',
+        sessions: [{
+          sessionId: 'terminal-new',
+          replacesSessionId: 'terminal-old',
+          replacedSessionIds: ['terminal-old'],
+          brokerReplacedSessionIds: ['terminal-old'],
+          title: 'Remote',
+          host: '8.216.9.10',
+          port: 22,
+          username: 'root',
+          profileId: 'p-remote',
+          status: 'connected',
+          integrationState: 'ready',
+          promptReady: true,
+        }],
+      });
+    });
+
+    await waitFor(() => expect(result.current.canStartAgent).toBe(true));
+    expect(result.current.view).toBeNull();
+    expect(result.current.composer.sessionId).toBeNull();
+    expect(list).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(reconnectTerminal).not.toHaveBeenCalled();
+
+    // Typing a draft in the new conversation and reconnecting again preserves the draft.
+    act(() => result.current.setDraft('check service status'));
+    act(() => {
+      useTerminalStore.setState({
+        activeSessionId: 'terminal-newer',
+        sessions: [{
+          sessionId: 'terminal-newer',
+          replacesSessionId: 'terminal-new',
+          replacedSessionIds: ['terminal-old', 'terminal-new'],
+          brokerReplacedSessionIds: ['terminal-old', 'terminal-new'],
+          title: 'Remote',
+          host: '8.216.9.10',
+          port: 22,
+          username: 'root',
+          profileId: 'p-remote',
+          status: 'connected',
+          integrationState: 'ready',
+          promptReady: true,
+        }],
+      });
+    });
+
+    await waitFor(() => expect(result.current.composer.draft).toBe('check service status'));
+    expect(result.current.view).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+    expect(reconnectTerminal).not.toHaveBeenCalled();
+  });
+
+  it('keeps a background-reconnected tab on new conversation after switching away and back, while fresh mounts still restore predecessor history', async () => {
+    useTerminalStore.setState({
+      activeSessionId: 'terminal-a',
+      sessions: [
+        { sessionId: 'terminal-a', title: 'host-a', host: 'a.test', port: 22, username: 'root', profileId: 'p-a', status: 'connected' },
+        { sessionId: 'terminal-b', title: 'host-b', host: 'b.test', port: 22, username: 'root', profileId: 'p-b', status: 'connected' },
+      ],
+    });
+    const baseA = runningAgentView('agent-a', 'terminal-a');
+    if (baseA.snapshot.kind !== 'agent') throw new Error('Agent fixture required');
+    const viewA: AiSessionView = {
+      ...baseA,
+      status: 'idle',
+      summary: { ...baseA.summary, status: 'idle', targetId: 'terminal-terminal-a' },
+      snapshot: {
+        kind: 'agent',
+        value: {
+          ...baseA.snapshot.value,
+          status: 'idle',
+          ended: false,
+          header: {
+            ...baseA.snapshot.value.header,
+            target: {
+              kind: 'remote',
+              targetId: 'terminal-terminal-a',
+              sessionId: 'terminal-a',
+              profileId: 'p-a',
+              host: 'a.test',
+              port: 22,
+              username: 'root',
+            },
+          },
+        },
+      },
+    };
+    const list = vi.fn(async (query?: { targetId?: string }) => ({
+      sessions: query?.targetId === 'terminal-terminal-a' ? [viewA.summary] : [],
+    }));
+    const open = vi.fn(async () => viewA);
+    const agent = adapter({ list, open });
+
+    const { result, unmount } = renderHook(() => useAiSessionController({ scope: 'terminal', adapter: agent }));
+    await waitFor(() => expect(result.current.view?.summary.id).toBe('agent-a'));
+
+    // Start a new conversation (with empty draft) on terminal-a, switch to terminal-b, reconnect terminal-a in background, then switch back.
+    act(() => result.current.newSession());
+    act(() => useTerminalStore.getState().setActiveSession('terminal-b'));
+    await waitFor(() => expect(result.current.view).toBeNull());
+
+    list.mockClear();
+    open.mockClear();
+    act(() => {
+      useTerminalStore.setState({
+        activeSessionId: 'terminal-b',
+        sessions: [
+          {
+            sessionId: 'terminal-a-reconnected',
+            replacesSessionId: 'terminal-a',
+            replacedSessionIds: ['terminal-a'],
+            title: 'host-a',
+            host: 'a.test',
+            port: 22,
+            username: 'root',
+            profileId: 'p-a',
+            status: 'connected',
+          },
+          { sessionId: 'terminal-b', title: 'host-b', host: 'b.test', port: 22, username: 'root', profileId: 'p-b', status: 'connected' },
+        ],
+      });
+    });
+
+    act(() => useTerminalStore.getState().setActiveSession('terminal-a-reconnected'));
+    await waitFor(() => expect(result.current.canStartAgent).toBe(true));
+    expect(result.current.view).toBeNull();
+    expect(result.current.composer.draft).toBe('');
+    expect(list).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+
+    // Also verify draft migration when switching away and back across a background reconnect.
+    act(() => result.current.setDraft('fresh prompt for host-a'));
+    act(() => useTerminalStore.getState().setActiveSession('terminal-b'));
+    await waitFor(() => expect(result.current.composer.draft).toBe(''));
+    act(() => {
+      useTerminalStore.setState({
+        activeSessionId: 'terminal-b',
+        sessions: [
+          {
+            sessionId: 'terminal-a-reconnected-2',
+            replacesSessionId: 'terminal-a-reconnected',
+            replacedSessionIds: ['terminal-a', 'terminal-a-reconnected'],
+            title: 'host-a',
+            host: 'a.test',
+            port: 22,
+            username: 'root',
+            profileId: 'p-a',
+            status: 'connected',
+          },
+          { sessionId: 'terminal-b', title: 'host-b', host: 'b.test', port: 22, username: 'root', profileId: 'p-b', status: 'connected' },
+        ],
+      });
+    });
+    act(() => useTerminalStore.getState().setActiveSession('terminal-a-reconnected-2'));
+    await waitFor(() => expect(result.current.composer.draft).toBe('fresh prompt for host-a'));
+    expect(result.current.view).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+    unmount();
+
+    // A panel that was closed during reconnect (with no unsent new-conversation draft) still restores predecessor history on mount.
+    useAiDraftStore.getState().saveDraft('new:agent:terminal:terminal-a-reconnected-2', '');
+    const fresh = renderHook(() => useAiSessionController({ scope: 'terminal', adapter: agent }));
+    await waitFor(() => expect(fresh.result.current.view?.summary.id).toBe('agent-a'));
+    fresh.unmount();
+  });
 });

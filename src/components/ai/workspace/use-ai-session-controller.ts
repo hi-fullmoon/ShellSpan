@@ -1371,9 +1371,34 @@ export function useAiSessionController({
         if (oldest !== undefined) workspaceVisits.current.delete(oldest);
       }
     }
-    const visit = workspaceVisits.current.get(workspaceScopeKey);
+    let visit = workspaceVisits.current.get(workspaceScopeKey);
+    let predecessorTerminalId: string | null = null;
     if (visit) {
       workspaceVisits.current.delete(workspaceScopeKey);
+    } else if (
+      scope === 'terminal'
+      && !focusMode
+      && activeTerminal
+      && (activeTerminal.replacesSessionId || activeTerminal.replacedSessionIds?.length)
+    ) {
+      const predecessors = [
+        ...new Set([
+          ...(activeTerminal.replacesSessionId ? [activeTerminal.replacesSessionId] : []),
+          ...(activeTerminal.replacedSessionIds ?? []).slice().reverse(),
+        ]),
+      ];
+      for (const predecessor of predecessors) {
+        const predecessorKey = `agent:terminal:${predecessor}`;
+        const predecessorVisit = workspaceVisits.current.get(predecessorKey);
+        if (predecessorVisit) {
+          workspaceVisits.current.delete(predecessorKey);
+          visit = predecessorVisit;
+          predecessorTerminalId = predecessor;
+          break;
+        }
+      }
+    }
+    if (visit) {
       automaticRestore.current.eligible = visit.eligible;
     }
     const pendingCrossOpen = pendingCrossTerminalOpenRef.current?.workspaceKey === workspaceScopeKey
@@ -1392,6 +1417,20 @@ export function useAiSessionController({
       ?? (restoredSessionId === visit?.summary?.id
         ? visit?.summary
         : restoredSessionId ? adapter.peek?.(restoredSessionId)?.summary : undefined);
+    if (predecessorTerminalId && !pendingCrossOpen && !restoredSessionId && activeTerminal) {
+      saveCurrentDraft();
+      const oldDraftKey = `new:agent:terminal:${predecessorTerminalId}`;
+      const newDraftKey = `new:agent:terminal:${activeTerminal.sessionId}`;
+      const draftStore = useAiDraftStore.getState();
+      const oldDraft = draftStore.drafts[oldDraftKey];
+      if (oldDraft && !draftStore.drafts[newDraftKey]) {
+        draftStore.saveDraft(newDraftKey, oldDraft);
+        draftStore.saveDraft(oldDraftKey, '');
+        if (draftOwnerRef.current === oldDraftKey) {
+          draftOwnerRef.current = newDraftKey;
+        }
+      }
+    }
     resetComposer(restoredSummary ?? undefined, !pendingCrossOpen, restoredSessionId);
     appliedRestore.current = automaticRestore.current;
     sessionListRequestRef.current++;
@@ -1417,7 +1456,7 @@ export function useAiSessionController({
           route: { kind: 'conversation', sessionId: pendingCrossOpen.summary.id },
         }
       : visit?.navigation ?? createAiWorkspaceNavigationState());
-  }, [activeTerminal?.sessionId, adapter, claimWorkspace, focusMode, initialFocusSessionId, resetComposer, scope, submissionMemory, workspaceScopeKey]);
+  }, [activeTerminal?.sessionId, adapter, claimWorkspace, focusMode, initialFocusSessionId, resetComposer, saveCurrentDraft, scope, submissionMemory, workspaceScopeKey]);
 
   useEffect(() => {
     // Wait for the old workspace's state to clear before choosing its successor.
