@@ -55,6 +55,7 @@ const ALLOWED_SETTINGS_SECTIONS: &[&str] = &[
     "terminal",
     "sftp",
     "ai",
+    "storage",
     "shortcuts",
     "experimental",
     "feedback",

@@ -6,6 +6,7 @@ import {
   DownloadIcon,
   FolderOpenIcon,
   FolderSyncIcon,
+  HardDriveIcon,
   InfoIcon,
   KeyboardIcon,
   LogsIcon,
@@ -136,6 +137,7 @@ const SETTINGS: Array<{ id: SettingsSection; icon: React.ElementType }> = [
   { id: 'terminal', icon: SquareTerminalIcon },
   { id: 'sftp', icon: FolderSyncIcon },
   { id: 'ai', icon: BotIcon },
+  { id: 'storage', icon: HardDriveIcon },
   { id: 'shortcuts', icon: KeyboardIcon },
 ];
 

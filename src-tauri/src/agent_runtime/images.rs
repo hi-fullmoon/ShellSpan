@@ -678,22 +678,83 @@ impl ImageStore {
             .collect())
     }
 
-    pub(crate) fn cleanup_unreferenced(&self, referenced: &HashSet<String>) -> Result<(), String> {
-        for entry in fs::read_dir(self.root()?).map_err(image_error)? {
+    pub(crate) fn inspect_storage(
+        &self,
+        referenced: &HashSet<String>,
+    ) -> Result<(u64, usize, u64, usize), String> {
+        let Ok(root) = self.root() else {
+            return Ok((0, 0, 0, 0));
+        };
+        if !root.exists() {
+            return Ok((0, 0, 0, 0));
+        }
+        let mut total_bytes = 0_u64;
+        let mut total_count = 0_usize;
+        let mut reclaimable_bytes = 0_u64;
+        let mut reclaimable_count = 0_usize;
+        for entry in fs::read_dir(root).map_err(image_error)? {
             let entry = entry.map_err(image_error)?;
             let name = entry.file_name();
             let Some(hash) = name.to_str() else { continue };
+            let Ok(metadata) = fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if metadata.file_type().is_symlink() || !metadata.is_file() {
+                continue;
+            }
+            let size = metadata.len();
+            total_bytes = total_bytes.saturating_add(size);
+            total_count = total_count.saturating_add(1);
             if hash.len() == 64
                 && hash
                     .bytes()
                     .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
                 && !referenced.contains(hash)
-                && entry.file_type().map_err(image_error)?.is_file()
             {
-                fs::remove_file(entry.path()).map_err(image_error)?;
+                reclaimable_bytes = reclaimable_bytes.saturating_add(size);
+                reclaimable_count = reclaimable_count.saturating_add(1);
             }
         }
+        Ok((
+            total_bytes,
+            total_count,
+            reclaimable_bytes,
+            reclaimable_count,
+        ))
+    }
+
+    pub(crate) fn cleanup_unreferenced(&self, referenced: &HashSet<String>) -> Result<(), String> {
+        let _ = self.cleanup_unreferenced_with_stats(referenced)?;
         Ok(())
+    }
+
+    pub(crate) fn cleanup_unreferenced_with_stats(
+        &self,
+        referenced: &HashSet<String>,
+    ) -> Result<(usize, u64), String> {
+        let mut removed = 0_usize;
+        let mut freed_bytes = 0_u64;
+        for entry in fs::read_dir(self.root()?).map_err(image_error)? {
+            let entry = entry.map_err(image_error)?;
+            let name = entry.file_name();
+            let Some(hash) = name.to_str() else { continue };
+            let path = entry.path();
+            let metadata = fs::symlink_metadata(&path).map_err(image_error)?;
+            if hash.len() == 64
+                && hash
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+                && !referenced.contains(hash)
+                && !metadata.file_type().is_symlink()
+                && metadata.is_file()
+            {
+                let size = metadata.len();
+                fs::remove_file(&path).map_err(image_error)?;
+                removed = removed.saturating_add(1);
+                freed_bytes = freed_bytes.saturating_add(size);
+            }
+        }
+        Ok((removed, freed_bytes))
     }
     pub(crate) fn read(&self, reference: &ImageRef) -> Result<Vec<u8>, String> {
         reference.validate()?;

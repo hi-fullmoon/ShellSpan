@@ -256,6 +256,7 @@ impl AgentRuntimeBuilder {
             compactions,
             native_slot: self.native_slot,
             native_engine: self.native_engine,
+            scratch: Arc::new(Mutex::new(None)),
             driver_config: self.driver_config,
             subagents,
         }
@@ -283,6 +284,7 @@ pub(crate) struct AgentRuntime {
     compactions: AgentCompactionManager,
     native_slot: Option<NativeToolRuntimeSlot>,
     native_engine: Arc<NativeToolEngine>,
+    scratch: Arc<Mutex<Option<super::scratch::ScratchStore>>>,
     driver_config: AgentDriverConfig,
     subagents: Arc<SubAgentManager>,
 }
@@ -926,10 +928,14 @@ impl AgentRuntime {
                 }
             }))?;
         if let Some(slot) = &self.native_slot {
-            slot.install(Arc::new(NativeToolAdapter::new(
+            let adapter = Arc::new(NativeToolAdapter::new(
                 app,
                 Arc::clone(&self.native_engine),
-            )?))?;
+            )?);
+            if let Ok(mut guard) = self.scratch.lock() {
+                *guard = Some(adapter.scratch_store());
+            }
+            slot.install(adapter)?;
         }
         Ok(())
     }
@@ -3487,6 +3493,154 @@ impl AgentRuntime {
                 crate::redaction::redact_sensitive_text(&error)
             );
         }
+    }
+
+    pub(crate) fn referenced_artifact_keys(&self) -> Result<HashSet<(String, String)>, String> {
+        let mut referenced = HashSet::new();
+        for session_id in self.sessions.session_ids()? {
+            let active_replay_artifacts = self.sessions.active_replay_artifact_ids(&session_id)?;
+            for event in self.sessions.all_events(&session_id)? {
+                match &event.payload {
+                    super::AgentSessionEventPayload::ContextArtifact {
+                        artifact_id,
+                        size_bytes: Some(_),
+                        media_type: Some(_),
+                        sha256: Some(_),
+                        sensitivity: Some(_),
+                        ..
+                    } => {
+                        referenced.insert((session_id.clone(), artifact_id.clone()));
+                    }
+                    super::AgentSessionEventPayload::AssistantMessage {
+                        replay:
+                            Some(super::AgentStoredReplay::Artifact(super::AgentReplayArtifact {
+                                artifact,
+                                ..
+                            })),
+                        ..
+                    } if active_replay_artifacts.contains(&artifact.artifact_id) => {
+                        referenced.insert((session_id.clone(), artifact.artifact_id.clone()));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(referenced)
+    }
+
+    pub(crate) fn active_session_ids(&self) -> Result<HashSet<String>, String> {
+        let mut active = HashSet::new();
+        for session_id in self.sessions.session_ids()? {
+            let snapshot = self.sessions.snapshot(&session_id)?;
+            if !snapshot.archived && !snapshot.ended && !snapshot.status.is_terminal() {
+                active.insert(session_id);
+            }
+        }
+        if let Ok(restoring) = self.restoring_checkpoints.lock() {
+            active.extend(restoring.iter().cloned());
+        }
+        Ok(active)
+    }
+
+    pub(crate) fn session_storage_counts(&self) -> Result<(usize, usize), String> {
+        let mut total = 0_usize;
+        let mut archived = 0_usize;
+        for session_id in self.sessions.session_ids()? {
+            total = total.saturating_add(1);
+            if self.sessions.snapshot(&session_id)?.archived {
+                archived = archived.saturating_add(1);
+            }
+        }
+        Ok((total, archived))
+    }
+
+    pub(crate) fn inspect_runtime_cache_storage(&self) -> Result<(u64, usize, u64, usize), String> {
+        let referenced_artifacts = self.referenced_artifact_keys()?;
+        let (art_total, art_count, art_reclaim, art_reclaim_count) =
+            self.artifacts.inspect_storage(&referenced_artifacts)?;
+
+        let referenced_images = self.sessions.referenced_image_hashes()?;
+        let (img_total, img_count, img_reclaim, img_reclaim_count) =
+            self.models.images.inspect_storage(&referenced_images)?;
+
+        let active_sessions = self.active_session_ids()?;
+        let (cp_total, cp_count, cp_reclaim, cp_reclaim_count) = self
+            .native_engine
+            .inspect_reclaimable_checkpoints(&active_sessions)?;
+
+        Ok((
+            art_total.saturating_add(img_total).saturating_add(cp_total),
+            art_count.saturating_add(img_count).saturating_add(cp_count),
+            art_reclaim
+                .saturating_add(img_reclaim)
+                .saturating_add(cp_reclaim),
+            art_reclaim_count
+                .saturating_add(img_reclaim_count)
+                .saturating_add(cp_reclaim_count),
+        ))
+    }
+
+    pub(crate) fn cleanup_runtime_cache(&self) -> Result<(usize, u64), String> {
+        let referenced_artifacts = self.referenced_artifact_keys()?;
+        let (art_removed, art_freed) = self
+            .artifacts
+            .cleanup_unreferenced_immediate(&referenced_artifacts)?;
+
+        let (img_removed, img_freed) = {
+            let _blobs = self.models.images.lock_blobs()?;
+            let referenced_images = self.sessions.referenced_image_hashes()?;
+            self.models
+                .images
+                .cleanup_unreferenced_with_stats(&referenced_images)?
+        };
+
+        let active_sessions = self.active_session_ids()?;
+        let (cp_removed, cp_freed) = self
+            .native_engine
+            .cleanup_reclaimable_checkpoints(&active_sessions)?;
+
+        Ok((
+            art_removed
+                .saturating_add(img_removed)
+                .saturating_add(cp_removed),
+            art_freed.saturating_add(img_freed).saturating_add(cp_freed),
+        ))
+    }
+
+    pub(crate) fn inspect_agent_temp_storage(&self) -> Result<(u64, usize, u64, usize), String> {
+        let scratch = self
+            .scratch
+            .lock()
+            .map_err(|_| "Agent scratch store lock unavailable".to_string())?
+            .clone();
+        match scratch {
+            Some(store) => store.inspect_local_storage(),
+            None => Ok((0, 0, 0, 0)),
+        }
+    }
+
+    pub(crate) fn cleanup_agent_temp_storage(&self) -> Result<(usize, u64, usize), String> {
+        let scratch = self
+            .scratch
+            .lock()
+            .map_err(|_| "Agent scratch store lock unavailable".to_string())?
+            .clone();
+        match scratch {
+            Some(store) => store.cleanup_local_reclaimable_now(Some(&self.native_engine)),
+            None => Ok((0, 0, 0)),
+        }
+    }
+
+    pub(crate) fn settled_terminal_submission_stats(&self) -> Result<(usize, u64), String> {
+        self.native_engine
+            .terminal_broker()
+            .settled_submission_stats()
+    }
+
+    pub(crate) fn prune_settled_terminal_submissions(&self) -> Result<(usize, u64), String> {
+        self.native_engine
+            .terminal_broker()
+            .prune_settled_submissions()
     }
 
     pub(crate) fn events(

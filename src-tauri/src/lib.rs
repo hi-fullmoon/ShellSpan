@@ -39,6 +39,7 @@ mod session;
 mod sftp_orphans;
 mod sftp_pool;
 mod storage_layout;
+mod storage_maintenance;
 mod storage_migration;
 mod sudo_policy;
 pub mod terminal_broker;
@@ -729,6 +730,9 @@ pub fn run() {
             commands::pick_local_folder,
             commands::open_path,
             commands::reveal_path,
+            storage_maintenance::storage_get_overview,
+            storage_maintenance::storage_cleanup,
+            storage_maintenance::storage_open_data_dir,
             ai_file_actions::inspect_local_path,
             ai_file_actions::inspect_remote_path,
             ai_file_actions::list_local_file_apps,

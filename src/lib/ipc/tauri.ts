@@ -1675,6 +1675,76 @@ export async function invokeCleanupSandboxWorkspaces(): Promise<SandboxCleanupRe
   return invokeLogged<SandboxCleanupReport>('agent_runtime_cleanup_sandbox_workspaces');
 }
 
+export type StorageCleanupCategory =
+  | 'remoteOpenCache'
+  | 'tempFiles'
+  | 'logs'
+  | 'agentRuntimeCache'
+  | 'sandboxWorkspaces'
+  | 'databaseMaintenance';
+
+export interface StorageCategoryStats {
+  readonly id: StorageCleanupCategory;
+  readonly totalBytes: number;
+  readonly reclaimableBytes: number;
+  readonly itemCount: number;
+  readonly reclaimableCount: number;
+  readonly supported: boolean;
+}
+
+export interface StorageOverview {
+  readonly dataDir: string;
+  readonly totalBytes: number;
+  readonly reclaimableBytes: number;
+  readonly categories: readonly StorageCategoryStats[];
+  readonly aiSessionsBytes: number;
+  readonly aiSessionsCount: number;
+  readonly aiArchivedSessionsCount: number;
+  readonly coreDataBytes: number;
+}
+
+export interface StorageCleanupCategoryReport {
+  readonly category: StorageCleanupCategory;
+  readonly removedCount: number;
+  readonly freedBytes: number;
+  readonly skippedCount: number;
+  readonly failedCount: number;
+}
+
+export interface StorageCleanupReport {
+  readonly freedBytes: number;
+  readonly removedCount: number;
+  readonly skippedCount: number;
+  readonly failedCount: number;
+  readonly results: readonly StorageCleanupCategoryReport[];
+}
+
+export async function invokeGetStorageOverview(): Promise<StorageOverview> {
+  if (!isTauriRuntime()) {
+    return {
+      dataDir: '',
+      totalBytes: 0,
+      reclaimableBytes: 0,
+      categories: [],
+      aiSessionsBytes: 0,
+      aiSessionsCount: 0,
+      aiArchivedSessionsCount: 0,
+      coreDataBytes: 0,
+    };
+  }
+  return invokeLogged<StorageOverview>('storage_get_overview');
+}
+
+export async function invokeCleanupStorage(
+  categories: readonly StorageCleanupCategory[],
+): Promise<StorageCleanupReport> {
+  return invokeLogged<StorageCleanupReport>('storage_cleanup', { categories });
+}
+
+export async function invokeOpenStorageDataDir(): Promise<void> {
+  return invokeLogged<void>('storage_open_data_dir');
+}
+
 export async function invokeAllowSessionSandboxDomain(
   sessionId: string,
   domain: string,

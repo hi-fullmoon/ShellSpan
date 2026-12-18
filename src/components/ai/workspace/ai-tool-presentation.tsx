@@ -419,6 +419,7 @@ const APP_SETTINGS_SECTION_LABEL_KEYS: Record<string, LocaleKey> = {
   terminal: 'settings.terminal.title',
   sftp: 'settings.sftp.title',
   ai: 'settings.ai.title',
+  storage: 'settings.storage.title',
   shortcuts: 'settings.shortcuts.title',
   experimental: 'settings.experimental.title',
   feedback: 'settings.feedback.title',

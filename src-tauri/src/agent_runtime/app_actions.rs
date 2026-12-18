@@ -118,7 +118,7 @@ pub(crate) fn navigate_schema() -> Value {
             },
             "settingsSection": {
                 "type": "string",
-                "enum": ["appearance", "general", "notifications", "terminal", "sftp", "ai", "shortcuts", "experimental", "feedback"]
+                "enum": ["appearance", "general", "notifications", "terminal", "sftp", "ai", "storage", "shortcuts", "experimental", "feedback"]
             },
             "terminalSessionId": {
                 "type": "string",
@@ -1546,6 +1546,7 @@ fn execute_navigate(
                     "terminal",
                     "sftp",
                     "ai",
+                    "storage",
                     "shortcuts",
                     "experimental",
                     "feedback",

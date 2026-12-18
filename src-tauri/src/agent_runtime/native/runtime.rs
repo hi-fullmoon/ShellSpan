@@ -1400,6 +1400,28 @@ impl NativeToolEngine {
         self.checkpoints.list_for_task(&root, task_id)
     }
 
+    pub(crate) fn inspect_reclaimable_checkpoints(
+        &self,
+        active_session_ids: &std::collections::HashSet<String>,
+    ) -> Result<(u64, usize, u64, usize), String> {
+        let Ok(root) = self.checkpoint_root() else {
+            return Ok((0, 0, 0, 0));
+        };
+        self.checkpoints
+            .inspect_reclaimable(&root, active_session_ids)
+    }
+
+    pub(crate) fn cleanup_reclaimable_checkpoints(
+        &self,
+        active_session_ids: &std::collections::HashSet<String>,
+    ) -> Result<(usize, u64), String> {
+        let Ok(root) = self.checkpoint_root() else {
+            return Ok((0, 0));
+        };
+        self.checkpoints
+            .cleanup_reclaimable(&root, active_session_ids)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn preview_file_checkpoint(
         &self,

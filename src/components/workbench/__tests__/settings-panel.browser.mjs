@@ -62,7 +62,7 @@ try {
   await settingsDialog.waitFor();
   await page.locator('[role="tabpanel"]').waitFor();
 
-  const SECTION_TAB_ORDER = { general: 0, appearance: 1, notifications: 2, terminal: 3, sftp: 4, ai: 5, shortcuts: 6, experimental: 7, feedback: 8 };
+  const SECTION_TAB_ORDER = { general: 0, appearance: 1, notifications: 2, terminal: 3, sftp: 4, ai: 5, storage: 6, shortcuts: 7, experimental: 8, feedback: 9 };
   const openSection = async (name) => {
     await page.evaluate((index) => {
       document.querySelectorAll('[role="tab"]')[index].click();

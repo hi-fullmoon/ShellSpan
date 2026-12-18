@@ -570,6 +570,248 @@ impl ScratchStore {
         Ok(())
     }
 
+    pub(super) fn inspect_local_storage(&self) -> Result<(u64, usize, u64, usize), String> {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| "scratch registry unavailable")?;
+        let now_ms = now();
+        let mut total_bytes = 0_u64;
+        let mut total_count = 0_usize;
+        let mut reclaimable_bytes = 0_u64;
+        let mut reclaimable_count = 0_usize;
+        let mut known_dirs = BTreeSet::new();
+
+        for (key, record) in &state.records {
+            if record.target.kind != "local" {
+                continue;
+            }
+            let dir_name = &key[..LOCAL_DIRECTORY_KEY_LEN];
+            known_dirs.insert(dir_name.to_string());
+            let path = local_workspace_path(&state.temporary_root, key);
+            let record_path = state.root.join("records").join(format!("{key}.json"));
+            let mut bytes = 0_u64;
+            if let Ok(meta) = fs::symlink_metadata(&record_path) {
+                if !meta.file_type().is_symlink() && meta.is_file() {
+                    bytes = bytes.saturating_add(meta.len());
+                }
+            }
+            if path.exists() {
+                bytes = bytes.saturating_add(local_tree_bytes(&path).unwrap_or(0));
+            }
+            total_bytes = total_bytes.saturating_add(bytes);
+            total_count = total_count.saturating_add(1);
+            let is_live =
+                state.live.get(key).copied().unwrap_or(0) > 0 || state.cleaning.contains(key);
+            let has_active_uses = record.uses.values().any(|usage| match usage {
+                Usage::Pending { expires_at } => *expires_at > now_ms,
+                _ => true,
+            });
+            if !is_live && !has_active_uses {
+                reclaimable_bytes = reclaimable_bytes.saturating_add(bytes);
+                reclaimable_count = reclaimable_count.saturating_add(1);
+            }
+        }
+
+        if let Ok(entries) = fs::read_dir(&state.temporary_root) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let Some(name_str) = name.to_str() else {
+                    continue;
+                };
+                if known_dirs.contains(name_str) {
+                    continue;
+                }
+                let path = entry.path();
+                let Ok(meta) = fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                if meta.file_type().is_symlink() {
+                    continue;
+                }
+                let bytes = if meta.is_dir() {
+                    local_tree_bytes(&path).unwrap_or(0)
+                } else if meta.is_file() {
+                    meta.len()
+                } else {
+                    0
+                };
+                total_bytes = total_bytes.saturating_add(bytes);
+                total_count = total_count.saturating_add(1);
+                reclaimable_bytes = reclaimable_bytes.saturating_add(bytes);
+                reclaimable_count = reclaimable_count.saturating_add(1);
+            }
+        }
+
+        Ok((
+            total_bytes,
+            total_count,
+            reclaimable_bytes,
+            reclaimable_count,
+        ))
+    }
+
+    pub(super) fn cleanup_local_reclaimable_now(
+        &self,
+        engine: Option<&super::NativeToolEngine>,
+    ) -> Result<(usize, u64, usize), String> {
+        let time = now();
+        let mut reclaimable = Vec::new();
+        let (temporary_root, known_dirs) = {
+            let mut state = self
+                .state
+                .lock()
+                .map_err(|_| "scratch registry unavailable")?;
+            let keys: Vec<_> = state.records.keys().cloned().collect();
+            let mut known = BTreeSet::new();
+            for key in keys {
+                let Some(record) = state.records.get(&key).cloned() else {
+                    continue;
+                };
+                if record.target.kind != "local" {
+                    continue;
+                }
+                known.insert(key[..LOCAL_DIRECTORY_KEY_LEN].to_string());
+                if state.live.get(&key).copied().unwrap_or(0) > 0 || state.cleaning.contains(&key) {
+                    continue;
+                }
+                let mut record = record;
+                let mut settled_process = false;
+                record.uses.retain(|_, usage| {
+                    if let (
+                        Some(engine),
+                        Usage::Process {
+                            handle,
+                            task_id,
+                            execution_target,
+                        },
+                    ) = (engine, usage)
+                    {
+                        if let Some(failed) = engine.scratch_process_outcome(
+                            handle,
+                            &record.session_id,
+                            task_id,
+                            execution_target.as_deref().unwrap_or(&record.target),
+                        ) {
+                            record.failed |= failed;
+                            settled_process = true;
+                            return false;
+                        }
+                    }
+                    true
+                });
+                if settled_process {
+                    record.touched_at = now();
+                    persist(&state, &record)?;
+                    state.records.insert(key.clone(), record.clone());
+                }
+                record.uses.retain(
+                    |_, usage| !matches!(usage, Usage::Pending { expires_at } if *expires_at <= time),
+                );
+                if !record.uses.is_empty() {
+                    continue;
+                }
+                *state.live.entry(key.clone()).or_default() += 1;
+                state.cleaning.insert(key.clone());
+                reclaimable.push((key, state.temporary_root.clone(), state.root.clone()));
+            }
+            (state.temporary_root.clone(), known)
+        };
+
+        let mut removed_count = 0_usize;
+        let mut freed_bytes = 0_u64;
+        let mut skipped_count = 0_usize;
+
+        for (key, temp_root, root) in reclaimable {
+            let path = local_workspace_path(&temp_root, &key);
+            let record_path = root.join("records").join(format!("{key}.json"));
+            let mut bytes = 0_u64;
+            if let Ok(meta) = fs::symlink_metadata(&record_path) {
+                if !meta.file_type().is_symlink() && meta.is_file() {
+                    bytes = bytes.saturating_add(meta.len());
+                }
+            }
+            let workspace_removed = match fs::symlink_metadata(&path) {
+                Ok(meta) if !meta.file_type().is_symlink() => {
+                    bytes = bytes.saturating_add(local_tree_bytes(&path).unwrap_or(0));
+                    fs::remove_dir_all(&path).is_ok()
+                }
+                Ok(_) => false,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+                Err(_) => false,
+            };
+            let record_removed = if workspace_removed {
+                match fs::remove_file(&record_path) {
+                    Ok(()) => true,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+                    Err(_) => false,
+                }
+            } else {
+                false
+            };
+
+            if workspace_removed && record_removed {
+                removed_count = removed_count.saturating_add(1);
+                freed_bytes = freed_bytes.saturating_add(bytes);
+            } else {
+                skipped_count = skipped_count.saturating_add(1);
+            }
+
+            if let Ok(mut state) = self.state.lock() {
+                state.cleaning.remove(&key);
+                if let Some(count) = state.live.get_mut(&key) {
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        state.live.remove(&key);
+                    }
+                }
+                if workspace_removed && record_removed {
+                    state.records.remove(&key);
+                }
+            }
+        }
+
+        if let Ok(entries) = fs::read_dir(&temporary_root) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let Some(name_str) = name.to_str() else {
+                    continue;
+                };
+                if known_dirs.contains(name_str) {
+                    continue;
+                }
+                let path = entry.path();
+                let Ok(meta) = fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                if meta.file_type().is_symlink() {
+                    skipped_count = skipped_count.saturating_add(1);
+                    continue;
+                }
+                let bytes = if meta.is_dir() {
+                    local_tree_bytes(&path).unwrap_or(0)
+                } else if meta.is_file() {
+                    meta.len()
+                } else {
+                    0
+                };
+                let ok = if meta.is_dir() {
+                    fs::remove_dir_all(&path).is_ok()
+                } else {
+                    fs::remove_file(&path).is_ok()
+                };
+                if ok {
+                    removed_count = removed_count.saturating_add(1);
+                    freed_bytes = freed_bytes.saturating_add(bytes);
+                } else {
+                    skipped_count = skipped_count.saturating_add(1);
+                }
+            }
+        }
+
+        Ok((removed_count, freed_bytes, skipped_count))
+    }
+
     pub(super) fn start_maintenance(
         &self,
         database: crate::db::Database,
