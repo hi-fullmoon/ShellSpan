@@ -125,7 +125,7 @@ function DialogContent({
         className={cn(
           variant === "image-preview"
             ? "image-preview fixed inset-0 z-50 outline-none"
-            : "fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-4 shadow-[var(--shadow-dialog)] transition-none duration-150 outline-none data-open:animate-[dialog-fade-in_150ms_ease-out] data-closed:animate-[dialog-fade-out_150ms_ease-in] data-[nested-dialog-open]:pointer-events-none data-[nested-dialog-open]:after:pointer-events-none data-[nested-dialog-open]:after:absolute data-[nested-dialog-open]:after:inset-0 data-[nested-dialog-open]:after:rounded-[inherit] data-[nested-dialog-open]:after:bg-black/20 data-[nested-dialog-open]:after:backdrop-blur-[1px] data-[nested-dialog-open]:after:content-[''] sm:rounded-lg",
+            : "fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background bg-clip-padding p-4 shadow-[var(--shadow-dialog)] transition-none duration-150 outline-none data-open:animate-[dialog-fade-in_150ms_ease-out] data-closed:animate-[dialog-fade-out_150ms_ease-in] data-[nested-dialog-open]:pointer-events-none data-[nested-dialog-open]:after:pointer-events-none data-[nested-dialog-open]:after:absolute data-[nested-dialog-open]:after:inset-0 data-[nested-dialog-open]:after:rounded-[inherit] data-[nested-dialog-open]:after:bg-black/20 data-[nested-dialog-open]:after:backdrop-blur-[1px] data-[nested-dialog-open]:after:content-[''] sm:rounded-lg",
           className
         )}
         {...props}
