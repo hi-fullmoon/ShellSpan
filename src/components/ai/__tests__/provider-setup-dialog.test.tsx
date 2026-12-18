@@ -126,7 +126,12 @@ describe('ProviderSetupDialog', () => {
       'settings.ai.profileName.generic',
     ]);
     options.forEach((option) => {
-      expect(option.querySelector('svg')).toBeInTheDocument();
+      const svg = option.querySelector('svg');
+      expect(svg).toBeInTheDocument();
+      const parts = svg?.getAttribute('viewBox')?.trim().split(/\s+/).map(Number) ?? [];
+      expect(parts).toHaveLength(4);
+      expect(parts[2]).toBeGreaterThan(0);
+      expect(parts[2]).toBe(parts[3]);
     });
     for (const profile of ['anthropic', 'qwen', 'glm', 'volcengine', 'openrouter']) {
       const option = options.find(candidate => candidate.textContent === `settings.ai.profileName.${profile}`);

@@ -123,6 +123,8 @@ describe('route-backed AI settings', () => {
     render(<AiSettingsSection />);
     expect(screen.getByText('model-a')).toBeVisible();
     expect(screen.getByText('model-b')).toBeVisible();
+    const providerRow = document.querySelector('[data-slot="ai-provider-row"]');
+    expect(providerRow?.querySelector('svg')).toHaveClass('size-5', 'shrink-0');
     expect(screen.queryByRole('button', { name: /settings.ai.showMoreModels/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'settings.ai.removeModel:model-b' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'settings.ai.editProvider' }));

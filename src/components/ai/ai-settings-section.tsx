@@ -480,7 +480,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
             >
               <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/40">
-                  <ProviderIcon aria-hidden />
+                  <ProviderIcon aria-hidden className="size-5 shrink-0" />
                 </div>
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
