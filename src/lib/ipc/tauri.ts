@@ -84,6 +84,10 @@ import type {
   LogChunk,
   LogCursor,
   LogFileInfo,
+  NetworkEnvironmentResult,
+  NetworkProbeRequest,
+  NetworkProbeResult,
+  NetworkSelfCheckResult,
   ProfileRow,
   ProfileSudoPolicy,
   PortForwardRuntime,
@@ -1732,13 +1736,19 @@ export async function invokeGetStorageOverview(): Promise<StorageOverview> {
       coreDataBytes: 0,
     };
   }
-  return invokeLogged<StorageOverview>('storage_get_overview');
+  // Inspecting storage includes active log sizes, so refreshing must not append lifecycle logs.
+  return invokeLogged<StorageOverview>('storage_get_overview', undefined, { logLifecycle: false });
 }
 
 export async function invokeCleanupStorage(
   categories: readonly StorageCleanupCategory[],
 ): Promise<StorageCleanupReport> {
-  return invokeLogged<StorageCleanupReport>('storage_cleanup', { categories });
+  // Clearing logs truncates frontend.log; suppress lifecycle logs so cleared logs stay empty.
+  return invokeLogged<StorageCleanupReport>(
+    'storage_cleanup',
+    { categories },
+    { logLifecycle: !categories.includes('logs') },
+  );
 }
 
 export async function invokeOpenStorageDataDir(): Promise<void> {
@@ -2107,4 +2117,30 @@ export function listenToDeepLink(
   callback: EventCallback<import('@/types/agent-app-action').DeepLinkDispatch>,
 ): Promise<UnlistenFn> {
   return listen<import('@/types/agent-app-action').DeepLinkDispatch>('shellspan-deep-link', callback);
+}
+
+// ============================================================================
+// Network Diagnostics
+// ============================================================================
+
+export function invokeGetNetworkEnvironment(
+  includeEgressIp = false,
+  operationId?: string,
+): Promise<NetworkEnvironmentResult> {
+  return invokeLogged<NetworkEnvironmentResult>('network_get_environment', {
+    includeEgressIp,
+    operationId,
+  });
+}
+
+export function invokeRunNetworkSelfCheck(operationId: string): Promise<NetworkSelfCheckResult> {
+  return invokeLogged<NetworkSelfCheckResult>('network_run_self_check', { operationId });
+}
+
+export function invokeRunNetworkProbe(request: NetworkProbeRequest): Promise<NetworkProbeResult> {
+  return invokeLogged<NetworkProbeResult>('network_run_probe', { request });
+}
+
+export function invokeCancelNetworkCheck(operationId: string): Promise<void> {
+  return invokeLogged<void>('network_cancel_check', { operationId });
 }

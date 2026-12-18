@@ -20,7 +20,7 @@ export type TerminalOsc52Policy = 'writeOnly' | 'disabled';
 export type TerminalTabPosition = 'top' | 'left';
 export type SftpConflictPolicy = 'ask' | 'overwrite' | 'skip';
 export type WorkbenchTab = 'connections' | 'portForwards' | 'knownHosts' | 'keychain' | 'monitor' | 'logs';
-export type SettingsSection = 'appearance' | 'general' | 'notifications' | 'terminal' | 'sftp' | 'ai' | 'storage' | 'shortcuts' | 'experimental' | 'feedback';
+export type SettingsSection = 'appearance' | 'general' | 'notifications' | 'terminal' | 'sftp' | 'ai' | 'network' | 'storage' | 'shortcuts' | 'experimental' | 'feedback';
 export type SettingsTarget = 'terminal-title-template';
 export type NotificationTriggerPolicy = 'whenUnfocusedOrHidden' | 'whenWindowUnfocused' | 'always';
 export type DesktopNotificationPermission = 'granted' | 'denied' | 'prompt' | 'unknown';
@@ -1215,4 +1215,130 @@ export interface RemoteHealthSnapshotResult {
   source: RemoteHealthSource;
   snapshot?: RemoteHealthSnapshot;
   error?: string;
+}
+
+export type NetworkCheckStatus = 'passed' | 'warning' | 'failed' | 'skipped' | 'cancelled';
+
+export interface LocalNetworkInterface {
+  name: string;
+  ipv4: string[];
+  ipv6: string[];
+  mac?: string;
+}
+
+export interface DetectedProxyEntry {
+  source: string;
+  value: string;
+}
+
+export interface NetworkEgressIpResult {
+  status: NetworkCheckStatus;
+  ip?: string;
+  latencyMs?: number;
+  source?: string;
+  error?: string;
+}
+
+export interface NetworkEnvironmentResult {
+  interfaces: LocalNetworkInterface[];
+  proxies: DetectedProxyEntry[];
+  egressIp?: NetworkEgressIpResult;
+}
+
+export type SelfCheckCategory = 'localDns' | 'updater' | 'aiRoute';
+
+export interface NetworkSelfCheckItem {
+  id: string;
+  category: SelfCheckCategory;
+  label: string;
+  target: string;
+  status: NetworkCheckStatus;
+  latencyMs?: number;
+  httpStatus?: number;
+  detail: string;
+}
+
+export interface NetworkSelfCheckResult {
+  items: NetworkSelfCheckItem[];
+  cancelled: boolean;
+  totalLatencyMs: number;
+}
+
+export interface NetworkProbeChecks {
+  dns: boolean;
+  tcp: boolean;
+  ping: boolean;
+  http: boolean;
+  traceroute: boolean;
+}
+
+export interface NetworkProbeRequest {
+  operationId: string;
+  target: string;
+  port?: number;
+  checks: NetworkProbeChecks;
+  timeoutMs?: number;
+}
+
+export interface DnsProbeResult {
+  status: NetworkCheckStatus;
+  latencyMs: number;
+  ipv4: string[];
+  ipv6: string[];
+  detail: string;
+}
+
+export interface TcpProbeResult {
+  status: NetworkCheckStatus;
+  latencyMs: number;
+  endpoint?: string;
+  detail: string;
+}
+
+export interface PingProbeResult {
+  status: NetworkCheckStatus;
+  transmitted: number;
+  received: number;
+  lossPercent: number;
+  minMs?: number;
+  avgMs?: number;
+  maxMs?: number;
+  jitterMs?: number;
+  detail: string;
+}
+
+export interface HttpProbeResult {
+  status: NetworkCheckStatus;
+  latencyMs: number;
+  statusCode?: number;
+  isTls: boolean;
+  finalUrl: string;
+  detail: string;
+}
+
+export interface TracerouteHop {
+  hop: number;
+  address: string;
+  rttsMs: Array<number | null>;
+}
+
+export interface TracerouteProbeResult {
+  status: NetworkCheckStatus;
+  latencyMs: number;
+  hops: TracerouteHop[];
+  detail: string;
+}
+
+export interface NetworkProbeResult {
+  target: string;
+  host: string;
+  port: number;
+  httpUrl: string;
+  cancelled: boolean;
+  totalLatencyMs: number;
+  dns?: DnsProbeResult;
+  tcp?: TcpProbeResult;
+  ping?: PingProbeResult;
+  http?: HttpProbeResult;
+  traceroute?: TracerouteProbeResult;
 }

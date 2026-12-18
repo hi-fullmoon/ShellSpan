@@ -24,6 +24,7 @@ mod local_terminal_input;
 mod log_reader;
 mod menu;
 mod models;
+mod network_diagnostics;
 mod notifications;
 mod openssh_config;
 mod path_utils;
@@ -574,6 +575,7 @@ pub fn run() {
         .manage(SftpTransferLimiter::default())
         .manage(RemoteIdentityCache::default())
         .manage(health::HealthState::default())
+        .manage(network_diagnostics::NetworkDiagnosticsCancellationRegistry::default())
         .manage(llm::connection_test::ConnectionTests::default())
         .invoke_handler(tauri::generate_handler![
             ai::ai_list_routes,
@@ -815,6 +817,10 @@ pub fn run() {
             commands::save_sftp_workspace,
             commands::clear_sftp_workspace,
             health::get_system_health,
+            network_diagnostics::network_get_environment,
+            network_diagnostics::network_run_self_check,
+            network_diagnostics::network_run_probe,
+            network_diagnostics::network_cancel_check,
             remote_health::collect_remote_health_snapshot,
             remote_health::cancel_remote_health_snapshot,
         ]);

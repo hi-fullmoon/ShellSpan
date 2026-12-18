@@ -13,6 +13,7 @@ import {
   LockIcon,
   MessageSquarePlusIcon,
   MonitorIcon,
+  NetworkIcon,
   PaletteIcon,
   PanelBottomIcon,
   PanelRightIcon,
@@ -137,6 +138,7 @@ const SETTINGS: Array<{ id: SettingsSection; icon: React.ElementType }> = [
   { id: 'terminal', icon: SquareTerminalIcon },
   { id: 'sftp', icon: FolderSyncIcon },
   { id: 'ai', icon: BotIcon },
+  { id: 'network', icon: NetworkIcon },
   { id: 'storage', icon: HardDriveIcon },
   { id: 'shortcuts', icon: KeyboardIcon },
 ];

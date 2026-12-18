@@ -52,6 +52,7 @@ import type { PetdexCategories, PetdexDiagnostic, PetdexHealth } from '@/types';
 import { INITIAL_PETDEX_DIAGNOSTIC_VIEW, petdexDiagnosticStatus, reducePetdexDiagnosticView, PETDEX_STATUS_LABEL_KEYS, PETDEX_PREVIEW_LABEL_KEYS } from '@/lib/petdex/diagnostic';
 import { SettingRow, SettingsGroup } from './settings-layout';
 import { NotificationSettingsSection } from './notification-settings-section';
+import { NetworkDiagnosticsSection } from './network-diagnostics-section';
 import { StorageSettingsSection } from './storage-settings-section';
 import { TerminalTitleSettings } from '@/components/terminal/terminal-title-settings';
 import { TerminalColorSchemeControl } from '@/components/terminal/terminal-color-settings';
@@ -143,6 +144,7 @@ const SETTINGS_SECTIONS: {
   { id: 'terminal', titleKey: 'settings.terminal.title', descriptionKey: 'settings.terminal.description' },
   { id: 'sftp', titleKey: 'settings.sftp.title', descriptionKey: 'settings.sftp.description' },
   { id: 'ai', titleKey: 'settings.ai.title', descriptionKey: 'settings.ai.description' },
+  { id: 'network', titleKey: 'settings.network.title', descriptionKey: 'settings.network.description' },
   { id: 'storage', titleKey: 'settings.storage.title', descriptionKey: 'settings.storage.description' },
   { id: 'shortcuts', titleKey: 'settings.shortcuts.title', descriptionKey: 'settings.shortcuts.description' },
   { id: 'experimental', titleKey: 'settings.experimental.title', descriptionKey: 'settings.experimental.description' },
@@ -1340,6 +1342,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
             <TabsContent value="ai" className="w-full px-3">
               <AiSettingsSection embedded />
+            </TabsContent>
+
+            <TabsContent value="network" className="w-full px-3">
+              <NetworkDiagnosticsSection active={open && activeSection === 'network'} />
             </TabsContent>
 
             <TabsContent value="storage" className="w-full px-3">
