@@ -16,7 +16,29 @@ const mocks = vi.hoisted(() => ({
   toastWarning: vi.fn(),
   toastError: vi.fn(),
   toastInfo: vi.fn(),
+  confirmDialogSnapshots: [] as Array<{
+    open: boolean;
+    title: unknown;
+    description: unknown;
+    confirmLabel: unknown;
+  }>,
 }));
+
+vi.mock('@/components/ui/confirmation-dialog', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/components/ui/confirmation-dialog')>();
+  return {
+    ...original,
+    ConfirmationDialog: (props: Parameters<typeof original.ConfirmationDialog>[0]) => {
+      mocks.confirmDialogSnapshots.push({
+        open: props.open,
+        title: props.title,
+        description: props.description,
+        confirmLabel: props.confirmLabel,
+      });
+      return original.ConfirmationDialog(props);
+    },
+  };
+});
 
 vi.mock('@/lib/ipc/tauri', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/ipc/tauri')>(),
@@ -149,6 +171,7 @@ describe('StorageSettingsSection', () => {
     mocks.toastWarning.mockReset();
     mocks.toastError.mockReset();
     mocks.toastInfo.mockReset();
+    mocks.confirmDialogSnapshots.length = 0;
     useAppStore.setState({ restoreWorkspace: true });
   });
 
@@ -283,5 +306,50 @@ describe('StorageSettingsSection', () => {
         { id: 'storage-open-dir-failed' },
       );
     });
+  });
+
+  it('preserves snapshotted dialog title, description, and confirm label while closing after confirm', async () => {
+    const emptyLogsOverview: StorageOverview = {
+      ...sampleOverview,
+      reclaimableBytes: 31 * 1024 * 1024,
+      categories: sampleOverview.categories.map((item) => (
+        item.id === 'logs'
+          ? { ...item, totalBytes: 0, reclaimableBytes: 0, itemCount: 0, reclaimableCount: 0 }
+          : item
+      )),
+    };
+    mocks.invokeGetStorageOverview
+      .mockResolvedValueOnce(sampleOverview)
+      .mockResolvedValueOnce(emptyLogsOverview);
+
+    renderSection(true);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'settings.storage.action.clearLogs' })).toBeEnabled();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings.storage.action.clearLogs' }));
+    const dialog = await screen.findByRole('alertdialog');
+    const openSnapshot = [...mocks.confirmDialogSnapshots].reverse().find((item) => item.open);
+    expect(openSnapshot).toBeDefined();
+    expect(openSnapshot?.title).toBeTruthy();
+    expect(openSnapshot?.description).toBeTruthy();
+    expect(openSnapshot?.confirmLabel).toBe('settings.storage.action.clearLogs');
+
+    const beforeCloseIndex = mocks.confirmDialogSnapshots.length;
+    fireEvent.click(within(dialog).getByRole('button', { name: 'settings.storage.action.clearLogs' }));
+
+    await waitFor(() => {
+      expect(mocks.invokeCleanupStorage).toHaveBeenCalledWith(['logs']);
+      expect(mocks.invokeGetStorageOverview).toHaveBeenCalledTimes(2);
+    });
+
+    const closingSnapshots = mocks.confirmDialogSnapshots.slice(beforeCloseIndex);
+    expect(closingSnapshots.length).toBeGreaterThan(0);
+    for (const snapshot of closingSnapshots) {
+      expect(snapshot.open).toBe(false);
+      expect(snapshot.title).toBe(openSnapshot?.title);
+      expect(snapshot.description).toBe(openSnapshot?.description);
+      expect(snapshot.confirmLabel).toBe(openSnapshot?.confirmLabel);
+    }
   });
 });

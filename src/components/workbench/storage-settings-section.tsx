@@ -72,6 +72,14 @@ type PendingConfirm =
   | { readonly kind: 'workspace' }
   | { readonly kind: 'database' };
 
+interface ConfirmDialogSnapshot {
+  readonly target: PendingConfirm;
+  readonly title: string;
+  readonly description: string;
+  readonly confirmLabel: string;
+  readonly confirmVariant: 'warning';
+}
+
 export interface StorageSettingsSectionProps {
   readonly active: boolean;
 }
@@ -83,7 +91,8 @@ export const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({ 
   const [loading, setLoading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmSnapshot, setConfirmSnapshot] = useState<ConfirmDialogSnapshot | null>(null);
   const [recordsOpen, setRecordsOpen] = useState(false);
 
   const mountedRef = useRef(true);
@@ -243,41 +252,21 @@ export const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({ 
     }
   };
 
-  const handleConfirm = (): void => {
-    const current = pendingConfirm;
-    setPendingConfirm(null);
-    if (!current) return;
-    if (current.kind === 'allCache') {
-      void runCleanup('allCache', reclaimableCacheCategories);
-      return;
-    }
-    if (current.kind === 'category') {
-      void runCleanup(current.category, [current.category]);
-      return;
-    }
-    if (current.kind === 'workspace') {
-      void handleClearWorkspace();
-      return;
-    }
-    void runCleanup('databaseMaintenance', ['databaseMaintenance'], true);
-  };
-
-  const confirmDialogProps = useMemo(() => {
-    if (!pendingConfirm) return null;
-    if (pendingConfirm.kind === 'allCache') {
-      return {
+  const openConfirm = (target: PendingConfirm): void => {
+    if (target.kind === 'allCache') {
+      setConfirmSnapshot({
+        target,
         title: t('settings.storage.confirm.cleanAllTitle'),
         description: t('settings.storage.confirm.cleanAllDescription', {
           size: formatBytes(overview?.reclaimableBytes ?? 0),
         }),
         confirmLabel: t('settings.storage.confirm.cleanAllAction'),
-        confirmVariant: 'warning' as const,
-      };
-    }
-    if (pendingConfirm.kind === 'category') {
-      const stats = categoryMap.get(pendingConfirm.category);
-      const name = t(CATEGORY_COPY[pendingConfirm.category].titleKey);
-      const description = pendingConfirm.category === 'logs'
+        confirmVariant: 'warning',
+      });
+    } else if (target.kind === 'category') {
+      const stats = categoryMap.get(target.category);
+      const name = t(CATEGORY_COPY[target.category].titleKey);
+      const description = target.category === 'logs'
         ? t('settings.storage.confirm.logsDescription', {
             size: formatBytes(stats?.reclaimableBytes ?? 0),
           })
@@ -285,30 +274,55 @@ export const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({ 
             size: formatBytes(stats?.reclaimableBytes ?? 0),
             count: stats?.reclaimableCount ?? 0,
           });
-      return {
+      setConfirmSnapshot({
+        target,
         title: t('settings.storage.confirm.categoryTitle', { name }),
         description,
-        confirmLabel: t(CATEGORY_COPY[pendingConfirm.category].actionKey),
-        confirmVariant: 'warning' as const,
-      };
-    }
-    if (pendingConfirm.kind === 'workspace') {
-      return {
+        confirmLabel: t(CATEGORY_COPY[target.category].actionKey),
+        confirmVariant: 'warning',
+      });
+    } else if (target.kind === 'workspace') {
+      setConfirmSnapshot({
+        target,
         title: t('settings.storage.confirm.workspaceTitle'),
         description: t('settings.storage.confirm.workspaceDescription'),
         confirmLabel: t('settings.storage.action.clearWorkspace'),
-        confirmVariant: 'warning' as const,
-      };
+        confirmVariant: 'warning',
+      });
+    } else {
+      setConfirmSnapshot({
+        target,
+        title: t('settings.storage.confirm.databaseTitle'),
+        description: t('settings.storage.confirm.databaseDescription', {
+          count: databaseStats?.itemCount ?? 0,
+        }),
+        confirmLabel: t('settings.storage.action.compactDb'),
+        confirmVariant: 'warning',
+      });
     }
-    return {
-      title: t('settings.storage.confirm.databaseTitle'),
-      description: t('settings.storage.confirm.databaseDescription', {
-        count: databaseStats?.itemCount ?? 0,
-      }),
-      confirmLabel: t('settings.storage.action.compactDb'),
-      confirmVariant: 'warning' as const,
-    };
-  }, [categoryMap, databaseStats?.itemCount, overview?.reclaimableBytes, pendingConfirm, t]);
+    setConfirmOpen(true);
+  };
+
+  const handleConfirm = (): void => {
+    if (!confirmOpen || !confirmSnapshot) return;
+    const { target } = confirmSnapshot;
+    // Keep confirmSnapshot intact while the dialog plays its exit transition so
+    // the title, description, and action button do not collapse mid-fadeout.
+    setConfirmOpen(false);
+    if (target.kind === 'allCache') {
+      void runCleanup('allCache', reclaimableCacheCategories);
+      return;
+    }
+    if (target.kind === 'category') {
+      void runCleanup(target.category, [target.category]);
+      return;
+    }
+    if (target.kind === 'workspace') {
+      void handleClearWorkspace();
+      return;
+    }
+    void runCleanup('databaseMaintenance', ['databaseMaintenance'], true);
+  };
 
   const isBusy = busyAction !== null;
 
@@ -367,7 +381,7 @@ export const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({ 
             variant="soft"
             size="sm"
             disabled={loading || isBusy || reclaimableCacheCategories.length === 0}
-            onClick={() => setPendingConfirm({ kind: 'allCache' })}
+            onClick={() => openConfirm({ kind: 'allCache' })}
           >
             {busyAction === 'allCache' ? (
               <>
@@ -436,7 +450,7 @@ export const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({ 
                   variant="soft"
                   size="sm"
                   disabled={loading || isBusy || !canClean}
-                  onClick={() => setPendingConfirm({ kind: 'category', category: typedCategory })}
+                  onClick={() => openConfirm({ kind: 'category', category: typedCategory })}
                 >
                   {busyAction === category ? (
                     <>
@@ -488,7 +502,7 @@ export const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({ 
             variant="soft"
             size="sm"
             disabled={isBusy}
-            onClick={() => setPendingConfirm({ kind: 'workspace' })}
+            onClick={() => openConfirm({ kind: 'workspace' })}
           >
             {busyAction === 'workspace' ? (
               <>
@@ -515,7 +529,7 @@ export const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({ 
               variant="soft"
               size="sm"
               disabled={!isTauriRuntime() || loading || isBusy}
-              onClick={() => setPendingConfirm({ kind: 'database' })}
+              onClick={() => openConfirm({ kind: 'database' })}
             >
               {busyAction === 'databaseMaintenance' ? (
                 <>
@@ -550,14 +564,14 @@ export const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({ 
 
       <ConfirmationDialog
         textOnlyActions
-        open={confirmDialogProps !== null}
+        open={confirmOpen}
         onOpenChange={(nextOpen) => {
-          if (!nextOpen) setPendingConfirm(null);
+          setConfirmOpen(nextOpen);
         }}
-        title={confirmDialogProps?.title ?? ''}
-        description={confirmDialogProps?.description ?? ''}
-        confirmLabel={confirmDialogProps?.confirmLabel ?? ''}
-        confirmVariant={confirmDialogProps?.confirmVariant ?? 'warning'}
+        title={confirmSnapshot?.title ?? ''}
+        description={confirmSnapshot?.description ?? ''}
+        confirmLabel={confirmSnapshot?.confirmLabel ?? ''}
+        confirmVariant={confirmSnapshot?.confirmVariant ?? 'warning'}
         media={<Trash2Icon />}
         mediaVariant="warning"
         buttonSize="sm"

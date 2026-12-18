@@ -312,6 +312,109 @@ fn is_managed_log_file(name: &str) -> bool {
     (name.starts_with("backend") || name.starts_with("frontend")) && name.contains(".log")
 }
 
+fn is_session_recovery_evidence_file(name: &str) -> bool {
+    !name.ends_with(".jsonl") && (name.contains(".corrupt-") || name.contains(".bad-tail-"))
+}
+
+fn session_jsonl_usage(dir: &Path) -> u64 {
+    let mut total = 0_u64;
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
+                continue;
+            }
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                continue;
+            }
+            total = total.saturating_add(meta.len());
+        }
+    }
+    total
+}
+
+fn inspect_session_recovery_evidence(sessions_dir: &Path, archives_dir: &Path) -> (u64, usize) {
+    let mut total_bytes = 0_u64;
+    let mut item_count = 0_usize;
+
+    for dir in [sessions_dir, archives_dir] {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let file_name = entry.file_name();
+            let Some(name) = file_name.to_str() else {
+                continue;
+            };
+            if !is_session_recovery_evidence_file(name) {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                continue;
+            }
+            total_bytes = total_bytes.saturating_add(meta.len());
+            item_count = item_count.saturating_add(1);
+        }
+    }
+
+    (total_bytes, item_count)
+}
+
+fn cleanup_session_recovery_evidence(
+    sessions_dir: &Path,
+    archives_dir: &Path,
+) -> (usize, u64, usize, usize) {
+    let mut removed_count = 0_usize;
+    let mut freed_bytes = 0_u64;
+    let mut skipped_count = 0_usize;
+    let mut failed_count = 0_usize;
+
+    for dir in [sessions_dir, archives_dir] {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let file_name = entry.file_name();
+            let Some(name) = file_name.to_str() else {
+                continue;
+            };
+            if !is_session_recovery_evidence_file(name) {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                continue;
+            }
+            let size = meta.len();
+            match fs::remove_file(&path) {
+                Ok(()) => {
+                    removed_count = removed_count.saturating_add(1);
+                    freed_bytes = freed_bytes.saturating_add(size);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                    skipped_count = skipped_count.saturating_add(1);
+                }
+                Err(_) => {
+                    failed_count = failed_count.saturating_add(1);
+                }
+            }
+        }
+    }
+
+    (removed_count, freed_bytes, skipped_count, failed_count)
+}
+
 fn inspect_logs(logs_dir: &Path) -> StorageCategoryStats {
     let mut total_bytes = 0_u64;
     let mut item_count = 0_usize;
@@ -544,12 +647,16 @@ fn inspect_overview_blocking(
 
     let (rt_total, rt_count, rt_reclaim, rt_reclaim_count) =
         runtime.inspect_runtime_cache_storage()?;
+    let (ev_bytes, ev_count) = inspect_session_recovery_evidence(
+        &layout.agent_sessions_dir(),
+        &layout.agent_archives_dir(),
+    );
     let agent_runtime_cache = StorageCategoryStats {
         id: StorageCleanupCategory::AgentRuntimeCache.id().into(),
-        total_bytes: rt_total,
-        reclaimable_bytes: rt_reclaim,
-        item_count: rt_count,
-        reclaimable_count: rt_reclaim_count,
+        total_bytes: rt_total.saturating_add(ev_bytes),
+        reclaimable_bytes: rt_reclaim.saturating_add(ev_bytes),
+        item_count: rt_count.saturating_add(ev_count),
+        reclaimable_count: rt_reclaim_count.saturating_add(ev_count),
         supported: true,
     };
 
@@ -580,8 +687,8 @@ fn inspect_overview_blocking(
         .saturating_add(agent_runtime_cache.reclaimable_bytes)
         .saturating_add(sandbox_workspaces.reclaimable_bytes);
 
-    let (sessions_bytes, _) = dir_usage_no_follow(&layout.agent_sessions_dir());
-    let (archives_bytes, _) = dir_usage_no_follow(&layout.agent_archives_dir());
+    let sessions_bytes = session_jsonl_usage(&layout.agent_sessions_dir());
+    let archives_bytes = session_jsonl_usage(&layout.agent_archives_dir());
     let ai_sessions_bytes = sessions_bytes.saturating_add(archives_bytes);
     let (ai_sessions_count, ai_archived_sessions_count) = runtime.session_storage_counts()?;
 
@@ -646,12 +753,17 @@ fn cleanup_categories_blocking(
             StorageCleanupCategory::Logs => cleanup_logs(&layout.logs_dir()),
             StorageCleanupCategory::AgentRuntimeCache => {
                 let (removed_count, freed_bytes) = runtime.cleanup_runtime_cache()?;
+                let (ev_removed, ev_freed, ev_skipped, ev_failed) =
+                    cleanup_session_recovery_evidence(
+                        &layout.agent_sessions_dir(),
+                        &layout.agent_archives_dir(),
+                    );
                 StorageCleanupCategoryReport {
                     category,
-                    removed_count,
-                    freed_bytes,
-                    skipped_count: 0,
-                    failed_count: 0,
+                    removed_count: removed_count.saturating_add(ev_removed),
+                    freed_bytes: freed_bytes.saturating_add(ev_freed),
+                    skipped_count: ev_skipped,
+                    failed_count: ev_failed,
                 }
             }
             StorageCleanupCategory::SandboxWorkspaces => {
@@ -931,6 +1043,51 @@ mod tests {
         assert_eq!(
             store.verify("sess-b", &orphan).unwrap(),
             crate::agent_runtime::AgentArtifactIntegrity::Missing
+        );
+    }
+
+    #[test]
+    fn session_recovery_evidence_is_excluded_from_session_bytes_and_reclaimable() {
+        let root = tempfile::tempdir().unwrap();
+        let layout = StorageLayout::new(root.path());
+        let sessions = layout.agent_sessions_dir();
+        let archives = layout.agent_archives_dir();
+        fs::create_dir_all(&sessions).unwrap();
+        fs::create_dir_all(&archives).unwrap();
+
+        let valid_session = sessions.join("session-live.jsonl");
+        let valid_archive = archives.join("session-old.jsonl");
+        let corrupt_session = sessions.join("session-bad.jsonl.corrupt-abc123");
+        let bad_tail = archives.join("session-tail.jsonl.bad-tail-def456");
+        let ds_store = sessions.join(".DS_Store");
+
+        fs::write(&valid_session, b"{\"ok\":true}\n").unwrap();
+        fs::write(&valid_archive, b"{\"archived\":true}\n").unwrap();
+        fs::write(&corrupt_session, vec![b'x'; 2048]).unwrap();
+        fs::write(&bad_tail, vec![b'y'; 512]).unwrap();
+        fs::write(&ds_store, vec![b'z'; 128]).unwrap();
+
+        assert_eq!(
+            session_jsonl_usage(&sessions).saturating_add(session_jsonl_usage(&archives)),
+            12 + 18
+        );
+
+        let (ev_bytes, ev_count) = inspect_session_recovery_evidence(&sessions, &archives);
+        assert_eq!(ev_count, 2);
+        assert_eq!(ev_bytes, 2048 + 512);
+
+        let (removed, freed, skipped, failed) =
+            cleanup_session_recovery_evidence(&sessions, &archives);
+        assert_eq!((removed, freed, skipped, failed), (2, 2048 + 512, 0, 0));
+        assert!(valid_session.is_file());
+        assert!(valid_archive.is_file());
+        assert!(ds_store.is_file());
+        assert!(!corrupt_session.exists());
+        assert!(!bad_tail.exists());
+
+        assert_eq!(
+            inspect_session_recovery_evidence(&sessions, &archives),
+            (0, 0)
         );
     }
 
