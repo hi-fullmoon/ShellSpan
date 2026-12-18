@@ -54,9 +54,13 @@ fn has_string_ignore_ascii_case(items: &[Value], expected: &str) -> bool {
 
 fn optional_image_input(item: &Value) -> Option<Support> {
     let modality_arrays = [
-        item.get("architecture")
-            .and_then(|architecture| architecture.get("input_modalities")),
+        item.get("architecture").and_then(|architecture| {
+            architecture
+                .get("input_modalities")
+                .or_else(|| architecture.get("inputModalities"))
+        }),
         item.get("input_modalities"),
+        item.get("inputModalities"),
         item.get("modalities")
             .and_then(|modalities| modalities.get("input")),
     ];
@@ -71,9 +75,13 @@ fn optional_image_input(item: &Value) -> Option<Support> {
     let vision_flags = [
         item.get("capabilities")
             .and_then(|capabilities| capabilities.get("vision")),
-        item.get("capabilities")
-            .and_then(|capabilities| capabilities.get("image_input")),
+        item.get("capabilities").and_then(|capabilities| {
+            capabilities
+                .get("image_input")
+                .or_else(|| capabilities.get("imageInput"))
+        }),
         item.get("supports_vision"),
+        item.get("supportsVision"),
     ];
     if vision_flags
         .into_iter()
@@ -627,6 +635,34 @@ mod tests {
                 serde_json::json!({
                     "id": "gateway/supports-vision",
                     "supports_vision": true
+                }),
+                Some(Support::Supported),
+            ),
+            (
+                serde_json::json!({
+                    "id": "gateway/camel-architecture-modalities",
+                    "architecture": { "inputModalities": ["text", "image"] }
+                }),
+                Some(Support::Supported),
+            ),
+            (
+                serde_json::json!({
+                    "id": "gateway/camel-input-modalities",
+                    "inputModalities": ["text", "image"]
+                }),
+                Some(Support::Supported),
+            ),
+            (
+                serde_json::json!({
+                    "id": "gateway/camel-capabilities-image-input",
+                    "capabilities": { "imageInput": true }
+                }),
+                Some(Support::Supported),
+            ),
+            (
+                serde_json::json!({
+                    "id": "gateway/camel-supports-vision",
+                    "supportsVision": true
                 }),
                 Some(Support::Supported),
             ),

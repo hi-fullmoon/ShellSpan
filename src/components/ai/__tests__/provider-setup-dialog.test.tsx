@@ -1188,6 +1188,41 @@ describe('ProviderSetupDialog', () => {
     );
     expect(disabled.imageInput).toBe('unsupported');
     expect(disabled.vision).toBeUndefined();
+
+    const clampedExisting = modelDefinitionForSave(
+      { id: 'MiniMax-M4', contextWindow: 1_500 },
+      {
+        ...baseDefinition,
+        contextWindow: 128_000,
+        imageInput: 'supported',
+        vision: {
+          maxRequestImages: 20,
+          maxRequestImageBytes: 10 * 1024 * 1024,
+          reservedTokensPerImage: 4_096,
+          imageTokenBudgetPolicy: 'builtin',
+        },
+      },
+      'minimax',
+    );
+    expect(clampedExisting.vision?.reservedTokensPerImage).toBe(1_500);
+    expect(clampedExisting.vision?.maxRequestImageBytes).toBe(10 * 1024 * 1024);
+  });
+
+  it('shows image input enabled before saving when adding a built-in vision preset', async () => {
+    const user = userEvent.setup();
+    render(
+      <ProviderSetupDialog
+        open
+        initialDraft={{ preset: 'minimax' }}
+        onOpenChange={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'settings.ai.modelAdvancedNumber:1' }));
+    await waitFor(() => {
+      expect(screen.getByRole('switch', { name: 'settings.ai.imageSupport' })).toBeChecked();
+    });
   });
 });
 

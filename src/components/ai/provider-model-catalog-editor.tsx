@@ -123,6 +123,7 @@ export function validateProviderModels(models: readonly ProviderModelDraft[]): M
 interface ProviderModelCatalogEditorProps {
   models: readonly ProviderModelDraft[];
   defaultModelId: string;
+  defaultModelImageInput?: Support;
   inherited: boolean;
   canReset: boolean;
   disabled: boolean;
@@ -152,6 +153,7 @@ function failureMessage(
 export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProps> = ({
   models,
   defaultModelId,
+  defaultModelImageInput,
   inherited,
   canReset,
   disabled,
@@ -491,7 +493,11 @@ export const ProviderModelCatalogEditor: React.FC<ProviderModelCatalogEditorProp
                       <Switch
                         id={`ai-model-image-input-${index}`}
                         size="sm"
-                        checked={(model.imageInput ?? model.definition?.imageInput) === 'supported'}
+                        checked={(
+                          model.imageInput
+                          ?? model.definition?.imageInput
+                          ?? (model.id.trim() === defaultModelId ? defaultModelImageInput : undefined)
+                        ) === 'supported'}
                         disabled={disabled}
                         aria-describedby={`ai-model-image-input-${index}-description`}
                         onCheckedChange={(checked) => patchModel(index, {

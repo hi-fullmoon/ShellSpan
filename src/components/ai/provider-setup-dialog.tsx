@@ -255,7 +255,12 @@ export function modelDefinitionForSave(
   const imageInput = model.imageInput ?? definition.imageInput;
   const { vision: existingVision, ...baseDefinition } = definition;
   const vision = imageInput === 'supported'
-    ? (existingVision ?? defaultVisionBudget(contextWindow, profile))
+    ? (existingVision
+      ? {
+          ...existingVision,
+          reservedTokensPerImage: Math.min(existingVision.reservedTokensPerImage, Math.max(1, contextWindow)),
+        }
+      : defaultVisionBudget(contextWindow, profile))
     : undefined;
   return {
     ...baseDefinition,
@@ -1120,6 +1125,11 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
               key={`${provider?.id ?? draft?.preset ?? 'empty'}:${catalogResetVersion}`}
               models={providerModels}
               defaultModelId={draft?.model ?? ''}
+              defaultModelImageInput={
+                resolution.status === 'ready' && resolution.model.modelId === draft?.model
+                  ? resolution.model.imageInput
+                  : undefined
+              }
               inherited={modelCatalogMode === 'inherited'}
               canReset={Boolean(
                 draft
