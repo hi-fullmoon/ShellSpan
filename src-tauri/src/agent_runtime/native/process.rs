@@ -989,6 +989,37 @@ pub(super) fn run_windows_sandbox_process(
     Ok(process)
 }
 
+#[cfg(windows)]
+pub(super) fn configure_background_windows_command(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+}
+
+#[cfg(all(test, windows))]
+pub(super) fn assert_current_process_has_no_console_window(parent_pid: u32) {
+    unsafe extern "system" {
+        fn GetConsoleWindow() -> *mut std::ffi::c_void;
+        fn GetConsoleProcessList(lpdw_process_list: *mut u32, dw_process_count: u32) -> u32;
+    }
+
+    // SAFETY: GetConsoleWindow takes no arguments and returns either NULL or an HWND.
+    let hwnd = unsafe { GetConsoleWindow() };
+    assert!(
+        hwnd.is_null(),
+        "background Windows child must not attach to or allocate a visible console window (hwnd={hwnd:?})"
+    );
+
+    let mut pids = [0_u32; 64];
+    // SAFETY: `pids` is a valid writable buffer of `pids.len()` u32 elements.
+    let count = unsafe { GetConsoleProcessList(pids.as_mut_ptr(), pids.len() as u32) };
+    let attached_count = (count as usize).min(pids.len());
+    let attached = &pids[..attached_count];
+    assert!(
+        !attached.contains(&parent_pid),
+        "background Windows child inherited the parent console (parent_pid={parent_pid}, attached={attached:?})"
+    );
+}
+
 fn spawn_local_child_command(child: &mut Command) -> Result<Child, String> {
     child.stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
@@ -996,6 +1027,8 @@ fn spawn_local_child_command(child: &mut Command) -> Result<Child, String> {
         use std::os::unix::process::CommandExt;
         child.process_group(0);
     }
+    #[cfg(windows)]
+    configure_background_windows_command(child);
     child
         .spawn()
         .map_err(|error| format!("Failed to start local direct command: {error}"))
@@ -3193,6 +3226,95 @@ mod tests {
                 pid_file: "/tmp/.shellspan-proc-123.pid".into(),
                 exit_file: "/tmp/.shellspan-proc-123.exit".into(),
             })
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn local_direct_process_spawns_without_console_window() {
+        const PROBE_PARENT_PID: &str = "SHELLSPAN_LOCAL_DIRECT_CONSOLE_PROBE_PARENT_PID";
+        if let Ok(raw_parent_pid) = std::env::var(PROBE_PARENT_PID) {
+            let parent_pid = raw_parent_pid.parse::<u32>().unwrap();
+            super::assert_current_process_has_no_console_window(parent_pid);
+            return;
+        }
+
+        let parent_pid = std::process::id();
+        let probe_script = r#"
+Add-Type -Name NativeConsole -Namespace ShellSpanProbe -MemberDefinition '
+[DllImport("kernel32.dll")] public static extern System.IntPtr GetConsoleWindow();
+[DllImport("kernel32.dll")] public static extern uint GetConsoleProcessList(uint[] lpdwProcessList, uint dwProcessCount);
+'
+$hwnd = [ShellSpanProbe.NativeConsole]::GetConsoleWindow().ToInt64()
+$list = New-Object uint32[] 64
+$count = [ShellSpanProbe.NativeConsole]::GetConsoleProcessList($list, 64)
+$pids = if ($count -gt 0) { ($list[0..($count - 1)]) -join ',' } else { '' }
+[Console]::Out.Write("hwnd=$hwnd;pids=$pids")
+"#;
+        let process = spawn_local_process_native(
+            "task-no-console".into(),
+            "req-no-console".into(),
+            "local-1".into(),
+            probe_script,
+            None,
+            Duration::from_secs(15),
+        )
+        .unwrap();
+        let snapshot = process.wait(Duration::from_secs(15)).unwrap();
+        assert_eq!(
+            snapshot.state,
+            ProcessLifecycleNative::Exited,
+            "stderr={}",
+            snapshot.stderr
+        );
+        assert_eq!(snapshot.exit_code, Some(0), "stderr={}", snapshot.stderr);
+        let output = snapshot.stdout.trim();
+        let (hwnd_part, pids_part) = output
+            .split_once(";pids=")
+            .unwrap_or_else(|| panic!("unexpected probe output: {output:?}"));
+        assert_eq!(
+            hwnd_part, "hwnd=0",
+            "local direct PowerShell command must not have a visible console window ({output})"
+        );
+        let attached_pids: Vec<u32> = pids_part
+            .split(',')
+            .filter(|part| !part.is_empty())
+            .map(|part| part.parse::<u32>().unwrap())
+            .collect();
+        assert!(
+            !attached_pids.contains(&parent_pid),
+            "local direct PowerShell command inherited the parent console (parent_pid={parent_pid}, attached={attached_pids:?})"
+        );
+
+        let mut fixed = Command::new(std::env::current_exe().unwrap());
+        fixed
+            .args([
+                "--exact",
+                "agent_runtime::native::process::tests::local_direct_process_spawns_without_console_window",
+            ])
+            .env(PROBE_PARENT_PID, parent_pid.to_string());
+        let fixed_process = spawn_fixed_local_process_native(
+            "task-fixed-no-console".into(),
+            "req-fixed-no-console".into(),
+            "local-1".into(),
+            fixed,
+            Duration::from_secs(15),
+        )
+        .unwrap();
+        let fixed_snapshot = fixed_process.wait(Duration::from_secs(15)).unwrap();
+        assert_eq!(
+            fixed_snapshot.state,
+            ProcessLifecycleNative::Exited,
+            "stdout={} stderr={}",
+            fixed_snapshot.stdout,
+            fixed_snapshot.stderr
+        );
+        assert_eq!(
+            fixed_snapshot.exit_code,
+            Some(0),
+            "stdout={} stderr={}",
+            fixed_snapshot.stdout,
+            fixed_snapshot.stderr
         );
     }
 }

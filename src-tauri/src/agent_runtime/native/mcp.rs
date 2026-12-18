@@ -884,13 +884,11 @@ fn credential_fingerprint(secrets: &[String]) -> String {
     hex_digest(&hasher.finalize())
 }
 
-fn spawn_and_initialize_stdio_server(
+fn build_stdio_server_command(
     config: &McpServerConfigNative,
     root: &Path,
     resolved_env_creds: &[(String, String)],
-    deadline: Instant,
-    cancellation: &CancellationToken,
-) -> Result<PooledStdioServer, String> {
+) -> Result<Command, String> {
     let mut command = Command::new(resolve_executable(config, root)?);
     command
         .args(&config.args)
@@ -903,12 +901,25 @@ fn spawn_and_initialize_stdio_server(
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
+    #[cfg(windows)]
+    super::configure_background_windows_command(&mut command);
     command
         .env_clear()
         .envs(mcp_child_environment(std::env::vars_os()));
     for (env, value) in resolved_env_creds {
         command.env(env, value);
     }
+    Ok(command)
+}
+
+fn spawn_and_initialize_stdio_server(
+    config: &McpServerConfigNative,
+    root: &Path,
+    resolved_env_creds: &[(String, String)],
+    deadline: Instant,
+    cancellation: &CancellationToken,
+) -> Result<PooledStdioServer, String> {
+    let mut command = build_stdio_server_command(config, root, resolved_env_creds)?;
     let mut child = command
         .spawn()
         .map_err(|error| format!("Failed to start MCP stdio server: {error}"))?;
@@ -2581,6 +2592,51 @@ printf '{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"leak
             !tools.is_empty() && tools.len() < 240,
             "expected partial tools, got {}",
             tools.len()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stdio_server_command_spawns_without_console_window() {
+        const PROBE_PARENT_PID: &str = "SHELLSPAN_MCP_STDIO_CONSOLE_PROBE_PARENT_PID";
+        if let Ok(raw_parent_pid) = std::env::var(PROBE_PARENT_PID) {
+            let parent_pid = raw_parent_pid.parse::<u32>().unwrap();
+            super::super::assert_current_process_has_no_console_window(parent_pid);
+            return;
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let server = McpServerConfigNative {
+            id: "console-probe".into(),
+            transport: McpTransportNative::Stdio,
+            command: std::env::current_exe()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            args: vec![
+                "--exact".into(),
+                "agent_runtime::native::mcp::tests::stdio_server_command_spawns_without_console_window".into(),
+            ],
+            cwd: None,
+            url: None,
+            bearer_credential_id: None,
+            headers: HashMap::new(),
+            enabled: true,
+            credential_refs: Vec::new(),
+            tool_policies: HashMap::new(),
+        };
+        let mut command = build_stdio_server_command(
+            &server,
+            root.path(),
+            &[(PROBE_PARENT_PID.into(), std::process::id().to_string())],
+        )
+        .unwrap();
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "stdout={} stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
         );
     }
 }

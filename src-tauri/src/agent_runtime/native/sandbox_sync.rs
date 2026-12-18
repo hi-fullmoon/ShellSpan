@@ -443,6 +443,43 @@ fn resolve_host_git() -> Option<PathBuf> {
     }
 }
 
+fn build_sanitized_git_command(
+    git: &Path,
+    workspace: &Path,
+    args: &[&str],
+) -> std::process::Command {
+    let mut command = std::process::Command::new(git);
+    command
+        .args(args)
+        .current_dir(workspace)
+        .env_clear()
+        .env("HOME", workspace)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_AUTHOR_NAME", "ShellSpan Sandbox")
+        .env("GIT_AUTHOR_EMAIL", "sandbox@shellspan.local")
+        .env("GIT_COMMITTER_NAME", "ShellSpan Sandbox")
+        .env("GIT_COMMITTER_EMAIL", "sandbox@shellspan.local")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    {
+        command
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null");
+    }
+    #[cfg(windows)]
+    {
+        if let Some(system_root) = std::env::var_os("SystemRoot") {
+            command.env("SystemRoot", system_root);
+        }
+        command.env("GIT_CONFIG_GLOBAL", "NUL");
+        super::configure_background_windows_command(&mut command);
+    }
+    command
+}
+
 /// Initializes a completely isolated, hook-free Git baseline inside `workspace`
 /// when `source_root` is a Git repository, so sandboxed agents can run `git status`
 /// and `git diff` safely without ever touching host `.git` objects or executing
@@ -455,35 +492,9 @@ fn init_sanitized_git_snapshot(source_root: &Path, workspace: &Path) {
         return;
     };
     let run_git = |args: &[&str]| -> bool {
-        let mut command = std::process::Command::new(&git);
-        command
-            .args(args)
-            .current_dir(workspace)
-            .env_clear()
-            .env("HOME", workspace)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_AUTHOR_NAME", "ShellSpan Sandbox")
-            .env("GIT_AUTHOR_EMAIL", "sandbox@shellspan.local")
-            .env("GIT_COMMITTER_NAME", "ShellSpan Sandbox")
-            .env("GIT_COMMITTER_EMAIL", "sandbox@shellspan.local")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        #[cfg(unix)]
-        {
-            command
-                .env("PATH", "/usr/bin:/bin")
-                .env("GIT_CONFIG_GLOBAL", "/dev/null");
-        }
-        #[cfg(windows)]
-        {
-            if let Some(system_root) = std::env::var_os("SystemRoot") {
-                command.env("SystemRoot", system_root);
-            }
-            command.env("GIT_CONFIG_GLOBAL", "NUL");
-        }
-        command.status().is_ok_and(|status| status.success())
+        build_sanitized_git_command(&git, workspace, args)
+            .status()
+            .is_ok_and(|status| status.success())
     };
     let initialized =
         run_git(&["init", "-q", "--initial-branch=sandbox-baseline"]) || run_git(&["init", "-q"]);
@@ -1524,6 +1535,41 @@ mod tests {
         assert_eq!(
             fs::read_to_string(workspace.join("src").join("nested.txt")).unwrap(),
             "original nested\n"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn sanitized_git_command_spawns_without_console_window() {
+        const PROBE_MARKER: &str = ".shellspan-git-console-probe-parent-pid";
+        if std::env::var_os("GIT_CONFIG_NOSYSTEM").is_some() {
+            if let Ok(raw_parent_pid) = fs::read_to_string(PROBE_MARKER) {
+                let parent_pid = raw_parent_pid.trim().parse::<u32>().unwrap();
+                super::super::assert_current_process_has_no_console_window(parent_pid);
+                return;
+            }
+        }
+
+        let workspace = tempfile::tempdir().unwrap();
+        fs::write(
+            workspace.path().join(PROBE_MARKER),
+            std::process::id().to_string(),
+        )
+        .unwrap();
+        let mut command = build_sanitized_git_command(
+            &std::env::current_exe().unwrap(),
+            workspace.path(),
+            &[
+                "--exact",
+                "agent_runtime::native::sandbox_sync::tests::sanitized_git_command_spawns_without_console_window",
+            ],
+        );
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "stdout={} stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
         );
     }
 }
