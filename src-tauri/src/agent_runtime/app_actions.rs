@@ -84,10 +84,7 @@ pub(crate) fn inspect_schema() -> Value {
                 "type": "string",
                 "enum": ["profiles", "terminals", "portForwards", "sessions", "aiProviders"]
             },
-            "query": {
-                "type": "string",
-                "maxLength": 128
-            },
+            "query": { "type": "string" },
             "limit": {
                 "type": "integer",
                 "minimum": 1,
@@ -120,31 +117,14 @@ pub(crate) fn navigate_schema() -> Value {
                 "type": "string",
                 "enum": ["appearance", "general", "notifications", "terminal", "sftp", "ai", "storage", "shortcuts", "experimental", "feedback"]
             },
-            "terminalSessionId": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 128
-            },
-            "profileId": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 128
-            },
-            "path": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": MAX_PATH_BYTES
-            },
+            "terminalSessionId": { "type": "string" },
+            "profileId": { "type": "string" },
+            "path": { "type": "string" },
             "hostTool": {
                 "type": "string",
-                "enum": ["overview", "portForward", "agentSecurity"],
-                "description": "Host-scoped panel to open for profileId. Use 'agentSecurity' to open the connection's read-only Agent Security settings tab (sandbox/elevation) for explicit user changes."
+                "enum": ["overview", "portForward", "agentSecurity"]
             },
-            "agentSessionId": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 128
-            }
+            "agentSessionId": { "type": "string" }
         }
     })
 }
@@ -152,87 +132,78 @@ pub(crate) fn navigate_schema() -> Value {
 pub(crate) fn propose_action_schema() -> Value {
     let ai_models_schema = json!({
         "type": "array",
-        "maxItems": MAX_DRAFT_MODELS,
         "items": {
             "type": "object",
             "additionalProperties": false,
             "required": ["id"],
             "properties": {
-                "id": { "type": "string", "minLength": 1, "maxLength": 256 },
-                "displayName": { "type": "string", "minLength": 1, "maxLength": 128 },
-                "contextWindow": { "type": "integer", "minimum": 1 },
-                "maxOutputTokens": { "type": "integer", "minimum": 1 },
-                "requestOutputTokens": { "type": "integer", "minimum": 1 }
+                "id": { "type": "string" },
+                "displayName": { "type": "string" },
+                "contextWindow": { "type": "integer" },
+                "maxOutputTokens": { "type": "integer" },
+                "requestOutputTokens": { "type": "integer" }
             }
         }
     });
     let connection_branch = json!({
         "type": "object",
-        "description": "Draft for creating a NEW unsaved SSH connection profile only.",
         "additionalProperties": false,
         "required": ["host"],
         "properties": {
-            "name": { "type": "string", "minLength": 1, "maxLength": 128 },
-            "host": { "type": "string", "minLength": 1, "maxLength": 255 },
-            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
-            "username": { "type": "string", "minLength": 1, "maxLength": 128 },
-            "group": { "type": "string", "minLength": 1, "maxLength": 128 },
-            "tags": {
-                "type": "array",
-                "maxItems": MAX_TAGS,
-                "items": { "type": "string", "minLength": 1, "maxLength": 64 }
-            },
+            "name": { "type": "string" },
+            "host": { "type": "string" },
+            "port": { "type": "integer" },
+            "username": { "type": "string" },
+            "group": { "type": "string" },
+            "tags": { "type": "array", "items": { "type": "string" } },
             "notes": {
                 "type": "string",
                 "maxLength": MAX_NOTES_BYTES,
-                "description": "Short factual label for the server itself (e.g. role or owner). Never put task instructions, sandbox/workspace change requests, or messages to the user here; write those in chat."
+                "description": "Short factual server label only."
             }
         }
     });
     let port_forward_branch = json!({
         "type": "object",
-        "description": "Draft for creating a new port-forward rule on an existing saved profileId.",
         "additionalProperties": false,
         "required": ["profileId", "name", "kind", "localPort"],
         "properties": {
-            "profileId": { "type": "string", "minLength": 1, "maxLength": 128 },
-            "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "profileId": { "type": "string" },
+            "name": { "type": "string" },
             "kind": { "type": "string", "enum": ["local", "remote", "dynamic"] },
-            "localPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
-            "remoteHost": { "type": "string", "minLength": 1, "maxLength": 255 },
-            "remotePort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "localPort": { "type": "integer" },
+            "remoteHost": { "type": "string" },
+            "remotePort": { "type": "integer" },
             "autoStart": { "type": "boolean" }
         }
     });
     let ai_provider_branch = json!({
         "type": "object",
-        "description": "Secret-free draft for adding a new AI provider (specify preset) or updating an existing AI route (specify routeId). API keys must never be included.",
         "additionalProperties": false,
         "anyOf": [
             { "required": ["preset"] },
             { "required": ["routeId"] }
         ],
         "properties": {
-            "routeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "routeId": { "type": "string" },
             "preset": { "type": "string", "enum": ALLOWED_AI_PROVIDER_PRESETS },
-            "name": { "type": "string", "minLength": 1, "maxLength": 128 },
-            "baseUrl": { "type": "string", "minLength": 1, "maxLength": 512 },
-            "model": { "type": "string", "minLength": 1, "maxLength": 256 },
-            "models": ai_models_schema.clone()
+            "name": { "type": "string" },
+            "baseUrl": { "type": "string" },
+            "model": { "type": "string" },
+            "models": ai_models_schema
         }
     });
     let ai_catalog_models_schema = json!({
         "type": "array",
-        "maxItems": MAX_DRAFT_MODELS,
         "items": {
             "type": "object",
             "additionalProperties": false,
             "required": ["id", "contextWindow", "maxOutputTokens"],
             "properties": {
-                "id": { "type": "string", "minLength": 1, "maxLength": 256 },
-                "displayName": { "type": "string", "minLength": 1, "maxLength": 128 },
-                "contextWindow": { "type": "integer", "minimum": 1 },
-                "maxOutputTokens": { "type": "integer", "minimum": 1 },
+                "id": { "type": "string" },
+                "displayName": { "type": "string" },
+                "contextWindow": { "type": "integer" },
+                "maxOutputTokens": { "type": "integer" },
                 "toolCalling": { "type": "string", "enum": ["supported", "unsupported", "unknown"] },
                 "imageInput": { "type": "string", "enum": ["supported", "unsupported", "unknown"] }
             }
@@ -240,62 +211,37 @@ pub(crate) fn propose_action_schema() -> Value {
     });
     let ai_catalog_override_branch = json!({
         "type": "object",
-        "description": "Secret-free draft for updating global built-in model defaults or adding/calibrating catalog models for a curated provider profile.",
         "additionalProperties": false,
         "required": ["profile"],
         "properties": {
             "profile": { "type": "string", "enum": ALLOWED_CATALOG_OVERRIDE_PROFILES },
-            "defaultModel": { "type": "string", "minLength": 1, "maxLength": 256 },
+            "defaultModel": { "type": "string" },
             "models": ai_catalog_models_schema
         }
     });
-    let draft_models_schema = json!({
-        "type": "array",
-        "maxItems": MAX_DRAFT_MODELS,
-        "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["id"],
-            "properties": {
-                "id": { "type": "string", "minLength": 1, "maxLength": 256 },
-                "displayName": { "type": "string", "minLength": 1, "maxLength": 128 },
-                "contextWindow": { "type": "integer", "minimum": 1 },
-                "maxOutputTokens": { "type": "integer", "minimum": 1 },
-                "requestOutputTokens": { "type": "integer", "minimum": 1 },
-                "toolCalling": { "type": "string", "enum": ["supported", "unsupported", "unknown"] },
-                "imageInput": { "type": "string", "enum": ["supported", "unsupported", "unknown"] }
-            }
-        }
-    });
+    // Outer properties allow the union of branch keys under additionalProperties: false;
+    // per-kind field constraints and enums are enforced by the oneOf branches and runtime validator.
     let draft_properties = json!({
-        "name": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "host": { "type": "string", "minLength": 1, "maxLength": 255 },
-        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
-        "username": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "group": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "tags": {
-            "type": "array",
-            "maxItems": MAX_TAGS,
-            "items": { "type": "string", "minLength": 1, "maxLength": 64 }
-        },
-        "notes": {
-            "type": "string",
-            "maxLength": MAX_NOTES_BYTES,
-            "description": "Short factual label for the server itself (e.g. role or owner). Never put task instructions, sandbox/workspace change requests, or messages to the user here; write those in chat."
-        },
-        "profileId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "kind": { "type": "string", "enum": ["local", "remote", "dynamic"] },
-        "localPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
-        "remoteHost": { "type": "string", "minLength": 1, "maxLength": 255 },
-        "remotePort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "name": { "type": "string" },
+        "host": { "type": "string" },
+        "port": { "type": "integer" },
+        "username": { "type": "string" },
+        "group": { "type": "string" },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "notes": { "type": "string" },
+        "profileId": { "type": "string" },
+        "kind": { "type": "string" },
+        "localPort": { "type": "integer" },
+        "remoteHost": { "type": "string" },
+        "remotePort": { "type": "integer" },
         "autoStart": { "type": "boolean" },
-        "routeId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "preset": { "type": "string", "enum": ALLOWED_AI_PROVIDER_PRESETS },
-        "baseUrl": { "type": "string", "minLength": 1, "maxLength": 512 },
-        "model": { "type": "string", "minLength": 1, "maxLength": 256 },
-        "profile": { "type": "string", "enum": ALLOWED_CATALOG_OVERRIDE_PROFILES },
-        "defaultModel": { "type": "string", "minLength": 1, "maxLength": 256 },
-        "models": draft_models_schema
+        "routeId": { "type": "string" },
+        "preset": { "type": "string" },
+        "baseUrl": { "type": "string" },
+        "model": { "type": "string" },
+        "profile": { "type": "string" },
+        "defaultModel": { "type": "string" },
+        "models": { "type": "array", "items": { "type": "object" } }
     });
     json!({
         "type": "object",
@@ -304,17 +250,11 @@ pub(crate) fn propose_action_schema() -> Value {
         "properties": {
             "kind": {
                 "type": "string",
-                "enum": ["connectionProfile", "portForward", "aiProviderRoute", "aiCatalogOverride"],
-                "description": "Use 'connectionProfile' ONLY to draft a brand-new unsaved SSH connection. Use 'portForward' to draft a port-forward rule for an existing saved profileId. Use 'aiProviderRoute' to draft adding a new AI provider or updating an existing AI route's models/defaults. Use 'aiCatalogOverride' to propose updating the global built-in catalog defaults or model limits for a curated provider profile."
+                "enum": ["connectionProfile", "portForward", "aiProviderRoute", "aiCatalogOverride"]
             },
-            "summary": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": MAX_SUMMARY_BYTES
-            },
+            "summary": { "type": "string" },
             "draft": {
                 "type": "object",
-                "description": "Structured secret-free draft matching the selected kind. Never include passwords, private keys, passphrases, API keys, tokens, or sandbox/workspace fields.",
                 "additionalProperties": false,
                 "properties": draft_properties,
                 "oneOf": [
@@ -338,26 +278,10 @@ pub(crate) fn terminal_schema() -> Value {
                 "type": "string",
                 "enum": ["openProfile", "openLocal", "focus"]
             },
-            "profileId": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 128
-            },
-            "terminalSessionId": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 128
-            },
-            "initialDirectory": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": MAX_PATH_BYTES
-            },
-            "explanation": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": MAX_SUMMARY_BYTES
-            }
+            "profileId": { "type": "string" },
+            "terminalSessionId": { "type": "string" },
+            "initialDirectory": { "type": "string" },
+            "explanation": { "type": "string" }
         }
     })
 }
@@ -372,44 +296,14 @@ pub(crate) fn session_schema() -> Value {
                 "type": "string",
                 "enum": ["create", "open", "sendPrompt"]
             },
-            "title": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": MAX_TITLE_BYTES
-            },
-            "prompt": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": MAX_PROMPT_BYTES
-            },
-            "profileId": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 128
-            },
-            "terminalSessionId": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 128
-            },
-            "targetSessionId": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 128
-            },
-            "autoStart": {
-                "type": "boolean",
-                "default": true
-            },
-            "focusNewSession": {
-                "type": "boolean",
-                "default": false
-            },
-            "explanation": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": MAX_SUMMARY_BYTES
-            }
+            "title": { "type": "string" },
+            "prompt": { "type": "string" },
+            "profileId": { "type": "string" },
+            "terminalSessionId": { "type": "string" },
+            "targetSessionId": { "type": "string" },
+            "autoStart": { "type": "boolean", "default": true },
+            "focusNewSession": { "type": "boolean", "default": false },
+            "explanation": { "type": "string" }
         }
     })
 }

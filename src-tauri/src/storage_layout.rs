@@ -1,7 +1,10 @@
+#[cfg(any(target_os = "windows", test))]
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "windows", test))]
 use std::time::{Duration, SystemTime};
 
+#[cfg(any(target_os = "windows", test))]
 const STAGING_ENTRY_GRACE_PERIOD: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +148,7 @@ impl StorageLayout {
 /// Keeps `active_entry` and recent staging directories intact, removes older
 /// versioned directories without following symlinks, and silently skips locked
 /// entries (such as a DLL still loaded by another running session on Windows).
+#[cfg(any(target_os = "windows", test))]
 pub(crate) fn prune_stale_hashed_cache_entries(
     parent: &Path,
     active_entry: &str,

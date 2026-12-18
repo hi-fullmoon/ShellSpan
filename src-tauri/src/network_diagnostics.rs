@@ -428,6 +428,7 @@ fn sanitize_url_credentials(raw: &str) -> String {
     raw.to_string()
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn sanitize_windows_proxy_server(raw: &str) -> String {
     raw.split(';')
         .map(|segment| {
@@ -1379,27 +1380,19 @@ fn parse_ping_output(stdout: &str, stderr: &str, success: bool) -> PingProbeResu
         if (trimmed.contains("Sent =") && trimmed.contains("Received ="))
             || (trimmed.contains("已发送 =") && trimmed.contains("已接收 ="))
         {
-            for segment in trimmed.split(|c| c == ',' || c == '，') {
+            for segment in trimmed.split([',', '，']) {
                 if let Some(val) = segment
                     .split("Sent =")
                     .nth(1)
                     .or_else(|| segment.split("已发送 =").nth(1))
                 {
-                    transmitted = val
-                        .trim()
-                        .split_whitespace()
-                        .next()
-                        .and_then(|s| s.parse().ok());
+                    transmitted = val.split_whitespace().next().and_then(|s| s.parse().ok());
                 } else if let Some(val) = segment
                     .split("Received =")
                     .nth(1)
                     .or_else(|| segment.split("已接收 =").nth(1))
                 {
-                    received = val
-                        .trim()
-                        .split_whitespace()
-                        .next()
-                        .and_then(|s| s.parse().ok());
+                    received = val.split_whitespace().next().and_then(|s| s.parse().ok());
                 }
             }
             if let Some(open) = trimmed.find('(') {
@@ -1419,7 +1412,7 @@ fn parse_ping_output(stdout: &str, stderr: &str, success: bool) -> PingProbeResu
             && trimmed.contains('=')
         {
             if let Some(rhs) = trimmed.split('=').nth(1) {
-                let nums_part = rhs.trim().split_whitespace().next().unwrap_or("");
+                let nums_part = rhs.split_whitespace().next().unwrap_or("");
                 let nums: Vec<f64> = nums_part
                     .split('/')
                     .filter_map(|s| s.parse::<f64>().ok())
@@ -1441,7 +1434,7 @@ fn parse_ping_output(stdout: &str, stderr: &str, success: bool) -> PingProbeResu
         if (trimmed.contains("Minimum =") && trimmed.contains("Maximum ="))
             || (trimmed.contains("最短 =") && trimmed.contains("最长 ="))
         {
-            for segment in trimmed.split(|c| c == ',' || c == '，') {
+            for segment in trimmed.split([',', '，']) {
                 if let Some(val) = segment
                     .split("Minimum =")
                     .nth(1)
