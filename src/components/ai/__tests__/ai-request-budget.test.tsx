@@ -50,7 +50,7 @@ it.each(['zh-CN', 'en-US'] as const)('keeps the compaction trigger while hiding 
 });
 
 it('retains a 200K user declaration and serializes the independent request output budget', () => {
-  const entry = models.find(item => item.provider.model === 'MiniMax-M3')!;
+  const entry = models.find(item => item.provider.model === 'MiniMax-M4')!;
   const definition = { ...entry.resolved, contextWindow: evidence.contextWindow } as ModelDefinition;
   const original = JSON.stringify(definition);
   const legacy = modelDefinitionForSave({ id: entry.provider.model, definition }, definition);
@@ -68,7 +68,7 @@ it('retains a 200K user declaration and serializes the independent request outpu
 });
 
 it('saves a smaller context without reducing model output capacity', () => {
-  const entry = models.find(item => item.provider.model === 'MiniMax-M3')!;
+  const entry = models.find(item => item.provider.model === 'MiniMax-M4')!;
   const definition = entry.resolved as ModelDefinition;
   const draft = { id: entry.provider.model, definition, contextWindow: 64_000, requestOutputTokens: 8_192 };
   expect(validateProviderModels([draft])).toBeUndefined();

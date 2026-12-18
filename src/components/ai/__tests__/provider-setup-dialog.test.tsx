@@ -121,15 +121,19 @@ describe('ProviderSetupDialog', () => {
       'settings.ai.profileName.qwen',
       'settings.ai.profileName.glm',
       'settings.ai.profileName.kimi',
+      'settings.ai.profileName.volcengine',
       'settings.ai.profileName.openrouter',
       'settings.ai.profileName.generic',
     ]);
     options.forEach((option) => {
       expect(option.querySelector('svg')).toBeInTheDocument();
     });
-    for (const profile of ['anthropic', 'qwen', 'glm', 'openrouter']) {
+    for (const profile of ['anthropic', 'qwen', 'glm', 'volcengine', 'openrouter']) {
       const option = options.find(candidate => candidate.textContent === `settings.ai.profileName.${profile}`);
-      expect(option?.querySelector('svg')).not.toHaveAttribute('data-lucide', 'server');
+      const svg = option?.querySelector('svg');
+      expect(svg).not.toHaveAttribute('data-lucide', 'server');
+      expect(svg).toHaveAttribute('aria-hidden', 'true');
+      expect(svg).toHaveClass('size-5');
       expect(option?.querySelector('svg path')).toHaveAttribute('d');
     }
   });
@@ -446,7 +450,7 @@ describe('ProviderSetupDialog', () => {
       profile: 'ollama',
       kind: 'ollama',
       baseUrl: 'http://127.0.0.1:11434',
-      model: 'qwen3',
+      model: 'qwen3.8',
       requiresApiKey: false,
     }));
     expect(useAiSettingsStore.getState().providers).toHaveLength(originalCount);
@@ -647,14 +651,14 @@ describe('ProviderSetupDialog', () => {
     await user.clear(screen.getByLabelText('settings.ai.providerName'));
     await user.type(screen.getByLabelText('settings.ai.providerName'), 'Renamed provider');
     await user.clear(screen.getByLabelText('settings.ai.modelIdNumber:1'));
-    await user.type(screen.getByLabelText('settings.ai.modelIdNumber:1'), 'qwen3:8b');
+    await user.type(screen.getByLabelText('settings.ai.modelIdNumber:1'), 'qwen3.8:27b');
     await user.click(screen.getByRole('button', { name: 'common.save' }));
 
     await waitFor(() => expect(useAiSettingsStore.getState().providers).toHaveLength(1));
     expect(useAiSettingsStore.getState().providers[0]).toEqual(expect.objectContaining({
       id: provider.id,
       name: 'Renamed provider',
-      model: 'qwen3:8b',
+      model: 'qwen3.8:27b',
     }));
     expect(onSaved).toHaveBeenCalledWith(provider.id);
   });
@@ -770,7 +774,7 @@ describe('ProviderSetupDialog', () => {
       'ai_resolve_model',
       { provider: baseProvider },
     ) as import('@/lib/ai/provider-contract').ResolvedModel;
-    const second = { ...first, modelId: 'qwen3:8b' };
+    const second = { ...first, modelId: 'qwen3.8:27b' };
     const provider = {
       ...baseProvider,
       model: second.modelId,
@@ -898,11 +902,38 @@ describe('ProviderSetupDialog', () => {
 
   it('re-resolves explicit model definitions after changing the provider profile', async () => {
     mocks.native = true;
-    const provider = useAiSettingsStore.getState().providers[0];
+    const provider = { ...useAiSettingsStore.getState().providers[0], model: 'qwen3.8' };
     const resolved = await (await import('@/tests/llm-resolver-fixture')).fixtureResolve(
       'ai_resolve_model',
       { provider },
     ) as import('@/lib/ai/provider-contract').ResolvedModel;
+    const qwenFallback = {
+      contextWindow: 131_072,
+      maxOutputTokens: 16_384,
+      toolCalling: 'unknown' as const,
+      textInput: 'supported' as const,
+      imageInput: 'unsupported' as const,
+      reasoning: [],
+      compat: {
+        protocol: 'openAiCompatible' as const,
+        cumulativeStream: false,
+        supportsStreamUsage: true,
+        nativeReasoning: true,
+        splitReasoning: false,
+        replayReasoningContent: true,
+        thinkTagFallback: false,
+        parallelToolCalls: false,
+        strictSchema: false,
+        preservesReasoningAcrossTurns: false,
+        reasoningEncoding: 'none' as const,
+        clearThinking: false,
+        defaultThinking: false,
+      },
+    };
+    mocks.resolveModel.mockImplementation(async (command, args) => {
+      if (command === 'ai_model_declaration_template') return qwenFallback;
+      return (await import('@/tests/llm-resolver-fixture')).fixtureResolve(command, args);
+    });
     const routeSave = vi.fn().mockResolvedValue(undefined);
     useLlmRoutesStore.setState({
       ...initialRoutesState,
@@ -1051,6 +1082,18 @@ describe('buildProviderRequestEndpoint', () => {
       'openAiCompatible',
     )).toBe('https://api.deepseek.com/chat/completions');
     expect(buildProviderRequestEndpoint(
+      'https://ark.cn-beijing.volces.com/api/v3',
+      'openAiCompatible',
+    )).toBe('https://ark.cn-beijing.volces.com/api/v3/chat/completions');
+    expect(buildProviderRequestEndpoint(
+      'https://ark.cn-beijing.volces.com/api/coding/v3',
+      'openAiCompatible',
+    )).toBe('https://ark.cn-beijing.volces.com/api/coding/v3/chat/completions');
+    expect(buildProviderRequestEndpoint(
+      'https://ark.cn-beijing.volces.com',
+      'openAiCompatible',
+    )).toBe('https://ark.cn-beijing.volces.com/api/v3/chat/completions');
+    expect(buildProviderRequestEndpoint(
       'https://api.minimaxi.com/v1/chat/completions',
       'openAiCompatible',
     )).toBe('https://api.minimaxi.com/v1/chat/completions');
@@ -1084,5 +1127,28 @@ describe('buildProviderRequestEndpoint', () => {
     ['http://[::1]:11434', 'http://[::1]:11434/api/chat'],
   ])('keeps backend-approved loopback HTTP URL %s', (baseUrl, endpoint) => {
     expect(buildProviderRequestEndpoint(baseUrl, 'ollama')).toBe(endpoint);
+  });
+
+  it('prefills an AI-proposed provider route draft for explicit user review without saving automatically', () => {
+    const onSaved = vi.fn();
+    render(
+      <ProviderSetupDialog
+        open
+        initialDraft={{
+          preset: 'volcengine',
+          name: '火山引擎 豆包',
+          baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+          model: 'doubao-seed-2-2-turbo-261215',
+        }}
+        onOpenChange={vi.fn()}
+        onSaved={onSaved}
+      />,
+    );
+
+    expect(screen.getByLabelText('settings.ai.providerName')).toHaveValue('火山引擎 豆包');
+    expect(screen.getByLabelText('settings.ai.baseUrl')).toHaveValue('https://ark.cn-beijing.volces.com/api/v3');
+    expect(screen.getByLabelText('settings.ai.modelIdNumber:1')).toHaveValue('doubao-seed-2-2-turbo-261215');
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
+    expect(onSaved).not.toHaveBeenCalled();
   });
 });

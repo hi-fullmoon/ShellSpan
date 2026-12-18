@@ -2,7 +2,73 @@
 use super::config::{AiProviderConfig, AiProviderKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::{
+    collections::BTreeMap,
+    sync::{LazyLock, RwLock},
+};
+
+pub(crate) const CATALOG_OVERRIDES_KEY: &str = "llm.catalogOverrides.v1";
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PresetCatalogOverride {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub models: BTreeMap<String, ModelDefinition>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct CatalogOverridesDocument {
+    pub schema_version: u32,
+    #[serde(default)]
+    pub presets: BTreeMap<String, PresetCatalogOverride>,
+}
+
+impl Default for CatalogOverridesDocument {
+    fn default() -> Self {
+        Self {
+            schema_version: 1,
+            presets: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CatalogDefaultsSnapshot {
+    pub has_overrides: bool,
+    pub defaults: BTreeMap<String, String>,
+    pub overrides: CatalogOverridesDocument,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct CatalogOverrideModelInput {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    pub context_window: u64,
+    pub max_output_tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_calling: Option<Support>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_input: Option<Support>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct CatalogOverrideApplyInput {
+    pub profile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
+    #[serde(default)]
+    pub models: Vec<CatalogOverrideModelInput>,
+}
+
+static RUNTIME_OVERRIDES: LazyLock<RwLock<CatalogOverridesDocument>> =
+    LazyLock::new(|| RwLock::new(CatalogOverridesDocument::default()));
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -440,16 +506,30 @@ pub(crate) fn validate_definition(
 pub(crate) fn resolve(provider: &AiProviderConfig) -> Result<ResolvedModel, String> {
     validate_profile(provider)?;
     let profile = profile_id(provider)?;
-    let definition = match provider.model_definition.as_ref() {
-        Some(definition) => definition.clone(),
-        None => catalog_model(profile, &provider.model, &CATALOG.presets[profile])
-            .map(|model| model.resolve(&CATALOG.presets[profile].compat))
-            .ok_or_else(|| {
-                format!(
-                    "UNKNOWN_MODEL: declare capacities and capabilities for {profile}/{}",
-                    provider.model
-                )
-            })?,
+    let (definition, from_override) = match provider.model_definition.as_ref() {
+        Some(definition) => (definition.clone(), false),
+        None => {
+            let override_def = RUNTIME_OVERRIDES.read().ok().and_then(|guard| {
+                guard
+                    .presets
+                    .get(profile)
+                    .and_then(|p| p.models.get(&provider.model).cloned())
+            });
+            match override_def {
+                Some(definition) => (definition, true),
+                None => (
+                    catalog_model(profile, &provider.model, &CATALOG.presets[profile])
+                        .map(|model| model.resolve(&CATALOG.presets[profile].compat))
+                        .ok_or_else(|| {
+                            format!(
+                                "UNKNOWN_MODEL: declare capacities and capabilities for {profile}/{}",
+                                provider.model
+                            )
+                        })?,
+                    false,
+                ),
+            }
+        }
     };
     validate_definition(&provider.model, &definition, provider.kind)?;
     if let Some(effort) = &provider.reasoning_effort {
@@ -468,7 +548,7 @@ pub(crate) fn resolve(provider: &AiProviderConfig) -> Result<ResolvedModel, Stri
         profile: profile.into(),
         kind: provider.kind,
         model_id: provider.model.clone(),
-        source: if provider.model_definition.is_some() {
+        source: if provider.model_definition.is_some() || from_override {
             "userDeclaration"
         } else {
             "builtinCatalog"
@@ -622,9 +702,228 @@ pub(crate) fn preset_models(
     if preset.kind != kind {
         return Err("UNSUPPORTED_OPTION: preset protocol mismatch".into());
     }
-    Ok(preset
+    let mut resolved: BTreeMap<String, ModelDefinition> = preset
         .models
         .iter()
         .map(|(id, model)| (id.clone(), model.resolve(&preset.compat)))
-        .collect())
+        .collect();
+    if let Ok(guard) = RUNTIME_OVERRIDES.read() {
+        if let Some(override_preset) = guard.presets.get(id) {
+            for (model_id, definition) in &override_preset.models {
+                resolved.insert(model_id.clone(), definition.clone());
+            }
+        }
+    }
+    Ok(resolved)
+}
+
+pub(crate) fn validate_overrides(doc: &CatalogOverridesDocument) -> Result<(), String> {
+    if doc.schema_version != 1 {
+        return Err("UNSUPPORTED_CATALOG_OVERRIDE_VERSION".into());
+    }
+    for (profile, preset_override) in &doc.presets {
+        let preset = CATALOG
+            .presets
+            .get(profile)
+            .ok_or_else(|| format!("UNKNOWN_PROFILE: {profile}"))?;
+        if preset.models.is_empty() {
+            return Err(format!(
+                "UNSUPPORTED_OPTION: profile '{profile}' does not have a static built-in catalog"
+            ));
+        }
+        for (model_id, definition) in &preset_override.models {
+            validate_definition(model_id, definition, preset.kind)?;
+        }
+        if let Some(default_model) = &preset_override.default_model {
+            if default_model.trim() != default_model || default_model.is_empty() {
+                return Err("UNKNOWN_MODEL: defaultModel must be nonempty and exact".into());
+            }
+            if !preset.models.contains_key(default_model)
+                && !preset_override.models.contains_key(default_model)
+            {
+                return Err(format!(
+                    "UNKNOWN_MODEL: defaultModel '{default_model}' does not exist in profile '{profile}'"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn is_curated_static_profile(profile: &str) -> bool {
+    CATALOG
+        .presets
+        .get(profile)
+        .is_some_and(|preset| !preset.models.is_empty())
+}
+
+fn snapshot_from_overrides(overrides: &CatalogOverridesDocument) -> CatalogDefaultsSnapshot {
+    let mut defaults = BTreeMap::new();
+    for (profile, preset) in &CATALOG.presets {
+        let effective = overrides
+            .presets
+            .get(profile)
+            .and_then(|o| o.default_model.clone())
+            .or_else(|| preset.default_model.clone());
+        if let Some(model) = effective {
+            defaults.insert(profile.clone(), model);
+        }
+    }
+    let has_overrides = overrides
+        .presets
+        .values()
+        .any(|o| o.default_model.is_some() || !o.models.is_empty());
+    CatalogDefaultsSnapshot {
+        has_overrides,
+        defaults,
+        overrides: overrides.clone(),
+    }
+}
+
+pub(crate) fn catalog_defaults_snapshot() -> CatalogDefaultsSnapshot {
+    let guard = RUNTIME_OVERRIDES
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    snapshot_from_overrides(&guard)
+}
+
+pub(crate) fn hydrate_runtime_overrides(db: &crate::db::Database) {
+    let Ok(preferences) = db.load_preferences() else {
+        return;
+    };
+    let Some((_, raw)) = preferences.iter().find(|(k, _)| k == CATALOG_OVERRIDES_KEY) else {
+        return;
+    };
+    match serde_json::from_str::<CatalogOverridesDocument>(raw)
+        .map_err(|e| format!("INVALID_CATALOG_OVERRIDE_DOCUMENT: {e}"))
+        .and_then(|doc| validate_overrides(&doc).map(|()| doc))
+    {
+        Ok(doc) => {
+            if let Ok(mut guard) = RUNTIME_OVERRIDES.write() {
+                *guard = doc;
+            }
+        }
+        Err(error) => {
+            log::warn!("Ignoring invalid persisted LLM catalog overrides: {error}");
+        }
+    }
+}
+
+pub(crate) fn save_runtime_overrides(
+    db: &crate::db::Database,
+    mut doc: CatalogOverridesDocument,
+) -> Result<CatalogDefaultsSnapshot, String> {
+    doc.presets
+        .retain(|_, o| o.default_model.is_some() || !o.models.is_empty());
+    validate_overrides(&doc)?;
+    let raw = serde_json::to_string(&doc).map_err(|e| e.to_string())?;
+    db.save_preferences(&[(CATALOG_OVERRIDES_KEY.into(), raw)])?;
+    let mut guard = RUNTIME_OVERRIDES
+        .write()
+        .map_err(|_| "CATALOG_OVERRIDES_UNAVAILABLE".to_string())?;
+    *guard = doc;
+    Ok(snapshot_from_overrides(&guard))
+}
+
+pub(crate) fn reset_runtime_overrides(
+    db: &crate::db::Database,
+) -> Result<CatalogDefaultsSnapshot, String> {
+    db.delete_preferences(&[CATALOG_OVERRIDES_KEY.into()])?;
+    let mut guard = RUNTIME_OVERRIDES
+        .write()
+        .map_err(|_| "CATALOG_OVERRIDES_UNAVAILABLE".to_string())?;
+    *guard = CatalogOverridesDocument::default();
+    Ok(snapshot_from_overrides(&guard))
+}
+
+pub(crate) fn apply_override_input_to_doc(
+    base: &CatalogOverridesDocument,
+    input: CatalogOverrideApplyInput,
+) -> Result<CatalogOverridesDocument, String> {
+    let preset = CATALOG
+        .presets
+        .get(&input.profile)
+        .ok_or_else(|| format!("UNKNOWN_PROFILE: {}", input.profile))?;
+    if preset.models.is_empty() {
+        return Err(format!(
+            "UNSUPPORTED_OPTION: profile '{}' does not have a static built-in catalog",
+            input.profile
+        ));
+    }
+    let mut next = base.clone();
+    let entry = next.presets.entry(input.profile.clone()).or_default();
+    for model in input.models {
+        let model_id = model.id.trim().to_string();
+        if model_id.is_empty() || model_id != model.id {
+            return Err("UNKNOWN_MODEL: model ID must be nonempty and exact".into());
+        }
+        let existing = entry.models.get(&model_id).cloned().or_else(|| {
+            preset
+                .models
+                .get(&model_id)
+                .map(|m| m.resolve(&preset.compat))
+        });
+        let mut def = existing.unwrap_or_else(|| ModelDefinition {
+            display_name: None,
+            context_window: model.context_window,
+            max_output_tokens: model.max_output_tokens,
+            request_output_tokens: None,
+            tool_calling: model.tool_calling.unwrap_or(Support::Supported),
+            text_input: Support::Supported,
+            image_input: model.image_input.unwrap_or(Support::Unsupported),
+            reasoning: Vec::new(),
+            compat: preset.compat.clone(),
+            vision: None,
+        });
+        if let Some(display_name) = model.display_name {
+            let trimmed = display_name.trim().to_string();
+            def.display_name = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            };
+        }
+        def.context_window = model.context_window;
+        def.max_output_tokens = model.max_output_tokens;
+        if let Some(tool_calling) = model.tool_calling {
+            def.tool_calling = tool_calling;
+        }
+        if let Some(image_input) = model.image_input {
+            def.image_input = image_input;
+        }
+        if def.image_input == Support::Supported && def.vision.is_none() {
+            def.vision = Some(VisionBudget {
+                max_request_images: 20,
+                max_request_image_bytes: 20 * 1024 * 1024,
+                reserved_tokens_per_image: 4096.min(def.context_window),
+                image_token_budget_policy: "Application admission estimate of 4096 tokens per image after immutable normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits.".into(),
+            });
+        } else if def.image_input != Support::Supported {
+            def.vision = None;
+        }
+        validate_definition(&model_id, &def, preset.kind)?;
+        entry.models.insert(model_id, def);
+    }
+    if let Some(default_model) = input.default_model {
+        let trimmed = default_model.trim().to_string();
+        if trimmed.is_empty() {
+            return Err("UNKNOWN_MODEL: defaultModel must be nonempty".into());
+        }
+        entry.default_model = Some(trimmed);
+    }
+    validate_overrides(&next)?;
+    Ok(next)
+}
+
+pub(crate) fn apply_runtime_override_input(
+    db: &crate::db::Database,
+    input: CatalogOverrideApplyInput,
+) -> Result<CatalogDefaultsSnapshot, String> {
+    let current = RUNTIME_OVERRIDES
+        .read()
+        .map_err(|_| "CATALOG_OVERRIDES_UNAVAILABLE".to_string())?
+        .clone();
+    let next = apply_override_input_to_doc(&current, input)?;
+    save_runtime_overrides(db, next)
 }

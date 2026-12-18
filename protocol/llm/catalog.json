@@ -4,7 +4,7 @@
   "presets": {
     "anthropic": {
       "kind": "anthropicMessages",
-      "defaultModel": "claude-sonnet-5",
+      "defaultModel": "claude-sonnet-5-5",
       "compat": {
         "cumulativeStream": false,
         "supportsStreamUsage": true,
@@ -21,7 +21,7 @@
         "defaultThinking": false
       },
       "models": {
-        "claude-fable-5-1": {
+        "claude-sonnet-5-5": {
           "contextWindow": 1000000,
           "maxOutputTokens": 128000,
           "toolCalling": "supported",
@@ -56,7 +56,7 @@
             "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after immutable normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits."
           }
         },
-        "claude-opus-5": {
+        "claude-opus-5-5": {
           "contextWindow": 1000000,
           "maxOutputTokens": 128000,
           "toolCalling": "supported",
@@ -91,7 +91,42 @@
             "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after immutable normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits."
           }
         },
-        "claude-sonnet-5": {
+        "claude-haiku-5-5": {
+          "contextWindow": 1000000,
+          "maxOutputTokens": 128000,
+          "toolCalling": "supported",
+          "textInput": "supported",
+          "imageInput": "supported",
+          "reasoning": [
+            {
+              "id": "low",
+              "displayName": "Low"
+            },
+            {
+              "id": "medium",
+              "displayName": "Medium"
+            },
+            {
+              "id": "high",
+              "displayName": "High"
+            },
+            {
+              "id": "xhigh",
+              "displayName": "Xhigh"
+            },
+            {
+              "id": "max",
+              "displayName": "Max"
+            }
+          ],
+          "vision": {
+            "maxRequestImages": 20,
+            "maxRequestImageBytes": 20971520,
+            "reservedTokensPerImage": 4096,
+            "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after immutable normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits."
+          }
+        },
+        "claude-fable-5-2": {
           "contextWindow": 1000000,
           "maxOutputTokens": 128000,
           "toolCalling": "supported",
@@ -130,7 +165,7 @@
     },
     "openai": {
       "kind": "openAi",
-      "defaultModel": "gpt-5.6",
+      "defaultModel": "gpt-6.2-sol",
       "compat": {
         "cumulativeStream": false,
         "supportsStreamUsage": true,
@@ -147,180 +182,12 @@
         "defaultThinking": false
       },
       "models": {
-        "gpt-4.1": {
-          "contextWindow": 1047576,
-          "maxOutputTokens": 4096,
+        "gpt-6.3-astra": {
+          "contextWindow": 1050000,
+          "maxOutputTokens": 128000,
           "toolCalling": "supported",
           "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": []
-        },
-        "gpt-4.1-mini": {
-          "contextWindow": 1047576,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": []
-        },
-        "gpt-4.1-nano": {
-          "contextWindow": 1047576,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": []
-        },
-        "gpt-5": {
-          "contextWindow": 400000,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "minimal",
-              "displayName": "Minimal"
-            },
-            {
-              "id": "low",
-              "displayName": "Low"
-            },
-            {
-              "id": "medium",
-              "displayName": "Medium"
-            },
-            {
-              "id": "high",
-              "displayName": "High"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "responses"
-          }
-        },
-        "gpt-5-mini": {
-          "contextWindow": 400000,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "minimal",
-              "displayName": "Minimal"
-            },
-            {
-              "id": "low",
-              "displayName": "Low"
-            },
-            {
-              "id": "medium",
-              "displayName": "Medium"
-            },
-            {
-              "id": "high",
-              "displayName": "High"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "responses"
-          }
-        },
-        "gpt-5-nano": {
-          "contextWindow": 400000,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "minimal",
-              "displayName": "Minimal"
-            },
-            {
-              "id": "low",
-              "displayName": "Low"
-            },
-            {
-              "id": "medium",
-              "displayName": "Medium"
-            },
-            {
-              "id": "high",
-              "displayName": "High"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "responses"
-          }
-        },
-        "gpt-5.1": {
-          "contextWindow": 400000,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "none",
-              "displayName": "None"
-            },
-            {
-              "id": "low",
-              "displayName": "Low"
-            },
-            {
-              "id": "medium",
-              "displayName": "Medium"
-            },
-            {
-              "id": "high",
-              "displayName": "High"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "responses"
-          }
-        },
-        "gpt-5.2": {
-          "contextWindow": 400000,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "none",
-              "displayName": "None"
-            },
-            {
-              "id": "low",
-              "displayName": "Low"
-            },
-            {
-              "id": "medium",
-              "displayName": "Medium"
-            },
-            {
-              "id": "high",
-              "displayName": "High"
-            },
-            {
-              "id": "xhigh",
-              "displayName": "Xhigh"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "responses"
-          }
-        },
-        "gpt-5.2-codex": {
-          "contextWindow": 400000,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
+          "imageInput": "supported",
           "reasoning": [
             {
               "id": "low",
@@ -337,170 +204,28 @@
             {
               "id": "xhigh",
               "displayName": "Xhigh"
+            },
+            {
+              "id": "max",
+              "displayName": "Max"
             }
           ],
           "compat": {
             "reasoningEncoding": "responses"
+          },
+          "vision": {
+            "maxRequestImages": 20,
+            "maxRequestImageBytes": 20971520,
+            "reservedTokensPerImage": 4096,
+            "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after immutable normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits."
           }
         },
-        "gpt-5.3-codex": {
-          "contextWindow": 400000,
-          "maxOutputTokens": 4096,
+        "gpt-6.2-sol": {
+          "contextWindow": 1050000,
+          "maxOutputTokens": 128000,
           "toolCalling": "supported",
           "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "low",
-              "displayName": "Low"
-            },
-            {
-              "id": "medium",
-              "displayName": "Medium"
-            },
-            {
-              "id": "high",
-              "displayName": "High"
-            },
-            {
-              "id": "xhigh",
-              "displayName": "Xhigh"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "responses"
-          }
-        },
-        "gpt-5.3-codex-spark": {
-          "contextWindow": 400000,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "low",
-              "displayName": "Low"
-            },
-            {
-              "id": "medium",
-              "displayName": "Medium"
-            },
-            {
-              "id": "high",
-              "displayName": "High"
-            },
-            {
-              "id": "xhigh",
-              "displayName": "Xhigh"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "responses"
-          }
-        },
-        "gpt-5.4": {
-          "contextWindow": 400000,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "none",
-              "displayName": "None"
-            },
-            {
-              "id": "low",
-              "displayName": "Low"
-            },
-            {
-              "id": "medium",
-              "displayName": "Medium"
-            },
-            {
-              "id": "high",
-              "displayName": "High"
-            },
-            {
-              "id": "xhigh",
-              "displayName": "Xhigh"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "responses"
-          }
-        },
-        "gpt-5.4-mini": {
-          "contextWindow": 400000,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "none",
-              "displayName": "None"
-            },
-            {
-              "id": "low",
-              "displayName": "Low"
-            },
-            {
-              "id": "medium",
-              "displayName": "Medium"
-            },
-            {
-              "id": "high",
-              "displayName": "High"
-            },
-            {
-              "id": "xhigh",
-              "displayName": "Xhigh"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "responses"
-          }
-        },
-        "gpt-5.5": {
-          "contextWindow": 400000,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "none",
-              "displayName": "None"
-            },
-            {
-              "id": "low",
-              "displayName": "Low"
-            },
-            {
-              "id": "medium",
-              "displayName": "Medium"
-            },
-            {
-              "id": "high",
-              "displayName": "High"
-            },
-            {
-              "id": "xhigh",
-              "displayName": "Xhigh"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "responses"
-          }
-        },
-        "gpt-5.6": {
-          "contextWindow": 400000,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
+          "imageInput": "supported",
           "reasoning": [
             {
               "id": "none",
@@ -529,14 +254,20 @@
           ],
           "compat": {
             "reasoningEncoding": "responses"
+          },
+          "vision": {
+            "maxRequestImages": 20,
+            "maxRequestImageBytes": 20971520,
+            "reservedTokensPerImage": 4096,
+            "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after immutable normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits."
           }
         },
-        "gpt-5.6-sol": {
-          "contextWindow": 400000,
-          "maxOutputTokens": 4096,
+        "gpt-6.1-terra": {
+          "contextWindow": 1050000,
+          "maxOutputTokens": 128000,
           "toolCalling": "supported",
           "textInput": "supported",
-          "imageInput": "unsupported",
+          "imageInput": "supported",
           "reasoning": [
             {
               "id": "none",
@@ -565,14 +296,20 @@
           ],
           "compat": {
             "reasoningEncoding": "responses"
+          },
+          "vision": {
+            "maxRequestImages": 20,
+            "maxRequestImageBytes": 20971520,
+            "reservedTokensPerImage": 4096,
+            "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after immutable normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits."
           }
         },
-        "gpt-5.6-terra": {
-          "contextWindow": 400000,
-          "maxOutputTokens": 4096,
+        "gpt-6-luna": {
+          "contextWindow": 1050000,
+          "maxOutputTokens": 128000,
           "toolCalling": "supported",
           "textInput": "supported",
-          "imageInput": "unsupported",
+          "imageInput": "supported",
           "reasoning": [
             {
               "id": "none",
@@ -601,145 +338,19 @@
           ],
           "compat": {
             "reasoningEncoding": "responses"
-          }
-        },
-        "gpt-5.6-luna": {
-          "contextWindow": 400000,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "none",
-              "displayName": "None"
-            },
-            {
-              "id": "low",
-              "displayName": "Low"
-            },
-            {
-              "id": "medium",
-              "displayName": "Medium"
-            },
-            {
-              "id": "high",
-              "displayName": "High"
-            },
-            {
-              "id": "xhigh",
-              "displayName": "Xhigh"
-            },
-            {
-              "id": "max",
-              "displayName": "Max"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "responses"
-          }
-        },
-        "o1": {
-          "contextWindow": 131072,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "low",
-              "displayName": "Low"
-            },
-            {
-              "id": "medium",
-              "displayName": "Medium"
-            },
-            {
-              "id": "high",
-              "displayName": "High"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "responses"
-          }
-        },
-        "o3": {
-          "contextWindow": 400000,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "low",
-              "displayName": "Low"
-            },
-            {
-              "id": "medium",
-              "displayName": "Medium"
-            },
-            {
-              "id": "high",
-              "displayName": "High"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "responses"
-          }
-        },
-        "o3-mini": {
-          "contextWindow": 400000,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "low",
-              "displayName": "Low"
-            },
-            {
-              "id": "medium",
-              "displayName": "Medium"
-            },
-            {
-              "id": "high",
-              "displayName": "High"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "responses"
-          }
-        },
-        "o4-mini": {
-          "contextWindow": 400000,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "low",
-              "displayName": "Low"
-            },
-            {
-              "id": "medium",
-              "displayName": "Medium"
-            },
-            {
-              "id": "high",
-              "displayName": "High"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "responses"
+          },
+          "vision": {
+            "maxRequestImages": 20,
+            "maxRequestImageBytes": 20971520,
+            "reservedTokensPerImage": 4096,
+            "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after immutable normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits."
           }
         }
       }
     },
     "ollama": {
       "kind": "ollama",
-      "defaultModel": "qwen3",
+      "defaultModel": "qwen3.8",
       "compat": {
         "cumulativeStream": false,
         "supportsStreamUsage": true,
@@ -756,12 +367,12 @@
         "defaultThinking": false
       },
       "models": {
-        "qwen3": {
-          "contextWindow": 32768,
-          "maxOutputTokens": 4096,
+        "qwen3.8": {
+          "contextWindow": 131072,
+          "maxOutputTokens": 16384,
           "toolCalling": "supported",
           "textInput": "supported",
-          "imageInput": "unsupported",
+          "imageInput": "supported",
           "reasoning": [
             {
               "id": "off",
@@ -774,14 +385,20 @@
           ],
           "compat": {
             "reasoningEncoding": "ollama"
+          },
+          "vision": {
+            "maxRequestImages": 20,
+            "maxRequestImageBytes": 20971520,
+            "reservedTokensPerImage": 4096,
+            "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after immutable normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits."
           }
         },
-        "qwen3:8b": {
-          "contextWindow": 32768,
-          "maxOutputTokens": 4096,
+        "qwen3.8:27b": {
+          "contextWindow": 131072,
+          "maxOutputTokens": 16384,
           "toolCalling": "supported",
           "textInput": "supported",
-          "imageInput": "unsupported",
+          "imageInput": "supported",
           "reasoning": [
             {
               "id": "off",
@@ -794,31 +411,25 @@
           ],
           "compat": {
             "reasoningEncoding": "ollama"
+          },
+          "vision": {
+            "maxRequestImages": 20,
+            "maxRequestImageBytes": 20971520,
+            "reservedTokensPerImage": 4096,
+            "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after immutable normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits."
           }
         },
-        "qwen3:32b": {
-          "contextWindow": 32768,
-          "maxOutputTokens": 4096,
+        "qwen3-coder:30b": {
+          "contextWindow": 131072,
+          "maxOutputTokens": 16384,
           "toolCalling": "supported",
           "textInput": "supported",
           "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "off",
-              "displayName": "Off"
-            },
-            {
-              "id": "on",
-              "displayName": "On"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "ollama"
-          }
+          "reasoning": []
         },
         "gpt-oss:20b": {
           "contextWindow": 32768,
-          "maxOutputTokens": 4096,
+          "maxOutputTokens": 16384,
           "toolCalling": "supported",
           "textInput": "supported",
           "imageInput": "unsupported",
@@ -842,7 +453,7 @@
         },
         "gpt-oss:120b": {
           "contextWindow": 32768,
-          "maxOutputTokens": 4096,
+          "maxOutputTokens": 16384,
           "toolCalling": "supported",
           "textInput": "supported",
           "imageInput": "unsupported",
@@ -866,27 +477,7 @@
         },
         "deepseek-r1": {
           "contextWindow": 32768,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "off",
-              "displayName": "Off"
-            },
-            {
-              "id": "on",
-              "displayName": "On"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "ollama"
-          }
-        },
-        "deepseek-v3.1": {
-          "contextWindow": 32768,
-          "maxOutputTokens": 4096,
+          "maxOutputTokens": 16384,
           "toolCalling": "supported",
           "textInput": "supported",
           "imageInput": "unsupported",
@@ -926,11 +517,11 @@
       },
       "models": {
         "deepseek-flash": {
-          "contextWindow": 65536,
-          "maxOutputTokens": 4096,
+          "contextWindow": 1000000,
+          "maxOutputTokens": 131072,
           "toolCalling": "supported",
           "textInput": "supported",
-          "imageInput": "unsupported",
+          "imageInput": "supported",
           "reasoning": [
             {
               "id": "off",
@@ -951,11 +542,17 @@
           ],
           "compat": {
             "reasoningEncoding": "thinkingEffort"
+          },
+          "vision": {
+            "maxRequestImages": 20,
+            "maxRequestImageBytes": 20971520,
+            "reservedTokensPerImage": 4096,
+            "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after immutable normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits."
           }
         },
         "deepseek-v4-pro": {
-          "contextWindow": 65536,
-          "maxOutputTokens": 4096,
+          "contextWindow": 1000000,
+          "maxOutputTokens": 131072,
           "toolCalling": "supported",
           "textInput": "supported",
           "imageInput": "unsupported",
@@ -985,7 +582,7 @@
     },
     "minimax": {
       "kind": "openAiCompatible",
-      "defaultModel": "MiniMax-M3",
+      "defaultModel": "MiniMax-M4",
       "compat": {
         "cumulativeStream": true,
         "supportsStreamUsage": true,
@@ -1002,50 +599,33 @@
         "defaultThinking": false
       },
       "models": {
-        "MiniMax-M2": {
-          "contextWindow": 204800,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": []
-        },
-        "MiniMax-M2.1": {
-          "contextWindow": 204800,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": []
-        },
-        "MiniMax-M2.5": {
-          "contextWindow": 204800,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": []
-        },
-        "MiniMax-M2.7": {
-          "contextWindow": 204800,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": []
-        },
-        "MiniMax-M3.1-Flash": {
+        "MiniMax-M4": {
           "contextWindow": 1000000,
           "maxOutputTokens": 131072,
           "toolCalling": "supported",
           "textInput": "supported",
           "imageInput": "supported",
           "reasoning": [
-            { "id": "low", "displayName": "Low" },
-            { "id": "medium", "displayName": "Medium" },
-            { "id": "high", "displayName": "High" },
-            { "id": "xhigh", "displayName": "XHigh" },
-            { "id": "max", "displayName": "Max" }
+            {
+              "id": "low",
+              "displayName": "Low"
+            },
+            {
+              "id": "medium",
+              "displayName": "Medium"
+            },
+            {
+              "id": "high",
+              "displayName": "High"
+            },
+            {
+              "id": "xhigh",
+              "displayName": "XHigh"
+            },
+            {
+              "id": "max",
+              "displayName": "Max"
+            }
           ],
           "compat": {
             "reasoningEncoding": "effort",
@@ -1059,7 +639,7 @@
             "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after normalization, not a provider token ceiling; actual usage varies with image size and detail. MiniMax limits each image to 10 MiB; the 20-image limit is an application safety limit."
           }
         },
-        "MiniMax-M3": {
+        "MiniMax-M4-Highspeed": {
           "contextWindow": 1000000,
           "maxOutputTokens": 131072,
           "toolCalling": "supported",
@@ -1067,29 +647,83 @@
           "imageInput": "supported",
           "reasoning": [
             {
-              "id": "off",
-              "displayName": "Off"
+              "id": "low",
+              "displayName": "Low"
             },
             {
-              "id": "on",
-              "displayName": "On"
+              "id": "medium",
+              "displayName": "Medium"
+            },
+            {
+              "id": "high",
+              "displayName": "High"
+            },
+            {
+              "id": "xhigh",
+              "displayName": "XHigh"
+            },
+            {
+              "id": "max",
+              "displayName": "Max"
             }
           ],
           "compat": {
-            "reasoningEncoding": "adaptive"
+            "reasoningEncoding": "effort",
+            "cumulativeStream": false,
+            "thinkTagFallback": false
           },
           "vision": {
             "maxRequestImages": 20,
-            "maxRequestImageBytes": 20971520,
+            "maxRequestImageBytes": 10485760,
             "reservedTokensPerImage": 4096,
-            "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after immutable normalization; MiniMax M3 officially supports native image and video input. Image count and byte limits are ShellSpan safety limits, not provider-reported limits."
+            "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after normalization, not a provider token ceiling; actual usage varies with image size and detail. MiniMax limits each image to 10 MiB; the 20-image limit is an application safety limit."
+          }
+        },
+        "MiniMax-M3.1-Flash": {
+          "contextWindow": 1000000,
+          "maxOutputTokens": 131072,
+          "toolCalling": "supported",
+          "textInput": "supported",
+          "imageInput": "supported",
+          "reasoning": [
+            {
+              "id": "low",
+              "displayName": "Low"
+            },
+            {
+              "id": "medium",
+              "displayName": "Medium"
+            },
+            {
+              "id": "high",
+              "displayName": "High"
+            },
+            {
+              "id": "xhigh",
+              "displayName": "XHigh"
+            },
+            {
+              "id": "max",
+              "displayName": "Max"
+            }
+          ],
+          "compat": {
+            "reasoningEncoding": "effort",
+            "cumulativeStream": false,
+            "thinkTagFallback": false
+          },
+          "vision": {
+            "maxRequestImages": 20,
+            "maxRequestImageBytes": 10485760,
+            "reservedTokensPerImage": 4096,
+            "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after normalization, not a provider token ceiling; actual usage varies with image size and detail. MiniMax limits each image to 10 MiB; the 20-image limit is an application safety limit."
           }
         }
       }
     },
     "qwen": {
       "kind": "openAiCompatible",
-      "defaultModel": "qwen3.8-max",
+      "defaultModel": "qwen4-max",
       "compat": {
         "cumulativeStream": false,
         "supportsStreamUsage": true,
@@ -1106,96 +740,43 @@
         "defaultThinking": false
       },
       "models": {
-        "qwen3": {
-          "contextWindow": 65536,
-          "maxOutputTokens": 4096,
+        "qwen4-max": {
+          "contextWindow": 1000000,
+          "maxOutputTokens": 131072,
           "toolCalling": "supported",
           "textInput": "supported",
-          "imageInput": "unsupported",
+          "imageInput": "supported",
           "reasoning": [
             {
               "id": "off",
               "displayName": "Off"
             },
             {
-              "id": "on",
-              "displayName": "On"
+              "id": "low",
+              "displayName": "Low"
+            },
+            {
+              "id": "high",
+              "displayName": "High"
+            },
+            {
+              "id": "xhigh",
+              "displayName": "Xhigh"
             }
           ],
           "compat": {
-            "reasoningEncoding": "enableThinking"
+            "reasoningEncoding": "effort"
+          },
+          "vision": {
+            "maxRequestImages": 20,
+            "maxRequestImageBytes": 20971520,
+            "reservedTokensPerImage": 4096,
+            "imageTokenBudgetPolicy": "Reserve 4096 tokens per image after local normalization to at most 1048576 pixels and 2048 pixels per side. Qwen multimodal models use 32x32 pixels per token; this reservation includes headroom for resizing and image markers."
           }
         },
         "qwen3.8-max": {
-          "contextWindow": 65536,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "off",
-              "displayName": "Off"
-            },
-            {
-              "id": "on",
-              "displayName": "On"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "enableThinking"
-          }
-        },
-        "qwen3-235b-a22b": {
-          "contextWindow": 65536,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "off",
-              "displayName": "Off"
-            },
-            {
-              "id": "on",
-              "displayName": "On"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "enableThinking"
-          }
-        },
-        "qwen3-235b-a22b-thinking-2507": {
-          "contextWindow": 65536,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": []
-        },
-        "qwen3-thinking-2507": {
-          "contextWindow": 65536,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": []
-        },
-        "qwen3-235b-a22b-instruct-2507": {
-          "contextWindow": 65536,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [],
-          "compat": {
-            "nativeReasoning": false
-          }
-        },
-        "qwen3-vl-plus": {
-          "contextWindow": 128000,
-          "maxOutputTokens": 4096,
+          "contextWindow": 1000000,
+          "maxOutputTokens": 65536,
           "toolCalling": "supported",
           "textInput": "supported",
           "imageInput": "supported",
@@ -1216,12 +797,12 @@
             "maxRequestImages": 20,
             "maxRequestImageBytes": 20971520,
             "reservedTokensPerImage": 4096,
-            "imageTokenBudgetPolicy": "Reserve 4096 tokens per image after local normalization to at most 1048576 pixels and 2048 pixels per side. Qwen3-VL uses 32x32 pixels per token; this reservation includes headroom for resizing and image markers."
+            "imageTokenBudgetPolicy": "Reserve 4096 tokens per image after local normalization to at most 1048576 pixels and 2048 pixels per side. Qwen multimodal models use 32x32 pixels per token; this reservation includes headroom for resizing and image markers."
           }
         },
-        "qwen3-vl-flash": {
-          "contextWindow": 128000,
-          "maxOutputTokens": 4096,
+        "qwen3.7-plus": {
+          "contextWindow": 1000000,
+          "maxOutputTokens": 65536,
           "toolCalling": "supported",
           "textInput": "supported",
           "imageInput": "supported",
@@ -1242,14 +823,40 @@
             "maxRequestImages": 20,
             "maxRequestImageBytes": 20971520,
             "reservedTokensPerImage": 4096,
-            "imageTokenBudgetPolicy": "Reserve 4096 tokens per image after local normalization to at most 1048576 pixels and 2048 pixels per side. Qwen3-VL uses 32x32 pixels per token; this reservation includes headroom for resizing and image markers."
+            "imageTokenBudgetPolicy": "Reserve 4096 tokens per image after local normalization to at most 1048576 pixels and 2048 pixels per side. Qwen multimodal models use 32x32 pixels per token; this reservation includes headroom for resizing and image markers."
+          }
+        },
+        "qwen3.8-flash": {
+          "contextWindow": 1000000,
+          "maxOutputTokens": 65536,
+          "toolCalling": "supported",
+          "textInput": "supported",
+          "imageInput": "supported",
+          "reasoning": [
+            {
+              "id": "off",
+              "displayName": "Off"
+            },
+            {
+              "id": "on",
+              "displayName": "On"
+            }
+          ],
+          "compat": {
+            "reasoningEncoding": "enableThinking"
+          },
+          "vision": {
+            "maxRequestImages": 20,
+            "maxRequestImageBytes": 20971520,
+            "reservedTokensPerImage": 4096,
+            "imageTokenBudgetPolicy": "Reserve 4096 tokens per image after local normalization to at most 1048576 pixels and 2048 pixels per side. Qwen multimodal models use 32x32 pixels per token; this reservation includes headroom for resizing and image markers."
           }
         }
       }
     },
     "glm": {
       "kind": "openAiCompatible",
-      "defaultModel": "glm-5.2",
+      "defaultModel": "glm-5.4",
       "compat": {
         "cumulativeStream": false,
         "supportsStreamUsage": true,
@@ -1266,146 +873,52 @@
         "defaultThinking": false
       },
       "models": {
-        "glm-4.5": {
-          "contextWindow": 65536,
-          "maxOutputTokens": 4096,
+        "glm-5.4": {
+          "contextWindow": 1000000,
+          "maxOutputTokens": 128000,
           "toolCalling": "supported",
           "textInput": "supported",
-          "imageInput": "unsupported",
+          "imageInput": "supported",
           "reasoning": [
-            {
-              "id": "off",
-              "displayName": "Off"
-            },
-            {
-              "id": "on",
-              "displayName": "On"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "thinking",
-            "clearThinking": true,
-            "defaultThinking": true
-          }
-        },
-        "glm-4.6": {
-          "contextWindow": 65536,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "off",
-              "displayName": "Off"
-            },
-            {
-              "id": "on",
-              "displayName": "On"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "thinking",
-            "clearThinking": true,
-            "defaultThinking": true
-          }
-        },
-        "glm-4.7": {
-          "contextWindow": 65536,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "off",
-              "displayName": "Off"
-            },
-            {
-              "id": "on",
-              "displayName": "On"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "thinking",
-            "clearThinking": true,
-            "defaultThinking": true
-          }
-        },
-        "glm-5": {
-          "contextWindow": 65536,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "off",
-              "displayName": "Off"
-            },
-            {
-              "id": "on",
-              "displayName": "On"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "thinking",
-            "clearThinking": true,
-            "defaultThinking": true
-          }
-        },
-        "glm-5.1": {
-          "contextWindow": 65536,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "off",
-              "displayName": "Off"
-            },
-            {
-              "id": "on",
-              "displayName": "On"
-            }
-          ],
-          "compat": {
-            "reasoningEncoding": "thinking",
-            "clearThinking": true,
-            "defaultThinking": true
-          }
-        },
-        "glm-5.2": {
-          "contextWindow": 65536,
-          "maxOutputTokens": 4096,
-          "toolCalling": "supported",
-          "textInput": "supported",
-          "imageInput": "unsupported",
-          "reasoning": [
-            {
-              "id": "off",
-              "displayName": "Off"
-            },
-            {
-              "id": "minimal",
-              "displayName": "Minimal"
-            },
             {
               "id": "low",
               "displayName": "Low"
-            },
-            {
-              "id": "medium",
-              "displayName": "Medium"
             },
             {
               "id": "high",
               "displayName": "High"
             },
             {
-              "id": "xhigh",
-              "displayName": "Xhigh"
+              "id": "max",
+              "displayName": "Max"
+            }
+          ],
+          "compat": {
+            "reasoningEncoding": "thinkingEffort",
+            "clearThinking": true,
+            "defaultThinking": true
+          },
+          "vision": {
+            "maxRequestImages": 20,
+            "maxRequestImageBytes": 20971520,
+            "reservedTokensPerImage": 4096,
+            "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after immutable normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits."
+          }
+        },
+        "glm-5.3": {
+          "contextWindow": 1000000,
+          "maxOutputTokens": 128000,
+          "toolCalling": "supported",
+          "textInput": "supported",
+          "imageInput": "unsupported",
+          "reasoning": [
+            {
+              "id": "low",
+              "displayName": "Low"
+            },
+            {
+              "id": "high",
+              "displayName": "High"
             },
             {
               "id": "max",
@@ -1417,12 +930,44 @@
             "clearThinking": true,
             "defaultThinking": true
           }
+        },
+        "glm-5.3-flash": {
+          "contextWindow": 1000000,
+          "maxOutputTokens": 131072,
+          "toolCalling": "supported",
+          "textInput": "supported",
+          "imageInput": "supported",
+          "reasoning": [
+            {
+              "id": "low",
+              "displayName": "Low"
+            },
+            {
+              "id": "high",
+              "displayName": "High"
+            },
+            {
+              "id": "max",
+              "displayName": "Max"
+            }
+          ],
+          "compat": {
+            "reasoningEncoding": "thinkingEffort",
+            "clearThinking": true,
+            "defaultThinking": true
+          },
+          "vision": {
+            "maxRequestImages": 20,
+            "maxRequestImageBytes": 20971520,
+            "reservedTokensPerImage": 4096,
+            "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after immutable normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits."
+          }
         }
       }
     },
     "kimi": {
       "kind": "openAiCompatible",
-      "defaultModel": "k3",
+      "defaultModel": "k3.1-pro",
       "compat": {
         "cumulativeStream": false,
         "supportsStreamUsage": true,
@@ -1439,9 +984,9 @@
         "defaultThinking": false
       },
       "models": {
-        "k3": {
-          "contextWindow": 262144,
-          "maxOutputTokens": 4096,
+        "k3.1-pro": {
+          "contextWindow": 1048576,
+          "maxOutputTokens": 131072,
           "toolCalling": "supported",
           "textInput": "supported",
           "imageInput": "supported",
@@ -1469,9 +1014,9 @@
             "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after normalization to at most 1048576 pixels and 2048 pixels per side; not provider-reported usage. Image count and byte limits are application limits."
           }
         },
-        "k3-256k": {
-          "contextWindow": 262144,
-          "maxOutputTokens": 4096,
+        "k3.1-pro-highspeed": {
+          "contextWindow": 1048576,
+          "maxOutputTokens": 131072,
           "toolCalling": "supported",
           "textInput": "supported",
           "imageInput": "supported",
@@ -1497,6 +1042,135 @@
             "maxRequestImageBytes": 20971520,
             "reservedTokensPerImage": 4096,
             "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after normalization to at most 1048576 pixels and 2048 pixels per side; not provider-reported usage. Image count and byte limits are application limits."
+          }
+        },
+        "kimi-for-coding": {
+          "contextWindow": 1048576,
+          "maxOutputTokens": 131072,
+          "toolCalling": "supported",
+          "textInput": "supported",
+          "imageInput": "supported",
+          "reasoning": [
+            {
+              "id": "low",
+              "displayName": "Low"
+            },
+            {
+              "id": "high",
+              "displayName": "High"
+            },
+            {
+              "id": "max",
+              "displayName": "Max"
+            }
+          ],
+          "compat": {
+            "reasoningEncoding": "effort"
+          },
+          "vision": {
+            "maxRequestImages": 20,
+            "maxRequestImageBytes": 20971520,
+            "reservedTokensPerImage": 4096,
+            "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after normalization to at most 1048576 pixels and 2048 pixels per side; not provider-reported usage. Image count and byte limits are application limits."
+          }
+        }
+      }
+    },
+    "volcengine": {
+      "kind": "openAiCompatible",
+      "defaultModel": "doubao-seed-2-2-turbo-261215",
+      "compat": {
+        "cumulativeStream": false,
+        "supportsStreamUsage": true,
+        "nativeReasoning": true,
+        "splitReasoning": false,
+        "replayReasoningContent": true,
+        "thinkTagFallback": false,
+        "parallelToolCalls": false,
+        "strictSchema": false,
+        "preservesReasoningAcrossTurns": true,
+        "protocol": "openAiCompatible",
+        "reasoningEncoding": "none",
+        "clearThinking": false,
+        "defaultThinking": false
+      },
+      "models": {
+        "doubao-seed-2-2-turbo-261215": {
+          "contextWindow": 262144,
+          "maxOutputTokens": 32768,
+          "toolCalling": "supported",
+          "textInput": "supported",
+          "imageInput": "supported",
+          "reasoning": [
+            {
+              "id": "off",
+              "displayName": "Off"
+            },
+            {
+              "id": "on",
+              "displayName": "On"
+            }
+          ],
+          "compat": {
+            "reasoningEncoding": "thinking"
+          },
+          "vision": {
+            "maxRequestImages": 20,
+            "maxRequestImageBytes": 20971520,
+            "reservedTokensPerImage": 4096,
+            "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after immutable normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits."
+          }
+        },
+        "doubao-seed-2-1-pro-260915": {
+          "contextWindow": 262144,
+          "maxOutputTokens": 32768,
+          "toolCalling": "supported",
+          "textInput": "supported",
+          "imageInput": "supported",
+          "reasoning": [
+            {
+              "id": "off",
+              "displayName": "Off"
+            },
+            {
+              "id": "on",
+              "displayName": "On"
+            }
+          ],
+          "compat": {
+            "reasoningEncoding": "thinking"
+          },
+          "vision": {
+            "maxRequestImages": 20,
+            "maxRequestImageBytes": 20971520,
+            "reservedTokensPerImage": 4096,
+            "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after immutable normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits."
+          }
+        },
+        "doubao-seed-2-1-lite-260915": {
+          "contextWindow": 262144,
+          "maxOutputTokens": 32768,
+          "toolCalling": "supported",
+          "textInput": "supported",
+          "imageInput": "supported",
+          "reasoning": [
+            {
+              "id": "off",
+              "displayName": "Off"
+            },
+            {
+              "id": "on",
+              "displayName": "On"
+            }
+          ],
+          "compat": {
+            "reasoningEncoding": "thinking"
+          },
+          "vision": {
+            "maxRequestImages": 20,
+            "maxRequestImageBytes": 20971520,
+            "reservedTokensPerImage": 4096,
+            "imageTokenBudgetPolicy": "Application admission estimate of 4096 tokens per image after immutable normalization; not provider-reported usage. Image count and byte limits are ShellSpan safety limits."
           }
         }
       }

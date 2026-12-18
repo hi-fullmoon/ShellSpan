@@ -82,15 +82,12 @@ fn reasoning_wire_value_distinguishes_missing_null_and_provider_spelling() {
 
 #[test]
 fn exact_ids_unknown_models_and_user_overrides() {
-    assert!(resolve(&provider("qwen3-vl-plus"))
-        .unwrap()
-        .vision
-        .is_some());
+    assert!(resolve(&provider("qwen4-max")).unwrap().vision.is_some());
     for id in [
-        "QWEN3-VL-PLUS",
-        "qwen3-vl-plus-new",
-        " qwen3-vl-plus",
-        "qwen3-ctx-8192",
+        "QWEN4-MAX",
+        "qwen4-max-new",
+        " qwen4-max",
+        "qwen4-ctx-8192",
         "unlisted",
     ] {
         assert!(resolve(&provider(id))
@@ -110,7 +107,7 @@ fn exact_ids_unknown_models_and_user_overrides() {
     assert_eq!(model.source, "userDeclaration");
     assert_eq!(model.max_output_tokens, 16384);
     assert_eq!(model.tool_calling, Support::Unknown);
-    p.model = "qwen3-vl-plus".into();
+    p.model = "qwen4-max".into();
     assert_eq!(resolve(&p).unwrap().image_input, Support::Unknown);
     assert!(resolve(&p).unwrap().vision.is_none());
     p.model_definition.as_mut().unwrap().display_name = Some("   ".into());
@@ -119,26 +116,32 @@ fn exact_ids_unknown_models_and_user_overrides() {
 
 #[test]
 fn built_in_models_inherit_preset_compat_and_apply_local_differences() {
-    let inherited = resolve(&provider("qwen3-thinking-2507")).unwrap();
-    assert_eq!(inherited.compat.protocol, AiProviderKind::OpenAiCompatible);
-    assert_eq!(inherited.compat.reasoning_encoding, ReasoningEncoding::None);
-    assert!(inherited.compat.replay_reasoning_content);
-
-    let overridden = resolve(&provider("qwen3")).unwrap();
-    assert_eq!(overridden.compat.protocol, inherited.compat.protocol);
+    let effort_model = resolve(&provider("qwen4-max")).unwrap();
     assert_eq!(
-        overridden.compat.reasoning_encoding,
+        effort_model.compat.protocol,
+        AiProviderKind::OpenAiCompatible
+    );
+    assert_eq!(
+        effort_model.compat.reasoning_encoding,
+        ReasoningEncoding::Effort
+    );
+    assert!(effort_model.compat.replay_reasoning_content);
+
+    let toggle_model = resolve(&provider("qwen3.8-max")).unwrap();
+    assert_eq!(toggle_model.compat.protocol, effort_model.compat.protocol);
+    assert_eq!(
+        toggle_model.compat.reasoning_encoding,
         ReasoningEncoding::EnableThinking
     );
     assert_eq!(
-        overridden.compat.replay_reasoning_content,
-        inherited.compat.replay_reasoning_content
+        toggle_model.compat.replay_reasoning_content,
+        effort_model.compat.replay_reasoning_content
     );
 }
 
 #[test]
-fn minimax_m3_uses_the_documented_agent_output_and_vision_budgets() {
-    let mut p = provider("MiniMax-M3");
+fn minimax_m4_uses_the_documented_agent_output_and_vision_budgets() {
+    let mut p = provider("MiniMax-M4");
     p.profile = "minimax".into();
 
     let resolved = resolve(&p).unwrap();
@@ -149,9 +152,9 @@ fn minimax_m3_uses_the_documented_agent_output_and_vision_budgets() {
     let vision = resolved
         .vision
         .as_ref()
-        .expect("MiniMax M3 native multimodality");
+        .expect("MiniMax M4 native multimodality");
     assert_eq!(vision.max_request_images, 20);
-    assert_eq!(vision.max_request_image_bytes, 20 * 1024 * 1024);
+    assert_eq!(vision.max_request_image_bytes, 10 * 1024 * 1024);
     assert_eq!(vision.reserved_tokens_per_image, 4096);
 }
 
@@ -159,7 +162,7 @@ fn minimax_m3_uses_the_documented_agent_output_and_vision_budgets() {
 fn request_output_budget_preserves_user_context_and_model_capacity() {
     use super::adapter::ModelAdapterFactory;
 
-    let mut config = provider("MiniMax-M3");
+    let mut config = provider("MiniMax-M4");
     config.profile = "minimax".into();
     let mut definition = resolve(&config).unwrap().definition;
     definition.context_window = 200_000;
@@ -317,7 +320,7 @@ fn custom_capacity_is_not_inferred_or_clamped_to_obsolete_hint_bounds() {
 
 #[test]
 fn request_budgets_follow_each_user_capacity_and_output_allowance() {
-    let mut config = provider("MiniMax-M3");
+    let mut config = provider("MiniMax-M4");
     config.profile = "minimax".into();
     let definition = resolve(&config).unwrap().definition;
     let request = super::types::ModelRequest {
@@ -355,7 +358,7 @@ fn request_budgets_follow_each_user_capacity_and_output_allowance() {
 
 #[test]
 fn automatic_request_output_budgets_scale_without_changing_model_capacity() {
-    let mut config = provider("MiniMax-M3");
+    let mut config = provider("MiniMax-M4");
     config.profile = "minimax".into();
     let original = resolve(&config).unwrap().definition;
     for (context, capacity, expected) in [
@@ -388,7 +391,7 @@ fn automatic_request_output_budgets_scale_without_changing_model_capacity() {
 
 #[test]
 fn minimax_capacity_override_must_leave_a_usable_input_budget() {
-    let mut config = provider("MiniMax-M3");
+    let mut config = provider("MiniMax-M4");
     config.profile = "minimax".into();
     let mut definition = resolve(&config).unwrap().definition;
     definition.context_window = 128_000;
@@ -426,7 +429,7 @@ fn minimax_capacity_override_must_leave_a_usable_input_budget() {
 
 #[test]
 fn smaller_context_requires_a_fitting_request_budget_without_changing_model_capacity() {
-    let mut config = provider("MiniMax-M3");
+    let mut config = provider("MiniMax-M4");
     config.profile = "minimax".into();
     let mut definition = resolve(&config).unwrap().definition;
     definition.context_window = 64_000;
@@ -489,7 +492,7 @@ fn deepseek_retired_names_remain_routable_but_are_not_discoverable() {
     );
 
     p.model = "deepseek-v4-flash-vision-exp".into();
-    assert_eq!(resolve(&p).unwrap().image_input, Support::Unsupported);
+    assert_eq!(resolve(&p).unwrap().image_input, Support::Supported);
     assert!(!preset_models("deepseek", p.kind)
         .unwrap()
         .contains_key("deepseek-v4-flash"));
@@ -497,6 +500,154 @@ fn deepseek_retired_names_remain_routable_but_are_not_discoverable() {
         alias_target("deepseek", "deepseek-v4-flash"),
         Some("deepseek-flash")
     );
+}
+
+#[test]
+fn calibrated_2026_12_flagship_and_volcengine_models_resolve_expected_contracts() {
+    for (profile, kind, model, min_context, min_output, image_input, expected_efforts) in [
+        (
+            "anthropic",
+            AiProviderKind::AnthropicMessages,
+            "claude-sonnet-5-5",
+            1_000_000,
+            128_000,
+            Support::Supported,
+            vec!["low", "medium", "high", "xhigh", "max"],
+        ),
+        (
+            "openai",
+            AiProviderKind::OpenAi,
+            "gpt-6.2-sol",
+            1_050_000,
+            128_000,
+            Support::Supported,
+            vec!["none", "low", "medium", "high", "xhigh", "max"],
+        ),
+        (
+            "minimax",
+            AiProviderKind::OpenAiCompatible,
+            "MiniMax-M4",
+            1_000_000,
+            131_072,
+            Support::Supported,
+            vec!["low", "medium", "high", "xhigh", "max"],
+        ),
+        (
+            "kimi",
+            AiProviderKind::OpenAiCompatible,
+            "k3.1-pro",
+            1_048_576,
+            131_072,
+            Support::Supported,
+            vec!["low", "high", "max"],
+        ),
+        (
+            "qwen",
+            AiProviderKind::OpenAiCompatible,
+            "qwen4-max",
+            1_000_000,
+            131_072,
+            Support::Supported,
+            vec!["off", "low", "high", "xhigh"],
+        ),
+        (
+            "glm",
+            AiProviderKind::OpenAiCompatible,
+            "glm-5.4",
+            1_000_000,
+            128_000,
+            Support::Supported,
+            vec!["low", "high", "max"],
+        ),
+        (
+            "volcengine",
+            AiProviderKind::OpenAiCompatible,
+            "doubao-seed-2-2-turbo-261215",
+            262_144,
+            32_768,
+            Support::Supported,
+            vec!["off", "on"],
+        ),
+        (
+            "ollama",
+            AiProviderKind::Ollama,
+            "qwen3.8",
+            131_072,
+            16_384,
+            Support::Supported,
+            vec!["off", "on"],
+        ),
+    ] {
+        let mut p = provider(model);
+        p.profile = profile.into();
+        p.kind = kind;
+        let resolved = resolve(&p).unwrap();
+        assert_eq!(resolved.context_window, min_context, "{profile}/{model}");
+        assert_eq!(resolved.max_output_tokens, min_output, "{profile}/{model}");
+        assert_eq!(resolved.image_input, image_input, "{profile}/{model}");
+        let efforts: Vec<_> = resolved.reasoning.iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(efforts, expected_efforts, "{profile}/{model}");
+    }
+
+    let mut volc = provider("doubao-seed-2-2-turbo-261215");
+    volc.profile = "volcengine".into();
+    for (base_url, expected_endpoint) in [
+        (
+            "https://ark.cn-beijing.volces.com/api/v3",
+            "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+        ),
+        (
+            "https://ark.cn-beijing.volces.com/api/coding/v3",
+            "https://ark.cn-beijing.volces.com/api/coding/v3/chat/completions",
+        ),
+        (
+            "https://ark.cn-beijing.volces.com",
+            "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+        ),
+    ] {
+        volc.base_url = base_url.into();
+        let resolved = resolve(&volc).unwrap();
+        assert_eq!(resolved.endpoint.as_str(), expected_endpoint);
+    }
+}
+
+#[test]
+fn runtime_catalog_override_input_merges_and_validates_cleanly() {
+    let base = CatalogOverridesDocument::default();
+    let updated = apply_override_input_to_doc(
+        &base,
+        CatalogOverrideApplyInput {
+            profile: "volcengine".into(),
+            default_model: Some("doubao-seed-2-3-pro".into()),
+            models: vec![CatalogOverrideModelInput {
+                id: "doubao-seed-2-3-pro".into(),
+                display_name: Some("Doubao Seed 2.3 Pro".into()),
+                context_window: 524_288,
+                max_output_tokens: 65_536,
+                tool_calling: Some(Support::Supported),
+                image_input: Some(Support::Supported),
+            }],
+        },
+    )
+    .expect("valid catalog override");
+    validate_overrides(&updated).expect("validated override doc");
+    let preset = updated.presets.get("volcengine").unwrap();
+    assert_eq!(preset.default_model.as_deref(), Some("doubao-seed-2-3-pro"));
+    let model = preset.models.get("doubao-seed-2-3-pro").unwrap();
+    assert_eq!(model.context_window, 524_288);
+    assert_eq!(model.max_output_tokens, 65_536);
+    assert!(model.vision.is_some());
+
+    let bad = apply_override_input_to_doc(
+        &base,
+        CatalogOverrideApplyInput {
+            profile: "openrouter".into(),
+            default_model: Some("foo/bar".into()),
+            models: vec![],
+        },
+    )
+    .unwrap_err();
+    assert!(bad.contains("UNSUPPORTED_OPTION"));
 }
 
 #[test]
@@ -519,8 +670,9 @@ fn invalid_capacity_and_protocol_fail_while_string_reasoning_is_allowed() {
 
 #[test]
 fn budgets_use_exact_same_output_context_and_per_model_image_estimate() {
-    let mut p = provider("qwen3-vl-plus");
+    let mut p = provider("qwen4-max");
     let mut definition = resolve(&p).unwrap().definition;
+    definition.context_window = 128_000;
     definition.max_output_tokens = 64000;
     definition.request_output_tokens = Some(64000);
     definition

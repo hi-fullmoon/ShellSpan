@@ -30,6 +30,31 @@ const MAX_NOTES_BYTES: usize = 256;
 const MAX_PROMPT_BYTES: usize = 8192;
 const MAX_TITLE_BYTES: usize = 120;
 const MAX_TAGS: usize = 16;
+const MAX_DRAFT_MODELS: usize = 32;
+const ALLOWED_AI_PROVIDER_PRESETS: &[&str] = &[
+    "ollama",
+    "openai",
+    "anthropic",
+    "deepseek",
+    "minimax",
+    "kimi",
+    "qwen",
+    "glm",
+    "volcengine",
+    "openrouter",
+    "custom",
+];
+const ALLOWED_CATALOG_OVERRIDE_PROFILES: &[&str] = &[
+    "ollama",
+    "openai",
+    "anthropic",
+    "deepseek",
+    "minimax",
+    "kimi",
+    "qwen",
+    "glm",
+    "volcengine",
+];
 
 pub(crate) fn is_app_control_tool(name: &str) -> bool {
     matches!(
@@ -57,7 +82,7 @@ pub(crate) fn inspect_schema() -> Value {
         "properties": {
             "resource": {
                 "type": "string",
-                "enum": ["profiles", "terminals", "portForwards", "sessions"]
+                "enum": ["profiles", "terminals", "portForwards", "sessions", "aiProviders"]
             },
             "query": {
                 "type": "string",
@@ -125,6 +150,149 @@ pub(crate) fn navigate_schema() -> Value {
 }
 
 pub(crate) fn propose_action_schema() -> Value {
+    let ai_models_schema = json!({
+        "type": "array",
+        "maxItems": MAX_DRAFT_MODELS,
+        "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id"],
+            "properties": {
+                "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+                "displayName": { "type": "string", "minLength": 1, "maxLength": 128 },
+                "contextWindow": { "type": "integer", "minimum": 1 },
+                "maxOutputTokens": { "type": "integer", "minimum": 1 },
+                "requestOutputTokens": { "type": "integer", "minimum": 1 }
+            }
+        }
+    });
+    let connection_branch = json!({
+        "type": "object",
+        "description": "Draft for creating a NEW unsaved SSH connection profile only.",
+        "additionalProperties": false,
+        "required": ["host"],
+        "properties": {
+            "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "host": { "type": "string", "minLength": 1, "maxLength": 255 },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "username": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "group": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "tags": {
+                "type": "array",
+                "maxItems": MAX_TAGS,
+                "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+            },
+            "notes": {
+                "type": "string",
+                "maxLength": MAX_NOTES_BYTES,
+                "description": "Short factual label for the server itself (e.g. role or owner). Never put task instructions, sandbox/workspace change requests, or messages to the user here; write those in chat."
+            }
+        }
+    });
+    let port_forward_branch = json!({
+        "type": "object",
+        "description": "Draft for creating a new port-forward rule on an existing saved profileId.",
+        "additionalProperties": false,
+        "required": ["profileId", "name", "kind", "localPort"],
+        "properties": {
+            "profileId": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "kind": { "type": "string", "enum": ["local", "remote", "dynamic"] },
+            "localPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "remoteHost": { "type": "string", "minLength": 1, "maxLength": 255 },
+            "remotePort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "autoStart": { "type": "boolean" }
+        }
+    });
+    let ai_provider_branch = json!({
+        "type": "object",
+        "description": "Secret-free draft for adding a new AI provider (specify preset) or updating an existing AI route (specify routeId). API keys must never be included.",
+        "additionalProperties": false,
+        "properties": {
+            "routeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "preset": { "type": "string", "enum": ALLOWED_AI_PROVIDER_PRESETS },
+            "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "baseUrl": { "type": "string", "minLength": 1, "maxLength": 512 },
+            "model": { "type": "string", "minLength": 1, "maxLength": 256 },
+            "models": ai_models_schema.clone()
+        }
+    });
+    let ai_catalog_models_schema = json!({
+        "type": "array",
+        "maxItems": MAX_DRAFT_MODELS,
+        "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "contextWindow", "maxOutputTokens"],
+            "properties": {
+                "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+                "displayName": { "type": "string", "minLength": 1, "maxLength": 128 },
+                "contextWindow": { "type": "integer", "minimum": 1 },
+                "maxOutputTokens": { "type": "integer", "minimum": 1 },
+                "toolCalling": { "type": "string", "enum": ["supported", "unsupported", "unknown"] },
+                "imageInput": { "type": "string", "enum": ["supported", "unsupported", "unknown"] }
+            }
+        }
+    });
+    let ai_catalog_override_branch = json!({
+        "type": "object",
+        "description": "Secret-free draft for updating global built-in model defaults or adding/calibrating catalog models for a curated provider profile.",
+        "additionalProperties": false,
+        "required": ["profile"],
+        "properties": {
+            "profile": { "type": "string", "enum": ALLOWED_CATALOG_OVERRIDE_PROFILES },
+            "defaultModel": { "type": "string", "minLength": 1, "maxLength": 256 },
+            "models": ai_catalog_models_schema
+        }
+    });
+    let draft_models_schema = json!({
+        "type": "array",
+        "maxItems": MAX_DRAFT_MODELS,
+        "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id"],
+            "properties": {
+                "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+                "displayName": { "type": "string", "minLength": 1, "maxLength": 128 },
+                "contextWindow": { "type": "integer", "minimum": 1 },
+                "maxOutputTokens": { "type": "integer", "minimum": 1 },
+                "requestOutputTokens": { "type": "integer", "minimum": 1 },
+                "toolCalling": { "type": "string", "enum": ["supported", "unsupported", "unknown"] },
+                "imageInput": { "type": "string", "enum": ["supported", "unsupported", "unknown"] }
+            }
+        }
+    });
+    let draft_properties = json!({
+        "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "host": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "group": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tags": {
+            "type": "array",
+            "maxItems": MAX_TAGS,
+            "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "notes": {
+            "type": "string",
+            "maxLength": MAX_NOTES_BYTES,
+            "description": "Short factual label for the server itself (e.g. role or owner). Never put task instructions, sandbox/workspace change requests, or messages to the user here; write those in chat."
+        },
+        "profileId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "kind": { "type": "string", "enum": ["local", "remote", "dynamic"] },
+        "localPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "remoteHost": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "remotePort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "autoStart": { "type": "boolean" },
+        "routeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "preset": { "type": "string", "enum": ALLOWED_AI_PROVIDER_PRESETS },
+        "baseUrl": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "model": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "profile": { "type": "string", "enum": ALLOWED_CATALOG_OVERRIDE_PROFILES },
+        "defaultModel": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "models": draft_models_schema
+    });
     json!({
         "type": "object",
         "additionalProperties": false,
@@ -132,8 +300,8 @@ pub(crate) fn propose_action_schema() -> Value {
         "properties": {
             "kind": {
                 "type": "string",
-                "enum": ["connectionProfile", "portForward"],
-                "description": "Use 'connectionProfile' ONLY to draft a brand-new unsaved SSH connection (never to edit an existing connection or request sandbox/workspace changes). Use 'portForward' to draft a port-forward rule for an existing saved profileId."
+                "enum": ["connectionProfile", "portForward", "aiProviderRoute", "aiCatalogOverride"],
+                "description": "Use 'connectionProfile' ONLY to draft a brand-new unsaved SSH connection. Use 'portForward' to draft a port-forward rule for an existing saved profileId. Use 'aiProviderRoute' to draft adding a new AI provider or updating an existing AI route's models/defaults. Use 'aiCatalogOverride' to propose updating the global built-in catalog defaults or model limits for a curated provider profile."
             },
             "summary": {
                 "type": "string",
@@ -142,70 +310,14 @@ pub(crate) fn propose_action_schema() -> Value {
             },
             "draft": {
                 "type": "object",
-                "description": "Structured secret-free draft matching the selected kind. Never include passwords, private keys, passphrases, tokens, or sandbox/workspace fields.",
+                "description": "Structured secret-free draft matching the selected kind. Never include passwords, private keys, passphrases, API keys, tokens, or sandbox/workspace fields.",
                 "additionalProperties": false,
-                "properties": {
-                    "name": { "type": "string", "minLength": 1, "maxLength": 128 },
-                    "host": { "type": "string", "minLength": 1, "maxLength": 255 },
-                    "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
-                    "username": { "type": "string", "minLength": 1, "maxLength": 128 },
-                    "group": { "type": "string", "minLength": 1, "maxLength": 128 },
-                    "tags": {
-                        "type": "array",
-                        "maxItems": MAX_TAGS,
-                        "items": { "type": "string", "minLength": 1, "maxLength": 64 }
-                    },
-                    "notes": {
-                        "type": "string",
-                        "maxLength": MAX_NOTES_BYTES,
-                        "description": "Short factual label for the server itself (e.g. role or owner). Never put task instructions, sandbox/workspace change requests, or messages to the user here; write those in chat."
-                    },
-                    "profileId": { "type": "string", "minLength": 1, "maxLength": 128 },
-                    "kind": { "type": "string", "enum": ["local", "remote", "dynamic"] },
-                    "localPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
-                    "remoteHost": { "type": "string", "minLength": 1, "maxLength": 255 },
-                    "remotePort": { "type": "integer", "minimum": 1, "maximum": 65535 },
-                    "autoStart": { "type": "boolean" }
-                },
+                "properties": draft_properties,
                 "oneOf": [
-                    {
-                        "type": "object",
-                        "description": "Draft for creating a NEW unsaved SSH connection profile only.",
-                        "additionalProperties": false,
-                        "required": ["host"],
-                        "properties": {
-                            "name": { "type": "string", "minLength": 1, "maxLength": 128 },
-                            "host": { "type": "string", "minLength": 1, "maxLength": 255 },
-                            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
-                            "username": { "type": "string", "minLength": 1, "maxLength": 128 },
-                            "group": { "type": "string", "minLength": 1, "maxLength": 128 },
-                            "tags": {
-                                "type": "array",
-                                "maxItems": MAX_TAGS,
-                                "items": { "type": "string", "minLength": 1, "maxLength": 64 }
-                            },
-                            "notes": {
-                                "type": "string",
-                                "maxLength": MAX_NOTES_BYTES,
-                                "description": "Short factual label for the server itself (e.g. role or owner). Never put task instructions, sandbox/workspace change requests, or messages to the user here; write those in chat."
-                            }
-                        }
-                    },
-                    {
-                        "type": "object",
-                        "description": "Draft for creating a new port-forward rule on an existing saved profileId.",
-                        "additionalProperties": false,
-                        "required": ["profileId", "name", "kind", "localPort"],
-                        "properties": {
-                            "profileId": { "type": "string", "minLength": 1, "maxLength": 128 },
-                            "name": { "type": "string", "minLength": 1, "maxLength": 128 },
-                            "kind": { "type": "string", "enum": ["local", "remote", "dynamic"] },
-                            "localPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
-                            "remoteHost": { "type": "string", "minLength": 1, "maxLength": 255 },
-                            "remotePort": { "type": "integer", "minimum": 1, "maximum": 65535 },
-                            "autoStart": { "type": "boolean" }
-                        }
-                    }
+                    connection_branch,
+                    port_forward_branch,
+                    ai_provider_branch,
+                    ai_catalog_override_branch
                 ]
             }
         }
@@ -314,6 +426,8 @@ pub(crate) enum AppActionCardKind {
 pub(crate) enum AppProposalKind {
     ConnectionProfile,
     PortForward,
+    AiProviderRoute,
+    AiCatalogOverride,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -413,10 +527,28 @@ pub(crate) struct RedactedAgentSessionSummary {
     pub(crate) target_label: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RedactedAiRouteSummary {
+    pub(crate) id: String,
+    pub(crate) display_name: String,
+    pub(crate) preset_id: String,
+    pub(crate) adapter_id: String,
+    pub(crate) base_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) default_model: Option<String>,
+    pub(crate) has_api_key: bool,
+    pub(crate) is_default_route: bool,
+    pub(crate) models: Vec<String>,
+}
+
 pub(crate) trait AppWorkspaceInspector: Send + Sync {
     fn list_profiles(&self) -> Result<Vec<RedactedProfileSummary>, String>;
     fn list_terminals(&self) -> Result<Vec<RedactedTerminalSummary>, String>;
     fn list_port_forwards(&self) -> Result<Vec<RedactedPortForwardSummary>, String>;
+    fn list_ai_routes(&self) -> Result<Vec<RedactedAiRouteSummary>, String> {
+        Ok(Vec::new())
+    }
 }
 
 #[derive(Clone, Default)]
@@ -818,6 +950,38 @@ impl AppWorkspaceInspector for TauriAppWorkspaceInspector {
             })
             .collect())
     }
+
+    fn list_ai_routes(&self) -> Result<Vec<RedactedAiRouteSummary>, String> {
+        let Some(llm) = self.app.try_state::<crate::llm::runtime::LlmRuntime>() else {
+            return Ok(Vec::new());
+        };
+        let snapshot = llm.routes.snapshot()?;
+        let default_route_id = snapshot
+            .default_selection
+            .as_ref()
+            .map(|selection| selection.route_id.as_str());
+        Ok(snapshot
+            .routes
+            .iter()
+            .map(|route| {
+                let models = route
+                    .model_catalog()
+                    .map(|catalog| catalog.into_keys().collect())
+                    .unwrap_or_default();
+                RedactedAiRouteSummary {
+                    id: route.id.clone(),
+                    display_name: route.display_name.clone(),
+                    preset_id: route.preset_id.clone(),
+                    adapter_id: route.adapter_id.clone(),
+                    base_url: route.base_url.clone(),
+                    default_model: route.defaults.as_ref().map(|d| d.model_id.clone()),
+                    has_api_key: !matches!(route.auth, crate::llm::routes::RouteAuth::None),
+                    is_default_route: default_route_id == Some(route.id.as_str()),
+                    models,
+                }
+            })
+            .collect())
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -968,6 +1132,37 @@ struct PortForwardDraft {
     remote_port: Option<u16>,
     #[serde(default)]
     auto_start: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AiProviderRouteModelDraft {
+    id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    context_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_output_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    request_output_tokens: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AiProviderRouteDraft {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    route_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    models: Vec<AiProviderRouteModelDraft>,
 }
 
 pub(crate) struct AppControlExecution {
@@ -1211,6 +1406,46 @@ fn execute_inspect(
                 summary: format!("Inspected {} of {} AI sessions", items.len(), total),
                 data: json!({
                     "resource": "sessions",
+                    "total": total,
+                    "items": items,
+                }),
+                extra_payloads: Vec::new(),
+            })
+        }
+        "aiProviders" => {
+            let Some(inspector) = inspector else {
+                return Err(
+                    "APP_INSPECT_UNAVAILABLE: workspace inspector is not configured".into(),
+                );
+            };
+            let mut items: Vec<RedactedAiRouteSummary> = inspector
+                .list_ai_routes()?
+                .into_iter()
+                .filter(|item| {
+                    matches_query(
+                        &format!(
+                            "{} {} {} {} {} {}",
+                            item.id,
+                            item.display_name,
+                            item.preset_id,
+                            item.base_url,
+                            item.default_model.as_deref().unwrap_or(""),
+                            item.models.join(" ")
+                        ),
+                        query,
+                    )
+                })
+                .collect();
+            let total = items.len();
+            items.truncate(limit);
+            Ok(AppControlExecution {
+                summary: format!(
+                    "Inspected {} of {} configured AI providers",
+                    items.len(),
+                    total
+                ),
+                data: json!({
+                    "resource": "aiProviders",
                     "total": total,
                     "items": items,
                 }),
@@ -1640,6 +1875,243 @@ fn execute_propose_action(
             let value = serde_json::to_value(&draft)
                 .map_err(|e| format!("Failed to serialize portForward draft: {e}"))?;
             (value, title, Some(subtitle))
+        }
+        AppProposalKind::AiProviderRoute => {
+            let mut draft: AiProviderRouteDraft =
+                serde_json::from_value(args.draft).map_err(|e| {
+                    format!(
+                        "Invalid aiProviderRoute draft (credentials/secrets and unknown fields are forbidden): {e}"
+                    )
+                })?;
+            if let Some(route_id) = draft.route_id.as_mut() {
+                let trimmed = route_id.trim().to_string();
+                if trimmed.is_empty() {
+                    draft.route_id = None;
+                } else {
+                    super::session::validate_identifier(&trimmed, "routeId")?;
+                    ensure_secret_free("routeId", &trimmed)?;
+                    *route_id = trimmed;
+                }
+            }
+            if let Some(preset) = draft.preset.as_mut() {
+                let trimmed = preset.trim().to_string();
+                validate_allowed(&trimmed, ALLOWED_AI_PROVIDER_PRESETS, "preset")?;
+                *preset = trimmed;
+            }
+            if draft.route_id.is_none() && draft.preset.is_none() {
+                return Err(
+                    "aiProviderRoute draft requires either 'preset' (to add a provider) or 'routeId' (to edit an existing route)".into(),
+                );
+            }
+            if let Some(name) = draft.name.as_mut() {
+                let trimmed = name.trim().to_string();
+                if trimmed.is_empty() || trimmed.len() > 128 {
+                    return Err("aiProviderRoute draft name must be 1..=128 bytes".into());
+                }
+                ensure_secret_free("name", &trimmed)?;
+                *name = trimmed;
+            }
+            if let Some(base_url) = draft.base_url.as_mut() {
+                let trimmed = base_url.trim().to_string();
+                if trimmed.is_empty() || trimmed.len() > 512 {
+                    return Err("aiProviderRoute draft baseUrl must be 1..=512 bytes".into());
+                }
+                ensure_secret_free("baseUrl", &trimmed)?;
+                let parsed = reqwest::Url::parse(&trimmed)
+                    .map_err(|_| "aiProviderRoute draft baseUrl is invalid".to_string())?;
+                if !parsed.username().is_empty() || parsed.password().is_some() {
+                    return Err(
+                        "aiProviderRoute draft baseUrl cannot contain embedded credentials".into(),
+                    );
+                }
+                let loopback = matches!(
+                    parsed.host_str(),
+                    Some("localhost" | "127.0.0.1" | "::1" | "[::1]")
+                );
+                if parsed.scheme() != "https" && !(parsed.scheme() == "http" && loopback) {
+                    return Err(
+                        "aiProviderRoute draft baseUrl must use HTTPS (HTTP is allowed only for localhost)"
+                            .into(),
+                    );
+                }
+                *base_url = trimmed;
+            }
+            if let Some(model) = draft.model.as_mut() {
+                let trimmed = model.trim().to_string();
+                if trimmed.is_empty() || trimmed.len() > 256 {
+                    return Err("aiProviderRoute draft model must be 1..=256 bytes".into());
+                }
+                ensure_secret_free("model", &trimmed)?;
+                *model = trimmed;
+            }
+            if draft.models.len() > MAX_DRAFT_MODELS {
+                return Err(format!(
+                    "aiProviderRoute draft supports at most {MAX_DRAFT_MODELS} models"
+                ));
+            }
+            let mut seen_models = std::collections::HashSet::new();
+            for model in &mut draft.models {
+                model.id = model.id.trim().to_string();
+                if model.id.is_empty() || model.id.len() > 256 {
+                    return Err("aiProviderRoute draft model id must be 1..=256 bytes".into());
+                }
+                if !seen_models.insert(model.id.clone()) {
+                    return Err(format!(
+                        "aiProviderRoute draft contains duplicate model '{}'",
+                        model.id
+                    ));
+                }
+                ensure_secret_free("models.id", &model.id)?;
+                if let Some(display_name) = model.display_name.as_mut() {
+                    let trimmed = display_name.trim().to_string();
+                    if trimmed.is_empty() || trimmed.len() > 128 {
+                        return Err(
+                            "aiProviderRoute draft model displayName must be 1..=128 bytes".into(),
+                        );
+                    }
+                    ensure_secret_free("models.displayName", &trimmed)?;
+                    *display_name = trimmed;
+                }
+                for (field, value) in [
+                    ("contextWindow", model.context_window),
+                    ("maxOutputTokens", model.max_output_tokens),
+                    ("requestOutputTokens", model.request_output_tokens),
+                ] {
+                    if let Some(tokens) = value {
+                        if tokens == 0 || tokens > 9_007_199_254_740_991 {
+                            return Err(format!(
+                                "aiProviderRoute draft {field} must be a positive exact integer"
+                            ));
+                        }
+                    }
+                }
+                if let (Some(req), Some(max)) =
+                    (model.request_output_tokens, model.max_output_tokens)
+                {
+                    if req > max {
+                        return Err(
+                            "aiProviderRoute draft requestOutputTokens cannot exceed maxOutputTokens"
+                                .into(),
+                        );
+                    }
+                }
+            }
+            let existing_route =
+                if let (Some(route_id), Some(inspector)) = (draft.route_id.as_deref(), inspector) {
+                    let routes = inspector.list_ai_routes()?;
+                    let Some(found) = routes.into_iter().find(|route| route.id == route_id) else {
+                        return Err(format!(
+                            "Unknown routeId '{route_id}' for aiProviderRoute draft"
+                        ));
+                    };
+                    Some(found)
+                } else {
+                    None
+                };
+            let display = draft
+                .name
+                .clone()
+                .or_else(|| existing_route.as_ref().map(|r| r.display_name.clone()))
+                .or_else(|| draft.preset.clone())
+                .unwrap_or_else(|| "AI Provider".into());
+            let subtitle = draft
+                .model
+                .clone()
+                .or_else(|| draft.base_url.clone())
+                .or_else(|| existing_route.and_then(|r| r.default_model));
+            let title = if draft.route_id.is_some() {
+                format!("AI provider update: {display}")
+            } else {
+                format!("AI provider draft: {display}")
+            };
+            let value = serde_json::to_value(&draft)
+                .map_err(|e| format!("Failed to serialize aiProviderRoute draft: {e}"))?;
+            (value, title, subtitle)
+        }
+        AppProposalKind::AiCatalogOverride => {
+            let mut draft: crate::llm::catalog::CatalogOverrideApplyInput =
+                serde_json::from_value(args.draft).map_err(|e| {
+                    format!(
+                        "Invalid aiCatalogOverride draft (credentials/secrets and unknown fields are forbidden): {e}"
+                    )
+                })?;
+            draft.profile = draft.profile.trim().to_string();
+            validate_allowed(&draft.profile, ALLOWED_CATALOG_OVERRIDE_PROFILES, "profile")?;
+            if !crate::llm::catalog::is_curated_static_profile(&draft.profile) {
+                return Err(format!(
+                    "Profile '{}' does not support static catalog overrides",
+                    draft.profile
+                ));
+            }
+            if let Some(default_model) = draft.default_model.as_mut() {
+                let trimmed = default_model.trim().to_string();
+                if trimmed.is_empty() || trimmed.len() > 256 {
+                    return Err("aiCatalogOverride defaultModel must be 1..=256 bytes".into());
+                }
+                ensure_secret_free("defaultModel", &trimmed)?;
+                *default_model = trimmed;
+            }
+            if draft.models.len() > MAX_DRAFT_MODELS {
+                return Err(format!(
+                    "aiCatalogOverride draft supports at most {MAX_DRAFT_MODELS} models"
+                ));
+            }
+            if draft.default_model.is_none() && draft.models.is_empty() {
+                return Err(
+                    "aiCatalogOverride draft must specify defaultModel or at least one model entry"
+                        .into(),
+                );
+            }
+            let mut seen_models = std::collections::HashSet::new();
+            for model in &mut draft.models {
+                model.id = model.id.trim().to_string();
+                if model.id.is_empty() || model.id.len() > 256 {
+                    return Err("aiCatalogOverride model id must be 1..=256 bytes".into());
+                }
+                if !seen_models.insert(model.id.clone()) {
+                    return Err(format!(
+                        "aiCatalogOverride draft contains duplicate model '{}'",
+                        model.id
+                    ));
+                }
+                ensure_secret_free("models.id", &model.id)?;
+                if let Some(display_name) = model.display_name.as_mut() {
+                    let trimmed = display_name.trim().to_string();
+                    if trimmed.is_empty() || trimmed.len() > 128 {
+                        return Err(
+                            "aiCatalogOverride model displayName must be 1..=128 bytes".into()
+                        );
+                    }
+                    ensure_secret_free("models.displayName", &trimmed)?;
+                    *display_name = trimmed;
+                }
+                if model.context_window == 0
+                    || model.context_window > 9_007_199_254_740_991
+                    || model.max_output_tokens == 0
+                    || model.max_output_tokens > 9_007_199_254_740_991
+                {
+                    return Err(
+                        "aiCatalogOverride token counts must be positive exact integers".into(),
+                    );
+                }
+                if model.max_output_tokens > model.context_window {
+                    return Err(
+                        "aiCatalogOverride maxOutputTokens cannot exceed contextWindow".into(),
+                    );
+                }
+            }
+            // Dry-run against current catalog state so invalid defaultModel references fail early.
+            let current = crate::llm::catalog::catalog_defaults_snapshot().overrides;
+            crate::llm::catalog::apply_override_input_to_doc(&current, draft.clone())?;
+            let title = format!("Catalog override: {}", draft.profile);
+            let subtitle = draft.default_model.clone().or_else(|| {
+                draft.models.first().map(|m| {
+                    format!("{} model(s)", draft.models.len().max(1)).replace("1 model(s)", &m.id)
+                })
+            });
+            let value = serde_json::to_value(&draft)
+                .map_err(|e| format!("Failed to serialize aiCatalogOverride draft: {e}"))?;
+            (value, title, subtitle)
         }
     };
 
@@ -2513,15 +2985,123 @@ mod tests {
         assert_eq!(draft["additionalProperties"], json!(false));
         assert!(draft["properties"].is_object());
         let branches = draft["oneOf"].as_array().expect("draft oneOf branches");
-        assert_eq!(branches.len(), 2);
+        assert_eq!(branches.len(), 4);
         for branch in branches {
             assert_eq!(branch["additionalProperties"], json!(false));
             assert!(branch["properties"].is_object());
         }
         assert_eq!(
+            branches[2]["properties"]["models"]["items"]["additionalProperties"],
+            json!(false)
+        );
+        assert_eq!(
+            branches[3]["properties"]["models"]["items"]["additionalProperties"],
+            json!(false)
+        );
+        assert_eq!(
             branches[0]["properties"]["notes"]["maxLength"],
             json!(MAX_NOTES_BYTES)
         );
+    }
+
+    #[test]
+    fn propose_action_validates_ai_provider_route_draft_and_rejects_secrets() {
+        let store = AgentSessionStore::default();
+        let ok = execute_app_control_tool(
+            call_ctx(&store, false, "call-ai-draft", 0, None, None),
+            APP_PROPOSE_ACTION_TOOL,
+            json!({
+                "kind": "aiProviderRoute",
+                "summary": "Add Volcengine Ark (Doubao) provider",
+                "draft": {
+                    "preset": "volcengine",
+                    "name": "火山引擎 豆包",
+                    "baseUrl": "https://ark.cn-beijing.volces.com/api/v3",
+                    "model": "doubao-seed-2-2-turbo-261215",
+                    "models": [{
+                        "id": "doubao-seed-2-2-turbo-261215",
+                        "contextWindow": 262144,
+                        "maxOutputTokens": 32768
+                    }]
+                }
+            }),
+        )
+        .expect("valid aiProviderRoute draft");
+        assert_eq!(ok.data["kind"], json!("aiProviderRoute"));
+        assert_eq!(ok.data["action"]["draft"]["preset"], json!("volcengine"));
+
+        let secret_err = execute_app_control_tool(
+            call_ctx(&store, false, "call-ai-secret", 0, None, None),
+            APP_PROPOSE_ACTION_TOOL,
+            json!({
+                "kind": "aiProviderRoute",
+                "summary": "Add provider with key",
+                "draft": {
+                    "preset": "volcengine",
+                    "apiKey": "sk-1234567890"
+                }
+            }),
+        )
+        .err()
+        .expect("apiKey field must be rejected");
+        assert!(secret_err.contains("unknown field"));
+
+        let http_err = execute_app_control_tool(
+            call_ctx(&store, false, "call-ai-http", 0, None, None),
+            APP_PROPOSE_ACTION_TOOL,
+            json!({
+                "kind": "aiProviderRoute",
+                "summary": "Insecure endpoint",
+                "draft": {
+                    "preset": "custom",
+                    "baseUrl": "http://example.com/v1"
+                }
+            }),
+        )
+        .err()
+        .expect("non-loopback HTTP must be rejected");
+        assert!(http_err.contains("HTTPS"));
+
+        let catalog_ok = execute_app_control_tool(
+            call_ctx(&store, false, "call-catalog-ok", 0, None, None),
+            APP_PROPOSE_ACTION_TOOL,
+            json!({
+                "kind": "aiCatalogOverride",
+                "summary": "Add gpt-6.4-sol to global OpenAI defaults",
+                "draft": {
+                    "profile": "openai",
+                    "defaultModel": "gpt-6.4-sol",
+                    "models": [{
+                        "id": "gpt-6.4-sol",
+                        "contextWindow": 1050000,
+                        "maxOutputTokens": 128000,
+                        "imageInput": "supported"
+                    }]
+                }
+            }),
+        )
+        .expect("valid aiCatalogOverride draft");
+        assert_eq!(catalog_ok.data["kind"], json!("aiCatalogOverride"));
+        assert_eq!(
+            catalog_ok.data["action"]["draft"]["defaultModel"],
+            json!("gpt-6.4-sol")
+        );
+
+        let catalog_unknown = execute_app_control_tool(
+            call_ctx(&store, false, "call-catalog-bad", 0, None, None),
+            APP_PROPOSE_ACTION_TOOL,
+            json!({
+                "kind": "aiCatalogOverride",
+                "summary": "Reference missing model",
+                "draft": {
+                    "profile": "openai",
+                    "defaultModel": "nonexistent-model"
+                }
+            }),
+        )
+        .err()
+        .expect("unknown defaultModel must be rejected");
+        assert!(catalog_unknown.contains("UNKNOWN_MODEL"));
     }
 
     #[test]

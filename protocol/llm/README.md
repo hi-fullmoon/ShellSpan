@@ -122,6 +122,13 @@ Verified on 2026-10-21 against the official
 [OpenAI SDK guide](https://platform.minimax.cn/docs/api-reference/text-openai-api)
 and [Chat Completions reference](https://platform.minimax.cn/docs/api-reference/text-chat-openai).
 
+### 2026-12 catalog calibration & Volcengine Ark (Doubao)
+
+- Updated built-in default models and pruned superseded legacy generations across Anthropic (`claude-sonnet-5-5`, `claude-opus-5-5`, `claude-haiku-5-5`, `claude-fable-5-2`), OpenAI (`gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna`), MiniMax (`MiniMax-M4`, `MiniMax-M4-Highspeed`, `MiniMax-M3.1-Flash`), Kimi Code (`k3.1-pro`, `k3.1-pro-highspeed`, `kimi-for-coding`), Qwen (`qwen4-max`, `qwen3.8-max`, `qwen3.7-plus`, `qwen3.8-flash`), GLM (`glm-5.4`, `glm-5.3`, `glm-5.3-flash`), DeepSeek (`deepseek-flash`, `deepseek-v4-pro`), and Ollama (`qwen3.8`, `qwen3.8:27b`, `qwen3-coder:30b`, `gpt-oss:20b`, `gpt-oss:120b`, `deepseek-r1`).
+- Calibrated conservative `contextWindow`, `maxOutputTokens`, and native `imageInput` vision declarations so automatic per-request output budgets (`min(maxOutputTokens, 16384, floor(contextWindow / 8))`) are not artificially capped at 4,096 tokens.
+- Added the `volcengine` OpenAI-compatible preset for Volcengine Ark / Doubao (`https://ark.cn-beijing.volces.com/api/v3`, preserving `/api/v3` and `/api/coding/v3` paths without appending `/v1`).
+- Run `node scripts/llm/sync-resolved-models.mjs` after editing `catalog.json` to keep `fixtures/resolved-models.json` aligned with Rust resolution output.
+
 ## Prompt caching, utility model, and route fallback
 
 - **Prompt caching**: Agent requests attach a session-scoped `prompt_cache_key` (sent on OpenAI Responses routes) and `ephemeral_tail_messages` cache breakpoints (sent on Anthropic Messages routes) to improve multi-turn prefix cache hit rates without altering tool or approval identity.

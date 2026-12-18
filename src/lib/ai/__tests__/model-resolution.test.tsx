@@ -8,13 +8,13 @@ import type { AiProviderConfig } from '@/types/ai';
 const mock = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mock.invoke }));
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (error: Error) => void; const promise = new Promise<T>((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
-const provider = (id: string): AiProviderConfig => ({ id, profile: 'qwen', kind: 'openAiCompatible', baseUrl: 'https://proxy.example/v1', model: 'qwen3-vl-plus', requiresApiKey: true });
+const provider = (id: string): AiProviderConfig => ({ id, profile: 'qwen', kind: 'openAiCompatible', baseUrl: 'https://proxy.example/v1', model: 'qwen4-max', requiresApiKey: true });
 async function dto(p: AiProviderConfig) { return await fixtureResolve('ai_resolve_model', { provider: p }) as ResolvedModel; }
 
 describe('backend model resolution', () => {
   it('clears facts immediately and ignores an older connection completion after selection changes', async () => {
     const first = provider('race');
-    const second = { ...first, baseUrl: 'https://second.example/v1', model: 'qwen3-235b-a22b-instruct-2507' };
+    const second: AiProviderConfig = { ...first, profile: 'deepseek', baseUrl: 'https://second.example/v1', model: 'deepseek-v4-pro' };
     const a = deferred<ResolvedModel>(); const b = deferred<ResolvedModel>();
     mock.invoke.mockImplementation((_command, args) => args.provider.baseUrl === first.baseUrl ? a.promise : b.promise);
     const hook = renderHook(({ p }) => useResolvedModel(p), { initialProps: { p: first } });

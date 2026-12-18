@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { modelDefinitionOf, requestOutputTokenBudget, type ResolvedModel } from '../provider-contract';
 import models from '../../../../protocol/llm/fixtures/resolved-models.json';
 
-const minimax = models.find(entry => entry.provider.model === 'MiniMax-M3')!.resolved as ResolvedModel;
+const minimax = models.find(entry => entry.provider.model === 'MiniMax-M4')!.resolved as ResolvedModel;
 
 it.each([
   [16_000, 8_192],

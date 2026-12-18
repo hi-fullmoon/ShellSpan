@@ -10,18 +10,67 @@ import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import { useToastStore } from '@/stores/toastStore';
 import { useWorkbenchToolsStore } from '@/stores/workbenchToolsStore';
 import type { PortForwardKind } from '@/types';
+import type { AiProviderPreset } from '@/types/ai';
 import { liveAppActionDedupe, type AppActionDedupeSet } from './dedupe';
 import {
   OPEN_AGENT_SESSION_EVENT,
+  OPEN_AI_CATALOG_OVERRIDE_EVENT,
+  OPEN_AI_PROVIDER_DRAFT_EVENT,
   OPEN_CONNECTION_DRAFT_EVENT,
   OPEN_PORT_FORWARD_DRAFT_EVENT,
   PREFILL_AGENT_PROMPT_EVENT,
+  type AiCatalogOverrideDraft,
+  type AiCatalogOverrideEventDetail,
+  type AiCatalogOverrideModelDraft,
+  type AiProviderDraftEventDetail,
+  type AiProviderRouteDraft,
+  type AiProviderRouteModelDraft,
   type AppActionDispatchContext,
   type AppActionDispatchResult,
   type AppUiAction,
   type ConnectionProfileDraft,
   type PortForwardRuleDraft,
 } from './types';
+
+const ALLOWED_AI_PROVIDER_PRESETS = new Set<AiProviderPreset>([
+  'ollama',
+  'openai',
+  'anthropic',
+  'deepseek',
+  'minimax',
+  'kimi',
+  'qwen',
+  'glm',
+  'volcengine',
+  'openrouter',
+  'custom',
+]);
+const ALLOWED_CATALOG_OVERRIDE_PROFILES = new Set<string>([
+  'ollama',
+  'openai',
+  'anthropic',
+  'deepseek',
+  'minimax',
+  'kimi',
+  'qwen',
+  'glm',
+  'volcengine',
+]);
+
+let pendingAiProviderDraft: AiProviderDraftEventDetail | null = null;
+let pendingAiCatalogOverride: AiCatalogOverrideEventDetail | null = null;
+
+export function consumePendingAiProviderDraft(): AiProviderDraftEventDetail | null {
+  const next = pendingAiProviderDraft;
+  pendingAiProviderDraft = null;
+  return next;
+}
+
+export function consumePendingAiCatalogOverride(): AiCatalogOverrideEventDetail | null {
+  const next = pendingAiCatalogOverride;
+  pendingAiCatalogOverride = null;
+  return next;
+}
 
 const MAX_LINKED_TERMINAL_ACTIONS = 256;
 const linkedTerminalByActionId = new Map<string, string>();
@@ -219,6 +268,99 @@ function parsePortForwardDraft(raw: Record<string, unknown>): PortForwardRuleDra
     remotePort,
     autoStart: Boolean(raw.autoStart),
   };
+}
+
+function asPositiveSafeInt(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
+    ? value
+    : undefined;
+}
+
+function parseAiProviderRouteDraft(raw: Record<string, unknown>): AiProviderRouteDraft | null {
+  const routeId = asString(raw.routeId);
+  const presetRaw = asString(raw.preset);
+  if (presetRaw !== undefined && !ALLOWED_AI_PROVIDER_PRESETS.has(presetRaw as AiProviderPreset)) {
+    return null;
+  }
+  const preset = presetRaw as AiProviderPreset | undefined;
+  if (!routeId && !preset) return null;
+  let models: AiProviderRouteModelDraft[] | undefined;
+  if (raw.models !== undefined) {
+    if (!Array.isArray(raw.models)) return null;
+    models = [];
+    for (const item of raw.models) {
+      const record = asRecord(item);
+      const id = record ? asString(record.id) : undefined;
+      if (!record || !id) return null;
+      const contextWindow = record.contextWindow === undefined ? undefined : asPositiveSafeInt(record.contextWindow);
+      const maxOutputTokens = record.maxOutputTokens === undefined ? undefined : asPositiveSafeInt(record.maxOutputTokens);
+      const requestOutputTokens = record.requestOutputTokens === undefined ? undefined : asPositiveSafeInt(record.requestOutputTokens);
+      if (
+        (record.contextWindow !== undefined && contextWindow === undefined)
+        || (record.maxOutputTokens !== undefined && maxOutputTokens === undefined)
+        || (record.requestOutputTokens !== undefined && requestOutputTokens === undefined)
+      ) {
+        return null;
+      }
+      models.push({
+        id,
+        displayName: asString(record.displayName),
+        contextWindow,
+        maxOutputTokens,
+        requestOutputTokens,
+      });
+    }
+  }
+  return {
+    routeId,
+    preset,
+    name: asString(raw.name),
+    baseUrl: asString(raw.baseUrl),
+    model: asString(raw.model),
+    models,
+  };
+}
+
+function asSupport(value: unknown): 'supported' | 'unsupported' | 'unknown' | undefined {
+  return value === 'supported' || value === 'unsupported' || value === 'unknown' ? value : undefined;
+}
+
+function parseAiCatalogOverrideDraft(raw: Record<string, unknown>): AiCatalogOverrideDraft | null {
+  const profile = asString(raw.profile);
+  if (!profile || !ALLOWED_CATALOG_OVERRIDE_PROFILES.has(profile)) return null;
+  const defaultModel = asString(raw.defaultModel);
+  let models: AiCatalogOverrideModelDraft[] | undefined;
+  if (raw.models !== undefined) {
+    if (!Array.isArray(raw.models)) return null;
+    models = [];
+    for (const item of raw.models) {
+      const record = asRecord(item);
+      const id = record ? asString(record.id) : undefined;
+      const contextWindow = record ? asPositiveSafeInt(record.contextWindow) : undefined;
+      const maxOutputTokens = record ? asPositiveSafeInt(record.maxOutputTokens) : undefined;
+      if (!record || !id || !contextWindow || !maxOutputTokens || maxOutputTokens > contextWindow) {
+        return null;
+      }
+      const toolCalling = record.toolCalling === undefined ? undefined : asSupport(record.toolCalling);
+      const imageInput = record.imageInput === undefined ? undefined : asSupport(record.imageInput);
+      if (
+        (record.toolCalling !== undefined && toolCalling === undefined)
+        || (record.imageInput !== undefined && imageInput === undefined)
+      ) {
+        return null;
+      }
+      models.push({
+        id,
+        displayName: asString(record.displayName),
+        contextWindow,
+        maxOutputTokens,
+        toolCalling,
+        imageInput,
+      });
+    }
+  }
+  if (!defaultModel && (!models || models.length === 0)) return null;
+  return { profile, defaultModel, models };
 }
 
 function normalizeSftpComparablePath(path: string | undefined): string {
@@ -523,6 +665,32 @@ export function dispatchAppAction(
           document.dispatchEvent(new CustomEvent(OPEN_PORT_FORWARD_DRAFT_EVENT, {
             detail: { proposalId: action.proposalId, draft },
           }));
+        });
+        return { status: 'applied', exitedFocusMode };
+      }
+      if (action.kind === 'aiProviderRoute') {
+        const draft = parseAiProviderRouteDraft(raw);
+        if (!draft) {
+          return { status: 'invalidPayload', exitedFocusMode, detail: 'Invalid aiProviderRoute draft' };
+        }
+        const detail: AiProviderDraftEventDetail = { proposalId: action.proposalId, draft };
+        pendingAiProviderDraft = detail;
+        useAppStore.getState().openSettings('ai');
+        requestAnimationFrame(() => {
+          document.dispatchEvent(new CustomEvent(OPEN_AI_PROVIDER_DRAFT_EVENT, { detail }));
+        });
+        return { status: 'applied', exitedFocusMode };
+      }
+      if (action.kind === 'aiCatalogOverride') {
+        const draft = parseAiCatalogOverrideDraft(raw);
+        if (!draft) {
+          return { status: 'invalidPayload', exitedFocusMode, detail: 'Invalid aiCatalogOverride draft' };
+        }
+        const detail: AiCatalogOverrideEventDetail = { proposalId: action.proposalId, draft };
+        pendingAiCatalogOverride = detail;
+        useAppStore.getState().openSettings('ai');
+        requestAnimationFrame(() => {
+          document.dispatchEvent(new CustomEvent(OPEN_AI_CATALOG_OVERRIDE_EVENT, { detail }));
         });
         return { status: 'applied', exitedFocusMode };
       }

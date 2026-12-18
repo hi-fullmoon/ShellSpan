@@ -285,7 +285,7 @@ mod tests {
     fn minimax_provider() -> AiProviderConfig {
         serde_json::from_value(serde_json::json!({
             "id": "minimax", "profile": "minimax", "kind": "openAiCompatible",
-            "baseUrl": "https://api.minimaxi.com/v1", "model": "MiniMax-M3",
+            "baseUrl": "https://api.minimaxi.com/v1", "model": "MiniMax-M4",
             "requiresApiKey": false
         }))
         .unwrap()
@@ -301,13 +301,13 @@ mod tests {
                 .position(|m| m.id == "MiniMax-M3.1-Flash")
                 .unwrap(),
         );
-        let m3 = builtin
+        let m4 = builtin
             .iter()
-            .find(|m| m.id == "MiniMax-M3")
+            .find(|m| m.id == "MiniMax-M4")
             .unwrap()
             .clone();
-        let remote_m3 =
-            discovered(&provider, &serde_json::json!({"id": "MiniMax-M3"}), "id").unwrap();
+        let remote_m4 =
+            discovered(&provider, &serde_json::json!({"id": "MiniMax-M4"}), "id").unwrap();
         let remote_flash = discovered(
             &provider,
             &serde_json::json!({
@@ -317,9 +317,9 @@ mod tests {
             "id",
         )
         .unwrap();
-        let merged = merge_models(builtin.clone(), vec![remote_m3, remote_flash.clone()]);
+        let merged = merge_models(builtin.clone(), vec![remote_m4, remote_flash.clone()]);
         assert_eq!(merged.len(), builtin.len() + 1);
-        assert_eq!(merged.iter().find(|m| m.id == m3.id), Some(&m3));
+        assert_eq!(merged.iter().find(|m| m.id == m4.id), Some(&m4));
         assert_eq!(
             merged.iter().find(|m| m.id == flash.id),
             Some(&remote_flash)

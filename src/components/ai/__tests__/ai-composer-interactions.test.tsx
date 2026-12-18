@@ -285,41 +285,41 @@ describe('AiComposerSeat interactions', () => {
     const deepseek = {
       id: 'deepseek-profile', preset: 'deepseek' as const, profile: 'deepseek' as const, name: 'DeepSeek',
       kind: 'openAiCompatible' as const, baseUrl: 'https://api.deepseek.com',
-      model: 'deepseek-v4', requiresApiKey: true,
+      model: 'deepseek-flash', requiresApiKey: true,
     };
     const openai = {
       id: 'openai-profile', preset: 'openai' as const, profile: 'openai' as const, name: 'OpenAI',
       kind: 'openAi' as const, baseUrl: 'https://api.openai.com',
-      model: 'gpt-5.6', requiresApiKey: true,
+      model: 'gpt-6.2-sol', requiresApiKey: true,
     };
     useAiSettingsStore.setState({ providers: [deepseek, openai], defaultProviderId: deepseek.id });
     render(<AiComposerModelSelector />);
 
-    await user.click(screen.getByRole('button', { name: /Model selection: deepseek-v4/ }));
-    await user.click(await screen.findByRole('menuitem', { name: /Model.*deepseek-v4/ }));
+    await user.click(screen.getByRole('button', { name: /Model selection: deepseek-flash/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /Model.*deepseek-flash/ }));
     expect(screen.getByText('DeepSeek')).toBeVisible();
     expect(screen.getByText('OpenAI')).toBeVisible();
-    await user.click(screen.getByRole('menuitemradio', { name: 'gpt-5.6' }));
+    await user.click(screen.getByRole('menuitemradio', { name: 'gpt-6.2-sol' }));
     expect(useAiSettingsStore.getState().defaultProviderId).toBe(openai.id);
 
-    await user.click(screen.getByRole('button', { name: /Model selection: gpt-5.6/ }));
+    await user.click(screen.getByRole('button', { name: /Model selection: gpt-6\.2-sol/ }));
     await user.click(await screen.findByRole('menuitem', { name: /Reasoning effort.*Default/ }));
     await user.click(screen.getByRole('menuitemradio', { name: 'High' }));
     expect(useAiSettingsStore.getState().providers.find((item) => item.id === openai.id))
       .toMatchObject({ reasoningEffort: 'high' });
   });
 
-  it('offers MiniMax M3 thinking as an on/off control', async () => {
+  it('offers toggle thinking as an on/off control', async () => {
     const user = userEvent.setup();
-    const minimax = {
-      id: 'minimax-profile', preset: 'minimax' as const, profile: 'minimax' as const, name: 'MiniMax',
-      kind: 'openAiCompatible' as const, baseUrl: 'https://api.minimaxi.com',
-      model: 'MiniMax-M3', requiresApiKey: true,
+    const qwen = {
+      id: 'qwen-profile', preset: 'qwen' as const, profile: 'qwen' as const, name: 'Qwen',
+      kind: 'openAiCompatible' as const, baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      model: 'qwen3.8-max', requiresApiKey: true,
     };
-    useAiSettingsStore.setState({ providers: [minimax], defaultProviderId: minimax.id });
+    useAiSettingsStore.setState({ providers: [qwen], defaultProviderId: qwen.id });
     render(<AiComposerModelSelector />);
 
-    await user.click(screen.getByRole('button', { name: /Model selection: MiniMax-M3/ }));
+    await user.click(screen.getByRole('button', { name: /Model selection: qwen3\.8-max/ }));
     await user.click(await screen.findByRole('menuitem', { name: /Reasoning effort.*Default/ }));
     await user.click(screen.getByRole('menuitemradio', { name: 'On' }));
 
@@ -331,14 +331,14 @@ describe('AiComposerSeat interactions', () => {
     const minimax = {
       id: 'minimax-profile', preset: 'minimax' as const, profile: 'minimax' as const, name: 'MiniMax',
       kind: 'openAiCompatible' as const, baseUrl: 'https://api.minimaxi.com',
-      model: 'MiniMax-M3', requiresApiKey: true,
+      model: 'MiniMax-M4', requiresApiKey: true,
     };
     useAiSettingsStore.setState({ providers: [minimax], defaultProviderId: minimax.id });
     render(<AiComposerModelSelector />);
 
     await screen.findByText('Default');
-    const trigger = screen.getByRole('button', { name: /Model selection: MiniMax-M3/ });
-    const modelName = screen.getByText('MiniMax-M3');
+    const trigger = screen.getByRole('button', { name: /Model selection: MiniMax-M4/ });
+    const modelName = screen.getByText('MiniMax-M4');
     expect(trigger).toHaveClass('max-w-full', 'flex-[0_1_auto]', 'overflow-hidden');
     expect(modelName).toHaveClass('max-w-60', 'flex-[0_1_auto]', 'truncate');
   });

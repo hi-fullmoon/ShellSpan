@@ -1131,10 +1131,10 @@ describe('AgentSessionAdapter', () => {
   it('enforces vision preflight when deferring selectModel on an ended session with retained images', async () => {
     const nonVisionProvider = {
       id: 'fixture',
-      profile: 'openai' as const,
-      kind: 'openAi' as const,
+      profile: 'deepseek' as const,
+      kind: 'openAiCompatible' as const,
       baseUrl: 'https://proxy.example/v1',
-      model: 'gpt-4.1',
+      model: 'deepseek-v4-pro',
       requiresApiKey: false,
     };
     await loadResolvedModel(nonVisionProvider);

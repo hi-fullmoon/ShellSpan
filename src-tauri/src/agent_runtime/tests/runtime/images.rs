@@ -190,7 +190,7 @@ pub(super) fn vision_provider() -> AiProviderConfig {
     value.model_definition = None;
     value.kind = crate::ai::AiProviderKind::OpenAiCompatible;
     value.profile = "qwen".into();
-    value.model = "qwen3-vl-plus".into();
+    value.model = "qwen4-max".into();
     value.reasoning_effort = None;
     value
 }
@@ -564,8 +564,8 @@ async fn image_commit_wins_cancel_idempotency_raw_conflict_and_cross_session_pre
 #[tokio::test]
 async fn image_text_or_unknown_model_rejected_before_enqueue_and_vision_budget_is_not_usage() {
     for mut config in [provider(), vision_provider(), vision_provider()] {
-        if config.model == "qwen3-vl-plus" {
-            config.model = "qwen3-vl-plus-unknown".into();
+        if config.model == "qwen4-max" {
+            config.model = "qwen4-max-unknown".into();
         }
         let (_storage, runtime, model) = setup();
         runtime.start("images", config, None).unwrap();

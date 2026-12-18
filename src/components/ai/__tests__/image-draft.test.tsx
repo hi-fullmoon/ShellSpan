@@ -234,11 +234,11 @@ describe('image draft ownership and transaction boundaries', async () => {
   });
 });
 it('vision uses exact backend DTOs and refuses unresolved or unknown models', async () => {
-  const provider = { id: 'test', kind: 'openAiCompatible' as const, baseUrl: 'https://proxy.example', profile: 'qwen' as const, model: 'qwen3-vl-plus', requiresApiKey: false };
+  const provider = { id: 'test', kind: 'openAiCompatible' as const, baseUrl: 'https://proxy.example', profile: 'qwen' as const, model: 'qwen4-max', requiresApiKey: false };
   await loadResolvedModel(provider);
   expect(() => requireVision(provider)).not.toThrow();
-  expect(providerCapabilities(provider).contextWindow).toBe(128000);
-  for (const model of ['qwen3-vl-plus-unknown', 'qwen-plus', 'retired-model', 'MiniMax-M2.7']) {
+  expect(providerCapabilities(provider).contextWindow).toBe(1000000);
+  for (const model of ['qwen4-max-unknown', 'qwen-plus', 'retired-model', 'MiniMax-M2.7']) {
     expect(() => requireVision({ ...provider, model })).toThrow('MODEL_RESOLUTION_PENDING');
     await expect(loadResolvedModel({ ...provider, model })).rejects.toThrow('UNKNOWN_MODEL');
     expect(() => requireVision({ ...provider, model })).toThrow('UNKNOWN_MODEL');
@@ -247,11 +247,11 @@ it('vision uses exact backend DTOs and refuses unresolved or unknown models', as
   await expect(loadResolvedModel({ ...provider, kind: 'ollama' })).rejects.toThrow('UNKNOWN_MODEL');
 });
 
-it.each(['k3', 'k3-256k'])('accepts %s images through the resolved Kimi connection', async model => {
+it.each(['k3.1-pro', 'k3.1-pro-highspeed'])('accepts %s images through the resolved Kimi connection', async model => {
   const provider = { id: 'kimi', profile: 'kimi' as const, kind: 'openAiCompatible' as const, baseUrl: 'https://api.kimi.com/coding', model, requiresApiKey: true };
   await loadResolvedModel(provider);
   expect(() => requireVision(provider)).not.toThrow();
-  expect(providerCapabilities(provider).contextWindow).toBe(262144);
+  expect(providerCapabilities(provider).contextWindow).toBe(1048576);
   await expect(loadResolvedModel({ ...provider, model: ` ${model.toUpperCase()} ` })).rejects.toThrow('UNKNOWN_MODEL');
   const proxy = { ...provider, profile: 'kimi' as const, baseUrl: 'https://proxy.example/v1' };
   await loadResolvedModel(proxy);
@@ -262,9 +262,9 @@ it.each(['k3', 'k3-256k'])('accepts %s images through the resolved Kimi connecti
   }
 });
 
-it('accepts images through the resolved MiniMax M3 connection', async () => {
+it('accepts images through the resolved MiniMax M4 connection', async () => {
   const provider = { id: 'minimax', profile: 'minimax' as const, kind: 'openAiCompatible' as const,
-    baseUrl: 'https://api.minimaxi.com/v1', model: 'MiniMax-M3', requiresApiKey: true };
+    baseUrl: 'https://api.minimaxi.com/v1', model: 'MiniMax-M4', requiresApiKey: true };
   const model = await loadResolvedModel(provider);
 
   expect(model.imageInput).toBe('supported');

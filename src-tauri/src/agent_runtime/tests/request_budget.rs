@@ -243,7 +243,7 @@ fn measurement_identity_changes_with_model_route_and_output_settings() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|entry| entry["provider"]["model"] == "MiniMax-M3")
+        .find(|entry| entry["provider"]["model"] == "MiniMax-M4")
         .unwrap();
     let provider: crate::ai::AiProviderConfig =
         serde_json::from_value(entry["provider"].clone()).unwrap();

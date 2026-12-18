@@ -65,6 +65,7 @@ import type {
   AiProviderPreset,
   AiProviderProfile,
 } from '@/types/ai';
+import type { AiProviderRouteDraft } from '@/types/agent-app-action';
 import {
   AnthropicBrandIcon,
   DeepSeekBrandIcon,
@@ -75,6 +76,7 @@ import {
   OpenAiBrandIcon,
   OpenRouterBrandIcon,
   QwenBrandIcon,
+  VolcengineBrandIcon,
 } from './provider-brand-icons';
 
 import { PROVIDER_PROFILE_IDS, modelDefinitionOf, resolveProviderProfile, useResolvedModel, profileProtocol, type DiscoveredModel, type ModelDefinition, type ProviderProfileId } from '@/lib/ai/provider-contract';
@@ -90,6 +92,7 @@ type ModelCatalogMode = 'inherited' | 'overrides' | 'explicit';
 interface ProviderSetupDialogProps {
   open: boolean;
   provider?: AiProviderProfile;
+  initialDraft?: AiProviderRouteDraft;
   onOpenChange: (open: boolean) => void;
   onSaved: (providerId: string) => void;
   onDelete?: () => void;
@@ -113,6 +116,7 @@ const PRESET_ICONS: Record<AiProviderPreset, React.ComponentType<React.SVGProps<
   kimi: KimiBrandIcon,
   qwen: QwenBrandIcon,
   glm: GlmBrandIcon,
+  volcengine: VolcengineBrandIcon,
   openrouter: OpenRouterBrandIcon,
   custom: ServerIcon,
 };
@@ -129,6 +133,7 @@ const PROFILE_ICONS: Record<
   qwen: QwenBrandIcon,
   glm: GlmBrandIcon,
   kimi: KimiBrandIcon,
+  volcengine: VolcengineBrandIcon,
   openrouter: OpenRouterBrandIcon,
   generic: ServerIcon,
 };
@@ -187,6 +192,11 @@ export function buildProviderRequestEndpoint(
     if (basePath === '/v1') basePath = '';
   } else if (kind === 'openAiCompatible' && url.hostname === 'open.bigmodel.cn') {
     if (!basePath || basePath === '/v1') basePath = '/api/paas/v4';
+  } else if (
+    kind === 'openAiCompatible'
+    && (url.hostname === 'volces.com' || url.hostname.endsWith('.volces.com'))
+  ) {
+    if (!basePath || basePath === '/v1') basePath = '/api/v3';
   } else if (!hadEndpoint && kind !== 'ollama' && !basePath.endsWith('/v1')) {
     basePath = `${basePath.replace(/\/$/, '')}/v1`;
   }
@@ -265,6 +275,7 @@ export function connectionTestFailureKey(
 export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
   open,
   provider,
+  initialDraft,
   onOpenChange,
   onSaved,
   onDelete,
@@ -272,6 +283,10 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
   const { t } = useI18n();
   const addProvider = useAiSettingsStore((state) => state.addProvider);
   const updateProvider = useAiSettingsStore((state) => state.updateProvider);
+  const catalogDefaults = useAiSettingsStore((state) => state.catalogDefaults);
+  const effectiveDefaultModel = (preset: AiProviderPresetDefinition | undefined): string => (
+    preset ? (catalogDefaults[preset.profile] ?? preset.model) : ''
+  );
   const [draft, setDraft] = useState<ProviderDraft>();
   const resolution = useResolvedModel(draft ? { ...draft, id: provider?.id ?? 'draft' } : undefined);
   const [providerModels, setProviderModels] = useState<ProviderModelDraft[]>([]);
@@ -323,31 +338,81 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
       setApiKeyBusy(false);
       return;
     }
-    setDraft(provider ? { ...provider } : undefined);
+    const presetForDraft = !provider && initialDraft?.preset
+      ? PRESET_OPTIONS.find((item) => item.preset === initialDraft.preset)
+      : undefined;
+    const baseDraft: ProviderDraft | undefined = provider
+      ? {
+          ...provider,
+          ...(initialDraft?.name ? { name: initialDraft.name } : {}),
+          ...(initialDraft?.baseUrl ? { baseUrl: initialDraft.baseUrl } : {}),
+          ...(initialDraft?.model ? { model: initialDraft.model, modelDefinition: undefined } : {}),
+        }
+      : presetForDraft
+        ? {
+            ...presetForDraft,
+            model: effectiveDefaultModel(presetForDraft),
+            ...(initialDraft?.name ? { name: initialDraft.name } : {}),
+            ...(initialDraft?.baseUrl ? { baseUrl: initialDraft.baseUrl } : {}),
+            ...(initialDraft?.model ? { model: initialDraft.model } : {}),
+          }
+        : undefined;
+    setDraft(baseDraft);
     const route = provider ? routeSnapshot?.routes.find((item) => item.id === provider.id) : undefined;
     const resolvedModels = provider ? routeModels[provider.id] ?? [] : [];
-    setProviderModels(resolvedModels.length > 0
+    const baseModels: ProviderModelDraft[] = resolvedModels.length > 0
       ? resolvedModels.map((model) => ({
           id: model.modelId,
           ...(model.displayName ? { displayName: model.displayName } : {}),
           definition: modelDefinitionOf(model),
         }))
-      : provider?.model
+      : baseDraft?.model
         ? [{
-            id: provider.model,
-            ...(provider.modelDefinition?.displayName
-              ? { displayName: provider.modelDefinition.displayName }
+            id: baseDraft.model,
+            ...(baseDraft.modelDefinition?.displayName
+              ? { displayName: baseDraft.modelDefinition.displayName }
               : {}),
-            ...(provider.modelDefinition ? { definition: provider.modelDefinition } : {}),
+            ...(baseDraft.modelDefinition ? { definition: baseDraft.modelDefinition } : {}),
           }]
-        : []);
-    setModelCatalogMode(route?.models
+        : [];
+    const mergedModels = [...baseModels];
+    if (initialDraft?.models && initialDraft.models.length > 0) {
+      for (const proposed of initialDraft.models) {
+        const idx = mergedModels.findIndex((item) => item.id.trim() === proposed.id);
+        const patch: ProviderModelDraft = {
+          id: proposed.id,
+          ...(proposed.displayName ? { displayName: proposed.displayName } : {}),
+          ...(proposed.contextWindow !== undefined ? { contextWindow: proposed.contextWindow } : {}),
+          ...(proposed.maxOutputTokens !== undefined ? { maxOutputTokens: proposed.maxOutputTokens } : {}),
+          ...(proposed.requestOutputTokens !== undefined ? { requestOutputTokens: proposed.requestOutputTokens } : {}),
+        };
+        if (idx >= 0) {
+          mergedModels[idx] = { ...mergedModels[idx], ...patch };
+        } else {
+          mergedModels.push(patch);
+        }
+      }
+    }
+    if (baseDraft?.model && !mergedModels.some((item) => item.id.trim() === baseDraft.model)) {
+      mergedModels.unshift({ id: baseDraft.model });
+    }
+    setProviderModels(mergedModels);
+    const hasCustomDraftModels = Boolean(
+      initialDraft?.models?.length
+      || (initialDraft?.model && !provider && presetForDraft && initialDraft.model !== presetForDraft.model)
+      || (initialDraft?.model && provider && !resolvedModels.some((item) => item.modelId === initialDraft.model)),
+    );
+    setModelCatalogMode(hasCustomDraftModels
       ? 'explicit'
-      : route?.modelOverrides
-        ? 'overrides'
-        : route
-          ? 'inherited'
-          : 'explicit');
+      : route?.models
+        ? 'explicit'
+        : route?.modelOverrides
+          ? 'overrides'
+          : route
+            ? 'inherited'
+            : presetForDraft && presetForDraft.preset !== 'custom'
+              ? 'inherited'
+              : 'explicit');
     setHasStoredApiKey(false);
     setShowApiKey(false);
     setRevealedApiKey(undefined);
@@ -356,7 +421,7 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
     setModelBusy(false);
     setModelDiscoveryError(undefined);
     setFeedback(undefined);
-  }, [open, provider, routeSnapshot, routeModels]);
+  }, [open, provider, initialDraft, routeSnapshot, routeModels]);
 
   useEffect(() => {
     if (!open || !provider?.requiresApiKey) return;
@@ -462,8 +527,9 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
       setFeedback(undefined);
       return;
     }
-    setDraft({ ...preset });
-    setProviderModels(preset.model ? [{ id: preset.model }] : []);
+    const model = effectiveDefaultModel(preset);
+    setDraft({ ...preset, model });
+    setProviderModels(model ? [{ id: model }] : []);
     setModelCatalogMode(preset.preset === 'custom' ? 'explicit' : 'inherited');
     setCatalogResetVersion((version) => version + 1);
     setModelDiscoveryError(undefined);
@@ -523,7 +589,7 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
     const kind = profileProtocol(profile);
     const preset = PRESET_OPTIONS.find((item) => resolveProviderProfile(item) === profile);
     if (modelCatalogMode === 'inherited') {
-      const model = preset?.model ?? '';
+      const model = effectiveDefaultModel(preset);
       setProviderModels(model ? [{ id: model }] : []);
       setDraft((current) => current ? {
         ...current,
@@ -595,7 +661,7 @@ export const ProviderSetupDialog: React.FC<ProviderSetupDialogProps> = ({
     const profile = resolveProviderProfile(draft);
     const definition = PRESET_OPTIONS.find((item) => resolveProviderProfile(item) === profile);
     if (!definition) return;
-    const defaultModel = definition?.model ?? '';
+    const defaultModel = effectiveDefaultModel(definition);
     declarationRequestGeneration.current += 1;
     setCatalogResetVersion((version) => version + 1);
     setModelCatalogMode('inherited');

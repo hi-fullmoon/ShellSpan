@@ -620,6 +620,46 @@ export function invokeListAiRouteModels(routeId: string): Promise<{revision:numb
 export function invokeResolveAiSelection(selection: import('@/types/ai').ModelSelection, expectedRevision: number): Promise<import('@/lib/ai/provider-contract').ResolvedModel> {
   return invokeLogged('ai_resolve_selection', { input: { selection, expectedRevision } });
 }
+
+export interface AiCatalogDefaultsSnapshot {
+  readonly hasOverrides: boolean;
+  readonly defaults: Record<string, string>;
+}
+
+export interface AiCatalogOverrideModelInput {
+  readonly id: string;
+  readonly displayName?: string;
+  readonly contextWindow: number;
+  readonly maxOutputTokens: number;
+  readonly toolCalling?: import('@/lib/ai/provider-contract').Support;
+  readonly imageInput?: import('@/lib/ai/provider-contract').Support;
+}
+
+export interface AiCatalogOverrideApplyInput {
+  readonly profile: string;
+  readonly defaultModel?: string;
+  readonly models?: readonly AiCatalogOverrideModelInput[];
+}
+
+export function invokeGetAiCatalogDefaults(): Promise<AiCatalogDefaultsSnapshot> {
+  return invokeLogged<AiCatalogDefaultsSnapshot>('ai_get_catalog_defaults');
+}
+
+export function invokeApplyAiCatalogOverrideDraft(
+  draft: AiCatalogOverrideApplyInput,
+): Promise<AiCatalogDefaultsSnapshot> {
+  return invokeLogged<AiCatalogDefaultsSnapshot>('ai_apply_catalog_override_draft', {
+    draft: {
+      profile: draft.profile,
+      ...(draft.defaultModel ? { defaultModel: draft.defaultModel } : {}),
+      models: draft.models ?? [],
+    },
+  });
+}
+
+export function invokeResetAiCatalogOverrides(): Promise<AiCatalogDefaultsSnapshot> {
+  return invokeLogged<AiCatalogDefaultsSnapshot>('ai_reset_catalog_overrides');
+}
 export async function invokeCreateAgentRuntimeSession(
   input: CreateAgentSessionRequest,
 ): Promise<AgentSessionSnapshot> {
