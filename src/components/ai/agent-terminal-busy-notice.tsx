@@ -60,6 +60,10 @@ const UNAVAILABLE_REASON_COPY: Record<
   TerminalIntegrationUnavailableKind,
   { readonly idle: LocaleKey; readonly running: LocaleKey }
 > = {
+  uploadFailed: {
+    idle: 'agent.executionSurface.v1.nativeUploadFailedDescription',
+    running: 'agent.executionSurface.v1.nativeUploadFailedRunningDescription',
+  },
   startupTimedOut: {
     idle: 'agent.executionSurface.v1.nativeSshStartupTimedOut',
     running: 'agent.executionSurface.v1.nativeSshStartupTimedOutRunning',

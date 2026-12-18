@@ -906,6 +906,8 @@ fn native_ssh_unavailable_reason(reason: &str) -> &str {
     if reason.starts_with(remote_native::GLIBC_TOO_OLD_REASON) || reason == "nativeStartupTimedOut"
     {
         reason
+    } else if reason == "TERMINAL_NATIVE_UPLOAD_FAILED" {
+        "nativeUploadFailed"
     } else if matches!(
         reason,
         "TERMINAL_NATIVE_ARTIFACTS_UNAVAILABLE" | "TERMINAL_NATIVE_STALE_ARTIFACTS"

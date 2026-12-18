@@ -68,6 +68,7 @@ const DIRECT_FALLBACK_COPY = {
 } as const;
 
 const UNAVAILABLE_REASON_DESCRIPTION: Record<TerminalIntegrationUnavailableKind, LocaleKey> = {
+  uploadFailed: 'agent.executionSurface.v1.nativeUploadFailedDescription',
   startupTimedOut: 'agent.executionSurface.v1.nativeSshStartupTimedOut',
   controlClosed: 'agent.executionSurface.v1.controlChannelClosedDescription',
   unsupportedShell: 'agent.executionSurface.v1.unsupportedShellDescription',
