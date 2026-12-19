@@ -88,10 +88,10 @@ export const UpdateRestartDialog: React.FC<UpdateRestartDialogProps> = ({
         )}
 
         <DialogFooter className="mx-0 mb-0 shrink-0 flex-row justify-end gap-2 px-5 pt-2 pb-5">
-          <Button variant="outline" onClick={onLater}>
+          <Button variant="outline" size="sm" onClick={onLater}>
             {t('update.restartDialog.later')}
           </Button>
-          <Button onClick={onInstallNow}>
+          <Button size="sm" onClick={onInstallNow}>
             {t('update.restartDialog.installNow')}
           </Button>
         </DialogFooter>

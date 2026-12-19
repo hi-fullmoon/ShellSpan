@@ -112,6 +112,9 @@ describe('UpdateRestartDialog', () => {
     expect(header?.className).not.toContain('border-b');
     expect(footer?.className).not.toContain('border-t');
     expect(footer?.className).toContain('flex-row');
+    footer?.querySelectorAll('button').forEach((btn) => {
+      expect(btn).toHaveClass('h-8');
+    });
     expect(scrollArea?.className).toContain('flex-1');
     expect(scrollArea?.parentElement?.className).toContain('flex-col');
     expect(screen.getAllByTestId('update-restart-impact-alert')).toHaveLength(1);
