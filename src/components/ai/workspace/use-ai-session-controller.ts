@@ -2936,6 +2936,7 @@ export function useAiSessionController({
     setRewindState(prev => ({ ...prev, submitting: true, error: null }));
     void (async () => {
       let recalledImages: AgentImageUpload[] = [];
+      let imageRecallFailed = false;
       if (preview.restorableDraft.images?.length) {
         try {
           recalledImages = await Promise.all(preview.restorableDraft.images.map(async (image: AgentImageRef) => {
@@ -2945,6 +2946,7 @@ export function useAiSessionController({
             return { mediaType: image.mediaType, data: url.slice(comma + 1), name: image.name };
           }));
         } catch (error) {
+          imageRecallFailed = true;
           if (mountedRef.current && rewindRequestNonceRef.current === nonce) {
             toast.error(t(imageErrorKey(String(error))));
           }
@@ -2958,18 +2960,26 @@ export function useAiSessionController({
       claimWorkspace();
       dispatch({ type: 'draft.changed', value: result.restoredDraft.content });
       useAiDraftStore.getState().saveDraft(navigationDraftKey(sessionId), result.restoredDraft.content);
-      if (!imageDraft.busy && !imageDraft.locked && (recalledImages.length > 0 || imageDraft.draft?.images?.length)) {
+      if (!imageRecallFailed && !imageDraft.busy && !imageDraft.locked && (recalledImages.length > 0 || imageDraft.draft?.images?.length)) {
         await imageDraft.replace(recalledImages, result.restoredDraft.content);
       }
       cancelRewind();
       requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
       const restoredCount = result.fileRollback?.restoredCount ?? 0;
-      toast.success(
-        restoredCount > 0
-          ? t('ai.workspace.rewind.successWithFilesToast', { count: restoredCount })
-          : t('ai.workspace.rewind.successToast'),
-        { id: `ai-rewind-ok:${result.rewindId}` },
-      );
+      const skippedCount = result.skippedConflictPaths.length;
+      if (skippedCount > 0) {
+        toast.warning(
+          t('ai.workspace.rewind.partialFilesToast', { restored: restoredCount, skipped: skippedCount }),
+          { id: `ai-rewind-partial:${result.rewindId}` },
+        );
+      } else {
+        toast.success(
+          restoredCount > 0
+            ? t('ai.workspace.rewind.successWithFilesToast', { count: restoredCount })
+            : t('ai.workspace.rewind.successToast'),
+          { id: `ai-rewind-ok:${result.rewindId}` },
+        );
+      }
     })().catch((error: unknown) => {
       if (!mountedRef.current || rewindRequestNonceRef.current !== nonce) return;
       const message = aiErrorMessage(normalizeAiSessionError(error).message, t);

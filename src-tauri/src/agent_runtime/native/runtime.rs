@@ -1504,6 +1504,34 @@ impl NativeToolEngine {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn inspect_rewind_file_changes(
+        &self,
+        task_id: &str,
+        checkpoint_ids: &[String],
+        target: &AgentToolTargetNative,
+        database: &Database,
+        credentials: &CredentialManager,
+        known_hosts_path: &Path,
+        sandbox: Option<&crate::remote_sandbox::Binding>,
+        check_conflicts: bool,
+    ) -> Result<super::RewindCheckpointInspectionNative, String> {
+        let root = self.checkpoint_root()?;
+        super::inspect_rewind_file_changes_native(
+            &root,
+            &self.checkpoints,
+            &self.file_operations,
+            task_id,
+            checkpoint_ids,
+            target,
+            database,
+            credentials,
+            known_hosts_path,
+            sandbox,
+            check_conflicts,
+        )
+    }
+
     fn enforce_runtime_storage_policy_for_session(
         &self,
         context: &NativeExecutionContext,

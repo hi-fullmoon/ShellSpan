@@ -77,6 +77,7 @@ it.each(['zh-CN', 'en-US'] as const)('renders rewind dialog with side-effect ale
   expect(dialog).toHaveTextContent('prod-web-1');
 
   const confirmBtn = screen.getByRole('button', { name: locale === 'zh-CN' ? '撤回对话' : 'Rewind conversation' });
+  expect(confirmBtn).toHaveClass('h-8');
   expect(confirmBtn.querySelector('svg')).toBeNull();
   fireEvent.click(confirmBtn);
   expect(onConfirm).toHaveBeenCalledWith(false);
@@ -128,4 +129,62 @@ it('shows rewind button on committed user messages, hides on steer messages, and
   const disabledBtn = container.querySelector('[data-ai-message-rewind]');
   expect(disabledBtn).toBeDisabled();
   expect(disabledBtn).toHaveAttribute('aria-label', 'Stop first');
+});
+
+it('renders file rollback changes with badges, conflict hint, and dual confirm buttons', async () => {
+  useAppStore.setState({ locale: 'zh-CN' });
+  await initI18n('zh-CN');
+  const onConfirm = vi.fn();
+  const preview: AgentSessionRewindPreview = {
+    ...basePreview,
+    fileChanges: [
+      {
+        checkpointId: 'cp-1',
+        targetKind: 'local',
+        targetId: 'local-1',
+        targetPath: '/repo/src/app.ts',
+        originalExists: true,
+        hasConflict: false,
+        editCount: 2,
+      },
+      {
+        checkpointId: 'cp-2',
+        targetKind: 'remote',
+        targetId: 'remote-1',
+        targetPath: '/etc/nginx/site.conf',
+        originalExists: false,
+        hasConflict: true,
+        editCount: 1,
+      },
+    ],
+  };
+
+  render(
+    <AiSessionRewindDialog
+      open
+      loading={false}
+      submitting={false}
+      error={null}
+      preview={preview}
+      hasCurrentDraft={false}
+      onCancel={vi.fn()}
+      onConfirm={onConfirm}
+    />,
+  );
+
+  const fileSection = screen.getByTestId('ai-rewind-file-changes');
+  expect(fileSection).toHaveTextContent('可联动回滚 2 个文件');
+  expect(fileSection).toHaveTextContent('/repo/src/app.ts');
+  expect(fileSection).toHaveTextContent('本地');
+  expect(fileSection).toHaveTextContent('修改 2 次');
+  expect(fileSection).toHaveTextContent('/etc/nginx/site.conf');
+  expect(fileSection).toHaveTextContent('远端');
+  expect(fileSection).toHaveTextContent('新建');
+  expect(fileSection).toHaveTextContent('冲突');
+  expect(fileSection).toHaveTextContent('标有“冲突”的文件已被外部修改');
+
+  fireEvent.click(screen.getByRole('button', { name: '仅撤回对话' }));
+  expect(onConfirm).toHaveBeenCalledWith(false);
+  fireEvent.click(screen.getByRole('button', { name: '撤回对话并回滚文件' }));
+  expect(onConfirm).toHaveBeenCalledWith(true);
 });

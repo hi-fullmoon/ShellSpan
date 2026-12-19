@@ -2692,12 +2692,174 @@ impl AgentRuntime {
         self.sessions.resume(session_id)
     }
 
-    pub(crate) fn preview_session_rewind(
+    pub(crate) fn preview_session_rewind_with_checkpoints(
         &self,
         session_id: &str,
         target_message_id: &str,
+        database: &crate::db::Database,
+        credentials: &crate::keychain::CredentialManager,
+        known_hosts_path: &std::path::Path,
     ) -> Result<super::AgentSessionRewindPreview, String> {
-        self.sessions.preview_rewind(session_id, target_message_id)
+        let refs = self
+            .sessions
+            .rewind_checkpoint_refs(session_id, target_message_id)?;
+        if refs.is_empty() {
+            return self.sessions.preview_rewind(session_id, target_message_id);
+        }
+        let snapshot = self.sessions.snapshot(session_id)?;
+        let Some(target) = snapshot.header.target.as_ref() else {
+            return self.sessions.preview_rewind(session_id, target_message_id);
+        };
+        let native_target = super::native_adapter::target_native(target)?;
+        let sandbox =
+            crate::remote_sandbox::binding_for_target(&native_target, database, known_hosts_path)?;
+        let checkpoint_ids: Vec<String> = refs.iter().map(|(_, cp_id)| cp_id.clone()).collect();
+        let inspection = self.native_engine().inspect_rewind_file_changes(
+            &snapshot.header.task_id,
+            &checkpoint_ids,
+            &native_target,
+            database,
+            credentials,
+            known_hosts_path,
+            sandbox.as_ref(),
+            true,
+        )?;
+        let covered_call_ids: std::collections::HashSet<String> = refs
+            .into_iter()
+            .filter_map(|(call_id, cp_id)| {
+                inspection
+                    .active_checkpoint_ids
+                    .contains(&cp_id)
+                    .then_some(call_id)
+            })
+            .collect();
+        self.sessions.preview_rewind_with_files(
+            session_id,
+            target_message_id,
+            inspection.file_changes,
+            &covered_call_ids,
+        )
+    }
+
+    pub(crate) fn rewind_session_with_checkpoints(
+        &self,
+        session_id: &str,
+        target_message_id: &str,
+        rollback_files: bool,
+        database: &crate::db::Database,
+        credentials: &crate::keychain::CredentialManager,
+        known_hosts_path: &std::path::Path,
+    ) -> Result<super::AgentSessionRewindResult, String> {
+        if !rollback_files {
+            return self.rewind_session(session_id, target_message_id, false);
+        }
+        let (_guard, snapshot) = self.acquire_checkpoint_restore_guard(session_id)?;
+        if snapshot.archived || snapshot.ended || snapshot.header.subagent.is_some() {
+            return Err(
+                "REWIND_REQUIRES_IDLE_SESSION: only an active idle root session can be rewound"
+                    .into(),
+            );
+        }
+        let refs = self
+            .sessions
+            .rewind_checkpoint_refs(session_id, target_message_id)?;
+        let empty_reverted = std::collections::HashSet::new();
+        if refs.is_empty() {
+            return self.sessions.rewind(
+                session_id,
+                target_message_id,
+                None,
+                Vec::new(),
+                &empty_reverted,
+            );
+        }
+        let target = snapshot
+            .header
+            .target
+            .as_ref()
+            .ok_or_else(|| "Agent Session has no target".to_string())?;
+        let native_target = super::native_adapter::target_native(target)?;
+        let sandbox =
+            crate::remote_sandbox::binding_for_target(&native_target, database, known_hosts_path)?;
+        let checkpoint_ids: Vec<String> = refs.iter().map(|(_, cp_id)| cp_id.clone()).collect();
+        let inspection = self.native_engine().inspect_rewind_file_changes(
+            &snapshot.header.task_id,
+            &checkpoint_ids,
+            &native_target,
+            database,
+            credentials,
+            known_hosts_path,
+            sandbox.as_ref(),
+            false,
+        )?;
+        if inspection.active_checkpoint_ids.is_empty() {
+            return self.sessions.rewind(
+                session_id,
+                target_message_id,
+                None,
+                Vec::new(),
+                &empty_reverted,
+            );
+        }
+        if sandbox.as_ref().is_some_and(|b| {
+            b.state
+                .policy
+                .as_ref()
+                .is_some_and(|p| p.mode == crate::remote_sandbox::Mode::ClientReadOnly)
+        }) {
+            return Err(
+                "SANDBOX_READ_ONLY: read-only SSH sandbox does not permit file rollback".into(),
+            );
+        }
+        let active_ids: Vec<String> = checkpoint_ids
+            .into_iter()
+            .filter(|id| inspection.active_checkpoint_ids.contains(id))
+            .collect();
+        let batch = self.native_engine().restore_file_checkpoints_batch(
+            &snapshot.header.task_id,
+            &active_ids,
+            &native_target,
+            database,
+            credentials,
+            known_hosts_path,
+            sandbox.as_ref(),
+            false,
+        )?;
+        if !batch.failed.is_empty() {
+            let first = &batch.failed[0];
+            let target_label = first.target_path.as_deref().unwrap_or(&first.checkpoint_id);
+            return Err(format!(
+                "REWIND_FILE_ROLLBACK_FAILED: failed to restore {target_label}: {}",
+                first.error
+            ));
+        }
+        let (file_rollback, skipped_conflict_paths) = super::build_rewind_file_rollback_summary(
+            batch.restored.len(),
+            &batch.conflicts,
+            &inspection.checkpoint_paths,
+        );
+        let conflicted_paths: std::collections::HashSet<&str> =
+            skipped_conflict_paths.iter().map(String::as_str).collect();
+        let reverted_call_ids: std::collections::HashSet<String> = refs
+            .into_iter()
+            .filter_map(|(call_id, cp_id)| {
+                if !inspection.active_checkpoint_ids.contains(&cp_id) {
+                    return None;
+                }
+                let path_conflicted = inspection
+                    .checkpoint_paths
+                    .get(&cp_id)
+                    .is_some_and(|path| conflicted_paths.contains(path.as_str()));
+                (!path_conflicted).then_some(call_id)
+            })
+            .collect();
+        self.sessions.rewind(
+            session_id,
+            target_message_id,
+            file_rollback,
+            skipped_conflict_paths,
+            &reverted_call_ids,
+        )
     }
 
     pub(crate) fn rewind_session(
@@ -2750,8 +2912,13 @@ impl AgentRuntime {
         } else {
             None
         };
-        self.sessions
-            .rewind(session_id, target_message_id, None, Vec::new())
+        self.sessions.rewind(
+            session_id,
+            target_message_id,
+            None,
+            Vec::new(),
+            &std::collections::HashSet::new(),
+        )
     }
 
     pub(crate) async fn compact_session(

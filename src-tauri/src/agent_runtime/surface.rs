@@ -63,8 +63,9 @@ pub(crate) fn derive_surface(events: &[AgentSessionEvent]) -> Result<AgentSurfac
                 return Err("Agent rewind surface generation did not advance".into());
             }
             generation = *surface_generation;
-            replaced_through_seq = None;
-            replacement = None;
+            // Only invalidated CompactionSummary events are masked out by
+            // `active_event_mask`; keep any still-active compaction prefix intact
+            // when a rewind lands after the compaction boundary.
             pending_summary = None;
             continue;
         }

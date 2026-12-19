@@ -134,10 +134,79 @@ pub(crate) fn max_surface_generation(events: &[AgentSessionEvent]) -> u64 {
         })
 }
 
-pub(crate) fn build_rewind_preview(
+pub(crate) fn extract_rewind_checkpoint_refs(
     events: &[AgentSessionEvent],
     target_message_id: &str,
-) -> Result<AgentSessionRewindPreview, String> {
+) -> Result<Vec<(String, String)>, String> {
+    let scope = locate_rewind_scope(events, target_message_id)?;
+    let mut refs = Vec::new();
+    let mut seen_ids = HashSet::<String>::new();
+    for event in scope.removed_slice {
+        if let AgentSessionEventPayload::ToolResult {
+            call_id,
+            data: Some(data),
+            ..
+        } = &event.payload
+        {
+            if let Some(checkpoint_id) = data.get("checkpointId").and_then(|value| value.as_str()) {
+                let trimmed = checkpoint_id.trim();
+                if !trimmed.is_empty() && seen_ids.insert(trimmed.to_string()) {
+                    refs.push((call_id.clone(), trimmed.to_string()));
+                }
+            }
+        }
+    }
+    Ok(refs)
+}
+
+pub(crate) fn build_rewind_file_rollback_summary(
+    restored_count: usize,
+    conflict_checkpoint_ids: &[String],
+    checkpoint_paths: &HashMap<String, String>,
+) -> (Option<super::AgentRewindFileRollbackSummary>, Vec<String>) {
+    let mut skipped_conflict_paths = Vec::new();
+    let mut seen_paths = HashSet::<String>::new();
+    for checkpoint_id in conflict_checkpoint_ids {
+        let path = checkpoint_paths
+            .get(checkpoint_id)
+            .cloned()
+            .unwrap_or_else(|| checkpoint_id.clone());
+        if seen_paths.insert(path.clone()) {
+            skipped_conflict_paths.push(path);
+        }
+    }
+    let skipped_conflict_count = skipped_conflict_paths.len() as u32;
+    let restored_count_u32 = restored_count as u32;
+    let summary = if restored_count_u32 == 0 && skipped_conflict_count == 0 {
+        None
+    } else {
+        let mode = if skipped_conflict_count > 0 {
+            super::AgentRewindFileRollbackMode::Partial
+        } else {
+            super::AgentRewindFileRollbackMode::Restored
+        };
+        Some(super::AgentRewindFileRollbackSummary {
+            mode,
+            restored_count: restored_count_u32,
+            skipped_conflict_count,
+            failed_count: 0,
+        })
+    };
+    (summary, skipped_conflict_paths)
+}
+
+struct RewindScope<'a> {
+    target_event: &'a AgentSessionEvent,
+    target_message: &'a super::AgentInboxMessage,
+    target_turn_id: Option<String>,
+    keep_through_seq: u64,
+    removed_slice: Vec<&'a AgentSessionEvent>,
+}
+
+fn locate_rewind_scope<'a>(
+    events: &'a [AgentSessionEvent],
+    target_message_id: &str,
+) -> Result<RewindScope<'a>, String> {
     let mask = active_event_mask(events);
     let active_events: Vec<&AgentSessionEvent> = events
         .iter()
@@ -229,11 +298,98 @@ pub(crate) fn build_rewind_preview(
         .filter(|event| event.seq > keep_through_seq)
         .collect();
 
+    Ok(RewindScope {
+        target_event,
+        target_message,
+        target_turn_id,
+        keep_through_seq,
+        removed_slice,
+    })
+}
+
+pub(crate) fn build_rewind_preview(
+    events: &[AgentSessionEvent],
+    target_message_id: &str,
+) -> Result<AgentSessionRewindPreview, String> {
+    build_rewind_preview_with_checkpoints(events, target_message_id, Vec::new(), &HashSet::new())
+}
+
+struct RecordedCallInfo {
+    tool_name: String,
+    effect: AgentSessionEffect,
+    target_label: Option<String>,
+    summary: Option<String>,
+}
+
+const MAX_SIDE_EFFECT_SUMMARY_CHARS: usize = 160;
+
+fn normalize_side_effect_summary(raw: &str) -> Option<String> {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    let redacted = crate::redaction::redact_sensitive_text(&collapsed);
+    let trimmed = redacted.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.chars().count() <= MAX_SIDE_EFFECT_SUMMARY_CHARS {
+        return Some(trimmed.to_string());
+    }
+    let truncated: String = trimmed
+        .chars()
+        .take(MAX_SIDE_EFFECT_SUMMARY_CHARS)
+        .collect();
+    Some(format!("{truncated}…"))
+}
+
+fn is_boilerplate_tool_result_summary(summary: &str) -> bool {
+    let normalized = summary.trim();
+    normalized.starts_with("Direct command reached ") || normalized.starts_with("Command reached ")
+}
+
+fn summarize_tool_call(call: &super::RecordedToolCall) -> Option<String> {
+    let candidates = [
+        call.arguments
+            .get("command")
+            .and_then(serde_json::Value::as_str),
+        call.arguments
+            .get("cmd")
+            .and_then(serde_json::Value::as_str),
+        call.arguments
+            .get("destinationPath")
+            .or_else(|| call.arguments.get("path"))
+            .and_then(serde_json::Value::as_str),
+        call.title
+            .as_deref()
+            .filter(|title| title.trim() != call.name.as_str()),
+    ];
+    for candidate in candidates.into_iter().flatten() {
+        if let Some(summary) = normalize_side_effect_summary(candidate) {
+            return Some(summary);
+        }
+    }
+    None
+}
+
+pub(crate) fn build_rewind_preview_with_checkpoints(
+    events: &[AgentSessionEvent],
+    target_message_id: &str,
+    file_changes: Vec<AgentRewindFileChange>,
+    covered_call_ids: &HashSet<String>,
+) -> Result<AgentSessionRewindPreview, String> {
+    let scope = locate_rewind_scope(events, target_message_id)?;
+    let target_event = scope.target_event;
+    let target_message = scope.target_message;
+    let target_turn_id = scope.target_turn_id;
+    let keep_through_seq = scope.keep_through_seq;
+    let removed_slice = scope.removed_slice;
+
     let mut removed_turns = HashSet::<&str>::new();
     let mut removed_user_message_count = 0_u32;
     let mut crosses_compaction = false;
     let mut active_subagents = HashSet::<&str>::new();
-    let mut calls = HashMap::<String, (String, AgentSessionEffect, Option<String>)>::new();
+    let mut calls = HashMap::<String, RecordedCallInfo>::new();
     let mut unreverted_side_effects = Vec::new();
     let mut seen_side_effects = HashSet::<String>::new();
 
@@ -263,26 +419,34 @@ pub(crate) fn build_rewind_preview(
                     .target
                     .as_ref()
                     .and_then(|target| target.label.clone().or_else(|| target.host.clone()));
+                let summary = summarize_tool_call(call);
                 calls.insert(
                     call.call_id.clone(),
-                    (
-                        call.name.clone(),
-                        call.effect.unwrap_or(AgentSessionEffect::Unknown),
+                    RecordedCallInfo {
+                        tool_name: call.name.clone(),
+                        effect: call.effect.unwrap_or(AgentSessionEffect::Unknown),
                         target_label,
-                    ),
+                        summary,
+                    },
                 );
             }
             AgentSessionEventPayload::ToolExecution { call_id, .. } => {
-                if let Some((tool_name, effect, target_label)) = calls.get(call_id) {
-                    if is_irreversible_effect(*effect) && seen_side_effects.insert(call_id.clone())
-                    {
-                        unreverted_side_effects.push(AgentRewindSideEffect {
-                            call_id: call_id.clone(),
-                            tool_name: tool_name.clone(),
-                            summary: tool_name.clone(),
-                            effect: *effect,
-                            target_label: target_label.clone(),
-                        });
+                if !covered_call_ids.contains(call_id) {
+                    if let Some(info) = calls.get(call_id) {
+                        if is_irreversible_effect(info.effect)
+                            && seen_side_effects.insert(call_id.clone())
+                        {
+                            unreverted_side_effects.push(AgentRewindSideEffect {
+                                call_id: call_id.clone(),
+                                tool_name: info.tool_name.clone(),
+                                summary: info
+                                    .summary
+                                    .clone()
+                                    .unwrap_or_else(|| info.tool_name.clone()),
+                                effect: info.effect,
+                                target_label: info.target_label.clone(),
+                            });
+                        }
                     }
                 }
             }
@@ -292,26 +456,39 @@ pub(crate) fn build_rewind_preview(
                 summary,
                 ..
             } => {
-                if let Some(existing) = unreverted_side_effects
+                let usable_result_summary = if is_boilerplate_tool_result_summary(summary) {
+                    None
+                } else {
+                    normalize_side_effect_summary(summary)
+                };
+                if covered_call_ids.contains(call_id) {
+                    unreverted_side_effects.retain(|item| item.call_id != *call_id);
+                } else if let Some(existing) = unreverted_side_effects
                     .iter_mut()
                     .find(|item| item.call_id == *call_id)
                 {
-                    if !summary.trim().is_empty() {
-                        existing.summary = summary.clone();
+                    let has_call_summary = calls
+                        .get(call_id)
+                        .is_some_and(|info| info.summary.is_some());
+                    if !has_call_summary {
+                        if let Some(next_summary) = usable_result_summary {
+                            existing.summary = next_summary;
+                        }
                     }
-                } else if let Some((_, effect, target_label)) = calls.get(call_id) {
-                    if is_irreversible_effect(*effect) && seen_side_effects.insert(call_id.clone())
+                } else if let Some(info) = calls.get(call_id) {
+                    if is_irreversible_effect(info.effect)
+                        && seen_side_effects.insert(call_id.clone())
                     {
                         unreverted_side_effects.push(AgentRewindSideEffect {
                             call_id: call_id.clone(),
                             tool_name: name.clone(),
-                            summary: if summary.trim().is_empty() {
-                                name.clone()
-                            } else {
-                                summary.clone()
-                            },
-                            effect: *effect,
-                            target_label: target_label.clone(),
+                            summary: info
+                                .summary
+                                .clone()
+                                .or(usable_result_summary)
+                                .unwrap_or_else(|| name.clone()),
+                            effect: info.effect,
+                            target_label: info.target_label.clone(),
                         });
                     }
                 }
@@ -334,7 +511,7 @@ pub(crate) fn build_rewind_preview(
         },
         unreverted_side_effects,
         active_subagent_count: active_subagents.len() as u32,
-        file_changes: Vec::new(),
+        file_changes,
     })
 }
 

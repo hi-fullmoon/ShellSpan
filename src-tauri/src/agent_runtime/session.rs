@@ -1376,10 +1376,45 @@ impl AgentSessionStore {
             .any(|child| child.header.parent_session_id.as_deref() == Some(parent_session_id)))
     }
 
+    pub(crate) fn rewind_checkpoint_refs(
+        &self,
+        session_id: &str,
+        target_message_id: &str,
+    ) -> Result<Vec<(String, String)>, String> {
+        validate_identifier(session_id, "sessionId")?;
+        validate_identifier(target_message_id, "targetMessageId")?;
+        let inner = self.lock_configured()?;
+        let record = inner
+            .sessions
+            .get(session_id)
+            .ok_or_else(|| "Agent session was not found".to_string())?;
+        if record.archived || record.header.subagent.is_some() {
+            return Err(
+                "REWIND_REQUIRES_IDLE_SESSION: only an active root session can be rewound".into(),
+            );
+        }
+        super::extract_rewind_checkpoint_refs(&record.events, target_message_id)
+    }
+
     pub(crate) fn preview_rewind(
         &self,
         session_id: &str,
         target_message_id: &str,
+    ) -> Result<super::AgentSessionRewindPreview, String> {
+        self.preview_rewind_with_files(
+            session_id,
+            target_message_id,
+            Vec::new(),
+            &std::collections::HashSet::new(),
+        )
+    }
+
+    pub(crate) fn preview_rewind_with_files(
+        &self,
+        session_id: &str,
+        target_message_id: &str,
+        file_changes: Vec<super::AgentRewindFileChange>,
+        covered_call_ids: &std::collections::HashSet<String>,
     ) -> Result<super::AgentSessionRewindPreview, String> {
         validate_identifier(session_id, "sessionId")?;
         validate_identifier(target_message_id, "targetMessageId")?;
@@ -1393,7 +1428,12 @@ impl AgentSessionStore {
                 "REWIND_REQUIRES_IDLE_SESSION: only an active root session can be rewound".into(),
             );
         }
-        super::build_rewind_preview(&record.events, target_message_id)
+        super::build_rewind_preview_with_checkpoints(
+            &record.events,
+            target_message_id,
+            file_changes,
+            covered_call_ids,
+        )
     }
 
     pub(crate) fn rewind(
@@ -1402,6 +1442,7 @@ impl AgentSessionStore {
         target_message_id: &str,
         file_rollback: Option<super::AgentRewindFileRollbackSummary>,
         skipped_conflict_paths: Vec<String>,
+        reverted_call_ids: &std::collections::HashSet<String>,
     ) -> Result<super::AgentSessionRewindResult, String> {
         validate_identifier(session_id, "sessionId")?;
         validate_identifier(target_message_id, "targetMessageId")?;
@@ -1421,7 +1462,12 @@ impl AgentSessionStore {
                         .into(),
                 );
             }
-            let preview = super::build_rewind_preview(&record.events, target_message_id)?;
+            let preview = super::build_rewind_preview_with_checkpoints(
+                &record.events,
+                target_message_id,
+                Vec::new(),
+                reverted_call_ids,
+            )?;
             let next_generation = super::max_surface_generation(&record.events).saturating_add(1);
             let rewind_id = format!("rewind-{}", Uuid::new_v4().simple());
             (preview, next_generation, rewind_id)

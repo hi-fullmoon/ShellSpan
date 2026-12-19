@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -1850,6 +1850,153 @@ pub(crate) fn restore_file_checkpoints_batch_native(
         restored,
         conflicts,
         failed,
+    })
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct RewindCheckpointInspectionNative {
+    pub(crate) file_changes: Vec<crate::agent_runtime::AgentRewindFileChange>,
+    pub(crate) checkpoint_paths: HashMap<String, String>,
+    pub(crate) active_checkpoint_ids: HashSet<String>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn inspect_rewind_file_changes_native(
+    checkpoint_root: &Path,
+    checkpoints: &CheckpointStoreNative,
+    operations: &FileOperationRegistryNative,
+    task_id: &str,
+    checkpoint_ids: &[String],
+    target: &AgentToolTargetNative,
+    database: &Database,
+    credentials: &CredentialManager,
+    known_hosts_path: &Path,
+    sandbox: Option<&Binding>,
+    check_conflicts: bool,
+) -> Result<RewindCheckpointInspectionNative, String> {
+    if checkpoint_ids.is_empty() {
+        return Ok(RewindCheckpointInspectionNative {
+            file_changes: Vec::new(),
+            checkpoint_paths: HashMap::new(),
+            active_checkpoint_ids: HashSet::new(),
+        });
+    }
+    let mut grouped_by_path: std::collections::BTreeMap<
+        (u8, String),
+        Vec<(usize, LoadedCheckpointNative)>,
+    > = std::collections::BTreeMap::new();
+    let mut checkpoint_paths = HashMap::new();
+    let mut seen_ids = HashSet::new();
+    for (input_index, checkpoint_id) in checkpoint_ids.iter().enumerate() {
+        if !seen_ids.insert(checkpoint_id.clone()) {
+            continue;
+        }
+        let Ok(loaded) = checkpoints.load(checkpoint_root, task_id, checkpoint_id) else {
+            // Expired or pruned checkpoints cannot be rolled back; keep them out of file_changes.
+            continue;
+        };
+        let kind_key = match loaded.snapshot.target_kind {
+            CheckpointTargetKindNative::Local => 0_u8,
+            CheckpointTargetKindNative::Remote => 1_u8,
+        };
+        checkpoint_paths.insert(
+            loaded.snapshot.checkpoint_id.clone(),
+            loaded.snapshot.target_path.clone(),
+        );
+        grouped_by_path
+            .entry((kind_key, loaded.snapshot.target_path.clone()))
+            .or_default()
+            .push((input_index, loaded));
+    }
+
+    let mut file_changes = Vec::new();
+    let mut active_checkpoint_ids = HashSet::new();
+    for (_, mut group) in grouped_by_path {
+        if group
+            .iter()
+            .all(|(_, item)| item.snapshot.restored_at_unix_ms.is_some())
+        {
+            continue;
+        }
+        group.sort_by(|(left_idx, left), (right_idx, right)| {
+            compare_checkpoints_chronologically(
+                &left.snapshot,
+                *left_idx,
+                &right.snapshot,
+                *right_idx,
+            )
+        });
+        for (_, item) in &group {
+            if item.snapshot.restored_at_unix_ms.is_none() {
+                active_checkpoint_ids.insert(item.snapshot.checkpoint_id.clone());
+            }
+        }
+        let earliest = &group[0].1;
+        let latest = &group[group.len() - 1].1;
+        let expected_post_write_sha =
+            path_chain_context(checkpoint_root, checkpoints, task_id, &earliest.snapshot)
+                .ok()
+                .and_then(|(sha, _)| sha)
+                .or_else(|| latest.snapshot.post_write_sha256.clone());
+
+        let has_conflict = if check_conflicts {
+            if let Some(expected_sha) = expected_post_write_sha.as_deref() {
+                match resolve_checkpoint_execution_target(earliest, target) {
+                    Ok(io_target) => operations
+                        .begin_with_policy(
+                            task_id,
+                            &format!(
+                                "rewind-preview-{}-{}",
+                                earliest.snapshot.checkpoint_id,
+                                Uuid::new_v4().simple()
+                            ),
+                            sandbox,
+                            CancellationToken::new(),
+                        )
+                        .and_then(|operation| {
+                            read_write_destination(
+                                &io_target,
+                                &earliest.snapshot.target_path,
+                                database,
+                                credentials,
+                                known_hosts_path,
+                                &operation,
+                                MAX_TRANSFER_BYTES,
+                            )
+                        })
+                        .map(|(_, current_bytes, _)| {
+                            let unchanged = current_bytes == earliest.original_bytes;
+                            let current_sha = current_bytes.as_deref().map(sha256_hex);
+                            !unchanged && current_sha.as_deref() != Some(expected_sha)
+                        })
+                        .unwrap_or(false),
+                    Err(_) => false,
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
+        let target_kind = match earliest.snapshot.target_kind {
+            CheckpointTargetKindNative::Local => "local",
+            CheckpointTargetKindNative::Remote => "remote",
+        };
+        file_changes.push(crate::agent_runtime::AgentRewindFileChange {
+            checkpoint_id: earliest.snapshot.checkpoint_id.clone(),
+            target_kind: target_kind.to_string(),
+            target_id: earliest.snapshot.target_id.clone(),
+            target_path: earliest.snapshot.target_path.clone(),
+            original_exists: earliest.snapshot.original_sha256.is_some(),
+            has_conflict,
+            edit_count: group.len() as u32,
+        });
+    }
+    Ok(RewindCheckpointInspectionNative {
+        file_changes,
+        checkpoint_paths,
+        active_checkpoint_ids,
     })
 }
 
@@ -5739,5 +5886,178 @@ mod tests {
             assert!(managed_sandbox_root(data.path(), &local_target(&anchor)).is_none());
             assert!(managed_sandbox_root(data.path(), &local_target(&legacy_win)).is_none());
         }
+    }
+
+    #[test]
+    fn inspect_rewind_file_changes_aggregates_edits_and_detects_conflicts() {
+        let workspace = tempfile::tempdir().unwrap();
+        let checkpoint_root = tempfile::tempdir().unwrap();
+        let db_dir = tempfile::tempdir().unwrap();
+        let db_path = db_dir.path().join("test.db");
+        let database = Database::open(&db_path).unwrap();
+        let credentials = CredentialManager::new();
+        let known_hosts = db_dir.path().join("known_hosts");
+        let checkpoints = CheckpointStoreNative::default();
+        let operations = FileOperationRegistryNative::default();
+
+        let multi_path = workspace.path().join("multi.txt");
+        let new_path = workspace.path().join("created.txt");
+        let conflict_path = workspace.path().join("conflict.txt");
+        fs::write(&multi_path, "v0").unwrap();
+        fs::write(&conflict_path, "c0").unwrap();
+
+        let multi_str = fs::canonicalize(&multi_path)
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        let new_str = fs::canonicalize(workspace.path())
+            .unwrap()
+            .join("created.txt")
+            .to_string_lossy()
+            .to_string();
+        let conflict_str = fs::canonicalize(&conflict_path)
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        let target = AgentToolTargetNative::Local {
+            target_id: "local-1".into(),
+            session_id: "sess-1".into(),
+            cwd: Some(workspace.path().to_string_lossy().to_string()),
+        };
+
+        let meta = CheckpointOriginalMetadataNative {
+            target_scope: Some(CheckpointTargetScopeNative::Local {
+                cwd: Some(workspace.path().to_string_lossy().to_string()),
+            }),
+            ..Default::default()
+        };
+        let cp_multi_1 = checkpoints
+            .create(
+                checkpoint_root.path(),
+                "task-1",
+                "local-1",
+                CheckpointTargetKindNative::Local,
+                &multi_str,
+                Some(b"v0"),
+                meta.clone(),
+            )
+            .unwrap();
+        checkpoints
+            .record_post_write_sha256(
+                checkpoint_root.path(),
+                "task-1",
+                &cp_multi_1.checkpoint_id,
+                &sha256_hex(b"v1"),
+            )
+            .unwrap();
+        let cp_multi_2 = checkpoints
+            .create(
+                checkpoint_root.path(),
+                "task-1",
+                "local-1",
+                CheckpointTargetKindNative::Local,
+                &multi_str,
+                Some(b"v1"),
+                meta.clone(),
+            )
+            .unwrap();
+        fs::write(&multi_path, "v2").unwrap();
+        checkpoints
+            .record_post_write_sha256(
+                checkpoint_root.path(),
+                "task-1",
+                &cp_multi_2.checkpoint_id,
+                &sha256_hex(b"v2"),
+            )
+            .unwrap();
+
+        let cp_new = checkpoints
+            .create(
+                checkpoint_root.path(),
+                "task-1",
+                "local-1",
+                CheckpointTargetKindNative::Local,
+                &new_str,
+                None,
+                meta.clone(),
+            )
+            .unwrap();
+        fs::write(&new_path, "hello").unwrap();
+        checkpoints
+            .record_post_write_sha256(
+                checkpoint_root.path(),
+                "task-1",
+                &cp_new.checkpoint_id,
+                &sha256_hex(b"hello"),
+            )
+            .unwrap();
+
+        let cp_conflict = checkpoints
+            .create(
+                checkpoint_root.path(),
+                "task-1",
+                "local-1",
+                CheckpointTargetKindNative::Local,
+                &conflict_str,
+                Some(b"c0"),
+                meta,
+            )
+            .unwrap();
+        checkpoints
+            .record_post_write_sha256(
+                checkpoint_root.path(),
+                "task-1",
+                &cp_conflict.checkpoint_id,
+                &sha256_hex(b"c1"),
+            )
+            .unwrap();
+        // Simulate external manual modification after agent write.
+        fs::write(&conflict_path, "external-edit").unwrap();
+
+        let ids = vec![
+            cp_multi_1.checkpoint_id.clone(),
+            cp_multi_2.checkpoint_id.clone(),
+            cp_new.checkpoint_id.clone(),
+            cp_conflict.checkpoint_id.clone(),
+        ];
+        let inspection = inspect_rewind_file_changes_native(
+            checkpoint_root.path(),
+            &checkpoints,
+            &operations,
+            "task-1",
+            &ids,
+            &target,
+            &database,
+            &credentials,
+            &known_hosts,
+            None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(inspection.file_changes.len(), 3);
+        let multi = inspection
+            .file_changes
+            .iter()
+            .find(|c| c.target_path == multi_str)
+            .unwrap();
+        assert_eq!(multi.checkpoint_id, cp_multi_1.checkpoint_id);
+        assert_eq!(multi.edit_count, 2);
+        assert!(multi.original_exists);
+        assert!(!multi.has_conflict);
+
+        let created = inspection
+            .file_changes
+            .iter()
+            .find(|c| c.target_path == new_str)
+            .unwrap();
+        assert!(!created.original_exists);
+        assert!(!created.has_conflict);
+
+        let conflicted = inspection
+            .file_changes
+            .iter()
+            .find(|c| c.target_path == conflict_str)
+            .unwrap();
+        assert!(conflicted.has_conflict);
     }
 }

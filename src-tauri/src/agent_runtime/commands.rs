@@ -1303,30 +1303,58 @@ pub(crate) fn agent_runtime_fleet_reconcile(
 }
 
 #[tauri::command]
-pub(crate) fn agent_runtime_preview_session_rewind(
+pub(crate) async fn agent_runtime_preview_session_rewind(
     app: AppHandle,
     runtime: State<'_, AgentRuntime>,
+    credentials: State<'_, CredentialManager>,
     session_id: String,
     target_message_id: String,
 ) -> Result<super::AgentSessionRewindPreview, String> {
     configure_runtime(&app, &runtime)?;
-    runtime.preview_session_rewind(&session_id, &target_message_id)
+    let database = app.state::<crate::db::Database>().inner().clone();
+    let credentials = credentials.inner().clone();
+    let known_hosts_path = crate::known_hosts::known_hosts_path(&app)?;
+    let runtime = runtime.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        runtime.preview_session_rewind_with_checkpoints(
+            &session_id,
+            &target_message_id,
+            &database,
+            &credentials,
+            &known_hosts_path,
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-pub(crate) fn agent_runtime_rewind_session(
+pub(crate) async fn agent_runtime_rewind_session(
     app: AppHandle,
     runtime: State<'_, AgentRuntime>,
+    credentials: State<'_, CredentialManager>,
     session_id: String,
     target_message_id: String,
     rollback_files: Option<bool>,
 ) -> Result<super::AgentSessionRewindResult, String> {
     configure_runtime(&app, &runtime)?;
-    runtime.rewind_session(
-        &session_id,
-        &target_message_id,
-        rollback_files.unwrap_or(false),
-    )
+    let database = app.state::<crate::db::Database>().inner().clone();
+    let credentials = credentials.inner().clone();
+    let known_hosts_path = crate::known_hosts::known_hosts_path(&app)?;
+    let runtime = runtime.inner().clone();
+    let rollback = rollback_files.unwrap_or(false);
+    tokio::task::spawn_blocking(move || {
+        runtime.rewind_session_with_checkpoints(
+            &session_id,
+            &target_message_id,
+            rollback,
+            &database,
+            &credentials,
+            &known_hosts_path,
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

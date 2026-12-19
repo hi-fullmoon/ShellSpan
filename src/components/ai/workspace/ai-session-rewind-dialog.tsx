@@ -41,7 +41,9 @@ export function AiSessionRewindDialog({
   const { t } = useI18n();
   const [detailsOpen, setDetailsOpen] = useState(false);
 
-  const hasFileChanges = Boolean(preview && preview.fileChanges.length > 0);
+  const fileChanges = preview?.fileChanges ?? [];
+  const hasFileChanges = fileChanges.length > 0;
+  const hasFileConflicts = fileChanges.some((item) => item.hasConflict);
   const sideEffects = preview?.unrevertedSideEffects ?? [];
   const hasSideEffects = sideEffects.length > 0;
   const hasSubagents = Boolean(preview && preview.activeSubagentCount > 0);
@@ -57,7 +59,11 @@ export function AiSessionRewindDialog({
       }}
     >
       <DialogContent
-        className="flex max-h-[min(85vh,560px)] w-[min(92vw,480px)] max-w-none flex-col gap-0 overflow-hidden p-0"
+        className={
+          hasFileChanges
+            ? 'flex max-h-[min(85vh,600px)] w-[min(92vw,520px)] max-w-none flex-col gap-0 overflow-hidden p-0'
+            : 'flex max-h-[min(85vh,560px)] w-[min(92vw,480px)] max-w-none flex-col gap-0 overflow-hidden p-0'
+        }
         showCloseButton={!submitting}
         data-testid="ai-session-rewind-dialog"
       >
@@ -107,6 +113,58 @@ export function AiSessionRewindDialog({
                     </ul>
                   )}
 
+                  {hasFileChanges && (
+                    <section
+                      className="flex flex-col gap-2 rounded-lg border border-border/70 bg-muted/30 p-3"
+                      data-testid="ai-rewind-file-changes"
+                    >
+                      <div className="text-xs font-medium text-foreground">
+                        {t('ai.workspace.rewind.filesTitle', { count: fileChanges.length })}
+                      </div>
+                      <ul className="flex flex-col gap-1.5 text-xs">
+                        {fileChanges.map((item) => (
+                          <li
+                            key={`${item.targetKind}:${item.targetPath}`}
+                            className="flex min-w-0 flex-wrap items-center justify-between gap-1.5 rounded-md border border-border/60 bg-background/80 px-2.5 py-1.5"
+                          >
+                            <span className="min-w-0 flex-1 truncate font-mono text-foreground">
+                              {item.targetPath}
+                            </span>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <Badge variant="outline" size="sm">
+                                {t(
+                                  item.targetKind === 'remote'
+                                    ? 'ai.workspace.rewind.fileTargetRemote'
+                                    : 'ai.workspace.rewind.fileTargetLocal',
+                                )}
+                              </Badge>
+                              {!item.originalExists && (
+                                <Badge variant="secondary" size="sm">
+                                  {t('ai.workspace.rewind.fileCreatedBadge')}
+                                </Badge>
+                              )}
+                              {item.editCount > 1 && (
+                                <Badge variant="secondary" size="sm">
+                                  {t('ai.workspace.rewind.fileEditCount', { count: item.editCount })}
+                                </Badge>
+                              )}
+                              {item.hasConflict && (
+                                <Badge variant="destructive" size="sm">
+                                  {t('ai.workspace.rewind.fileConflictBadge')}
+                                </Badge>
+                              )}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                      {hasFileConflicts && (
+                        <p className="text-xs leading-relaxed text-muted-foreground">
+                          {t('ai.workspace.rewind.filesConflictHint')}
+                        </p>
+                      )}
+                    </section>
+                  )}
+
                   {hasSideEffects && (
                     <Alert variant="destructiveSubtle" data-testid="ai-rewind-side-effects-alert">
                       <AlertTitle>
@@ -119,7 +177,7 @@ export function AiSessionRewindDialog({
                             render={(
                               <button
                                 type="button"
-                                className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-foreground/85 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                                className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-foreground/85 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/60"
                               />
                             )}
                           >
@@ -129,21 +187,25 @@ export function AiSessionRewindDialog({
                             <span>{t('ai.workspace.rewind.sideEffectsToggle', { count: sideEffects.length })}</span>
                           </CollapsibleTrigger>
                           <CollapsibleContent>
-                            <ul className="mt-2 flex flex-col gap-1.5 text-xs text-muted-foreground">
+                            <ul className="mt-2 flex flex-col gap-1 text-xs text-muted-foreground">
                               {sideEffects.map((item) => (
                                 <li
                                   key={item.callId}
                                   className="flex min-w-0 flex-col gap-0.5 rounded-md border border-border/60 bg-background/80 px-2.5 py-1.5"
                                 >
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="truncate font-mono text-foreground">{item.toolName}</span>
-                                    {item.targetLabel && (
-                                      <Badge variant="outline" className="max-w-36 truncate text-[10px]">
-                                        {item.targetLabel}
-                                      </Badge>
-                                    )}
-                                  </div>
-                                  <span className="wrap-break-word">{item.summary}</span>
+                                  <span className="line-clamp-2 break-all font-mono text-[11px] leading-4 text-foreground">
+                                    {item.summary}
+                                  </span>
+                                  {(item.targetLabel || item.summary !== item.toolName) && (
+                                    <div className="flex min-w-0 items-center gap-1.5 text-[10px] text-muted-foreground">
+                                      <span className="truncate font-mono">{item.toolName}</span>
+                                      {item.targetLabel && (
+                                        <Badge variant="outline" size="sm" className="max-w-36 truncate text-[10px]">
+                                          {item.targetLabel}
+                                        </Badge>
+                                      )}
+                                    </div>
+                                  )}
                                 </li>
                               ))}
                             </ul>
@@ -162,6 +224,7 @@ export function AiSessionRewindDialog({
           <Button
             type="button"
             variant="outline"
+            size="sm"
             disabled={submitting}
             onClick={() => {
               setDetailsOpen(false);
@@ -175,6 +238,7 @@ export function AiSessionRewindDialog({
               <Button
                 type="button"
                 variant="secondary"
+                size="sm"
                 disabled={loading || submitting || Boolean(error) || !preview}
                 onClick={() => onConfirm(false)}
               >
@@ -183,6 +247,7 @@ export function AiSessionRewindDialog({
               </Button>
               <Button
                 type="button"
+                size="sm"
                 disabled={loading || submitting || Boolean(error) || !preview}
                 onClick={() => onConfirm(true)}
               >
@@ -193,6 +258,7 @@ export function AiSessionRewindDialog({
           ) : (
             <Button
               type="button"
+              size="sm"
               disabled={loading || submitting || Boolean(error) || !preview}
               onClick={() => onConfirm(false)}
             >
