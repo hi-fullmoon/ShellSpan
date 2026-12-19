@@ -1173,6 +1173,137 @@ describe('AiWorkspaceController', () => {
     expect(agent.setExecutionSurface).not.toHaveBeenCalled();
   });
 
+  it('allows attaching and sending images in a historical continuation after switching to a vision-capable model', async () => {
+    connectedTerminal('terminal-new');
+    const sampleImage = { name: 'screenshot.png', mediaType: 'image/png', data: 'aGVsbG8=' };
+    const storedDrafts = new Map<string, import('@/lib/ai/image-drafts').ImageDraft>();
+    const readSpy = vi.spyOn(tauri, 'invokeReadImageDrafts').mockImplementation(async (input) => (
+      input.keys
+        .map((key) => storedDrafts.get(key))
+        .filter((item): item is import('@/lib/ai/image-drafts').ImageDraft => item !== undefined)
+    ));
+    const commitSpy = vi.spyOn(tauri, 'invokeCommitImageDrafts').mockImplementation(async (input) => {
+      for (const check of input.checks) {
+        const current = storedDrafts.get(check.owner)?.revision ?? 0;
+        if (current !== check.revision) throw new Error('IMAGE_DRAFT_CONFLICT');
+      }
+      for (const draft of input.writes) storedDrafts.set(draft.owner, draft);
+      for (const key of input.deletes) storedDrafts.delete(key);
+    });
+    const prepareSpy = vi.spyOn(tauri, 'invokePrepareAgentImages').mockResolvedValue([sampleImage]);
+    const textOnlyModel = {
+      ...provider,
+      id: 'text-only-route',
+      model: 'text-only-model',
+      modelDefinition: {
+        ...routeModel('text-only-route', 'text-only-model'),
+        imageInput: 'unsupported' as const,
+      },
+    };
+    const visionModel = {
+      ...provider,
+      id: 'vision-route',
+      model: 'vision-model',
+      modelDefinition: {
+        ...routeModel('vision-route', 'vision-model'),
+        imageInput: 'supported' as const,
+        vision: {
+          maxRequestImages: 20,
+          maxRequestImageBytes: 20_971_520,
+          reservedTokensPerImage: 1024,
+          imageTokenBudgetPolicy: 'conservative',
+        },
+      },
+    };
+    useAiSettingsStore.setState({ providers: [textOnlyModel, visionModel], defaultProviderId: textOnlyModel.id });
+    const oldBase = runningAgentView('agent-old', 'terminal-old');
+    const old: AiSessionView = {
+      ...oldBase,
+      snapshot: {
+        kind: 'agent',
+        value: {
+          ...oldBase.snapshot.value,
+          header: {
+            ...oldBase.snapshot.value.header,
+            modelSelection: { routeId: textOnlyModel.id, modelId: textOnlyModel.model },
+          },
+        },
+      },
+    };
+    const nextBase = runningAgentView('agent-new', 'terminal-new');
+    const created: AiSessionView = {
+      ...nextBase,
+      status: 'idle',
+      summary: { ...nextBase.summary, status: 'idle' },
+      snapshot: {
+        kind: 'agent',
+        value: {
+          ...nextBase.snapshot.value,
+          status: 'idle',
+          header: {
+            ...nextBase.snapshot.value.header,
+            continuedFromSessionId: old.summary.id,
+          },
+        },
+      },
+    };
+    const submit = vi.fn(async (sessionId: string | null, input: Parameters<AiSessionControllerAdapter['submit']>[1]) => ({
+      sessionId: sessionId!,
+      mode: input.mode,
+      clientOperationId: input.clientOperationId,
+    }));
+    const agent = adapter({
+      list: vi.fn(async (input) => ({ sessions: input.targetId ? [] : [old.summary] })),
+      open: vi.fn(async (id) => (id === old.summary.id ? old : created)),
+      create: vi.fn(async () => created),
+      submit,
+    });
+
+    try {
+      const user = userEvent.setup();
+      render(<AiWorkspaceController scope="terminal" adapter={agent} />);
+      await user.click(screen.getByRole('button', { name: 'Conversation history' }));
+      const history = await screen.findByRole('dialog', { name: 'Session history' });
+      await user.click(await within(history).findByText('Run checks'));
+      const editor = await screen.findByTestId('ai-workspace-composer');
+
+      // Paste an image into the historical conversation composer; it must attach instead of failing with model error.
+      const imageFile = new File(['hello'], 'screenshot.png', { type: 'image/png' });
+      fireEvent.paste(editor, { clipboardData: { files: [imageFile], items: [] } });
+      await waitFor(() => expect(prepareSpy).toHaveBeenCalledOnce());
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Remove image screenshot.png' })).toBeVisible());
+
+      // Sending while a non-vision model is selected fails preflight without creating an orphaned continuation.
+      await user.click(screen.getByRole('button', { name: 'Send' }));
+      await waitFor(() => expect(agent.create).not.toHaveBeenCalled());
+      expect(submit).not.toHaveBeenCalled();
+
+      // Switch to the vision-capable model in the historical composer and send the image-only message.
+      const modelButton = screen.getByRole('button', { name: /Model selection: text-only-model/ });
+      await user.click(modelButton);
+      await user.click(await screen.findByRole('menuitem', { name: /Model.*text-only-model/ }));
+      await user.click(screen.getByRole('menuitemradio', { name: 'vision-model' }));
+
+      await user.click(screen.getByRole('button', { name: 'Send' }));
+      await waitFor(() => expect(agent.create).toHaveBeenCalledWith(expect.objectContaining({
+        request: expect.objectContaining({
+          continuedFromSessionId: old.summary.id,
+          target: expect.objectContaining({ sessionId: 'terminal-new' }),
+        }),
+      })));
+      await waitFor(() => expect(submit).toHaveBeenCalledWith(created.summary.id, expect.objectContaining({
+        content: '',
+        images: [sampleImage],
+        provider: expect.objectContaining({ id: visionModel.id, model: visionModel.model }),
+      })));
+      expect(submit).not.toHaveBeenCalledWith(old.summary.id, expect.anything());
+    } finally {
+      readSpy.mockRestore();
+      commitSpy.mockRestore();
+      prepareSpy.mockRestore();
+    }
+  });
+
   it('keeps a historical draft when creating the continuation fails', async () => {
     connectedTerminal('terminal-new');
     const old = runningAgentView('agent-old', 'terminal-old');

@@ -1566,6 +1566,43 @@ describe('AiWorkspaceRoot conversation structure', () => {
     expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
   });
 
+  it('allows pasting images when continuing a read-only historical session, but blocks non-continuable history', () => {
+    const onPasteImages = vi.fn();
+    const image = new File(['hello'], 'screenshot.png', { type: 'image/png' });
+    const view = agentView('idle');
+
+    const { rerender } = render(
+      <AiWorkspaceRoot
+        view={view}
+        scope="terminal"
+        mode="agent"
+        readOnlySession
+        historicalContinuationAvailable
+        onPasteImages={onPasteImages}
+        onSubmitGesture={vi.fn()}
+      />,
+    );
+
+    const editor = screen.getByTestId('ai-workspace-composer');
+    fireEvent.paste(editor, { clipboardData: { files: [image], items: [] } });
+    expect(onPasteImages).toHaveBeenCalledWith([image]);
+
+    onPasteImages.mockClear();
+    rerender(
+      <AiWorkspaceRoot
+        view={view}
+        scope="terminal"
+        mode="agent"
+        readOnlySession
+        historicalContinuationAvailable={false}
+        onPasteImages={onPasteImages}
+        onSubmitGesture={vi.fn()}
+      />,
+    );
+    fireEvent.paste(screen.getByTestId('ai-workspace-composer'), { clipboardData: { files: [image], items: [] } });
+    expect(onPasteImages).not.toHaveBeenCalled();
+  });
+
   it.each(['agent', 'ask'] as const)('stops unfinished %s reasoning in read-only history without mutating live nodes', (mode) => {
     const view = {
       ...agentView('running'),

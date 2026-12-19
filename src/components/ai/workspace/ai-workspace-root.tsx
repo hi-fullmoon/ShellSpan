@@ -1275,7 +1275,7 @@ export function AiWorkspaceRoot({
           onReadSession={onReadSession}
           mode={surfaceMode}
           imageControls={imageControls}
-          onPasteImages={!readOnlySession
+          onPasteImages={(!readOnlySession || historicalComposerEnabled)
             && !view?.snapshot.value.header.subagent ? onPasteImages : undefined}
           hasImages={hasImages}
           imageBusy={imageBusy}

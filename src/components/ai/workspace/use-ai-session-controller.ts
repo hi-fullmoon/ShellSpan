@@ -555,15 +555,26 @@ export function useAiSessionController({
   const wakeRetryPending = useRef(false);
   const compactPendingSessions = useRef<Set<string>>(new Set());
   const settingsPending = useRef(false);
-  const currentProviderConfig = useCallback((): AiProviderConfig => {
-    const selection = viewRef.current?.snapshot.value.header.modelSelection;
-    const routes=useLlmRoutesStore.getState();
-    const available=routes.snapshot ? routeProviderConfigs(routes.snapshot,routes.modelsByRoute) : isTauriRuntime() ? [] : useAiSettingsStore.getState().providers;
-    if(selection)return sessionProviderConfig(selection,available);
-    if(routes.snapshot?.defaultSelection)return sessionProviderConfig(routes.snapshot.defaultSelection,available);
-    if(isTauriRuntime())throw new Error('INVALID_MODEL_SELECTION: no default route');
+  const defaultProviderConfig = useCallback((): AiProviderConfig => {
+    const routes = useLlmRoutesStore.getState();
+    const available = routes.snapshot
+      ? routeProviderConfigs(routes.snapshot, routes.modelsByRoute)
+      : isTauriRuntime() ? [] : useAiSettingsStore.getState().providers;
+    if (routes.snapshot?.defaultSelection) return sessionProviderConfig(routes.snapshot.defaultSelection, available);
+    if (isTauriRuntime()) throw new Error('INVALID_MODEL_SELECTION: no default route');
     return useAiSettingsStore.getState().getProviderConfig();
   }, []);
+  const currentProviderConfig = useCallback((): AiProviderConfig => {
+    const selection = viewRef.current?.snapshot.value.header.modelSelection;
+    if (selection) {
+      const routes = useLlmRoutesStore.getState();
+      const available = routes.snapshot
+        ? routeProviderConfigs(routes.snapshot, routes.modelsByRoute)
+        : isTauriRuntime() ? [] : useAiSettingsStore.getState().providers;
+      return sessionProviderConfig(selection, available);
+    }
+    return defaultProviderConfig();
+  }, [defaultProviderConfig]);
   const lastSentTerminalContextRef = useRef(
     new Map<string, { readonly version: number; readonly maxLines: number; readonly maxBytes: number }>(),
   );
@@ -2152,16 +2163,23 @@ export function useAiSessionController({
 
   const startHistoricalContinuation = useCallback((content: string): void => {
     const message = content.trim();
+    const hasImages = Boolean(imageDraft.draft?.images.length);
     const current = viewRef.current;
     const terminalState = useTerminalStore.getState();
     const terminalNow = terminalState.sessions.find((session) => session.sessionId === (focusMode ? useFocusStore.getState().targetSessionId : terminalState.activeSessionId));
-    if (!message || historicalContinuationPendingRef.current
+    if ((!message && !hasImages) || historicalContinuationPendingRef.current
+      || imageDraft.busy || (hasImages && imageDraft.locked)
       || terminalNow?.sessionId !== activeTerminal?.sessionId || !provider
       || current?.snapshot.kind !== 'agent'
       || !(focusMode ? canSwitchFocusTarget(current, terminalNow) : canContinueHistoricalConversation(current.snapshot.value, terminalNow))) return;
-    if (imageDraft.draft?.images.length) {
-      setHistoricalContinuationError(t('ai.workspace.sessions.continueImagesUnavailable'));
-      return;
+    let imageProvider: AiProviderConfig | undefined;
+    if (hasImages) {
+      try {
+        imageProvider = defaultProviderConfig();
+      } catch (error) {
+        imageDraft.reportError(String(error));
+        return;
+      }
     }
     // The prior transcript is context, not the new task. In particular, do not
     // carry its goal into the new session's success criteria.
@@ -2169,19 +2187,46 @@ export function useAiSessionController({
     setHistoricalContinuationBusy(true);
     setHistoricalContinuationError(null);
     const context = submissionContextRef.current;
-    void createInputWithFrozenTargetRoot(message).then(input => {
+    void (async () => {
+      if (hasImages && imageProvider) {
+        try {
+          await loadResolvedModel(imageProvider);
+          requireVision(imageProvider);
+        } catch (error) {
+          if (mountedRef.current && submissionContextRef.current === context
+            && viewRef.current?.summary.id === current.summary.id) {
+            imageDraft.reportError(String(error));
+          }
+          return;
+        }
+      }
+      const input = await createInputWithFrozenTargetRoot(hasImages ? content : message);
       const create = focusMode ? adapter.continueOnTarget : adapter.create;
       if (!create) throw new Error('Target continuation is unavailable');
-      return create({
+      const created = await create({
         ...input,
         request: {
           ...input.request,
           continuedFromSessionId: current.summary.id,
         },
       });
-    }).then((created) => {
       if (!mountedRef.current || submissionContextRef.current !== context
         || viewRef.current?.summary.id !== current.summary.id) return;
+      let detached: import('@/lib/ai/image-drafts').ImageDraft | null = null;
+      if (hasImages && imageProvider) {
+        const opId = operationId();
+        detached = await imageDraft.detach(async () => ({
+          id: opId,
+          sessionId: created.summary.id,
+          mode: 'start',
+        }));
+        if (!detached?.operation) return;
+        if (!mountedRef.current || submissionContextRef.current !== context
+          || viewRef.current?.summary.id !== current.summary.id) {
+          void restoreCancelledImageDraft(detached).catch(() => undefined);
+          return;
+        }
+      }
       const latestDraft = composerRef.current.draft;
       openSession(created.summary);
       viewRef.current = created;
@@ -2191,11 +2236,37 @@ export function useAiSessionController({
         ? historicalSources : [];
       setHistoricalSources([...inherited, current]);
       useAiDraftStore.getState().saveDraft(navigationDraftKey(current.summary.id), '');
+      if (detached?.operation && imageProvider) {
+        if (latestDraft !== detached.text) dispatch({ type: 'draft.changed', value: latestDraft });
+        const terminalContext = captureTerminalContext(imageProvider, created.summary.id);
+        const op = detached.operation;
+        submissionInputs.current.set(op.id, {
+          clientOperationId: op.id,
+          mode: op.mode,
+          content: detached.text,
+          images: detached.images,
+          provider: imageProvider,
+          terminalContext,
+          queued: false,
+        });
+        dispatch({
+          type: 'submit.requested',
+          gesture: 'primary',
+          accelerated: false,
+          content: detached.text,
+          hasImages: true,
+          clientOperationId: op.id,
+          now: now(),
+          hasProvider: true,
+          canCreateSession: true,
+        });
+        return;
+      }
       if (latestDraft !== content) dispatch({ type: 'draft.changed', value: latestDraft });
       dispatch({ type: 'submit.requested', gesture: 'primary', accelerated: false,
         content: message, clientOperationId: operationId(),
         now: now(), hasProvider: true, canCreateSession: true });
-    }).catch((error: unknown) => {
+    })().catch((error: unknown) => {
       if (mountedRef.current && submissionContextRef.current === context) {
         setHistoricalContinuationError(normalizeAiSessionError(error).message);
       }
@@ -2203,8 +2274,8 @@ export function useAiSessionController({
       historicalContinuationPendingRef.current = false;
       if (mountedRef.current) setHistoricalContinuationBusy(false);
     });
-  }, [activeTerminal?.sessionId, adapter, focusMode, createInputWithFrozenTargetRoot, dispatch, imageDraft.draft?.images.length,
-    historicalSources, navigationDraftKey, now, openSession, operationId, provider, t]);
+  }, [activeTerminal?.sessionId, adapter, captureTerminalContext, createInputWithFrozenTargetRoot, defaultProviderConfig, dispatch, focusMode,
+    historicalSources, imageDraft, navigationDraftKey, now, openSession, operationId, provider, submissionInputs]);
 
   const forgetSessionVisits = useCallback((sessionId: string): void => {
     submissionMemory.forgetClosedSession(sessionId);
@@ -2761,8 +2832,17 @@ export function useAiSessionController({
     submissionContext: submissionContextRef.current,
     imageDraft: {
       ...imageDraft,
-      add: files => { claimWorkspace(); return imageDraft.add(files); },
-      remove: index => { claimWorkspace(); return imageDraft.remove(index); },
+      busy: imageDraft.busy || historicalContinuationBusy,
+      add: files => {
+        if (historicalContinuationPendingRef.current) return Promise.resolve();
+        claimWorkspace();
+        return imageDraft.add(files);
+      },
+      remove: index => {
+        if (historicalContinuationPendingRef.current) return Promise.resolve();
+        claimWorkspace();
+        return imageDraft.remove(index);
+      },
       cancel: () => { claimWorkspace(); return imageDraft.cancel(); },
     },
     listFileReferences,
