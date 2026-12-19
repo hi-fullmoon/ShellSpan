@@ -1304,6 +1304,178 @@ describe('AiWorkspaceController', () => {
     }
   });
 
+  it('snapshots submitted text, preserves newer edits, and assigns detached recovery to the created continuation session', async () => {
+    connectedTerminal('terminal-new');
+    const sampleImage = { name: 'screenshot.png', mediaType: 'image/png', data: 'aGVsbG8=' };
+    const storedDrafts = new Map<string, import('@/lib/ai/image-drafts').ImageDraft>();
+    const committedOriginOwners: (string | undefined)[] = [];
+    const readSpy = vi.spyOn(tauri, 'invokeReadImageDrafts').mockImplementation(async (input) => (
+      input.keys
+        .map((key) => storedDrafts.get(key))
+        .filter((item): item is import('@/lib/ai/image-drafts').ImageDraft => item !== undefined)
+    ));
+    const commitSpy = vi.spyOn(tauri, 'invokeCommitImageDrafts').mockImplementation(async (input) => {
+      for (const check of input.checks) {
+        const current = storedDrafts.get(check.owner)?.revision ?? 0;
+        if (current !== check.revision) throw new Error('IMAGE_DRAFT_CONFLICT');
+      }
+      for (const draft of input.writes) {
+        if (draft.owner.startsWith('submission:')) committedOriginOwners.push(draft.originOwner);
+        storedDrafts.set(draft.owner, draft);
+      }
+      for (const key of input.deletes) storedDrafts.delete(key);
+    });
+    const prepareSpy = vi.spyOn(tauri, 'invokePrepareAgentImages').mockResolvedValue([sampleImage]);
+    const visionModel = {
+      ...provider,
+      id: 'vision-route',
+      model: 'vision-model',
+      modelDefinition: {
+        ...routeModel('vision-route', 'vision-model'),
+        imageInput: 'supported' as const,
+        vision: {
+          maxRequestImages: 20,
+          maxRequestImageBytes: 20_971_520,
+          reservedTokensPerImage: 1024,
+          imageTokenBudgetPolicy: 'conservative',
+        },
+      },
+    };
+    useAiSettingsStore.setState({ providers: [visionModel], defaultProviderId: visionModel.id });
+    const old = runningAgentView('agent-old', 'terminal-old');
+    const nextBase = runningAgentView('agent-new', 'terminal-new');
+    const created: AiSessionView = {
+      ...nextBase,
+      status: 'idle',
+      summary: { ...nextBase.summary, status: 'idle' },
+      snapshot: {
+        kind: 'agent',
+        value: {
+          ...nextBase.snapshot.value,
+          status: 'idle',
+          header: { ...nextBase.snapshot.value.header, continuedFromSessionId: old.summary.id },
+        },
+      },
+    };
+    let resolveCreate!: (value: AiSessionView) => void;
+    const createPromise = new Promise<AiSessionView>((resolve) => { resolveCreate = resolve; });
+    const submit = vi.fn(async (sessionId: string | null, input: Parameters<AiSessionControllerAdapter['submit']>[1]) => ({
+      sessionId: sessionId!,
+      mode: input.mode,
+      clientOperationId: input.clientOperationId,
+    }));
+    const agent = adapter({
+      open: vi.fn(async (id) => (id === old.summary.id ? old : created)),
+      create: vi.fn(() => createPromise),
+      submit,
+    });
+
+    try {
+      const { result } = renderHook(() => useAiSessionController({ scope: 'terminal', adapter: agent }));
+      act(() => result.current.openSession(old.summary));
+      await waitFor(() => expect(result.current.view?.summary.id).toBe(old.summary.id));
+      act(() => result.current.setDraft('initial message'));
+      await act(async () => {
+        await result.current.imageDraft.add([new File(['hello'], 'screenshot.png', { type: 'image/png' })]);
+      });
+      await waitFor(() => expect(result.current.imageDraft.draft?.images).toHaveLength(1));
+
+      act(() => result.current.submit('primary'));
+      await waitFor(() => expect(agent.create).toHaveBeenCalledOnce());
+
+      // Edit draft while create() is still pending; the continuation must send the snapshot text
+      // and keep the later edit in the new composer.
+      act(() => result.current.setDraft('next message draft'));
+      await act(async () => { resolveCreate(created); });
+
+      await waitFor(() => expect(submit).toHaveBeenCalledWith(created.summary.id, expect.objectContaining({
+        content: 'initial message',
+        images: [sampleImage],
+      })));
+      expect(result.current.view?.summary.id).toBe(created.summary.id);
+      expect(result.current.composer.draft).toBe('next message draft');
+      expect(committedOriginOwners).toEqual(['agent:agent-new']);
+    } finally {
+      readSpy.mockRestore();
+      commitSpy.mockRestore();
+      prepareSpy.mockRestore();
+    }
+  });
+
+  it('aborts an in-flight historical image continuation when cancelled during create', async () => {
+    connectedTerminal('terminal-new');
+    const sampleImage = { name: 'screenshot.png', mediaType: 'image/png', data: 'aGVsbG8=' };
+    const storedDrafts = new Map<string, import('@/lib/ai/image-drafts').ImageDraft>();
+    const readSpy = vi.spyOn(tauri, 'invokeReadImageDrafts').mockImplementation(async (input) => (
+      input.keys
+        .map((key) => storedDrafts.get(key))
+        .filter((item): item is import('@/lib/ai/image-drafts').ImageDraft => item !== undefined)
+    ));
+    const commitSpy = vi.spyOn(tauri, 'invokeCommitImageDrafts').mockImplementation(async (input) => {
+      for (const check of input.checks) {
+        const current = storedDrafts.get(check.owner)?.revision ?? 0;
+        if (current !== check.revision) throw new Error('IMAGE_DRAFT_CONFLICT');
+      }
+      for (const draft of input.writes) storedDrafts.set(draft.owner, draft);
+      for (const key of input.deletes) storedDrafts.delete(key);
+    });
+    const prepareSpy = vi.spyOn(tauri, 'invokePrepareAgentImages').mockResolvedValue([sampleImage]);
+    const visionModel = {
+      ...provider,
+      id: 'vision-route',
+      model: 'vision-model',
+      modelDefinition: {
+        ...routeModel('vision-route', 'vision-model'),
+        imageInput: 'supported' as const,
+        vision: {
+          maxRequestImages: 20,
+          maxRequestImageBytes: 20_971_520,
+          reservedTokensPerImage: 1024,
+          imageTokenBudgetPolicy: 'conservative',
+        },
+      },
+    };
+    useAiSettingsStore.setState({ providers: [visionModel], defaultProviderId: visionModel.id });
+    const old = runningAgentView('agent-old', 'terminal-old');
+    const created = runningAgentView('agent-new', 'terminal-new');
+    let resolveCreate!: (value: AiSessionView) => void;
+    const createPromise = new Promise<AiSessionView>((resolve) => { resolveCreate = resolve; });
+    const submit = vi.fn();
+    const agent = adapter({
+      open: vi.fn(async (id) => (id === old.summary.id ? old : created)),
+      create: vi.fn(() => createPromise),
+      submit,
+    });
+
+    try {
+      const { result } = renderHook(() => useAiSessionController({ scope: 'terminal', adapter: agent }));
+      act(() => result.current.openSession(old.summary));
+      await waitFor(() => expect(result.current.view?.summary.id).toBe(old.summary.id));
+      await act(async () => {
+        await result.current.imageDraft.add([new File(['hello'], 'screenshot.png', { type: 'image/png' })]);
+      });
+      await waitFor(() => expect(result.current.imageDraft.draft?.images).toHaveLength(1));
+
+      act(() => result.current.submit('primary'));
+      await waitFor(() => expect(agent.create).toHaveBeenCalledOnce());
+      expect(result.current.imageDraft.busy).toBe(true);
+
+      await act(async () => { await result.current.imageDraft.cancel(); });
+      expect(result.current.imageDraft.busy).toBe(false);
+
+      await act(async () => { resolveCreate(created); });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(submit).not.toHaveBeenCalled();
+      expect(result.current.view?.summary.id).toBe(old.summary.id);
+      expect(result.current.imageDraft.draft?.images).toEqual([sampleImage]);
+      expect(result.current.imageDraft.locked).toBe(false);
+    } finally {
+      readSpy.mockRestore();
+      commitSpy.mockRestore();
+      prepareSpy.mockRestore();
+    }
+  });
+
   it('keeps a historical draft when creating the continuation fails', async () => {
     connectedTerminal('terminal-new');
     const old = runningAgentView('agent-old', 'terminal-old');

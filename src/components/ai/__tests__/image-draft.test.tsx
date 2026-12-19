@@ -282,6 +282,39 @@ describe('image draft ownership and transaction boundaries', async () => {
       );
     });
   });
+  it('awaits a predecessor flush even when another owner writes in between', async () => {
+    const flushA = deferred<void>();
+    mock.read.mockImplementation(async (owner: string) => (owner === 'A' || owner === 'B' ? draft(owner) : null));
+    mock.write.mockImplementation((next: ImageDraft) => (
+      next.owner === 'A' ? flushA.promise : Promise.resolve()
+    ));
+    mock.migrate.mockResolvedValueOnce({ owner: 'A2', revision: 1, text: 'edited on A', images: [image] });
+    const restore = vi.fn();
+
+    const hook = renderHook(
+      ({ owner, text, fallbacks }: { owner: string; text: string; fallbacks?: readonly string[] }) =>
+        useImageDraft(owner, text, restore, undefined, fallbacks),
+      { initialProps: { owner: 'A', text: 'text', fallbacks: [] as readonly string[] } },
+    );
+    await waitFor(() => expect(hook.result.current.draft?.owner).toBe('A'));
+    hook.rerender({ owner: 'A', text: 'edited on A', fallbacks: [] });
+    hook.rerender({ owner: 'B', text: 'text', fallbacks: [] });
+    await waitFor(() => expect(hook.result.current.draft?.owner).toBe('B'));
+    hook.rerender({ owner: 'B', text: 'edited on B', fallbacks: [] });
+    hook.rerender({ owner: 'A2', text: '', fallbacks: ['A'] });
+
+    await waitFor(() => expect(mock.write).toHaveBeenCalledWith(
+      expect.objectContaining({ owner: 'B', text: 'edited on B' }),
+      1,
+    ));
+    expect(mock.migrate).not.toHaveBeenCalled();
+
+    await act(async () => { flushA.resolve(); });
+    await waitFor(() => expect(hook.result.current.draft).toEqual(
+      expect.objectContaining({ owner: 'A2', text: 'edited on A', images: [image] }),
+    ));
+    expect(mock.migrate).toHaveBeenCalledWith('A2', ['A']);
+  });
 });
 it('vision uses exact backend DTOs and refuses unresolved or unknown models', async () => {
   const provider = { id: 'test', kind: 'openAiCompatible' as const, baseUrl: 'https://proxy.example', profile: 'qwen' as const, model: 'qwen4-max', requiresApiKey: false };

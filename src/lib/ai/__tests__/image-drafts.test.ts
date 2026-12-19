@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  detachImageDraft,
   holdDetachedImageDraft,
   migrateImageDraft,
+  restoreCancelledImageDraft,
   type ImageDraft,
 } from '@/lib/ai/image-drafts';
 
@@ -146,5 +148,47 @@ describe('migrateImageDraft', () => {
       images: [image],
     });
     expect(rows.has('new:agent:terminal:t1')).toBe(false);
+  });
+
+  it('skips predecessor drafts that already have a bound operation even when not actively held', async () => {
+    const bound: ImageDraft = {
+      owner: 'new:agent:terminal:t1',
+      revision: 2,
+      text: 'unconfirmed send',
+      images: [image],
+      operation: { id: 'stale-op', sessionId: 'agent-t1-1', mode: 'start' },
+    };
+    const rows = createMemoryStore([bound]);
+
+    const migrated = await migrateImageDraft('new:agent:terminal:t2', ['new:agent:terminal:t1']);
+
+    expect(migrated).toBeNull();
+    expect(tauriMock.commit).not.toHaveBeenCalled();
+    expect(rows.get('new:agent:terminal:t1')).toEqual(bound);
+    expect(rows.has('new:agent:terminal:t2')).toBe(false);
+  });
+
+  it('allows detachImageDraft to assign recovery ownership to a target session', async () => {
+    const bound: ImageDraft = {
+      owner: 'agent:old-session',
+      revision: 1,
+      text: 'continue with image',
+      images: [image],
+      operation: { id: 'op-1', sessionId: 'new-session', mode: 'start' },
+    };
+    const rows = createMemoryStore([bound]);
+
+    const detached = await detachImageDraft(bound, undefined, 'agent:new-session');
+
+    expect(detached.owner).toBe('submission:op-1');
+    expect(detached.originOwner).toBe('agent:new-session');
+    expect(rows.get('submission:op-1')?.originOwner).toBe('agent:new-session');
+    expect(rows.get('agent:old-session')?.images).toEqual([]);
+
+    const restored = await restoreCancelledImageDraft(detached, { editorOwner: 'agent:old-session' });
+    expect(restored?.owner).toBe('agent:old-session');
+    expect(restored?.originOwner).toBeUndefined();
+    expect(restored?.operation).toBeUndefined();
+    expect(rows.get('agent:old-session')?.originOwner).toBeUndefined();
   });
 });

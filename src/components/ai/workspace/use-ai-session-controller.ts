@@ -482,6 +482,7 @@ export function useAiSessionController({
   const [historicalContinuationBusy, setHistoricalContinuationBusy] = useState(false);
   const [historicalContinuationError, setHistoricalContinuationError] = useState<string | null>(null);
   const historicalContinuationPendingRef = useRef(false);
+  const historicalContinuationAbortRef = useRef<AbortController | null>(null);
   const terminalReconnectAttempt = useRef<string | null>(null);
   const terminalReconnectPending = useRef(false);
   const [terminalReconnectBusy, setTerminalReconnectBusy] = useState(false);
@@ -2161,9 +2162,9 @@ export function useAiSessionController({
     }));
   }, [scope, focusMode, activeTerminalId, claimWorkspace, resetComposer]);
 
-  const startHistoricalContinuation = useCallback((content: string): void => {
+  const startHistoricalContinuation = useCallback((content: string, includeImages = true): void => {
     const message = content.trim();
-    const hasImages = Boolean(imageDraft.draft?.images.length);
+    const hasImages = includeImages && Boolean(imageDraft.draft?.images.length);
     const current = viewRef.current;
     const terminalState = useTerminalStore.getState();
     const terminalNow = terminalState.sessions.find((session) => session.sessionId === (focusMode ? useFocusStore.getState().targetSessionId : terminalState.activeSessionId));
@@ -2183,24 +2184,39 @@ export function useAiSessionController({
     }
     // The prior transcript is context, not the new task. In particular, do not
     // carry its goal into the new session's success criteria.
+    const abort = new AbortController();
+    historicalContinuationAbortRef.current = abort;
+    const onAbort = (): void => {
+      if (historicalContinuationAbortRef.current === abort) {
+        historicalContinuationAbortRef.current = null;
+        historicalContinuationPendingRef.current = false;
+        if (mountedRef.current) setHistoricalContinuationBusy(false);
+      }
+    };
+    abort.signal.addEventListener('abort', onAbort, { once: true });
     historicalContinuationPendingRef.current = true;
     setHistoricalContinuationBusy(true);
     setHistoricalContinuationError(null);
     const context = submissionContextRef.current;
+    const isStillActive = (): boolean => !abort.signal.aborted
+      && mountedRef.current
+      && submissionContextRef.current === context
+      && viewRef.current?.summary.id === current.summary.id;
     void (async () => {
       if (hasImages && imageProvider) {
         try {
           await loadResolvedModel(imageProvider);
+          if (!isStillActive()) return;
           requireVision(imageProvider);
         } catch (error) {
-          if (mountedRef.current && submissionContextRef.current === context
-            && viewRef.current?.summary.id === current.summary.id) {
+          if (isStillActive()) {
             imageDraft.reportError(String(error));
           }
           return;
         }
       }
       const input = await createInputWithFrozenTargetRoot(hasImages ? content : message);
+      if (!isStillActive()) return;
       const create = focusMode ? adapter.continueOnTarget : adapter.create;
       if (!create) throw new Error('Target continuation is unavailable');
       const created = await create({
@@ -2210,8 +2226,7 @@ export function useAiSessionController({
           continuedFromSessionId: current.summary.id,
         },
       });
-      if (!mountedRef.current || submissionContextRef.current !== context
-        || viewRef.current?.summary.id !== current.summary.id) return;
+      if (!isStillActive()) return;
       let detached: import('@/lib/ai/image-drafts').ImageDraft | null = null;
       if (hasImages && imageProvider) {
         const opId = operationId();
@@ -2219,11 +2234,15 @@ export function useAiSessionController({
           id: opId,
           sessionId: created.summary.id,
           mode: 'start',
-        }));
+        }), {
+          text: content,
+          originOwner: navigationDraftKey(created.summary.id),
+        });
         if (!detached?.operation) return;
-        if (!mountedRef.current || submissionContextRef.current !== context
-          || viewRef.current?.summary.id !== current.summary.id) {
-          void restoreCancelledImageDraft(detached).catch(() => undefined);
+        if (!isStillActive()) {
+          void restoreCancelledImageDraft(detached, {
+            editorOwner: navigationDraftKey(current.summary.id),
+          }).catch(() => undefined);
           return;
         }
       }
@@ -2267,12 +2286,16 @@ export function useAiSessionController({
         content: message, clientOperationId: operationId(),
         now: now(), hasProvider: true, canCreateSession: true });
     })().catch((error: unknown) => {
-      if (mountedRef.current && submissionContextRef.current === context) {
+      if (!abort.signal.aborted && mountedRef.current && submissionContextRef.current === context) {
         setHistoricalContinuationError(normalizeAiSessionError(error).message);
       }
     }).finally(() => {
-      historicalContinuationPendingRef.current = false;
-      if (mountedRef.current) setHistoricalContinuationBusy(false);
+      abort.signal.removeEventListener('abort', onAbort);
+      if (historicalContinuationAbortRef.current === abort) {
+        historicalContinuationAbortRef.current = null;
+        historicalContinuationPendingRef.current = false;
+        if (mountedRef.current) setHistoricalContinuationBusy(false);
+      }
     });
   }, [activeTerminal?.sessionId, adapter, captureTerminalContext, createInputWithFrozenTargetRoot, defaultProviderConfig, dispatch, focusMode,
     historicalSources, imageDraft, navigationDraftKey, now, openSession, operationId, provider, submissionInputs]);
@@ -2843,7 +2866,11 @@ export function useAiSessionController({
         claimWorkspace();
         return imageDraft.remove(index);
       },
-      cancel: () => { claimWorkspace(); return imageDraft.cancel(); },
+      cancel: () => {
+        historicalContinuationAbortRef.current?.abort();
+        claimWorkspace();
+        return imageDraft.cancel();
+      },
     },
     listFileReferences,
     listProjectDirectories,
@@ -3163,7 +3190,7 @@ export function useAiSessionController({
         && canContinueHistoricalView
         && viewRef.current.summary.id === visibleView?.summary.id
         && (focusMode ? canSwitchFocusTarget(viewRef.current, activeTerminal) : canContinueHistoricalConversation(viewRef.current.snapshot.value, activeTerminal))) {
-        startHistoricalContinuation(content);
+        startHistoricalContinuation(content, false);
         return;
       }
       if (scope === 'terminal' && ((openedSessionId && !viewRef.current)

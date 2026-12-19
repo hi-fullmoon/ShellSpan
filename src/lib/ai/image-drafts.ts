@@ -63,10 +63,7 @@ export async function migrateImageDraft(
       if (target && (target.images.length || target.text)) return target;
       const sourceOwner = chunk.find(owner => {
         const record = byOwner.get(owner);
-        return Boolean(
-          record?.images.length
-          && (!record.operation || !activeDetachedOperations.has(record.operation.id)),
-        );
+        return Boolean(record?.images.length && !record.operation);
       });
       if (!sourceOwner) continue;
       const source = byOwner.get(sourceOwner)!;
@@ -99,10 +96,19 @@ export async function migrateImageDraft(
   return readImageDraft(targetOwner);
 }
 
-export async function detachImageDraft(value: ImageDraft, signal?: AbortSignal): Promise<ImageDraft> {
+export async function detachImageDraft(
+  value: ImageDraft,
+  signal?: AbortSignal,
+  originOwner?: string,
+): Promise<ImageDraft> {
   if (!value.operation) throw new Error('IMAGE_OPERATION_REQUIRED');
   signal?.throwIfAborted();
-  const detached = { ...value, originOwner: value.originOwner ?? value.owner, owner: `submission:${value.operation.id}`, revision: 1 };
+  const detached = {
+    ...value,
+    originOwner: originOwner ?? value.originOwner ?? value.owner,
+    owner: `submission:${value.operation.id}`,
+    revision: 1,
+  };
   if (value.owner === detached.owner) return value;
   await invokeCommitImageDrafts({
     checks: [{ owner: value.owner, revision: value.revision }, { owner: detached.owner, revision: 0 }],
@@ -142,8 +148,13 @@ export async function restoreCancelledImageDraft(value: ImageDraft,
   const expectedRevision = source.owner === value.owner ? value.revision : 1;
   if (source.revision !== expectedRevision) return null;
   if (editor && editor.operation?.id !== value.operation.id && (editor.images.length || editor.text)) return null;
-  const restored = { ...source, owner: editorOwner, revision: (editor?.revision ?? 0) + 1,
-    operation: options.keepOperation ? source.operation : undefined };
+  const { originOwner: _originOwner, ...sourceWithoutOrigin } = source;
+  const restored: ImageDraft = {
+    ...sourceWithoutOrigin,
+    owner: editorOwner,
+    revision: (editor?.revision ?? 0) + 1,
+    operation: options.keepOperation ? source.operation : undefined,
+  };
   try {
     await invokeCommitImageDrafts({
       checks: keys.map(owner => ({ owner, revision: byOwner.get(owner)?.revision ?? 0 })),

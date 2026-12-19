@@ -47,16 +47,18 @@ export function useImageDraft(owner: string, text: string, restoreText: (text: s
   const cancelling = useRef<number | null>(null);
   const ready = useRef(false);
   const saving = useRef<{ generation: number; promise: Promise<void> } | null>(null);
-  const lastWrite = useRef<{ owner: string; promise: Promise<void> } | null>(null);
+  const pendingWrites = useRef(new Map<string, Promise<void>>());
   const textSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingTextSave = useRef<{ owner: string; text: string } | null>(null);
   const detaching = useRef<AbortController | null>(null);
   const trackWrite = <T,>(writeOwner: string, promise: Promise<T>): Promise<T> => {
-    const tracked = promise.then(() => undefined, () => undefined);
-    const entry = { owner: writeOwner, promise: tracked };
-    lastWrite.current = entry;
+    const previous = pendingWrites.current.get(writeOwner);
+    const tracked = Promise.all([previous, promise]).then(() => undefined, () => undefined);
+    pendingWrites.current.set(writeOwner, tracked);
     void tracked.finally(() => {
-      if (lastWrite.current === entry) lastWrite.current = null;
+      if (pendingWrites.current.get(writeOwner) === tracked) {
+        pendingWrites.current.delete(writeOwner);
+      }
     });
     return promise;
   };
@@ -85,15 +87,17 @@ export function useImageDraft(owner: string, text: string, restoreText: (text: s
   useEffect(() => {
     clearTextSaveTimer();
     const generation = ++epoch.current;
-    const prevWrite = lastWrite.current;
     const fallbacks = fallbackOwnersRef.current?.filter(candidate => candidate && candidate !== owner) ?? [];
+    const fallbackWrites = fallbacks
+      .map(candidate => pendingWrites.current.get(candidate))
+      .filter((promise): promise is Promise<void> => promise !== undefined);
     const box = { owner, draft: null as ImageDraft | null };
     ownerBoxRef.current = box;
     setSubmittedOperationId(undefined);
     current.current = null; setDraft(null); setPendingFiles([]); setError(null); setBusy(false); running.current = false; ready.current = false;
     void (async () => {
-      if (prevWrite && fallbacks.includes(prevWrite.owner)) {
-        await prevWrite.promise;
+      if (fallbackWrites.length) {
+        await Promise.all(fallbackWrites);
         if (epoch.current !== generation) return;
       }
       let value = await readImageDraft(owner);
@@ -247,11 +251,14 @@ export function useImageDraft(owner: string, text: string, restoreText: (text: s
     } catch (e) { if (isCurrent(generation) && cancelling.current !== generation) reportError(String(e)); }
     finally { if (isCurrent(generation)) { running.current = false; setBusy(false); } }
   }
-  async function detach(bind: () => Promise<NonNullable<ImageDraft['operation']>>): Promise<ImageDraft | null> {
+  async function detach(
+    bind: () => Promise<NonNullable<ImageDraft['operation']>>,
+    options?: { readonly text?: string; readonly originOwner?: string },
+  ): Promise<ImageDraft | null> {
     if (running.current || !ready.current || !current.current?.images.length) return null;
     clearTextSaveTimer();
     const generation = epoch.current;
-    const capturedText = textRef.current;
+    const capturedText = options?.text ?? textRef.current;
     const cancellation = new AbortController();
     detaching.current = cancellation;
     let bound: ImageDraft | undefined;
@@ -270,7 +277,7 @@ export function useImageDraft(owner: string, text: string, restoreText: (text: s
       cancellation.signal.throwIfAborted();
       const editor = value.owner === owner ? value : await readImageDraft(owner, true);
       cancellation.signal.throwIfAborted();
-      const detached = await detachImageDraft(value, cancellation.signal);
+      const detached = await detachImageDraft(value, cancellation.signal, options?.originOwner);
       cancellation.signal.throwIfAborted();
       if (isCurrent(generation)) {
         current.current = { owner, revision: value.owner === owner ? value.revision + 1 : editor?.revision ?? 0, text: '', images: [] };
