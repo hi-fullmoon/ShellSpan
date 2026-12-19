@@ -257,10 +257,12 @@ struct ToolBoundary {
 }
 
 pub(crate) fn derive_recovery_checkpoint(events: &[AgentSessionEvent]) -> AgentRecoveryCheckpoint {
-    if let Some(checkpoint) = unresolved_execution(events) {
+    let effective = super::effective_events(events);
+    let last_committed_seq = events.last().map(|event| event.seq).unwrap_or(0);
+    if let Some(mut checkpoint) = unresolved_execution(&effective) {
+        checkpoint.last_committed_seq = last_committed_seq;
         return checkpoint;
     }
-    let last_committed_seq = events.last().map(|event| event.seq).unwrap_or(0);
     let mut status = AgentSessionStatus::Idle;
     let mut ended = false;
     let mut turn_id = None;
@@ -270,7 +272,7 @@ pub(crate) fn derive_recovery_checkpoint(events: &[AgentSessionEvent]) -> AgentR
     let mut tools = HashMap::<String, ToolBoundary>::new();
     let mut task_recovery = None;
 
-    for event in events {
+    for event in &effective {
         match &event.payload {
             AgentSessionEventPayload::SessionResumed {}
             | AgentSessionEventPayload::SubagentRecoveryStarted { .. } => {

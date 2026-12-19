@@ -10,6 +10,7 @@ import {
   ShieldAlertIcon,
   ShieldCheckIcon,
   SquareIcon,
+  Undo2Icon,
 } from 'lucide-react';
 
 import { AssistantMessageContent, StreamingMarkdownContent } from '@/components/ai/assistant-message-content';
@@ -203,11 +204,21 @@ function ContextInjectionRow({ node }: { readonly node: AiConversationNodeOf<'co
 import { AiCommittedImages } from './ai-image-attachments';
 import { AiDocumentAttachments } from './ai-document-attachments';
 import { AiDraftAttachmentRail, UnifiedAttachmentContext } from './ai-image-draft-rail';
+import { AiControlTooltip } from '../ai-control-tooltip';
 import { decodeDocumentMessage } from '@/lib/ai/document-message';
 import { AiUserMessageText } from './ai-user-message-text';
 
+export interface AiMessageRewindContextValue {
+  readonly enabled: boolean;
+  readonly disabledReason?: string;
+  readonly onRequestRewind: (node: AiConversationNodeOf<'userMessage'>) => void;
+}
+
+export const AiMessageRewindContext = createContext<AiMessageRewindContextValue | undefined>(undefined);
+
 function UserMessageNodeView({ node }: { readonly node: AiConversationNodeOf<'userMessage'> }) {
   const { t } = useI18n();
+  const rewind = use(AiMessageRewindContext);
   // Only failed sends subscribe to recovery; typing must not rerender committed history.
   const recovery = node.delivery === 'failed' || node.delivery === 'unconfirmed'
     ? use(AiFailedDraftRecoveryContext) : undefined;
@@ -218,6 +229,11 @@ function UserMessageNodeView({ node }: { readonly node: AiConversationNodeOf<'us
   const message = decodeDocumentMessage(node.content);
   const files = message.documents.filter(document => document.chatTitle === undefined);
   const references = message.documents.filter(document => document.chatTitle !== undefined);
+  const showRewindAction = Boolean(rewind && node.delivery === 'committed' && node.inputKind !== 'steer');
+  const rewindDisabled = Boolean(rewind && !rewind.enabled);
+  const rewindLabel = rewindDisabled && rewind?.disabledReason
+    ? rewind.disabledReason
+    : t('ai.workspace.rewind.action');
   const pendingIndicator = failed ? null : node.delivery === 'confirming' || node.delivery === 'unconfirmed' ? (
     <Badge variant="secondary">{t(node.delivery === 'unconfirmed' ? 'ai.workspace.messageUnconfirmed' : 'ai.workspace.messageConfirming')}</Badge>
   ) : node.delivery === 'pending' ? (
@@ -254,7 +270,24 @@ function UserMessageNodeView({ node }: { readonly node: AiConversationNodeOf<'us
         </Bubble>
       )}
       {failed && <AiFailedDraftRecovery {...recovery} failed={failed} />}
-      <MessageActions text={message.text} timestamp={node.timestamp || undefined} align="end" />
+      <MessageActions text={message.text} timestamp={node.timestamp || undefined} align="end">
+        {showRewindAction && rewind && (
+          <AiControlTooltip label={rewindLabel} controlDisabled={rewindDisabled}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="ai-message-action grid size-6 place-items-center p-0"
+              aria-label={rewindLabel}
+              disabled={rewindDisabled}
+              data-ai-message-rewind=""
+              onClick={() => rewind.onRequestRewind(node)}
+            >
+              <Undo2Icon data-icon="inline-start" />
+            </Button>
+          </AiControlTooltip>
+        )}
+      </MessageActions>
     </Message>
   );
 }
@@ -302,7 +335,7 @@ function AssistantMessageNodeView({ node, inTurnProcess = false, deferMessageAct
         )}
       </Bubble>
       {!inTurnProcess && !deferMessageActions && !node.hasTurnTail && node.state === 'completed' && (
-        <MessageActions text={text} timestamp={node.timestamp} align="start" className="ai-assistant-actions -ml-1.5 mt-2.5" />
+        <MessageActions text={text} timestamp={node.timestamp} align="start" className="ai-assistant-actions -ml-1 mt-2.5" />
       )}
     </Message>
   );

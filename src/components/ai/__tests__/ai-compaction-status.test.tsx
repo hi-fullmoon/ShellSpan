@@ -278,3 +278,29 @@ it.each(['zh-CN', 'en-US'] as const)('renders standalone completed compaction as
   expect(inTurnMarker).toHaveAttribute('data-variant', 'default');
   expect(inTurnMarker).not.toHaveAttribute('data-ai-compaction-boundary');
 });
+
+it.each(['zh-CN', 'en-US'] as const)('displays estimated token range with accessible tooltip when present and omits it for legacy records in %s', async locale => {
+  useAppStore.setState({ locale });
+  await initI18n(locale);
+  const withTokens: AiCompactionNode = {
+    ...makeInTurnCompaction('session-tokens', 'manual-compact-turn-1', 1, 'cmp-tokens', 'completed', 5_000),
+    beforeInputTokens: 180_400,
+    afterInputTokens: 24_200,
+  };
+  const { container, rerender } = render(<AiConversation nodes={[withTokens]} status="idle" throughSeq={1} />);
+  const tokensEl = container.querySelector('[data-ai-compaction-tokens]');
+  expect(tokensEl).not.toBeNull();
+  expect(tokensEl).toHaveTextContent('~180K → ~24.2K');
+  expect(tokensEl).not.toHaveAttribute('title');
+  expect(tokensEl).toHaveAttribute(
+    'aria-label',
+    locale === 'zh-CN'
+      ? '估算上下文：~180K → ~24.2K tokens（下次模型响应后确认）'
+      : 'Estimated context: ~180K → ~24.2K tokens (confirmed on next model response)',
+  );
+
+  // Legacy completed record without token counts omits the token range cleanly.
+  const legacy = makeInTurnCompaction('session-tokens', 'manual-compact-turn-2', 2, 'cmp-legacy', 'completed', 3_000);
+  rerender(<AiConversation nodes={[legacy]} status="idle" throughSeq={2} />);
+  expect(container.querySelector('[data-ai-compaction-tokens]')).toBeNull();
+});

@@ -261,6 +261,11 @@ export interface AiSessionAdapter<Kind extends AiSessionKind = AiSessionKind> {
   retryModel?(sessionId: string, turnId: string): Promise<void>;
   wakeRetry?(sessionId: string): Promise<boolean>;
   compactSession?(sessionId: string): Promise<AiSessionView>;
+  previewRewind?(sessionId: string, targetMessageId: string): Promise<import('@/types/agent-session').AgentSessionRewindPreview>;
+  rewindSession?(sessionId: string, targetMessageId: string, rollbackFiles?: boolean): Promise<{
+    readonly view: AiSessionView;
+    readonly result: import('@/types/agent-session').AgentSessionRewindResult;
+  }>;
   loadOlder(sessionId: string, cursor: string): Promise<readonly AiConversationNode[]>;
   loadArtifact(sessionId: string, artifactId: string, maxBytes: number): Promise<AgentArtifactResponse>;
   dispose(): void;

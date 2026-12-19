@@ -283,7 +283,7 @@ export function projectAgentChatNodes(
 }
 
 export function createAgentChatProjector(): (events: readonly AgentSessionEvent[]) => readonly AiConversationNode[] {
-  return createCommittedEventProjection(createChatProjection);
+  return createCommittedEventProjection(createChatProjection, { effectiveTimeline: true });
 }
 
 function createChatProjection() {
@@ -677,6 +677,7 @@ function createChatProjection() {
       case 'session/execution_surface_changed':
       case 'session/project_root_bound':
       case 'session/renamed':
+      case 'session/rewound':
       case 'request/context':
       case 'compaction/summary':
       case 'subagent/descriptor':
@@ -713,6 +714,11 @@ function createChatProjection() {
         if (!id) break;
         ensureTurn({ ...event, stepId: undefined });
         const previous = compactions.get(id);
+        const post = event.data.status === 'completed' ? event.data.postCompactionContext : undefined;
+        const hasTokenRange = post !== undefined
+          && post.beforeInputTokens !== undefined
+          && Number.isFinite(post.beforeInputTokens) && post.beforeInputTokens >= 0
+          && Number.isFinite(post.inputTokens) && post.inputTokens >= 0;
         const node: AiCompactionNode = {
           kind: 'compaction', key: `compaction:${id}`, compactionId: id,
           sourceKind: 'agent', sessionId: event.sessionId, turnId: eventTurnId(event),
@@ -720,6 +726,10 @@ function createChatProjection() {
           timestamp: previous?.timestamp ?? agentEventTimestamp(event.timeUnixMs),
           startedAtUnixMs: previous?.startedAtUnixMs ?? null,
           durationMs: event.data.durationMs ?? null, state: event.data.status,
+          ...(hasTokenRange ? {
+            beforeInputTokens: post.beforeInputTokens,
+            afterInputTokens: post.inputTokens,
+          } : {}),
         };
         compactions.set(id, node);
         putProcessChild(node.turnId, node);

@@ -236,6 +236,19 @@ export interface AiSessionController {
   readonly wakingRetry: boolean;
   readonly compactSession: () => void;
   readonly compacting: boolean;
+  readonly messageRewind: {
+    readonly canRewind: boolean;
+    readonly disabledReason?: string;
+    readonly open: boolean;
+    readonly loading: boolean;
+    readonly submitting: boolean;
+    readonly error: string | null;
+    readonly preview: import('@/types/agent-session').AgentSessionRewindPreview | null;
+    readonly hasCurrentDraft: boolean;
+    readonly requestRewind: (node: import('@/lib/ai/conversation-node').AiConversationNodeOf<'userMessage'>) => void;
+    readonly cancelRewind: () => void;
+    readonly confirmRewind: (rollbackFiles: boolean) => void;
+  };
   readonly openSessions: () => void;
   readonly openSession: (summary: AiSessionSummary) => void;
   readonly newSession: () => void;
@@ -555,6 +568,24 @@ export function useAiSessionController({
   const modelRetryPending = useRef(false);
   const wakeRetryPending = useRef(false);
   const compactPendingSessions = useRef<Set<string>>(new Set());
+  const [rewindState, setRewindState] = useState<{
+    readonly open: boolean;
+    readonly sessionId: string | null;
+    readonly targetMessageId: string | null;
+    readonly loading: boolean;
+    readonly submitting: boolean;
+    readonly error: string | null;
+    readonly preview: import('@/types/agent-session').AgentSessionRewindPreview | null;
+  }>({
+    open: false,
+    sessionId: null,
+    targetMessageId: null,
+    loading: false,
+    submitting: false,
+    error: null,
+    preview: null,
+  });
+  const rewindRequestNonceRef = useRef(0);
   const settingsPending = useRef(false);
   const defaultProviderConfig = useCallback((): AiProviderConfig => {
     const routes = useLlmRoutesStore.getState();
@@ -2829,6 +2860,140 @@ export function useAiSessionController({
     void triggerCompactSession();
   }, [triggerCompactSession]);
 
+  const cancelRewind = useCallback((): void => {
+    rewindRequestNonceRef.current += 1;
+    setRewindState({
+      open: false,
+      sessionId: null,
+      targetMessageId: null,
+      loading: false,
+      submitting: false,
+      error: null,
+      preview: null,
+    });
+  }, []);
+
+  const requestRewind = useCallback((node: import('@/lib/ai/conversation-node').AiConversationNodeOf<'userMessage'>): void => {
+    const current = viewRef.current;
+    if (!current || !adapter.previewRewind || !adapter.rewindSession) {
+      toast.info(t('ai.workspace.rewind.unavailable'), { id: 'ai-rewind-unavailable' });
+      return;
+    }
+    if (readOnlySession || historicalTargetUnavailable || current.snapshot.value.header.subagent
+      || current.snapshot.value.ended || current.summary.archived) {
+      toast.info(t('ai.workspace.rewind.unavailable'), { id: `ai-rewind-unavailable:${current.summary.id}` });
+      return;
+    }
+    if (current.status !== 'idle') {
+      toast.info(t('ai.workspace.rewind.disabledRunning'), { id: `ai-rewind-running:${current.summary.id}` });
+      return;
+    }
+    if (compactPendingSessions.current.has(current.summary.id)) {
+      toast.info(t('ai.workspace.rewind.disabledBusy'), { id: `ai-rewind-busy:${current.summary.id}` });
+      return;
+    }
+    const sessionId = current.summary.id;
+    const nonce = ++rewindRequestNonceRef.current;
+    setRewindState({
+      open: true,
+      sessionId,
+      targetMessageId: node.messageId,
+      loading: true,
+      submitting: false,
+      error: null,
+      preview: null,
+    });
+    void adapter.previewRewind(sessionId, node.messageId).then((preview) => {
+      if (!mountedRef.current || rewindRequestNonceRef.current !== nonce) return;
+      setRewindState({
+        open: true,
+        sessionId,
+        targetMessageId: node.messageId,
+        loading: false,
+        submitting: false,
+        error: null,
+        preview,
+      });
+    }).catch((error: unknown) => {
+      if (!mountedRef.current || rewindRequestNonceRef.current !== nonce) return;
+      setRewindState({
+        open: true,
+        sessionId,
+        targetMessageId: node.messageId,
+        loading: false,
+        submitting: false,
+        error: aiErrorMessage(normalizeAiSessionError(error).message, t),
+        preview: null,
+      });
+    });
+  }, [adapter, historicalTargetUnavailable, readOnlySession, t]);
+
+  const confirmRewind = useCallback((rollbackFiles: boolean): void => {
+    const { sessionId, targetMessageId, preview, submitting } = rewindState;
+    if (!sessionId || !targetMessageId || !preview || submitting || !adapter.rewindSession) return;
+    const context = submissionContextRef.current;
+    const nonce = rewindRequestNonceRef.current;
+    setRewindState(prev => ({ ...prev, submitting: true, error: null }));
+    void (async () => {
+      let recalledImages: AgentImageUpload[] = [];
+      if (preview.restorableDraft.images?.length) {
+        try {
+          recalledImages = await Promise.all(preview.restorableDraft.images.map(async (image: AgentImageRef) => {
+            const url = await invokeAgentImagePreview({ sessionId, sha256: image.sha256 });
+            const comma = url.indexOf(',');
+            if (comma < 0) throw new Error('IMAGE_DECODE_FAILED');
+            return { mediaType: image.mediaType, data: url.slice(comma + 1), name: image.name };
+          }));
+        } catch (error) {
+          if (mountedRef.current && rewindRequestNonceRef.current === nonce) {
+            toast.error(t(imageErrorKey(String(error))));
+          }
+          recalledImages = [];
+        }
+      }
+      const { view: updated, result } = await adapter.rewindSession!(sessionId, targetMessageId, rollbackFiles);
+      if (!mountedRef.current || submissionContextRef.current !== context || viewRef.current?.summary.id !== sessionId) return;
+      viewRef.current = updated;
+      setView(updated);
+      claimWorkspace();
+      dispatch({ type: 'draft.changed', value: result.restoredDraft.content });
+      useAiDraftStore.getState().saveDraft(navigationDraftKey(sessionId), result.restoredDraft.content);
+      if (!imageDraft.busy && !imageDraft.locked && (recalledImages.length > 0 || imageDraft.draft?.images?.length)) {
+        await imageDraft.replace(recalledImages, result.restoredDraft.content);
+      }
+      cancelRewind();
+      requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
+      const restoredCount = result.fileRollback?.restoredCount ?? 0;
+      toast.success(
+        restoredCount > 0
+          ? t('ai.workspace.rewind.successWithFilesToast', { count: restoredCount })
+          : t('ai.workspace.rewind.successToast'),
+        { id: `ai-rewind-ok:${result.rewindId}` },
+      );
+    })().catch((error: unknown) => {
+      if (!mountedRef.current || rewindRequestNonceRef.current !== nonce) return;
+      const message = aiErrorMessage(normalizeAiSessionError(error).message, t);
+      setRewindState(prev => ({ ...prev, submitting: false, error: message }));
+    });
+  }, [adapter, cancelRewind, claimWorkspace, dispatch, imageDraft, navigationDraftKey, rewindState, t]);
+
+  const canRewindSession = Boolean(
+    view
+    && adapter.previewRewind
+    && adapter.rewindSession
+    && !readOnlySession
+    && !historicalTargetUnavailable
+    && !view.snapshot.value.header.subagent
+    && !view.snapshot.value.ended
+    && !view.summary.archived
+    && view.status === 'idle'
+    && !compactingSessions.has(view.summary.id),
+  );
+  const rewindDisabledReason = !view ? undefined
+    : view.status !== 'idle' ? t('ai.workspace.rewind.disabledRunning')
+    : compactingSessions.has(view.summary.id) ? t('ai.workspace.rewind.disabledBusy')
+    : undefined;
+
   const waitingForNetworkSessionId = view?.status === 'waiting' && view.statusReason === 'waitingForNetwork'
     ? view.summary.id
     : null;
@@ -3269,6 +3434,19 @@ export function useAiSessionController({
     wakeRetry,
     compacting: view?.summary.id !== undefined && compactingSessions.has(view.summary.id),
     compactSession,
+    messageRewind: {
+      canRewind: canRewindSession,
+      disabledReason: rewindDisabledReason,
+      open: rewindState.open,
+      loading: rewindState.loading,
+      submitting: rewindState.submitting,
+      error: rewindState.error,
+      preview: rewindState.preview,
+      hasCurrentDraft: composer.draft.trim().length > 0 || Boolean(imageDraft.draft?.images?.length),
+      requestRewind,
+      cancelRewind,
+      confirmRewind,
+    },
     retryModel: (turnId) => {
       const current = viewRef.current;
       const recovery = current && latestFailureRecovery(current);

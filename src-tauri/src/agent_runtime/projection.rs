@@ -43,6 +43,7 @@ pub(crate) struct AgentTaskProjection {
 }
 
 pub(crate) fn derive_task(events: &[AgentSessionEvent]) -> AgentTaskProjection {
+    let mask = super::active_event_mask(events);
     let mut projection = AgentTaskProjection {
         task_id: None,
         goal: None,
@@ -54,7 +55,10 @@ pub(crate) fn derive_task(events: &[AgentSessionEvent]) -> AgentTaskProjection {
         fleet: None,
         evidence: Vec::new(),
     };
-    for event in events {
+    for (index, event) in events.iter().enumerate() {
+        if !mask[index] {
+            continue;
+        }
         match &event.payload {
             AgentSessionEventPayload::SessionResumed {}
             | AgentSessionEventPayload::SubagentRecoveryStarted { .. } => {

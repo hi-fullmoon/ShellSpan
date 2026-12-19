@@ -634,6 +634,8 @@ pub fn run() {
             agent_runtime::agent_runtime_fleet_resume,
             agent_runtime::agent_runtime_fleet_abort,
             agent_runtime::agent_runtime_fleet_reconcile,
+            agent_runtime::agent_runtime_preview_session_rewind,
+            agent_runtime::agent_runtime_rewind_session,
             agent_runtime::agent_runtime_compact_session,
             agent_runtime::agent_runtime_followup,
             agent_runtime::agent_runtime_submit_images,

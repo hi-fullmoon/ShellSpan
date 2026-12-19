@@ -1,0 +1,131 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { initI18n } from '@/locales';
+import { useAppStore } from '@/stores/appStore';
+import type { AgentSessionRewindPreview } from '@/types/agent-session';
+import { AiSessionRewindDialog } from '../workspace/ai-session-rewind-dialog';
+import { AiConversation } from '../workspace/ai-conversation';
+import { AiMessageRewindContext } from '../workspace/ai-conversation-node-seat';
+import type { AiUserMessageNode } from '@/lib/ai/conversation-node';
+
+afterEach(cleanup);
+
+const basePreview: AgentSessionRewindPreview = {
+  targetMessageId: 'msg-2',
+  targetMessageSeq: 12,
+  keepThroughSeq: 9,
+  targetTurnId: 'turn-2',
+  removedTurnCount: 2,
+  removedUserMessageCount: 2,
+  crossesCompaction: false,
+  restorableDraft: { content: 'restart nginx' },
+  unrevertedSideEffects: [],
+  activeSubagentCount: 0,
+  fileChanges: [],
+};
+
+it.each(['zh-CN', 'en-US'] as const)('renders rewind dialog with side-effect alert, no footer divider, and triggers confirm in %s', async (locale) => {
+  useAppStore.setState({ locale });
+  await initI18n(locale);
+  const onCancel = vi.fn();
+  const onConfirm = vi.fn();
+  const preview: AgentSessionRewindPreview = {
+    ...basePreview,
+    crossesCompaction: true,
+    unrevertedSideEffects: [
+      {
+        callId: 'call-1',
+        toolName: 'execute_command',
+        summary: 'systemctl restart nginx',
+        effect: 'stateChange',
+        targetLabel: 'prod-web-1',
+      },
+    ],
+  };
+
+  render(
+    <AiSessionRewindDialog
+      open
+      loading={false}
+      submitting={false}
+      error={null}
+      preview={preview}
+      hasCurrentDraft
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    />,
+  );
+
+  const dialog = screen.getByTestId('ai-session-rewind-dialog');
+  expect(dialog).toHaveTextContent(locale === 'zh-CN' ? '撤回对话' : 'Rewind conversation');
+  expect(dialog).toHaveTextContent(locale === 'zh-CN' ? '上下文压缩点' : 'compaction boundary');
+  expect(dialog).toHaveTextContent(locale === 'zh-CN' ? '尚未发送的草稿' : 'unsent draft');
+  expect(screen.getByTestId('ai-rewind-side-effects-alert')).toBeInTheDocument();
+
+  // Footer must not add a top border divider per AGENTS.md, and ScrollArea must participate in flex height contraction.
+  const footer = dialog.querySelector('[data-slot="dialog-footer"]');
+  expect(footer?.className).not.toContain('border-t');
+  const scrollArea = dialog.querySelector('[data-slot="scroll-area"]');
+  expect(scrollArea?.className).toContain('flex-1');
+  expect(scrollArea?.className).toContain('min-h-0');
+  expect(scrollArea?.parentElement?.className).toContain('flex-col');
+  expect(scrollArea?.parentElement?.className).toContain('min-h-0');
+
+  // Expand side-effect details.
+  fireEvent.click(screen.getByText(locale === 'zh-CN' ? '查看操作明细（1）' : 'Show details (1)'));
+  expect(dialog).toHaveTextContent('systemctl restart nginx');
+  expect(dialog).toHaveTextContent('prod-web-1');
+
+  const confirmBtn = screen.getByRole('button', { name: locale === 'zh-CN' ? '撤回对话' : 'Rewind conversation' });
+  expect(confirmBtn.querySelector('svg')).toBeNull();
+  fireEvent.click(confirmBtn);
+  expect(onConfirm).toHaveBeenCalledWith(false);
+});
+
+it('shows rewind button on committed user messages, hides on steer messages, and disables when running', async () => {
+  useAppStore.setState({ locale: 'en-US' });
+  await initI18n('en-US');
+  const onRequestRewind = vi.fn();
+  const committed: AiUserMessageNode = {
+    kind: 'userMessage',
+    key: 'user:m1',
+    sourceKind: 'agent',
+    sessionId: 'sess-1',
+    turnId: 'turn-1',
+    stepId: 'step-1',
+    firstSeq: 1,
+    lastSeq: 1,
+    timestamp: '2026-12-19T10:00:00.000Z',
+    messageId: 'm1',
+    content: 'hello',
+    delivery: 'committed',
+  };
+  const steer: AiUserMessageNode = {
+    ...committed,
+    key: 'user:m2',
+    messageId: 'm2',
+    inputKind: 'steer',
+  };
+
+  const { container, rerender } = render(
+    <AiMessageRewindContext.Provider value={{ enabled: true, onRequestRewind }}>
+      <AiConversation nodes={[committed, steer]} status="idle" throughSeq={2} />
+    </AiMessageRewindContext.Provider>,
+  );
+
+  const buttons = container.querySelectorAll('[data-ai-message-rewind]');
+  expect(buttons).toHaveLength(1);
+  expect(buttons[0]).not.toHaveAttribute('title');
+  expect(buttons[0]).toHaveAttribute('aria-label', 'Revert to before this message');
+  fireEvent.click(buttons[0]);
+  expect(onRequestRewind).toHaveBeenCalledWith(committed);
+
+  rerender(
+    <AiMessageRewindContext.Provider value={{ enabled: false, disabledReason: 'Stop first', onRequestRewind }}>
+      <AiConversation nodes={[committed]} status="running" throughSeq={2} />
+    </AiMessageRewindContext.Provider>,
+  );
+  const disabledBtn = container.querySelector('[data-ai-message-rewind]');
+  expect(disabledBtn).toBeDisabled();
+  expect(disabledBtn).toHaveAttribute('aria-label', 'Stop first');
+});

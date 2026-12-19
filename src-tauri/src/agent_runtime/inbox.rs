@@ -15,9 +15,13 @@ pub(crate) struct AgentInbox {
 
 impl AgentInbox {
     pub(crate) fn replay(events: &[AgentSessionEvent]) -> Result<Self, String> {
+        let mask = super::active_event_mask(events);
         let mut inbox = Self::default();
         let mut failed = false;
-        for event in events {
+        for (index, event) in events.iter().enumerate() {
+            if !mask[index] {
+                continue;
+            }
             match &event.payload {
                 AgentSessionEventPayload::SessionEnded { status, .. } => {
                     failed = *status == super::AgentSessionStatus::Failed;

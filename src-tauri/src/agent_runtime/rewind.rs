@@ -1,0 +1,384 @@
+use std::collections::{HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+
+use super::{
+    AgentMessageSourceKind, AgentRewindFileRollbackSummary, AgentSessionEffect, AgentSessionEvent,
+    AgentSessionEventPayload, AgentSessionSnapshot,
+};
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AgentSessionRewindDraft {
+    pub(crate) content: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) images: Vec<super::images::ImageRef>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AgentRewindSideEffect {
+    pub(crate) call_id: String,
+    pub(crate) tool_name: String,
+    pub(crate) summary: String,
+    pub(crate) effect: AgentSessionEffect,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) target_label: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AgentRewindFileChange {
+    pub(crate) checkpoint_id: String,
+    pub(crate) target_kind: String,
+    pub(crate) target_id: String,
+    pub(crate) target_path: String,
+    pub(crate) original_exists: bool,
+    pub(crate) has_conflict: bool,
+    pub(crate) edit_count: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AgentSessionRewindPreview {
+    pub(crate) target_message_id: String,
+    pub(crate) target_message_seq: u64,
+    pub(crate) keep_through_seq: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) target_turn_id: Option<String>,
+    pub(crate) removed_turn_count: u32,
+    pub(crate) removed_user_message_count: u32,
+    pub(crate) crosses_compaction: bool,
+    pub(crate) restorable_draft: AgentSessionRewindDraft,
+    #[serde(default)]
+    pub(crate) unreverted_side_effects: Vec<AgentRewindSideEffect>,
+    pub(crate) active_subagent_count: u32,
+    #[serde(default)]
+    pub(crate) file_changes: Vec<AgentRewindFileChange>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AgentSessionRewindResult {
+    pub(crate) snapshot: AgentSessionSnapshot,
+    pub(crate) rewind_id: String,
+    pub(crate) restored_draft: AgentSessionRewindDraft,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) file_rollback: Option<AgentRewindFileRollbackSummary>,
+    #[serde(default)]
+    pub(crate) skipped_conflict_paths: Vec<String>,
+}
+
+/// Session-level configuration events survive conversation rewinds so the user's
+/// selected model, permission mode, workspace root, rename, and terminal binding
+/// are never rolled back unexpectedly.
+pub(crate) fn is_rewind_preserved_config_event(payload: &AgentSessionEventPayload) -> bool {
+    matches!(
+        payload,
+        AgentSessionEventPayload::SessionCreated { .. }
+            | AgentSessionEventPayload::AgentCreated { .. }
+            | AgentSessionEventPayload::SessionModelSelected { .. }
+            | AgentSessionEventPayload::SessionPermissionChanged { .. }
+            | AgentSessionEventPayload::SessionExecutionSurfaceChanged { .. }
+            | AgentSessionEventPayload::SessionProjectRootBound { .. }
+            | AgentSessionEventPayload::SessionTerminalReconnected { .. }
+            | AgentSessionEventPayload::SessionRenamed { .. }
+            | AgentSessionEventPayload::SessionRewound { .. }
+    )
+}
+
+/// Compute a boolean mask over the append-only raw event slice.
+/// Events masked `false` remain in durable storage for auditability, while
+/// surface, task, inbox, compaction, and chat projections skip them.
+pub(crate) fn active_event_mask(events: &[AgentSessionEvent]) -> Vec<bool> {
+    let mut mask = vec![true; events.len()];
+    for (index, event) in events.iter().enumerate() {
+        if let AgentSessionEventPayload::SessionRewound {
+            keep_through_seq, ..
+        } = &event.payload
+        {
+            for (prior_index, prior) in events[..index].iter().enumerate() {
+                if prior.seq > *keep_through_seq
+                    && !is_rewind_preserved_config_event(&prior.payload)
+                {
+                    mask[prior_index] = false;
+                }
+            }
+        }
+    }
+    mask
+}
+
+/// Materialize the effective timeline in original sequence order while preserving
+/// session-level configuration events and `session/rewound` generation barriers.
+pub(crate) fn effective_events(events: &[AgentSessionEvent]) -> Vec<AgentSessionEvent> {
+    let mask = active_event_mask(events);
+    events
+        .iter()
+        .enumerate()
+        .filter_map(|(index, event)| mask[index].then(|| event.clone()))
+        .collect()
+}
+
+pub(crate) fn max_surface_generation(events: &[AgentSessionEvent]) -> u64 {
+    events
+        .iter()
+        .fold(0_u64, |max_gen, event| match &event.payload {
+            AgentSessionEventPayload::CompactionSummary {
+                surface_generation, ..
+            }
+            | AgentSessionEventPayload::SessionRewound {
+                surface_generation, ..
+            } => max_gen.max(*surface_generation),
+            _ => max_gen,
+        })
+}
+
+pub(crate) fn build_rewind_preview(
+    events: &[AgentSessionEvent],
+    target_message_id: &str,
+) -> Result<AgentSessionRewindPreview, String> {
+    let mask = active_event_mask(events);
+    let active_events: Vec<&AgentSessionEvent> = events
+        .iter()
+        .enumerate()
+        .filter_map(|(index, event)| mask[index].then_some(event))
+        .collect();
+
+    let (target_pos, target_event, target_message) = active_events
+        .iter()
+        .enumerate()
+        .find_map(|(pos, event)| match &event.payload {
+            AgentSessionEventPayload::UserMessage { message }
+                if message.message_id == target_message_id =>
+            {
+                Some((pos, *event, message))
+            }
+            _ => None,
+        })
+        .ok_or_else(|| {
+            "REWIND_TARGET_NOT_FOUND: target user message is not in the active timeline".to_string()
+        })?;
+
+    if target_message.source.kind != AgentMessageSourceKind::User {
+        return Err("REWIND_INVALID_TARGET: only user messages can be rewound".into());
+    }
+
+    // Reject mid-turn steer messages: rewinding must start cleanly at a turn boundary.
+    if is_mid_turn_steer(&active_events, target_pos, target_event) {
+        return Err(
+            "REWIND_INVALID_TARGET: mid-turn steering messages cannot be used as a rewind boundary"
+                .into(),
+        );
+    }
+
+    // Exclude the target turn's start, its user message, its input claims,
+    // its inbox enqueue/claim entries, and any immediately preceding
+    // `agent/status: running` transition so rewinding lands cleanly on an idle boundary.
+    let target_turn_id = target_event.turn_id.clone();
+    let mut boundary_seq = target_event.seq;
+    if let Some(turn_id) = target_turn_id.as_deref() {
+        if let Some(turn_start) = active_events.iter().take(target_pos + 1).find(|event| {
+            matches!(event.payload, AgentSessionEventPayload::TurnStart)
+                && event.turn_id.as_deref() == Some(turn_id)
+        }) {
+            boundary_seq = boundary_seq.min(turn_start.seq);
+        }
+    }
+    for event in active_events.iter().take(target_pos + 1) {
+        let references_target = match &event.payload {
+            AgentSessionEventPayload::StepInputClaim {
+                turn_messages,
+                step_messages,
+                ..
+            } => turn_messages
+                .iter()
+                .chain(step_messages.iter())
+                .any(|msg| msg.message_id == target_message_id),
+            AgentSessionEventPayload::InboxSpliced { messages, .. } => messages
+                .iter()
+                .any(|msg| msg.message_id == target_message_id),
+            _ => false,
+        };
+        if references_target {
+            boundary_seq = boundary_seq.min(event.seq);
+        }
+    }
+
+    let mut keep_through_seq = 0_u64;
+    for event in active_events.iter().rev() {
+        if event.seq >= boundary_seq {
+            continue;
+        }
+        if matches!(
+            event.payload,
+            AgentSessionEventPayload::AgentStatus {
+                status: super::AgentSessionStatus::Running,
+                ..
+            }
+        ) {
+            continue;
+        }
+        keep_through_seq = event.seq;
+        break;
+    }
+
+    let removed_slice: Vec<&AgentSessionEvent> = active_events
+        .iter()
+        .copied()
+        .filter(|event| event.seq > keep_through_seq)
+        .collect();
+
+    let mut removed_turns = HashSet::<&str>::new();
+    let mut removed_user_message_count = 0_u32;
+    let mut crosses_compaction = false;
+    let mut active_subagents = HashSet::<&str>::new();
+    let mut calls = HashMap::<String, (String, AgentSessionEffect, Option<String>)>::new();
+    let mut unreverted_side_effects = Vec::new();
+    let mut seen_side_effects = HashSet::<String>::new();
+
+    for event in &removed_slice {
+        match &event.payload {
+            AgentSessionEventPayload::TurnStart => {
+                if let Some(turn_id) = event.turn_id.as_deref() {
+                    removed_turns.insert(turn_id);
+                }
+            }
+            AgentSessionEventPayload::UserMessage { message }
+                if message.source.kind == AgentMessageSourceKind::User =>
+            {
+                removed_user_message_count = removed_user_message_count.saturating_add(1);
+                if let Some(turn_id) = event.turn_id.as_deref() {
+                    removed_turns.insert(turn_id);
+                }
+            }
+            AgentSessionEventPayload::CompactionSummary { .. } => {
+                crosses_compaction = true;
+            }
+            AgentSessionEventPayload::SubagentDescriptor { descriptor_id, .. } => {
+                active_subagents.insert(descriptor_id.as_str());
+            }
+            AgentSessionEventPayload::ToolCall { call } => {
+                let target_label = call
+                    .target
+                    .as_ref()
+                    .and_then(|target| target.label.clone().or_else(|| target.host.clone()));
+                calls.insert(
+                    call.call_id.clone(),
+                    (
+                        call.name.clone(),
+                        call.effect.unwrap_or(AgentSessionEffect::Unknown),
+                        target_label,
+                    ),
+                );
+            }
+            AgentSessionEventPayload::ToolExecution { call_id, .. } => {
+                if let Some((tool_name, effect, target_label)) = calls.get(call_id) {
+                    if is_irreversible_effect(*effect) && seen_side_effects.insert(call_id.clone())
+                    {
+                        unreverted_side_effects.push(AgentRewindSideEffect {
+                            call_id: call_id.clone(),
+                            tool_name: tool_name.clone(),
+                            summary: tool_name.clone(),
+                            effect: *effect,
+                            target_label: target_label.clone(),
+                        });
+                    }
+                }
+            }
+            AgentSessionEventPayload::ToolResult {
+                call_id,
+                name,
+                summary,
+                ..
+            } => {
+                if let Some(existing) = unreverted_side_effects
+                    .iter_mut()
+                    .find(|item| item.call_id == *call_id)
+                {
+                    if !summary.trim().is_empty() {
+                        existing.summary = summary.clone();
+                    }
+                } else if let Some((_, effect, target_label)) = calls.get(call_id) {
+                    if is_irreversible_effect(*effect) && seen_side_effects.insert(call_id.clone())
+                    {
+                        unreverted_side_effects.push(AgentRewindSideEffect {
+                            call_id: call_id.clone(),
+                            tool_name: name.clone(),
+                            summary: if summary.trim().is_empty() {
+                                name.clone()
+                            } else {
+                                summary.clone()
+                            },
+                            effect: *effect,
+                            target_label: target_label.clone(),
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    Ok(AgentSessionRewindPreview {
+        target_message_id: target_message.message_id.clone(),
+        target_message_seq: target_event.seq,
+        keep_through_seq,
+        target_turn_id,
+        removed_turn_count: removed_turns.len() as u32,
+        removed_user_message_count: removed_user_message_count.max(1),
+        crosses_compaction,
+        restorable_draft: AgentSessionRewindDraft {
+            content: target_message.content.clone(),
+            images: target_message.images.clone(),
+        },
+        unreverted_side_effects,
+        active_subagent_count: active_subagents.len() as u32,
+        file_changes: Vec::new(),
+    })
+}
+
+fn is_mid_turn_steer(
+    active_events: &[&AgentSessionEvent],
+    target_pos: usize,
+    target_event: &AgentSessionEvent,
+) -> bool {
+    let Some(turn_id) = target_event.turn_id.as_deref() else {
+        return false;
+    };
+    let target_message_id = match &target_event.payload {
+        AgentSessionEventPayload::UserMessage { message } => message.message_id.as_str(),
+        _ => return false,
+    };
+    if active_events.iter().take(target_pos).any(|event| {
+        matches!(
+            &event.payload,
+            AgentSessionEventPayload::InboxItemSteered { item_id, .. } if item_id == target_message_id
+        )
+    }) {
+        return true;
+    }
+    // A second user message inside the same turn after an assistant output or
+    // another user message is also treated as mid-turn steering.
+    active_events.iter().take(target_pos).any(|event| {
+        event.turn_id.as_deref() == Some(turn_id)
+            && matches!(
+                &event.payload,
+                AgentSessionEventPayload::UserMessage { message }
+                    if message.source.kind == AgentMessageSourceKind::User
+            )
+    })
+}
+
+fn is_irreversible_effect(effect: AgentSessionEffect) -> bool {
+    matches!(
+        effect,
+        AgentSessionEffect::StateChange
+            | AgentSessionEffect::Destructive
+            | AgentSessionEffect::ExternalSideEffect
+            | AgentSessionEffect::Unknown
+    )
+}
+
+#[cfg(test)]
+include!("tests/rewind.rs");

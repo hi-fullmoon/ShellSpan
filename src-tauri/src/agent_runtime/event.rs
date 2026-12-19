@@ -20,10 +20,33 @@ pub(crate) struct AgentRequestBudget {
     pub(crate) input_measurement: Option<super::InputTokenMeasurement>,
 }
 
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum AgentRewindFileRollbackMode {
+    None,
+    Restored,
+    Partial,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AgentRewindFileRollbackSummary {
+    pub(crate) mode: AgentRewindFileRollbackMode,
+    pub(crate) restored_count: u32,
+    pub(crate) skipped_conflict_count: u32,
+    pub(crate) failed_count: u32,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct AgentPostCompactionContext {
     pub(crate) input_tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) before_input_tokens: Option<u64>,
     pub(crate) context_window: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) request_budget: Option<AgentRequestBudget>,
@@ -800,6 +823,21 @@ pub(crate) enum AgentSessionEventPayload {
     /// Explicit human continuation. The previous terminal events remain in history.
     #[serde(rename = "session/resumed")]
     SessionResumed {},
+    /// Logical append-only rewind marker preserving the raw audit log.
+    #[serde(rename = "session/rewound")]
+    SessionRewound {
+        rewind_id: String,
+        keep_through_seq: u64,
+        target_message_seq: u64,
+        target_message_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_turn_id: Option<String>,
+        surface_generation: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file_rollback: Option<AgentRewindFileRollbackSummary>,
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        unreverted_side_effect_count: u32,
+    },
     /// An explicit child recovery attempt; unlike root resume, budgets are retained.
     #[serde(rename = "subagent/recovery_started")]
     SubagentRecoveryStarted {

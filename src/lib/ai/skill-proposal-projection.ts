@@ -16,7 +16,7 @@ export function projectSkillProposals(
 export function createSkillProposalProjector(): (
   events: readonly AgentSessionEvent[],
 ) => readonly AgentSkillProposalView[] {
-  return createCommittedEventProjection(createSkillProposalProjection);
+  return createCommittedEventProjection(createSkillProposalProjection, { effectiveTimeline: true });
 }
 
 export function createSkillProposalProjection() {

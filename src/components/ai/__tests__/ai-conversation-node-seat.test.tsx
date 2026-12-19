@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AiConversationNodeList,
+  AiMessageRewindContext,
   aiAskConversationNodeRenderers,
   aiConversationNodeRenderers,
   type AiConversationNodeRendererMap,
@@ -1347,5 +1348,74 @@ describe('AiConversationNodeList', () => {
     expect(notices[0].textContent).not.toContain('terminal-93323d4c');
     expect(notices[1].textContent).toContain('已拒绝');
     expect(notices[1].textContent).toContain('运行命令 · remote-web-01');
+  });
+
+  it('uses unified compact 24px spacing and button sizing across user, assistant, and turn footer actions', () => {
+    const projectedTail = projectAgentChatNodes(agentSessionEventFixture)
+      .find((node): node is AiConversationNodeOf<'turnTail'> => node.kind === 'turnTail');
+    expect(projectedTail).toBeDefined();
+    if (!projectedTail) return;
+
+    const userNode: AiConversationNodeOf<'userMessage'> = {
+      kind: 'userMessage',
+      key: 'user:actions-spacing',
+      sourceKind: 'agent',
+      sessionId: 'session-1',
+      turnId: 'turn-1',
+      stepId: null,
+      firstSeq: 1,
+      lastSeq: 1,
+      timestamp: '2026-12-19T11:53:00Z',
+      messageId: 'msg-user-1',
+      content: '快速写一个简单的todo应用',
+      delivery: 'committed',
+    };
+    const assistantNode: AiConversationNodeOf<'assistantMessage'> = {
+      kind: 'assistantMessage',
+      key: 'assistant:actions-spacing',
+      sourceKind: 'agent',
+      sessionId: 'session-1',
+      turnId: 'turn-1',
+      stepId: null,
+      firstSeq: 2,
+      lastSeq: 2,
+      timestamp: '2026-12-19T11:54:00Z',
+      messageId: 'msg-assistant-1',
+      requestId: 'req-1',
+      state: 'completed',
+      hasTurnTail: false,
+      blocks: [{ type: 'text', text: 'Done.' }],
+    };
+    const tailNode: AiConversationNodeOf<'turnTail'> = {
+      ...projectedTail,
+      summaryText: 'Summary',
+    };
+
+    const { container } = render(
+      <AiMessageRewindContext.Provider value={{ enabled: true, onRequestRewind: vi.fn() }}>
+        <AiConversationNodeList nodes={[userNode, assistantNode, tailNode]} />
+      </AiMessageRewindContext.Provider>,
+    );
+
+    const userActions = container.querySelector('.ai-message-user .ai-message-actions') as HTMLElement;
+    expect(userActions).toHaveClass('h-6', 'gap-1');
+    expect(userActions.querySelector('time')).toHaveClass('mr-1');
+    const userButtons = within(userActions).getAllByRole('button');
+    expect(userButtons).toHaveLength(2);
+    for (const button of userButtons) {
+      expect(button).toHaveClass('size-6');
+    }
+
+    const assistantActions = container.querySelector('.ai-assistant-actions') as HTMLElement;
+    expect(assistantActions).toHaveClass('h-6', 'gap-1', '-ml-1');
+    expect(assistantActions.querySelector('time')).toHaveClass('ml-1');
+    expect(within(assistantActions).getByRole('button')).toHaveClass('size-6');
+
+    const footerActions = container.querySelector('.ai-turn-stats') as HTMLElement;
+    expect(footerActions).toHaveClass('min-h-6', 'gap-x-1');
+    expect(footerActions.querySelector('.ai-message-action')).toHaveClass('size-6');
+    for (const trigger of footerActions.querySelectorAll('button[aria-haspopup="dialog"]')) {
+      expect(trigger).toHaveClass('h-6', 'px-[5px]');
+    }
   });
 });

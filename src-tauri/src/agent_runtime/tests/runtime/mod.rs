@@ -5844,6 +5844,12 @@ async fn manual_compact_session_compacts_completed_turns_and_rejects_empty_or_ar
         completed_end.expect("completed manual compaction should include post_compaction_context");
     assert!(post_context.context_window > 0);
     assert!(post_context.input_tokens > 0);
+    assert!(
+        post_context
+            .before_input_tokens
+            .is_some_and(|before| before > 0),
+        "completed compaction should record pre-compaction estimated input tokens"
+    );
     assert!(post_context.request_budget.is_some());
     assert!(post_context.system_tokens.is_some());
     assert!(post_context.tool_schema_tokens.is_some());

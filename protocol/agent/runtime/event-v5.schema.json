@@ -51,6 +51,7 @@
         "session/terminal_reconnected",
         "session/project_root_bound",
         "session/renamed",
+        "session/rewound",
         "step/input_claim",
         "file_reference/scope_bound",
         "skill/catalog_observed",
@@ -1804,6 +1805,94 @@
       "if": {
         "properties": {
           "type": {
+            "const": "session/rewound"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "rewindId",
+              "keepThroughSeq",
+              "targetMessageSeq",
+              "targetMessageId",
+              "surfaceGeneration"
+            ],
+            "properties": {
+              "rewindId": {
+                "$ref": "#/$defs/identifier"
+              },
+              "keepThroughSeq": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "targetMessageSeq": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "targetMessageId": {
+                "$ref": "#/$defs/identifier"
+              },
+              "targetTurnId": {
+                "$ref": "#/$defs/identifier"
+              },
+              "surfaceGeneration": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "fileRollback": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "mode",
+                  "restoredCount",
+                  "skippedConflictCount",
+                  "failedCount"
+                ],
+                "properties": {
+                  "mode": {
+                    "enum": [
+                      "none",
+                      "restored",
+                      "partial"
+                    ]
+                  },
+                  "restoredCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "skippedConflictCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "failedCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "unrevertedSideEffectCount": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
             "const": "step/input_claim"
           }
         },
@@ -3129,6 +3218,10 @@
                 ],
                 "properties": {
                   "inputTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "beforeInputTokens": {
                     "type": "integer",
                     "minimum": 0
                   },

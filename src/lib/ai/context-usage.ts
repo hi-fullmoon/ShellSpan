@@ -1,11 +1,13 @@
 import type { AgentSessionEvent } from '@/types/agent-session';
 import type { AiContextUsage } from './session-adapter';
+import { selectEffectiveEvents } from './effective-events';
 
 const validCount = (value: number | undefined): value is number =>
   value !== undefined && Number.isFinite(value) && value >= 0;
 
 /** Replay one session's committed accounting; estimates never replace a confirmed input. */
 export function projectContextUsage(events: readonly AgentSessionEvent[]): AiContextUsage | undefined {
+  const effective = selectEffectiveEvents(events);
   let generation = -1;
   let contextWindow: number | undefined;
   let estimatedTokens: number | undefined;
@@ -31,7 +33,12 @@ export function projectContextUsage(events: readonly AgentSessionEvent[]): AiCon
       nextBudget.compactionTargetTokens].every(value => validCount(value) && Number.isSafeInteger(value) && value > 0)
       ? nextBudget : undefined;
 
-  for (const event of events) {
+  for (const event of effective) {
+    if (event.type === 'session/rewound') {
+      advance(event.data.surfaceGeneration);
+      afterCompaction = false;
+      continue;
+    }
     if (event.type === 'compaction/summary'
       || (event.type === 'compaction/end' && event.data.status === 'completed')) {
       advance(event.data.surfaceGeneration);

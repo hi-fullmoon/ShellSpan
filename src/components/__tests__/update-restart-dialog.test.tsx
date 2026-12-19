@@ -90,4 +90,33 @@ describe('UpdateRestartDialog', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onLater).toHaveBeenCalledTimes(1);
   });
+
+  it('groups active warnings in one subtle alert with scrollable body and no header/footer dividers', () => {
+    render(
+      <UpdateRestartDialog
+        open
+        version="3.11.0"
+        hasActiveSessions
+        activeTransferCount={2}
+        activePortForwardCount={1}
+        downloadProgress={72}
+        onInstallNow={vi.fn()}
+        onLater={vi.fn()}
+      />,
+    );
+
+    const dialog = screen.getByRole('dialog');
+    const header = dialog.querySelector('[data-slot="dialog-header"]');
+    const footer = dialog.querySelector('[data-slot="dialog-footer"]');
+    const scrollArea = dialog.querySelector('[data-slot="scroll-area"]');
+    expect(header?.className).not.toContain('border-b');
+    expect(footer?.className).not.toContain('border-t');
+    expect(footer?.className).toContain('flex-row');
+    expect(scrollArea?.className).toContain('flex-1');
+    expect(scrollArea?.parentElement?.className).toContain('flex-col');
+    expect(screen.getAllByTestId('update-restart-impact-alert')).toHaveLength(1);
+    expect(screen.getByText('update.restartDialog.activeSessionWarning')).toBeInTheDocument();
+    expect(screen.getByText('update.restartDialog.activeTransferWarning')).toBeInTheDocument();
+    expect(screen.getByText('update.restartDialog.activePortForwardWarning')).toBeInTheDocument();
+  });
 });

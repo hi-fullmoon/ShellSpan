@@ -2692,6 +2692,68 @@ impl AgentRuntime {
         self.sessions.resume(session_id)
     }
 
+    pub(crate) fn preview_session_rewind(
+        &self,
+        session_id: &str,
+        target_message_id: &str,
+    ) -> Result<super::AgentSessionRewindPreview, String> {
+        self.sessions.preview_rewind(session_id, target_message_id)
+    }
+
+    pub(crate) fn rewind_session(
+        &self,
+        session_id: &str,
+        target_message_id: &str,
+        _rollback_files: bool,
+    ) -> Result<super::AgentSessionRewindResult, String> {
+        let _terminal_gate = self
+            .terminal_submission_gate
+            .lock()
+            .map_err(|_| "TERMINAL_ADMISSION_UNAVAILABLE")?;
+        self.require_session_not_stopping(session_id)?;
+        if self.is_session_compacting(session_id)? {
+            return Err(
+                "REWIND_REQUIRES_IDLE_SESSION: wait for context compaction to finish before rewinding"
+                    .into(),
+            );
+        }
+        if self.is_session_restoring_checkpoint(session_id)? {
+            return Err(
+                "REWIND_REQUIRES_IDLE_SESSION: wait for file rollback to finish before rewinding"
+                    .into(),
+            );
+        }
+        let snapshot = self.sessions.snapshot(session_id)?;
+        if snapshot.archived || snapshot.ended || snapshot.header.subagent.is_some() {
+            return Err(
+                "REWIND_REQUIRES_IDLE_SESSION: only an active idle root session can be rewound"
+                    .into(),
+            );
+        }
+        if snapshot.status != super::AgentSessionStatus::Idle {
+            return Err(
+                "REWIND_REQUIRES_IDLE_SESSION: wait for the current run to finish before rewinding"
+                    .into(),
+            );
+        }
+        let _driver_lease = if let Some(entry) = self.agents.get(session_id)? {
+            if entry.phase()? != AgentLifecyclePhase::Idle
+                || entry.scope()?.is_some()
+                || !entry.try_acquire_driver()?
+            {
+                return Err(
+                    "REWIND_REQUIRES_IDLE_SESSION: wait for the current run to finish before rewinding"
+                        .into(),
+                );
+            }
+            Some(ActiveDriverLease(Arc::clone(&entry)))
+        } else {
+            None
+        };
+        self.sessions
+            .rewind(session_id, target_message_id, None, Vec::new())
+    }
+
     pub(crate) async fn compact_session(
         &self,
         session_id: &str,

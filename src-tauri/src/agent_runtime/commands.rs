@@ -1303,6 +1303,33 @@ pub(crate) fn agent_runtime_fleet_reconcile(
 }
 
 #[tauri::command]
+pub(crate) fn agent_runtime_preview_session_rewind(
+    app: AppHandle,
+    runtime: State<'_, AgentRuntime>,
+    session_id: String,
+    target_message_id: String,
+) -> Result<super::AgentSessionRewindPreview, String> {
+    configure_runtime(&app, &runtime)?;
+    runtime.preview_session_rewind(&session_id, &target_message_id)
+}
+
+#[tauri::command]
+pub(crate) fn agent_runtime_rewind_session(
+    app: AppHandle,
+    runtime: State<'_, AgentRuntime>,
+    session_id: String,
+    target_message_id: String,
+    rollback_files: Option<bool>,
+) -> Result<super::AgentSessionRewindResult, String> {
+    configure_runtime(&app, &runtime)?;
+    runtime.rewind_session(
+        &session_id,
+        &target_message_id,
+        rollback_files.unwrap_or(false),
+    )
+}
+
+#[tauri::command]
 pub(crate) async fn agent_runtime_compact_session(
     app: AppHandle,
     runtime: State<'_, AgentRuntime>,

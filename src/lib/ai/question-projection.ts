@@ -12,7 +12,7 @@ export function projectQuestions(
 }
 
 export function createQuestionProjector(): (events: readonly AgentSessionEvent[]) => readonly AgentQuestionView[] {
-  return createCommittedEventProjection(createQuestionProjection);
+  return createCommittedEventProjection(createQuestionProjection, { effectiveTimeline: true });
 }
 
 export function createQuestionProjection() {

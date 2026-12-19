@@ -14,8 +14,61 @@ export interface AgentRequestBudget {
   };
 }
 
+export interface AgentRewindFileRollbackSummary {
+  readonly mode: 'none' | 'restored' | 'partial';
+  readonly restoredCount: number;
+  readonly skippedConflictCount: number;
+  readonly failedCount: number;
+}
+
+export interface AgentRewindSideEffect {
+  readonly callId: string;
+  readonly toolName: string;
+  readonly summary: string;
+  readonly effect: AgentSessionEffect;
+  readonly targetLabel?: string;
+}
+
+export interface AgentRewindFileChange {
+  readonly checkpointId: string;
+  readonly targetKind: string;
+  readonly targetId: string;
+  readonly targetPath: string;
+  readonly originalExists: boolean;
+  readonly hasConflict: boolean;
+  readonly editCount: number;
+}
+
+export interface AgentSessionRewindDraft {
+  readonly content: string;
+  readonly images?: readonly import('./agent-image').AgentImageRef[];
+}
+
+export interface AgentSessionRewindPreview {
+  readonly targetMessageId: string;
+  readonly targetMessageSeq: number;
+  readonly keepThroughSeq: number;
+  readonly targetTurnId?: string;
+  readonly removedTurnCount: number;
+  readonly removedUserMessageCount: number;
+  readonly crossesCompaction: boolean;
+  readonly restorableDraft: AgentSessionRewindDraft;
+  readonly unrevertedSideEffects: readonly AgentRewindSideEffect[];
+  readonly activeSubagentCount: number;
+  readonly fileChanges: readonly AgentRewindFileChange[];
+}
+
+export interface AgentSessionRewindResult {
+  readonly snapshot: AgentSessionSnapshot;
+  readonly rewindId: string;
+  readonly restoredDraft: AgentSessionRewindDraft;
+  readonly fileRollback?: AgentRewindFileRollbackSummary;
+  readonly skippedConflictPaths: readonly string[];
+}
+
 export interface AgentPostCompactionContext {
   readonly inputTokens: number;
+  readonly beforeInputTokens?: number;
   readonly contextWindow: number;
   readonly requestBudget?: AgentRequestBudget;
   readonly systemTokens?: number;
@@ -491,6 +544,16 @@ export type AgentSessionEvent =
       title: string;
       previousRevision: number;
       clientOperationId: string;
+    }>
+  | AgentSessionEventWithData<'session/rewound', {
+      rewindId: string;
+      keepThroughSeq: number;
+      targetMessageSeq: number;
+      targetMessageId: string;
+      targetTurnId?: string;
+      surfaceGeneration: number;
+      fileRollback?: AgentRewindFileRollbackSummary;
+      unrevertedSideEffectCount?: number;
     }>
   | AgentSessionEventWithoutData<'turn/start'>
   | AgentSessionEventWithData<'turn/end', { reason: string }>

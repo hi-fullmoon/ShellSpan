@@ -881,14 +881,14 @@ export const MessageActions: React.FC<{
   return (
     <div
       className={cn(
-        'ai-message-actions isolate flex h-7 items-center gap-2',
+        'ai-message-actions isolate flex h-6 items-center gap-1',
         align === 'end' && 'justify-end',
         className,
       )}
       data-align={align}
       data-actions-reveal={reveal}
     >
-      {align === 'end' && time && <time className="whitespace-nowrap px-0.5" dateTime={timestamp}>{time}</time>}
+      {align === 'end' && time && <time className="mr-1 whitespace-nowrap px-0.5" dateTime={timestamp}>{time}</time>}
       {text && <Tooltip>
         <TooltipTrigger
           render={(
@@ -896,7 +896,7 @@ export const MessageActions: React.FC<{
               type="button"
               variant="ghost"
               size="icon-sm"
-              className={cn('ai-message-action grid size-7 place-items-center p-0', actionClassName)}
+              className={cn('ai-message-action grid size-6 place-items-center p-0', actionClassName)}
               aria-label={copied ? t('common.copied') : t('common.copy')}
               onClick={() => { void copy(text); }}
             />
@@ -907,7 +907,7 @@ export const MessageActions: React.FC<{
         <TooltipContent>{copied ? t('common.copied') : t('common.copy')}</TooltipContent>
       </Tooltip>}
       {children}
-      {align === 'start' && time && <time className="whitespace-nowrap px-0.5" dateTime={timestamp}>{time}</time>}
+      {align === 'start' && time && <time className="ml-1 whitespace-nowrap px-0.5" dateTime={timestamp}>{time}</time>}
       <span className="sr-only" aria-live="polite">
         {copied ? t('common.copied') : ''}
       </span>

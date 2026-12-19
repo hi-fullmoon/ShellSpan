@@ -47,3 +47,53 @@ it('does not infer fast durations from legacy atomic compaction events', () => {
   });
   expect(compactions(projectAgentChatNodes(events))).toEqual([]);
 });
+
+it('projects pre- and post-compaction estimated token counts only on completed compactions with both values', () => {
+  const events: AgentSessionEvent[] = traces.completed.map(event => event.type === 'compaction/end'
+    ? {
+        ...event,
+        data: {
+          ...event.data,
+          postCompactionContext: {
+            inputTokens: 24_200,
+            beforeInputTokens: 180_400,
+            contextWindow: 200_000,
+          },
+        },
+      }
+    : event);
+  const [completed] = compactions(projectAgentChatNodes(events));
+  expect(completed).toMatchObject({
+    state: 'completed',
+    beforeInputTokens: 180_400,
+    afterInputTokens: 24_200,
+  });
+
+  // Historical completed events without beforeInputTokens omit token range fields.
+  const withoutBefore: AgentSessionEvent[] = traces.completed.map(event => event.type === 'compaction/end'
+    ? {
+        ...event,
+        data: {
+          ...event.data,
+          postCompactionContext: { inputTokens: 24_200, contextWindow: 200_000 },
+        },
+      }
+    : event);
+  const [legacy] = compactions(projectAgentChatNodes(withoutBefore));
+  expect(legacy.beforeInputTokens).toBeUndefined();
+  expect(legacy.afterInputTokens).toBeUndefined();
+
+  // Failed compactions must not project a token range even if malformed data carried one.
+  const failedEvents: AgentSessionEvent[] = traces.failed.map(event => event.type === 'compaction/end'
+    ? {
+        ...event,
+        data: {
+          ...event.data,
+          postCompactionContext: { inputTokens: 24_200, beforeInputTokens: 180_400, contextWindow: 200_000 },
+        },
+      }
+    : event);
+  const [failed] = compactions(projectAgentChatNodes(failedEvents));
+  expect(failed.beforeInputTokens).toBeUndefined();
+  expect(failed.afterInputTokens).toBeUndefined();
+});

@@ -48,12 +48,29 @@ pub(crate) struct AgentSurfaceSnapshot {
 }
 
 pub(crate) fn derive_surface(events: &[AgentSessionEvent]) -> Result<AgentSurfaceSnapshot, String> {
+    let mask = super::active_event_mask(events);
     let mut generation = 0_u64;
     let mut replaced_through_seq = None;
     let mut replacement = None;
     let mut pending_summary = None;
 
-    for event in events {
+    for (index, event) in events.iter().enumerate() {
+        if let AgentSessionEventPayload::SessionRewound {
+            surface_generation, ..
+        } = &event.payload
+        {
+            if *surface_generation <= generation {
+                return Err("Agent rewind surface generation did not advance".into());
+            }
+            generation = *surface_generation;
+            replaced_through_seq = None;
+            replacement = None;
+            pending_summary = None;
+            continue;
+        }
+        if !mask[index] {
+            continue;
+        }
         match &event.payload {
             AgentSessionEventPayload::CompactionSummary {
                 summary,
@@ -73,6 +90,7 @@ pub(crate) fn derive_surface(events: &[AgentSessionEvent]) -> Result<AgentSurfac
                 }
                 let replaced_event = usize::try_from(*through)
                     .ok()
+                    .filter(|index| mask.get(*index).copied().unwrap_or(false))
                     .and_then(|index| events.get(index));
                 if !replaced_event.is_some_and(|candidate| {
                     candidate.seq == *through && is_completed_compaction_boundary(candidate)
@@ -112,6 +130,7 @@ pub(crate) fn derive_surface(events: &[AgentSessionEvent]) -> Result<AgentSurfac
                     }
                     let replaced_event = usize::try_from(*through)
                         .ok()
+                        .filter(|index| mask.get(*index).copied().unwrap_or(false))
                         .and_then(|index| events.get(index));
                     if !replaced_event.is_some_and(|candidate| {
                         candidate.seq == *through && is_completed_compaction_boundary(candidate)
@@ -138,8 +157,9 @@ pub(crate) fn derive_surface(events: &[AgentSessionEvent]) -> Result<AgentSurfac
         messages.extend(
             events
                 .iter()
-                .filter(|event| event.seq <= through)
-                .filter_map(|event| {
+                .enumerate()
+                .filter(|(index, event)| mask[*index] && event.seq <= through)
+                .filter_map(|(_, event)| {
                     if let AgentSessionEventPayload::UserMessage { message } = &event.payload {
                         if !message.images.is_empty() {
                             return Some(AgentSurfaceMessage::UserImages {
@@ -154,11 +174,20 @@ pub(crate) fn derive_surface(events: &[AgentSessionEvent]) -> Result<AgentSurfac
                 }),
         );
         append_surface_events(
-            events.iter().filter(|event| event.seq > through),
+            events
+                .iter()
+                .enumerate()
+                .filter_map(|(index, event)| (mask[index] && event.seq > through).then_some(event)),
             &mut messages,
         );
     } else {
-        append_surface_events(events.iter(), &mut messages);
+        append_surface_events(
+            events
+                .iter()
+                .enumerate()
+                .filter_map(|(index, event)| mask[index].then_some(event)),
+            &mut messages,
+        );
     }
 
     Ok(AgentSurfaceSnapshot {
@@ -179,11 +208,12 @@ pub(crate) fn surface_messages_after(
     events: &[AgentSessionEvent],
     replaced_through_seq: u64,
 ) -> Vec<AgentSurfaceMessage> {
+    let mask = super::active_event_mask(events);
     let mut messages = Vec::new();
     append_surface_events(
-        events
-            .iter()
-            .filter(|event| event.seq > replaced_through_seq),
+        events.iter().enumerate().filter_map(|(index, event)| {
+            (mask[index] && event.seq > replaced_through_seq).then_some(event)
+        }),
         &mut messages,
     );
     messages

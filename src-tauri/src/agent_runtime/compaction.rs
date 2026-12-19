@@ -649,7 +649,7 @@ impl AgentCompactionManager {
 
     pub(crate) fn checkpoint_context(&self, session_id: &str, reason: &str) -> Result<(), String> {
         let snapshot = self.sessions.snapshot(session_id)?;
-        let events = self.sessions.all_events(session_id)?;
+        let events = super::effective_events(&self.sessions.all_events(session_id)?);
         let boundary = events.last().map_or(0, |event| event.seq);
         let (turn_id, step_id) = events
             .iter()
@@ -710,7 +710,7 @@ impl AgentCompactionManager {
     ) -> Result<AgentArtifactMetadata, String> {
         ensure_not_cancelled(cancellation)?;
         let snapshot = self.sessions.snapshot(session_id)?;
-        let events = self.sessions.all_events(session_id)?;
+        let events = super::effective_events(&self.sessions.all_events(session_id)?);
         let boundary = events
             .last()
             .ok_or("task checkpoint requires committed history")?
@@ -812,7 +812,7 @@ impl AgentCompactionManager {
         if !force && !budget.requires_compaction() {
             return Err("Model Surface is below the compaction threshold".into());
         }
-        let events = self.sessions.all_events(session_id)?;
+        let events = super::effective_events(&self.sessions.all_events(session_id)?);
         let preferred_boundary = select_complete_compaction_prefix(
             &events,
             snapshot.surface.replaced_through_seq,
@@ -1053,6 +1053,7 @@ impl AgentCompactionManager {
                 });
             super::AgentPostCompactionContext {
                 input_tokens: final_projection.input_tokens,
+                before_input_tokens: Some(budget.estimated_input_tokens),
                 context_window: budget.context_window,
                 request_budget,
                 system_tokens: has_fixed_overhead.then_some(budget.system_tokens),
@@ -1143,6 +1144,8 @@ pub(crate) fn select_complete_compaction_prefix(
     budget: &ModelSurfaceBudget,
     _force: bool,
 ) -> Result<Option<u64>, String> {
+    let events = super::effective_events(events);
+    let events = events.as_slice();
     let candidates = complete_compaction_boundaries(events, replaced_through_seq, active_turn_id)?;
     let mut last_candidate = None;
     let mut event_idx = 0_usize;
@@ -1175,6 +1178,8 @@ fn complete_compaction_boundaries(
     replaced_through_seq: Option<u64>,
     active_turn_id: Option<&str>,
 ) -> Result<Vec<u64>, String> {
+    let effective = super::effective_events(events);
+    let events = effective.as_slice();
     if has_compaction_in_flight(events) {
         return Err("compaction-in-flight is a recovery boundary".into());
     }

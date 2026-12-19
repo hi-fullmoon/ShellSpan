@@ -420,8 +420,17 @@ impl AgentSessionRecord {
         }
         // Rebuild the Inbox from the committed log as the authoritative
         // restart path, rather than relying on the incremental candidate.
-        record.inbox = AgentInbox::replay(&record.events)?;
-        derive_surface(&record.events)?;
+        if record.events.iter().any(|event| {
+            matches!(
+                event.payload,
+                AgentSessionEventPayload::SessionRewound { .. }
+            )
+        }) {
+            recompute_record_after_rewind(&mut record)?;
+        } else {
+            record.inbox = AgentInbox::replay(&record.events)?;
+            derive_surface(&record.events)?;
+        }
         validate_record_final(&record)?;
         Ok(record)
     }
@@ -486,8 +495,12 @@ impl AgentSessionRecord {
 }
 
 pub(super) fn has_uncertain_tool_executions(events: &[AgentSessionEvent]) -> bool {
+    let mask = super::active_event_mask(events);
     let mut dispatched = HashSet::new();
-    for event in events {
+    for (index, event) in events.iter().enumerate() {
+        if !mask[index] {
+            continue;
+        }
         match &event.payload {
             AgentSessionEventPayload::ToolExecution { call_id, .. } => {
                 dispatched.insert((event.step_id.as_deref(), call_id.as_str()));
@@ -1361,6 +1374,82 @@ impl AgentSessionStore {
             .sessions
             .values()
             .any(|child| child.header.parent_session_id.as_deref() == Some(parent_session_id)))
+    }
+
+    pub(crate) fn preview_rewind(
+        &self,
+        session_id: &str,
+        target_message_id: &str,
+    ) -> Result<super::AgentSessionRewindPreview, String> {
+        validate_identifier(session_id, "sessionId")?;
+        validate_identifier(target_message_id, "targetMessageId")?;
+        let inner = self.lock_configured()?;
+        let record = inner
+            .sessions
+            .get(session_id)
+            .ok_or_else(|| "Agent session was not found".to_string())?;
+        if record.archived || record.header.subagent.is_some() {
+            return Err(
+                "REWIND_REQUIRES_IDLE_SESSION: only an active root session can be rewound".into(),
+            );
+        }
+        super::build_rewind_preview(&record.events, target_message_id)
+    }
+
+    pub(crate) fn rewind(
+        &self,
+        session_id: &str,
+        target_message_id: &str,
+        file_rollback: Option<super::AgentRewindFileRollbackSummary>,
+        skipped_conflict_paths: Vec<String>,
+    ) -> Result<super::AgentSessionRewindResult, String> {
+        validate_identifier(session_id, "sessionId")?;
+        validate_identifier(target_message_id, "targetMessageId")?;
+        let (preview, next_generation, rewind_id) = {
+            let inner = self.lock_configured()?;
+            let record = inner
+                .sessions
+                .get(session_id)
+                .ok_or_else(|| "Agent session was not found".to_string())?;
+            if record.archived
+                || record.ended
+                || record.header.subagent.is_some()
+                || record.status != AgentSessionStatus::Idle
+            {
+                return Err(
+                    "REWIND_REQUIRES_IDLE_SESSION: only an active idle root session can be rewound"
+                        .into(),
+                );
+            }
+            let preview = super::build_rewind_preview(&record.events, target_message_id)?;
+            let next_generation = super::max_surface_generation(&record.events).saturating_add(1);
+            let rewind_id = format!("rewind-{}", Uuid::new_v4().simple());
+            (preview, next_generation, rewind_id)
+        };
+        let unreverted_side_effect_count = preview.unreverted_side_effects.len() as u32;
+        self.append(
+            session_id,
+            None,
+            None,
+            AgentSessionEventPayload::SessionRewound {
+                rewind_id: rewind_id.clone(),
+                keep_through_seq: preview.keep_through_seq,
+                target_message_seq: preview.target_message_seq,
+                target_message_id: preview.target_message_id.clone(),
+                target_turn_id: preview.target_turn_id.clone(),
+                surface_generation: next_generation,
+                file_rollback: file_rollback.clone(),
+                unreverted_side_effect_count,
+            },
+        )?;
+        let snapshot = self.snapshot(session_id)?;
+        Ok(super::AgentSessionRewindResult {
+            snapshot,
+            rewind_id,
+            restored_draft: preview.restorable_draft,
+            file_rollback,
+            skipped_conflict_paths,
+        })
     }
 
     pub(crate) fn has_fleet(&self, session_id: &str) -> Result<bool, String> {
@@ -3655,12 +3744,20 @@ fn append_payloads_locked(
                         event.payload,
                         AgentSessionEventPayload::CompactionSummary { .. }
                             | AgentSessionEventPayload::CompactionEnd { .. }
+                            | AgentSessionEventPayload::SessionRewound { .. }
                     ) {
                         has_compaction_event = true;
                     }
                     if !stream_only {
+                        let is_rewind = matches!(
+                            event.payload,
+                            AgentSessionEventPayload::SessionRewound { .. }
+                        );
                         apply_event(&mut record, &event)?;
                         record.events.push(event.clone());
+                        if is_rewind {
+                            recompute_record_after_rewind(&mut record)?;
+                        }
                     }
                     previous_time = event.time_unix_ms;
                     appended.push(event);
@@ -4364,6 +4461,38 @@ fn validate_event_transition(
     record: &AgentSessionRecord,
     event: &AgentSessionEvent,
 ) -> Result<(), String> {
+    if let AgentSessionEventPayload::SessionRewound {
+        surface_generation,
+        target_message_id,
+        keep_through_seq,
+        target_message_seq,
+        ..
+    } = &event.payload
+    {
+        if record.archived
+            || record.ended
+            || record.header.subagent.is_some()
+            || record.status != AgentSessionStatus::Idle
+        {
+            return Err(
+                "REWIND_REQUIRES_IDLE_SESSION: only an active idle root session can be rewound"
+                    .into(),
+            );
+        }
+        let expected_generation = super::max_surface_generation(&record.events).saturating_add(1);
+        if *surface_generation != expected_generation {
+            return Err(format!(
+                "Agent rewind surfaceGeneration must be {expected_generation}, got {surface_generation}"
+            ));
+        }
+        let preview = super::build_rewind_preview(&record.events, target_message_id)?;
+        if preview.keep_through_seq != *keep_through_seq
+            || preview.target_message_seq != *target_message_seq
+        {
+            return Err("session rewind target does not match the active timeline".into());
+        }
+        return Ok(());
+    }
     if let AgentSessionEventPayload::SessionTerminalReconnected {
         previous_session_id,
         target,
@@ -5374,11 +5503,31 @@ fn apply_event(record: &mut AgentSessionRecord, event: &AgentSessionEvent) -> Re
         }
         AgentSessionEventPayload::CompactionSummary {
             surface_generation, ..
+        }
+        | AgentSessionEventPayload::SessionRewound {
+            surface_generation, ..
         } => {
             record.surface_generation = *surface_generation;
         }
         _ => {}
     }
+    Ok(())
+}
+
+fn recompute_record_after_rewind(record: &mut AgentSessionRecord) -> Result<(), String> {
+    let effective = super::effective_events(&record.events);
+    record.inbox = AgentInbox::replay(&record.events)?;
+    let mut metrics = super::driver_metrics::DriverMetrics::default();
+    let mut loop_progress = super::driver_progress::LoopProgress::default();
+    for event in &effective {
+        metrics.observe(event);
+        loop_progress.observe(event);
+    }
+    record.driver_metrics = metrics;
+    record.loop_progress = loop_progress;
+    record.surface_generation = super::max_surface_generation(&record.events);
+    record.snapshot_cache = Arc::new(OnceLock::new());
+    derive_surface(&record.events)?;
     Ok(())
 }
 
@@ -5430,7 +5579,8 @@ fn validate_event_payload(event: &AgentSessionEvent) -> Result<(), String> {
         | Payload::SessionProjectRootBound { .. }
         | Payload::SessionExecutionSurfaceChanged { .. }
         | Payload::SessionTerminalReconnected { .. }
-        | Payload::SessionRenamed { .. } => validation::validate_session_lifecycle_payload(event),
+        | Payload::SessionRenamed { .. }
+        | Payload::SessionRewound { .. } => validation::validate_session_lifecycle_payload(event),
         Payload::InboxPaused { .. }
         | Payload::InboxItemResumed { .. }
         | Payload::InboxSpliced { .. }

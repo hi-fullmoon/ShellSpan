@@ -31,6 +31,8 @@ import {
   invokeRetryAgentModel,
   invokeWakeAgentRetry,
   invokeCompactAgentSession,
+  invokePreviewAgentSessionRewind,
+  invokeRewindAgentSession,
   invokeCreateAgentRuntimeSession,
   invokeContinueAgentRuntimeOnTarget,
   invokeReconnectAgentTerminal,
@@ -113,6 +115,8 @@ export interface AgentSessionAdapterDependencies {
   readonly retryModel?: typeof invokeRetryAgentModel;
   readonly wakeRetry?: typeof invokeWakeAgentRetry;
   readonly compactSession?: typeof invokeCompactAgentSession;
+  readonly previewRewind?: typeof invokePreviewAgentSessionRewind;
+  readonly rewindSession?: typeof invokeRewindAgentSession;
   readonly approve: typeof invokeApproveAgentRuntimeTool;
   readonly reject: typeof invokeRejectAgentRuntimeTool;
   readonly approvalArguments?: typeof invokeGetPendingAgentRuntimeApprovalArguments;
@@ -146,6 +150,8 @@ const defaultDependencies: AgentSessionAdapterDependencies = {
   retryModel: invokeRetryAgentModel,
   wakeRetry: invokeWakeAgentRetry,
   compactSession: invokeCompactAgentSession,
+  previewRewind: invokePreviewAgentSessionRewind,
+  rewindSession: invokeRewindAgentSession,
   approve: invokeApproveAgentRuntimeTool,
   reject: invokeRejectAgentRuntimeTool,
   approvalArguments: invokeGetPendingAgentRuntimeApprovalArguments,
@@ -638,7 +644,7 @@ export function createAgentSessionViewProjector(): (state: AgentSessionStreamSta
       },
       snapshot() { return events; },
     };
-  });
+  }, { effectiveTimeline: true });
   return (state) => {
     // connect() publishes and returns the same committed window. Preserve the
     // view identity so both consumers can reuse it without replaying metadata.
@@ -1355,6 +1361,22 @@ export function createAgentSessionAdapter(
       for (const listener of entry.listeners) listener(view);
       return view;
     },
+    async previewRewind(sessionId: string, targetMessageId: string) {
+      return (dependencies.previewRewind ?? invokePreviewAgentSessionRewind)(sessionId, targetMessageId);
+    },
+    async rewindSession(sessionId: string, targetMessageId: string, rollbackFiles = false) {
+      const result = await (dependencies.rewindSession ?? invokeRewindAgentSession)(
+        sessionId,
+        targetMessageId,
+        rollbackFiles,
+      );
+      const entry = ensureEntry(sessionId);
+      const state = await entry.client.reconnect();
+      const view = entry.project(state);
+      entry.view = view;
+      for (const listener of entry.listeners) listener(view);
+      return { view, result };
+    },
     async loadOlder(_sessionId: string, _cursor: string): Promise<readonly AiConversationNode[]> {
       return [];
     },
@@ -1412,5 +1434,7 @@ export function createAgentSessionAdapter(
     retryModel: protect(adapter.retryModel, id => id),
     wakeRetry: protect(adapter.wakeRetry, id => id),
     compactSession: protect(adapter.compactSession, id => id),
+    previewRewind: protect(adapter.previewRewind, id => id),
+    rewindSession: protect(adapter.rewindSession, id => id),
   };
 }

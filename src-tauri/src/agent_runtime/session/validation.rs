@@ -126,6 +126,29 @@ pub(super) fn validate_session_lifecycle_payload(event: &AgentSessionEvent) -> R
             validate_mutation_event_identity(event, *previous_revision, client_operation_id)?;
             validate_session_title(title)?;
         }
+        Payload::SessionRewound {
+            rewind_id,
+            keep_through_seq,
+            target_message_seq,
+            target_message_id,
+            target_turn_id,
+            surface_generation,
+            ..
+        } => {
+            require_scope(event, false, false)?;
+            validate_identifier(rewind_id, "rewindId")?;
+            validate_identifier(target_message_id, "targetMessageId")?;
+            if let Some(turn_id) = target_turn_id {
+                validate_identifier(turn_id, "targetTurnId")?;
+            }
+            if *surface_generation == 0
+                || *target_message_seq == 0
+                || *keep_through_seq >= *target_message_seq
+                || *target_message_seq >= event.seq
+            {
+                return Err("session rewind boundaries or surfaceGeneration are invalid".into());
+            }
+        }
         _ => return Err("unexpected event payload".into()),
     }
     Ok(())

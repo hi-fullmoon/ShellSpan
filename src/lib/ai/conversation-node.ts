@@ -249,6 +249,8 @@ export interface AiCompactionNode extends AiConversationNodeBase {
   readonly state: 'running' | 'completed' | 'failed' | 'cancelled';
   readonly startedAtUnixMs: number | null;
   readonly durationMs: number | null;
+  readonly beforeInputTokens?: number;
+  readonly afterInputTokens?: number;
 }
 
 export type AiTurnProcessChildNode =

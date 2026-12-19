@@ -1683,6 +1683,23 @@
                 .count(),
             2
         );
+        let second_end_context = raw
+            .iter()
+            .rev()
+            .find_map(|event| match &event.payload {
+                AgentSessionEventPayload::CompactionEnd {
+                    status: AgentCompactionStatus::Completed,
+                    post_compaction_context,
+                    ..
+                } => post_compaction_context.as_ref(),
+                _ => None,
+            })
+            .expect("completed compaction must record post_compaction_context");
+        assert_eq!(
+            second_end_context.before_input_tokens,
+            Some(second_budget.estimated_input_tokens)
+        );
+        assert!(second_end_context.input_tokens < second_budget.estimated_input_tokens);
     }
     struct SemanticFixture {
         mode: &'static str,

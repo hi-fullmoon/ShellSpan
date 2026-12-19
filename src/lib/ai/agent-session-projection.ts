@@ -332,6 +332,13 @@ function createActivityNodesProjection() {
           'session', event, 'updated', 'session', event.data.title, event.data,
         );
         break;
+      case 'session/rewound':
+        upsert(
+          `activity:rewind:${event.data.rewindId}`,
+          'session', event, 'updated', 'session/rewound',
+          `keepThroughSeq=${event.data.keepThroughSeq}`, event.data,
+        );
+        break;
       case 'turn/start':
         upsert(
           `activity:turn:${event.turnId ?? 'unscoped'}`,

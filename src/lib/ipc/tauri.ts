@@ -1811,6 +1811,28 @@ export interface FileCheckpointBatchRestoreResult {
   readonly failed: readonly FileCheckpointBatchFailure[];
 }
 
+export async function invokePreviewAgentSessionRewind(
+  sessionId: string,
+  targetMessageId: string,
+): Promise<import('@/types/agent-session').AgentSessionRewindPreview> {
+  return invokeLogged('agent_runtime_preview_session_rewind', {
+    sessionId,
+    targetMessageId,
+  });
+}
+
+export async function invokeRewindAgentSession(
+  sessionId: string,
+  targetMessageId: string,
+  rollbackFiles = false,
+): Promise<import('@/types/agent-session').AgentSessionRewindResult> {
+  return invokeLogged('agent_runtime_rewind_session', {
+    sessionId,
+    targetMessageId,
+    rollbackFiles,
+  });
+}
+
 export async function invokeListFileCheckpoints(
   sessionId: string,
 ): Promise<readonly AgentFileCheckpoint[]> {

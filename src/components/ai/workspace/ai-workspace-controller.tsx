@@ -35,6 +35,7 @@ import { FileCheckpointRollbackDialog, type FileCheckpointOpenRequest } from './
 import { AgentTerminalBusyNotice } from '../agent-terminal-busy-notice';
 import { AiComposerModelSelector } from './ai-composer-model-selector';
 import { AiWorkspaceRoot } from './ai-workspace-root';
+import { AiSessionRewindDialog } from './ai-session-rewind-dialog';
 import { AiImageDraftControls } from './ai-image-attachments';
 import {
   useAiSessionController,
@@ -474,7 +475,29 @@ export function AiWorkspaceController({
       }).catch(() => showError(t('terminal.sandbox.restartFailed')));
     }
     : undefined;
+  const showMessageRewind = Boolean(
+    controller.view
+    && !controller.readOnlySession
+    && !controller.historicalTargetUnavailable
+    && !controller.view.snapshot.value.header.subagent
+    && !controller.view.snapshot.value.ended
+    && !controller.view.summary.archived,
+  );
+  const messageRewindContext = useMemo(() => (
+    showMessageRewind ? {
+      enabled: controller.messageRewind.canRewind,
+      disabledReason: controller.messageRewind.disabledReason,
+      onRequestRewind: controller.messageRewind.requestRewind,
+    } : undefined
+  ), [
+    controller.messageRewind.canRewind,
+    controller.messageRewind.disabledReason,
+    controller.messageRewind.requestRewind,
+    showMessageRewind,
+  ]);
+
   return (
+    <>
     <AiWorkspaceRoot
       headerSessionActions={sandboxSyncAction}
       headerActions={headerActions}
@@ -712,10 +735,22 @@ export function AiWorkspaceController({
       onApprove={controller.approve}
       onReject={controller.reject}
       onOpenRollback={canRollbackCheckpoints ? handleOpenRollback : undefined}
+      messageRewind={messageRewindContext}
       onLoadOlder={controller.loadOlder}
       loadArtifact={controller.loadArtifact}
       onClose={onClose}
     />
+    <AiSessionRewindDialog
+      open={controller.messageRewind.open}
+      loading={controller.messageRewind.loading}
+      submitting={controller.messageRewind.submitting}
+      error={controller.messageRewind.error}
+      preview={controller.messageRewind.preview}
+      hasCurrentDraft={controller.messageRewind.hasCurrentDraft}
+      onCancel={controller.messageRewind.cancelRewind}
+      onConfirm={controller.messageRewind.confirmRewind}
+    />
+    </>
   );
 }
 

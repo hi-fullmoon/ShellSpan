@@ -43,7 +43,7 @@ import { latestFailureRecovery, latestUncertainRemoteReceipt } from '@/lib/ai/fa
 import { childBudgetExhausted } from '@/lib/ai/subagent-continuation';
 import { terminalExecutionRecovery } from '@/lib/ai/terminal-execution-recovery';
 import { AiTerminalRecoveryNotice } from './ai-terminal-recovery-notice';
-import { aiAskConversationNodeRenderers, AiContinueGenerationContext } from './ai-conversation-node-seat';
+import { aiAskConversationNodeRenderers, AiContinueGenerationContext, AiMessageRewindContext, type AiMessageRewindContextValue } from './ai-conversation-node-seat';
 import {
   exportConversationFileName,
   formatConversationMarkdown,
@@ -316,6 +316,7 @@ export interface AiWorkspaceRootProps {
   readonly onApprove?: (options?: { readonly allowForSession?: boolean }) => void;
   readonly onReject?: (reason?: string) => void;
   readonly onOpenRollback?: (paths: readonly string[]) => void;
+  readonly messageRewind?: AiMessageRewindContextValue;
   readonly onLoadOlder?: () => void;
   readonly loadArtifact?: (sessionId: string, artifactId: string, maxBytes: number) => Promise<AgentArtifactResponse>;
 }
@@ -433,6 +434,7 @@ export function AiWorkspaceRoot({
   onApprove,
   onReject,
   onOpenRollback,
+  messageRewind,
   onLoadOlder,
   loadArtifact,
 }: AiWorkspaceRootProps): React.ReactNode {
@@ -1161,6 +1163,7 @@ export function AiWorkspaceRoot({
             <AiContinueGenerationContext.Provider value={continueGenerationContext}>
             <AiSubagentContext.Provider value={subagentContextValue}>
             <AiTurnRollbackContext.Provider value={onOpenRollback}>
+            <AiMessageRewindContext.Provider value={messageRewind}>
             <AiConversation
               key={conversationIdentity.generation}
               nodes={conversationNodes}
@@ -1188,6 +1191,7 @@ export function AiWorkspaceRoot({
               loadingOlder={loadingOlder}
               onLoadOlder={onLoadOlder}
             />
+            </AiMessageRewindContext.Provider>
             </AiTurnRollbackContext.Provider>
             </AiSubagentContext.Provider>
             </AiContinueGenerationContext.Provider>

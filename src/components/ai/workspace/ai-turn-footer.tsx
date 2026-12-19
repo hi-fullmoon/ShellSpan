@@ -55,7 +55,7 @@ function StatPopover({
 }) {
   return (
     <Popover.Root>
-      <Popover.Trigger render={<Button type="button" variant="plain" size="sm" className="ai-turn-stat-trigger h-7 px-[7px]" />}>
+      <Popover.Trigger render={<Button type="button" variant="plain" size="sm" className="ai-turn-stat-trigger h-6 px-[5px]" />}>
         {icon}
         <span>{label}</span>
       </Popover.Trigger>
@@ -136,8 +136,8 @@ export function AiTurnFooter({
         timestamp={node.timestamp}
         align="start"
         reveal="always"
-        className="ai-turn-stats h-auto min-h-7 w-full min-w-0 max-w-full flex-wrap gap-x-1.5 gap-y-0.5 overflow-visible [&_time]:ml-0.5"
-        actionClassName="ai-turn-stat-trigger h-7 overflow-hidden px-[7px]"
+        className="ai-turn-stats h-auto min-h-6 w-full min-w-0 max-w-full flex-wrap gap-x-1 gap-y-0.5 overflow-visible"
+        actionClassName="ai-turn-stat-trigger overflow-hidden"
       >
         {hasUsage && (
           <StatPopover
