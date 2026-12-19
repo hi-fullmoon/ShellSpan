@@ -397,10 +397,11 @@ describe('TerminalTabBar', () => {
     expect(scrollArea).not.toHaveClass('flex-1');
     expect(actions).toHaveClass('grow', 'shrink-0');
     expect(scrollArea.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(newTabButton).toHaveClass(
-      'mr-auto',
-      'shrink-0',
+    expect(newTabButton).toHaveClass('mr-auto', 'shrink-0', 'text-app-text-soft', 'hover:text-app-text-soft');
+    expect(newTabButton).not.toHaveClass(
       'opacity-45',
+      'transition-[color,background-color,opacity]',
+      'hover:text-app-text',
       'group-hover/tabbar:opacity-100',
       'focus-visible:opacity-100',
     );

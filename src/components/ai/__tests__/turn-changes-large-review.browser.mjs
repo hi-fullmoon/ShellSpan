@@ -195,6 +195,41 @@ try {
         { timeout: 3000 },
       );
 
+      // Verify diff code lines are drag-selectable inside the review overlay while line numbers stay unselectable.
+      const diffSelectionCheck = await dialog.evaluate((el, path) => {
+        const section = el.querySelector(`[data-ai-turn-changes-review-file="${path}"]`);
+        const lineNum = section.querySelector('.ai-diff-line-number');
+        const codeCell = section.querySelector('.ai-diff-code');
+        const keyword = section.querySelector('.ai-diff-code .hljs-keyword');
+        return {
+          lineNumUserSelect: getComputedStyle(lineNum).userSelect,
+          codeUserSelect: getComputedStyle(codeCell).userSelect,
+          keywordUserSelect: getComputedStyle(keyword).userSelect,
+        };
+      }, targetPath);
+      assert.equal(diffSelectionCheck.lineNumUserSelect, 'none', `${context}: diff line numbers must remain unselectable`);
+      assert.equal(diffSelectionCheck.codeUserSelect, 'text', `${context}: diff code cell must be selectable`);
+      assert.equal(diffSelectionCheck.keywordUserSelect, 'text', `${context}: highlighted tokens inside diff code must be selectable`);
+
+      const targetSection = dialog.locator(`[data-ai-turn-changes-review-file="${targetPath}"]`);
+      const firstCodeBox = await targetSection.locator('.ai-diff-code').nth(0).boundingBox();
+      const secondCodeBox = await targetSection.locator('.ai-diff-code').nth(1).boundingBox();
+      assert.ok(firstCodeBox && secondCodeBox, `${context}: diff code lines should have visible bounding boxes`);
+      await page.mouse.move(firstCodeBox.x + 14, firstCodeBox.y + firstCodeBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(Math.min(width - 16, secondCodeBox.x + 260), secondCodeBox.y + secondCodeBox.height / 2, { steps: 8 });
+      await page.mouse.up();
+      const selectedDiffText = await page.evaluate(() => window.getSelection()?.toString() ?? '');
+      assert.ok(
+        selectedDiffText.includes('module20Step0') && selectedDiffText.includes('\n') && selectedDiffText.includes('module20Step1'),
+        `${context}: dragging across diff code lines should select multi-line code without line numbers (got=${JSON.stringify(selectedDiffText)})`,
+      );
+      assert.ok(
+        !/^\s*1\b/.test(selectedDiffText) && !/\n\s*2\b/.test(selectedDiffText),
+        `${context}: selected diff text must not include line numbers (got=${JSON.stringify(selectedDiffText)})`,
+      );
+      await page.evaluate(() => window.getSelection()?.removeAllRanges());
+
       // Verify jump-to-file popover scrolls for 30 files, keeps scrollbar flush to the popover edge without overlapping counts, and filters/jumps properly.
       await page.getByTestId('turn-changes-jump-trigger').click();
       const jumpPopover = page.locator('.ai-turn-changes-jump-popover');

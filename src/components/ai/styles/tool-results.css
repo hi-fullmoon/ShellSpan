@@ -213,6 +213,12 @@
   text-align: right;
   color: var(--ai-text-muted);
   user-select: none;
+  -webkit-user-select: none;
+}
+.ai-diff-code,
+.ai-diff-code * {
+  user-select: text;
+  -webkit-user-select: text;
 }
 .ai-diff-body [data-diff='removed'] .ai-diff-line-number,
 .ai-diff-counts [data-diff-count='removed'] { color: var(--ai-error); }
@@ -244,6 +250,7 @@
   vertical-align: middle;
   color: inherit;
   user-select: none;
+  -webkit-user-select: none;
 }
 
 .ai-diff-fold-row .ai-diff-fold-gutter {

@@ -52,6 +52,19 @@ describe('AI panel shell divider contract', () => {
     expect(toolResultsCss).toMatch(/:root:not\(\[data-theme='dark'\]\)\s+\.ai-diff-block\s*\{\s*--ai-code-block:\s*var\(--ai-surface\);\s*\}/);
   });
 
+  it('keeps diff code lines selectable outside the message scroller while excluding line numbers and fold gutters', () => {
+    const toolResultsCss = readFileSync('src/components/ai/styles/tool-results.css', 'utf8');
+    expect(toolResultsCss).toMatch(
+      /\.ai-diff-code,\s*\.ai-diff-code \*\s*\{\s*user-select:\s*text;\s*-webkit-user-select:\s*text;\s*\}/,
+    );
+    expect(toolResultsCss).toMatch(
+      /\.ai-diff-line-number\s*\{[^}]*user-select:\s*none;\s*-webkit-user-select:\s*none;/,
+    );
+    expect(toolResultsCss).toMatch(
+      /\.ai-diff-fold-gutter\s*\{[^}]*user-select:\s*none;\s*-webkit-user-select:\s*none;/,
+    );
+  });
+
   it('insets diff copy buttons below the header, clears vertical scrollbars, and centers single-line diffs', () => {
     const toolResultsCss = readFileSync('src/components/ai/styles/tool-results.css', 'utf8');
     expect(toolResultsCss).toMatch(
