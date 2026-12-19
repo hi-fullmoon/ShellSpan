@@ -116,7 +116,8 @@ pub(crate) fn effective_events(events: &[AgentSessionEvent]) -> Vec<AgentSession
     events
         .iter()
         .enumerate()
-        .filter_map(|(index, event)| mask[index].then(|| event.clone()))
+        .filter(|(index, _)| mask[*index])
+        .map(|(_, event)| event.clone())
         .collect()
 }
 
@@ -430,23 +431,23 @@ pub(crate) fn build_rewind_preview_with_checkpoints(
                     },
                 );
             }
-            AgentSessionEventPayload::ToolExecution { call_id, .. } => {
-                if !covered_call_ids.contains(call_id) {
-                    if let Some(info) = calls.get(call_id) {
-                        if is_irreversible_effect(info.effect)
-                            && seen_side_effects.insert(call_id.clone())
-                        {
-                            unreverted_side_effects.push(AgentRewindSideEffect {
-                                call_id: call_id.clone(),
-                                tool_name: info.tool_name.clone(),
-                                summary: info
-                                    .summary
-                                    .clone()
-                                    .unwrap_or_else(|| info.tool_name.clone()),
-                                effect: info.effect,
-                                target_label: info.target_label.clone(),
-                            });
-                        }
+            AgentSessionEventPayload::ToolExecution { call_id, .. }
+                if !covered_call_ids.contains(call_id) =>
+            {
+                if let Some(info) = calls.get(call_id) {
+                    if is_irreversible_effect(info.effect)
+                        && seen_side_effects.insert(call_id.clone())
+                    {
+                        unreverted_side_effects.push(AgentRewindSideEffect {
+                            call_id: call_id.clone(),
+                            tool_name: info.tool_name.clone(),
+                            summary: info
+                                .summary
+                                .clone()
+                                .unwrap_or_else(|| info.tool_name.clone()),
+                            effect: info.effect,
+                            target_label: info.target_label.clone(),
+                        });
                     }
                 }
             }
