@@ -626,14 +626,23 @@ export const LogPanel: React.FC = () => {
               <ToggleGroup
                 value={[activeSource]}
                 onValueChange={(value) => handleSourceChange(value[0] as LogSource | undefined)}
-                variant="outline"
-                size="default"
-                spacing={0}
-                className="@max-[360px]:max-w-full"
+                variant="surface"
+                spacing={0.5}
+                className="h-8 shrink-0 rounded-lg @max-[360px]:h-auto @max-[360px]:min-h-8 @max-[360px]:max-w-full"
                 aria-label={t('workbench.logs.source')}
               >
-                <ToggleGroupItem value="frontend" className="@max-[360px]:shrink @max-[360px]:leading-tight @max-[360px]:whitespace-normal">{t('workbench.logs.frontend')}</ToggleGroupItem>
-                <ToggleGroupItem value="backend" className="@max-[360px]:shrink @max-[360px]:leading-tight @max-[360px]:whitespace-normal">{t('workbench.logs.backend')}</ToggleGroupItem>
+                <ToggleGroupItem
+                  value="frontend"
+                  className="h-7 rounded-md px-2.5 text-xs @max-[360px]:h-auto @max-[360px]:min-h-7 @max-[360px]:shrink @max-[360px]:py-1 @max-[360px]:leading-tight @max-[360px]:whitespace-normal"
+                >
+                  {t('workbench.logs.frontend')}
+                </ToggleGroupItem>
+                <ToggleGroupItem
+                  value="backend"
+                  className="h-7 rounded-md px-2.5 text-xs @max-[360px]:h-auto @max-[360px]:min-h-7 @max-[360px]:shrink @max-[360px]:py-1 @max-[360px]:leading-tight @max-[360px]:whitespace-normal"
+                >
+                  {t('workbench.logs.backend')}
+                </ToggleGroupItem>
               </ToggleGroup>
               <div className="flex shrink-0 items-center gap-2">
                 <Button variant="outline" size="sm" onClick={handleRefresh}>

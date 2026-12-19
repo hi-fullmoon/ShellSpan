@@ -131,8 +131,12 @@ describe('ConnectionFormDrawer', () => {
     expect(formBody).toHaveClass('gap-5');
   });
 
-  it('renders the auth method as a segmented toggle with the translated label', () => {
+  it('renders the auth method as a surface segmented toggle with the translated label', () => {
     render(<ConnectionFormDrawer open={true} onClose={noop} onSubmit={noop} onConnect={noop} />);
+
+    const authGroup = screen.getByRole('group', { name: 'common.authMethod' });
+    expect(authGroup).toHaveAttribute('data-variant', 'surface');
+    expect(authGroup).toHaveClass('grid', 'h-8', 'w-full', 'grid-cols-3', 'rounded-lg');
 
     const unpressedItem = document.body.querySelector(
       '[data-slot="toggle-group-item"][aria-pressed="false"]',
@@ -140,7 +144,8 @@ describe('ConnectionFormDrawer', () => {
     const pressedItem = document.body.querySelector(
       '[data-slot="toggle-group-item"][aria-pressed="true"]',
     );
-    expect(unpressedItem).toHaveClass('bg-muted/60');
+    expect(unpressedItem).toHaveClass('h-7', 'rounded-md', 'text-xs', 'bg-transparent');
+    expect(pressedItem).toHaveClass('aria-pressed:bg-card', 'dark:aria-pressed:bg-app-button');
     expect(pressedItem).toHaveTextContent(/^connection\.form\.auth\.password$/);
   });
 
@@ -591,5 +596,18 @@ describe('ConnectionFormDrawer', () => {
       expect(screen.queryByTestId('connection-security-unsaved-alert')).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'connection.sandbox.manage' })).toBeEnabled();
     });
+  });
+
+  it('renders a disabled select control instead of a dashed box when no keychain keys are saved', () => {
+    render(<ConnectionFormDrawer open={true} onClose={noop} onSubmit={noop} onConnect={noop} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'connection.form.auth.key' }));
+
+    const keySelect = screen.getByRole('combobox', { name: 'common.keychainKey' });
+    expect(keySelect).toBeDisabled();
+    expect(keySelect).toHaveAttribute('id', 'connection-keychain-key');
+    expect(keySelect).toHaveClass('rounded-md', 'bg-muted/50');
+    expect(keySelect).not.toHaveClass('border-dashed');
+    expect(keySelect).toHaveTextContent('connection.form.noKeychainKeys');
   });
 });

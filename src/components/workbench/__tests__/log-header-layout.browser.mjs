@@ -228,15 +228,17 @@ try {
       const actions = header.locator('[data-slot="workbench-page-header-actions"]');
       const geometry = await actions.evaluate((element) => {
         const controls = [...element.querySelectorAll('button')].map(button => button.getBoundingClientRect());
+        const sourceGroup = element.querySelector('[data-slot="toggle-group"]').getBoundingClientRect();
         const bounds = element.getBoundingClientRect();
         return {
           fits: controls.every(control => control.left >= bounds.left && control.right <= bounds.right
             && control.top >= bounds.top && control.bottom <= bounds.bottom),
+          sourceGroupHeight: sourceGroup.height,
           height: controls.map(control => control.height),
           scroll: element.scrollWidth - element.clientWidth,
         };
       });
-      assert.deepEqual(geometry, { fits: true, height: [32, 32, 32, 32], scroll: 0 }, context);
+      assert.deepEqual(geometry, { fits: true, sourceGroupHeight: 32, height: [28, 28, 32, 32], scroll: 0 }, context);
       const more = actions.getByRole('button', { name: moreLabel, exact: true });
       await actions.getByRole('button', { name: refreshLabel, exact: true }).focus();
       await page.keyboard.press('Tab');

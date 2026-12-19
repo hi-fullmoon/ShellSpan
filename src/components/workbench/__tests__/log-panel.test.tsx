@@ -275,16 +275,20 @@ describe('LogPanel', () => {
     })).not.toBeInTheDocument();
   });
 
-  it('renders the source switcher next to the title', () => {
+  it('renders the source switcher as a compact surface segmented control aligned with header actions', () => {
     render(<LogPanel />);
 
     expect(document.querySelector('[class~="@container"]')).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'workbench.logs.frontend' }),
-    ).toHaveAttribute('aria-pressed', 'true');
-    expect(
-      screen.getByRole('button', { name: 'workbench.logs.backend' }),
-    ).toHaveAttribute('aria-pressed', 'false');
+    const sourceGroup = screen.getByRole('group', { name: 'workbench.logs.source' });
+    expect(sourceGroup).toHaveAttribute('data-variant', 'surface');
+    expect(sourceGroup).toHaveClass('h-8', 'rounded-lg');
+
+    const frontend = screen.getByRole('button', { name: 'workbench.logs.frontend' });
+    const backend = screen.getByRole('button', { name: 'workbench.logs.backend' });
+    expect(frontend).toHaveAttribute('aria-pressed', 'true');
+    expect(backend).toHaveAttribute('aria-pressed', 'false');
+    expect(frontend).toHaveClass('h-7', 'rounded-md', 'px-2.5', 'text-xs');
+    expect(backend).toHaveClass('h-7', 'rounded-md', 'px-2.5', 'text-xs');
   });
 
   it('switches the active log source', () => {

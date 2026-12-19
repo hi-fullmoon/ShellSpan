@@ -1187,13 +1187,20 @@ export const PortForwardPanel: React.FC = () => {
                           remoteHost: kind === 'remote' ? '127.0.0.1' : draft.remoteHost,
                         });
                       }}
-                      variant="outline"
-                      spacing={0}
-                      className="w-full"
+                      variant="surface"
+                      spacing={0.5}
+                      className="grid h-8 w-full grid-cols-3 rounded-lg data-[variant=surface]:bg-foreground/[0.06] dark:data-[variant=surface]:bg-muted/50"
+                      aria-label={t('portForward.form.kind')}
                     >
-                      <ToggleGroupItem value="local" className="flex-1">{t('portForward.kind.local')}</ToggleGroupItem>
-                      <ToggleGroupItem value="remote" className="flex-1">{t('portForward.kind.remote')}</ToggleGroupItem>
-                      <ToggleGroupItem value="dynamic" className="flex-1">{t('portForward.kind.dynamic')}</ToggleGroupItem>
+                      <ToggleGroupItem value="local" className="h-7 w-full rounded-md text-xs">
+                        {t('portForward.kind.local')}
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="remote" className="h-7 w-full rounded-md text-xs">
+                        {t('portForward.kind.remote')}
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="dynamic" className="h-7 w-full rounded-md text-xs">
+                        {t('portForward.kind.dynamic')}
+                      </ToggleGroupItem>
                     </ToggleGroup>
                     <FieldDescription>{t(`portForward.kind.${draft.kind}Detail`)}</FieldDescription>
                   </Field>

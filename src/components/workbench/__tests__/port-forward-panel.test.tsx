@@ -446,4 +446,24 @@ describe('PortForwardPanel', () => {
     expect(manualBadge).toHaveAttribute('data-variant', 'secondary');
     expect(manualBadge).toHaveClass('h-5', 'rounded-md', 'text-[11px]', 'border-transparent', 'bg-muted/80', 'text-muted-foreground');
   });
+
+  it('renders the forwarding kind selector in the drawer as a surface segmented control', async () => {
+    render(<PortForwardPanel />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'portForward.create' }));
+
+    const kindGroup = await screen.findByRole('group', { name: 'portForward.form.kind' });
+    expect(kindGroup).toHaveAttribute('data-variant', 'surface');
+    expect(kindGroup).toHaveClass('grid', 'h-8', 'w-full', 'grid-cols-3', 'rounded-lg');
+
+    const local = within(kindGroup).getByRole('button', { name: 'portForward.kind.local' });
+    const remote = within(kindGroup).getByRole('button', { name: 'portForward.kind.remote' });
+    const dynamic = within(kindGroup).getByRole('button', { name: 'portForward.kind.dynamic' });
+    expect(local).toHaveAttribute('aria-pressed', 'true');
+    expect(remote).toHaveAttribute('aria-pressed', 'false');
+    expect(dynamic).toHaveAttribute('aria-pressed', 'false');
+    for (const item of [local, remote, dynamic]) {
+      expect(item).toHaveClass('h-7', 'w-full', 'rounded-md', 'text-xs');
+    }
+  });
 });

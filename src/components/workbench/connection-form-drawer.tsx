@@ -1027,17 +1027,18 @@ const AuthMethodToggle: React.FC<AuthMethodToggleProps> = ({ value, onChange }) 
         const selected = next[0] as AuthMethod | undefined;
         if (selected) onChange(selected);
       }}
-      className="grid w-full grid-cols-3 gap-1.5"
-      variant="segmented"
+      variant="surface"
+      spacing={0.5}
+      className="grid h-8 w-full grid-cols-3 rounded-lg data-[variant=surface]:bg-foreground/[0.06] dark:data-[variant=surface]:bg-muted/50"
       aria-label={t('common.authMethod')}
     >
-      <ToggleGroupItem value="auto" className="w-full">
+      <ToggleGroupItem value="auto" className="h-7 w-full rounded-md text-xs">
         {t('connection.form.auth.auto')}
       </ToggleGroupItem>
-      <ToggleGroupItem value="password" className="w-full">
+      <ToggleGroupItem value="password" className="h-7 w-full rounded-md text-xs">
         {t('connection.form.auth.password')}
       </ToggleGroupItem>
-      <ToggleGroupItem value="key" className="w-full">
+      <ToggleGroupItem value="key" className="h-7 w-full rounded-md text-xs">
         {t('connection.form.auth.key')}
       </ToggleGroupItem>
     </ToggleGroup>
@@ -1070,34 +1071,47 @@ const KeyAuthInput: React.FC<KeyAuthInputProps> = ({
 }) => {
   const { t } = useI18n();
   const isKeyMissing = keychainKeyId !== '' && !keys.some((k) => k.id === keychainKeyId);
+  const isEmpty = keys.length === 0 && !isKeyMissing;
   const keyItems = keys.map((key) => ({ value: key.id, label: key.label }));
   const displayError = isKeyMissing ? t('connection.form.validation.keyNotFound') : errors.keychainKeyId;
   const keyControlId = `${idPrefix}-keychain-key`;
   const pathControlId = `${idPrefix}-private-key`;
+  const keyPlaceholder = isKeyMissing
+    ? t('connection.form.validation.keyNotFound')
+    : isEmpty
+      ? t('connection.form.noKeychainKeys')
+      : t('connection.form.selectKeychainKey');
 
   return (
     <div className="flex flex-col gap-2.5">
       <FormRow controlId={keyControlId} label={t('common.keychainKey')} error={displayError}>
-        {keys.length === 0 && !isKeyMissing ? (
-          <div className="flex items-center justify-between rounded-lg border border-dashed border-app-border px-3 py-2 text-sm text-muted-foreground">
-            <span>{t('connection.form.noKeychainKeys')}</span>
-          </div>
-        ) : (
-          <Select items={keyItems} value={(!isKeyMissing && keychainKeyId) || null} onValueChange={(next) => onKeychainKeyIdChange(next ?? '')}>
-            <SelectTrigger id={keyControlId} aria-invalid={Boolean(displayError)} aria-describedby={displayError ? `${keyControlId}-error` : undefined}>
-              <SelectValue placeholder={isKeyMissing ? t('connection.form.validation.keyNotFound') : t('connection.form.selectKeychainKey')} />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {keyItems.map((item) => (
-                  <SelectItem key={item.value} value={item.value}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        )}
+        <Select
+          items={keyItems}
+          value={(!isKeyMissing && keychainKeyId) || null}
+          disabled={isEmpty}
+          onValueChange={(next) => onKeychainKeyIdChange(next ?? '')}
+        >
+          <SelectTrigger
+            id={keyControlId}
+            className={cn(
+              'rounded-md',
+              isEmpty && 'bg-muted/50 disabled:opacity-65 data-placeholder:text-muted-foreground dark:bg-muted/30',
+            )}
+            aria-invalid={Boolean(displayError)}
+            aria-describedby={displayError ? `${keyControlId}-error` : undefined}
+          >
+            <SelectValue placeholder={keyPlaceholder} />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              {keyItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
       </FormRow>
 
       <FormRow controlId={pathControlId} label={t('common.privateKey')} error={errors.privateKeyPath}>
