@@ -134,6 +134,8 @@ export interface AiSessionView {
   readonly committedOperationIds?: readonly string[];
   readonly canLoadOlder: boolean;
   readonly contextUsage?: AiContextUsage;
+  /** Whether the session has completed uncompacted turns available for manual compaction. */
+  readonly canCompactContext?: boolean;
 }
 
 export type AiInboxMutationInput = Readonly<{

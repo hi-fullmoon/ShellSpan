@@ -666,6 +666,7 @@ pub(super) fn validate_context_and_compaction_payload(
         Payload::CompactionEnd {
             compaction_id,
             reason,
+            post_compaction_context,
             ..
         } => {
             require_scope(event, true, true)?;
@@ -674,6 +675,22 @@ pub(super) fn validate_context_and_compaction_payload(
             }
             if let Some(reason) = reason {
                 validate_text(reason, "compaction result reason", false, MAX_LABEL_BYTES)?;
+            }
+            if let Some(context) = post_compaction_context {
+                if context.context_window == 0 {
+                    return Err("post-compaction context window must be positive".into());
+                }
+                if let Some(budget) = &context.request_budget {
+                    if budget.output_tokens == 0
+                        || budget.safety_tokens == 0
+                        || budget.usable_input_tokens == 0
+                        || budget.compaction_threshold_tokens == 0
+                        || budget.compaction_target_tokens == 0
+                        || budget.input_measurement.is_some()
+                    {
+                        return Err("post-compaction request budget is invalid".into());
+                    }
+                }
             }
         }
         _ => return Err("unexpected event payload".into()),

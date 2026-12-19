@@ -1093,7 +1093,7 @@ function renderNode(
 ): React.ReactNode {
   switch (node.kind) {
     case 'compaction':
-      return React.createElement(renderers.compaction, { node });
+      return React.createElement(renderers.compaction, { node, inTurnProcess });
     case 'systemPrompt':
       return React.createElement(renderers.systemPrompt, { node, renderers });
     case 'contextInjection':

@@ -20,6 +20,21 @@ pub(crate) struct AgentRequestBudget {
     pub(crate) input_measurement: Option<super::InputTokenMeasurement>,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AgentPostCompactionContext {
+    pub(crate) input_tokens: u64,
+    pub(crate) context_window: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) request_budget: Option<AgentRequestBudget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) system_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) tool_schema_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) message_tokens: Option<u64>,
+}
+
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum AgentSessionStatus {
@@ -1140,6 +1155,8 @@ pub(crate) enum AgentSessionEventPayload {
         duration_ms: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post_compaction_context: Option<AgentPostCompactionContext>,
     },
     #[serde(rename = "subagent/descriptor")]
     SubagentDescriptor {

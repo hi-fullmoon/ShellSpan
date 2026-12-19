@@ -464,6 +464,7 @@ interface DerivedSessionMetadata {
   readonly pendingSkillProposal: ReturnType<typeof projectSkillProposals>[number] | null;
   readonly committedOperationIds: readonly string[];
   readonly contextUsage: ReturnType<typeof projectContextUsage>;
+  readonly canCompactContext: boolean;
 }
 
 function hasRetainedImagesInEvents(events: readonly AgentSessionEvent[]): boolean {
@@ -485,6 +486,8 @@ function deriveSessionMetadata(
   const header = { ...snapshot.header };
   let recovery: import('@/types/agent-session').AgentSessionRecoveryState = snapshot.recovery;
   let ended = false;
+  let replacedThroughSeq = snapshot.surface.replacedThroughSeq ?? -1;
+  let latestCompletedBoundarySeq = -1;
   const unresolvedExecutions = new Set<string>();
   for (const event of events) {
     if (event.type === 'task/state' && event.data.recovery) recovery = event.data.recovery;
@@ -500,6 +503,13 @@ function deriveSessionMetadata(
       unresolvedExecutions.add(`${event.stepId ?? ''}\u0000${event.data.callId}`);
     } else if (event.type === 'tool/result' && event.data.status !== 'uncertain') {
       unresolvedExecutions.delete(`${event.stepId ?? ''}\u0000${event.data.callId}`);
+    }
+    if (event.type === 'compaction/summary'
+      || (event.type === 'compaction/end' && event.data.status === 'completed')) {
+      replacedThroughSeq = Math.max(replacedThroughSeq, event.data.replacedThroughSeq);
+    }
+    if (event.type === 'turn/end' || event.type === 'step/end') {
+      latestCompletedBoundarySeq = Math.max(latestCompletedBoundarySeq, event.seq);
     }
     if (event.type === 'session/ended') ended = true;
     else if (event.type === 'session/resumed' || event.type === 'subagent/recovery_started') ended = false;
@@ -538,6 +548,7 @@ function deriveSessionMetadata(
       }
     }),
     contextUsage: projectContextUsage(events),
+    canCompactContext: latestCompletedBoundarySeq > replacedThroughSeq,
   };
 }
 
@@ -601,6 +612,7 @@ export function agentSessionView(state: AgentSessionStreamState, projected?: {
     committedOperationIds: derived.committedOperationIds,
     canLoadOlder: false,
     contextUsage: derived.contextUsage,
+    canCompactContext: derived.canCompactContext,
   };
 }
 

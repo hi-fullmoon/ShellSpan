@@ -2684,6 +2684,8 @@ export default {
   'ai.workspace.contextUsage.compactingAction': 'Compacting…',
   'ai.workspace.contextUsage.compactedToast': 'Context compacted.',
   'ai.workspace.contextUsage.compactUnavailable': 'Start a conversation before compacting context.',
+  'ai.workspace.contextUsage.compactAlreadyCompacted': 'Already compacted. Send a message first.',
+  'ai.workspace.contextUsage.compactBusy': 'Wait for the current run to finish.',
   'ai.workspace.model.trigger': 'Model selection: {selection}',
   'ai.workspace.model.menu': 'Model and reasoning selection',
   'ai.workspace.model.model': 'Model',

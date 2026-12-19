@@ -56,6 +56,63 @@ describe('context usage from committed runtime accounting', () => {
     });
   });
 
+  it('projects postCompactionContext from compaction/end as an immediate post-compaction estimate until the next request', () => {
+    const requestBudget = {
+      outputTokens: 16_384,
+      safetyTokens: 50_000,
+      usableInputTokens: 933_616,
+      compactionThresholdTokens: 793_573,
+      compactionTargetTokens: 560_169,
+    };
+    const base = compaction.filter(event => event.seq <= 5640);
+    const compactionEnd = compaction.find(event => event.type === 'compaction/end')!;
+    if (compactionEnd.type !== 'compaction/end') throw new Error('Expected compaction/end');
+    const compactionSummary: AgentSessionEvent = {
+      version: 5,
+      sessionId: compactionEnd.sessionId,
+      seq: compactionEnd.seq - 1,
+      timeUnixMs: compactionEnd.timeUnixMs,
+      turnId: compactionEnd.turnId,
+      stepId: compactionEnd.stepId,
+      type: 'compaction/summary',
+      data: {
+        summary: 'Compacted summary.',
+        replacedThroughSeq: compactionEnd.data.replacedThroughSeq,
+        surfaceGeneration: compactionEnd.data.surfaceGeneration,
+      },
+    };
+    const enrichedEnd: AgentSessionEvent = {
+      ...compactionEnd,
+      data: {
+        ...compactionEnd.data,
+        postCompactionContext: {
+          inputTokens: 10_200,
+          contextWindow: 1_000_000,
+          requestBudget,
+          systemTokens: 2_000,
+          toolSchemaTokens: 7_000,
+          messageTokens: 1_200,
+        },
+      },
+    };
+    expect(projectContextUsage([...base, compactionSummary, enrichedEnd])).toEqual({
+      contextWindow: 1_000_000,
+      requestBudget,
+      estimatedTokens: 10_200,
+      breakdown: { systemTokens: 2_000, toolsTokens: 7_000, messageTokens: 1_200 },
+      afterCompaction: true,
+      usedTokens: 10_200,
+      source: 'estimated',
+    });
+    // Subsequent real request/context and request/usage still supersede the post-compaction estimate.
+    const nextRequest = compaction.filter(event => event.seq > compactionEnd.seq);
+    expect(projectContextUsage([...base, compactionSummary, enrichedEnd, ...nextRequest])).toMatchObject({
+      usedTokens: 49_322,
+      source: 'reported',
+      estimatedTokens: 83_735,
+    });
+  });
+
   it('ignores accounting from old contexts after a surface reset', () => {
     const old = compaction.filter(event => event.seq <= 5640);
     const current = compaction.filter(event => event.seq >= 5666);

@@ -238,3 +238,43 @@ it.each(['zh-CN', 'en-US'] as const)('surfaces active in-turn compaction in the 
   expect(container.querySelector('[data-ai-compaction-status]')).toHaveAttribute('data-ai-compaction-status', 'cancelled');
   expect(container.querySelector('.ai-turn-process-trigger [data-ai-live-action]')).toBeNull();
 });
+
+it.each(['zh-CN', 'en-US'] as const)('renders standalone completed compaction as a separator boundary while keeping in-turn compaction compact in %s', async locale => {
+  useAppStore.setState({ locale });
+  await initI18n(locale);
+  const standalone = makeInTurnCompaction('session-boundary', 'manual-compact-turn-1', 1, 'cmp-standalone', 'completed', 5_000);
+  const { container, unmount } = render(<AiConversation nodes={[standalone]} status="idle" throughSeq={1} />);
+  const standaloneMarker = container.querySelector('[data-ai-compaction-status="completed"]');
+  expect(standaloneMarker).toHaveAttribute('data-variant', 'separator');
+  expect(standaloneMarker).toHaveAttribute('data-ai-compaction-boundary', 'true');
+  expect(standaloneMarker).toHaveTextContent('·');
+  expect(standaloneMarker?.querySelector('[data-ai-compaction-duration]')).toHaveTextContent(
+    locale === 'zh-CN' ? '用时 5秒' : 'Took 5s',
+  );
+  unmount();
+
+  const tool1 = makeInTurnTool('session-boundary', 'turn-1', 1, 'call-1');
+  const inTurn = makeInTurnCompaction('session-boundary', 'turn-1', 2, 'cmp-in-turn', 'completed', 4_000);
+  const process: AiTurnProcessNode = {
+    kind: 'turnProcess',
+    key: 'turn-process:turn-1',
+    sourceKind: 'agent',
+    sessionId: 'session-boundary',
+    turnId: 'turn-1',
+    stepId: null,
+    firstSeq: 0,
+    lastSeq: 3,
+    timestamp: '2026-12-17T06:00:00.000Z',
+    status: 'completed',
+    answerGeneration: 'req-1',
+    hasStartBoundary: true,
+    hasEndBoundary: true,
+    hasFinalAnswer: true,
+    children: [tool1, inTurn],
+    childKeys: [tool1.key, inTurn.key],
+  };
+  const { container: inTurnContainer } = render(<AiConversation nodes={[process]} status="idle" throughSeq={3} />);
+  const inTurnMarker = inTurnContainer.querySelector('[data-ai-compaction-status="completed"]');
+  expect(inTurnMarker).toHaveAttribute('data-variant', 'default');
+  expect(inTurnMarker).not.toHaveAttribute('data-ai-compaction-boundary');
+});

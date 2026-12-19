@@ -3119,6 +3119,69 @@
               },
               "reason": {
                 "type": "string"
+              },
+              "postCompactionContext": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "inputTokens",
+                  "contextWindow"
+                ],
+                "properties": {
+                  "inputTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "contextWindow": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "requestBudget": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "outputTokens",
+                      "safetyTokens",
+                      "usableInputTokens",
+                      "compactionThresholdTokens",
+                      "compactionTargetTokens"
+                    ],
+                    "properties": {
+                      "outputTokens": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "safetyTokens": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "usableInputTokens": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "compactionThresholdTokens": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "compactionTargetTokens": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    }
+                  },
+                  "systemTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "toolSchemaTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "messageTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
               }
             }
           }

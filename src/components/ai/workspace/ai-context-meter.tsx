@@ -6,6 +6,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
 import type { AiContextUsage } from '@/lib/ai/session-adapter';
+import { AiControlTooltip } from '../ai-control-tooltip';
 
 const RADIUS = 5.5;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
@@ -31,6 +32,7 @@ export interface AiContextMeterProps {
   readonly onCompact?: () => void;
   readonly compacting?: boolean;
   readonly compactDisabled?: boolean;
+  readonly compactDisabledReason?: string;
 }
 
 export function AiContextMeter({
@@ -38,6 +40,7 @@ export function AiContextMeter({
   onCompact,
   compacting = false,
   compactDisabled = false,
+  compactDisabledReason,
 }: AiContextMeterProps): React.ReactNode {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -79,13 +82,14 @@ export function AiContextMeter({
     : null;
   const hasBreakdownSection = usage.estimatedTokens !== undefined || Boolean(usage.breakdown);
   const hasNote = Boolean(usage.afterCompaction || usage.source === 'pending' || usage.capacitySource === 'selectedModel');
-  const compactButton = onCompact ? (
+  const compactActionDisabled = compactDisabled || compacting;
+  const compactButtonElement = onCompact ? (
     <Button
       type="button"
       size="xs"
       variant="soft"
       className="shrink-0 text-[11px] font-medium"
-      disabled={compactDisabled || compacting}
+      disabled={compactActionDisabled}
       aria-busy={compacting || undefined}
       data-slot="ai-context-compact-action"
       onClick={onCompact}
@@ -94,6 +98,11 @@ export function AiContextMeter({
       <span>{t(compacting ? 'ai.workspace.contextUsage.compactingAction' : 'ai.workspace.contextUsage.compactAction')}</span>
     </Button>
   ) : null;
+  const compactButton = compactButtonElement && compactActionDisabled && compactDisabledReason && !compacting ? (
+    <AiControlTooltip controlDisabled label={compactDisabledReason} className="shrink-0">
+      {compactButtonElement}
+    </AiControlTooltip>
+  ) : compactButtonElement;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>

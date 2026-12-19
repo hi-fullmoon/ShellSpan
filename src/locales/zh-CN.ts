@@ -2682,6 +2682,8 @@ export default {
   'ai.workspace.contextUsage.compactingAction': '压缩中…',
   'ai.workspace.contextUsage.compactedToast': '上下文已压缩。',
   'ai.workspace.contextUsage.compactUnavailable': '请先开始对话后再压缩上下文。',
+  'ai.workspace.contextUsage.compactAlreadyCompacted': '已压缩，继续对话后可再次压缩。',
+  'ai.workspace.contextUsage.compactBusy': '请等待当前任务结束后再压缩。',
   'ai.workspace.model.trigger': '模型选择：{selection}',
   'ai.workspace.model.menu': '模型与推理等级选择',
   'ai.workspace.model.model': '模型',

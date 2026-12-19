@@ -5829,13 +5829,35 @@ async fn manual_compact_session_compacts_completed_turns_and_rejects_empty_or_ar
         &event.payload,
         AgentSessionEventPayload::CompactionStart { reason, .. } if reason == "manualCompact"
     )));
-    assert!(events.iter().any(|event| matches!(
-        &event.payload,
-        AgentSessionEventPayload::CompactionEnd {
-            status: super::super::AgentCompactionStatus::Completed,
-            ..
-        }
-    )));
+    let completed_end = events
+        .iter()
+        .find_map(|event| match &event.payload {
+            AgentSessionEventPayload::CompactionEnd {
+                status: super::super::AgentCompactionStatus::Completed,
+                post_compaction_context,
+                ..
+            } => Some(post_compaction_context.as_ref()),
+            _ => None,
+        })
+        .expect("completed CompactionEnd should be recorded");
+    let post_context =
+        completed_end.expect("completed manual compaction should include post_compaction_context");
+    assert!(post_context.context_window > 0);
+    assert!(post_context.input_tokens > 0);
+    assert!(post_context.request_budget.is_some());
+    assert!(post_context.system_tokens.is_some());
+    assert!(post_context.tool_schema_tokens.is_some());
+    assert!(post_context.message_tokens.is_some());
+
+    // Immediately compacting again without new completed turns must return NOTHING_TO_COMPACT.
+    let repeat_err = runtime
+        .compact_session("session-manual-compact")
+        .await
+        .expect_err("already-compacted session must reject immediate repeat compaction");
+    assert!(
+        repeat_err.starts_with("NOTHING_TO_COMPACT:"),
+        "expected NOTHING_TO_COMPACT, got: {repeat_err}"
+    );
 
     // 3. Archived session cannot be compacted.
     runtime.sessions.archive("session-manual-compact").unwrap();
@@ -6039,6 +6061,7 @@ async fn cold_session_stop_cancels_and_awaits_in_flight_compaction_before_ending
                     compaction_id: Some("compact-cold-1".into()),
                     duration_ms: None,
                     reason: Some("cancelled".into()),
+                    post_compaction_context: None,
                 },
             )
             .unwrap();

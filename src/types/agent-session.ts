@@ -14,6 +14,15 @@ export interface AgentRequestBudget {
   };
 }
 
+export interface AgentPostCompactionContext {
+  readonly inputTokens: number;
+  readonly contextWindow: number;
+  readonly requestBudget?: AgentRequestBudget;
+  readonly systemTokens?: number;
+  readonly toolSchemaTokens?: number;
+  readonly messageTokens?: number;
+}
+
 export type AgentRequestSnapshot = {
   status: 'prepared'; routeId: string; routeRevision: number; adapterId: string;
   modelId: string; catalogVersion: number; capabilities: import('@/lib/ai/provider-contract').ModelDefinition;
@@ -651,6 +660,7 @@ export type AgentSessionEvent =
       compactionId?: string;
       durationMs?: number;
       reason?: string;
+      postCompactionContext?: AgentPostCompactionContext;
     }>
   | AgentSessionEventWithData<'subagent/descriptor', {
       descriptorId: string;

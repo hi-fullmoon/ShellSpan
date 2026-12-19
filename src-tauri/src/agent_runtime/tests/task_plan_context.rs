@@ -137,6 +137,7 @@ fn task_plan_context_survives_interruption_and_replay_until_committed_adoption()
                 compaction_id: None,
                 duration_ms: None,
                 reason: None,
+                post_compaction_context: None,
             },
         )
         .unwrap();
@@ -424,6 +425,7 @@ fn task_plan_updates_keep_system_prompt_stable_and_deduplicate_context() {
                 compaction_id: None,
                 duration_ms: None,
                 reason: None,
+                post_compaction_context: None,
             },
         )
         .unwrap();

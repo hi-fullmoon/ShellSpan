@@ -590,6 +590,7 @@ impl CompactionOperation {
                 duration_ms: Some(self.duration_ms()),
                 reason: reason
                     .map(|text| bounded_with_marker(redact_sensitive_text(text), 4 * 1024)),
+                post_compaction_context: None,
             },
         )?;
         Ok(())
@@ -1032,6 +1033,34 @@ impl AgentCompactionManager {
             hook();
         }
         ensure_not_cancelled(cancellation)?;
+        let has_fixed_overhead = budget.system_tokens > 0 || budget.tool_schema_tokens > 0;
+        let post_compaction_context = (budget.context_window > 0).then(|| {
+            let fixed_tokens = budget
+                .system_tokens
+                .saturating_add(budget.tool_schema_tokens);
+            let request_budget = (budget.output_reserve_tokens > 0
+                && budget.safety_reserve_tokens > 0
+                && budget.usable_input_tokens > 0
+                && budget.compaction_threshold_tokens > 0
+                && budget.compaction_target_tokens > 0)
+                .then_some(super::AgentRequestBudget {
+                    output_tokens: budget.output_reserve_tokens,
+                    safety_tokens: budget.safety_reserve_tokens,
+                    usable_input_tokens: budget.usable_input_tokens,
+                    compaction_threshold_tokens: budget.compaction_threshold_tokens,
+                    compaction_target_tokens: budget.compaction_target_tokens,
+                    input_measurement: None,
+                });
+            super::AgentPostCompactionContext {
+                input_tokens: final_projection.input_tokens,
+                context_window: budget.context_window,
+                request_budget,
+                system_tokens: has_fixed_overhead.then_some(budget.system_tokens),
+                tool_schema_tokens: has_fixed_overhead.then_some(budget.tool_schema_tokens),
+                message_tokens: has_fixed_overhead
+                    .then_some(final_projection.input_tokens.saturating_sub(fixed_tokens)),
+            }
+        });
         self.sessions.append_batch(
             session_id,
             vec![
@@ -1067,6 +1096,7 @@ impl AgentCompactionManager {
                         compaction_id: Some(operation.id.clone()),
                         duration_ms: Some(operation.duration_ms()),
                         reason: None,
+                        post_compaction_context,
                     },
                 },
             ],

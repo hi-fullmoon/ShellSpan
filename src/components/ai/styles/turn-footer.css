@@ -323,6 +323,11 @@
   justify-content: center;
 }
 
+.ai-turn-status[data-ai-compaction-boundary='true'] {
+  font-size: 12px;
+  line-height: 20px;
+}
+
 .ai-turn-status[data-ai-compaction-status] [data-slot='marker-icon'],
 .ai-turn-status[data-ai-compaction-status] [data-slot='marker-icon'] > svg,
 .ai-turn-status[data-ai-thinking-indicator]:not([data-ai-processing]) [data-slot='marker-icon'],

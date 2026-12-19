@@ -1761,4 +1761,92 @@ describe('Committed queue steering', () => {
     expect((await failedAdapter.open('session-fixture')).inbox.find((item) => item.id === 'queued-steer')?.lane).toBe('nextTurn');
     failedAdapter.dispose();
   });
+
+  it('tracks canCompactContext across completed turns and manual compaction boundaries', async () => {
+    const baseEvents = [...agentSessionEventFixture];
+    const lastBaseSeq = baseEvents[baseEvents.length - 1]!.seq;
+    const baseTime = baseEvents[baseEvents.length - 1]!.timeUnixMs;
+    const beforeAdapter = createAgentSessionAdapter(agentDependencies(baseEvents));
+    const beforeView = await beforeAdapter.open('session-fixture');
+    expect(beforeView.canCompactContext).toBe(true);
+    beforeAdapter.dispose();
+
+    const compactedEvents: AgentSessionEvent[] = [
+      ...baseEvents,
+      {
+        version: 5,
+        sessionId: 'session-fixture',
+        seq: lastBaseSeq + 1,
+        timeUnixMs: baseTime + 100,
+        turnId: 'manual-compact-turn-1',
+        stepId: 'manual-compact-step-1',
+        type: 'compaction/summary',
+        data: { summary: '## Current Goal\nDone.', replacedThroughSeq: lastBaseSeq, surfaceGeneration: 1 },
+      },
+      {
+        version: 5,
+        sessionId: 'session-fixture',
+        seq: lastBaseSeq + 2,
+        timeUnixMs: baseTime + 200,
+        turnId: 'manual-compact-turn-1',
+        stepId: 'manual-compact-step-1',
+        type: 'compaction/end',
+        data: {
+          surfaceGeneration: 1,
+          replacedThroughSeq: lastBaseSeq,
+          status: 'completed',
+          compactionId: 'cmp-manual-1',
+          durationMs: 5_000,
+          postCompactionContext: {
+            inputTokens: 10_200,
+            contextWindow: 1_000_000,
+            requestBudget: {
+              outputTokens: 16_384,
+              safetyTokens: 50_000,
+              usableInputTokens: 933_616,
+              compactionThresholdTokens: 793_573,
+              compactionTargetTokens: 560_169,
+            },
+            systemTokens: 2_000,
+            toolSchemaTokens: 7_000,
+            messageTokens: 1_200,
+          },
+        },
+      },
+    ];
+    const compactedAdapter = createAgentSessionAdapter(agentDependencies(compactedEvents));
+    const compactedView = await compactedAdapter.open('session-fixture');
+    expect(compactedView.canCompactContext).toBe(false);
+    expect(compactedView.contextUsage).toMatchObject({
+      source: 'estimated',
+      usedTokens: 10_200,
+      afterCompaction: true,
+    });
+    compactedAdapter.dispose();
+
+    const continuedEvents: AgentSessionEvent[] = [
+      ...compactedEvents,
+      {
+        version: 5,
+        sessionId: 'session-fixture',
+        seq: lastBaseSeq + 3,
+        timeUnixMs: baseTime + 300,
+        turnId: 'turn-after-compact',
+        type: 'turn/start',
+      },
+      {
+        version: 5,
+        sessionId: 'session-fixture',
+        seq: lastBaseSeq + 4,
+        timeUnixMs: baseTime + 400,
+        turnId: 'turn-after-compact',
+        type: 'turn/end',
+        data: { reason: 'completed' },
+      },
+    ];
+    const continuedAdapter = createAgentSessionAdapter(agentDependencies(continuedEvents));
+    const continuedView = await continuedAdapter.open('session-fixture');
+    expect(continuedView.canCompactContext).toBe(true);
+    continuedAdapter.dispose();
+  });
 });

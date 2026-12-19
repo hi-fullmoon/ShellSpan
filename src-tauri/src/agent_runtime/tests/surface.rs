@@ -685,6 +685,7 @@
                         compaction_id: None,
                         duration_ms: None,
                         reason: None,
+                        post_compaction_context: None,
                     },
                 ));
                 events.push(scoped_event(

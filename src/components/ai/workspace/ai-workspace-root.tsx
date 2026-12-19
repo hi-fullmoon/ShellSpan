@@ -1302,7 +1302,21 @@ export function AiWorkspaceRoot({
           onCompactSession={surfaceMode === 'agent' && !readOnlySession && !subagent && view
             ? onCompactSession : undefined}
           compactingSession={compactingSession}
-          compactDisabled={compactingSession || status !== 'idle' || Boolean(view?.snapshot.value.ended || view?.summary.archived)}
+          compactDisabled={compactingSession
+            || status !== 'idle'
+            || Boolean(view?.snapshot.value.ended || view?.summary.archived)
+            || view?.canCompactContext === false}
+          compactDisabledReason={compactingSession
+            ? undefined
+            : (status === 'running' || status === 'waiting')
+              ? t('ai.workspace.contextUsage.compactBusy')
+              : (status !== 'idle' || Boolean(view?.snapshot.value.ended || view?.summary.archived))
+                ? t('ai.error.compactRequiresIdleSession')
+                : view?.canCompactContext === false
+                  ? t(view.contextUsage?.afterCompaction
+                    ? 'ai.workspace.contextUsage.compactAlreadyCompacted'
+                    : 'ai.workspace.contextUsage.compactUnavailable')
+                  : undefined}
           permissionControl={surfaceMode === 'agent' ? permissionControl : undefined}
           executionSurfaceControl={surfaceMode === 'agent' ? executionSurfaceControl : undefined}
           sandboxToggleControl={surfaceMode === 'agent' ? sandboxToggleControl : undefined}

@@ -82,10 +82,25 @@ it.each(['zh-CN', 'en-US'] as const)('renders manual compact action and handles 
   await user.click(compactButton);
   expect(onCompact).toHaveBeenCalledTimes(1);
 
-  rerender(<AiContextMeter usage={usageAt(events, 6507)} onCompact={onCompact} compactDisabled />);
-  expect(within(screen.getByRole('dialog')).getByRole('button', {
+  rerender(
+    <AiContextMeter
+      usage={usageAt(events, 6507)}
+      onCompact={onCompact}
+      compactDisabled
+      compactDisabledReason={locale === 'zh-CN' ? '已压缩，继续对话后可再次压缩。' : 'Already compacted. Send a message first.'}
+    />,
+  );
+  const disabledButton = within(screen.getByRole('dialog')).getByRole('button', {
     name: locale === 'zh-CN' ? '压缩上下文' : 'Compact context',
-  })).toBeDisabled();
+  });
+  expect(disabledButton).toBeDisabled();
+  expect(disabledButton).not.toHaveAttribute('title');
+  await user.hover(disabledButton.parentElement!);
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(
+    locale === 'zh-CN'
+      ? '已压缩，继续对话后可再次压缩。'
+      : 'Already compacted. Send a message first.',
+  );
 
   rerender(<AiContextMeter usage={usageAt(events, 6507)} onCompact={onCompact} compacting />);
   const loadingButton = within(screen.getByRole('dialog')).getByRole('button', {

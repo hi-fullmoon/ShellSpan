@@ -2705,8 +2705,39 @@ impl AgentRuntime {
             String::new(),
             Vec::new(),
         );
-        let budget =
+        let mut budget =
             super::budget::estimate_model_surface_budget(&primary_model.provider, &request)?;
+        if let Ok(Some((system_tokens, tool_schema_tokens))) =
+            self.sessions.read_events(session_id, |events| {
+                events.iter().rev().find_map(|event| {
+                    let super::AgentSessionEventPayload::RequestContext {
+                        context_window: Some(prev_window),
+                        system_tokens: Some(system_tokens),
+                        tool_schema_tokens: Some(tool_schema_tokens),
+                        ..
+                    } = &event.payload
+                    else {
+                        return None;
+                    };
+                    if super::budget::uses_compact_prompt_profile(*prev_window)
+                        != super::budget::uses_compact_prompt_profile(budget.context_window)
+                    {
+                        return None;
+                    }
+                    Some((*system_tokens, *tool_schema_tokens))
+                })
+            })
+        {
+            let fixed_tokens = system_tokens.saturating_add(tool_schema_tokens);
+            if fixed_tokens < budget.compaction_target_tokens {
+                budget.system_tokens = system_tokens;
+                budget.tool_schema_tokens = tool_schema_tokens;
+                budget.estimated_input_tokens = fixed_tokens.saturating_add(budget.message_tokens);
+                budget.estimated_input_bytes = budget
+                    .estimated_input_bytes
+                    .saturating_add(fixed_tokens.saturating_mul(4));
+            }
+        }
         let compactions = self.compactions.clone().with_model(
             compaction_model.adapter.clone(),
             compaction_model.provider.clone(),

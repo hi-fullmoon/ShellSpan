@@ -25,10 +25,31 @@ export function projectContextUsage(events: readonly AgentSessionEvent[]): AiCon
     requests.clear();
   };
 
+  const validBudget = (nextBudget: AiContextUsage['requestBudget']): AiContextUsage['requestBudget'] =>
+    nextBudget && [nextBudget.outputTokens, nextBudget.safetyTokens,
+      nextBudget.usableInputTokens, nextBudget.compactionThresholdTokens,
+      nextBudget.compactionTargetTokens].every(value => validCount(value) && Number.isSafeInteger(value) && value > 0)
+      ? nextBudget : undefined;
+
   for (const event of events) {
     if (event.type === 'compaction/summary'
       || (event.type === 'compaction/end' && event.data.status === 'completed')) {
       advance(event.data.surfaceGeneration);
+      if (event.type === 'compaction/end'
+        && event.data.surfaceGeneration === generation
+        && event.data.postCompactionContext
+        && !reported
+        && estimatedTokens === undefined) {
+        const post = event.data.postCompactionContext;
+        if (validCount(post.contextWindow) && post.contextWindow > 0) {
+          contextWindow = post.contextWindow;
+        }
+        estimatedTokens = validCount(post.inputTokens) ? post.inputTokens : undefined;
+        requestBudget = validBudget(post.requestBudget);
+        const { systemTokens, toolSchemaTokens: toolsTokens, messageTokens } = post;
+        breakdown = validCount(systemTokens) && validCount(toolsTokens) && validCount(messageTokens)
+          ? { systemTokens, toolsTokens, messageTokens } : undefined;
+      }
     } else if (event.type === 'request/context') {
       if (event.data.surfaceGeneration < generation) continue;
       advance(event.data.surfaceGeneration);
@@ -37,11 +58,7 @@ export function projectContextUsage(events: readonly AgentSessionEvent[]): AiCon
         contextWindow = event.data.contextWindow;
       }
       estimatedTokens = validCount(event.data.inputTokens) ? event.data.inputTokens : undefined;
-      const nextBudget = event.data.requestBudget;
-      requestBudget = nextBudget && [nextBudget.outputTokens, nextBudget.safetyTokens,
-        nextBudget.usableInputTokens, nextBudget.compactionThresholdTokens,
-        nextBudget.compactionTargetTokens].every(value => validCount(value) && Number.isSafeInteger(value) && value > 0)
-        ? nextBudget : undefined;
+      requestBudget = validBudget(event.data.requestBudget);
       const { systemTokens, toolSchemaTokens: toolsTokens, messageTokens } = event.data;
       breakdown = validCount(systemTokens) && validCount(toolsTokens) && validCount(messageTokens)
         ? { systemTokens, toolsTokens, messageTokens } : undefined;
