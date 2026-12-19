@@ -107,7 +107,13 @@ describe('SandboxSyncDialog', () => {
         allowOverwriteConflicts: true,
       });
     });
-    expect(await screen.findByText('README.md: permission denied')).toBeInTheDocument();
+    const applyErrorText = await screen.findByText('README.md: permission denied');
+    expect(applyErrorText).toBeInTheDocument();
+    const alerts = screen.getByRole('dialog').querySelectorAll('[data-slot="alert"]');
+    expect(alerts).toHaveLength(2);
+    alerts.forEach((alert) => {
+      expect(alert).toHaveClass('border-destructive/20', 'bg-destructive/5');
+    });
   });
 
   it('shows skipped import count, supports select-all toggle, and refreshes on signal or peer update', async () => {

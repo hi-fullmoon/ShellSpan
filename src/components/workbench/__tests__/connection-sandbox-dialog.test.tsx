@@ -253,11 +253,12 @@ describe('sandbox installation copy', () => {
     expect(screen.getByTestId('connection-sandbox-workspace-required')).toHaveTextContent(
       'connection.sandbox.workspaceRequiredHint',
     );
-    expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'common.save' })).toHaveAttribute(
-      'title',
-      'connection.sandbox.workspaceRequiredHint',
-    );
+    const saveBtn = screen.getByRole('button', { name: 'common.save' });
+    expect(saveBtn).toBeDisabled();
+    expect(saveBtn).not.toHaveAttribute('title');
+    fireEvent.focus(saveBtn.parentElement!);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('connection.sandbox.workspaceRequiredHint');
+    fireEvent.blur(saveBtn.parentElement!);
     expect(screen.getByTestId('connection-sandbox-network-section')).toBeInTheDocument();
     expect(screen.queryByTestId('connection-sandbox-l3-guide')).not.toBeInTheDocument();
 
@@ -817,8 +818,12 @@ describe('sandbox installation copy', () => {
     expect(screen.getByTestId('connection-sandbox-network-empty-error')).toHaveTextContent(
       'connection.sandbox.networkAllowlistEmpty',
     );
-    expect(screen.getByRole('button', { name: 'common.save' })).toBeDisabled();
-    expect(screen.getByTestId('connection-sandbox-test-btn')).toBeDisabled();
+    const saveBtn = screen.getByRole('button', { name: 'common.save' });
+    const testBtn = screen.getByTestId('connection-sandbox-test-btn');
+    expect(saveBtn).toBeDisabled();
+    expect(testBtn).toBeDisabled();
+    expect(saveBtn).not.toHaveAttribute('title');
+    expect(testBtn).not.toHaveAttribute('title');
 
     // Toggling L3 on keeps Network Access visible (no upward layout jump), locks it to Offline,
     // and shows one-click default L3 path filler for a lightweight path

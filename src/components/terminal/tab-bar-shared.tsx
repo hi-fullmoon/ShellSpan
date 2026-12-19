@@ -899,11 +899,11 @@ export const SandboxPopoverMenu: React.FC<SandboxPopoverMenuProps> = ({
         side={isSide ? 'right' : 'bottom'}
         align="end"
         sideOffset={6}
-        className="w-72 gap-1 p-1.5"
+        className="w-72 gap-1 p-0"
         onPointerDown={(event) => event.stopPropagation()}
         onDoubleClick={(event) => event.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-2 px-2 py-1">
+        <div className="flex items-center justify-between gap-2 px-3.5 pt-2.5 pb-1">
           <div className="flex min-w-0 items-center gap-1">
             <span className="truncate text-xs font-medium text-muted-foreground">
               {t('terminal.sandbox.sectionTitle')}
@@ -934,8 +934,8 @@ export const SandboxPopoverMenu: React.FC<SandboxPopoverMenuProps> = ({
             </TooltipProvider>
           )}
         </div>
-        <ScrollArea vertical horizontal={false} size="thin" className="max-h-60">
-          <div className="flex flex-col gap-0.5">
+        <ScrollArea vertical horizontal={false} size="thin" className="max-h-60 [&_[data-slot=scroll-area-viewport]]:max-h-60">
+          <div className="flex flex-col gap-0.5 px-1.5 pb-1.5">
             {sandboxSessions.map((session) => (
               <SandboxPopoverRow
                 key={session.sessionId}

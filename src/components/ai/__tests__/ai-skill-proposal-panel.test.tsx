@@ -231,8 +231,40 @@ describe('AiSkillProposalSeat', () => {
     render(<AiSkillProposalSeat proposal={makeProposal()} onResolve={onResolve} />);
 
     await user.click(screen.getByRole('button', { name: 'Save skill' }));
-    expect(await screen.findByText('SKILL_CONFLICT: changed on disk')).toBeVisible();
+    const errorText = await screen.findByText('SKILL_CONFLICT: changed on disk');
+    expect(errorText).toBeVisible();
+    expect(errorText.closest('[data-slot="alert"]')).toHaveClass('border-destructive/20', 'bg-destructive/5');
     expect(useToastStore.getState().toasts).toHaveLength(0);
+  });
+
+  it('groups multiple blocking issues into a single subtle alert and uses flex scroll contraction in the dialog', async () => {
+    const user = userEvent.setup();
+    render(
+      <AiSkillProposalSeat
+        proposal={makeProposal({
+          validationIssues: [
+            { code: 'invalidName', field: 'name', message: 'Missing required frontmatter field' },
+            { code: 'redactionRequired', field: 'instructions', message: 'Secret token detected in instructions' },
+          ],
+        })}
+        onResolve={vi.fn(async () => undefined)}
+      />,
+    );
+
+    const firstInline = screen.getByText('Missing required frontmatter field');
+    const secondInline = screen.getByText('Secret token detected in instructions');
+    const inlineAlert = firstInline.closest('[data-slot="alert"]');
+    expect(inlineAlert).not.toBeNull();
+    expect(secondInline.closest('[data-slot="alert"]')).toBe(inlineAlert);
+    expect(inlineAlert).toHaveClass('border-destructive/20', 'bg-destructive/5');
+
+    await user.click(screen.getByRole('button', { name: 'Edit / Preview' }));
+    const dialog = await screen.findByRole('dialog');
+    const dialogScrollArea = dialog.querySelector('[data-slot="scroll-area"]');
+    expect(dialogScrollArea).toHaveClass('flex', 'min-h-0', 'flex-1', 'flex-col');
+    const dialogAlerts = dialog.querySelectorAll('[data-slot="alert"]');
+    expect(dialogAlerts).toHaveLength(1);
+    expect(dialogAlerts[0]).toHaveClass('border-destructive/20', 'bg-destructive/5');
   });
 
   it('ignores backdrop clicks in the proposal edit dialog while allowing Escape to close', async () => {

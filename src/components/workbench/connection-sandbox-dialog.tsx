@@ -20,6 +20,7 @@ import { CopyButton, CopyFeedbackLabel } from '@/components/ui/copy-button';
 import { Dialog, DialogTrigger } from '@/components/ui/dialog';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useConnectSession } from '@/hooks/useConnectSession';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { useI18n } from '@/hooks/useI18n';
@@ -748,7 +749,7 @@ export function ConnectionSandboxDialog({
           />
           <CompactDialogBody className="flex-1" aria-busy={loading || runningAsyncOp || trusting}>
             {loading && <p role="status" className="text-sm text-muted-foreground">{t('connection.sandbox.loading')}</p>}
-            {loadFailed && <Alert variant="destructive"><AlertDescription>{t('connection.sandbox.loadFailed')}</AlertDescription></Alert>}
+            {loadFailed && <Alert variant="destructiveSubtle"><AlertDescription>{t('connection.sandbox.loadFailed')}</AlertDescription></Alert>}
             {saved && <FieldGroup className="gap-3.5">
               <Field className="gap-1.5">
                 <FieldLabel id={`${id}-mode-label`}>{t('connection.sandbox.mode')}</FieldLabel>
@@ -1216,7 +1217,7 @@ export function ConnectionSandboxDialog({
                   <span>{t('connection.sandbox.creatingWorkspace')}</span>
                 </div>
               )}
-              {testError && <Alert variant="destructive"><AlertDescription>{t('connection.sandbox.testFailed')}</AlertDescription></Alert>}
+              {testError && <Alert variant="destructiveSubtle"><AlertDescription>{t('connection.sandbox.testFailed')}</AlertDescription></Alert>}
             {deployResult && (() => {
               const isFinishedCheckSteps =
                 !deployResult.cancelled
@@ -1813,31 +1814,39 @@ export function ConnectionSandboxDialog({
               }}>{t('common.cancel')}</Button> : <>
                 <Button variant="outline" size="sm" disabled={saving || trusting} onClick={() => setOpen(false)}>{t('common.close')}</Button>
                 {(isClientReadOnly || isSandboxMode) && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={!ready || !valid}
-                    title={workspaceEmpty ? t('connection.sandbox.workspaceRequiredHint') : undefined}
-                    data-testid="connection-sandbox-test-btn"
-                    onClick={() => void test()}
-                  >
-                    {t(
-                      report
-                        ? 'connection.sandbox.retest'
-                        : isClientReadOnly
-                          ? 'connection.sandbox.testClientReadOnly'
-                          : 'connection.sandbox.test',
-                    )}
-                  </Button>
+                  <Tooltip disabled={!workspaceEmpty}>
+                    <TooltipTrigger render={<span className="inline-flex" tabIndex={workspaceEmpty ? 0 : undefined} />}>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={!ready || !valid}
+                        data-testid="connection-sandbox-test-btn"
+                        onClick={() => void test()}
+                      >
+                        {t(
+                          report
+                            ? 'connection.sandbox.retest'
+                            : isClientReadOnly
+                              ? 'connection.sandbox.testClientReadOnly'
+                              : 'connection.sandbox.test',
+                        )}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent role="tooltip">{t('connection.sandbox.workspaceRequiredHint')}</TooltipContent>
+                  </Tooltip>
                 )}
-                <Button
-                  size="sm"
-                  disabled={!canSave}
-                  title={saveDisabledHint}
-                  onClick={() => void save()}
-                >
-                  {t('common.save')}
-                </Button>
+                <Tooltip disabled={!saveDisabledHint}>
+                  <TooltipTrigger render={<span className="inline-flex" tabIndex={saveDisabledHint ? 0 : undefined} />}>
+                    <Button
+                      size="sm"
+                      disabled={!canSave}
+                      onClick={() => void save()}
+                    >
+                      {t('common.save')}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent role="tooltip">{saveDisabledHint}</TooltipContent>
+                </Tooltip>
               </>}
             </div>
           </CompactDialogFooter>

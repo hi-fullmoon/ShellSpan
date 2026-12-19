@@ -440,15 +440,25 @@ export function AiSkillProposalPanel({
                 </Alert>
               )}
 
-              {serverBlockingIssues.map((issue, idx) => (
-                <Alert key={`${issue.code}-${idx}`} variant="destructive" size="sm">
+              {serverBlockingIssues.length > 0 && (
+                <Alert variant="destructiveSubtle" size="sm">
                   <TriangleAlertIcon aria-hidden="true" />
-                  <AlertDescription>{issue.message}</AlertDescription>
+                  <AlertDescription>
+                    {serverBlockingIssues.length === 1 ? (
+                      serverBlockingIssues[0]?.message
+                    ) : (
+                      <ul className="flex flex-col gap-1">
+                        {serverBlockingIssues.map((issue, idx) => (
+                          <li key={`${issue.code}-${idx}`}>{issue.message}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </AlertDescription>
                 </Alert>
-              ))}
+              )}
 
               {submitError && (
-                <Alert variant="destructive" size="sm" role="alert">
+                <Alert variant="destructiveSubtle" size="sm" role="alert">
                   <TriangleAlertIcon aria-hidden="true" />
                   <AlertDescription>{submitError}</AlertDescription>
                 </Alert>
@@ -599,8 +609,8 @@ export function AiSkillProposalPanel({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="min-h-0 flex-1">
-            <ScrollArea className="h-full">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <ScrollArea className="flex min-h-0 flex-1 flex-col" viewportClassName="min-h-0 flex-1">
               <div className="flex min-h-full flex-col gap-3 px-4 py-1" data-slot="ai-skill-proposal-dialog-body">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="flex flex-col gap-1.5">
@@ -698,21 +708,31 @@ export function AiSkillProposalPanel({
                 </div>
 
                 {localErrors.includes('invalidName') && (
-                  <Alert variant="destructive" size="sm">
+                  <Alert variant="destructiveSubtle" size="sm">
                     <TriangleAlertIcon aria-hidden="true" />
                     <AlertDescription>{t('ai.workspace.skillProposal.error.invalidName')}</AlertDescription>
                   </Alert>
                 )}
 
-                {serverBlockingIssues.map((issue, idx) => (
-                  <Alert key={`dialog-${issue.code}-${idx}`} variant="destructive" size="sm">
+                {serverBlockingIssues.length > 0 && (
+                  <Alert variant="destructiveSubtle" size="sm">
                     <TriangleAlertIcon aria-hidden="true" />
-                    <AlertDescription>{issue.message}</AlertDescription>
+                    <AlertDescription>
+                      {serverBlockingIssues.length === 1 ? (
+                        serverBlockingIssues[0]?.message
+                      ) : (
+                        <ul className="flex flex-col gap-1">
+                          {serverBlockingIssues.map((issue, idx) => (
+                            <li key={`dialog-${issue.code}-${idx}`}>{issue.message}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </AlertDescription>
                   </Alert>
-                ))}
+                )}
 
                 {submitError && (
-                  <Alert variant="destructive" size="sm" role="alert">
+                  <Alert variant="destructiveSubtle" size="sm" role="alert">
                     <TriangleAlertIcon aria-hidden="true" />
                     <AlertDescription>{submitError}</AlertDescription>
                   </Alert>

@@ -660,7 +660,7 @@ export function FileCheckpointRollbackDialog({
                   <div className="flex min-h-0 flex-1 flex-col">
                     {activePreview.modifiedAfterAgent && (
                       <div className="shrink-0 px-4 pt-3 pb-2">
-                        <Alert variant="destructive" size="sm" data-testid="file-checkpoint-conflict-alert">
+                        <Alert variant="destructiveSubtle" size="sm" data-testid="file-checkpoint-conflict-alert">
                           <AlertTriangleIcon aria-hidden="true" />
                           <AlertDescription>
                             {t('ai.checkpointRollback.conflictBanner')}

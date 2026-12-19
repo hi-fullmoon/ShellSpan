@@ -543,7 +543,7 @@ export function AiSkillsDialog({
 
                       {saveError && (
                         <div className="shrink-0 px-5 pt-3">
-                          <Alert variant="destructive" size="sm" role="alert">
+                          <Alert variant="destructiveSubtle" size="sm" role="alert">
                             <TriangleAlertIcon aria-hidden="true" />
                             <AlertDescription>{saveError}</AlertDescription>
                           </Alert>
@@ -704,7 +704,7 @@ export function AiSkillsDialog({
 
               {loadError && (
                 <div className="shrink-0 px-5 pt-3">
-                  <Alert variant="destructive" size="sm" role="alert">
+                  <Alert variant="destructiveSubtle" size="sm" role="alert">
                     <TriangleAlertIcon aria-hidden="true" />
                     <AlertDescription>{loadError}</AlertDescription>
                   </Alert>

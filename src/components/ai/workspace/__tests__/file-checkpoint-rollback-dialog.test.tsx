@@ -169,7 +169,9 @@ describe('FileCheckpointRollbackDialog', () => {
 
     render(<FileCheckpointRollbackDialog sessionId="session-batch" />);
     fireEvent.click(await screen.findByTestId('file-checkpoint-rollback-trigger'));
-    expect(await screen.findByTestId('file-checkpoint-conflict-alert')).toBeInTheDocument();
+    const conflictAlert = await screen.findByTestId('file-checkpoint-conflict-alert');
+    expect(conflictAlert).toBeInTheDocument();
+    expect(conflictAlert).toHaveClass('border-destructive/20', 'bg-destructive/5');
 
     fireEvent.click(screen.getByRole('button', { name: 'ai.checkpointRollback.selectAll' }));
     fireEvent.click(await screen.findByTestId('file-checkpoint-batch-restore'));
@@ -223,7 +225,9 @@ describe('FileCheckpointRollbackDialog', () => {
       <FileCheckpointRollbackDialog sessionId="session-stream" refreshSignal={2} refreshEnabled={true} />,
     );
     fireEvent.click(await screen.findByTestId('file-checkpoint-rollback-trigger'));
-    expect(await screen.findByTestId('file-checkpoint-conflict-alert')).toBeInTheDocument();
+    const conflictAlert = await screen.findByTestId('file-checkpoint-conflict-alert');
+    expect(conflictAlert).toBeInTheDocument();
+    expect(conflictAlert).toHaveClass('border-destructive/20', 'bg-destructive/5');
 
     fireEvent.click(screen.getByRole('button', { name: 'ai.checkpointRollback.restore' }));
     expect(
@@ -440,7 +444,9 @@ describe('FileCheckpointRollbackDialog', () => {
 
     render(<FileCheckpointRollbackDialog sessionId="session-switch" />);
     fireEvent.click(await screen.findByTestId('file-checkpoint-rollback-trigger'));
-    expect(await screen.findByTestId('file-checkpoint-conflict-alert')).toBeInTheDocument();
+    const conflictAlert = await screen.findByTestId('file-checkpoint-conflict-alert');
+    expect(conflictAlert).toBeInTheDocument();
+    expect(conflictAlert).toHaveClass('border-destructive/20', 'bg-destructive/5');
 
     fireEvent.click(screen.getByText('clean.conf'));
     const restoreBtn = screen.getByRole('button', { name: 'ai.checkpointRollback.restore' });

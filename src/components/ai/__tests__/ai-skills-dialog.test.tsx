@@ -164,7 +164,9 @@ describe('AiSkillsDialog', () => {
     expect(backIcon).toHaveAttribute('aria-hidden', 'true');
     await user.click(saveButton);
 
-    expect(await screen.findByText('redactionRequired: remove secret')).toBeVisible();
+    const saveErrorText = await screen.findByText('redactionRequired: remove secret');
+    expect(saveErrorText).toBeVisible();
+    expect(saveErrorText.closest('[data-slot="alert"]')).toHaveClass('border-destructive/20', 'bg-destructive/5');
     expect(useToastStore.getState().toasts).toHaveLength(0);
   });
 
