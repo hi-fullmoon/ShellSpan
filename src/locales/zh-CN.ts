@@ -704,6 +704,7 @@ export default {
   'remoteHealth.cancelling': '正在取消…',
   'remoteHealth.stale': '陈旧数据',
   'remoteHealth.load': '负载（1 / 5 / 15 分钟）',
+  'remoteHealth.loadShort': '负载',
   'remoteHealth.cpuDetail': '{count} 个逻辑 CPU',
   'remoteHealth.uptime': '运行时长 {value}',
   'remoteHealth.collectedAt': '采集于 {time}',

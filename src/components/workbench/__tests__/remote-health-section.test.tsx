@@ -187,4 +187,113 @@ describe('RemoteHealthSection authorization', () => {
     expect(collectionActions?.querySelectorAll('button')).toHaveLength(1);
   });
 
+  it('renders a centered empty panel with metric previews instead of an alert before collection', () => {
+    render(<RemoteHealthSection />);
+
+    const emptyPanel = document.querySelector<HTMLElement>('[data-slot="remote-health-empty"]');
+    expect(emptyPanel).toBeInTheDocument();
+    expect(emptyPanel).toHaveClass('border-dashed', 'text-center');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(within(emptyPanel!).getByText('remoteHealth.empty')).toBeInTheDocument();
+    expect(within(emptyPanel!).getByText('remoteHealth.emptyDescription')).toBeInTheDocument();
+
+    const previews = emptyPanel!.querySelector<HTMLElement>('[data-slot="remote-health-metric-previews"]');
+    expect(previews).toBeInTheDocument();
+    const badges = previews!.querySelectorAll<HTMLElement>('[data-slot="badge"]');
+    expect(badges).toHaveLength(4);
+    expect(Array.from(badges).map((badge) => badge.textContent)).toEqual([
+      'workbench.monitor.cpu',
+      'workbench.monitor.memory',
+      'workbench.monitor.disk',
+      'remoteHealth.loadShort',
+    ]);
+    for (const badge of badges) {
+      expect(badge).toHaveClass('gap-1');
+    }
+
+    act(() => useRemoteHealthStore.setState({
+      entries: {
+        [profile.id]: {
+          profileId: profile.id,
+          phase: 'collecting',
+          operationId: 'remote-health:test',
+        },
+      },
+    }));
+    expect(within(emptyPanel!).getByText('remoteHealth.collecting')).toBeInTheDocument();
+    expect(emptyPanel!.querySelector('[data-slot="spinner"]')).toBeInTheDocument();
+  });
+
+  it('renders the no-profile empty panel without metric previews when no connections exist', () => {
+    useProfileStore.setState({ profiles: [], initialized: true });
+    useRemoteHealthStore.setState({ entries: {}, selectedProfileId: undefined });
+    render(<RemoteHealthSection />);
+
+    const emptyPanel = document.querySelector<HTMLElement>('[data-slot="remote-health-empty"]');
+    expect(emptyPanel).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(within(emptyPanel!).getByText('remoteHealth.noProfile')).toBeInTheDocument();
+    expect(within(emptyPanel!).getByText('remoteHealth.noProfileDescription')).toBeInTheDocument();
+    expect(emptyPanel!.querySelector('[data-slot="remote-health-metric-previews"]')).toBeNull();
+  });
+
+  it('shows the disk mount point in the card header instead of mixing it into the usage detail', () => {
+    const checkedAt = Date.now();
+    useRemoteHealthStore.setState({
+      entries: {
+        [profile.id]: {
+          profileId: profile.id,
+          phase: 'idle',
+          snapshotCheckedAt: checkedAt,
+          snapshotSource: {
+            kind: 'sshReadOnly',
+            commandSetVersion: 'shellspan-read-only-v1',
+            profileId: profile.id,
+            host: profile.host,
+            port: profile.port,
+            username: profile.username,
+          },
+          snapshot: {
+            system: {
+              osFamily: 'linux',
+              osVersion: 'TencentOS Server 4.4',
+              hostname: 'VM-0-3-tencentos',
+              kernelVersion: '6.6.110-42.4.tl4.x86_64',
+              architecture: 'x86_64',
+              cpuCount: 2,
+              uptimeSecs: 6_000_000,
+            },
+            cpu: { usagePercent: 2.0 },
+            memory: {
+              totalBytes: 3_865_470_566,
+              usedBytes: 1_610_612_736,
+              availableBytes: 2_254_857_830,
+              usagePercent: 42.7,
+            },
+            disk: {
+              totalBytes: 21_367_462_297,
+              usedBytes: 11_489_037_516,
+              availableBytes: 9_878_424_781,
+              usagePercent: 54.0,
+              mountPoint: '/',
+            },
+            load: { oneMinute: 0, fiveMinutes: 0, fifteenMinutes: 0 },
+          },
+        },
+      },
+    });
+
+    render(<RemoteHealthSection />);
+
+    const diskLabel = screen.getByText('workbench.monitor.disk');
+    const diskCard = diskLabel.closest<HTMLElement>('[data-slot="card"]');
+    expect(diskCard).toBeInTheDocument();
+    const diskHeader = diskCard!.querySelector<HTMLElement>('[data-slot="card-header"]');
+    const diskContent = diskCard!.querySelector<HTMLElement>('[data-slot="card-content"]');
+    expect(diskHeader).toHaveTextContent('workbench.monitor.disk· /');
+    expect(diskContent).toHaveTextContent('54.0%');
+    expect(diskContent).toHaveTextContent('10.7 GB / 19.9 GB');
+    expect(diskContent?.textContent).not.toContain('/ ·');
+  });
+
 });

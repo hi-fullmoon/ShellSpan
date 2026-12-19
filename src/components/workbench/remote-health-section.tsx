@@ -30,6 +30,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
 import {
   deriveRemoteHealthStatuses,
@@ -48,6 +53,13 @@ import type {
 const REMOTE_METRIC_BREAKPOINTS = [
   { minWidth: 420, columns: 2 },
   { minWidth: 760, columns: 4 },
+] as const;
+
+const REMOTE_METRIC_PREVIEWS = [
+  { icon: CpuIcon, labelKey: 'workbench.monitor.cpu' },
+  { icon: MemoryStickIcon, labelKey: 'workbench.monitor.memory' },
+  { icon: HardDriveIcon, labelKey: 'workbench.monitor.disk' },
+  { icon: Clock3Icon, labelKey: 'remoteHealth.loadShort' },
 ] as const;
 
 function snapshotResult(entry: RemoteHealthEntry): RemoteHealthSnapshotResult | undefined {
@@ -96,12 +108,14 @@ function RemoteHealthStatusBadge({ status }: { status: HealthStatus }): React.JS
 function RemoteMetricCard({
   icon: Icon,
   label,
+  hint,
   value,
   detail,
   status,
 }: {
   icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
   label: string;
+  hint?: string;
   value: string;
   detail: string;
   status: HealthStatus;
@@ -109,9 +123,24 @@ function RemoteMetricCard({
   return (
     <Card size="sm" radius="compact">
       <CardHeader>
-        <CardDescription className="flex items-center gap-1">
-          <Icon className="size-3.5" aria-hidden />
-          {label}
+        <CardDescription className="flex min-w-0 items-center gap-1">
+          <Icon className="size-3.5 shrink-0" aria-hidden />
+          <span className={hint ? 'shrink-0' : 'min-w-0 truncate'}>{label}</span>
+          {hint && (
+            <Tooltip>
+              <TooltipTrigger
+                render={(
+                  <span
+                    tabIndex={0}
+                    className="min-w-0 truncate text-xs font-normal text-muted-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  />
+                )}
+              >
+                · {hint}
+              </TooltipTrigger>
+              <TooltipContent>{hint}</TooltipContent>
+            </Tooltip>
+          )}
         </CardDescription>
         <CardAction>
           <RemoteHealthStatusBadge status={status} />
@@ -122,6 +151,56 @@ function RemoteMetricCard({
         <p className="truncate text-xs text-muted-foreground">{detail}</p>
       </CardContent>
     </Card>
+  );
+}
+
+function RemoteHealthEmptyState({
+  title,
+  description,
+  busy = false,
+  showMetrics = false,
+}: {
+  title: string;
+  description: string;
+  busy?: boolean;
+  showMetrics?: boolean;
+}): React.JSX.Element {
+  const { t } = useI18n();
+  return (
+    <div
+      data-slot="remote-health-empty"
+      className="flex flex-col items-center justify-center gap-2.5 rounded-lg border border-dashed border-border/75 bg-muted/30 px-4 py-5 text-center"
+    >
+      <div
+        data-slot="remote-health-empty-icon"
+        className="flex size-10 items-center justify-center rounded-xl border border-border/70 bg-card text-muted-foreground shadow-2xs"
+      >
+        {busy
+          ? <Spinner className="size-4 text-foreground" aria-hidden="true" />
+          : <ServerCogIcon className="size-4" aria-hidden="true" />}
+      </div>
+      <div className="flex max-w-md flex-col items-center gap-1">
+        <p className="text-sm font-medium text-foreground">{title}</p>
+        <p className="text-xs leading-5 text-muted-foreground">{description}</p>
+      </div>
+      {showMetrics && (
+        <div
+          data-slot="remote-health-metric-previews"
+          className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5"
+        >
+          {REMOTE_METRIC_PREVIEWS.map(({ icon: Icon, labelKey }) => (
+            <Badge
+              key={labelKey}
+              variant="outline"
+              className="border-border/70 bg-card font-normal text-muted-foreground"
+            >
+              <Icon aria-hidden="true" />
+              {t(labelKey)}
+            </Badge>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -342,8 +421,9 @@ export function RemoteHealthSection(): React.JSX.Element {
                 <RemoteMetricCard
                   icon={HardDriveIcon}
                   label={t('workbench.monitor.disk')}
+                  hint={remoteSnapshot.disk.mountPoint}
                   value={`${remoteSnapshot.disk.usagePercent.toFixed(1)}%`}
-                  detail={`${remoteSnapshot.disk.mountPoint} · ${formatBytes(remoteSnapshot.disk.usedBytes)} / ${formatBytes(remoteSnapshot.disk.totalBytes)}`}
+                  detail={`${formatBytes(remoteSnapshot.disk.usedBytes)} / ${formatBytes(remoteSnapshot.disk.totalBytes)}`}
                   status={statuses.disk}
                 />
                 <RemoteMetricCard
@@ -375,17 +455,23 @@ export function RemoteHealthSection(): React.JSX.Element {
               </div>
             </>
           ) : profiles.length > 0 ? (
-            <Alert>
-              <ServerCogIcon />
-              <AlertTitle>{t('remoteHealth.empty')}</AlertTitle>
-              <AlertDescription>{t('remoteHealth.emptyDescription')}</AlertDescription>
-            </Alert>
+            <RemoteHealthEmptyState
+              busy={busy}
+              showMetrics
+              title={entry?.phase === 'preparing'
+                ? t('remoteHealth.preparing')
+                : entry?.phase === 'cancelling'
+                  ? t('remoteHealth.cancelling')
+                  : entry?.phase === 'collecting'
+                    ? t('remoteHealth.collecting')
+                    : t('remoteHealth.empty')}
+              description={t('remoteHealth.emptyDescription')}
+            />
           ) : (
-            <Alert>
-              <ServerCogIcon />
-              <AlertTitle>{t('remoteHealth.noProfile')}</AlertTitle>
-              <AlertDescription>{t('remoteHealth.noProfileDescription')}</AlertDescription>
-            </Alert>
+            <RemoteHealthEmptyState
+              title={t('remoteHealth.noProfile')}
+              description={t('remoteHealth.noProfileDescription')}
+            />
           )}
 
         </CardContent>

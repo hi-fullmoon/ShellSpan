@@ -704,6 +704,7 @@ export default {
   'remoteHealth.cancelling': 'Cancelling…',
   'remoteHealth.stale': 'Stale data',
   'remoteHealth.load': 'Load (1 / 5 / 15 minutes)',
+  'remoteHealth.loadShort': 'Load',
   'remoteHealth.cpuDetail': '{count} logical CPU(s)',
   'remoteHealth.uptime': 'Uptime {value}',
   'remoteHealth.collectedAt': 'Collected at {time}',
