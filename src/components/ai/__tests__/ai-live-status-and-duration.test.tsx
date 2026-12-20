@@ -309,7 +309,7 @@ describe('reasoning duration and live turn process status', () => {
     expect(summaryEl?.textContent).not.toContain('important decision');
   });
 
-  it('aligns streaming reasoning timer spacing without a leading dot separator', () => {
+  it('right-aligns agent reasoning timer and completed duration with tool rows while keeping ask reasoning inline', () => {
     vi.useFakeTimers();
     const start = new Date('2026-11-22T12:00:00.000Z').getTime();
     vi.setSystemTime(start);
@@ -332,15 +332,51 @@ describe('reasoning duration and live turn process status', () => {
       state: 'streaming',
     };
 
-    const { container } = render(<AiConversationNodeList nodes={[streamingReasoning]} />);
+    const { container, rerender } = render(<AiConversationNodeList nodes={[streamingReasoning]} />);
     act(() => {
       vi.advanceTimersByTime(2_000);
     });
 
-    const timer = container.querySelector('.ai-reasoning-row [data-ai-elapsed-timer]');
+    const row = container.querySelector('.ai-reasoning-row > .ai-disclosure-row')!;
+    const timer = row.querySelector('[data-ai-elapsed-timer]');
     expect(timer).toHaveTextContent('2s');
-    expect(timer).toHaveClass('ml-1.5');
-    expect(timer?.previousElementSibling).not.toHaveClass('ai-disclosure-separator');
+    expect(timer).toHaveClass('ai-tool-duration', 'ml-2');
+    expect(timer?.previousElementSibling).toHaveClass('ai-disclosure-summary');
+    expect(row.lastElementChild).toBe(timer);
+
+    // Completed with summary -> trailing ai-tool-meta + ai-tool-duration
+    rerender(
+      <AiConversationNodeList
+        nodes={[{ ...streamingReasoning, lastSeq: 2, state: 'completed', durationMs: 700 }]}
+      />,
+    );
+    const completedRow = container.querySelector('.ai-reasoning-row > .ai-disclosure-row')!;
+    const completedMeta = completedRow.lastElementChild as HTMLElement;
+    expect(completedMeta).toHaveClass('ai-tool-meta', 'ml-2');
+    expect(completedMeta.previousElementSibling).toHaveClass('ai-disclosure-summary');
+    expect(completedMeta.querySelector('[data-ai-reasoning-duration]')).toHaveClass('ai-tool-duration');
+    expect(completedMeta.querySelector('[data-ai-reasoning-duration]')).toHaveTextContent('0.7s');
+
+    // Completed without summary -> still pushed to the right edge with ml-auto
+    rerender(
+      <AiConversationNodeList
+        nodes={[{ ...streamingReasoning, lastSeq: 3, state: 'completed', summary: '', content: '', durationMs: 900 }]}
+      />,
+    );
+    const noSummaryMeta = container.querySelector('.ai-reasoning-row .ai-tool-meta') as HTMLElement;
+    expect(noSummaryMeta).toHaveClass('ml-auto', 'pl-2');
+    expect(noSummaryMeta.querySelector('[data-ai-reasoning-duration]')).toHaveTextContent('0.9s');
+
+    // Ask reasoning (no summary) keeps duration inline right after title
+    rerender(
+      <AiConversationNodeList
+        nodes={[{ ...streamingReasoning, lastSeq: 4, state: 'completed', durationMs: 900 }]}
+        renderers={aiAskConversationNodeRenderers}
+      />,
+    );
+    const askDuration = container.querySelector('.ai-ask-reasoning-row [data-ai-reasoning-duration]');
+    expect(askDuration).toHaveClass('ai-elapsed-duration', 'ml-1.5');
+    expect(askDuration?.previousElementSibling).toHaveClass('ai-disclosure-title');
   });
 
   it('formats tool row duration in ms below 1s and seconds/minutes at or above 1s', () => {

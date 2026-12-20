@@ -556,4 +556,45 @@ describe('subagent-lineage', () => {
       ['child-continuable-idle', 1],
     ]);
   });
+
+  it('preserves full normalized first-line titles beyond 48 characters so CSS truncation controls width', () => {
+    const longGoal = '分析 /Users/zhengbiwen/Developer/my/for-you 项目中「共享状态与交互编排」模块的完整实现细节';
+    const spawnTool = makeSubagentTool({
+      key: 'tool:long-goal',
+      input: {
+        role: 'explorer',
+        goal: `  ${longGoal.replace(' 项目中', '  \t 项目中')}\n第二行补充说明`,
+      },
+    });
+    const inspectTool = makeSubagentTool({
+      key: 'tool:long-inspect',
+      name: 'inspect_child_agent',
+      nativeName: 'inspect_child_agent',
+      state: 'succeeded',
+      input: { childSessionId: 'child-long' },
+      output: {
+        snapshot: {
+          status: 'completed',
+          header: {
+            sessionId: 'child-long',
+            goal: `\n${longGoal}\nExtra line`,
+            subagent: { role: 'explorer', continuable: false },
+          },
+        },
+      },
+    });
+    const inputTool = makeSubagentTool({
+      key: 'tool:long-input',
+      name: 'send_child_input',
+      nativeName: 'send_child_input',
+      input: {
+        childSessionId: 'child-long',
+        content: `${longGoal}\n附带上下文`,
+      },
+    });
+
+    expect(extractSubagentToolSummary(spawnTool, null, new Map()).title).toBe(longGoal);
+    expect(extractSubagentToolSummary(inspectTool, null, new Map()).title).toBe(longGoal);
+    expect(extractSubagentToolSummary(inputTool, null, new Map()).title).toBe(longGoal);
+  });
 });

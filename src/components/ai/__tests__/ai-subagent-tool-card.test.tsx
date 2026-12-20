@@ -268,6 +268,25 @@ describe('AiSubagentToolCard', () => {
     expect(container.querySelector('.ai-subagent-card-body')).toBeNull();
     expect(screen.queryByText('View details')).not.toBeInTheDocument();
   });
+
+  it('renders full normalized goal text in the truncated summary span instead of hard-cutting at 48 characters', async () => {
+    await initI18n('zh-CN');
+    useAppStore.setState({ locale: 'zh-CN' });
+
+    const longGoal = '分析 /Users/zhengbiwen/Developer/my/for-you 项目中「共享状态与交互编排」模块的完整实现细节';
+    const node = makeSubagentNode({
+      input: {
+        role: 'explorer',
+        goal: `${longGoal}\n第二行不进入单行摘要`,
+      },
+      output: { status: 'completed' },
+    });
+
+    const { container } = render(<AiSubagentToolCard node={node} />);
+    const summaryEl = container.querySelector('.ai-disclosure-summary') as HTMLElement;
+    expect(summaryEl).toHaveTextContent(longGoal);
+    expect(summaryEl).toHaveClass('min-w-0', 'flex-auto', 'truncate');
+  });
 });
 
 describe('AiToolRow subagent delegation vs read/control routing', () => {

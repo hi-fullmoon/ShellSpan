@@ -470,6 +470,15 @@ function extractOutputStatus(output: UnknownRecord | null): AgentSessionRuntimeS
   }
 }
 
+function firstNonEmptyLine(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  for (const line of value.split(/\r?\n/u)) {
+    const normalized = line.replace(/\s+/gu, ' ').trim();
+    if (normalized.length > 0) return normalized;
+  }
+  return undefined;
+}
+
 export function extractSubagentToolSummary(
   node: AiToolNode,
   lineage: AiSubagentLineage | null,
@@ -498,22 +507,20 @@ export function extractSubagentToolSummary(
 
   const goal = firstNonEmptyString(input, ['goal']);
   const inputContent = firstNonEmptyString(input, ['content']);
-  const goalFirstLine = goal?.split('\n')[0]?.trim();
-  const inputFirstLine = inputContent?.split('\n')[0]?.trim();
-  const snapshotGoalFirstLine = firstNonEmptyString(snapshotHeader, ['goal'])?.split('\n')[0]?.trim();
+  const goalFirstLine = firstNonEmptyLine(goal);
+  const inputFirstLine = firstNonEmptyLine(inputContent);
+  const snapshotGoalFirstLine = firstNonEmptyLine(firstNonEmptyString(snapshotHeader, ['goal']));
   const snapshotTitle = firstNonEmptyString(snapshotHeader, ['title'])
-    ?? (snapshotGoalFirstLine && snapshotGoalFirstLine.length > 0
-      ? fallbackSessionTitle(snapshotGoalFirstLine)
-      : undefined);
+    ?? snapshotGoalFirstLine;
 
   const title = action === 'spawn'
-    ? (goalFirstLine && goalFirstLine.length > 0 ? fallbackSessionTitle(goalFirstLine) : undefined)
+    ? goalFirstLine
       ?? linkedSummary?.title
       ?? childSessionId
       ?? node.name
     : linkedSummary?.title
       ?? snapshotTitle
-      ?? (inputFirstLine && inputFirstLine.length > 0 ? fallbackSessionTitle(inputFirstLine) : undefined)
+      ?? inputFirstLine
       ?? childSessionId
       ?? (node.summary && node.summary !== 'Agent orchestration' ? node.summary : undefined)
       ?? node.name;

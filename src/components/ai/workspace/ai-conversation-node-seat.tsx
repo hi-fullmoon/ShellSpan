@@ -516,16 +516,6 @@ function ReasoningNodeView({ node }: { readonly node: AiConversationNodeOf<'reas
             <ChevronDownIcon className="ai-disclosure-chevron" />
           </span>
           <span className={cn(AI_DISCLOSURE_TITLE_CLASS, isStreaming && 'shimmer')}>{title}</span>
-          {isStreaming ? (
-            <ElapsedTimer startedAtUnixMs={startedAtUnixMs} active className="ml-1.5" />
-          ) : completedDuration ? (
-            <span
-              className="ai-elapsed-duration ml-1.5 shrink-0 tabular-nums whitespace-nowrap"
-              data-ai-reasoning-duration=""
-            >
-              {completedDuration}
-            </span>
-          ) : null}
           {summary && (
             <>
               <span className={AI_DISCLOSURE_SEPARATOR_CLASS} aria-hidden="true" />
@@ -536,6 +526,27 @@ function ReasoningNodeView({ node }: { readonly node: AiConversationNodeOf<'reas
               </span>
             </>
           )}
+          {isStreaming ? (
+            <ElapsedTimer
+              startedAtUnixMs={startedAtUnixMs}
+              active
+              className={cn('ai-tool-duration', summary ? 'ml-2' : 'ml-auto pl-2')}
+            />
+          ) : completedDuration ? (
+            <span
+              className={cn(
+                'ai-tool-meta inline-flex shrink-0 items-baseline whitespace-nowrap',
+                summary ? 'ml-2' : 'ml-auto pl-2',
+              )}
+            >
+              <span
+                className="ai-tool-duration tabular-nums"
+                data-ai-reasoning-duration=""
+              >
+                {completedDuration}
+              </span>
+            </span>
+          ) : null}
         </CollapsibleTrigger>
         {announcement && <span className="sr-only" aria-live="polite">{announcement}</span>}
         <CollapsibleContent>
