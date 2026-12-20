@@ -488,14 +488,17 @@ fn execute_read_file(
             "read_file digest precondition failed (expected {expected}, actual {digest})"
         ));
     }
-    let offset = arguments.offset.unwrap_or(0);
-    if offset > bytes.len() as u64 {
+    let requested_offset = arguments.offset.unwrap_or(0);
+    if requested_offset > bytes.len() as u64 {
         return Err("read_file offset is beyond the file".into());
     }
     if limit == 0 {
         return Err("read_file maxBytes must be a positive integer".into());
     }
-    let mut end = offset.saturating_add(limit).min(bytes.len() as u64) as usize;
+    let mut offset = requested_offset as usize;
+    let mut end = requested_offset
+        .saturating_add(limit)
+        .min(bytes.len() as u64) as usize;
     let is_binary = detect_binary(&bytes);
     let content = match arguments.encoding {
         FileEncodingNative::Utf8 => {
@@ -504,42 +507,43 @@ fn execute_read_file(
             }
             let text = std::str::from_utf8(&bytes)
                 .map_err(|_| "read_file content is not valid UTF-8".to_string())?;
-            if !text.is_char_boundary(offset as usize) {
-                return Err(format!(
-                    "read_file offset must be a UTF-8 character boundary; use nextOffset from the previous page, or restart at {}",
-                    text.floor_char_boundary(offset as usize)
-                ));
-            }
-            end = text.floor_char_boundary(end);
-            if end == offset as usize && end < text.len() {
+            offset = text.floor_char_boundary(offset);
+            end = text.floor_char_boundary(
+                (offset as u64).saturating_add(limit).min(text.len() as u64) as usize,
+            );
+            if end == offset && end < text.len() {
                 return Err("read_file maxBytes is too small for the next UTF-8 character; increase maxBytes or omit it to use the default page size".into());
             }
-            Some(text[offset as usize..end].to_string())
+            Some(text[offset..end].to_string())
         }
-        FileEncodingNative::Base64 => Some(STANDARD.encode(&bytes[offset as usize..end])),
+        FileEncodingNative::Base64 => Some(STANDARD.encode(&bytes[offset..end])),
         FileEncodingNative::MetadataOnly => None,
     };
     let truncated = end < bytes.len();
     let managed_root = managed_sandbox_root(context.checkpoint_root, &context.call.target);
     let sensitive = path_is_sensitive_in_root(&path, managed_root.as_deref());
+    let mut data = json!({
+        "path": public_file_path(&context.call.target, &path),
+        "encoding": arguments.encoding,
+        "byteLength": bytes.len(),
+        "sha256": digest,
+        "content": content,
+        "offset": offset as u64,
+        "readBytes": end - offset,
+        "nextOffset": end,
+        "truncated": truncated,
+        "isBinary": is_binary,
+        "sensitive": sensitive,
+        "untrusted": true,
+        "permissions": metadata.permissions,
+        "modifiedAtUnixMs": metadata.modified_unix_ms
+    });
+    if offset as u64 != requested_offset {
+        data["alignedFromOffset"] = json!(requested_offset);
+    }
     Ok(FileToolOutputNative {
         summary: "Read a bounded file through the native filesystem driver.".into(),
-        data: json!({
-            "path": public_file_path(&context.call.target, &path),
-            "encoding": arguments.encoding,
-            "byteLength": bytes.len(),
-            "sha256": digest,
-            "content": content,
-            "offset": offset,
-            "readBytes": end - offset as usize,
-            "nextOffset": end,
-            "truncated": truncated,
-            "isBinary": is_binary,
-            "sensitive": sensitive,
-            "untrusted": true,
-            "permissions": metadata.permissions,
-            "modifiedAtUnixMs": metadata.modified_unix_ms
-        }),
+        data,
         truncated,
         paths: vec![path],
     })
@@ -4016,9 +4020,18 @@ mod tests {
             .err()
             .unwrap()
             .contains("too small for the next UTF-8 character"));
-        let error = run("utf8", multibyte_offset + 1, 100).err().unwrap();
-        assert!(error.contains("use nextOffset"));
-        assert!(error.ends_with(&format!("restart at {multibyte_offset}")));
+        let aligned = run("utf8", multibyte_offset + 1, 100).unwrap();
+        assert_eq!(aligned.data["offset"], multibyte_offset);
+        assert_eq!(aligned.data["alignedFromOffset"], multibyte_offset + 1);
+        assert!(aligned.data["content"]
+            .as_str()
+            .unwrap()
+            .starts_with(character));
+        assert_eq!(
+            aligned.data["nextOffset"].as_u64().unwrap() as usize,
+            multibyte_offset + aligned.data["readBytes"].as_u64().unwrap() as usize
+        );
+        assert!(page.data.get("alignedFromOffset").is_none());
         assert!(run("utf8", 0, 0)
             .err()
             .unwrap()

@@ -378,19 +378,34 @@ pub(crate) fn read_result(
         .ok_or("Tool result artifact was not found in this session")?;
     let bytes = artifacts.retrieve(session_id, &metadata, metadata.size_bytes as usize)?;
     let text = std::str::from_utf8(&bytes).map_err(|_| "Tool result is not UTF-8")?;
-    if args.offset > text.len() || !text.is_char_boundary(args.offset) {
-        return Err("offset must be a UTF-8 boundary within the result".into());
+    if args.offset > text.len() {
+        return Err(format!(
+            "offset {} exceeds result size ({} bytes); omit offset or pass a byte offset <= {}",
+            args.offset,
+            text.len(),
+            text.len()
+        ));
     }
-    let mut end = args.offset.saturating_add(max_bytes).min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    if end == args.offset && end < text.len() {
+    let offset = text.floor_char_boundary(args.offset);
+    let end = text.floor_char_boundary(offset.saturating_add(max_bytes).min(text.len()));
+    if end == offset && end < text.len() {
         return Err("maxBytes is too small for the next UTF-8 character; omit it to use the default page size".into());
     }
-    Ok(
-        json!({"artifactRef": metadata.artifact_id, "sha256": metadata.sha256, "sizeBytes": text.len(), "offset": args.offset, "maxBytes": max_bytes, "readBytes": end - args.offset, "nextOffset": end, "hasMore": end < text.len(), "untrustedExcerpt": &text[args.offset..end]}),
-    )
+    let mut result = json!({
+        "artifactRef": metadata.artifact_id,
+        "sha256": metadata.sha256,
+        "sizeBytes": text.len(),
+        "offset": offset,
+        "maxBytes": max_bytes,
+        "readBytes": end - offset,
+        "nextOffset": end,
+        "hasMore": end < text.len(),
+        "untrustedExcerpt": &text[offset..end]
+    });
+    if offset != args.offset {
+        result["alignedFromOffset"] = json!(args.offset);
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

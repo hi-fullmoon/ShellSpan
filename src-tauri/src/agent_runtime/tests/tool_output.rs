@@ -492,19 +492,24 @@ fn real_repository_output_is_bounded_and_fully_retrievable_without_duplicate_art
         )
         .unwrap()
     );
-    let middle = recovered
+    let (char_start, ch) = recovered
         .char_indices()
         .find(|(_, ch)| !ch.is_ascii())
-        .unwrap()
-        .0
-        + 1;
-    assert!(read_result(
+        .unwrap();
+    let middle = char_start + 1;
+    let aligned = read_result(
         &sessions,
         &artifacts,
         "source",
-        json!({"artifactId":artifact_id,"offset":middle,"maxBytes":2048})
+        json!({"artifactId":artifact_id,"offset":middle,"maxBytes":2048}),
     )
-    .is_err());
+    .unwrap();
+    assert_eq!(aligned["offset"], char_start);
+    assert_eq!(aligned["alignedFromOffset"], middle);
+    assert!(aligned["untrustedExcerpt"]
+        .as_str()
+        .unwrap()
+        .starts_with(ch));
 }
 
 fn stored_repository_output(
@@ -651,8 +656,25 @@ fn tool_result_pages_preserve_utf8_boundaries_and_reject_invalid_arguments() {
     )
     .unwrap_err()
     .contains("omit it"));
+    let aligned = read_result(
+        &sessions,
+        &artifacts,
+        "source",
+        json!({"artifactId":metadata.artifact_id,"offset":position + 1}),
+    )
+    .unwrap();
+    assert_eq!(aligned["offset"], position);
+    assert_eq!(aligned["alignedFromOffset"], position + 1);
+    assert!(aligned["untrustedExcerpt"]
+        .as_str()
+        .unwrap()
+        .starts_with(character));
+    assert_eq!(
+        aligned["nextOffset"].as_u64().unwrap() as usize,
+        position + aligned["readBytes"].as_u64().unwrap() as usize
+    );
+    assert!(next.get("alignedFromOffset").is_none());
     for offset in [
-        json!(position + 1),
         json!(original.len() + 1),
         json!(-1),
         json!(1.5),
