@@ -194,10 +194,10 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
             name: "kill_process".into(),
             description: "Terminate a background processHandle and wait for terminal state. A terminal result retires its proc-* handle; do not call wait_process afterward.".into(),
             input_schema: object_schema(
-                &["processHandle", "signal"],
+                &["processHandle"],
                 json!({
                     "processHandle": process_handle_schema(),
-                    "signal": { "type": "string", "enum": ["interrupt", "terminate", "kill"] },
+                    "signal": { "type": "string", "enum": ["interrupt", "terminate", "kill"], "default": "terminate" },
                     "timeoutMs": { "type": "integer", "minimum": 1, "maximum": 60000 }
                 }),
             ),
@@ -206,9 +206,9 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
             name: "probe_http".into(),
             description: "Send a bounded HTTP request to the frozen target's 127.0.0.1 only (including through the authenticated SSH target when remote). Proxies are ignored and redirects are not followed; prefer over network shell commands.".into(),
             input_schema: object_schema(
-                &["method", "port", "path"],
+                &["port", "path"],
                 json!({
-                    "method": { "type": "string", "enum": ["get", "head", "post", "put", "patch", "delete"] },
+                    "method": { "type": "string", "enum": ["get", "head", "post", "put", "patch", "delete"], "default": "get" },
                     "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
                     "path": { "type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001F\\u007F]*$" },
                     "body": { "type": "string", "maxLength": 65536 },
@@ -223,17 +223,17 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
             description: "Move one regular LOCAL file in the frozen workspace to the system trash (never permanent rm). Call read_file(metadataOnly) first for expectedSha256. Rejects directories, symlinks, protected trees, and remote targets.".into(),
             input_schema: object_schema(
                 &["path", "expectedSha256"],
-                json!({"path": bounded_string(4096), "expectedSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}}),
+                json!({"path": bounded_string(4096), "expectedSha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}}),
             ),
         },
         ModelToolDefinition {
             name: "read_file".into(),
             description: "Read a bounded file from the frozen target (offset/maxBytes in bytes). While truncated is true, pass returned nextOffset for the next page.".into(),
             input_schema: object_schema(
-                &["path", "encoding"],
+                &["path"],
                 json!({
                     "path": bounded_string(4096),
-                    "encoding": { "type": "string", "enum": ["utf8", "base64", "metadataOnly"] },
+                    "encoding": { "type": "string", "enum": ["utf8", "base64", "metadataOnly"], "default": "utf8" },
                     "offset": { "type": "integer", "minimum": 0 },
                     "maxBytes": { "type": "integer", "minimum": 1, "maximum": 1048576 },
                     "expectedSha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" }
@@ -257,11 +257,11 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
             name: "search_text".into(),
             description: "Recursively search a file or directory on the frozen target (no symlinks). query is literal by default; regex=true enables bounded Rust regex. Optional globs filter paths.".into(),
             input_schema: object_schema(
-                &["path", "query", "mode"],
+                &["path", "query"],
                 json!({
                     "path": bounded_string(4096),
                     "query": bounded_string(4096),
-                    "mode": { "type": "string", "enum": ["content", "fileName", "both"] },
+                    "mode": { "type": "string", "enum": ["content", "fileName", "both"], "default": "content" },
                     "caseSensitive": { "type": "boolean" },
                     "regex": { "type": "boolean" },
                     "globs": { "type": "array", "maxItems": 64, "items": bounded_string(512) },
@@ -284,11 +284,11 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
                         "additionalProperties": false,
                         "properties": {
                             "mustNotExist": { "type": "boolean", "const": true },
-                            "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+                            "sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" }
                         },
                         "oneOf": [
                             object_schema(&["mustNotExist"], json!({ "mustNotExist": { "type": "boolean", "const": true } })),
-                            object_schema(&["sha256"], json!({ "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }))
+                            object_schema(&["sha256"], json!({ "sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" } }))
                         ]
                     }
                 }),
@@ -304,7 +304,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
                     "oldString": bounded_string(super::MAX_EDIT_FILE_CONTENT_BYTES),
                     "newString": { "type": "string", "maxLength": super::MAX_EDIT_FILE_CONTENT_BYTES },
                     "replaceAll": { "type": "boolean" },
-                    "precondition": object_schema(&["sha256"], json!({ "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }))
+                    "precondition": object_schema(&["sha256"], json!({ "sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" } }))
                 }),
             ),
         },
@@ -335,12 +335,12 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
             name: "transfer_file".into(),
             description: "Upload or download one digest-bounded file via ShellSpan's native transfer runtime. Rejects protected system trees.".into(),
             input_schema: object_schema(
-                &["direction", "sourcePath", "destinationPath", "overwrite"],
+                &["direction", "sourcePath", "destinationPath"],
                 json!({
                     "direction": { "type": "string", "enum": ["upload", "download"] },
                     "sourcePath": bounded_string(4096),
                     "destinationPath": bounded_string(4096),
-                    "overwrite": { "type": "boolean" },
+                    "overwrite": { "type": "boolean", "default": false },
                     "expectedSha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
                     "destinationSha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
                     "maxBytes": { "type": "integer", "minimum": 1 }
@@ -1044,10 +1044,8 @@ mod tests {
         assert!(tool.description.contains("frozen target's 127.0.0.1"));
         assert!(tool.description.contains("authenticated SSH target"));
         assert!(tool.description.contains("redirects are not followed"));
-        assert_eq!(
-            tool.input_schema["required"],
-            json!(["method", "port", "path"])
-        );
+        assert_eq!(tool.input_schema["required"], json!(["port", "path"]));
+        assert_eq!(tool.input_schema["properties"]["method"]["default"], "get");
         assert_eq!(
             tool.input_schema["properties"]["method"]["enum"],
             json!(["get", "head", "post", "put", "patch", "delete"])

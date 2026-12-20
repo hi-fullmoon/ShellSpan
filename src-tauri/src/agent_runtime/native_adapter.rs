@@ -118,6 +118,7 @@ impl NativeToolAdapter {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct TerminalCommandArguments {
     command: String,
+    #[serde(alias = "description")]
     explanation: String,
     #[serde(default)]
     lifecycle_trust: TerminalLifecycleTrust,
@@ -133,6 +134,7 @@ struct TerminalCommandArguments {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SudoOperationArguments {
     sudo_operation_id: String,
+    #[serde(alias = "description")]
     explanation: String,
     #[serde(default)]
     timeout_ms: Option<u64>,
@@ -161,6 +163,7 @@ struct WaitProcessModelArguments {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct KillProcessModelArguments {
     process_handle: String,
+    #[serde(default)]
     signal: super::ProcessSignalNative,
     #[serde(default)]
     timeout_ms: Option<u64>,

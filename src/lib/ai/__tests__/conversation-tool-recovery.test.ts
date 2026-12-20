@@ -128,4 +128,86 @@ describe('stored-result read recovery', () => {
     };
     expect((markRecoveredToolReads([baseWrite, differentScope])[0] as AiToolNode).recoveredByToolKey).toBeUndefined();
   });
+
+  it('recovers unexecuted preparation rejections across read, terminal, and http tools when the same target retries cleanly', () => {
+    const template = tools(projectAgentChatNodes(events.slice(0, 2)))[0];
+    const prepOutput = {
+      code: 'TOOL_PREPARATION_REJECTED',
+      phase: 'preparation',
+      execution: 'notStarted',
+      executed: false,
+    };
+
+    const rejectedCmd: AiToolNode = {
+      ...template,
+      key: 'tool:cmd-1',
+      sessionId: 'session-1',
+      turnId: 'turn-1',
+      firstSeq: 1,
+      lastSeq: 2,
+      name: 'run_terminal_command',
+      nativeName: null,
+      state: 'rejected',
+      input: { command: 'nginx -t', description: 'Check nginx config' },
+      summary: 'run_terminal_command schema rejected arguments: unknown field `description`',
+      error: null,
+      output: prepOutput,
+      approval: null,
+    };
+    const succeededCmd: AiToolNode = {
+      ...rejectedCmd,
+      key: 'tool:cmd-2',
+      firstSeq: 5,
+      lastSeq: 7,
+      nativeName: 'terminal_execute',
+      state: 'succeeded',
+      input: { command: 'nginx -t', explanation: 'Check nginx config' },
+      summary: 'Visible terminal command reached completed.',
+      output: { exitCode: 0 },
+    };
+    const differentCmd: AiToolNode = {
+      ...succeededCmd,
+      input: { command: 'systemctl status nginx', explanation: 'Check nginx status' },
+    };
+    expect((markRecoveredToolReads([rejectedCmd, succeededCmd])[0] as AiToolNode).recoveredByToolKey).toBe(succeededCmd.key);
+    expect((markRecoveredToolReads([rejectedCmd, differentCmd])[0] as AiToolNode).recoveredByToolKey).toBeUndefined();
+
+    const rejectedRead: AiToolNode = {
+      ...rejectedCmd,
+      key: 'tool:read-1',
+      name: 'read_file',
+      input: { path: '/etc/nginx/nginx.conf' },
+      summary: 'missing field `encoding`',
+    };
+    const succeededRead: AiToolNode = {
+      ...rejectedRead,
+      key: 'tool:read-2',
+      firstSeq: 6,
+      lastSeq: 8,
+      nativeName: 'read_file',
+      state: 'succeeded',
+      input: { path: '/etc/nginx/nginx.conf', encoding: 'utf8' },
+      output: { content: 'worker_processes auto;' },
+    };
+    expect((markRecoveredToolReads([rejectedRead, succeededRead])[0] as AiToolNode).recoveredByToolKey).toBe(succeededRead.key);
+
+    const rejectedProbe: AiToolNode = {
+      ...rejectedCmd,
+      key: 'tool:probe-1',
+      name: 'probe_http',
+      input: { method: 'GET', port: 8080, path: '/health' },
+      summary: 'unknown variant `GET`',
+    };
+    const succeededProbe: AiToolNode = {
+      ...rejectedProbe,
+      key: 'tool:probe-2',
+      firstSeq: 9,
+      lastSeq: 11,
+      nativeName: 'probe_http',
+      state: 'succeeded',
+      input: { method: 'get', port: 8080, path: '/health' },
+      output: { statusCode: 200 },
+    };
+    expect((markRecoveredToolReads([rejectedProbe, succeededProbe])[0] as AiToolNode).recoveredByToolKey).toBe(succeededProbe.key);
+  });
 });

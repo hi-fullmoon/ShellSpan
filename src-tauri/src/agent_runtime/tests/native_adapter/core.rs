@@ -590,6 +590,12 @@
                 "kill_process",
                 json!({ "signal": "terminate" }),
             ),
+            (
+                "kill_process",
+                json!({ "processHandle": handle }),
+                "kill_process",
+                json!({ "signal": "terminate" }),
+            ),
         ] {
             let model_request = request(name, arguments);
             let target = process_target_for_model_call(&model_request.model_call, &owner)
@@ -608,6 +614,12 @@
             assert_eq!(normalized_name, native_name);
             assert_eq!(normalized_arguments, native_arguments);
         }
+        let desc_request = request(
+            "run_terminal_command",
+            json!({ "command": "pwd", "description": "Check cwd" }),
+        );
+        let (_, desc_normalized) = normalize_arguments(&desc_request, &owner, None, false).unwrap();
+        assert_eq!(desc_normalized["explanation"], "Check cwd");
     }
 
     #[test]

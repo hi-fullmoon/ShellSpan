@@ -22,7 +22,7 @@
     },
     "sha256": {
       "type": "string",
-      "pattern": "^[a-f0-9]{64}$"
+      "pattern": "^[0-9a-fA-F]{64}$"
     },
     "toolName": {
       "enum": [
@@ -216,9 +216,9 @@
     "probeHttpArguments": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["method", "port", "path"],
+      "required": ["port", "path"],
       "properties": {
-        "method": { "enum": ["get", "head", "post", "put", "patch", "delete"] },
+        "method": { "enum": ["get", "head", "post", "put", "patch", "delete", "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] },
         "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
         "path": { "type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001F\\u007F]*$" },
         "body": { "type": "string", "maxLength": 65536 },
@@ -309,7 +309,6 @@
     "killProcessArguments": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["signal"],
       "properties": {
         "signal": { "enum": ["interrupt", "terminate", "kill"] },
         "timeoutMs": { "type": "integer", "minimum": 1, "maximum": 60000 }
@@ -318,7 +317,7 @@
     "readFileArguments": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["path", "encoding"],
+      "required": ["path"],
       "properties": {
         "path": { "$ref": "#/$defs/path" },
         "encoding": { "enum": ["utf8", "base64", "metadataOnly"] },
@@ -342,7 +341,7 @@
       "description": "Search a regular file or recursively search a directory within the frozen target. Symlinks are rejected. query uses literal substring matching, not regex or OR expressions; search separate terms in separate calls. globs filter full file paths, including when path names a single file.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["path", "query", "mode"],
+      "required": ["path", "query"],
       "properties": {
         "path": { "$ref": "#/$defs/path" },
         "query": { "type": "string", "minLength": 1, "maxLength": 4096 },
@@ -428,7 +427,7 @@
     "transferFileArguments": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["direction", "sourcePath", "destinationPath", "overwrite"],
+      "required": ["direction", "sourcePath", "destinationPath"],
       "properties": {
         "direction": { "enum": ["upload", "download"] },
         "sourcePath": { "$ref": "#/$defs/path" },

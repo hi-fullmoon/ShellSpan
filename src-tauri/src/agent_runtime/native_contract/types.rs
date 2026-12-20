@@ -216,20 +216,28 @@ pub struct TerminalExecuteArgumentsNative {
     pub timeout_ms: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum HttpProbeMethodNative {
+    #[default]
+    #[serde(alias = "GET")]
     Get,
+    #[serde(alias = "HEAD")]
     Head,
+    #[serde(alias = "POST")]
     Post,
+    #[serde(alias = "PUT")]
     Put,
+    #[serde(alias = "PATCH")]
     Patch,
+    #[serde(alias = "DELETE")]
     Delete,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProbeHttpArgumentsNative {
+    #[serde(default)]
     pub method: HttpProbeMethodNative,
     pub port: u16,
     pub path: String,
@@ -320,10 +328,11 @@ pub struct WaitProcessArgumentsNative {
     pub max_output_bytes: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum ProcessSignalNative {
     Interrupt,
+    #[default]
     Terminate,
     Kill,
 }
@@ -331,14 +340,16 @@ pub enum ProcessSignalNative {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct KillProcessArgumentsNative {
+    #[serde(default)]
     pub signal: ProcessSignalNative,
     #[serde(default)]
     pub timeout_ms: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum FileEncodingNative {
+    #[default]
     Utf8,
     Base64,
     MetadataOnly,
@@ -355,6 +366,7 @@ pub struct TrashFileArgumentsNative {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReadFileArgumentsNative {
     pub path: String,
+    #[serde(default)]
     pub encoding: FileEncodingNative,
     #[serde(default)]
     pub offset: Option<u64>,
@@ -376,9 +388,10 @@ pub struct ListDirectoryArgumentsNative {
     pub include_hidden: Option<bool>,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum SearchModeNative {
+    #[default]
     Content,
     FileName,
     Both,
@@ -389,6 +402,7 @@ pub enum SearchModeNative {
 pub struct SearchTextArgumentsNative {
     pub path: String,
     pub query: String,
+    #[serde(default)]
     pub mode: SearchModeNative,
     #[serde(default)]
     pub case_sensitive: Option<bool>,
@@ -476,6 +490,7 @@ pub struct TransferFileArgumentsNative {
     pub direction: TransferDirectionNative,
     pub source_path: String,
     pub destination_path: String,
+    #[serde(default)]
     pub overwrite: bool,
     #[serde(default)]
     pub expected_sha256: Option<String>,

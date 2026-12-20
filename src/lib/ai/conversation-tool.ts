@@ -194,7 +194,17 @@ function resultReadIdentity(node: AiToolNode): string | null {
   return JSON.stringify([node.sessionId, node.turnId, input.artifactId, offset]);
 }
 
-const RECOVERABLE_FILE_WRITE_TOOLS = new Set(['write_file', 'edit_file', 'apply_patch']);
+const RECOVERABLE_FILE_TOOLS = new Set([
+  'write_file',
+  'edit_file',
+  'apply_patch',
+  'read_file',
+  'list_directory',
+  'search_text',
+  'trash_file',
+]);
+const RECOVERABLE_TERMINAL_TOOLS = new Set(['run_terminal_command', 'terminal_execute', 'exec_command']);
+const RECOVERABLE_PROCESS_TOOLS = new Set(['wait_process', 'kill_process', 'write_process_input']);
 
 export function isUnexecutedRejectedTool(node: AiToolNode): boolean {
   if (node.state !== 'rejected') return false;
@@ -218,20 +228,21 @@ export function isPreparationValidationFailure(node: AiToolNode): boolean {
   );
 }
 
-function fileMutationTarget(node: AiToolNode): { readonly scope: string; readonly path: string } | null {
+function fileToolTarget(node: AiToolNode): { readonly scope: string; readonly path: string; readonly query?: string } | null {
   if (typeof node.input !== 'object' || node.input === null || Array.isArray(node.input)) return null;
   const input = node.input as Record<string, unknown>;
   const scope = typeof input.fileScope === 'string' && input.fileScope.trim()
     ? input.fileScope.trim()
     : 'workspace';
+  const query = typeof input.query === 'string' ? input.query : undefined;
   const direct = typeof input.path === 'string' ? input.path.trim() : '';
-  if (direct) return { scope, path: direct };
+  if (direct) return { scope, path: direct, query };
   if (Array.isArray(input.preconditions)) {
     for (const item of input.preconditions) {
       if (typeof item === 'object' && item !== null && !Array.isArray(item)) {
         const candidate = (item as Record<string, unknown>).path;
         if (typeof candidate === 'string' && candidate.trim()) {
-          return { scope, path: candidate.trim() };
+          return { scope, path: candidate.trim(), query };
         }
       }
     }
@@ -241,14 +252,41 @@ function fileMutationTarget(node: AiToolNode): { readonly scope: string; readonl
 
 function preparationRetryIdentity(node: AiToolNode): string | null {
   if (!node.turnId) return null;
-  const toolName = node.nativeName ?? node.name;
-  if (!RECOVERABLE_FILE_WRITE_TOOLS.has(toolName)) return null;
   if (node.state === 'rejected' && (!isPreparationValidationFailure(node) || !isUnexecutedRejectedTool(node))) {
     return null;
   }
-  const target = fileMutationTarget(node);
-  if (!target) return null;
-  return JSON.stringify(['prep', node.sessionId, node.turnId, toolName, target.scope, target.path]);
+  const input = typeof node.input === 'object' && node.input !== null && !Array.isArray(node.input)
+    ? (node.input as Record<string, unknown>)
+    : null;
+  if (!input) return null;
+
+  const canonicalName = node.name;
+  if (RECOVERABLE_FILE_TOOLS.has(canonicalName)) {
+    const target = fileToolTarget(node);
+    if (!target) return null;
+    if (canonicalName === 'search_text') {
+      if (!target.query) return null;
+      return JSON.stringify(['prep-file', node.sessionId, node.turnId, canonicalName, target.scope, target.path, target.query]);
+    }
+    return JSON.stringify(['prep-file', node.sessionId, node.turnId, canonicalName, target.scope, target.path]);
+  }
+  if (RECOVERABLE_TERMINAL_TOOLS.has(canonicalName)) {
+    const command = typeof input.command === 'string' ? input.command.trim() : '';
+    if (!command) return null;
+    return JSON.stringify(['prep-cmd', node.sessionId, node.turnId, command]);
+  }
+  if (canonicalName === 'probe_http') {
+    const port = typeof input.port === 'number' && Number.isSafeInteger(input.port) ? input.port : null;
+    const path = typeof input.path === 'string' ? input.path.trim() : '';
+    if (port === null || !path) return null;
+    return JSON.stringify(['prep-http', node.sessionId, node.turnId, port, path]);
+  }
+  if (RECOVERABLE_PROCESS_TOOLS.has(canonicalName)) {
+    const handle = typeof input.processHandle === 'string' ? input.processHandle.trim() : '';
+    if (!handle) return null;
+    return JSON.stringify(['prep-proc', node.sessionId, node.turnId, canonicalName, handle]);
+  }
+  return null;
 }
 
 /** Derive presentation metadata from committed retries without changing failure evidence. */

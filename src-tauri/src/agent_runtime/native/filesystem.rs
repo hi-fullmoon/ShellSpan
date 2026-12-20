@@ -380,7 +380,7 @@ fn validate_trash_file(call: &AgentToolCallNative) -> Result<PathBuf, String> {
         );
     }
     let actual_sha256 = sha256_hex(&bytes);
-    if actual_sha256 != arguments.expected_sha256 {
+    if !actual_sha256.eq_ignore_ascii_case(&arguments.expected_sha256) {
         return Err(format!(
             "trash_file digest precondition failed (expected {}, actual {}); no file was moved. Read the current file before requesting deletion again.",
             arguments.expected_sha256, actual_sha256
@@ -482,7 +482,7 @@ fn execute_read_file(
     if let Some(expected) = arguments
         .expected_sha256
         .as_deref()
-        .filter(|expected| *expected != digest)
+        .filter(|expected| !expected.eq_ignore_ascii_case(&digest))
     {
         return Err(format!(
             "read_file digest precondition failed (expected {expected}, actual {digest})"
@@ -854,7 +854,9 @@ fn execute_transfer_file(
     let expected = arguments
         .expected_sha256
         .as_deref()
-        .ok_or_else(|| "transfer_file requires an expected source digest".to_string())?;
+        .ok_or_else(|| "transfer_file requires an expected source digest".to_string())?
+        .to_ascii_lowercase();
+    let expected = expected.as_str();
     let max_bytes = arguments
         .max_bytes
         .unwrap_or(DEFAULT_TRANSFER_BYTES)
@@ -1023,7 +1025,7 @@ fn validate_overwrite_precondition(
                 "Overwrite requires the destination digest precondition".to_string()
             })?;
             let actual = sha256_hex(content);
-            if actual != expected {
+            if !actual.eq_ignore_ascii_case(expected) {
                 Err(format!(
                     "Transfer destination digest precondition failed (expected {expected}, actual {actual})"
                 ))
@@ -1076,7 +1078,7 @@ fn compute_write_preview(
             let Some(actual) = before_sha256.as_deref() else {
                 return Err("write_file destination does not exist".into());
             };
-            if actual != precondition.sha256 {
+            if !actual.eq_ignore_ascii_case(&precondition.sha256) {
                 return Err(format!(
                     "write_file digest precondition failed (expected {}, actual {}); no file was changed. Verify the current file before retrying.",
                     precondition.sha256, actual
@@ -1168,7 +1170,7 @@ fn compute_edit_call_preview(
         MAX_FILE_BYTES,
     )?;
     let actual = sha256_hex(&before);
-    if actual != arguments.precondition.sha256 {
+    if !actual.eq_ignore_ascii_case(&arguments.precondition.sha256) {
         return Err(format!(
             "edit_file digest precondition failed (expected {}, actual {}); read the current file before editing again. No file was changed.",
             arguments.precondition.sha256, actual
@@ -1236,7 +1238,7 @@ fn compute_patch_preview(
         MAX_FILE_BYTES,
     )?;
     let before_sha256 = sha256_hex(&before);
-    if before_sha256 != precondition.sha256 {
+    if !before_sha256.eq_ignore_ascii_case(&precondition.sha256) {
         return Err(format!(
             "apply_patch digest precondition failed (expected {}, actual {}); no file was changed. Read the current file with read_file and rebuild the patch using its returned SHA-256; do not guess the digest.",
             precondition.sha256, before_sha256
@@ -1244,11 +1246,21 @@ fn compute_patch_preview(
     }
     let before_text = std::str::from_utf8(&before)
         .map_err(|_| "apply_patch only supports UTF-8 text files".to_string())?;
-    let patch = diffy::Patch::from_str(&arguments.patch).map_err(|error| {
-        format!("apply_patch diff is invalid: {error}. No file was changed. Supply standard unified diff with ---/+++ headers and @@ -old_start,old_count +new_start,new_count @@ hunks whose counts match their lines; not SEARCH/REPLACE or *** Begin Patch syntax.")
-    })?;
-    let after_text = diffy::apply(before_text, &patch)
-        .map_err(|error| format!("apply_patch diff does not match the file: {error}. No file was changed. Read the current file and rebuild the patch from its exact content and SHA-256."))?;
+    let after_text = match diffy::Patch::from_str(&arguments.patch) {
+        Ok(patch) => diffy::apply(before_text, &patch).map_err(|error| {
+            format!("apply_patch diff does not match the file: {error}. No file was changed. Read the current file and rebuild the patch from its exact content and SHA-256.")
+        })?,
+        Err(original_error) => {
+            let invalid_error = || {
+                format!("apply_patch diff is invalid: {original_error}. No file was changed. Supply standard unified diff with ---/+++ headers and @@ -old_start,old_count +new_start,new_count @@ hunks whose counts match their lines; not SEARCH/REPLACE or *** Begin Patch syntax.")
+            };
+            let Some(recalibrated) = recalibrate_unified_diff_hunk_counts(&arguments.patch) else {
+                return Err(invalid_error());
+            };
+            let patch = diffy::Patch::from_str(&recalibrated).map_err(|_| invalid_error())?;
+            diffy::apply(before_text, &patch).map_err(|_| invalid_error())?
+        }
+    };
     let after = after_text.into_bytes();
     if after == before {
         return Err("apply_patch produces no change; no file was written. Read the relevant lines to check whether the requested change is already present; otherwise supply a patch with actual additions or deletions.".into());
@@ -1269,6 +1281,98 @@ fn compute_patch_preview(
         diff,
         metadata,
     })
+}
+
+fn parse_hunk_header_starts(
+    header: &str,
+) -> Option<(usize, Option<usize>, usize, Option<usize>, &str)> {
+    let rest = header.strip_prefix("@@ -")?;
+    let (ranges, after) = rest.split_once(" @@")?;
+    let (old_part, new_part) = ranges.split_once(" +")?;
+    let (old_start, old_count) = match old_part.split_once(',') {
+        Some((s, c)) => (s.parse::<usize>().ok()?, Some(c.parse::<usize>().ok()?)),
+        None => (old_part.parse::<usize>().ok()?, None),
+    };
+    let (new_start, new_count) = match new_part.split_once(',') {
+        Some((s, c)) => (s.parse::<usize>().ok()?, Some(c.parse::<usize>().ok()?)),
+        None => (new_part.parse::<usize>().ok()?, None),
+    };
+    Some((old_start, old_count, new_start, new_count, after))
+}
+
+fn recalibrate_unified_diff_hunk_counts(raw: &str) -> Option<String> {
+    let lines: Vec<&str> = raw.split_inclusive('\n').collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let mut output = String::with_capacity(raw.len() + 32);
+    let mut index = 0;
+    let mut changed = false;
+    let mut saw_hunk = false;
+    while index < lines.len() {
+        let line = lines[index];
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        let eol = &line[trimmed.len()..];
+        if let Some((old_start, old_count, new_start, new_count, tail)) =
+            parse_hunk_header_starts(trimmed)
+        {
+            saw_hunk = true;
+            index += 1;
+            let body_start = index;
+            let mut actual_old = 0usize;
+            let mut actual_new = 0usize;
+            while index < lines.len() {
+                let body = lines[index];
+                let body_trimmed = body.trim_end_matches(['\r', '\n']);
+                if body_trimmed.starts_with("@@ -") || body_trimmed.starts_with("diff --git ") {
+                    break;
+                }
+                if body_trimmed.starts_with(' ') {
+                    actual_old += 1;
+                    actual_new += 1;
+                } else if body_trimmed.starts_with('-') {
+                    actual_old += 1;
+                } else if body_trimmed.starts_with('+') {
+                    actual_new += 1;
+                } else if body_trimmed.starts_with('\\') {
+                    // "\ No newline at end of file" does not count toward line totals.
+                } else if body_trimmed.is_empty()
+                    && lines[index..]
+                        .iter()
+                        .all(|rest| rest.trim_end_matches(['\r', '\n']).is_empty())
+                {
+                    break;
+                } else {
+                    return None;
+                }
+                index += 1;
+            }
+            if actual_old == 0 && actual_new == 0 {
+                return None;
+            }
+            let declared_old = old_count.unwrap_or(1);
+            let declared_new = new_count.unwrap_or(1);
+            if declared_old != actual_old || declared_new != actual_new {
+                changed = true;
+                output.push_str(&format!(
+                    "@@ -{old_start},{actual_old} +{new_start},{actual_new} @@{tail}{eol}"
+                ));
+            } else {
+                output.push_str(line);
+            }
+            for body_line in &lines[body_start..index] {
+                output.push_str(body_line);
+            }
+        } else {
+            output.push_str(line);
+            index += 1;
+        }
+    }
+    if saw_hunk && changed {
+        Some(output)
+    } else {
+        None
+    }
 }
 
 const MAX_CHECKPOINT_PREVIEW_DIFF_BYTES: usize = 128 * 1024;
@@ -2197,17 +2301,18 @@ fn write_target_file(
             cwd: Some(root), ..
         } => {
             let root = canonical_local_root(Path::new(root))?;
+            let allow_create_parents = create_missing_parents && expected_before.is_none();
             let path = resolve_local_destination_with_options(
                 &root,
                 requested_path,
-                create_missing_parents,
+                allow_create_parents,
             )?;
             write_local_atomic_with_options(
                 &root,
                 &path,
                 content,
                 expected_before,
-                create_missing_parents,
+                allow_create_parents,
                 operation,
             )
         }
@@ -2936,6 +3041,18 @@ fn ensure_no_local_symlink(
                 if allow_missing_leaf
                     && index + 1 == component_count
                     && error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if index + 1 < component_count {
+                    return Err(format!(
+                        "Local parent directory does not exist: {}",
+                        current.display()
+                    ));
+                }
+                return Err(format!(
+                    "Local file or directory does not exist: {}",
+                    current.display()
+                ));
+            }
             Err(error) => return Err(format!("Failed to revalidate local path: {error}")),
         }
     }
@@ -2945,7 +3062,8 @@ fn ensure_no_local_symlink(
 fn ensure_absolute_no_symlink(path: &Path) -> Result<(), String> {
     let mut current = PathBuf::new();
     let mut root_seen = false;
-    for component in path.components() {
+    let total = path.components().count();
+    for (index, component) in path.components().enumerate() {
         current.push(component.as_os_str());
         if matches!(component, Component::RootDir) {
             root_seen = true;
@@ -2953,8 +3071,22 @@ fn ensure_absolute_no_symlink(path: &Path) -> Result<(), String> {
         if !root_seen {
             continue;
         }
-        let metadata = fs::symlink_metadata(&current)
-            .map_err(|error| format!("Failed to revalidate absolute local path: {error}"))?;
+        let metadata = match fs::symlink_metadata(&current) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if index + 1 < total {
+                    return Err(format!(
+                        "Local parent directory does not exist: {}",
+                        current.display()
+                    ));
+                }
+                return Err(format!(
+                    "Local file or directory does not exist: {}",
+                    current.display()
+                ));
+            }
+            Err(error) => return Err(format!("Failed to revalidate absolute local path: {error}")),
+        };
         if metadata.file_type().is_symlink() {
             return Err("Local symlink traversal is denied".into());
         }
@@ -3043,7 +3175,7 @@ fn write_local_atomic_with_options(
     let parent = destination
         .parent()
         .ok_or_else(|| "Local destination has no parent".to_string())?;
-    if create_missing_parents {
+    if create_missing_parents && expected_before.is_none() {
         ensure_local_parent_dirs(root, parent)?;
     }
     ensure_no_local_symlink(root, parent, false)?;
@@ -3226,6 +3358,11 @@ fn resolve_remote_path_with_options<S: RemotePathOps>(
             }
             Err(error) if is_sftp_missing(&error) && !is_leaf => {
                 return Err(format!("Remote parent directory does not exist: {current}"));
+            }
+            Err(error) if is_sftp_missing(&error) => {
+                return Err(format!(
+                    "Remote file or directory does not exist: {current}"
+                ));
             }
             Err(error) => return Err(format!("Failed to revalidate remote path: {error}")),
         }
@@ -6471,6 +6608,131 @@ mod tests {
         assert_eq!(
             ensure_remote_parent_dirs(&sftp, "/root", "/etc/nebula", &operation).unwrap_err(),
             "Remote destination escapes the frozen root"
+        );
+        assert_eq!(
+            resolve_remote_path_with_options(
+                &sftp,
+                "/root",
+                "/root/apps/missing.txt",
+                false,
+                false
+            )
+            .unwrap_err(),
+            "Remote file or directory does not exist: /root/apps/missing.txt"
+        );
+    }
+
+    #[test]
+    fn apply_patch_calibrates_miscounted_hunk_headers_and_accepts_uppercase_sha256() {
+        let workspace = tempfile::tempdir().unwrap();
+        let runtime_root = tempfile::tempdir().unwrap();
+        let file = workspace.path().join("app.conf");
+        let original = "line1\nline2\nline3\nline4\n";
+        fs::write(&file, original).unwrap();
+        let upper_digest = sha256_hex(original.as_bytes()).to_ascii_uppercase();
+
+        let database = Database::open(&runtime_root.path().join("fixture.db")).unwrap();
+        let credentials = CredentialManager::in_memory_for_tests();
+        let known_hosts_path = runtime_root.path().join("known_hosts");
+        let checkpoints = CheckpointStoreNative::default();
+        let operations = FileOperationRegistryNative::default();
+        let target = AgentToolTargetNative::Local {
+            target_id: "local-patch".into(),
+            session_id: "terminal".into(),
+            cwd: Some(workspace.path().to_string_lossy().to_string()),
+        };
+
+        // Intentionally miscount hunk header (-1,9 +1,9 instead of -1,4 +1,5).
+        let miscounted_patch = "\
+--- a/app.conf
++++ b/app.conf
+@@ -1,9 +1,9 @@
+ line1
+-line2
++line2_updated
++line2_extra
+ line3
+ line4
+";
+        let call = AgentToolCallNative {
+            request_id: "req".into(),
+            call_id: "patch-calibrated".into(),
+            tool_name: "apply_patch".into(),
+            arguments: json!({
+                "patch": miscounted_patch,
+                "preconditions": [{ "path": "app.conf", "sha256": upper_digest }]
+            }),
+            target: target.clone(),
+            capability_id: "cap".into(),
+        };
+        let result = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task",
+            call: &call,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts_path,
+            checkpoint_root: runtime_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .unwrap();
+        assert_eq!(result.data["applied"], true);
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "line1\nline2_updated\nline2_extra\nline3\nline4\n"
+        );
+
+        // Malformed hunk syntax must still be rejected without modifying the file.
+        let fresh_digest = sha256_hex(fs::read(&file).unwrap().as_slice());
+        let invalid_call = AgentToolCallNative {
+            request_id: "req".into(),
+            call_id: "patch-invalid".into(),
+            tool_name: "apply_patch".into(),
+            arguments: json!({
+                "patch": "--- a/app.conf\n+++ b/app.conf\n@@ -bad +bad @@\n-line1\n+line1b\n",
+                "preconditions": [{ "path": "app.conf", "sha256": fresh_digest }]
+            }),
+            target: target.clone(),
+            capability_id: "cap".into(),
+        };
+        let error = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task",
+            call: &invalid_call,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts_path,
+            checkpoint_root: runtime_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .err()
+        .expect("non-unified patch must fail");
+        assert!(error.contains("apply_patch diff is invalid"));
+
+        // Local missing file read reports a clear missing-file error instead of raw revalidation jargon.
+        let missing_read = AgentToolCallNative {
+            request_id: "req".into(),
+            call_id: "read-missing".into(),
+            tool_name: "read_file".into(),
+            arguments: json!({ "path": "does-not-exist.txt" }),
+            target,
+            capability_id: "cap".into(),
+        };
+        let missing_err = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task",
+            call: &missing_read,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts_path,
+            checkpoint_root: runtime_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .err()
+        .expect("missing local file must fail");
+        assert!(
+            missing_err.starts_with("Local file or directory does not exist:"),
+            "unexpected error: {missing_err}"
         );
     }
 }

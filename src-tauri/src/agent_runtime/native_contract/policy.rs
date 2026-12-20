@@ -889,11 +889,7 @@ fn validate_path(value: &str) -> Result<(), String> {
 }
 
 fn validate_sha256(value: &str) -> Result<(), String> {
-    if value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
+    if value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         Ok(())
     } else {
         Err("invalid sha256".into())
@@ -1295,6 +1291,60 @@ mod tests {
         assert!(validate_tool_arguments_native(
             "wait_terminal",
             &json!({ "afterScreenVersion": 4, "timeoutMs": 1000 }),
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn ergonomic_defaults_and_case_normalization_apply_without_relaxing_bounds() {
+        let upper_sha = "A".repeat(64);
+        assert!(validate_tool_arguments_native("read_file", &json!({ "path": "a.txt" })).is_ok());
+        assert!(validate_tool_arguments_native(
+            "read_file",
+            &json!({ "path": "a.txt", "expectedSha256": upper_sha }),
+        )
+        .is_ok());
+        assert!(validate_tool_arguments_native(
+            "search_text",
+            &json!({ "path": ".", "query": "needle" }),
+        )
+        .is_ok());
+        assert!(validate_tool_arguments_native(
+            "transfer_file",
+            &json!({
+                "direction": "upload",
+                "sourcePath": "a.txt",
+                "destinationPath": "b.txt",
+                "expectedSha256": upper_sha
+            }),
+        )
+        .is_ok());
+        assert!(validate_tool_arguments_native("kill_process", &json!({})).is_ok());
+        assert!(validate_tool_arguments_native(
+            "probe_http",
+            &json!({ "port": 8080, "path": "/health" }),
+        )
+        .is_ok());
+        for method in ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] {
+            assert!(validate_tool_arguments_native(
+                "probe_http",
+                &json!({ "method": method, "port": 8080, "path": "/health" }),
+            )
+            .is_ok());
+        }
+        assert!(validate_tool_arguments_native(
+            "edit_file",
+            &json!({
+                "path": "a.txt",
+                "oldString": "a",
+                "newString": "b",
+                "precondition": { "sha256": upper_sha }
+            }),
+        )
+        .is_ok());
+        assert!(validate_tool_arguments_native(
+            "trash_file",
+            &json!({ "path": "a.txt", "expectedSha256": upper_sha }),
         )
         .is_ok());
     }

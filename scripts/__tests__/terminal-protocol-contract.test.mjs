@@ -468,6 +468,31 @@ describe('terminal execution protocol contract', () => {
     }), validator.errorsText(validate.errors)).toBe(true);
     expect(validate({
       ...base,
+      toolName: 'read_file',
+      arguments: {
+        path: 'page.html',
+        expectedSha256: 'A'.repeat(64),
+      },
+    }), validator.errorsText(validate.errors)).toBe(true);
+    expect(validate({
+      ...base,
+      toolName: 'search_text',
+      arguments: {
+        path: '.',
+        query: 'needle',
+      },
+    }), validator.errorsText(validate.errors)).toBe(true);
+    expect(validate({
+      ...base,
+      toolName: 'probe_http',
+      arguments: {
+        method: 'GET',
+        port: 8080,
+        path: '/health',
+      },
+    }), validator.errorsText(validate.errors)).toBe(true);
+    expect(validate({
+      ...base,
       arguments: {
         path: 'page.html',
         content: '',
