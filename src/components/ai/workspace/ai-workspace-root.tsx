@@ -32,6 +32,7 @@ import { pendingUserAction } from '@/types/agent-question';
 import type { AppSection } from '@/types';
 import { AiComposerSeat } from './ai-composer-seat';
 import type { ComposerEditorHandle } from './ai-composer-editor';
+import type { WorkbenchTargetReference } from './workbench-target-picker';
 import { useFirstSubmitTransition } from './use-first-submit-transition';
 import { AiEmptyHero, AiEmptyQuickActions, type AiEmptyHeroQuickAction } from './ai-empty-hero';
 import { AiConversation } from './ai-conversation';
@@ -202,6 +203,7 @@ export interface AiWorkspaceRootProps {
   readonly headerSessionActions?: React.ReactNode;
   readonly headerActions?: React.ReactNode;
   readonly headerBadge?: React.ReactNode;
+  readonly headerContextControl?: React.ReactNode;
   readonly mode?: 'ask' | 'agent';
   readonly imageControls?: React.ReactNode;
   readonly onPasteImages?: (files: File[]) => void | Promise<void>;
@@ -223,9 +225,16 @@ export interface AiWorkspaceRootProps {
   readonly modelLabel?: string;
   readonly modelControl?: React.ReactNode;
   readonly permissionControl?: React.ReactNode;
+  readonly askModeControl?: React.ReactNode;
+  readonly targetChips?: React.ReactNode;
+  readonly workbenchTargets?: readonly WorkbenchTargetReference[];
+  readonly onSelectTarget?: (target: WorkbenchTargetReference) => void;
+  readonly onMountFolder?: () => void;
   readonly executionSurfaceControl?: React.ReactNode;
   readonly sandboxToggleControl?: React.ReactNode;
   readonly executionSurfaceNotice?: React.ReactNode;
+  readonly workspaceBar?: React.ReactNode;
+  readonly workbenchFolderName?: string | null;
   readonly composerState?: AiComposerState;
   readonly pendingNodes?: readonly AiConversationNode[];
   readonly announcement?: string | null;
@@ -326,6 +335,7 @@ export function AiWorkspaceRoot({
   headerSessionActions,
   headerActions,
   headerBadge,
+  headerContextControl,
   imageControls, onPasteImages, hasImages, imageBusy, imageSubmissionId, imageLocked,
   submissionContext,
   view,
@@ -341,9 +351,16 @@ export function AiWorkspaceRoot({
   modelLabel,
   modelControl,
   permissionControl,
+  askModeControl,
+  targetChips,
+  workbenchTargets,
+  onSelectTarget,
+  onMountFolder,
   executionSurfaceControl,
   sandboxToggleControl,
   executionSurfaceNotice,
+  workspaceBar,
+  workbenchFolderName,
   composerState,
   pendingNodes = [],
   announcement,
@@ -458,27 +475,37 @@ export function AiWorkspaceRoot({
   const taskSteps = view?.snapshot.kind === 'agent'
     ? view.snapshot.value.task.plan?.steps ?? []
     : [];
+  const surfaceMode = mode ?? 'agent';
+  const workbenchWorkspaceMode = scope === 'workbench' && surfaceMode === 'agent' && Boolean(workbenchFolderName);
   const resolvedTitle = title ?? view?.summary.title
     ?? sessions.find((summary) => summary.id === selectedSessionId)?.title
-    ?? t(scope === 'workbench' ? 'ai.workbench.conversationTitle' : 'ai.newConversation');
+    ?? t(scope === 'workbench'
+      ? (workbenchWorkspaceMode ? 'ai.workbench.workspaceTitle' : 'ai.workbench.conversationTitle')
+      : 'ai.newConversation');
   const heroTitle = scope === 'terminal'
     ? profileName
       ? t('agent.emptyTitleWithName', { name: profileName })
       : t('agent.emptyTitle')
-    : profileName
-      ? t('ai.workbench.emptyTitleWithName', { name: profileName })
-      : t('ai.workbench.emptyTitle');
+    : workbenchWorkspaceMode
+      ? profileName
+        ? t('ai.workbench.workspaceEmptyTitleWithName', { name: profileName })
+        : t('ai.workbench.workspaceEmptyTitle')
+      : profileName
+        ? t('ai.workbench.emptyTitleWithName', { name: profileName })
+        : t('ai.workbench.emptyTitle');
   const heroDescription = scope === 'terminal'
     ? t('agent.emptyDescription')
-    : t('ai.workbench.empty');
-  const surfaceMode = mode ?? 'agent';
+    : workbenchWorkspaceMode
+      ? t('ai.workbench.workspaceEmpty')
+      : t('ai.workbench.empty');
   const subagent = view?.snapshot.value.header.subagent ?? view?.summary.subagent;
   const subagentReadOnly = Boolean(subagent && (readOnlySession || view?.snapshot.value.ended
     || view?.snapshot.value.archived || view?.summary.archived
     || ['completed', 'cancelled', 'failed'].includes(status)));
   const subagentInputMode = !subagent ? 'default'
     : subagent.continuable && !subagentReadOnly ? 'supplement' : 'hidden';
-  const canResolveApproval = surfaceMode === 'agent' && view && !historicalTargetUnavailable
+  const canResolveApproval = (surfaceMode === 'agent' || Boolean(view?.pendingApproval))
+    && view && !historicalTargetUnavailable
     && !view.snapshot.value.ended && !view.snapshot.value.archived && !view.summary.archived
     && (!readOnlySession || subagent?.continuable === false);
   const terminalRecovery = surfaceMode === 'agent' && !readOnlySession && !historicalTargetUnavailable
@@ -540,7 +567,11 @@ export function AiWorkspaceRoot({
       : t('ai.terminal.noTerminalContext');
   const headerContext = !mode
     ? t(scope === 'terminal' ? 'section.terminal' : 'section.workbench')
-    : surfaceMode === 'agent' ? terminalContext : t('ai.workbench.scopeDescription');
+    : scope === 'workbench'
+      ? (surfaceMode === 'agent' && workbenchFolderName
+        ? t('ai.workbench.workspaceScopeDescription', { folder: workbenchFolderName })
+        : t('ai.workbench.scopeDescription'))
+      : surfaceMode === 'agent' ? terminalContext : t('ai.workbench.scopeDescription');
   const availabilityHintId = useId();
   const unsettledReconnectRecovery = Boolean(
     readOnlySession
@@ -603,7 +634,32 @@ export function AiWorkspaceRoot({
     return history;
   }, [conversationNodes]);
   const quickHeroActions = useMemo<readonly AiEmptyHeroQuickAction[]>(() => {
-    if (surfaceMode !== 'agent' || readOnlySession || submissionDisabled || !onDraftChange) return [];
+    if (readOnlySession || submissionDisabled || !onDraftChange) return [];
+    if (scope === 'workbench') {
+      if (surfaceMode !== 'ask') return [];
+      const actions: AiEmptyHeroQuickAction[] = [];
+      if (onMountFolder) {
+        actions.push({
+          id: 'workbench:mount-folder',
+          label: t('ai.workbench.quickActions.mountFolder'),
+          description: t('ai.workbench.quickActions.mountFolderDesc'),
+        });
+      }
+      if (workbenchTargets && workbenchTargets.length > 0) {
+        actions.push({
+          id: 'workbench:mention-target',
+          label: t('ai.workbench.quickActions.mentionTarget'),
+          description: t('ai.workbench.quickActions.mentionTargetDesc'),
+        });
+      }
+      actions.push({
+        id: 'workbench:ssh-troubleshoot',
+        label: t('ai.workbench.quickActions.sshTroubleshoot'),
+        description: t('ai.workbench.quickActions.sshTroubleshootDesc'),
+      });
+      return actions;
+    }
+    if (surfaceMode !== 'agent') return [];
     const curated = [
       { command: 'system-status', labelKey: 'agent.emptyQuickSkill.systemStatus' as const },
       { command: 'service-diagnosis', labelKey: 'agent.emptyQuickSkill.serviceDiagnosis' as const },
@@ -620,7 +676,7 @@ export function AiWorkspaceRoot({
         description: locale === 'zh-CN' ? skill.descriptionZh : skill.description,
       }];
     });
-  }, [locale, onDraftChange, readOnlySession, submissionDisabled, surfaceMode, t]);
+  }, [locale, onDraftChange, onMountFolder, readOnlySession, scope, submissionDisabled, surfaceMode, t, workbenchTargets]);
   useEffect(() => {
     const handleFocusComposer = (): void => {
       if (rootRef.current?.closest('[hidden]')) return;
@@ -641,23 +697,45 @@ export function AiWorkspaceRoot({
   }, [onBack, route.kind]);
 
   const handleSelectHeroQuickAction = (action: AiEmptyHeroQuickAction): void => {
+    const focusComposerEnd = (): void => {
+      requestAnimationFrame(() => {
+        const editor = composerEditorRef.current;
+        if (!editor) return;
+        editor.element?.focus({ preventScroll: true });
+        editor.focus();
+        const end = editor.value.length;
+        editor.setSelectionRange(end, end);
+      });
+    };
+    if (action.id === 'workbench:mount-folder') {
+      onMountFolder?.();
+      return;
+    }
     if (!onDraftChange) return;
     const currentRaw = composerState?.draft ?? draft ?? '';
     const current = decodeDocumentMessage(currentRaw);
+    if (action.id === 'workbench:mention-target') {
+      const nextText = current.text.endsWith('@')
+        ? current.text
+        : `${current.text}${current.text && !/\s$/u.test(current.text) ? ' ' : ''}@`;
+      onDraftChange(encodeDocumentMessage(nextText, current.documents, false, current.skills));
+      focusComposerEnd();
+      return;
+    }
+    if (action.id === 'workbench:ssh-troubleshoot') {
+      const prompt = t('ai.workbench.quickActions.sshTroubleshootPrompt');
+      onDraftChange(encodeDocumentMessage(prompt, current.documents, false, current.skills));
+      focusComposerEnd();
+      return;
+    }
+    if (!action.command) return;
     const trimmed = current.text.trim();
     const nextText = trimmed ? `${current.text}${/\s$/u.test(current.text) ? '' : ' '}/${action.command} ` : `/${action.command} `;
     const nextSkills = current.skills?.includes(action.command)
       ? current.skills
       : [...(current.skills ?? []), action.command];
     onDraftChange(encodeDocumentMessage(nextText, current.documents, false, nextSkills));
-    requestAnimationFrame(() => {
-      const editor = composerEditorRef.current;
-      if (!editor) return;
-      editor.element?.focus({ preventScroll: true });
-      editor.focus();
-      const end = editor.value.length;
-      editor.setSelectionRange(end, end);
-    });
+    focusComposerEnd();
   };
   const firstSubmitTransition = useFirstSubmitTransition(hero, imageBusy, submissionContext);
   const sessionLedgerKey = view ? sessionRouteKey(view.summary.kind, view.summary.id) : null;
@@ -1092,6 +1170,7 @@ export function AiWorkspaceRoot({
         sandboxBadge={headerBadge}
         title={resolvedTitle}
         context={headerContext}
+        contextControl={headerContextControl}
         status={status}
         mode={surfaceMode}
         subagentNav={subagentNav}
@@ -1284,7 +1363,7 @@ export function AiWorkspaceRoot({
           heroQuickActions={hero && quickHeroActions.length > 0 ? (
             <AiEmptyQuickActions
               actions={quickHeroActions}
-              label={t('agent.emptyQuickSkills')}
+              label={t(scope === 'workbench' ? 'ai.workbench.quickActions.label' : 'agent.emptyQuickSkills')}
               onSelect={handleSelectHeroQuickAction}
             />
           ) : undefined}
@@ -1318,9 +1397,16 @@ export function AiWorkspaceRoot({
                     : 'ai.workspace.contextUsage.compactUnavailable')
                   : undefined}
           permissionControl={surfaceMode === 'agent' ? permissionControl : undefined}
+          askModeControl={surfaceMode === 'ask' ? askModeControl : undefined}
+          targetChips={targetChips}
+          workbenchTargets={workbenchTargets}
+          onSelectTarget={onSelectTarget}
+          onMountFolder={onMountFolder}
+          workbenchFolderMounted={workbenchWorkspaceMode}
           executionSurfaceControl={surfaceMode === 'agent' ? executionSurfaceControl : undefined}
           sandboxToggleControl={surfaceMode === 'agent' ? sandboxToggleControl : undefined}
           executionSurfaceNotice={surfaceMode === 'agent' && !subagent ? executionSurfaceNotice : undefined}
+          workspaceBar={!subagent ? workspaceBar : undefined}
           composerState={activeComposerState}
           submissionDisabled={submissionDisabled}
           inbox={allowQueueControls ? view?.inbox : undefined}

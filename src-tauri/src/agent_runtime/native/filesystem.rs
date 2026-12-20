@@ -2776,17 +2776,51 @@ fn resolve_local_existing(
     Ok(canonical)
 }
 
+fn virtual_root_hint_error(root: &Path, requested: &str) -> Option<String> {
+    if requested == "/" {
+        return Some(
+            "Local path escapes the frozen root: '/' is the OS root, not the workspace root. Pass '.' to reference the workspace root."
+                .into(),
+        );
+    }
+    let stripped = requested.strip_prefix('/')?;
+    if stripped.is_empty()
+        || Path::new(stripped)
+            .components()
+            .any(|component| matches!(component, Component::ParentDir))
+    {
+        return None;
+    }
+    if Path::new(requested).starts_with(root) {
+        return None;
+    }
+    if fs::symlink_metadata(root.join(stripped)).is_ok() {
+        return Some(format!(
+            "Local path escapes the frozen root: '{requested}' is an OS root path. Pass the relative workspace path '{stripped}' instead."
+        ));
+    }
+    None
+}
+
+fn local_escape_error(root: &Path, requested: &str) -> String {
+    virtual_root_hint_error(root, requested)
+        .unwrap_or_else(|| "Local path escapes the frozen root".into())
+}
+
 fn resolve_local_search_path(root: &Path, requested: &str) -> Result<PathBuf, String> {
     let candidate = local_candidate(root, requested)?;
     if Path::new(requested).is_absolute() {
-        ensure_absolute_no_symlink(&candidate)?;
+        ensure_absolute_no_symlink(&candidate)
+            .map_err(|error| virtual_root_hint_error(root, requested).unwrap_or(error))?;
     } else {
         ensure_no_local_symlink(root, &candidate, false)?;
     }
-    let canonical = fs::canonicalize(&candidate)
-        .map_err(|error| format!("Failed to canonicalize scoped path: {error}"))?;
+    let canonical = fs::canonicalize(&candidate).map_err(|error| {
+        virtual_root_hint_error(root, requested)
+            .unwrap_or_else(|| format!("Failed to canonicalize scoped path: {error}"))
+    })?;
     if !canonical.starts_with(root) {
-        return Err("Local path escapes the frozen root".into());
+        return Err(local_escape_error(root, requested));
     }
     let metadata = fs::symlink_metadata(&canonical)
         .map_err(|error| format!("Failed to inspect scoped path: {error}"))?;
@@ -6734,5 +6768,29 @@ mod tests {
             missing_err.starts_with("Local file or directory does not exist:"),
             "unexpected error: {missing_err}"
         );
+    }
+
+    #[test]
+    fn virtual_root_paths_return_actionable_workspace_relative_hints_without_weakening_boundary() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = canonical_local_root(workspace.path()).unwrap();
+        fs::write(root.join("package.json"), r#"{"name":"demo"}"#).unwrap();
+
+        let root_err = resolve_local_search_path(&root, "/").unwrap_err();
+        assert!(root_err.contains("Local path escapes the frozen root"));
+        assert!(root_err.contains("Pass '.'"), "unexpected: {root_err}");
+
+        let pkg_err = resolve_local_search_path(&root, "/package.json").unwrap_err();
+        assert!(pkg_err.contains("Local path escapes the frozen root"));
+        assert!(
+            pkg_err.contains("Pass the relative workspace path 'package.json'"),
+            "unexpected: {pkg_err}"
+        );
+
+        let outside = tempfile::tempdir().unwrap();
+        let outside_dir = canonical_local_root(outside.path()).unwrap();
+        let escape_err =
+            resolve_local_search_path(&root, outside_dir.to_str().unwrap()).unwrap_err();
+        assert_eq!(escape_err, "Local path escapes the frozen root");
     }
 }

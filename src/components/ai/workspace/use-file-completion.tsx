@@ -376,6 +376,16 @@ export function useFileCompletion({ text, update, query, listDirectories, scopeK
     onAddFile: () => { replaceToken(''); context?.onUpload(); },
     onAddFolder: browse,
     onSkill: name => replaceToken(`/${name} `, name),
+    workbenchTargets: context?.workbenchTargets,
+    onSelectTarget: context?.onSelectTarget ? (target) => {
+      replaceToken('');
+      context.onSelectTarget?.(target);
+    } : undefined,
+    onMountFolder: context?.onMountFolder ? () => {
+      replaceToken('');
+      context.onMountFolder?.();
+    } : undefined,
+    workbenchFolderMounted: context?.workbenchFolderMounted,
   });
   const baseGroups: MentionGroup[] = context && !browsing ? [
     ...menuGroups.slice(0, -1).map(group => ({ ...group, options: group.options.filter(option => matches(option.label, option.detail ?? '', option.searchText ?? '')) })),

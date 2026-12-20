@@ -7,11 +7,16 @@ import { cn } from '@/lib/utils';
 import type { ComposerHistoryProps } from './ai-composer-add-menu';
 import type { AiSessionSummary } from '@/lib/ai/session-adapter';
 import { AiComposerMenuRow } from './ai-composer-menu-content';
+import type { WorkbenchTargetReference } from './workbench-target-picker';
 
 export interface MentionContext extends Omit<ComposerHistoryProps, 'onReadSession'> {
   readonly agent: boolean;
   readonly onUpload: () => void;
   readonly onSession?: (summary: AiSessionSummary) => void;
+  readonly workbenchTargets?: readonly WorkbenchTargetReference[];
+  readonly onSelectTarget?: (target: WorkbenchTargetReference) => void;
+  readonly onMountFolder?: () => void;
+  readonly workbenchFolderMounted?: boolean;
 }
 export interface MentionOption {
   readonly key: string;

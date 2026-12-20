@@ -1648,7 +1648,27 @@ impl NativeToolEngine {
         database: &Database,
     ) -> Result<(), String> {
         match target {
-            AgentToolTargetNative::Local { session_id, .. } => {
+            AgentToolTargetNative::Local {
+                session_id, cwd, ..
+            } => {
+                if session_id == crate::agent_runtime::prompt::WORKBENCH_ASK_TARGET_ID {
+                    let Some(root) = cwd
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                    else {
+                        return Err("Workbench workspace has no mounted local directory".into());
+                    };
+                    let metadata = std::fs::symlink_metadata(root).map_err(|_| {
+                        format!("Mounted Workbench directory is no longer available: {root}")
+                    })?;
+                    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                        return Err(format!(
+                            "Mounted Workbench directory is no longer a valid directory: {root}"
+                        ));
+                    }
+                    return Ok(());
+                }
                 let state = sessions
                     .target_state(session_id)
                     .map_err(|error| normalize_terminal_target_lookup_error(session_id, error))?;
@@ -3724,5 +3744,140 @@ mod tests {
                 super::super::TerminalLeaseReleaseReason::Failed
             )
             .unwrap());
+    }
+
+    #[test]
+    fn workbench_local_workspace_revalidates_and_reads_files_without_bound_terminal() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(workspace.path()).unwrap();
+        std::fs::write(root.join("package.json"), r#"{"name":"for-you"}"#).unwrap();
+        let root_str = root.to_str().unwrap().to_string();
+
+        let db_dir = tempfile::tempdir().unwrap();
+        let database = Database::open(&db_dir.path().join("workbench.db")).unwrap();
+        let sessions = SessionManager::default();
+        let engine = NativeToolEngine::default();
+        engine
+            .configure_checkpoint_root(db_dir.path().to_path_buf())
+            .unwrap();
+        engine
+            .terminal_broker
+            .configure_submission_journal(db_dir.path())
+            .unwrap();
+        let credentials = CredentialManager::new();
+        let known_hosts = db_dir.path().join("known_hosts");
+
+        let target = AgentToolTargetNative::Local {
+            target_id: crate::agent_runtime::prompt::WORKBENCH_ASK_TARGET_ID.into(),
+            session_id: crate::agent_runtime::prompt::WORKBENCH_ASK_TARGET_ID.into(),
+            cwd: Some(root_str.clone()),
+        };
+        let context = NativeExecutionContext {
+            #[cfg(windows)]
+            windows_sandbox_required: false,
+            #[cfg(target_os = "macos")]
+            mac_sandbox_required: false,
+            bound_terminal_surface: false,
+            request: AgentRequestNative {
+                contract_version: crate::agent_runtime::NATIVE_TOOL_CONTRACT_VERSION,
+                request_id: "wb-req".into(),
+                user_session_id: "wb-session".into(),
+                task_id: "wb-task".into(),
+                goal: "Analyze mounted Workbench workspace".into(),
+                success_criteria: vec!["Read package.json".into()],
+                targets: vec![target.clone()],
+                permission_mode: AgentPermissionModeNative::Operator,
+            },
+            turn_id: "wb-turn".into(),
+            step_id: "wb-step".into(),
+        };
+
+        // Revalidation succeeds for mounted Workbench workspace and scratch targets with zero PTYs.
+        engine
+            .revalidate_target(&context, &target, &sessions, &database)
+            .unwrap();
+        let scratch_target = AgentToolTargetNative::Local {
+            target_id: "scratch-wb-session".into(),
+            session_id: crate::agent_runtime::prompt::WORKBENCH_ASK_TARGET_ID.into(),
+            cwd: Some(root_str.clone()),
+        };
+        engine
+            .revalidate_target(&context, &scratch_target, &sessions, &database)
+            .unwrap();
+
+        // Reading a file inside the mounted Workbench workspace succeeds end-to-end
+        // through prepare_authorization -> issue_prepared_authorization -> execute_tool.
+        let prepared = engine
+            .prepare_authorization(
+                context.clone(),
+                AgentAuthorizeCallRequestNative {
+                    request_id: context.request.request_id.clone(),
+                    call_id: "wb-read-1".into(),
+                    tool_name: "read_file".into(),
+                    arguments: json!({ "path": "package.json", "encoding": "utf8" }),
+                    target: target.clone(),
+                    ttl_ms: None,
+                },
+                &sessions,
+                &database,
+                &credentials,
+                &known_hosts,
+            )
+            .unwrap();
+        let grant = engine
+            .issue_prepared_authorization(&prepared, true)
+            .unwrap();
+        let read_call = AgentToolCallNative {
+            request_id: context.request.request_id.clone(),
+            call_id: "wb-read-1".into(),
+            tool_name: "read_file".into(),
+            arguments: grant.effective_arguments,
+            target: target.clone(),
+            capability_id: grant.capability_id,
+        };
+        let result = engine
+            .execute_tool(
+                &context,
+                read_call,
+                &sessions,
+                &database,
+                &credentials,
+                &known_hosts,
+                &CancellationToken::new(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(result.status, AgentToolResultStatusNative::Completed);
+        let content = result.data.unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(content.contains("for-you"), "unexpected content: {content}");
+
+        // Unmounted Workbench target fails cleanly without terminalTargetUnavailable.
+        let unmounted = AgentToolTargetNative::Local {
+            target_id: crate::agent_runtime::prompt::WORKBENCH_ASK_TARGET_ID.into(),
+            session_id: crate::agent_runtime::prompt::WORKBENCH_ASK_TARGET_ID.into(),
+            cwd: None,
+        };
+        let unmounted_err = engine
+            .revalidate_target(&context, &unmounted, &sessions, &database)
+            .unwrap_err();
+        assert!(!crate::agent_runtime::is_terminal_target_unavailable(
+            &unmounted_err
+        ));
+
+        // Regular local terminal target still requires a live SessionManager entry.
+        let terminal_target = AgentToolTargetNative::Local {
+            target_id: "terminal-missing".into(),
+            session_id: "missing-pty-session".into(),
+            cwd: Some(root_str),
+        };
+        let terminal_err = engine
+            .revalidate_target(&context, &terminal_target, &sessions, &database)
+            .unwrap_err();
+        assert!(crate::agent_runtime::is_terminal_target_unavailable(
+            &terminal_err
+        ));
     }
 }

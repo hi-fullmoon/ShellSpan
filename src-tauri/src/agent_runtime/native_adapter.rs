@@ -1572,6 +1572,20 @@ fn normalize_arguments(
             }
             Ok((name.into(), request.model_call.arguments.clone()))
         }
+        "list_directory" | "search_text" => {
+            let mut arguments = request.model_call.arguments.clone();
+            if let Some(object) = arguments.as_object_mut() {
+                let needs_default = match object.get("path") {
+                    None | Some(Value::Null) => true,
+                    Some(Value::String(value)) => matches!(value.trim(), "" | "./"),
+                    _ => false,
+                };
+                if needs_default {
+                    object.insert("path".into(), json!("."));
+                }
+            }
+            Ok((request.model_call.name.clone(), arguments))
+        }
         "exec_command"
         | "inspect_host"
         | "inspect_service"
@@ -1583,8 +1597,6 @@ fn normalize_arguments(
         | "write_terminal_input"
         | "wait_terminal"
         | "read_file"
-        | "list_directory"
-        | "search_text"
         | "write_file"
         | "edit_file"
         | "apply_patch"

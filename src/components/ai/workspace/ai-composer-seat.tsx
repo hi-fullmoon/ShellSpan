@@ -52,6 +52,7 @@ import { AiDraftAttachmentRail, UnifiedAttachmentContext } from './ai-image-draf
 import { AiTaskStrip } from './ai-task-strip';
 import { AiComposerAddMenu, type ComposerHistoryProps } from './ai-composer-add-menu';
 import type { AiQueueMutationState, AiSessionController } from './use-ai-session-controller';
+import type { WorkbenchTargetReference } from './workbench-target-picker';
 
 export interface AiComposerSeatProps extends ComposerHistoryProps {
   readonly inputMode?: 'default' | 'supplement' | 'hidden';
@@ -78,9 +79,16 @@ export interface AiComposerSeatProps extends ComposerHistoryProps {
   readonly compactDisabled?: boolean;
   readonly compactDisabledReason?: string;
   readonly permissionControl?: React.ReactNode;
+  readonly askModeControl?: React.ReactNode;
+  readonly targetChips?: React.ReactNode;
+  readonly workbenchTargets?: readonly WorkbenchTargetReference[];
+  readonly onSelectTarget?: (target: WorkbenchTargetReference) => void;
+  readonly onMountFolder?: () => void;
+  readonly workbenchFolderMounted?: boolean;
   readonly executionSurfaceControl?: React.ReactNode;
   readonly sandboxToggleControl?: React.ReactNode;
   readonly executionSurfaceNotice?: React.ReactNode;
+  readonly workspaceBar?: React.ReactNode;
   readonly statusNotices?: React.ReactNode;
   readonly composerState?: AiComposerState;
   readonly inbox?: readonly AiInboxItem[];
@@ -155,9 +163,16 @@ export function AiComposerSeat({
   compactDisabled = false,
   compactDisabledReason,
   permissionControl,
+  askModeControl,
+  targetChips,
+  workbenchTargets,
+  onSelectTarget,
+  onMountFolder,
+  workbenchFolderMounted = false,
   executionSurfaceControl,
   sandboxToggleControl,
   executionSurfaceNotice,
+  workspaceBar,
   statusNotices,
   composerState,
   inbox = [],
@@ -459,7 +474,8 @@ export function AiComposerSeat({
   } : undefined;
   const completion = useFileCompletion({ text: draft, update: updateDraft, query: mode === 'agent' ? onListFileReferences : undefined, listDirectories: onListProjectDirectories, scopeKey: attachmentOwner, needsRoot: skillsNeedsRoot, targetLabel: projectTargetLabel, disabled: !attachmentsEnabled,
     context: { agent: mode === 'agent', onUpload: uploadLocalFile, onSession: referenceSession,
-      sessions, sessionsLoading, sessionsError, currentSessionId: currentSessionId ?? composerState?.sessionId, onRefreshSessions },
+      sessions, sessionsLoading, sessionsError, currentSessionId: currentSessionId ?? composerState?.sessionId, onRefreshSessions,
+      workbenchTargets, onSelectTarget, onMountFolder, workbenchFolderMounted },
   });
   const skillCompletion = useSkillCompletion({ text: draft, update: updateDraft, query: mode === 'agent' ? onListSkills : undefined, scopeKey: skillsScopeKey, editor: completion.editor, disabled: Boolean(terminal || waitingApproval || waitingQuestion || unavailable || imageLocked || submitting) });
   const setComposerEditorRef = useCallback((handle: ComposerEditorHandle | null) => {
@@ -576,6 +592,7 @@ export function AiComposerSeat({
       )}
       <div data-slot="ai-composer-notices" className="flex shrink-0 flex-col gap-[var(--ai-composer-stack-gap)] empty:hidden">
         {statusNotices}
+        {workspaceBar}
         {mode === 'agent' && executionSurfaceNotice}
         {documentBudgetExceeded && documentBudget && (
           <Alert id={documentBudgetHintId} variant="warning" size="sm" role="alert" data-document-budget-notice="">
@@ -603,7 +620,7 @@ export function AiComposerSeat({
             onInspectTarget={onInspectSkillTarget}
           />
         )}
-        {mode === 'agent' && <AiApprovalSeat key={`approval:${currentSessionId ?? composerState?.sessionId ?? ''}`}
+        {(mode === 'agent' || Boolean(pendingApproval)) && <AiApprovalSeat key={`approval:${currentSessionId ?? composerState?.sessionId ?? ''}`}
           approval={!stopping && pendingApproval ? {
             ...pendingApproval, arguments: approvalArguments ?? pendingApproval.arguments,
           } : null}
@@ -665,7 +682,7 @@ export function AiComposerSeat({
           <InputGroup ref={cardRef} className={cn(
             'h-auto min-h-0 flex-col items-stretch gap-0 overflow-hidden [&>.ai-composer-editor-wrap]:min-h-0 [&>.ai-composer-editor-wrap]:grid-rows-[minmax(0,1fr)]',
             dragActive && 'ring-2 ring-primary',
-            !imageControls && (phase === 'hero' ? 'pt-1.5' : 'pt-2.5'),
+            !imageControls && !targetChips && (phase === 'hero' ? 'pt-1.5' : 'pt-2.5'),
           )} data-composer-card="" onClick={event => {
             if (event.target === event.currentTarget) completion.editor.current?.focus();
           }} onDragOver={event => {
@@ -795,14 +812,17 @@ export function AiComposerSeat({
                 ? t('ai.workbench.composerPlaceholder')
                 : t('ai.workspace.composerPlaceholder')}
             />
-            {(imageControls || fileDocuments.length > 0 || documents.pending.length > 0) && <InputGroupAddon align="block-start" className="ai-image-draft-addon block min-w-0 px-3" onClick={event => event.stopPropagation()}>
-              <UnifiedAttachmentContext value={true}>
-              <AiDraftAttachmentRail unified count={fileDocuments.length + documents.pending.length}>
-              {imageControls}
-              <AiDocumentAttachments composer documents={fileDocuments} pending={documents.pending} locked={!attachmentsEnabled} onCancel={documents.cancel}
-                onRemove={id => updateRawDraft(encodeDocumentMessage(draft, message.documents.filter(document => document.id !== id), true, message.skills))} />
-              </AiDraftAttachmentRail>
-              </UnifiedAttachmentContext>
+            {(targetChips || imageControls || fileDocuments.length > 0 || documents.pending.length > 0) && <InputGroupAddon align="block-start" className="ai-image-draft-addon block min-w-0 px-3" onClick={event => event.stopPropagation()}>
+              {targetChips}
+              {(imageControls || fileDocuments.length > 0 || documents.pending.length > 0) && (
+                <UnifiedAttachmentContext value={true}>
+                <AiDraftAttachmentRail unified count={fileDocuments.length + documents.pending.length}>
+                {imageControls}
+                <AiDocumentAttachments composer documents={fileDocuments} pending={documents.pending} locked={!attachmentsEnabled} onCancel={documents.cancel}
+                  onRemove={id => updateRawDraft(encodeDocumentMessage(draft, message.documents.filter(document => document.id !== id), true, message.skills))} />
+                </AiDraftAttachmentRail>
+                </UnifiedAttachmentContext>
+              )}
             </InputGroupAddon>}
             <InputGroupAddon align="block-end" className="ai-composer-toolbar mt-3 min-h-10.5 min-w-0 shrink-0 justify-between gap-3 px-2 pt-0.5 pb-1.5 @max-[400px]/ai-workspace:gap-1 @max-[400px]/ai-workspace:px-[7px]" onClick={event => {
               // Portal menu clicks bubble through React without occurring inside the toolbar.
@@ -818,6 +838,10 @@ export function AiComposerSeat({
                 <AiComposerAddMenu key={attachmentOwner} disabled={!attachmentsEnabled} agent={mode === 'agent'} anchor={cardRef}
                   onAddFile={uploadLocalFile}
                   onAddFolder={() => completion.browse()}
+                  workbenchTargets={workbenchTargets}
+                  onSelectTarget={onSelectTarget}
+                  onMountFolder={onMountFolder}
+                  workbenchFolderMounted={workbenchFolderMounted}
                   onSkill={name => {
                     const current = decodeDocumentMessage(rawDraftRef.current).text;
                     updateDraft(`${current}${current && !/\s$/u.test(current) ? ' ' : ''}/${name} `, name);
@@ -825,10 +849,12 @@ export function AiComposerSeat({
                   }}
                 />
                 {mode === 'ask' ? (
-                  <span className="ai-composer-mode-note flex min-w-0 items-center gap-1 overflow-hidden">
-                    <ShieldCheckIcon aria-hidden="true" />
-                    <span className="min-w-0 truncate">{t('ai.workbench.capabilityNote')}</span>
-                  </span>
+                  askModeControl ?? (
+                    <span className="ai-composer-mode-note flex min-w-0 items-center gap-1 overflow-hidden">
+                      <ShieldCheckIcon aria-hidden="true" />
+                      <span className="min-w-0 truncate">{t('ai.workbench.capabilityNote')}</span>
+                    </span>
+                  )
                 ) : permissionControl}
                 {mode === 'agent' && executionSurfaceControl}
                 {mode === 'agent' && sandboxToggleControl}

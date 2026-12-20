@@ -108,7 +108,10 @@ import.meta.hot?.dispose(() => {
 
 export function useTerminalAgentExecution(
   terminal: TerminalSession | undefined,
-  options?: { readonly localSandboxOptOut?: boolean },
+  options?: {
+    readonly localSandboxOptOut?: boolean;
+    readonly localWorkspace?: boolean;
+  },
 ) {
   const terminalId = terminal?.sessionId ?? '';
   const preference = useAgentPermissionStore(state => state.preferences[terminalId]);
@@ -117,7 +120,7 @@ export function useTerminalAgentExecution(
   const sandboxEnabled = useAiSettingsStore(state => state.agentSandboxEnabled);
   const platform = usePlatform();
   const native = isTauriRuntime();
-  const local = native && isLocal(terminal);
+  const local = native && (isLocal(terminal) || options?.localWorkspace === true);
   const profileId = native ? terminal?.profileId : undefined;
   const localCheck = useSandboxChecks(state => local ? state.checks[localSandboxKey] : undefined);
   const localStatusState = useLocalSandboxStatusStore(state => (

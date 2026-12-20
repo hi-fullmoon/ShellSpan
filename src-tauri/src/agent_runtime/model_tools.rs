@@ -129,7 +129,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: super::app_actions::APP_SESSION_TOOL.into(),
-            description: "Create an independent peer root AI session (distinct from subagents), open an existing root session, or queue a prompt on another root session. Keeps current view unless focusNewSession=true. Root only; max 3 created/turn.".into(),
+            description: "Create or coordinate independent peer root AI sessions (e.g. Terminal Agents bound to an open terminal or SSH profile): create, open, sendPrompt, status, wait (event-driven until completed or awaiting human approval), readResult (bounded redacted outcome), or stop. Keeps current view unless focusNewSession=true. Root only; max 3 created/turn; no recursive orchestration.".into(),
             input_schema: super::app_actions::session_schema(),
         },
         ModelToolDefinition {
@@ -223,16 +223,19 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
             description: "Move one regular LOCAL file in the frozen workspace to the system trash (never permanent rm). Call read_file(metadataOnly) first for expectedSha256. Rejects directories, symlinks, protected trees, and remote targets.".into(),
             input_schema: object_schema(
                 &["path", "expectedSha256"],
-                json!({"path": bounded_string(4096), "expectedSha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}}),
+                json!({
+                    "path": workspace_path_schema(),
+                    "expectedSha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" }
+                }),
             ),
         },
         ModelToolDefinition {
             name: "read_file".into(),
-            description: "Read a bounded file from the frozen target (offset/maxBytes in bytes). While truncated is true, pass returned nextOffset for the next page.".into(),
+            description: "Read a bounded file from the frozen target (offset/maxBytes in bytes). Pass a path relative to the workspace root (e.g. 'package.json') or an absolute path inside it — never '/' as a virtual root. While truncated is true, pass returned nextOffset for the next page.".into(),
             input_schema: object_schema(
                 &["path"],
                 json!({
-                    "path": bounded_string(4096),
+                    "path": workspace_path_schema(),
                     "encoding": { "type": "string", "enum": ["utf8", "base64", "metadataOnly"], "default": "utf8" },
                     "offset": { "type": "integer", "minimum": 0 },
                     "maxBytes": { "type": "integer", "minimum": 1, "maximum": 1048576 },
@@ -242,11 +245,11 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "list_directory".into(),
-            description: "List one bounded page of a directory on the frozen target.".into(),
+            description: "List one bounded page of a directory on the frozen target. Omit path or pass '.' for the workspace root — never pass '/' as a virtual root.".into(),
             input_schema: object_schema(
-                &["path"],
+                &[],
                 json!({
-                    "path": bounded_string(4096),
+                    "path": workspace_dir_path_schema(),
                     "cursor": bounded_string(1024),
                     "pageSize": { "type": "integer", "minimum": 1, "maximum": 1000 },
                     "includeHidden": { "type": "boolean" }
@@ -255,11 +258,11 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "search_text".into(),
-            description: "Recursively search a file or directory on the frozen target (no symlinks). query is literal by default; regex=true enables bounded Rust regex. Optional globs filter paths.".into(),
+            description: "Recursively search a file or directory on the frozen target (no symlinks). Omit path or pass '.' to search from the workspace root — never pass '/' as a virtual root. query is literal by default; regex=true enables bounded Rust regex. Optional globs filter paths.".into(),
             input_schema: object_schema(
-                &["path", "query"],
+                &["query"],
                 json!({
-                    "path": bounded_string(4096),
+                    "path": workspace_dir_path_schema(),
                     "query": bounded_string(4096),
                     "mode": { "type": "string", "enum": ["content", "fileName", "both"], "default": "content" },
                     "caseSensitive": { "type": "boolean" },
@@ -276,7 +279,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
             input_schema: object_schema(
                 &["path", "content"],
                 json!({
-                    "path": bounded_string(4096),
+                    "path": workspace_path_schema(),
                     "content": { "type": "string", "maxLength": super::MAX_WRITE_FILE_CONTENT_BYTES },
                     "precondition": {
                         "type": "object",
@@ -300,7 +303,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
             input_schema: object_schema(
                 &["path", "oldString", "newString", "precondition"],
                 json!({
-                    "path": bounded_string(4096),
+                    "path": workspace_path_schema(),
                     "oldString": bounded_string(super::MAX_EDIT_FILE_CONTENT_BYTES),
                     "newString": { "type": "string", "maxLength": super::MAX_EDIT_FILE_CONTENT_BYTES },
                     "replaceAll": { "type": "boolean" },
@@ -322,7 +325,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
                         "items": object_schema(
                             &["path", "sha256"],
                             json!({
-                                "path": bounded_string(4096),
+                                "path": workspace_path_schema(),
                                 "sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" }
                             }),
                         )
@@ -662,6 +665,25 @@ fn fleet_id_schema() -> Value {
 
 fn bounded_string(max_length: usize) -> Value {
     json!({ "type": "string", "minLength": 1, "maxLength": max_length })
+}
+
+fn workspace_path_schema() -> Value {
+    json!({
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096,
+        "description": "Path relative to the workspace root (e.g. 'package.json', 'src/index.ts') or an absolute path inside the workspace root. Never use a leading '/' as a virtual workspace root (use 'package.json', not '/package.json')."
+    })
+}
+
+fn workspace_dir_path_schema() -> Value {
+    json!({
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096,
+        "default": ".",
+        "description": "Directory or file path relative to the workspace root (defaults to '.' for the workspace root; e.g. '.', 'src'), or an absolute path inside the workspace root. Never pass '/' as a virtual workspace root."
+    })
 }
 
 fn identifier_schema() -> Value {
@@ -1193,6 +1215,51 @@ mod tests {
                 tool.description.contains("protected system trees"),
                 "{name}: {}",
                 tool.description
+            );
+        }
+    }
+
+    #[test]
+    fn file_tool_schemas_document_workspace_relative_paths_and_directory_defaults() {
+        let tools = default_model_tools();
+        for name in [
+            "read_file",
+            "list_directory",
+            "search_text",
+            "write_file",
+            "edit_file",
+            "trash_file",
+        ] {
+            let tool = tools
+                .iter()
+                .find(|tool| tool.name == name)
+                .unwrap_or_else(|| panic!("missing tool {name}"));
+            let path_desc = tool
+                .input_schema
+                .pointer("/properties/path/description")
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| panic!("{name} path should have a description"));
+            assert!(
+                path_desc.contains("workspace root"),
+                "{name} path description missing workspace root guidance: {path_desc}"
+            );
+        }
+
+        for name in ["list_directory", "search_text"] {
+            let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+            assert_eq!(
+                tool.input_schema.pointer("/properties/path/default"),
+                Some(&json!("."))
+            );
+            let required = tool
+                .input_schema
+                .get("required")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            assert!(
+                !required.iter().any(|field| field == "path"),
+                "{name} should allow omitting path (defaulting to '.')"
             );
         }
     }

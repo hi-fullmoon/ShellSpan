@@ -1,6 +1,6 @@
 import {
   ArrowLeftIcon,
-  BotIcon,
+  NetworkIcon,
   DownloadIcon,
   MessageCircleQuestionIcon,
   HistoryIcon,
@@ -30,6 +30,7 @@ export interface AiSessionHeaderSubagentNav {
 export interface AiSessionHeaderProps {
   readonly title: string;
   readonly context: string;
+  readonly contextControl?: React.ReactNode;
   readonly status: AiSessionStatus;
   readonly mode?: 'ask' | 'agent';
   readonly lineage?: React.ReactNode;
@@ -51,6 +52,7 @@ export interface AiSessionHeaderProps {
 export function AiSessionHeader({
   title,
   context,
+  contextControl,
   status,
   mode = 'agent',
   lineage,
@@ -105,7 +107,7 @@ export function AiSessionHeader({
             </Tooltip>
           ) : (
             <span className="ai-session-mode-icon relative grid size-7 shrink-0 place-items-center rounded-[9px] bg-primary/10 text-primary [&>svg]:size-[15px]" aria-hidden="true">
-              <BotIcon />
+              <NetworkIcon />
               <span className="ai-session-status-dot absolute -right-0.5 -bottom-0.5 size-[7px] shrink-0" data-state={status} />
             </span>
           )}
@@ -137,12 +139,14 @@ export function AiSessionHeader({
               {editorBadge}
               {sandboxBadge}
             </span>
-            <Tooltip>
-              <TooltipTrigger render={<span tabIndex={0} className="ai-session-context w-fit max-w-full truncate text-[11px] leading-[15px] text-muted-foreground" />}>
-                {context}
-              </TooltipTrigger>
-              <TooltipContent role="tooltip" align="start" className="max-w-[min(20rem,var(--available-width))]">{context}</TooltipContent>
-            </Tooltip>
+            {contextControl ?? (
+              <Tooltip>
+                <TooltipTrigger render={<span tabIndex={0} className="ai-session-context w-fit max-w-full truncate text-[11px] leading-[15px] text-muted-foreground" />}>
+                  {context}
+                </TooltipTrigger>
+                <TooltipContent role="tooltip" align="start" className="max-w-[min(20rem,var(--available-width))]">{context}</TooltipContent>
+              </Tooltip>
+            )}
           </span>
           <span className="sr-only">{statusLabel}</span>
         </div>

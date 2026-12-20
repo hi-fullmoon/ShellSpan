@@ -16,6 +16,7 @@ import type { AiConversationNodeOf } from '@/lib/ai/conversation-node';
 import type { AiSessionAdapter, AiSessionView } from '@/lib/ai/session-adapter';
 import type { LocaleKey } from '@/locales';
 import type { AgentSessionListItem } from '@/types/agent-session';
+import { workbenchWorkspaceFolderName } from '@/stores/workbenchWorkspaceStore';
 import { AiConversation } from './workspace/ai-conversation';
 import { AiArtifactDetails } from './workspace/ai-artifact-details';
 import { AiSessionRecordsList } from './ai-session-records-list';
@@ -55,13 +56,16 @@ export function AiSessionRecordRow({ item, locale, t, disabled, onView, onDelete
   const title = recordTitle(item);
   const target = item.header.target;
   const scope = recordScope(item);
+  const targetDetail = scope === 'workbench' && (target?.localRoot || target?.cwd)
+    ? workbenchWorkspaceFolderName((target.localRoot ?? target.cwd)!)
+    : target?.label;
   return (
     <div data-slot="session-record-row" className="flex min-w-0 flex-wrap items-center gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-accent">
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-foreground">{title}</p>
         <p className="mt-0.5 truncate text-xs text-muted-foreground">
           {t(`settings.ai.records.filter.${scope}`)}
-          {target?.label ? ` · ${target.label}` : ''}
+          {targetDetail ? ` · ${targetDetail}` : ''}
           {' · '}{new Date(item.header.createdAtUnixMs).toLocaleString(locale)}
           {' · '}{recordStatus(item, t)}
         </p>

@@ -5,7 +5,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 export interface AiEmptyHeroQuickAction {
   readonly id: string;
   readonly label: string;
-  readonly command: string;
+  readonly command?: string;
   readonly description?: string;
 }
 
@@ -67,7 +67,9 @@ export function AiEmptyQuickActions({
             <span>{action.label}</span>
           </TooltipTrigger>
           <TooltipContent>
-            {action.description ? `/${action.command} · ${action.description}` : `/${action.command}`}
+            {action.command
+              ? (action.description ? `/${action.command} · ${action.description}` : `/${action.command}`)
+              : (action.description ?? action.label)}
           </TooltipContent>
         </Tooltip>
       ))}

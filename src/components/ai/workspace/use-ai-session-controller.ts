@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useFocusStore } from '@/stores/focusStore';
 import {
+  useWorkbenchWorkspaceStore,
+  workbenchWorkspaceFolderName,
+} from '@/stores/workbenchWorkspaceStore';
+import {
   ensureManagedSandboxTerminal,
   syncManagedSandboxTerminalTitles,
   useSessionSandboxDomainsStore,
@@ -436,11 +440,18 @@ export function useAiSessionController({
   const initialFocusSessionId = useRef(focusMode ? useFocusStore.getState().conversationSessionId : null).current;
   const focusRestored = useRef(false);
   const activeTerminal = useTerminalStore((state) => state.sessions.find(item => item.sessionId === (focusMode ? focusTargetId : state.activeSessionId)));
+  const workbenchSelectedRoot = useWorkbenchWorkspaceStore((state) => (
+    scope === 'workbench' ? state.selectedRoot : null
+  ));
   const [localSandboxOptOutByTerminal, setLocalSandboxOptOutByTerminal] = useState<Readonly<Record<string, boolean>>>({});
-  const localSandboxOptOut = Boolean(activeTerminal?.sessionId && localSandboxOptOutByTerminal[activeTerminal.sessionId]);
+  const localSandboxKey = scope === 'workbench' ? WORKBENCH_AI_TARGET_ID : (activeTerminal?.sessionId ?? '');
+  const localSandboxOptOut = Boolean(localSandboxKey && localSandboxOptOutByTerminal[localSandboxKey]);
   const terminalExecution = useTerminalAgentExecution(
     scope === 'terminal' ? activeTerminal : undefined,
-    { localSandboxOptOut },
+    {
+      localSandboxOptOut,
+      localWorkspace: scope === 'workbench' && Boolean(workbenchSelectedRoot),
+    },
   );
   const {
     localSandboxPreview, canToggleLocalSandbox: executionCanToggleLocalSandbox,
@@ -459,11 +470,16 @@ export function useAiSessionController({
   const defaultProviderId = useAiSettingsStore((state) => state.defaultProviderId);
   const agentBusyPreference = useAiSettingsStore((state) => state.agentBusyPreference);
   const defaultAgentPermission = useAiSettingsStore((state) => state.agentPermissionMode);
+  const workbenchStoredPermission = useWorkbenchWorkspaceStore((state) => (
+    scope === 'workbench' ? state.permissionMode : null
+  ));
   const terminalAgentPermission = useAgentPermissionStore((state) =>
     state.preferences[activeTerminalId ?? '']?.mode);
-  const preferredAgentPermission = activeTerminal?.status === 'connected'
-    ? (terminalAgentPermission ?? defaultAgentPermission)
-    : 'autoApproveReadOnly';
+  const preferredAgentPermission = scope === 'workbench'
+    ? (workbenchStoredPermission ?? defaultAgentPermission)
+    : activeTerminal?.status === 'connected'
+      ? (terminalAgentPermission ?? defaultAgentPermission)
+      : 'autoApproveReadOnly';
   const provider = useMemo(() => {
     if (routeSnapshot) {
       if (!routeSnapshot.defaultSelection) return undefined;
@@ -950,6 +966,34 @@ export function useAiSessionController({
   ): Extract<AiCreateSessionInput, { kind: 'agent' }> => {
     const intent = initialSessionIntent(content, t('ai.workspace.images.noTextGoal'));
     if (scope === 'workbench') {
+      const mountedRoot = workspaceRoot ?? workbenchSelectedRoot ?? undefined;
+      if (mountedRoot) {
+        const sessionId = `workbench-agent-${operationId()}`;
+        return {
+          kind: 'agent',
+          request: {
+            sessionId,
+            taskId: `task-${sessionId}`,
+            goal: intent.goal,
+            target: {
+              kind: 'local',
+              targetId: WORKBENCH_AI_TARGET_ID,
+              sessionId: WORKBENCH_AI_TARGET_ID,
+              label: workbenchWorkspaceFolderName(mountedRoot),
+              cwd: mountedRoot,
+              localRoot: mountedRoot,
+              ...(newLocalSandboxKind && { localSandboxRequired: newLocalSandboxKind }),
+            },
+            permissionMode: permissionMode(
+              useWorkbenchWorkspaceStore.getState().permissionMode
+                ?? useAiSettingsStore.getState().agentPermissionMode,
+            ),
+            executionSurface: 'direct',
+            successCriteria: intent.successCriteria,
+            ...(localSandboxOptOut && executionCanToggleLocalSandbox ? { bypassLocalSandbox: true } : {}),
+          },
+        };
+      }
       const sessionId = `ask-workbench-${operationId()}`;
       return {
         kind: 'agent',
@@ -995,7 +1039,7 @@ export function useAiSessionController({
         ...(localSandboxOptOut && executionCanToggleLocalSandbox ? { bypassLocalSandbox: true } : {}),
       },
     };
-  }, [activeTerminal, executionCanToggleLocalSandbox, focusMode, localSandboxOptOut, localSandboxPreview, newLocalSandboxKind, operationId, scope, t, terminalCreationSurface]);
+  }, [activeTerminal, executionCanToggleLocalSandbox, focusMode, localSandboxOptOut, localSandboxPreview, newLocalSandboxKind, operationId, scope, t, terminalCreationSurface, workbenchSelectedRoot]);
 
   const projectKey = `${workspaceScopeKey}:${openedSessionId ?? 'new'}:${skillNavigation}:${focusMode ? activeTerminal?.sessionId ?? '' : ''}`;
   const projectEpoch = useRef({ key: projectKey });
@@ -1003,7 +1047,9 @@ export function useAiSessionController({
   const resolveProjectRoot = useCallback(async (root?: string): Promise<string | null> => {
     const epoch = projectEpoch.current;
     let selectedRoot = normalizedWorkspaceRoot(root);
-    if (!selectedRoot && scope === 'terminal' && activeTerminal?.status === 'connected') {
+    if (!selectedRoot && scope === 'workbench') {
+      selectedRoot = normalizedWorkspaceRoot(workbenchSelectedRoot ?? undefined);
+    } else if (!selectedRoot && scope === 'terminal' && activeTerminal?.status === 'connected') {
       if (terminalDirectory.current?.epoch !== epoch) {
         terminalDirectory.current = {
           epoch,
@@ -1014,7 +1060,7 @@ export function useAiSessionController({
     }
     if (projectEpoch.current !== epoch) throw new Error('Cancelled');
     return selectedRoot;
-  }, [activeTerminal, resolveTerminalDirectory, scope]);
+  }, [activeTerminal, resolveTerminalDirectory, scope, workbenchSelectedRoot]);
   const createInputWithFrozenTargetRoot = useCallback(async (
     content: string,
   ): Promise<Extract<AiCreateSessionInput, { kind: 'agent' }>> => {
@@ -1105,13 +1151,17 @@ export function useAiSessionController({
   const listSkills = useCallback(async (root?: string): Promise<import('@/types/agent-skill').SkillUserList> => {
     // Browsing bundled instructions must not create a cold Session or freeze a directory.
     if (root === undefined && !viewRef.current && !openedSessionId && !coldSkillSession.current) {
+      if (scope === 'workbench') {
+        if (!workbenchSelectedRoot) throw new Error(t('ai.workspace.skills.unavailable'));
+        return builtinSkillPreview;
+      }
       if (scope !== 'terminal' || !activeTerminal || activeTerminal.status !== 'connected') throw new Error(t('ai.workspace.error.connectedTerminalRequired'));
       return builtinSkillPreview;
     }
     if (!adapter.listSkills) throw new Error(t('ai.workspace.skills.unavailable'));
     const sessionId = await ensureProjectSession(root);
     return adapter.listSkills(sessionId);
-  }, [activeTerminal, adapter, ensureProjectSession, openedSessionId, scope, t]);
+  }, [activeTerminal, adapter, ensureProjectSession, openedSessionId, scope, t, workbenchSelectedRoot]);
   const listProjectDirectories = useCallback<import('@/types/agent-file-reference').ListProjectDirectories>(async (query, signal) => {
     if (scope !== 'terminal' || activeTerminal?.status !== 'connected') return [];
     return readProjectDirectories(activeTerminal, query, signal);
@@ -3098,24 +3148,25 @@ export function useAiSessionController({
     composer,
     selectedProvider: canContinueHistoricalView ? provider : sessionProviderResolution.provider,
     selectedPermission: canContinueHistoricalView || !visibleView
-      ? activeTerminal && activePermissionBinding
-        ? useAgentPermissionStore.getState().getMode(activeTerminal.sessionId)
-        : preferredAgentPermission
+      ? scope === 'workbench'
+        ? preferredAgentPermission
+        : activeTerminal && activePermissionBinding
+          ? useAgentPermissionStore.getState().getMode(activeTerminal.sessionId)
+          : preferredAgentPermission
       : permissionModeForUi(visibleView.snapshot.value.header.permissionMode),
     selectedExecutionSurface,
     sandboxDirectOnly,
     localSandbox,
     sandboxVisiblePty,
-    canToggleLocalSandbox: scope === 'terminal'
-      && !focusMode
+    canToggleLocalSandbox: ((scope === 'terminal' && !focusMode)
+      || (scope === 'workbench' && Boolean(workbenchSelectedRoot)))
       && !visibleView
       && !openedSessionId
       && executionCanToggleLocalSandbox,
     localSandboxOptOut,
     setLocalSandboxOptOut: (optOut: boolean) => {
-      const terminalId = activeTerminal?.sessionId;
-      if (!terminalId) return;
-      setLocalSandboxOptOutByTerminal((prev) => ({ ...prev, [terminalId]: optOut }));
+      if (!localSandboxKey) return;
+      setLocalSandboxOptOutByTerminal((prev) => ({ ...prev, [localSandboxKey]: optOut }));
     },
     glibcMismatch,
     windowsPowerShell7Fallback,
@@ -3124,16 +3175,26 @@ export function useAiSessionController({
       if (!adapter.selectModel) throw new Error('Model selection is unavailable');
       await adapter.selectModel(sessionId, provider);
     }),
-    selectPermission: (mode) => changeSettings(async (sessionId) => {
-      if (!adapter.setPermission) throw new Error('Permission selection is unavailable');
-      await adapter.setPermission(sessionId, permissionMode(mode));
-      const terminalSessionId = activeTerminal?.sessionId;
-      if (scope === 'terminal' && viewRef.current?.summary.id === sessionId
-        && terminalSessionId
-        && matchesActiveTerminalTarget(viewRef.current, activeTerminal)) {
-        useAgentPermissionStore.getState().setMode(terminalSessionId, mode);
+    selectPermission: async (mode) => {
+      if (scope === 'workbench' && (!viewRef.current || canContinueHistoricalView)) {
+        useWorkbenchWorkspaceStore.getState().setPermissionMode(mode);
+        return;
       }
-    }),
+      await changeSettings(async (sessionId) => {
+        if (!adapter.setPermission) throw new Error('Permission selection is unavailable');
+        await adapter.setPermission(sessionId, permissionMode(mode));
+        if (scope === 'workbench' && viewRef.current?.summary.id === sessionId) {
+          useWorkbenchWorkspaceStore.getState().setPermissionMode(mode);
+          return;
+        }
+        const terminalSessionId = activeTerminal?.sessionId;
+        if (scope === 'terminal' && viewRef.current?.summary.id === sessionId
+          && terminalSessionId
+          && matchesActiveTerminalTarget(viewRef.current, activeTerminal)) {
+          useAgentPermissionStore.getState().setMode(terminalSessionId, mode);
+        }
+      });
+    },
     selectExecutionSurface: (surface: AgentExecutionSurface, options?: { readonly persistDefault?: boolean }) => {
       if (scope !== 'terminal' || focusMode || !activeTerminalId || (surface === 'boundTerminal' && sandboxDirectOnly)) return;
       if (!canContinueHistoricalView && viewRef.current) {

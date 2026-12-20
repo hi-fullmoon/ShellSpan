@@ -1385,6 +1385,9 @@ impl AgentToolPipeline {
         &self,
         target: Option<&super::AgentSessionTarget>,
     ) -> bool {
+        if target.is_some_and(|target| target.target_id == super::prompt::WORKBENCH_ASK_TARGET_ID) {
+            return false;
+        }
         self.native.terminal_interactive_tools_enabled(
             target.is_some_and(|target| target.kind == "remote"),
         )
@@ -1981,7 +1984,8 @@ impl AgentToolPipeline {
                             permission_mode,
                             target.clone(),
                             call.clone(),
-                        )?;
+                        )
+                        .await?;
                         next += 1;
                         committed += 1;
                         continue;
@@ -2864,7 +2868,7 @@ impl AgentToolPipeline {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn process_app_control_call(
+    async fn process_app_control_call(
         &self,
         entry: &Arc<AgentEntry>,
         turn_id: &str,
@@ -2876,6 +2880,14 @@ impl AgentToolPipeline {
     ) -> Result<(), String> {
         let effect = match call.name.as_str() {
             super::app_actions::APP_INSPECT_TOOL => AgentSessionEffect::SensitiveRead,
+            super::app_actions::APP_SESSION_TOOL
+                if matches!(
+                    call.arguments.get("action").and_then(Value::as_str),
+                    Some("status" | "wait" | "readResult")
+                ) =>
+            {
+                AgentSessionEffect::ReadOnly
+            }
             super::app_actions::APP_TERMINAL_TOOL | super::app_actions::APP_SESSION_TOOL => {
                 AgentSessionEffect::StateChange
             }
@@ -2938,46 +2950,74 @@ impl AgentToolPipeline {
         ];
         let inspector = self.app_inspector.get();
         let coordinator = self.app_session_coordinator.get();
-        let sessions_created_in_turn = if call.name == super::app_actions::APP_SESSION_TOOL {
-            self.sessions
-                .read_events(&entry.session_id, |events| {
-                    events
-                        .iter()
-                        .filter(|event| {
-                            event.turn_id.as_deref() == Some(turn_id)
-                                && matches!(
-                                    &event.payload,
-                                    AgentSessionEventPayload::ToolResult {
-                                        name,
-                                        status: AgentToolResultStatus::Completed,
-                                        data: Some(data),
-                                        ..
-                                    } if name == super::app_actions::APP_SESSION_TOOL
-                                        && data.get("sessionAction").and_then(Value::as_str)
-                                            == Some("create")
-                                )
+        let execution_result =
+            if super::app_actions::is_async_app_session_call(&call.name, &call.arguments) {
+                // Flush the dispatched call immediately so the UI shows live waiting progress.
+                self.sessions.append_batch(&entry.session_id, payloads)?;
+                payloads = Vec::new();
+                super::app_actions::execute_async_app_session_tool(
+                    &self.sessions,
+                    &entry.session_id,
+                    entry.subagent.is_some(),
+                    permission_mode,
+                    &call.call_id,
+                    coordinator.as_deref(),
+                    call.arguments,
+                    entry.cancellation(),
+                )
+                .await
+            } else {
+                let sessions_created_in_turn = if call.name == super::app_actions::APP_SESSION_TOOL
+                {
+                    self.sessions
+                        .read_events(&entry.session_id, |events| {
+                            events
+                                .iter()
+                                .filter(|event| {
+                                    event.turn_id.as_deref() == Some(turn_id)
+                                        && matches!(
+                                            &event.payload,
+                                            AgentSessionEventPayload::ToolResult {
+                                                name,
+                                                status: AgentToolResultStatus::Completed,
+                                                data: Some(data),
+                                                ..
+                                            } if name == super::app_actions::APP_SESSION_TOOL
+                                                && data
+                                                    .get("sessionAction")
+                                                    .and_then(Value::as_str)
+                                                    == Some("create")
+                                        )
+                                })
+                                .count()
                         })
-                        .count()
-                })
-                .unwrap_or(0)
-        } else {
-            0
-        };
-        match super::app_actions::execute_app_control_tool(
-            super::app_actions::AppControlCallContext {
-                session_id: &entry.session_id,
-                is_subagent: entry.subagent.is_some(),
-                permission_mode,
-                call_id: &call.call_id,
-                sessions_created_in_turn,
-                sessions: &self.sessions,
-                inspector: inspector.as_deref(),
-                coordinator: coordinator.as_deref(),
-            },
-            &call.name,
-            call.arguments,
-        ) {
+                        .unwrap_or(0)
+                } else {
+                    0
+                };
+                super::app_actions::execute_app_control_tool(
+                    super::app_actions::AppControlCallContext {
+                        session_id: &entry.session_id,
+                        is_subagent: entry.subagent.is_some(),
+                        permission_mode,
+                        call_id: &call.call_id,
+                        sessions_created_in_turn,
+                        sessions: &self.sessions,
+                        inspector: inspector.as_deref(),
+                        coordinator: coordinator.as_deref(),
+                    },
+                    &call.name,
+                    call.arguments,
+                )
+            };
+        match execution_result {
             Ok(outcome) => {
+                let result_status =
+                    if outcome.data.get("cancelled").and_then(Value::as_bool) == Some(true) {
+                        AgentToolResultStatus::Cancelled
+                    } else {
+                        AgentToolResultStatus::Completed
+                    };
                 for extra in outcome.extra_payloads {
                     payloads.push(AgentScopedPayload {
                         turn_id: Some(turn_id.into()),
@@ -2991,7 +3031,7 @@ impl AgentToolPipeline {
                     payload: AgentSessionEventPayload::ToolResult {
                         call_id: call.call_id,
                         name: call.name,
-                        status: AgentToolResultStatus::Completed,
+                        status: result_status,
                         summary: outcome.summary,
                         data: Some(outcome.data),
                         duration_ms: None,
@@ -3005,6 +3045,8 @@ impl AgentToolPipeline {
                     || error.starts_with("APP_ACTION_RATE_LIMITED:")
                     || error.starts_with("APP_ACTION_INVALID_TARGET:")
                     || error.starts_with("APP_ACTION_APPROVAL_REQUIRED:")
+                    || error.starts_with("APP_ACTION_RECURSION_FORBIDDEN:")
+                    || error.starts_with("APP_ACTION_TERMINAL_DISCONNECTED:")
                 {
                     AgentToolResultStatus::Rejected
                 } else {

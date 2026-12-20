@@ -320,7 +320,7 @@ const LOCAL_SANDBOX_ALLOWED_TOOLS: &[&str] = &[
     "update_plan",
 ];
 
-fn rollback_created_local_sandbox(
+pub(super) fn rollback_created_local_sandbox(
     app: &AppHandle,
     created: Option<(super::LocalSandboxKind, String)>,
 ) {
@@ -401,11 +401,93 @@ pub(crate) fn agent_runtime_continue_on_target(
     result
 }
 
-fn apply_connection_sandbox(
+pub(super) fn is_workbench_ask_only_target(target: &super::AgentSessionTarget) -> bool {
+    target.target_id == super::prompt::WORKBENCH_ASK_TARGET_ID
+        && target
+            .local_root
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
+        && target
+            .cwd
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
+}
+
+pub(super) fn validate_workbench_local_root(
+    candidate: &str,
+    home: &std::path::Path,
+    data_dir: &std::path::Path,
+) -> Result<String, String> {
+    let trimmed = candidate.trim();
+    if trimmed.is_empty() {
+        return Err("WORKBENCH_WORKSPACE_INVALID: local workspace path is empty".into());
+    }
+    let path = std::path::Path::new(trimmed);
+    let canonical = super::native::sandbox_sync::is_importable_project_root(path, home, data_dir)
+        .ok_or_else(|| {
+            "WORKBENCH_WORKSPACE_INVALID: choose an existing project directory (cannot mount filesystem root, home directory, symlinks, or ShellSpan's data directory)".to_string()
+        })?;
+    canonical
+        .to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "WORKBENCH_WORKSPACE_INVALID: workspace path must be valid UTF-8".into())
+}
+
+fn prepare_workbench_workspace_target(
+    app: &AppHandle,
+    request: &mut CreateAgentSessionRequest,
+) -> Result<(), String> {
+    let Some(target) = request.target.as_mut() else {
+        return Ok(());
+    };
+    if target.target_id != super::prompt::WORKBENCH_ASK_TARGET_ID
+        || is_workbench_ask_only_target(target)
+    {
+        return Ok(());
+    }
+    if target.kind != "local" {
+        return Err(
+            "WORKBENCH_WORKSPACE_INVALID: workbench workspace sessions require a local target"
+                .into(),
+        );
+    }
+    if request.execution_surface != super::AgentExecutionSurface::Direct {
+        return Err(
+            "WORKBENCH_WORKSPACE_DIRECT_REQUIRED: workbench workspace sessions use Direct execution"
+                .into(),
+        );
+    }
+    let raw_root = target
+        .local_root
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            target
+                .cwd
+                .as_deref()
+                .filter(|value| !value.trim().is_empty())
+        })
+        .ok_or("WORKBENCH_WORKSPACE_INVALID: local workspace path is empty")?;
+    let home = app.path().home_dir().map_err(|error| {
+        format!("WORKBENCH_WORKSPACE_INVALID: failed to resolve home directory: {error}")
+    })?;
+    let data_dir = crate::shellspan_data_dir(&home);
+    let canonical = validate_workbench_local_root(raw_root, &home, &data_dir)?;
+    target.cwd = Some(canonical.clone());
+    target.local_root = Some(canonical);
+    Ok(())
+}
+
+pub(super) fn apply_connection_sandbox(
     app: &AppHandle,
     request: &mut CreateAgentSessionRequest,
     bypass_local_sandbox: bool,
 ) -> Result<Option<(super::LocalSandboxKind, String)>, String> {
+    prepare_workbench_workspace_target(app, request)?;
     #[cfg(all(
         feature = "native-input-acceptance",
         debug_assertions,
@@ -416,7 +498,7 @@ fn apply_connection_sandbox(
         if let Some(target) = request
             .target
             .as_mut()
-            .filter(|target| target.kind == "local" && target.target_id != "workbench-ai")
+            .filter(|target| target.kind == "local" && !is_workbench_ask_only_target(target))
         {
             require_mac_sandbox_direct(target, request.execution_surface)?;
             let workspace = crate::commands::terminal_acceptance_directory()?.join("home");
@@ -441,7 +523,7 @@ fn apply_connection_sandbox(
     target.remote_sandbox_required = None;
     #[cfg(windows)]
     if target.kind == "local"
-        && target.target_id != "workbench-ai"
+        && !is_workbench_ask_only_target(target)
         && !bypass_local_sandbox
         && target.local_sandbox_required.is_none()
     {
@@ -451,7 +533,7 @@ fn apply_connection_sandbox(
         }
     }
     #[cfg(target_os = "macos")]
-    if target.kind == "local" && target.target_id != "workbench-ai" {
+    if target.kind == "local" && !is_workbench_ask_only_target(target) {
         let trial_active = {
             #[cfg(all(
                 feature = "native-input-acceptance",
@@ -489,7 +571,7 @@ fn apply_connection_sandbox(
     match target.local_sandbox_required {
         Some(super::LocalSandboxKind::WindowsAppContainer) => {
             if target.kind != "local"
-                || target.target_id == "workbench-ai"
+                || is_workbench_ask_only_target(target)
                 || request.execution_surface != super::AgentExecutionSurface::Direct
             {
                 return Err(
@@ -569,7 +651,7 @@ fn apply_connection_sandbox(
         }
         Some(super::LocalSandboxKind::MacNono) => {
             if target.kind != "local"
-                || target.target_id == "workbench-ai"
+                || is_workbench_ask_only_target(target)
                 || (request.execution_surface != super::AgentExecutionSurface::Direct
                     && !super::LocalSandboxKind::MacNono.supports_visible_pty())
             {
@@ -683,7 +765,7 @@ fn require_mac_sandbox_direct(
     surface: super::AgentExecutionSurface,
 ) -> Result<(), String> {
     if target.kind == "local"
-        && target.target_id != "workbench-ai"
+        && !is_workbench_ask_only_target(target)
         && surface != super::AgentExecutionSurface::Direct
     {
         return Err(
@@ -1904,4 +1986,82 @@ pub(crate) fn agent_runtime_cancel_file_references(
 ) -> Result<(), String> {
     configure_runtime(&app, &runtime)?;
     runtime.file_references.cancel(input)
+}
+
+#[cfg(test)]
+mod workbench_workspace_tests {
+    use super::*;
+
+    fn target(
+        cwd: Option<&str>,
+        local_root: Option<&str>,
+    ) -> crate::agent_runtime::AgentSessionTarget {
+        crate::agent_runtime::AgentSessionTarget {
+            kind: "local".into(),
+            target_id: crate::agent_runtime::prompt::WORKBENCH_ASK_TARGET_ID.into(),
+            session_id: crate::agent_runtime::prompt::WORKBENCH_ASK_TARGET_ID.into(),
+            label: Some("Workbench".into()),
+            profile_id: None,
+            host: None,
+            port: None,
+            username: None,
+            cwd: cwd.map(str::to_owned),
+            root_path: None,
+            local_root: local_root.map(str::to_owned),
+            remote_sandbox_required: None,
+            local_sandbox_required: None,
+        }
+    }
+
+    #[test]
+    fn distinguishes_ask_only_and_mounted_workbench_targets() {
+        assert!(is_workbench_ask_only_target(&target(None, None)));
+        assert!(is_workbench_ask_only_target(&target(Some("   "), Some(""))));
+        assert!(!is_workbench_ask_only_target(&target(
+            None,
+            Some("/tmp/project")
+        )));
+        assert!(!is_workbench_ask_only_target(&target(
+            Some("/tmp/project"),
+            None
+        )));
+    }
+
+    #[test]
+    fn validates_workbench_local_root_and_rejects_sensitive_dirs() {
+        let base = std::env::temp_dir().join(format!(
+            "shellspan-workbench-root-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let home = base.join("home");
+        let data_dir = home.join(".shellspan");
+        let project = home.join("my-project");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+
+        let err_home =
+            validate_workbench_local_root(home.to_str().unwrap(), &home, &data_dir).unwrap_err();
+        assert!(err_home.contains("WORKBENCH_WORKSPACE_INVALID"));
+
+        let err_data = validate_workbench_local_root(data_dir.to_str().unwrap(), &home, &data_dir)
+            .unwrap_err();
+        assert!(err_data.contains("WORKBENCH_WORKSPACE_INVALID"));
+
+        let err_missing = validate_workbench_local_root(
+            home.join("does-not-exist").to_str().unwrap(),
+            &home,
+            &data_dir,
+        )
+        .unwrap_err();
+        assert!(err_missing.contains("WORKBENCH_WORKSPACE_INVALID"));
+
+        let ok = validate_workbench_local_root(project.to_str().unwrap(), &home, &data_dir)
+            .expect("valid project dir should pass");
+        assert_eq!(
+            std::path::PathBuf::from(ok),
+            std::fs::canonicalize(&project).unwrap()
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

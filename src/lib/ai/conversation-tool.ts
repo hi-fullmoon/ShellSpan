@@ -203,6 +203,7 @@ const RECOVERABLE_FILE_TOOLS = new Set([
   'search_text',
   'trash_file',
 ]);
+const READ_ONLY_PROBE_FILE_TOOLS = new Set(['read_file', 'list_directory', 'search_text']);
 const RECOVERABLE_TERMINAL_TOOLS = new Set(['run_terminal_command', 'terminal_execute', 'exec_command']);
 const RECOVERABLE_PROCESS_TOOLS = new Set(['wait_process', 'kill_process', 'write_process_input']);
 
@@ -296,6 +297,66 @@ function preparationRetryIdentity(node: AiToolNode): string | null {
   return null;
 }
 
+function normalizeVirtualRootRelativePath(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return '.';
+  if (trimmed === '/') return '.';
+  if (trimmed.startsWith('/')) {
+    const stripped = trimmed.replace(/^\/+/u, '');
+    if (!stripped || stripped.split('/').includes('..')) return null;
+    return stripped;
+  }
+  if (trimmed === '.' || trimmed === './') return '.';
+  return trimmed.replace(/^(?:\.\/)+/u, '') || '.';
+}
+
+function virtualRootProbeRetryIdentity(node: AiToolNode): string | null {
+  if (!node.turnId || !READ_ONLY_PROBE_FILE_TOOLS.has(node.name)) return null;
+  if (typeof node.input !== 'object' || node.input === null || Array.isArray(node.input)) return null;
+  const input = node.input as Record<string, unknown>;
+  const scope = typeof input.fileScope === 'string' && input.fileScope.trim()
+    ? input.fileScope.trim()
+    : 'workspace';
+  const rawPath = typeof input.path === 'string' ? input.path.trim() : '';
+  const query = node.name === 'search_text'
+    ? (typeof input.query === 'string' ? input.query : null)
+    : '';
+  if (query === null) return null;
+
+  if (node.state === 'failed' || node.state === 'rejected') {
+    if (node.approval?.status === 'rejected') return null;
+    if (!rawPath.startsWith('/')) return null;
+    const output = typeof node.output === 'object' && node.output !== null && !Array.isArray(node.output)
+      ? (node.output as Record<string, unknown>)
+      : null;
+    if (output?.policyDenied === true) return null;
+    const diagnostic = `${node.error ?? ''} ${node.summary ?? ''}`.toLowerCase();
+    if (
+      /\bagent_[a-z_]+_denied\b/.test(diagnostic)
+      || diagnostic.includes('policy_denied')
+      || diagnostic.includes('traversal is denied')
+      || diagnostic.includes('symlink')
+    ) {
+      return null;
+    }
+    const looksLikeVirtualRootError = diagnostic.includes('escapes the frozen root')
+      || diagnostic.includes('does not exist')
+      || diagnostic.includes('failed to canonicalize scoped path');
+    if (!looksLikeVirtualRootError) return null;
+    const normalized = normalizeVirtualRootRelativePath(rawPath);
+    if (!normalized) return null;
+    return JSON.stringify(['virtual-root-probe', node.sessionId, node.turnId, node.name, scope, normalized, query]);
+  }
+
+  if (node.state === 'succeeded') {
+    const normalized = normalizeVirtualRootRelativePath(rawPath);
+    if (!normalized) return null;
+    return JSON.stringify(['virtual-root-probe', node.sessionId, node.turnId, node.name, scope, normalized, query]);
+  }
+
+  return null;
+}
+
 /** Derive presentation metadata from committed retries without changing failure evidence. */
 export function markRecoveredToolReads(children: readonly AiTurnProcessChildNode[]): AiTurnProcessChildNode[] {
   const pending = new Map<string, AiToolNode[]>();
@@ -304,20 +365,28 @@ export function markRecoveredToolReads(children: readonly AiTurnProcessChildNode
     .sort((left, right) => left.lastSeq - right.lastSeq);
   for (const tool of tools) {
     if (tool.state !== 'failed' && tool.state !== 'rejected' && tool.state !== 'succeeded') continue;
-    const identity = tool.state === 'rejected'
+    const identities: string[] = [];
+    const primary = tool.state === 'rejected'
       ? preparationRetryIdentity(tool)
       : resultReadIdentity(tool) ?? (tool.state === 'succeeded' ? preparationRetryIdentity(tool) : null);
-    if (!identity) continue;
+    if (primary) identities.push(primary);
+    const probe = virtualRootProbeRetryIdentity(tool);
+    if (probe && !identities.includes(probe)) identities.push(probe);
+    if (identities.length === 0) continue;
     if (tool.state === 'failed' || tool.state === 'rejected') {
-      const failures = pending.get(identity) ?? [];
-      failures.push(tool);
-      pending.set(identity, failures);
-    } else {
-      for (const failure of pending.get(identity) ?? []) {
-        // A concurrent attempt started before the failure is not a recovery attempt.
-        if (tool.firstSeq > failure.lastSeq) recovered.set(failure.key, tool.key);
+      for (const identity of identities) {
+        const failures = pending.get(identity) ?? [];
+        failures.push(tool);
+        pending.set(identity, failures);
       }
-      pending.set(identity, (pending.get(identity) ?? []).filter(failure => !recovered.has(failure.key)));
+    } else {
+      for (const identity of identities) {
+        for (const failure of pending.get(identity) ?? []) {
+          // A concurrent attempt started before the failure is not a recovery attempt.
+          if (tool.firstSeq > failure.lastSeq) recovered.set(failure.key, tool.key);
+        }
+        pending.set(identity, (pending.get(identity) ?? []).filter(failure => !recovered.has(failure.key)));
+      }
     }
   }
   return children.map((child) => child.kind === 'tool' && recovered.has(child.key)

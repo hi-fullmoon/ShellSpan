@@ -559,7 +559,6 @@ impl OrderedPublishDrain {
     }
 }
 
-#[derive(Default)]
 struct AgentSessionStoreInner {
     root: Option<PathBuf>,
     archive_root: Option<PathBuf>,
@@ -571,8 +570,30 @@ struct AgentSessionStoreInner {
     publisher: Option<EventPublisher>,
     publish_queues: HashMap<String, Arc<SessionPublishQueue>>,
     petdex: super::petdex::PetdexActivities,
+    orchestrated_sessions: HashMap<String, String>,
+    session_changes: tokio::sync::broadcast::Sender<String>,
     #[cfg(test)]
     append_failure: Option<fn(&AgentSessionEventPayload) -> bool>,
+}
+
+impl Default for AgentSessionStoreInner {
+    fn default() -> Self {
+        let (session_changes, _) = tokio::sync::broadcast::channel(256);
+        Self {
+            root: None,
+            archive_root: None,
+            log_bytes: None,
+            sessions: HashMap::new(),
+            recovery_notices: Vec::new(),
+            publisher: None,
+            publish_queues: HashMap::new(),
+            petdex: super::petdex::PetdexActivities::default(),
+            orchestrated_sessions: HashMap::new(),
+            session_changes,
+            #[cfg(test)]
+            append_failure: None,
+        }
+    }
 }
 
 fn enqueue_publish_locked(
@@ -583,6 +604,7 @@ fn enqueue_publish_locked(
     if events.is_empty() {
         return None;
     }
+    let _ = inner.session_changes.send(session_id.to_string());
     let publisher = inner.publisher.clone()?;
     let queue = Arc::clone(
         inner
@@ -630,6 +652,27 @@ impl Default for AgentSessionStore {
 }
 
 impl AgentSessionStore {
+    pub(crate) fn subscribe_session_changes(&self) -> tokio::sync::broadcast::Receiver<String> {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.session_changes.subscribe()
+    }
+
+    pub(crate) fn record_orchestrated_session(
+        &self,
+        target_session_id: &str,
+        origin_session_id: &str,
+    ) {
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner
+            .orchestrated_sessions
+            .insert(target_session_id.to_string(), origin_session_id.to_string());
+    }
+
+    pub(crate) fn orchestrated_by(&self, session_id: &str) -> Option<String> {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.orchestrated_sessions.get(session_id).cloned()
+    }
+
     pub(crate) fn begin_petdex_driver(&self, session_id: &str) -> u64 {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         inner.petdex.begin_driver(session_id)

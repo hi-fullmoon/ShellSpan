@@ -1727,7 +1727,7 @@ describe('AiWorkspaceController', () => {
 
     expect(screen.queryByRole('status', { name: 'Agent is unavailable' })).toBeNull();
     expect(screen.getByRole('textbox')).toHaveAttribute('contenteditable', 'true');
-    expect(screen.getByText('Ask & app actions · No terminal')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Ask & Workbench' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Add file or folder' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'New conversation' })).toBeVisible();
 

@@ -84,6 +84,12 @@ function terminalLabel(session: TerminalSession, localLabel: string): string {
   return `${session.title} (${session.username}@${session.host}:${session.port})`;
 }
 
+export interface AgentPermissionNonTerminalTarget {
+  readonly label: string;
+  readonly identity: string;
+  readonly sandboxed?: boolean;
+}
+
 export interface AgentPermissionSelectorProps {
   readonly sessionId: string;
   readonly disabled?: boolean;
@@ -91,6 +97,7 @@ export interface AgentPermissionSelectorProps {
   readonly onModeChange?: (mode: AgentPermissionMode) => Promise<void>;
   readonly variant?: 'default' | 'composer';
   readonly localDirectSandboxEnabled?: boolean;
+  readonly nonTerminalTarget?: AgentPermissionNonTerminalTarget;
 }
 
 export function AgentPermissionSelector({
@@ -100,6 +107,7 @@ export function AgentPermissionSelector({
   onModeChange,
   variant = 'default',
   localDirectSandboxEnabled = false,
+  nonTerminalTarget,
 }: AgentPermissionSelectorProps): React.ReactNode {
   const { t } = useI18n();
   const binding = useAgentPermissionStore((state) => state.bindings[sessionId]);
@@ -108,11 +116,15 @@ export function AgentPermissionSelector({
     state.preferences[sessionId]?.mode);
   const preferredMode = terminalPreferredMode ?? defaultMode;
   const setMode = useAgentPermissionStore((state) => state.setMode);
-  const terminal = useTerminalStore((state) => state.sessions.find(
-    (session) => session.sessionId === sessionId,
+  const terminal = useTerminalStore((state) => (
+    nonTerminalTarget
+      ? undefined
+      : state.sessions.find((session) => session.sessionId === sessionId)
   ));
-  const connected = terminal?.status === 'connected';
-  const sandboxed = localDirectSandboxEnabled && connected && terminal?.host === 'local' && terminal.port === 0;
+  const connected = nonTerminalTarget ? true : terminal?.status === 'connected';
+  const sandboxed = nonTerminalTarget
+    ? Boolean(localDirectSandboxEnabled && nonTerminalTarget.sandboxed)
+    : localDirectSandboxEnabled && connected && terminal?.host === 'local' && terminal.port === 0;
   const [fullAccessDialogOpen, setFullAccessDialogOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmationTarget, setConfirmationTarget] = useState<FullAccessConfirmationTarget | null>(null);
@@ -132,25 +144,33 @@ export function AgentPermissionSelector({
     ? 'agent.permission.fullAccessSelected'
     : composer ? current.composerLabel : current.label;
 
+  const currentTargetIdentity = nonTerminalTarget
+    ? nonTerminalTarget.identity
+    : terminal && terminal.status === 'connected'
+      ? terminalIdentity(terminal)
+      : null;
+
   useEffect(() => {
     if (!fullAccessDialogOpen || !confirmationTarget) return;
-    if (!terminal || terminal.status !== 'connected'
+    if (!currentTargetIdentity
       || confirmationTarget.sessionId !== sessionId
-      || confirmationTarget.identity !== terminalIdentity(terminal)) {
+      || confirmationTarget.identity !== currentTargetIdentity) {
       setFullAccessDialogOpen(false);
       setConfirmationTarget(null);
     }
-  }, [confirmationTarget, fullAccessDialogOpen, sessionId, terminal]);
+  }, [confirmationTarget, currentTargetIdentity, fullAccessDialogOpen, sessionId]);
 
   const selectMode = (value: string): void => {
     const nextMode = value as AgentPermissionMode;
     if (nextMode === mode) return;
     if (nextMode === 'fullAccess') {
-      if (!terminal || terminal.status !== 'connected') return;
+      if (!currentTargetIdentity) return;
       setConfirmationTarget({
         sessionId,
-        identity: terminalIdentity(terminal),
-        label: terminalLabel(terminal, t('ai.workspace.localTarget')),
+        identity: currentTargetIdentity,
+        label: nonTerminalTarget
+          ? nonTerminalTarget.label
+          : terminalLabel(terminal!, t('ai.workspace.localTarget')),
       });
       setFullAccessDialogOpen(true);
       return;
@@ -334,16 +354,21 @@ export function AgentPermissionSelector({
         description={t(sandboxed ? 'agent.permission.sandboxedFullAccessWarning' : 'agent.permission.fullAccessWarning')}
         confirmLabel={t('agent.permission.fullAccessConfirm')}
         confirmVariant="warning"
-        confirmDisabled={!confirmationTarget || !terminal || terminal.status !== 'connected'
+        confirmDisabled={!confirmationTarget || !currentTargetIdentity
           || confirmationTarget.sessionId !== sessionId
-          || confirmationTarget.identity !== terminalIdentity(terminal)}
+          || confirmationTarget.identity !== currentTargetIdentity}
         media={<ShieldAlertIcon />}
         mediaVariant="warning"
         onConfirm={() => {
-          const live = useTerminalStore.getState().sessions.find((session) => session.sessionId === sessionId);
-          if (!confirmationTarget || !live || live.status !== 'connected'
+          const liveIdentity = nonTerminalTarget
+            ? nonTerminalTarget.identity
+            : (() => {
+                const live = useTerminalStore.getState().sessions.find((session) => session.sessionId === sessionId);
+                return live && live.status === 'connected' ? terminalIdentity(live) : null;
+              })();
+          if (!confirmationTarget || !liveIdentity
             || confirmationTarget.sessionId !== sessionId
-            || confirmationTarget.identity !== terminalIdentity(live)) {
+            || confirmationTarget.identity !== liveIdentity) {
             setFullAccessDialogOpen(false);
             setConfirmationTarget(null);
             return;

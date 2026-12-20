@@ -160,7 +160,7 @@
       "category": "appControl",
       "interceptedBy": "sessionRuntime",
       "neverDispatchedToNative": true,
-      "description": "Creates an independent top-level root AI session (optionally bound to a profile or terminal with an initial prompt), opens an existing root session, or sends a prompt to another root session. Root session only."
+      "description": "Creates or coordinates independent top-level root AI sessions (create, open, sendPrompt, status, wait, readResult, stop) optionally bound to a profile or terminal. Root session only; single-level orchestration without recursion."
     }
   ],
   "modelFacades": [

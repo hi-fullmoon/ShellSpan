@@ -12,6 +12,7 @@ import { InputGroupButton } from '@/components/ui/input-group';
 import { useI18n } from '@/hooks/useI18n';
 import { AiComposerMenuRow, useComposerMenuGroups } from './ai-composer-menu-content';
 import type { AiSessionSummary } from '@/lib/ai/session-adapter';
+import type { WorkbenchTargetReference } from './workbench-target-picker';
 import { cn } from '@/lib/utils';
 
 export interface ComposerHistoryProps {
@@ -30,6 +31,10 @@ export function AiComposerAddMenu({
   onAddFile,
   onAddFolder,
   onSkill,
+  workbenchTargets,
+  onSelectTarget,
+  onMountFolder,
+  workbenchFolderMounted = false,
 }: {
   readonly disabled: boolean;
   readonly agent: boolean;
@@ -37,6 +42,10 @@ export function AiComposerAddMenu({
   readonly onAddFile: () => void;
   readonly onAddFolder: () => void;
   readonly onSkill: (name: string) => void;
+  readonly workbenchTargets?: readonly WorkbenchTargetReference[];
+  readonly onSelectTarget?: (target: WorkbenchTargetReference) => void;
+  readonly onMountFolder?: () => void;
+  readonly workbenchFolderMounted?: boolean;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -49,6 +58,10 @@ export function AiComposerAddMenu({
       pendingFolder.current = true;
       setOpen(false);
     },
+    workbenchTargets,
+    onSelectTarget,
+    onMountFolder,
+    workbenchFolderMounted,
   });
   return (
     <DropdownMenu

@@ -234,4 +234,97 @@ describe('stored-result read recovery', () => {
     };
     expect((markRecoveredToolReads([rejectedTransfer, succeededTransfer])[0] as AiToolNode).recoveredByToolKey).toBe(succeededTransfer.key);
   });
+
+  it('marks virtual-root read-only probes (/ and /package.json) recovered when the relative retry succeeds', () => {
+    const template = tools(projectAgentChatNodes(events.slice(0, 2)))[0];
+    const failedList: AiToolNode = {
+      ...template,
+      key: 'tool:list-1',
+      sessionId: 'session-1',
+      turnId: 'turn-1',
+      firstSeq: 1,
+      lastSeq: 2,
+      name: 'list_directory',
+      nativeName: 'list_directory',
+      state: 'failed',
+      input: { path: '/' },
+      summary: "Local path escapes the frozen root: '/' is the OS root, not the workspace root. Pass '.' to reference the workspace root.",
+      error: "Local path escapes the frozen root: '/' is the OS root, not the workspace root.",
+      output: null,
+      approval: null,
+    };
+    const succeededList: AiToolNode = {
+      ...failedList,
+      key: 'tool:list-2',
+      firstSeq: 5,
+      lastSeq: 6,
+      state: 'succeeded',
+      input: { path: '.' },
+      summary: 'Listed .',
+      error: null,
+      output: { entries: ['package.json'] },
+    };
+
+    const failedRead: AiToolNode = {
+      ...failedList,
+      key: 'tool:read-1',
+      firstSeq: 2,
+      lastSeq: 3,
+      name: 'read_file',
+      nativeName: 'read_file',
+      state: 'failed',
+      input: { path: '/package.json' },
+      summary: "Local path escapes the frozen root: '/package.json' is an OS root path. Pass the relative workspace path 'package.json' instead.",
+      error: "Local path escapes the frozen root: '/package.json' is an OS root path.",
+    };
+    const succeededRead: AiToolNode = {
+      ...failedRead,
+      key: 'tool:read-2',
+      firstSeq: 6,
+      lastSeq: 7,
+      state: 'succeeded',
+      input: { path: 'package.json' },
+      summary: 'Read package.json',
+      error: null,
+      output: { content: '{}' },
+    };
+
+    const unrelatedEscape: AiToolNode = {
+      ...failedRead,
+      key: 'tool:read-etc',
+      input: { path: '/etc/passwd' },
+      summary: 'Local path escapes the frozen root',
+      error: 'Local path escapes the frozen root',
+    };
+    const failedWrite: AiToolNode = {
+      ...failedRead,
+      key: 'tool:write-1',
+      name: 'write_file',
+      nativeName: 'write_file',
+      input: { path: '/package.json', content: '{}' },
+    };
+    const succeededWrite: AiToolNode = {
+      ...failedWrite,
+      key: 'tool:write-2',
+      firstSeq: 8,
+      lastSeq: 9,
+      state: 'succeeded',
+      input: { path: 'package.json', content: '{}' },
+      error: null,
+    };
+
+    const marked = markRecoveredToolReads([
+      failedList,
+      failedRead,
+      unrelatedEscape,
+      failedWrite,
+      succeededList,
+      succeededRead,
+      succeededWrite,
+    ]) as AiToolNode[];
+    expect(marked.find((item) => item.key === 'tool:list-1')?.recoveredByToolKey).toBe('tool:list-2');
+    expect(marked.find((item) => item.key === 'tool:read-1')?.recoveredByToolKey).toBe('tool:read-2');
+    expect(marked.find((item) => item.key === 'tool:read-etc')?.recoveredByToolKey).toBeUndefined();
+    expect(marked.find((item) => item.key === 'tool:write-1')?.recoveredByToolKey).toBeUndefined();
+  });
 });

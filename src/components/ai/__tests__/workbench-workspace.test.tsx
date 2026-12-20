@@ -1,0 +1,444 @@
+vi.mock('@tauri-apps/api/core', async () => ({ invoke: (await import('@/tests/llm-resolver-fixture')).fixtureResolve }));
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@/tests/composer-editor-user';
+
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { AiWorkspaceController } from '@/components/ai/workspace/ai-workspace-controller';
+import { WorkbenchFolderMenu } from '@/components/ai/workspace/workbench-folder-menu';
+import {
+  extractOrchestratedSessions,
+  WorkbenchOrchestratedSessionsBar,
+} from '@/components/ai/workspace/workbench-orchestrated-sessions-bar';
+import { toolDisplaySummary } from '@/components/ai/workspace/ai-tool-presentation';
+import type { AiConversationNodeOf } from '@/lib/ai/conversation-node';
+import type { AiPendingApproval, AiSessionAdapter } from '@/lib/ai/session-adapter';
+import { initI18n, t } from '@/locales';
+import { useAppStore } from '@/stores/appStore';
+import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
+import { useAiSettingsStore } from '@/stores/aiSettingsStore';
+import { useProfileStore } from '@/stores/profileStore';
+import { useTerminalStore } from '@/stores/terminalStore';
+import { useWorkbenchWorkspaceStore } from '@/stores/workbenchWorkspaceStore';
+
+const testProvider = {
+  id: 'provider-test',
+  preset: 'custom' as const,
+  profile: 'generic' as const,
+  name: 'Provider test',
+  kind: 'openAiCompatible' as const,
+  baseUrl: 'https://example.invalid',
+  model: 'model-test',
+  requiresApiKey: true,
+};
+
+function createMockAdapter(overrides?: Partial<AiSessionAdapter<'agent'>>): AiSessionAdapter<'agent'> {
+  return {
+    kind: 'agent',
+    list: vi.fn(async () => ({ sessions: [] })),
+    open: vi.fn(async () => { throw new Error('not found'); }),
+    create: vi.fn(async () => { throw new Error('unused'); }),
+    submit: vi.fn(async (_sessionId, input) => ({
+      sessionId: 'workbench-agent-1',
+      clientOperationId: input.clientOperationId,
+      mode: input.mode,
+    })),
+    stop: vi.fn(async () => {}),
+    refresh: vi.fn(async () => { throw new Error('unused'); }),
+    subscribe: vi.fn(() => () => {}),
+    approve: vi.fn(async () => {}),
+    reject: vi.fn(async () => {}),
+    answerQuestion: vi.fn(async () => {}),
+    archive: vi.fn(async () => {}),
+    delete: vi.fn(async () => {}),
+    rename: vi.fn(async () => {}),
+    mutateInbox: vi.fn(async () => {}),
+    loadOlder: vi.fn(async () => []),
+    loadArtifact: vi.fn(async () => { throw new Error('unused'); }),
+    dispose: vi.fn(),
+    ...overrides,
+  };
+}
+
+describe('Workbench local workspace mode (M1)', () => {
+  beforeEach(async () => {
+    useAppStore.setState({ locale: 'en-US' });
+    await initI18n('en-US');
+    useTerminalStore.setState({ sessions: [], activeSessionId: null });
+    useWorkbenchWorkspaceStore.getState().resetForTests();
+    useAgentPermissionStore.setState({ preferences: {}, bindings: {}, conversationSurfaces: {} });
+    useAiSettingsStore.setState({
+      agentPermissionMode: 'autoApproveReadOnly',
+      providers: [testProvider],
+      defaultProviderId: testProvider.id,
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    useWorkbenchWorkspaceStore.getState().resetForTests();
+  });
+
+  it('normalizes and deduplicates recent workspace folders in store', () => {
+    const store = useWorkbenchWorkspaceStore.getState();
+    store.setSelectedRoot('/Users/dev/ops-repo///');
+    expect(useWorkbenchWorkspaceStore.getState().selectedRoot).toBe('/Users/dev/ops-repo');
+    expect(useWorkbenchWorkspaceStore.getState().recentRoots).toEqual(['/Users/dev/ops-repo']);
+
+    store.setSelectedRoot('/Users/dev/infra');
+    store.setSelectedRoot('/Users/dev/ops-repo');
+    expect(useWorkbenchWorkspaceStore.getState().recentRoots).toEqual([
+      '/Users/dev/ops-repo',
+      '/Users/dev/infra',
+    ]);
+
+    store.setSelectedRoot(null);
+    expect(useWorkbenchWorkspaceStore.getState().selectedRoot).toBeNull();
+    expect(useWorkbenchWorkspaceStore.getState().recentRoots).toEqual([
+      '/Users/dev/ops-repo',
+      '/Users/dev/infra',
+    ]);
+  });
+
+  it('renders WorkbenchFolderMenu in the header subtitle without a permanent bar above the composer', async () => {
+    const user = userEvent.setup();
+    const pick = vi.fn(async () => '/Users/dev/my-ops-repo');
+    render(
+      <TooltipProvider>
+        <WorkbenchFolderMenu variant="header" hasActiveSession={false} onPickFolder={pick} />
+      </TooltipProvider>,
+    );
+
+    const trigger = document.querySelector('[data-slot="workbench-folder-trigger"]');
+    expect(trigger).toHaveAttribute('data-workspace-state', 'unmounted');
+    expect(trigger).toHaveTextContent(t('ai.workbench.headerSubtitleUnmounted'));
+
+    await user.click(trigger!);
+    await user.click(await screen.findByRole('menuitem', { name: t('ai.workbench.workspace.chooseLocalFolder') }));
+    await waitFor(() => expect(pick).toHaveBeenCalledTimes(1));
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="workbench-folder-trigger"]'))
+        .toHaveAttribute('data-workspace-state', 'mounted');
+    });
+    expect(screen.getByText(t('ai.workbench.workspaceScopeDescription', { folder: 'my-ops-repo' }))).toBeVisible();
+
+    // Unmount via dropdown
+    await user.click(document.querySelector('[data-slot="workbench-folder-trigger"]')!);
+    await user.click(await screen.findByRole('menuitem', { name: t('ai.workbench.workspace.unmount') }));
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="workbench-folder-trigger"]'))
+        .toHaveAttribute('data-workspace-state', 'unmounted');
+    });
+  });
+
+  it('keeps the space above the composer clean in Workbench Ask mode and exposes Ask pill + quick hero chips', async () => {
+    const adapter = createMockAdapter();
+    render(
+      <TooltipProvider>
+        <AiWorkspaceController scope="workbench" adapter={adapter} />
+      </TooltipProvider>,
+    );
+
+    expect(document.querySelector('[data-slot="workbench-workspace-bar"]')).toBeNull();
+    expect(document.querySelector('[data-slot="workbench-folder-trigger"]')).not.toBeNull();
+    expect(document.querySelector('[data-slot="workbench-ask-mode-trigger"]')).not.toBeNull();
+    expect(await screen.findByRole('button', { name: t('ai.workbench.quickActions.sshTroubleshoot') })).toBeVisible();
+  });
+
+  it('upgrades Workbench to full local Agent mode when a local folder is mounted and submits localRoot', async () => {
+    useWorkbenchWorkspaceStore.getState().setSelectedRoot('/Users/dev/my-ops-repo');
+    const adapter = createMockAdapter();
+
+    render(
+      <TooltipProvider>
+        <AiWorkspaceController scope="workbench" adapter={adapter} />
+      </TooltipProvider>,
+    );
+
+    expect(document.querySelector('[data-ai-mode="agent"]')).not.toBeNull();
+    expect(screen.getByText(t('ai.workbench.workspaceScopeDescription', { folder: 'my-ops-repo' }))).toBeVisible();
+    const permissionTrigger = document.querySelector('[data-permission-mode="autoApproveReadOnly"]');
+    expect(permissionTrigger).not.toBeNull();
+    expect(permissionTrigger).not.toBeDisabled();
+
+    const textbox = screen.getByRole('textbox');
+    await userEvent.setup().type(textbox, 'Create deploy.sh in this repo');
+    fireEvent.keyDown(textbox, { key: 'Enter' });
+
+    await waitFor(() => expect(adapter.submit).toHaveBeenCalledWith(null, expect.objectContaining({
+      create: expect.objectContaining({
+        request: expect.objectContaining({
+          target: expect.objectContaining({
+            kind: 'local',
+            targetId: 'workbench-ai',
+            cwd: '/Users/dev/my-ops-repo',
+            localRoot: '/Users/dev/my-ops-repo',
+          }),
+          permissionMode: 'scopedAutopilot',
+          executionSurface: 'direct',
+        }),
+      }),
+    })));
+    const submittedCreate = (adapter.submit as ReturnType<typeof vi.fn>).mock.calls[0][1].create.request;
+    expect(submittedCreate.capabilityScope).toBeUndefined();
+  });
+
+  it('allows switching Workbench permission mode to fullAccess with confirmation without any connected terminal', async () => {
+    useWorkbenchWorkspaceStore.getState().setSelectedRoot('/Users/dev/my-ops-repo');
+    const user = userEvent.setup();
+    const adapter = createMockAdapter();
+
+    render(
+      <TooltipProvider>
+        <AiWorkspaceController scope="workbench" adapter={adapter} />
+      </TooltipProvider>,
+    );
+
+    const permissionTrigger = document.querySelector('[data-permission-mode="autoApproveReadOnly"]') as HTMLButtonElement;
+    expect(permissionTrigger).toBeEnabled();
+    await user.click(permissionTrigger);
+    await user.click(await screen.findByRole('menuitemradio', { name: new RegExp(t('agent.permission.composer.fullAccess'), 'u') }));
+
+    expect(await screen.findByText(`${t('ai.workbench.workspaceTitle')} (my-ops-repo)`)).toBeVisible();
+    const confirmButton = screen.getByRole('button', { name: t('agent.permission.fullAccessConfirm') });
+    expect(confirmButton).toBeEnabled();
+    await user.click(confirmButton);
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-permission-mode="fullAccess"]')).not.toBeNull();
+    });
+  });
+
+  it('extracts orchestrated sessions, renders waiting alert bar, and summarizes new app_session actions', () => {
+    const waitToolNode: AiConversationNodeOf<'tool'> = {
+      key: 'tool:wait-1',
+      kind: 'tool',
+      sourceKind: 'agent',
+      sessionId: 'workbench-1',
+      turnId: 't1',
+      stepId: 's1',
+      firstSeq: 9,
+      lastSeq: 10,
+      callId: 'wait-1',
+      name: 'app_session',
+      nativeName: null,
+      state: 'succeeded',
+      effect: 'readOnly',
+      detailRef: { kind: 'agentTool', sessionId: 'workbench-1', callId: 'wait-1' },
+      evidenceRefs: [],
+      target: null,
+      idempotency: 'conditional',
+      approval: null,
+      error: null,
+      durationMs: 120,
+      title: 'Manage ShellSpan AI session',
+      summary: 'Target AI session requires human input',
+      input: { action: 'wait', targetSessionIds: ['term-1'] },
+      output: {
+        sessionAction: 'wait',
+        hasWaitingApprovalOrQuestion: true,
+        sessions: [
+          {
+            sessionId: 'term-1',
+            title: 'Check prod-1 nginx',
+            status: 'waiting',
+            waitingReason: 'pendingApproval',
+          },
+        ],
+      },
+      timestamp: '2026-12-20T00:00:00Z',
+    };
+    const readToolNode: AiConversationNodeOf<'tool'> = {
+      ...waitToolNode,
+      key: 'tool:read-1',
+      callId: 'read-1',
+      input: { action: 'readResult', targetSessionId: 'term-1' },
+      output: {
+        sessionAction: 'readResult',
+        result: { sessionId: 'term-1', title: 'Check prod-1 nginx', status: 'idle' },
+      },
+    };
+
+    expect(toolDisplaySummary(waitToolNode, t)).toBe(t('ai.workspace.tool.appSession.waitApproval', { title: 'Check prod-1 nginx' }));
+    expect(toolDisplaySummary(readToolNode, t)).toBe(t('ai.workspace.tool.appSession.readResult', { title: 'Check prod-1 nginx' }));
+
+    const extracted = extractOrchestratedSessions([waitToolNode]);
+    expect(extracted).toEqual([
+      { sessionId: 'term-1', title: 'Check prod-1 nginx', initialStatus: 'waiting' },
+    ]);
+
+    render(
+      <TooltipProvider>
+        <WorkbenchOrchestratedSessionsBar nodes={[waitToolNode]} />
+      </TooltipProvider>,
+    );
+    expect(document.querySelector('[data-slot="workbench-orchestrated-waiting-alert"]')).not.toBeNull();
+    expect(screen.getByText(/Check prod-1 nginx/u)).toBeVisible();
+    expect(screen.getByRole('button', { name: t('ai.workbench.orchestration.approveHere') })).toBeVisible();
+    expect(screen.getByRole('button', { name: t('ai.workbench.orchestration.open') })).toBeVisible();
+  });
+
+  it('supports approving a waiting Terminal Agent inline from the Workbench dialog', async () => {
+    const user = userEvent.setup();
+    const pending: AiPendingApproval = {
+      sessionId: 'term-1',
+      turnId: 'turn-1',
+      stepId: 'step-1',
+      requestId: 'req-1',
+      callId: 'call-exec-1',
+      approvalId: 'appr-1',
+      risk: 'stateChange',
+      effect: 'stateChange',
+      prompt: 'Reload nginx configuration',
+      reason: 'Requires human approval',
+      expiresAtUnixMs: Date.now() + 60_000,
+      toolName: 'run_terminal_command',
+      target: {
+        kind: 'remote',
+        targetId: 'profile-p1',
+        sessionId: 'direct-p1',
+        label: 'prod-1',
+        host: '10.0.0.1',
+        port: 22,
+        username: 'root',
+      },
+      arguments: { command: 'nginx -s reload', explanation: 'Reload nginx' },
+      evidenceRefs: [],
+    };
+    const loadPendingApproval = vi.fn(async () => pending);
+    const approveTool = vi.fn(async () => undefined);
+    const waitToolNode: AiConversationNodeOf<'tool'> = {
+      key: 'tool:wait-inline',
+      kind: 'tool',
+      sourceKind: 'agent',
+      sessionId: 'workbench-1',
+      turnId: 't1',
+      stepId: 's1',
+      firstSeq: 1,
+      lastSeq: 2,
+      callId: 'wait-inline',
+      name: 'app_session',
+      nativeName: null,
+      state: 'succeeded',
+      effect: 'readOnly',
+      detailRef: { kind: 'agentTool', sessionId: 'workbench-1', callId: 'wait-inline' },
+      evidenceRefs: [],
+      target: null,
+      idempotency: 'conditional',
+      approval: null,
+      error: null,
+      durationMs: 100,
+      title: 'Manage ShellSpan AI session',
+      summary: 'Waiting for approval',
+      input: { action: 'wait', targetSessionIds: ['term-1'] },
+      output: {
+        sessionAction: 'wait',
+        hasWaitingApprovalOrQuestion: true,
+        sessions: [
+          { sessionId: 'term-1', title: 'Reload prod-1 nginx', status: 'waiting', waitingReason: 'pendingApproval' },
+        ],
+      },
+      timestamp: '2026-12-20T00:00:00Z',
+    };
+
+    render(
+      <TooltipProvider>
+        <WorkbenchOrchestratedSessionsBar
+          nodes={[waitToolNode]}
+          loadPendingApproval={loadPendingApproval}
+          approveTool={approveTool}
+        />
+      </TooltipProvider>,
+    );
+
+    await user.click(screen.getByRole('button', { name: t('ai.workbench.orchestration.approveHere') }));
+    await waitFor(() => expect(loadPendingApproval).toHaveBeenCalledWith('term-1'));
+    expect(await screen.findByText(t('ai.workbench.orchestration.inlineApprovalTitle'))).toBeVisible();
+    const approveBtn = await screen.findByRole('button', { name: t('ai.workspace.approval.approveOnce') });
+    await user.click(approveBtn);
+    await waitFor(() => expect(approveTool).toHaveBeenCalledWith(pending, undefined));
+  });
+
+  it('picks saved hosts from the composer + menu into embedded target chips and prepends structured mentions on submit', async () => {
+    const user = userEvent.setup();
+    useProfileStore.setState({
+      profiles: [
+        {
+          id: 'prof-1',
+          name: 'Production API',
+          host: '10.0.0.10',
+          port: 22,
+          username: 'deploy',
+          authMethod: 'key',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+    });
+    const adapter = createMockAdapter();
+
+    render(
+      <TooltipProvider>
+        <AiWorkspaceController scope="workbench" adapter={adapter} />
+      </TooltipProvider>,
+    );
+
+    await user.click(screen.getByRole('button', { name: t('ai.workspace.attachments.add') }));
+    await user.click(await screen.findByRole('menuitem', { name: /Production API/u }));
+
+    const chip = document.querySelector('[data-slot="workbench-target-chip"]');
+    expect(chip).not.toBeNull();
+    expect(chip).toHaveTextContent('Production API');
+
+    const textbox = screen.getByRole('textbox');
+    await user.type(textbox, 'Check nginx error logs');
+    fireEvent.keyDown(textbox, { key: 'Enter' });
+
+    await waitFor(() => expect(adapter.submit).toHaveBeenCalledWith(null, expect.objectContaining({
+      content: '@[Host: Production API (profileId=prof-1)]\nCheck nginx error logs',
+    })));
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="workbench-target-chip"]')).toBeNull();
+    });
+  });
+
+  it('filters saved hosts via @ mention in Workbench and adds a removable embedded chip', async () => {
+    const user = userEvent.setup();
+    useProfileStore.setState({
+      profiles: [
+        {
+          id: 'prof-2',
+          name: 'staging-db',
+          host: '10.0.0.22',
+          port: 22,
+          username: 'admin',
+          authMethod: 'key',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+    });
+    const adapter = createMockAdapter();
+
+    render(
+      <TooltipProvider>
+        <AiWorkspaceController scope="workbench" adapter={adapter} />
+      </TooltipProvider>,
+    );
+
+    const textbox = screen.getByRole('textbox');
+    await user.click(textbox);
+    await user.type(textbox, '@stag');
+
+    const option = await screen.findByRole('option', { name: 'staging-db' });
+    await user.click(option);
+
+    const chip = document.querySelector('[data-slot="workbench-target-chip"]');
+    expect(chip).not.toBeNull();
+    expect(chip).toHaveTextContent('staging-db');
+
+    const removeBtn = screen.getByRole('button', { name: t('ai.workbench.targets.removeChip', { label: 'staging-db' }) });
+    await user.click(removeBtn);
+    expect(document.querySelector('[data-slot="workbench-target-chip"]')).toBeNull();
+  });
+});

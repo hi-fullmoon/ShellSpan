@@ -22,6 +22,14 @@ pub(crate) const APP_TERMINAL_TOOL: &str = "app_terminal";
 pub(crate) const APP_SESSION_TOOL: &str = "app_session";
 
 pub(crate) const MAX_APP_SESSIONS_PER_TURN: usize = 3;
+const MAX_WATCHED_SESSIONS: usize = 10;
+const DEFAULT_WAIT_TIMEOUT_MS: u64 = 30_000;
+const MIN_WAIT_TIMEOUT_MS: u64 = 1_000;
+const MAX_WAIT_TIMEOUT_MS: u64 = 300_000;
+const DEFAULT_READ_RESULT_BYTES: usize = 8_192;
+const MIN_READ_RESULT_BYTES: usize = 256;
+const MAX_READ_RESULT_BYTES: usize = 16_384;
+const MAX_MODIFIED_FILES_SUMMARY: usize = 32;
 const MAX_INSPECT_LIMIT: usize = 50;
 const DEFAULT_INSPECT_LIMIT: usize = 20;
 const MAX_PATH_BYTES: usize = 1024;
@@ -294,13 +302,36 @@ pub(crate) fn session_schema() -> Value {
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["create", "open", "sendPrompt"]
+                "enum": ["create", "open", "sendPrompt", "status", "wait", "readResult", "stop"]
             },
             "title": { "type": "string" },
             "prompt": { "type": "string" },
             "profileId": { "type": "string" },
             "terminalSessionId": { "type": "string" },
             "targetSessionId": { "type": "string" },
+            "targetSessionIds": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": MAX_WATCHED_SESSIONS,
+                "items": { "type": "string" }
+            },
+            "waitMode": {
+                "type": "string",
+                "enum": ["any", "all"],
+                "default": "any"
+            },
+            "timeoutMs": {
+                "type": "integer",
+                "minimum": MIN_WAIT_TIMEOUT_MS,
+                "maximum": MAX_WAIT_TIMEOUT_MS,
+                "default": DEFAULT_WAIT_TIMEOUT_MS
+            },
+            "maxResultBytes": {
+                "type": "integer",
+                "minimum": MIN_READ_RESULT_BYTES,
+                "maximum": MAX_READ_RESULT_BYTES,
+                "default": DEFAULT_READ_RESULT_BYTES
+            },
             "autoStart": { "type": "boolean", "default": true },
             "focusNewSession": { "type": "boolean", "default": false },
             "explanation": { "type": "string" }
@@ -497,6 +528,18 @@ pub(crate) struct AppSentPromptOutcome {
     pub(crate) started: bool,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AppStoppedSessionOutcome {
+    pub(crate) session_id: String,
+    pub(crate) title: String,
+    pub(crate) status: String,
+}
+
+pub(crate) type AppStopSessionFuture<'a> = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<AppStoppedSessionOutcome, String>> + Send + 'a>,
+>;
+
 pub(crate) trait AppSessionCoordinator: Send + Sync {
     fn create_root_session(
         &self,
@@ -510,6 +553,8 @@ pub(crate) trait AppSessionCoordinator: Send + Sync {
         target_session_id: &str,
         prompt: String,
     ) -> Result<AppSentPromptOutcome, String>;
+
+    fn stop_root_session(&self, target_session_id: &str) -> AppStopSessionFuture<'_>;
 }
 
 #[derive(Clone, Default)]
@@ -575,6 +620,30 @@ impl TauriAppSessionCoordinator {
     }
 }
 
+fn resolve_inherited_workbench_local_root(
+    origin_target: Option<&AgentSessionTarget>,
+    home: &std::path::Path,
+    data_dir: &std::path::Path,
+) -> Option<String> {
+    let target = origin_target?;
+    if target.target_id != super::prompt::WORKBENCH_ASK_TARGET_ID
+        || target.local_sandbox_required.is_some()
+    {
+        return None;
+    }
+    let candidate = target
+        .local_root
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            target
+                .cwd
+                .as_deref()
+                .filter(|value| !value.trim().is_empty())
+        })?;
+    super::commands::validate_workbench_local_root(candidate, home, data_dir).ok()
+}
+
 impl AppSessionCoordinator for TauriAppSessionCoordinator {
     fn create_root_session(
         &self,
@@ -588,95 +657,132 @@ impl AppSessionCoordinator for TauriAppSessionCoordinator {
             .permission_mode
             .unwrap_or(AgentSessionPermissionMode::RequestApproval);
         let inherited_model = origin_snapshot.header.model_selection.clone();
+        let inherited_local_root = self.app.path().home_dir().ok().and_then(|home| {
+            let data_dir = crate::shellspan_data_dir(&home);
+            resolve_inherited_workbench_local_root(
+                origin_snapshot.header.target.as_ref(),
+                &home,
+                &data_dir,
+            )
+        });
 
-        let (target, execution_surface, capability_scope, target_label) =
-            if let Some(terminal_id) = request.terminal_session_id.as_deref() {
-                let terminals = self.app.state::<crate::models::SessionManager>();
-                let found = terminals
-                    .list_terminal_snapshots()?
-                    .into_iter()
-                    .find(|item| item.session_id == terminal_id)
-                    .ok_or_else(|| format!("Terminal session '{terminal_id}' was not found"))?;
-                let kind = match found.terminal_kind {
-                    crate::models::SessionTerminalKind::Local => "local",
-                    crate::models::SessionTerminalKind::Remote => "remote",
-                };
-                let label = found.title.clone();
-                (
-                    Some(AgentSessionTarget {
-                        kind: kind.into(),
-                        target_id: format!("terminal-{terminal_id}"),
-                        session_id: terminal_id.into(),
-                        label: Some(label.clone()),
-                        profile_id: request.profile_id.clone(),
-                        host: Some(found.host),
-                        port: Some(found.port),
-                        username: Some(found.username),
-                        cwd: None,
-                        root_path: None,
-                        local_root: None,
-                        remote_sandbox_required: None,
-                        local_sandbox_required: None,
-                    }),
-                    AgentExecutionSurface::BoundTerminal,
-                    None,
-                    Some(label),
-                )
-            } else if let Some(profile_id) = request.profile_id.as_deref() {
-                let db = self.app.state::<crate::db::Database>();
-                let row = db
-                    .list_profiles()?
-                    .into_iter()
-                    .find(|item| item.id == profile_id)
-                    .ok_or_else(|| format!("Connection profile '{profile_id}' was not found"))?;
-                let label = row.name.clone();
-                (
-                    Some(AgentSessionTarget {
-                        kind: "remote".into(),
-                        target_id: format!("profile-{profile_id}"),
-                        session_id: format!("direct-{profile_id}"),
-                        label: Some(label.clone()),
-                        profile_id: Some(row.id),
-                        host: Some(row.host),
-                        port: Some(row.port),
-                        username: Some(row.username),
-                        cwd: None,
-                        root_path: None,
-                        local_root: None,
-                        remote_sandbox_required: None,
-                        local_sandbox_required: None,
-                    }),
-                    AgentExecutionSurface::Direct,
-                    None,
-                    Some(label),
-                )
-            } else {
-                const WORKBENCH_TARGET_ID: &str = "workbench-ai";
-                (
-                    Some(AgentSessionTarget {
-                        kind: "local".into(),
-                        target_id: WORKBENCH_TARGET_ID.into(),
-                        session_id: WORKBENCH_TARGET_ID.into(),
-                        label: Some("ShellSpan Workbench".into()),
-                        profile_id: None,
-                        host: None,
-                        port: None,
-                        username: None,
-                        cwd: None,
-                        root_path: None,
-                        local_root: None,
-                        remote_sandbox_required: None,
-                        local_sandbox_required: None,
-                    }),
-                    AgentExecutionSurface::Direct,
-                    Some(AgentCapabilityScope {
-                        tool_names: vec![super::user_questions::TOOL_NAME.into()],
-                        effects: vec![AgentSessionEffect::None],
-                        target_ids: vec![WORKBENCH_TARGET_ID.into()],
-                    }),
-                    None,
-                )
+        let (target, execution_surface, capability_scope, target_label) = if let Some(terminal_id) =
+            request.terminal_session_id.as_deref()
+        {
+            let terminals = self.app.state::<crate::models::SessionManager>();
+            let found = terminals
+                .list_terminal_snapshots()?
+                .into_iter()
+                .find(|item| item.session_id == terminal_id)
+                .ok_or_else(|| format!("Terminal session '{terminal_id}' was not found"))?;
+            if found.status != crate::models::SessionStatus::Connected {
+                return Err(format!(
+                        "APP_ACTION_TERMINAL_DISCONNECTED: Terminal session '{}' is not connected; reconnect it first or target a saved profileId instead",
+                        found.title
+                    ));
+            }
+            let kind = match found.terminal_kind {
+                crate::models::SessionTerminalKind::Local => "local",
+                crate::models::SessionTerminalKind::Remote => "remote",
             };
+            let label = found.title.clone();
+            let resolved_profile_id = request.profile_id.clone().or_else(|| {
+                if kind != "remote" {
+                    return None;
+                }
+                let db = self.app.state::<crate::db::Database>();
+                let matches: Vec<String> = db
+                    .list_profiles()
+                    .ok()?
+                    .into_iter()
+                    .filter(|row| {
+                        row.host == found.host
+                            && row.port == found.port
+                            && row.username == found.username
+                    })
+                    .map(|row| row.id)
+                    .collect();
+                (matches.len() == 1).then(|| matches[0].clone())
+            });
+            (
+                Some(AgentSessionTarget {
+                    kind: kind.into(),
+                    target_id: format!("terminal-{terminal_id}"),
+                    session_id: terminal_id.into(),
+                    label: Some(label.clone()),
+                    profile_id: resolved_profile_id,
+                    host: Some(found.host),
+                    port: Some(found.port),
+                    username: Some(found.username),
+                    cwd: None,
+                    root_path: None,
+                    local_root: if kind == "remote" {
+                        inherited_local_root.clone()
+                    } else {
+                        None
+                    },
+                    remote_sandbox_required: None,
+                    local_sandbox_required: None,
+                }),
+                AgentExecutionSurface::BoundTerminal,
+                None,
+                Some(label),
+            )
+        } else if let Some(profile_id) = request.profile_id.as_deref() {
+            let db = self.app.state::<crate::db::Database>();
+            let row = db
+                .list_profiles()?
+                .into_iter()
+                .find(|item| item.id == profile_id)
+                .ok_or_else(|| format!("Connection profile '{profile_id}' was not found"))?;
+            let label = row.name.clone();
+            (
+                Some(AgentSessionTarget {
+                    kind: "remote".into(),
+                    target_id: format!("profile-{profile_id}"),
+                    session_id: format!("direct-{profile_id}"),
+                    label: Some(label.clone()),
+                    profile_id: Some(row.id),
+                    host: Some(row.host),
+                    port: Some(row.port),
+                    username: Some(row.username),
+                    cwd: None,
+                    root_path: None,
+                    local_root: inherited_local_root,
+                    remote_sandbox_required: None,
+                    local_sandbox_required: None,
+                }),
+                AgentExecutionSurface::Direct,
+                None,
+                Some(label),
+            )
+        } else {
+            const WORKBENCH_TARGET_ID: &str = "workbench-ai";
+            (
+                Some(AgentSessionTarget {
+                    kind: "local".into(),
+                    target_id: WORKBENCH_TARGET_ID.into(),
+                    session_id: WORKBENCH_TARGET_ID.into(),
+                    label: Some("ShellSpan Workbench".into()),
+                    profile_id: None,
+                    host: None,
+                    port: None,
+                    username: None,
+                    cwd: None,
+                    root_path: None,
+                    local_root: None,
+                    remote_sandbox_required: None,
+                    local_sandbox_required: None,
+                }),
+                AgentExecutionSurface::Direct,
+                Some(AgentCapabilityScope {
+                    tool_names: vec![super::user_questions::TOOL_NAME.into()],
+                    effects: vec![AgentSessionEffect::None],
+                    target_ids: vec![WORKBENCH_TARGET_ID.into()],
+                }),
+                None,
+            )
+        };
 
         let session_id = format!("session-{}", Uuid::new_v4());
         let task_id = format!("task-{}", Uuid::new_v4());
@@ -689,7 +795,7 @@ impl AppSessionCoordinator for TauriAppSessionCoordinator {
             .take(120)
             .collect::<String>();
 
-        let snapshot = runtime.create_session(CreateAgentSessionRequest {
+        let mut create_request = CreateAgentSessionRequest {
             session_id: session_id.clone(),
             task_id,
             goal: fallback_goal.clone(),
@@ -701,7 +807,17 @@ impl AppSessionCoordinator for TauriAppSessionCoordinator {
             success_criteria: Vec::new(),
             capability_scope,
             subagent: None,
-        })?;
+        };
+        let created_sandbox =
+            super::commands::apply_connection_sandbox(&self.app, &mut create_request, false)?;
+        let snapshot = match runtime.create_session(create_request) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                super::commands::rollback_created_local_sandbox(&self.app, created_sandbox);
+                return Err(error);
+            }
+        };
+        runtime.record_orchestrated_session(&session_id, origin_session_id);
 
         let final_title = if let Some(title) = request.title.as_deref() {
             let _ = runtime.rename_session(AgentSessionRenameInput {
@@ -786,6 +902,31 @@ impl AppSessionCoordinator for TauriAppSessionCoordinator {
             session_id: target_session_id.into(),
             title,
             started,
+        })
+    }
+
+    fn stop_root_session(&self, target_session_id: &str) -> AppStopSessionFuture<'_> {
+        let target_id = target_session_id.to_string();
+        Box::pin(async move {
+            let runtime = self.app.state::<super::AgentRuntime>();
+            let target = runtime.session(&target_id)?;
+            if target.header.parent_session_id.is_some() || target.header.subagent.is_some() {
+                return Err(
+                    "APP_ACTION_INVALID_TARGET: stop targets only independent root sessions; use cancel_child_agent for subagents"
+                        .into(),
+                );
+            }
+            if target.archived {
+                return Err("APP_ACTION_INVALID_TARGET: target session is archived".into());
+            }
+            let updated = runtime.interrupt(&target_id).await?;
+            let title = updated.header.title.unwrap_or(updated.header.goal);
+            let status = session_status_str(updated.status).to_string();
+            Ok(AppStoppedSessionOutcome {
+                session_id: target_id,
+                title,
+                status,
+            })
         })
     }
 }
@@ -992,6 +1133,14 @@ struct AppSessionArguments {
     terminal_session_id: Option<String>,
     #[serde(default)]
     target_session_id: Option<String>,
+    #[serde(default)]
+    target_session_ids: Option<Vec<String>>,
+    #[serde(default)]
+    wait_mode: Option<String>,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+    #[serde(default)]
+    max_result_bytes: Option<usize>,
     #[serde(default)]
     auto_start: Option<bool>,
     #[serde(default)]
@@ -2200,6 +2349,7 @@ fn execute_session(
 
     match args.action.as_str() {
         "create" => {
+            ensure_not_recursive_orchestrator(ctx.sessions, ctx.session_id, "create")?;
             if ctx.sessions_created_in_turn >= MAX_APP_SESSIONS_PER_TURN {
                 return Err(format!(
                     "APP_ACTION_RATE_LIMITED: at most {MAX_APP_SESSIONS_PER_TURN} independent AI sessions can be created per turn"
@@ -2348,6 +2498,7 @@ fn execute_session(
             })
         }
         "sendPrompt" => {
+            ensure_not_recursive_orchestrator(ctx.sessions, ctx.session_id, "sendPrompt")?;
             if matches!(
                 ctx.permission_mode,
                 AgentSessionPermissionMode::Plan | AgentSessionPermissionMode::RequestApproval
@@ -2411,7 +2562,600 @@ fn execute_session(
                 }],
             })
         }
+        "status" => {
+            let target_ids = resolve_target_session_ids(
+                ctx.session_id,
+                args.target_session_id,
+                args.target_session_ids,
+                "status",
+            )?;
+            let mut items = Vec::with_capacity(target_ids.len());
+            for id in &target_ids {
+                items.push(inspect_orchestrated_session_status(
+                    ctx.sessions,
+                    ctx.session_id,
+                    id,
+                )?);
+            }
+            let summary = format_status_summary(&items);
+            Ok(AppControlExecution {
+                summary,
+                data: json!({
+                    "sessionAction": "status",
+                    "sessions": items,
+                }),
+                extra_payloads: Vec::new(),
+            })
+        }
+        "readResult" => {
+            let target_session_id = args
+                .target_session_id
+                .ok_or("app_session action 'readResult' requires 'targetSessionId'")?;
+            super::session::validate_identifier(&target_session_id, "targetSessionId")?;
+            if target_session_id == ctx.session_id {
+                return Err(
+                    "APP_ACTION_INVALID_TARGET: cannot readResult of the current active session"
+                        .into(),
+                );
+            }
+            let max_bytes = args
+                .max_result_bytes
+                .unwrap_or(DEFAULT_READ_RESULT_BYTES)
+                .clamp(MIN_READ_RESULT_BYTES, MAX_READ_RESULT_BYTES);
+            let outcome = read_orchestrated_session_result(
+                ctx.sessions,
+                ctx.session_id,
+                &target_session_id,
+                max_bytes,
+            )?;
+            let summary = format!(
+                "Read outcome from AI session '{}' (status: {})",
+                outcome.title, outcome.status
+            );
+            Ok(AppControlExecution {
+                summary,
+                data: json!({
+                    "sessionAction": "readResult",
+                    "result": outcome,
+                }),
+                extra_payloads: Vec::new(),
+            })
+        }
+        "wait" | "stop" => Err(format!(
+            "APP_ACTION_ASYNC_REQUIRED: app_session action '{}' must be dispatched asynchronously",
+            args.action
+        )),
         other => Err(format!("Unsupported app_session action: {other}")),
+    }
+}
+
+fn ensure_not_recursive_orchestrator(
+    sessions: &AgentSessionStore,
+    origin_session_id: &str,
+    action: &str,
+) -> Result<(), String> {
+    if sessions.orchestrated_by(origin_session_id).is_some() {
+        return Err(format!(
+            "APP_ACTION_RECURSION_FORBIDDEN: a session started by another orchestrator cannot invoke app_session '{action}' on other root sessions"
+        ));
+    }
+    Ok(())
+}
+
+fn session_status_str(status: super::AgentSessionStatus) -> &'static str {
+    match status {
+        super::AgentSessionStatus::Idle => "idle",
+        super::AgentSessionStatus::Running => "running",
+        super::AgentSessionStatus::Waiting => "waiting",
+        super::AgentSessionStatus::Cancelled => "cancelled",
+        super::AgentSessionStatus::Completed => "completed",
+        super::AgentSessionStatus::Failed => "failed",
+    }
+}
+
+fn waiting_reason_from_recovery(
+    recovery: &super::AgentRecoveryCheckpoint,
+) -> (Option<&'static str>, Option<String>) {
+    match recovery.kind {
+        super::AgentRecoveryCheckpointKind::WaitingApproval => {
+            let tool = recovery.tool_name.as_deref().unwrap_or("tool");
+            let summary = crate::redaction::redact_sensitive_text(&recovery.summary);
+            (
+                Some("pendingApproval"),
+                Some(truncate_utf8(&format!("{tool}: {summary}"), 256).0),
+            )
+        }
+        super::AgentRecoveryCheckpointKind::WaitingQuestion => {
+            let summary = crate::redaction::redact_sensitive_text(&recovery.summary);
+            (
+                Some("pendingQuestion"),
+                Some(truncate_utf8(&summary, 256).0),
+            )
+        }
+        super::AgentRecoveryCheckpointKind::WaitingSkillProposal => {
+            (Some("pendingSkillProposal"), None)
+        }
+        _ => (None, None),
+    }
+}
+
+fn truncate_utf8(input: &str, max_bytes: usize) -> (String, bool) {
+    if input.len() <= max_bytes {
+        return (input.to_string(), false);
+    }
+    let mut end = max_bytes;
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    (input[..end].to_string(), true)
+}
+
+fn resolve_target_session_ids(
+    origin_session_id: &str,
+    single: Option<String>,
+    multiple: Option<Vec<String>>,
+    action: &str,
+) -> Result<Vec<String>, String> {
+    let mut ids = Vec::new();
+    if let Some(id) = single {
+        ids.push(id);
+    }
+    if let Some(many) = multiple {
+        ids.extend(many);
+    }
+    if ids.is_empty() {
+        return Err(format!(
+            "app_session action '{action}' requires 'targetSessionId' or 'targetSessionIds'"
+        ));
+    }
+    let mut unique = Vec::new();
+    for id in ids {
+        super::session::validate_identifier(&id, "targetSessionId")?;
+        if id == origin_session_id {
+            return Err(format!(
+                "APP_ACTION_INVALID_TARGET: cannot '{action}' the current active session"
+            ));
+        }
+        if !unique.contains(&id) {
+            unique.push(id);
+        }
+    }
+    if unique.len() > MAX_WATCHED_SESSIONS {
+        return Err(format!(
+            "app_session action '{action}' supports at most {MAX_WATCHED_SESSIONS} target sessions"
+        ));
+    }
+    Ok(unique)
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OrchestratedPlanProgress {
+    pub(crate) total: usize,
+    pub(crate) completed: usize,
+    pub(crate) in_progress: usize,
+    pub(crate) blocked: usize,
+    pub(crate) failed: usize,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OrchestratedSessionStatus {
+    pub(crate) session_id: String,
+    pub(crate) title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) target_label: Option<String>,
+    pub(crate) status: String,
+    pub(crate) ended: bool,
+    pub(crate) archived: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) waiting_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) waiting_detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) plan_progress: Option<OrchestratedPlanProgress>,
+    pub(crate) pending_turns: usize,
+    pub(crate) event_count: u64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OrchestratedSessionResult {
+    pub(crate) session_id: String,
+    pub(crate) title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) target_label: Option<String>,
+    pub(crate) status: String,
+    pub(crate) ended: bool,
+    pub(crate) archived: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) waiting_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) waiting_detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) final_assistant_text: Option<String>,
+    pub(crate) text_truncated: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) modified_files: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) plan_progress: Option<OrchestratedPlanProgress>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) error_summary: Option<String>,
+}
+
+fn summarize_plan_progress(
+    plan: Option<&super::projection::AgentTaskPlanProjection>,
+) -> Option<OrchestratedPlanProgress> {
+    let steps = &plan?.steps;
+    if steps.is_empty() {
+        return None;
+    }
+    let mut completed = 0;
+    let mut in_progress = 0;
+    let mut blocked = 0;
+    let mut failed = 0;
+    for step in steps {
+        match step.status {
+            super::AgentPlanStepStatus::Completed => completed += 1,
+            super::AgentPlanStepStatus::InProgress => in_progress += 1,
+            super::AgentPlanStepStatus::Blocked => blocked += 1,
+            super::AgentPlanStepStatus::Failed => failed += 1,
+            super::AgentPlanStepStatus::Pending => {}
+        }
+    }
+    Some(OrchestratedPlanProgress {
+        total: steps.len(),
+        completed,
+        in_progress,
+        blocked,
+        failed,
+    })
+}
+
+fn inspect_orchestrated_session_status(
+    sessions: &AgentSessionStore,
+    origin_session_id: &str,
+    target_session_id: &str,
+) -> Result<OrchestratedSessionStatus, String> {
+    if target_session_id == origin_session_id {
+        return Err("APP_ACTION_INVALID_TARGET: cannot inspect current active session".into());
+    }
+    let snapshot = sessions.snapshot(target_session_id)?;
+    if snapshot.header.parent_session_id.is_some() || snapshot.header.subagent.is_some() {
+        return Err(
+            "APP_ACTION_INVALID_TARGET: app_session targets only independent root sessions; use inspect_child_agent for subagents"
+                .into(),
+        );
+    }
+    let title = snapshot
+        .header
+        .title
+        .clone()
+        .unwrap_or_else(|| snapshot.header.goal.clone());
+    let target_label = snapshot
+        .header
+        .target
+        .as_ref()
+        .and_then(|target| target.label.clone().or_else(|| target.host.clone()));
+    let (waiting_reason, waiting_detail) = waiting_reason_from_recovery(&snapshot.recovery);
+    Ok(OrchestratedSessionStatus {
+        session_id: target_session_id.to_string(),
+        title,
+        target_label,
+        status: session_status_str(snapshot.status).to_string(),
+        ended: snapshot.ended,
+        archived: snapshot.archived,
+        waiting_reason: waiting_reason.map(str::to_owned),
+        waiting_detail,
+        plan_progress: summarize_plan_progress(snapshot.task.plan.as_ref()),
+        pending_turns: snapshot.inbox.next_turn.len(),
+        event_count: snapshot.event_count,
+    })
+}
+
+fn read_orchestrated_session_result(
+    sessions: &AgentSessionStore,
+    origin_session_id: &str,
+    target_session_id: &str,
+    max_bytes: usize,
+) -> Result<OrchestratedSessionResult, String> {
+    let status =
+        inspect_orchestrated_session_status(sessions, origin_session_id, target_session_id)?;
+    let snapshot = sessions.snapshot(target_session_id)?;
+
+    let raw_assistant = snapshot
+        .surface
+        .messages
+        .iter()
+        .rev()
+        .find_map(|msg| match msg {
+            super::AgentSurfaceMessage::Assistant { content, .. } => {
+                let text = content
+                    .iter()
+                    .filter_map(|block| match block {
+                        super::AgentAssistantContentBlock::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let trimmed = text.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_string())
+            }
+            _ => None,
+        });
+    let (final_assistant_text, text_truncated) = match raw_assistant {
+        Some(text) => {
+            let redacted = crate::redaction::redact_sensitive_text(&text);
+            let (bounded, truncated) = truncate_utf8(&redacted, max_bytes);
+            (Some(bounded), truncated)
+        }
+        None => (None, false),
+    };
+
+    let modified_files = sessions
+        .read_events(target_session_id, |events| {
+            let mut paths = Vec::new();
+            let mut completed_calls = std::collections::HashSet::new();
+            for event in events {
+                if let AgentSessionEventPayload::ToolResult {
+                    call_id,
+                    status: super::AgentToolResultStatus::Completed,
+                    ..
+                } = &event.payload
+                {
+                    completed_calls.insert(call_id.as_str());
+                }
+            }
+            for event in events {
+                if let AgentSessionEventPayload::ToolCall { call } = &event.payload {
+                    if !completed_calls.contains(call.call_id.as_str()) {
+                        continue;
+                    }
+                    if !matches!(
+                        call.name.as_str(),
+                        "write_file" | "edit_file" | "apply_patch" | "trash_file"
+                    ) {
+                        continue;
+                    }
+                    if let Some(path) = call.arguments.get("path").and_then(Value::as_str) {
+                        let redacted = crate::redaction::redact_sensitive_text(path);
+                        if !paths.contains(&redacted) {
+                            paths.push(redacted);
+                            if paths.len() >= MAX_MODIFIED_FILES_SUMMARY {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            paths
+        })
+        .unwrap_or_default();
+
+    let error_summary = if matches!(
+        snapshot.status,
+        super::AgentSessionStatus::Failed | super::AgentSessionStatus::Cancelled
+    ) {
+        let summary = crate::redaction::redact_sensitive_text(&snapshot.recovery.summary);
+        (!summary.trim().is_empty()).then(|| truncate_utf8(&summary, 512).0)
+    } else {
+        None
+    };
+
+    Ok(OrchestratedSessionResult {
+        session_id: status.session_id,
+        title: status.title,
+        target_label: status.target_label,
+        status: status.status,
+        ended: status.ended,
+        archived: status.archived,
+        waiting_reason: status.waiting_reason,
+        waiting_detail: status.waiting_detail,
+        final_assistant_text,
+        text_truncated,
+        modified_files,
+        plan_progress: status.plan_progress,
+        error_summary,
+    })
+}
+
+fn format_status_summary(items: &[OrchestratedSessionStatus]) -> String {
+    if items.len() == 1 {
+        let item = &items[0];
+        return match item.waiting_reason.as_deref() {
+            Some(reason) => format!(
+                "AI session '{}' is {} ({})",
+                item.title, item.status, reason
+            ),
+            None => format!("AI session '{}' is {}", item.title, item.status),
+        };
+    }
+    let parts: Vec<String> = items
+        .iter()
+        .map(|item| format!("{}={}", item.title, item.status))
+        .collect();
+    format!("Checked {} AI sessions: {}", items.len(), parts.join(", "))
+}
+
+fn is_settled_or_gated(item: &OrchestratedSessionStatus) -> bool {
+    item.ended
+        || item.archived
+        || item.waiting_reason.is_some()
+        || (!matches!(item.status.as_str(), "running")
+            && !(item.status == "idle" && item.pending_turns > 0))
+}
+
+pub(crate) fn is_async_app_session_call(tool_name: &str, arguments: &Value) -> bool {
+    tool_name == APP_SESSION_TOOL
+        && matches!(
+            arguments.get("action").and_then(Value::as_str),
+            Some("wait" | "stop")
+        )
+}
+
+pub(crate) async fn execute_async_app_session_tool(
+    sessions: &AgentSessionStore,
+    origin_session_id: &str,
+    is_subagent: bool,
+    permission_mode: AgentSessionPermissionMode,
+    call_id: &str,
+    coordinator: Option<&dyn AppSessionCoordinator>,
+    arguments: Value,
+    cancellation: tokio_util::sync::CancellationToken,
+) -> Result<AppControlExecution, String> {
+    ensure_root_session(is_subagent, APP_SESSION_TOOL)?;
+    let args: AppSessionArguments = serde_json::from_value(arguments)
+        .map_err(|e| format!("Invalid app_session arguments: {e}"))?;
+    let explanation = args.explanation.trim().to_string();
+    if explanation.is_empty() || explanation.len() > MAX_SUMMARY_BYTES {
+        return Err("app_session explanation must be 1..=512 bytes".into());
+    }
+    ensure_secret_free("explanation", &explanation)?;
+
+    match args.action.as_str() {
+        "wait" => {
+            let target_ids = resolve_target_session_ids(
+                origin_session_id,
+                args.target_session_id,
+                args.target_session_ids,
+                "wait",
+            )?;
+            let wait_all = match args.wait_mode.as_deref().unwrap_or("any") {
+                "any" => false,
+                "all" => true,
+                other => return Err(format!("Unsupported waitMode: {other}")),
+            };
+            let timeout_ms = args
+                .timeout_ms
+                .unwrap_or(DEFAULT_WAIT_TIMEOUT_MS)
+                .clamp(MIN_WAIT_TIMEOUT_MS, MAX_WAIT_TIMEOUT_MS);
+            let mut rx = sessions.subscribe_session_changes();
+            let deadline =
+                tokio::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+            let mut timed_out = false;
+            let mut cancelled = false;
+            let statuses = loop {
+                let mut current = Vec::with_capacity(target_ids.len());
+                for id in &target_ids {
+                    current.push(inspect_orchestrated_session_status(
+                        sessions,
+                        origin_session_id,
+                        id,
+                    )?);
+                }
+                let has_gated = current.iter().any(|item| item.waiting_reason.is_some());
+                let done = has_gated
+                    || if wait_all {
+                        current.iter().all(is_settled_or_gated)
+                    } else {
+                        current.iter().any(is_settled_or_gated)
+                    };
+                if done {
+                    break current;
+                }
+                if cancellation.is_cancelled() {
+                    cancelled = true;
+                    break current;
+                }
+                tokio::select! {
+                    _ = cancellation.cancelled() => {
+                        cancelled = true;
+                        break current;
+                    }
+                    _ = tokio::time::sleep_until(deadline) => {
+                        timed_out = true;
+                        break current;
+                    }
+                    changed = rx.recv() => {
+                        match changed {
+                            Ok(changed_id) if target_ids.contains(&changed_id) => continue,
+                            Ok(_) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break current,
+                        }
+                    }
+                }
+            };
+            let waiting_sessions: Vec<&OrchestratedSessionStatus> = statuses
+                .iter()
+                .filter(|item| item.waiting_reason.is_some())
+                .collect();
+            let summary = if cancelled {
+                "Cancelled waiting for target AI sessions".to_string()
+            } else if timed_out {
+                format!("Timed out waiting: {}", format_status_summary(&statuses))
+            } else if !waiting_sessions.is_empty() {
+                format!(
+                    "Target AI session requires human input: {}",
+                    format_status_summary(&statuses)
+                )
+            } else {
+                format_status_summary(&statuses)
+            };
+            Ok(AppControlExecution {
+                summary,
+                data: json!({
+                    "sessionAction": "wait",
+                    "waitMode": if wait_all { "all" } else { "any" },
+                    "timedOut": timed_out,
+                    "cancelled": cancelled,
+                    "hasWaitingApprovalOrQuestion": !waiting_sessions.is_empty(),
+                    "sessions": statuses,
+                }),
+                extra_payloads: Vec::new(),
+            })
+        }
+        "stop" => {
+            ensure_not_recursive_orchestrator(sessions, origin_session_id, "stop")?;
+            if matches!(
+                permission_mode,
+                AgentSessionPermissionMode::Plan | AgentSessionPermissionMode::RequestApproval
+            ) {
+                return Err(
+                    "APP_ACTION_APPROVAL_REQUIRED: cross-session stop is disabled in plan and requestApproval modes; open the target session for the user instead"
+                        .into(),
+                );
+            }
+            let target_session_id = args
+                .target_session_id
+                .ok_or("app_session action 'stop' requires 'targetSessionId'")?;
+            super::session::validate_identifier(&target_session_id, "targetSessionId")?;
+            if target_session_id == origin_session_id {
+                return Err(
+                    "APP_ACTION_INVALID_TARGET: cannot stop the current active session".into(),
+                );
+            }
+            let coordinator = coordinator
+                .ok_or("APP_SESSION_UNAVAILABLE: session coordinator is not configured")?;
+            let outcome = coordinator.stop_root_session(&target_session_id).await?;
+            let action = AppUiAction::OpenAgentSession {
+                agent_session_id: outcome.session_id.clone(),
+            };
+            let card_id = format!("app-card-{}", Uuid::new_v4());
+            Ok(AppControlExecution {
+                summary: format!(
+                    "Stopped AI session '{}' ({})",
+                    outcome.title, outcome.session_id
+                ),
+                data: json!({
+                    "sessionAction": "stop",
+                    "sessionId": outcome.session_id,
+                    "title": outcome.title,
+                    "status": outcome.status,
+                    "cardId": card_id,
+                    "action": action,
+                }),
+                extra_payloads: vec![AgentSessionEventPayload::AppActionCard {
+                    card_id,
+                    call_id: call_id.into(),
+                    kind: AppActionCardKind::AgentSession,
+                    title: outcome.title,
+                    subtitle: Some(outcome.session_id),
+                    action,
+                }],
+            })
+        }
+        other => Err(format!("Unsupported async app_session action: {other}")),
     }
 }
 
@@ -2547,6 +3291,17 @@ mod tests {
                 session_id: target_session_id.into(),
                 title: "Existing session".into(),
                 started: true,
+            })
+        }
+
+        fn stop_root_session(&self, target_session_id: &str) -> AppStopSessionFuture<'_> {
+            let id = target_session_id.to_string();
+            Box::pin(async move {
+                Ok(AppStoppedSessionOutcome {
+                    session_id: id,
+                    title: "Existing session".into(),
+                    status: "idle".into(),
+                })
             })
         }
     }
@@ -3248,5 +4003,391 @@ mod tests {
         )
         .expect("blank profile name navigation succeeds");
         assert_eq!(blank_ok.data["title"], json!("Open Agent Security"));
+    }
+
+    fn configured_test_store() -> (AgentSessionStore, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "shellspan-app-actions-orchestration-{}",
+            Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = AgentSessionStore::default();
+        store.configure(dir.clone()).unwrap();
+        (store, dir)
+    }
+
+    fn create_target_session(store: &AgentSessionStore, id: &str, title: &str) {
+        store
+            .create(CreateAgentSessionRequest {
+                session_id: id.into(),
+                task_id: format!("task-{id}"),
+                goal: title.into(),
+                parent_session_id: None,
+                continued_from_session_id: None,
+                target: Some(AgentSessionTarget {
+                    kind: "remote".into(),
+                    target_id: format!("profile-{id}"),
+                    session_id: format!("direct-{id}"),
+                    label: Some("prod-web-1".into()),
+                    profile_id: Some("p1".into()),
+                    host: Some("10.0.0.10".into()),
+                    port: Some(22),
+                    username: Some("deploy".into()),
+                    cwd: None,
+                    root_path: None,
+                    local_root: None,
+                    remote_sandbox_required: None,
+                    local_sandbox_required: None,
+                }),
+                permission_mode: Some(AgentSessionPermissionMode::ScopedAutopilot),
+                execution_surface: AgentExecutionSurface::Direct,
+                success_criteria: Vec::new(),
+                capability_scope: None,
+                subagent: None,
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn app_session_status_and_read_result_extract_redacted_outcome_and_files() {
+        let (store, dir) = configured_test_store();
+        create_target_session(&store, "term-worker-1", "Check Nginx 502");
+        store
+            .append_batch(
+                "term-worker-1",
+                vec![
+                    super::super::AgentScopedPayload {
+                        turn_id: Some("turn-1".into()),
+                        step_id: Some("step-1".into()),
+                        payload: AgentSessionEventPayload::ToolCall {
+                            call: super::super::RecordedToolCall {
+                                call_id: "c-write".into(),
+                                provider_call_id: None,
+                                name: "write_file".into(),
+                                native_name: Some("write_file".into()),
+                                arguments: json!({ "path": "/etc/nginx/conf.d/app.conf", "content": "ok" }),
+                                title: Some("Write file".into()),
+                                effect: Some(AgentSessionEffect::StateChange),
+                                target: None,
+                            },
+                        },
+                    },
+                    super::super::AgentScopedPayload {
+                        turn_id: Some("turn-1".into()),
+                        step_id: Some("step-1".into()),
+                        payload: AgentSessionEventPayload::ToolApproval {
+                            request_id: "req-1".into(),
+                            call_id: "c-write".into(),
+                            approval_id: None,
+                            status: super::super::AgentToolApprovalStatus::Approved,
+                            risk: Some(AgentSessionEffect::StateChange),
+                            reason: Some("approved".into()),
+                            expires_at_unix_ms: None,
+                            prompt: None,
+                        },
+                    },
+                    super::super::AgentScopedPayload {
+                        turn_id: Some("turn-1".into()),
+                        step_id: Some("step-1".into()),
+                        payload: AgentSessionEventPayload::ToolExecution {
+                            call_id: "c-write".into(),
+                            status: super::super::AgentToolExecutionStatus::Dispatched,
+                            idempotency: "conditional".into(),
+                        },
+                    },
+                    super::super::AgentScopedPayload {
+                        turn_id: Some("turn-1".into()),
+                        step_id: Some("step-1".into()),
+                        payload: AgentSessionEventPayload::ToolResult {
+                            call_id: "c-write".into(),
+                            name: "write_file".into(),
+                            status: super::super::AgentToolResultStatus::Completed,
+                            summary: "wrote file".into(),
+                            data: None,
+                            duration_ms: Some(12),
+                            evidence_refs: Vec::new(),
+                        },
+                    },
+                    super::super::AgentScopedPayload {
+                        turn_id: Some("turn-1".into()),
+                        step_id: Some("step-2".into()),
+                        payload: AgentSessionEventPayload::AssistantMessage {
+                            message_id: "m-1".into(),
+                            content: vec![super::super::AgentAssistantContentBlock::Text {
+                                text: "Upstream 127.0.0.1:8080 timed out; updated app.conf.".into(),
+                            }],
+                            interrupted: true,
+                            stop_reason: super::super::AgentStopReason::Stop,
+                            usage: super::super::AgentTokenUsage::default(),
+                            replay: None,
+                        },
+                    },
+                ],
+            )
+            .unwrap();
+
+        let status_res = execute_app_control_tool(
+            call_ctx(
+                &store,
+                false,
+                "call-status",
+                0,
+                None,
+                Some(&MockCoordinator),
+            ),
+            APP_SESSION_TOOL,
+            json!({
+                "action": "status",
+                "targetSessionIds": ["term-worker-1"],
+                "explanation": "Check worker progress"
+            }),
+        )
+        .expect("status should succeed");
+        assert_eq!(status_res.data["sessionAction"], json!("status"));
+        assert_eq!(
+            status_res.data["sessions"][0]["sessionId"],
+            json!("term-worker-1")
+        );
+        assert_eq!(
+            status_res.data["sessions"][0]["targetLabel"],
+            json!("prod-web-1")
+        );
+
+        let read_res = execute_app_control_tool(
+            call_ctx(&store, false, "call-read", 0, None, Some(&MockCoordinator)),
+            APP_SESSION_TOOL,
+            json!({
+                "action": "readResult",
+                "targetSessionId": "term-worker-1",
+                "explanation": "Collect worker conclusion"
+            }),
+        )
+        .expect("readResult should succeed");
+        assert_eq!(read_res.data["sessionAction"], json!("readResult"));
+        assert_eq!(
+            read_res.data["result"]["finalAssistantText"],
+            json!("Upstream 127.0.0.1:8080 timed out; updated app.conf.")
+        );
+        assert_eq!(
+            read_res.data["result"]["modifiedFiles"],
+            json!(["/etc/nginx/conf.d/app.conf"])
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn app_session_blocks_recursive_dispatch_from_orchestrated_session() {
+        let (store, dir) = configured_test_store();
+        store.record_orchestrated_session("session-origin", "workbench-root");
+
+        let err_create = execute_app_control_tool(
+            call_ctx(&store, false, "call-rec-1", 0, None, Some(&MockCoordinator)),
+            APP_SESSION_TOOL,
+            json!({
+                "action": "create",
+                "profileId": "prod-2",
+                "prompt": "Check logs",
+                "explanation": "Nested create must be blocked"
+            }),
+        )
+        .err()
+        .expect("orchestrated worker cannot create another root session");
+        assert!(err_create.starts_with("APP_ACTION_RECURSION_FORBIDDEN:"));
+
+        let err_send = execute_app_control_tool(
+            call_ctx(&store, false, "call-rec-2", 0, None, Some(&MockCoordinator)),
+            APP_SESSION_TOOL,
+            json!({
+                "action": "sendPrompt",
+                "targetSessionId": "other-session",
+                "prompt": "Run check",
+                "explanation": "Nested sendPrompt must be blocked"
+            }),
+        )
+        .err()
+        .expect("orchestrated worker cannot sendPrompt to another root session");
+        assert!(err_send.starts_with("APP_ACTION_RECURSION_FORBIDDEN:"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn app_session_wait_wakes_on_session_event_and_stop_works() {
+        let (store, dir) = configured_test_store();
+        create_target_session(&store, "term-worker-2", "Run diagnostics");
+        // Mark worker as Running via TurnStart
+        store
+            .append(
+                "term-worker-2",
+                Some("turn-1".into()),
+                None,
+                AgentSessionEventPayload::TurnStart,
+            )
+            .unwrap();
+
+        let store_bg = store.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+            let _ = store_bg.append(
+                "term-worker-2",
+                Some("turn-1".into()),
+                None,
+                AgentSessionEventPayload::TurnEnd {
+                    reason: "completed".into(),
+                },
+            );
+        });
+
+        let wait_res = execute_async_app_session_tool(
+            &store,
+            "session-origin",
+            false,
+            AgentSessionPermissionMode::ScopedAutopilot,
+            "call-wait",
+            Some(&MockCoordinator),
+            json!({
+                "action": "wait",
+                "targetSessionIds": ["term-worker-2"],
+                "waitMode": "all",
+                "timeoutMs": 5000,
+                "explanation": "Wait for worker turn to finish"
+            }),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .expect("wait should wake immediately on TurnEnd");
+        assert_eq!(wait_res.data["sessionAction"], json!("wait"));
+        assert_eq!(wait_res.data["timedOut"], json!(false));
+        assert_eq!(wait_res.data["cancelled"], json!(false));
+        assert_eq!(wait_res.data["sessions"][0]["status"], json!("idle"));
+
+        let stop_res = execute_async_app_session_tool(
+            &store,
+            "session-origin",
+            false,
+            AgentSessionPermissionMode::ScopedAutopilot,
+            "call-stop",
+            Some(&MockCoordinator),
+            json!({
+                "action": "stop",
+                "targetSessionId": "term-worker-2",
+                "explanation": "Stop worker session"
+            }),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .expect("stop should succeed");
+        assert_eq!(stop_res.data["sessionAction"], json!("stop"));
+        assert_eq!(stop_res.data["sessionId"], json!("term-worker-2"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn inherited_workbench_local_root_allows_mounted_workspace_and_excludes_sandbox() {
+        let base =
+            std::env::temp_dir().join(format!("shellspan-inherited-root-{}", Uuid::new_v4()));
+        let home = base.join("home");
+        let data_dir = home.join(".shellspan");
+        let project = home.join("ops-workspace");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+
+        let mounted = AgentSessionTarget {
+            kind: "local".into(),
+            target_id: super::super::prompt::WORKBENCH_ASK_TARGET_ID.into(),
+            session_id: super::super::prompt::WORKBENCH_ASK_TARGET_ID.into(),
+            label: Some("ops-workspace".into()),
+            profile_id: None,
+            host: None,
+            port: None,
+            username: None,
+            cwd: Some(project.to_str().unwrap().into()),
+            root_path: None,
+            local_root: Some(project.to_str().unwrap().into()),
+            remote_sandbox_required: None,
+            local_sandbox_required: None,
+        };
+        let resolved = resolve_inherited_workbench_local_root(Some(&mounted), &home, &data_dir);
+        assert_eq!(
+            resolved.map(std::path::PathBuf::from),
+            Some(std::fs::canonicalize(&project).unwrap())
+        );
+
+        let mut sandboxed = mounted.clone();
+        sandboxed.local_sandbox_required = Some(super::super::LocalSandboxKind::MacNono);
+        assert!(
+            resolve_inherited_workbench_local_root(Some(&sandboxed), &home, &data_dir).is_none()
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn app_session_wait_does_not_return_prematurely_while_idle_with_pending_turns() {
+        let (store, dir) = configured_test_store();
+        create_target_session(&store, "term-worker-queued", "Queued task");
+        // Enqueue a prompt so status is still `idle` with pending_turns=1 (simulates create + immediate wait)
+        store
+            .enqueue_submission(
+                "term-worker-queued",
+                AgentInboxLane::NextTurn,
+                super::super::AgentInboxMessage {
+                    images: Vec::new(),
+                    message_id: "msg-q1".into(),
+                    client_submission_id: Some("sub-q1".into()),
+                    content: "Check nginx".into(),
+                    source: super::super::AgentMessageSource::user(),
+                    terminal_context: None,
+                },
+                false,
+                None,
+            )
+            .unwrap();
+
+        let store_bg = store.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+            let _ = store_bg.claim_turn("term-worker-queued");
+            let _ = store_bg.append(
+                "term-worker-queued",
+                Some("turn-1".into()),
+                None,
+                AgentSessionEventPayload::TurnStart,
+            );
+            let _ = store_bg.append(
+                "term-worker-queued",
+                Some("turn-1".into()),
+                None,
+                AgentSessionEventPayload::TurnEnd {
+                    reason: "completed".into(),
+                },
+            );
+        });
+
+        let wait_res = execute_async_app_session_tool(
+            &store,
+            "session-origin",
+            false,
+            AgentSessionPermissionMode::ScopedAutopilot,
+            "call-wait-queued",
+            Some(&MockCoordinator),
+            json!({
+                "action": "wait",
+                "targetSessionIds": ["term-worker-queued"],
+                "waitMode": "all",
+                "timeoutMs": 5000,
+                "explanation": "Wait until queued prompt actually runs and finishes"
+            }),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .expect("wait should wait past pending_turns=1 until TurnEnd");
+        assert_eq!(wait_res.data["timedOut"], json!(false));
+        assert_eq!(wait_res.data["sessions"][0]["pendingTurns"], json!(0));
+        assert_eq!(wait_res.data["sessions"][0]["status"], json!("idle"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

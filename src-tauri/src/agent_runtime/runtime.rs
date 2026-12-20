@@ -3558,6 +3558,15 @@ impl AgentRuntime {
         Ok(snapshot)
     }
 
+    pub(crate) fn record_orchestrated_session(
+        &self,
+        target_session_id: &str,
+        origin_session_id: &str,
+    ) {
+        self.sessions
+            .record_orchestrated_session(target_session_id, origin_session_id);
+    }
+
     pub(crate) fn sessions(
         &self,
         request: AgentSessionListRequest,

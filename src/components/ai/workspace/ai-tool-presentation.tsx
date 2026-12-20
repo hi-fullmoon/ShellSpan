@@ -10,7 +10,7 @@ import {
 import {
   ActivityIcon,
   ArrowUpRightIcon,
-  BotIcon,
+  NetworkIcon,
   BracesIcon,
   CheckCircle2Icon,
   CheckIcon,
@@ -559,6 +559,42 @@ function localizedAppControlSummary(
     }
     if (sessionAction === 'sendPrompt' && title) {
       return t('ai.workspace.tool.appSession.sendPrompt', { title });
+    }
+    if (sessionAction === 'status') {
+      const list = Array.isArray(output?.sessions) ? output.sessions : [];
+      if (list.length === 1) {
+        const first = asRecord(list[0]);
+        const singleTitle = firstString(first, ['title']);
+        if (singleTitle) return t('ai.workspace.tool.appSession.statusSingle', { title: singleTitle });
+      }
+      if (list.length > 0) {
+        return t('ai.workspace.tool.appSession.status', { count: list.length });
+      }
+      return t('ai.workspace.tool.title.appSession');
+    }
+    if (sessionAction === 'wait') {
+      if (output?.hasWaitingApprovalOrQuestion === true && Array.isArray(output.sessions)) {
+        const waitingEntry = output.sessions
+          .map((item) => asRecord(item))
+          .find((item) => item && typeof item.waitingReason === 'string');
+        const waitingTitle = firstString(waitingEntry ?? null, ['title']);
+        if (waitingTitle) {
+          return t('ai.workspace.tool.appSession.waitApproval', { title: waitingTitle });
+        }
+      }
+      return t('ai.workspace.tool.appSession.wait');
+    }
+    if (sessionAction === 'readResult') {
+      const result = asRecord(output?.result);
+      const resultTitle = firstString(result, ['title']);
+      return resultTitle
+        ? t('ai.workspace.tool.appSession.readResult', { title: resultTitle })
+        : t('ai.workspace.tool.appSession.readResultGeneric');
+    }
+    if (sessionAction === 'stop') {
+      return title
+        ? t('ai.workspace.tool.appSession.stop', { title })
+        : t('ai.workspace.tool.appSession.stopGeneric');
     }
     return null;
   }
@@ -4649,7 +4685,33 @@ function extractAppActionFromToolOutput(node: ToolNode): {
     return null;
   }
   const record = asRecord(node.output);
-  const action = asRecord(record?.action);
+  let action = asRecord(record?.action);
+  let fallbackStatus: AgentSessionRuntimeStatus | null = null;
+  if (!action && node.name === 'app_session') {
+    const sessionAction = typeof record?.sessionAction === 'string' ? record.sessionAction : null;
+    if (sessionAction === 'readResult') {
+      const result = asRecord(record?.result);
+      const id = typeof result?.sessionId === 'string' ? result.sessionId : null;
+      if (id) {
+        action = { type: 'openAgentSession', agentSessionId: id };
+        const st = typeof result?.status === 'string' ? result.status : null;
+        if (st === 'running' || st === 'waiting' || st === 'idle' || st === 'completed' || st === 'failed' || st === 'cancelled') {
+          fallbackStatus = st;
+        }
+      }
+    } else if ((sessionAction === 'status' || sessionAction === 'wait') && Array.isArray(record?.sessions)) {
+      const entries = record.sessions.map((item) => asRecord(item)).filter((item): item is Record<string, unknown> => Boolean(item));
+      const primary = entries.find((item) => item.status === 'waiting' || typeof item.waitingReason === 'string') ?? entries[0];
+      const id = typeof primary?.sessionId === 'string' ? primary.sessionId : null;
+      if (id) {
+        action = { type: 'openAgentSession', agentSessionId: id };
+        const st = typeof primary?.status === 'string' ? primary.status : null;
+        if (st === 'running' || st === 'waiting' || st === 'idle' || st === 'completed' || st === 'failed' || st === 'cancelled') {
+          fallbackStatus = st;
+        }
+      }
+    }
+  }
   if (!action || typeof action.type !== 'string') return null;
   const actionId = typeof record?.actionId === 'string' && record.actionId.length > 0
     ? record.actionId
@@ -4665,7 +4727,7 @@ function extractAppActionFromToolOutput(node: ToolNode): {
     ? action.agentSessionId
     : null;
   const initialSessionStatus: AgentSessionRuntimeStatus | null = linkedSessionId
-    ? (record?.started === true ? 'running' : record?.requiresManualStart === true ? 'idle' : null)
+    ? (fallbackStatus ?? (record?.started === true ? 'running' : record?.requiresManualStart === true ? 'idle' : null))
     : null;
   return {
     action: action as unknown as AppUiAction,
@@ -4720,7 +4782,9 @@ function AppActionInlineBar({
       : connectTerminalTarget.hasRecordedLink
         ? 'ai.workspace.appAction.reconnectTerminal'
         : 'ai.workspace.appAction.openTerminal')
-    : labelKey;
+    : liveStatus === 'waiting' && action.type === 'openAgentSession'
+      ? 'ai.workspace.appAction.reviewSession'
+      : labelKey;
   const handleClick = () => {
     const result = dispatchAppAction(action, {
       source: 'user',
@@ -4799,7 +4863,7 @@ function StandardAiToolRow({
     || node.name === 'request_user_action'
     || node.nativeName === 'request_user_action';
   const Icon = subagentAction
-    ? BotIcon
+    ? NetworkIcon
     : node.name === 'trash_file'
       ? Trash2Icon
       : node.name === 'inspect_host' || node.nativeName === 'inspect_host'

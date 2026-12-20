@@ -25,7 +25,7 @@ import {
 import { useI18n } from '@/hooks/useI18n';
 import { useToast } from '@/hooks/useToast';
 import { useReconnectSession } from '@/hooks/useReconnectSession';
-import { isTauriRuntime } from '@/lib/ipc/tauri';
+import { invokePickLocalFolder, isTauriRuntime } from '@/lib/ipc/tauri';
 import { ensureManagedSandboxTerminal } from '@/lib/terminal/sandbox-terminal';
 import { AgentPermissionSelector } from '../agent-permission-selector';
 import { AgentExecutionSurfaceSelector } from '../agent-execution-surface-selector';
@@ -37,8 +37,24 @@ import { AiComposerModelSelector } from './ai-composer-model-selector';
 import { AiWorkspaceRoot } from './ai-workspace-root';
 import { AiSessionRewindDialog } from './ai-session-rewind-dialog';
 import { AiImageDraftControls } from './ai-image-attachments';
+import { WorkbenchFolderMenu } from './workbench-folder-menu';
+import { WorkbenchOrchestratedSessionsBar } from './workbench-orchestrated-sessions-bar';
+import {
+  formatWorkbenchTargetMention,
+  useWorkbenchTargetReferences,
+  WorkbenchTargetChips,
+  workbenchTargetKey,
+  type WorkbenchTargetReference,
+} from './workbench-target-picker';
+import { documentErrorKey } from '@/lib/ai/document-import';
+import { decodeDocumentMessage, encodeDocumentMessage } from '@/lib/ai/document-message';
+import {
+  useWorkbenchWorkspaceStore,
+  workbenchWorkspaceFolderName,
+} from '@/stores/workbenchWorkspaceStore';
 import {
   useAiSessionController,
+  WORKBENCH_AI_TARGET_ID,
   type AiSessionControllerAdapter,
 } from './use-ai-session-controller';
 
@@ -61,6 +77,9 @@ export function AiWorkspaceController({
   const { error: showError } = useToast();
   const controller = useAiSessionController({ scope, adapter, focusMode });
   const sandboxEnabled = useAiSettingsStore((state) => state.agentSandboxEnabled);
+  const workbenchSelectedRoot = useWorkbenchWorkspaceStore((state) => (
+    scope === 'workbench' ? state.selectedRoot : null
+  ));
   const displayedSessionId = active ? (controller.view?.summary.id ?? null) : null;
   useLayoutEffect(() => {
     const activeScope = focusMode ? 'focus' : scope;
@@ -426,9 +445,80 @@ export function AiWorkspaceController({
   const handleOpenRollback = useCallback((focusPaths: readonly string[]) => {
     setRollbackRequest((current) => ({ nonce: (current?.nonce ?? 0) + 1, focusPaths }));
   }, []);
-  const canRollbackCheckpoints = Boolean(
+  const sessionFrozenWorkbenchRoot = scope === 'workbench'
+    ? (session?.header.target?.localRoot ?? session?.header.target?.cwd ?? null)
+    : null;
+  const effectiveWorkbenchRoot = scope === 'workbench'
+    ? (session ? sessionFrozenWorkbenchRoot : workbenchSelectedRoot)
+    : null;
+  const workbenchFolderName = effectiveWorkbenchRoot
+    ? workbenchWorkspaceFolderName(effectiveWorkbenchRoot)
+    : null;
+  const workbenchWorkspaceActive = scope === 'workbench' && Boolean(effectiveWorkbenchRoot);
+  const workbenchTargets = useWorkbenchTargetReferences(scope === 'workbench');
+  const [selectedWorkbenchTargets, setSelectedWorkbenchTargets] = useState<readonly WorkbenchTargetReference[]>([]);
+  const pickingWorkbenchFolderRef = useRef(false);
+  useEffect(() => {
+    setSelectedWorkbenchTargets([]);
+  }, [activeSessionId, controller.submissionContext, scope]);
+  const handleSelectWorkbenchTarget = useCallback((target: WorkbenchTargetReference) => {
+    const key = workbenchTargetKey(target);
+    setSelectedWorkbenchTargets((current) => (
+      current.some((item) => workbenchTargetKey(item) === key) ? current : [...current, target]
+    ));
+  }, []);
+  const handleRemoveWorkbenchTarget = useCallback((target: WorkbenchTargetReference) => {
+    const key = workbenchTargetKey(target);
+    setSelectedWorkbenchTargets((current) => current.filter((item) => workbenchTargetKey(item) !== key));
+  }, []);
+  const handleMountWorkbenchFolder = useCallback(() => {
+    if (scope !== 'workbench' || !isTauriRuntime() || pickingWorkbenchFolderRef.current) return;
+    if (agentTurnActive || controller.settingsBusy) return;
+    pickingWorkbenchFolderRef.current = true;
+    const startNewSession = Boolean(session && !sessionFrozenWorkbenchRoot);
+    void invokePickLocalFolder(t('ai.workbench.workspace.pickTitle'))
+      .then((paths) => {
+        const picked = paths[0] ?? null;
+        if (!picked) return;
+        useWorkbenchWorkspaceStore.getState().setSelectedRoot(picked);
+        if (startNewSession) controller.newSession();
+      })
+      .finally(() => {
+        pickingWorkbenchFolderRef.current = false;
+      });
+  }, [agentTurnActive, controller.newSession, controller.settingsBusy, scope, session, sessionFrozenWorkbenchRoot, t]);
+  const handleWorkbenchSubmitGesture = useCallback((gesture: 'keyboard' | 'primary', accelerated: boolean) => {
+    if (scope === 'workbench' && selectedWorkbenchTargets.length > 0) {
+      const mentions = selectedWorkbenchTargets.map((target) => (
+        formatWorkbenchTargetMention(
+          target,
+          t(target.kind === 'terminal' ? 'ai.workbench.targets.terminalKind' : 'ai.workbench.targets.hostKind'),
+        )
+      )).join(' ');
+      const decoded = decodeDocumentMessage(controller.composer.draft);
+      const nextText = decoded.text.trim() ? `${mentions}\n${decoded.text}` : mentions;
+      try {
+        const encoded = encodeDocumentMessage(nextText, decoded.documents, true, decoded.skills);
+        controller.setDraft(encoded);
+        setSelectedWorkbenchTargets([]);
+      } catch (error) {
+        showError(t(documentErrorKey(error)));
+        return;
+      }
+    }
+    controller.submit(gesture, accelerated);
+  }, [controller.composer.draft, controller.setDraft, controller.submit, scope, selectedWorkbenchTargets, showError, t]);
+  const workbenchFolderDisabled = agentTurnActive || controller.settingsBusy;
+  const canMountWorkbenchFolder = scope === 'workbench' && !(session && sessionFrozenWorkbenchRoot) && isTauriRuntime();
+  const targetSupportsCheckpoints = Boolean(
     session?.header.target
-    && !session.header.target.localSandboxRequired
+    && (session.header.target.targetId !== WORKBENCH_AI_TARGET_ID
+      || session.header.target.localRoot
+      || session.header.target.cwd),
+  );
+  const canRollbackCheckpoints = Boolean(
+    targetSupportsCheckpoints
+    && !session?.header.target?.localSandboxRequired
     && !controller.readOnlySession
     && checkpointCount > 0,
   );
@@ -441,7 +531,7 @@ export function AiWorkspaceController({
           refreshSignal={controller.view?.nodes.length ?? 0}
         />
       )
-    : session?.header.target && !controller.readOnlySession
+    : targetSupportsCheckpoints && session && !controller.readOnlySession
       ? (
           <FileCheckpointRollbackDialog
             key={session.header.sessionId}
@@ -510,7 +600,39 @@ export function AiWorkspaceController({
           openSandboxTerminalDisabled={openSandboxTerminalDisabled}
         />
       ) : undefined}
-      mode={scope === 'workbench' ? 'ask' : 'agent'}
+      headerContextControl={scope === 'workbench' ? (
+        <WorkbenchFolderMenu
+          variant="header"
+          frozenRoot={sessionFrozenWorkbenchRoot}
+          hasActiveSession={Boolean(session)}
+          disabled={workbenchFolderDisabled}
+          onStartWithFolder={() => controller.newSession()}
+        />
+      ) : undefined}
+      askModeControl={scope === 'workbench' && !workbenchWorkspaceActive ? (
+        <WorkbenchFolderMenu
+          variant="composer"
+          frozenRoot={sessionFrozenWorkbenchRoot}
+          hasActiveSession={Boolean(session)}
+          disabled={workbenchFolderDisabled}
+          onStartWithFolder={() => controller.newSession()}
+        />
+      ) : undefined}
+      targetChips={scope === 'workbench' && selectedWorkbenchTargets.length > 0 ? (
+        <WorkbenchTargetChips
+          targets={selectedWorkbenchTargets}
+          disabled={agentTurnActive || controller.settingsBusy}
+          onRemove={handleRemoveWorkbenchTarget}
+        />
+      ) : undefined}
+      workbenchTargets={scope === 'workbench' ? workbenchTargets : undefined}
+      onSelectTarget={scope === 'workbench' ? handleSelectWorkbenchTarget : undefined}
+      onMountFolder={canMountWorkbenchFolder ? handleMountWorkbenchFolder : undefined}
+      mode={scope === 'workbench' && !workbenchWorkspaceActive ? 'ask' : 'agent'}
+      workbenchFolderName={workbenchFolderName}
+      workspaceBar={scope === 'workbench' ? (
+        <WorkbenchOrchestratedSessionsBar nodes={controller.view?.nodes ?? []} />
+      ) : undefined}
       view={controller.view}
       contextWindow={activeModel?.contextWindow}
       maxOutputTokens={activeModel?.maxOutputTokens}
@@ -590,7 +712,25 @@ export function AiWorkspaceController({
               onModeChange={controller.view && !configuringContinuation ? controller.selectPermission : undefined}
             />
         )
-        : undefined}
+        : workbenchWorkspaceActive
+          ? (
+              <AgentPermissionSelector
+                sessionId={WORKBENCH_AI_TARGET_ID}
+                variant="composer"
+                disabled={runtimeSettingsLocked}
+                mode={controller.selectedPermission}
+                localDirectSandboxEnabled={controller.localSandbox && sandboxEnabled}
+                nonTerminalTarget={{
+                  identity: `${WORKBENCH_AI_TARGET_ID}:${effectiveWorkbenchRoot ?? ''}`,
+                  label: workbenchFolderName
+                    ? `${t('ai.workbench.workspaceTitle')} (${workbenchFolderName})`
+                    : t('ai.workbench.workspaceTitle'),
+                  sandboxed: controller.localSandbox,
+                }}
+                onModeChange={controller.selectPermission}
+              />
+          )
+          : undefined}
       executionSurfaceControl={!focusMode && scope === 'terminal' && activeTerminalId
         ? (
             <AgentExecutionSurfaceSelector
@@ -689,7 +829,7 @@ export function AiWorkspaceController({
       </>}
       onDraftChange={controller.setDraft}
       onSubmit={controller.submitPrompt}
-      onSubmitGesture={controller.submit}
+      onSubmitGesture={scope === 'workbench' ? handleWorkbenchSubmitGesture : controller.submit}
       onStop={controller.stop}
       onContinueOnReconnectedTerminal={controller.continueOnReconnectedTerminal ?? undefined}
       onContinueInDirect={controller.continueReconnectedInDirect ?? undefined}
