@@ -1139,12 +1139,23 @@ describe('AI tool presentation', () => {
       }
 
       const hostView = container.querySelector('[data-ai-tool-view="diagnostic-host"]');
+      expect(hostView).toHaveClass('@container/diagnostic-host');
       expect(hostView?.textContent).toContain('prod-hk-01');
       expect(hostView?.textContent).toContain('8 核');
       expect(hostView?.textContent).toContain('16.0 GB');
       expect(hostView?.textContent).toContain('docker');
       expect(hostView?.textContent).not.toContain('schemaVersion');
       expect(hostView?.textContent).not.toContain('limitations');
+      for (const rowKey of ['system', 'cpu', 'memory', 'disk']) {
+        const row = hostView?.querySelector(`[data-diagnostic-host-row="${rowKey}"]`);
+        expect(row).toHaveClass('flex-col', '@min-[28rem]/diagnostic-host:flex-row');
+      }
+      const capabilitiesRow = hostView?.querySelector('[data-diagnostic-host-row="capabilities"]');
+      expect(capabilitiesRow).toHaveClass('flex-col', '@min-[28rem]/diagnostic-host:flex-row');
+      expect(hostView?.querySelector('[data-diagnostic-host-capabilities]')).toHaveClass(
+        'justify-start',
+        '@min-[28rem]/diagnostic-host:justify-end',
+      );
 
       const serviceView = container.querySelector('[data-ai-tool-view="diagnostic-service"]');
       expect(serviceView?.textContent).toContain('nginx.service');

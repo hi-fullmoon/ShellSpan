@@ -3791,7 +3791,7 @@ function DiagnosticHostSurface({
 
   return (
     <div
-      className="ai-read-block my-1 ml-1 min-w-0 max-w-[calc(100%-4px)] overflow-hidden"
+      className="ai-read-block @container/diagnostic-host my-1 ml-1 min-w-0 max-w-[calc(100%-4px)] overflow-hidden"
       data-ai-tool-view="diagnostic-host"
     >
       {headerAction && (
@@ -3807,17 +3807,36 @@ function DiagnosticHostSurface({
         ) : (
           <>
             {rows.map((row) => (
-              <div key={row.key} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1.5">
-                <span className="shrink-0 text-muted-foreground">{row.label}</span>
-                <span className={cn('min-w-0 [overflow-wrap:anywhere]', row.muted ? 'text-muted-foreground' : 'font-mono text-foreground')}>
+              <div
+                key={row.key}
+                className="flex min-w-0 flex-col gap-y-0.5 py-1.5 @min-[28rem]/diagnostic-host:flex-row @min-[28rem]/diagnostic-host:items-baseline @min-[28rem]/diagnostic-host:justify-between @min-[28rem]/diagnostic-host:gap-x-4"
+                data-diagnostic-host-row={row.key}
+              >
+                <span className="min-w-0 text-muted-foreground [overflow-wrap:anywhere] @min-[28rem]/diagnostic-host:max-w-[40%] @min-[28rem]/diagnostic-host:shrink-0">
+                  {row.label}
+                </span>
+                <span
+                  className={cn(
+                    'min-w-0 [overflow-wrap:anywhere] @min-[28rem]/diagnostic-host:flex-1 @min-[28rem]/diagnostic-host:text-right',
+                    row.muted ? 'text-muted-foreground' : 'font-mono text-foreground',
+                  )}
+                >
                   {row.value}
                 </span>
               </div>
             ))}
             {availableCommands.length > 0 && (
-              <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-1.5">
-                <span className="shrink-0 text-muted-foreground">{t('ai.workspace.tool.diagnostic.capabilities')}</span>
-                <div className="flex flex-wrap items-center justify-end gap-1">
+              <div
+                className="flex min-w-0 flex-col gap-y-1.5 py-1.5 @min-[28rem]/diagnostic-host:flex-row @min-[28rem]/diagnostic-host:items-start @min-[28rem]/diagnostic-host:justify-between @min-[28rem]/diagnostic-host:gap-x-4"
+                data-diagnostic-host-row="capabilities"
+              >
+                <span className="min-w-0 text-muted-foreground [overflow-wrap:anywhere] @min-[28rem]/diagnostic-host:max-w-[40%] @min-[28rem]/diagnostic-host:shrink-0">
+                  {t('ai.workspace.tool.diagnostic.capabilities')}
+                </span>
+                <div
+                  className="flex min-w-0 flex-wrap items-center justify-start gap-1 @min-[28rem]/diagnostic-host:flex-1 @min-[28rem]/diagnostic-host:justify-end"
+                  data-diagnostic-host-capabilities=""
+                >
                   {availableCommands.map((cmd) => (
                     <Badge key={cmd} variant="outline" size="sm" className="font-mono font-normal text-muted-foreground">
                       {cmd}
