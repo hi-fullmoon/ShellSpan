@@ -76,6 +76,10 @@ const UNAVAILABLE_REASON_COPY: Record<
     idle: 'agent.executionSurface.v1.unsupportedShellDescription',
     running: 'agent.executionSurface.v1.unsupportedShellRunningDescription',
   },
+  resourcesUnavailable: {
+    idle: 'agent.executionSurface.v1.nativeResourcesUnavailableDescription',
+    running: 'agent.executionSurface.v1.nativeResourcesUnavailableRunningDescription',
+  },
   capabilityUnavailable: {
     idle: 'agent.executionSurface.v1.nativeCapabilityUnavailableDescription',
     running: 'agent.executionSurface.v1.nativeCapabilityUnavailableRunningDescription',

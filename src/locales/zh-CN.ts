@@ -3694,6 +3694,8 @@ export default {
   'agent.executionSurface.v1.controlChannelClosedRunningDescription': '终端集成通道已断开，停止当前任务后可切换为直接执行。',
   'agent.executionSurface.v1.unsupportedShellDescription': '当前 Shell 暂不支持可视命令，请改用直接执行。',
   'agent.executionSurface.v1.unsupportedShellRunningDescription': '当前 Shell 暂不支持可视命令，停止当前任务后可切换为直接执行。',
+  'agent.executionSurface.v1.nativeResourcesUnavailableDescription': '当前 ShellSpan 构建缺少可用的 Linux 原生终端资源，请改用直接执行。',
+  'agent.executionSurface.v1.nativeResourcesUnavailableRunningDescription': '当前 ShellSpan 构建缺少可用的 Linux 原生终端资源，停止当前任务后可切换为直接执行。',
   'agent.executionSurface.v1.nativeCapabilityUnavailableDescription': '当前终端环境不满足可视命令要求，请改用直接执行。',
   'agent.executionSurface.v1.nativeCapabilityUnavailableRunningDescription': '当前终端环境不满足可视命令要求，停止当前任务后可切换为直接执行。',
   'agent.executionSurface.v1.recoveryRequiredDescription': '终端输入状态未确认，需重新连接终端以恢复命令能力。',

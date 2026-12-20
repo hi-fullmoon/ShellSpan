@@ -3696,6 +3696,8 @@ export default {
   'agent.executionSurface.v1.controlChannelClosedRunningDescription': 'Terminal integration channel closed. Stop the current task to switch to Direct.',
   'agent.executionSurface.v1.unsupportedShellDescription': 'Visible command is not supported in this shell. Choose Direct instead.',
   'agent.executionSurface.v1.unsupportedShellRunningDescription': 'Visible command is not supported in this shell. Stop the current task to switch to Direct.',
+  'agent.executionSurface.v1.nativeResourcesUnavailableDescription': 'This ShellSpan build is missing usable Linux terminal resources. Choose Direct instead.',
+  'agent.executionSurface.v1.nativeResourcesUnavailableRunningDescription': 'This ShellSpan build is missing usable Linux terminal resources. Stop the current task to switch to Direct.',
   'agent.executionSurface.v1.nativeCapabilityUnavailableDescription': 'This terminal environment does not meet visible command requirements. Choose Direct instead.',
   'agent.executionSurface.v1.nativeCapabilityUnavailableRunningDescription': 'This terminal environment does not meet visible command requirements. Stop the current task to switch to Direct.',
   'agent.executionSurface.v1.recoveryRequiredDescription': 'Terminal input state is unconfirmed. Reconnect the terminal to restore command support.',

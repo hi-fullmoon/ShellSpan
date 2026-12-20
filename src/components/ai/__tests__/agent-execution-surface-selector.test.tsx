@@ -22,6 +22,7 @@ const translations = vi.hoisted<Record<string, string>>(() => ({
   'agent.executionSurface.v1.unavailableDescription': 'Visible command is unavailable for this terminal. Choose Direct instead.',
   'agent.executionSurface.v1.controlChannelClosedDescription': 'Terminal integration channel closed. Reconnect the terminal to restore visible commands, or choose Direct.',
   'agent.executionSurface.v1.unsupportedShellDescription': 'Visible command is not supported in this shell. Choose Direct instead.',
+  'agent.executionSurface.v1.nativeResourcesUnavailableDescription': 'This ShellSpan build is missing usable Linux terminal resources. Choose Direct instead.',
   'agent.executionSurface.v1.directFallbackDescription': 'The runtime fell back to Direct because visible command could not be used.',
 }));
 
@@ -198,6 +199,22 @@ describe('AgentExecutionSurfaceSelector', () => {
     expect(await screen.findByRole('menuitemradio', { name: 'Visible command' })).toHaveAttribute(
       'aria-description',
       'Terminal integration channel closed. Reconnect the terminal to restore visible commands, or choose Direct.',
+    );
+  });
+
+  it('surfaces missing Linux native resources on the Visible command option when Direct is active', async () => {
+    render(
+      <AgentExecutionSurfaceSelector
+        surface="direct"
+        realTerminalState="unavailable"
+        integrationReason="nativeResourcesUnavailable"
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Command execution: Direct' }));
+    expect(await screen.findByRole('menuitemradio', { name: 'Visible command' })).toHaveAttribute(
+      'aria-description',
+      'This ShellSpan build is missing usable Linux terminal resources. Choose Direct instead.',
     );
   });
 

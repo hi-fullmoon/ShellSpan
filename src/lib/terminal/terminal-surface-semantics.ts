@@ -55,6 +55,7 @@ export type TerminalIntegrationUnavailableKind =
   | 'startupTimedOut'
   | 'controlClosed'
   | 'unsupportedShell'
+  | 'resourcesUnavailable'
   | 'capabilityUnavailable';
 
 export function terminalIntegrationUnavailableKind(
@@ -71,6 +72,8 @@ export function terminalIntegrationUnavailableKind(
     case 'unsupportedShell':
     case 'unsupportedRemoteShell':
       return 'unsupportedShell';
+    case 'nativeResourcesUnavailable':
+      return 'resourcesUnavailable';
     case 'nativeCapabilityMissing':
     case 'nativeProfileMismatch':
       return 'capabilityUnavailable';

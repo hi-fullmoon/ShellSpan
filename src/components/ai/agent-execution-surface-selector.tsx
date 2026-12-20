@@ -72,6 +72,7 @@ const UNAVAILABLE_REASON_DESCRIPTION: Record<TerminalIntegrationUnavailableKind,
   startupTimedOut: 'agent.executionSurface.v1.nativeSshStartupTimedOut',
   controlClosed: 'agent.executionSurface.v1.controlChannelClosedDescription',
   unsupportedShell: 'agent.executionSurface.v1.unsupportedShellDescription',
+  resourcesUnavailable: 'agent.executionSurface.v1.nativeResourcesUnavailableDescription',
   capabilityUnavailable: 'agent.executionSurface.v1.nativeCapabilityUnavailableDescription',
 };
 

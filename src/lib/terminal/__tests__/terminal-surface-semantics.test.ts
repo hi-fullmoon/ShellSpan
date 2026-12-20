@@ -78,6 +78,7 @@ describe('terminal surface semantics', () => {
     expect(terminalIntegrationUnavailableKind('controlChannelClosed')).toBe('controlClosed');
     expect(terminalIntegrationUnavailableKind('unsupportedShell')).toBe('unsupportedShell');
     expect(terminalIntegrationUnavailableKind('unsupportedRemoteShell')).toBe('unsupportedShell');
+    expect(terminalIntegrationUnavailableKind('nativeResourcesUnavailable')).toBe('resourcesUnavailable');
     expect(terminalIntegrationUnavailableKind('nativeCapabilityMissing')).toBe('capabilityUnavailable');
     expect(terminalIntegrationUnavailableKind('nativeProfileMismatch')).toBe('capabilityUnavailable');
     expect(terminalIntegrationUnavailableKind('remoteBoundTerminalDisabled')).toBeNull();

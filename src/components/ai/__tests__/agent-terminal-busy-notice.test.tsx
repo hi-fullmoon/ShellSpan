@@ -330,5 +330,21 @@ describe('terminal busy feedback', () => {
       onSwitchDirect={() => undefined}
     />);
     expect(screen.getByRole('status')).toHaveTextContent(t('agent.executionSurface.v1.nativeCapabilityUnavailableDescription'));
+
+    rerender(<AgentTerminalBusyNotice
+      disabled={false}
+      state="unavailable"
+      integrationReason="nativeResourcesUnavailable"
+      onSwitchDirect={() => undefined}
+    />);
+    expect(screen.getByRole('status')).toHaveTextContent(t('agent.executionSurface.v1.nativeResourcesUnavailableDescription'));
+
+    rerender(<AgentTerminalBusyNotice
+      disabled
+      state="unavailable"
+      integrationReason="nativeResourcesUnavailable"
+      onStopAndSwitchDirect={() => undefined}
+    />);
+    expect(screen.getByRole('status')).toHaveTextContent(t('agent.executionSurface.v1.nativeResourcesUnavailableRunningDescription'));
   });
 });
