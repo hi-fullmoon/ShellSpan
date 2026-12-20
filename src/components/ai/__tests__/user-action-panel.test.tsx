@@ -261,4 +261,36 @@ describe('user operation within the existing question card', () => {
     await user.click(trigger);
     expect(screen.getByText(detail, { exact: true })).toBeVisible();
   });
+
+  it('keeps composer panel copy selectable while excluding buttons, sr-only labels, language tags, and diff gutters', () => {
+    const questionsCss = readFileSync('src/components/ai/styles/questions.css', 'utf8');
+    const transcriptCss = readFileSync('src/components/ai/styles/transcript.css', 'utf8');
+    const textSelectMatch = questionsCss.match(/([^{}]+)\{\s*user-select:\s*text;\s*-webkit-user-select:\s*text;\s*\}/);
+    const noneSelectMatch = questionsCss.match(/([^{}]+)\{\s*user-select:\s*none;\s*-webkit-user-select:\s*none;\s*\}/);
+    expect(textSelectMatch).not.toBeNull();
+    expect(noneSelectMatch).not.toBeNull();
+    for (const selector of [
+      '.ai-question-panel-title',
+      '.ai-question-panel-content',
+      ".ai-approval-panel [data-slot='card-content']",
+      ".ai-skill-proposal-panel [data-slot='card-content']",
+      "[data-slot='ai-skill-proposal-preview-pane']",
+      '.ai-selectable-content',
+    ]) {
+      expect(textSelectMatch![1]).toContain(selector);
+    }
+    for (const excluded of [
+      'button',
+      '.sr-only',
+      '.ai-code-block-language',
+      '.ai-diff-line-number',
+      '.ai-diff-fold-gutter',
+      '.ai-read-line-number',
+    ]) {
+      expect(noneSelectMatch![1]).toContain(excluded);
+    }
+    expect(transcriptCss).toMatch(
+      /\.ai-code-block-language,\s*\.ai-code-block-language \*\s*\{\s*user-select:\s*none;\s*-webkit-user-select:\s*none;\s*\}/,
+    );
+  });
 });

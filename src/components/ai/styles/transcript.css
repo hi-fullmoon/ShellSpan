@@ -329,6 +329,12 @@
   color: var(--ai-text-secondary);
 }
 
+.ai-code-block-language,
+.ai-code-block-language * {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 .ai-code-block-copy {
   border: 0;
   background: transparent;

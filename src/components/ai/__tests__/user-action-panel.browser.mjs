@@ -190,6 +190,26 @@ try {
             if (engine === chromium) assert.equal((await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n'), source.replace(/\n$/, ''));
             assert.equal(await page.locator('[data-sonner-toast]').count(), 0);
           }
+          const selectionRules = await page.evaluate(() => {
+            const readSelect = selector => {
+              const element = document.querySelector(selector);
+              if (!element) return null;
+              const style = getComputedStyle(element);
+              return style.userSelect || style.webkitUserSelect;
+            };
+            return {
+              content: readSelect('.ai-question-panel-content'),
+              command: readSelect('.ai-question-panel-content pre code'),
+              copyButton: readSelect('.ai-question-panel-content button'),
+              languageBadge: readSelect('.ai-question-panel-content .ai-code-block-language span'),
+              footerButton: readSelect('.ai-question-panel-footer button'),
+            };
+          });
+          assert.equal(selectionRules.content, 'text', JSON.stringify(selectionRules));
+          assert.equal(selectionRules.command, 'text', JSON.stringify(selectionRules));
+          assert.equal(selectionRules.copyButton, 'none', JSON.stringify(selectionRules));
+          if (selectionRules.languageBadge !== null) assert.equal(selectionRules.languageBadge, 'none', JSON.stringify(selectionRules));
+          assert.equal(selectionRules.footerButton, 'none', JSON.stringify(selectionRules));
           assert.deepEqual(errors, []);
           checks++;
           await page.close();

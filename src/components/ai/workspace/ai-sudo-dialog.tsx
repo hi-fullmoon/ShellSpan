@@ -99,7 +99,7 @@ export function AiSudoDialog({ request, queueCount = 1, onRespond }: {
         />
         <CompactDialogBody>
           <pre
-            className="m-0 max-h-48 min-w-0 max-w-full overflow-auto rounded-md bg-muted/60 px-3.5 py-2 font-mono text-xs leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]"
+            className="ai-selectable-content m-0 max-h-48 min-w-0 max-w-full overflow-auto rounded-md bg-muted/60 px-3.5 py-2 font-mono text-xs leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]"
             tabIndex={0}
           >
             <code>{`sudo -- ${request.command}`}</code>

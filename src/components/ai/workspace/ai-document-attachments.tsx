@@ -116,7 +116,7 @@ export function AiDocumentAttachments({ documents, pending = [], onRemove, onCan
           <DialogDescription>{t('ai.workspace.documents.previewHint')}</DialogDescription>
         </DialogHeader>
         <ScrollArea className="min-h-0 flex-1">
-          <pre className="whitespace-pre-wrap break-words px-4 pb-4 text-sm">{document.text}</pre>
+          <pre className="ai-selectable-content whitespace-pre-wrap break-words px-4 pb-4 text-sm">{document.text}</pre>
         </ScrollArea>
       </DialogContent>
     </Dialog>;

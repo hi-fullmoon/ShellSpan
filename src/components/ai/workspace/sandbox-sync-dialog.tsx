@@ -398,7 +398,7 @@ export function SandboxSyncDialog({
                           {t('ai.sandboxSync.previewTruncated')}
                         </p>
                       )}
-                      <pre className="whitespace-pre-wrap break-all">
+                      <pre className="ai-selectable-content whitespace-pre-wrap break-all">
                         {preview.unifiedDiff.split('\n').map((line, idx) => {
                           const tone = line.startsWith('+') && !line.startsWith('+++')
                             ? 'bg-app-success/10 text-app-success'

@@ -350,6 +350,56 @@
   color: var(--ai-text-secondary);
 }
 
+:is(
+  .ai-question-panel-title,
+  .ai-question-panel-content,
+  .ai-approval-panel-title,
+  .ai-approval-panel-header [data-slot='card-description'],
+  .ai-approval-panel [data-slot='card-content'],
+  .ai-skill-proposal-panel-header [data-slot='card-description'] code,
+  .ai-skill-proposal-panel [data-slot='card-content'],
+  [data-slot='ai-skill-proposal-preview-pane'],
+  .ai-selectable-content
+),
+:is(
+  .ai-question-panel-title,
+  .ai-question-panel-content,
+  .ai-approval-panel-title,
+  .ai-approval-panel-header [data-slot='card-description'],
+  .ai-approval-panel [data-slot='card-content'],
+  .ai-skill-proposal-panel-header [data-slot='card-description'] code,
+  .ai-skill-proposal-panel [data-slot='card-content'],
+  [data-slot='ai-skill-proposal-preview-pane'],
+  .ai-selectable-content
+) * {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+:is(
+  .ai-question-panel-title,
+  .ai-question-panel-content,
+  .ai-approval-panel-title,
+  .ai-approval-panel-header [data-slot='card-description'],
+  .ai-approval-panel [data-slot='card-content'],
+  .ai-skill-proposal-panel [data-slot='card-content'],
+  [data-slot='ai-skill-proposal-preview-pane'],
+  .ai-selectable-content
+) :is(
+  button,
+  button *,
+  .sr-only,
+  .sr-only *,
+  .ai-code-block-language,
+  .ai-code-block-language *,
+  .ai-diff-line-number,
+  .ai-diff-fold-gutter,
+  .ai-read-line-number
+) {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 .ai-question-panel-content .ai-markdown-code-block .ai-code-block-pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
