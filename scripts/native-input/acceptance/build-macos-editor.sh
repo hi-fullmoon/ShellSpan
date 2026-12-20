@@ -4,12 +4,19 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 
 # The private Zsh main/Core digests were recorded with Xcode 27.2 and the 27.2 SDK.
-for developer in /Applications/Xcode_27.2.app/Contents/Developer /Applications/Xcode_27.2.0.app/Contents/Developer; do
-  if [[ -d "$developer" ]]; then
-    export DEVELOPER_DIR="$developer"
-    break
+if [[ -z "${DEVELOPER_DIR:-}" ]]; then
+  for developer in /Applications/Xcode_27.2.app/Contents/Developer /Applications/Xcode_27.2.0.app/Contents/Developer; do
+    if [[ -d "$developer" ]]; then
+      export DEVELOPER_DIR="$developer"
+      break
+    fi
+  done
+  if [[ -z "${DEVELOPER_DIR:-}" ]] &&
+    [[ "$(xcrun --show-sdk-version 2>/dev/null || true)" != 27.2 ]] &&
+    [[ -r /Library/Developer/CommandLineTools/SDKs/MacOSX27.2.sdk/SDKSettings.json ]]; then
+    export DEVELOPER_DIR=/Library/Developer/CommandLineTools
   fi
-done
+fi
 
 if [[ -z "${SDKROOT:-}" ]]; then
   for sdk in /Library/Developer/CommandLineTools/SDKs/MacOSX27.2.sdk \
@@ -30,6 +37,6 @@ if [[ -z "${SDKROOT:-}" || ! -r "$SDKROOT/SDKSettings.json" ]] ||
 fi
 export SDKROOT
 
-xcodebuild -version
+xcodebuild -version 2>/dev/null || cc --version
 printf 'SDKROOT=%s\n' "$SDKROOT"
 node scripts/native-input/acceptance/build.mjs --build-scoped-core

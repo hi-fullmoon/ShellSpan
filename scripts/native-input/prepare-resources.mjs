@@ -51,7 +51,7 @@ if(hostBashTarget&&!validationOnly&&!values['no-build'])await run('python3',['-B
 if(!values['no-build']&&editorTarget&&(validationOnly?validationTargets.includes(editorTarget):productionProfilesFor(editorTarget).length>0)){
   if(editorTarget===linuxEditorTarget)await run('sh',['scripts/native-input/acceptance/linux-build.sh']);
   else if(editorTarget==='windows-x64')await run(process.execPath,['scripts/native-input/acceptance/build-windows.mjs']);
-  else await run(process.execPath,['scripts/native-input/acceptance/build.mjs','--build-scoped-core']);
+  else await run('bash',['scripts/native-input/acceptance/build-macos-editor.sh']);
 }
 if(!validationOnly&&values['with-ssh']&&!values['no-build']){
   const args=['run','--rm','-e','SHELLSPAN_NATIVE_BUILD_ROOT','-v',`${root}:/work`];
