@@ -906,6 +906,7 @@ fn execute_transfer_file(
                 &remote_destination,
                 &bytes,
                 existing.as_deref().map(sha256_hex).as_deref(),
+                false,
                 None,
                 operation,
             ) {
@@ -2080,7 +2081,11 @@ fn read_write_destination(
             let connected = operation.connect(target, database, credentials, known_hosts_path)?;
             let sftp = connected.sftp();
             let root = resolve_remote_root(&sftp, root)?;
-            let path = resolve_remote_path(&sftp, &root, requested_path, true)?;
+            let (path, exists) =
+                resolve_remote_path_with_options(&sftp, &root, requested_path, true, true)?;
+            if !exists {
+                return Ok((path, None, CheckpointOriginalMetadataNative::default()));
+            }
             let metadata = match sftp.lstat(Path::new(&path)) {
                 Ok(stat) => CheckpointOriginalMetadataNative {
                     permissions: stat.perm,
@@ -2213,13 +2218,21 @@ fn write_target_file(
             let connected = operation.connect(target, database, credentials, known_hosts_path)?;
             let sftp = connected.sftp();
             let root = resolve_remote_root(&sftp, root)?;
-            let path = resolve_remote_path(&sftp, &root, requested_path, true)?;
+            let allow_create_parents = create_missing_parents && expected_before.is_none();
+            let (path, _) = resolve_remote_path_with_options(
+                &sftp,
+                &root,
+                requested_path,
+                true,
+                allow_create_parents,
+            )?;
             write_remote_atomic(
                 &sftp,
                 &root,
                 &path,
                 content,
                 expected_before,
+                allow_create_parents,
                 override_permissions,
                 operation,
             )
@@ -3117,12 +3130,43 @@ pub(super) fn resolve_remote_root(sftp: &AgentSftp<'_>, root: &str) -> Result<St
     Ok(canonical)
 }
 
+trait RemotePathOps {
+    fn lstat_path(&self, path: &Path) -> Result<ssh2::FileStat, ssh2::Error>;
+    fn realpath_path(&self, path: &Path) -> Result<PathBuf, ssh2::Error>;
+    fn mkdir_path(&self, path: &Path, mode: u32) -> Result<(), ssh2::Error>;
+}
+
+impl RemotePathOps for AgentSftp<'_> {
+    fn lstat_path(&self, path: &Path) -> Result<ssh2::FileStat, ssh2::Error> {
+        self.lstat(path)
+    }
+
+    fn realpath_path(&self, path: &Path) -> Result<PathBuf, ssh2::Error> {
+        self.realpath(path)
+    }
+
+    fn mkdir_path(&self, path: &Path, mode: u32) -> Result<(), ssh2::Error> {
+        self.mkdir(path, mode)
+    }
+}
+
 pub(super) fn resolve_remote_path(
     sftp: &AgentSftp<'_>,
     root: &str,
     requested: &str,
     allow_missing_leaf: bool,
 ) -> Result<String, String> {
+    resolve_remote_path_with_options(sftp, root, requested, allow_missing_leaf, false)
+        .map(|(path, _)| path)
+}
+
+fn resolve_remote_path_with_options<S: RemotePathOps>(
+    sftp: &S,
+    root: &str,
+    requested: &str,
+    allow_missing_leaf: bool,
+    allow_missing_parents: bool,
+) -> Result<(String, bool), String> {
     if requested.contains('\\') {
         return Err("Remote paths must use POSIX separators".into());
     }
@@ -3146,6 +3190,8 @@ pub(super) fn resolve_remote_path(
     if current.is_empty() {
         current.push('/');
     }
+    let mut deepest_existing = current.clone();
+    let mut missing_started = false;
     for (index, component) in components.iter().enumerate() {
         if current == "/" {
             current.push_str(component);
@@ -3153,29 +3199,124 @@ pub(super) fn resolve_remote_path(
             current.push('/');
             current.push_str(component);
         }
-        match sftp.lstat(Path::new(&current)) {
+        if missing_started {
+            continue;
+        }
+        let is_leaf = index + 1 == components.len();
+        match sftp.lstat_path(Path::new(&current)) {
             Ok(stat) if remote_kind(stat.perm) == "symlink" => {
                 return Err("Remote symlink traversal is denied".into())
             }
-            Ok(_) => {}
+            Ok(stat) if !is_leaf && remote_kind(stat.perm) != "directory" => {
+                return Err("Remote destination parent is not a directory".into())
+            }
+            Ok(_) => {
+                deepest_existing = current.clone();
+            }
+            Err(error) if is_sftp_missing(&error) && is_leaf && allow_missing_leaf => {
+                missing_started = true;
+            }
             Err(error)
-                if allow_missing_leaf
-                    && index + 1 == components.len()
-                    && is_sftp_missing(&error) => {}
+                if is_sftp_missing(&error)
+                    && !is_leaf
+                    && allow_missing_leaf
+                    && allow_missing_parents =>
+            {
+                missing_started = true;
+            }
+            Err(error) if is_sftp_missing(&error) && !is_leaf => {
+                return Err(format!("Remote parent directory does not exist: {current}"));
+            }
             Err(error) => return Err(format!("Failed to revalidate remote path: {error}")),
         }
     }
-    if !allow_missing_leaf || sftp.lstat(Path::new(&candidate)).is_ok() {
+    if !missing_started || deepest_existing != root {
         let canonical = slash_path(
             &sftp
-                .realpath(Path::new(&candidate))
+                .realpath_path(Path::new(&deepest_existing))
                 .map_err(|error| format!("Failed to canonicalize remote path: {error}"))?,
         );
-        if canonical != candidate || !remote_path_within(root, &canonical) {
+        if canonical != deepest_existing || !remote_path_within(root, &canonical) {
             return Err("Remote path identity drifted or escaped its root".into());
         }
     }
-    Ok(candidate)
+    Ok((candidate, !missing_started))
+}
+
+fn ensure_remote_parent_dirs<S: RemotePathOps>(
+    sftp: &S,
+    root: &str,
+    parent: &str,
+    operation: &FileOperationGuardNative,
+) -> Result<(), String> {
+    if !remote_path_within(root, parent) {
+        return Err("Remote destination escapes the frozen root".into());
+    }
+    let relative = parent
+        .strip_prefix(root)
+        .unwrap_or_default()
+        .trim_start_matches('/');
+    let mut current = root.trim_end_matches('/').to_string();
+    if current.is_empty() {
+        current.push('/');
+    }
+    for component in relative
+        .split('/')
+        .filter(|component| !component.is_empty())
+    {
+        if component == "." {
+            continue;
+        }
+        if component == ".." {
+            return Err("Remote path traversal is denied".into());
+        }
+        operation.ensure_active()?;
+        if current == "/" {
+            current.push_str(component);
+        } else {
+            current.push('/');
+            current.push_str(component);
+        }
+        match sftp.lstat_path(Path::new(&current)) {
+            Ok(stat) if remote_kind(stat.perm) == "symlink" => {
+                return Err("Remote symlink traversal is denied".into());
+            }
+            Ok(stat) if remote_kind(stat.perm) != "directory" => {
+                return Err("Remote destination parent is not a directory".into());
+            }
+            Ok(_) => {}
+            Err(error) if is_sftp_missing(&error) => {
+                if let Err(create_error) = sftp.mkdir_path(Path::new(&current), 0o755) {
+                    match sftp.lstat_path(Path::new(&current)) {
+                        Ok(stat) if remote_kind(stat.perm) == "symlink" => {
+                            return Err("Remote symlink traversal is denied".into());
+                        }
+                        Ok(stat) if remote_kind(stat.perm) == "directory" => {}
+                        Ok(_) => {
+                            return Err("Remote destination parent is not a directory".into());
+                        }
+                        Err(_) => {
+                            return Err(format!(
+                                "Failed to create remote destination directory {current}: {create_error}"
+                            ));
+                        }
+                    }
+                } else {
+                    let stat = sftp.lstat_path(Path::new(&current)).map_err(|error| {
+                        format!("Failed to revalidate remote destination directory: {error}")
+                    })?;
+                    if remote_kind(stat.perm) == "symlink" {
+                        return Err("Remote symlink traversal is denied".into());
+                    }
+                    if remote_kind(stat.perm) != "directory" {
+                        return Err("Remote destination parent is not a directory".into());
+                    }
+                }
+            }
+            Err(error) => return Err(format!("Failed to revalidate remote path: {error}")),
+        }
+    }
+    Ok(())
 }
 
 fn normalize_remote_absolute(path: &str) -> Result<String, String> {
@@ -3265,6 +3406,7 @@ fn write_remote_atomic(
     destination: &str,
     content: &[u8],
     expected_before: Option<&str>,
+    create_missing_parents: bool,
     override_permissions: Option<u32>,
     operation: &FileOperationGuardNative,
 ) -> Result<(), String> {
@@ -3273,6 +3415,9 @@ fn write_remote_atomic(
         .rsplit_once('/')
         .map(|(parent, _)| if parent.is_empty() { "/" } else { parent })
         .ok_or_else(|| "Remote destination has no parent".to_string())?;
+    if create_missing_parents && expected_before.is_none() {
+        ensure_remote_parent_dirs(sftp, root, parent, operation)?;
+    }
     let parent = resolve_remote_path(sftp, root, parent, false)?;
     let existing_permissions = sftp
         .lstat(Path::new(destination))
@@ -6133,5 +6278,199 @@ mod tests {
             .find(|c| c.target_path == conflict_str)
             .unwrap();
         assert!(conflicted.has_conflict);
+    }
+
+    #[test]
+    fn remote_write_resolves_and_creates_missing_parent_directories_safely() {
+        use std::collections::BTreeMap;
+        use std::sync::Mutex;
+
+        struct FakeRemoteFs {
+            entries: Mutex<BTreeMap<String, u32>>,
+            concurrent_mkdir_race: Option<String>,
+        }
+
+        impl FakeRemoteFs {
+            fn stat(perm: u32) -> ssh2::FileStat {
+                ssh2::FileStat {
+                    size: Some(0),
+                    uid: Some(0),
+                    gid: Some(0),
+                    perm: Some(perm),
+                    atime: None,
+                    mtime: None,
+                }
+            }
+        }
+
+        impl RemotePathOps for FakeRemoteFs {
+            fn lstat_path(&self, path: &Path) -> Result<ssh2::FileStat, ssh2::Error> {
+                let key = slash_path(path);
+                let entries = self.entries.lock().unwrap();
+                entries
+                    .get(&key)
+                    .copied()
+                    .map(Self::stat)
+                    .ok_or_else(|| ssh2::Error::new(ssh2::ErrorCode::SFTP(2), "no such file"))
+            }
+
+            fn realpath_path(&self, path: &Path) -> Result<PathBuf, ssh2::Error> {
+                let key = slash_path(path);
+                let entries = self.entries.lock().unwrap();
+                if entries.contains_key(&key) {
+                    Ok(PathBuf::from(key))
+                } else {
+                    Err(ssh2::Error::new(ssh2::ErrorCode::SFTP(2), "no such file"))
+                }
+            }
+
+            fn mkdir_path(&self, path: &Path, mode: u32) -> Result<(), ssh2::Error> {
+                let key = slash_path(path);
+                let mut entries = self.entries.lock().unwrap();
+                if self.concurrent_mkdir_race.as_deref() == Some(key.as_str()) {
+                    entries.insert(key, 0o040000 | (mode & 0o777));
+                    return Err(ssh2::Error::new(ssh2::ErrorCode::SFTP(4), "failure"));
+                }
+                let parent = key
+                    .rsplit_once('/')
+                    .map(|(p, _)| if p.is_empty() { "/" } else { p })
+                    .unwrap_or("/");
+                if !entries
+                    .get(parent)
+                    .is_some_and(|perm| remote_kind(Some(*perm)) == "directory")
+                {
+                    return Err(ssh2::Error::new(ssh2::ErrorCode::SFTP(2), "no such file"));
+                }
+                entries.insert(key, 0o040000 | (mode & 0o777));
+                Ok(())
+            }
+        }
+
+        let mut initial = BTreeMap::new();
+        initial.insert("/".into(), 0o040755);
+        initial.insert("/root".into(), 0o040700);
+        initial.insert("/root/apps".into(), 0o040755);
+        initial.insert("/root/link".into(), 0o120777);
+        initial.insert("/root/file.txt".into(), 0o100644);
+        let sftp = FakeRemoteFs {
+            entries: Mutex::new(initial),
+            concurrent_mkdir_race: Some("/root/apps/nebula/assets".into()),
+        };
+
+        // Preview / write path resolution accepts missing nested parents for both absolute and relative paths.
+        assert_eq!(
+            resolve_remote_path_with_options(
+                &sftp,
+                "/root",
+                "/root/apps/nebula/assets/index.html",
+                true,
+                true,
+            )
+            .unwrap(),
+            ("/root/apps/nebula/assets/index.html".into(), false)
+        );
+        assert_eq!(
+            resolve_remote_path_with_options(
+                &sftp,
+                "/root",
+                "apps/nebula/assets/index.html",
+                true,
+                true,
+            )
+            .unwrap(),
+            ("/root/apps/nebula/assets/index.html".into(), false)
+        );
+        // Preview must not create directories on disk.
+        assert!(!sftp
+            .entries
+            .lock()
+            .unwrap()
+            .contains_key("/root/apps/nebula"));
+
+        // Non-write operations (allow_missing_parents=false) report a clear missing-parent error.
+        let missing_parent_err = resolve_remote_path_with_options(
+            &sftp,
+            "/root",
+            "/root/apps/nebula/index.html",
+            true,
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(
+            missing_parent_err,
+            "Remote parent directory does not exist: /root/apps/nebula"
+        );
+
+        // Symlink ancestor, file ancestor, and root escape remain denied even with allow_missing_parents=true.
+        assert_eq!(
+            resolve_remote_path_with_options(&sftp, "/root", "link/nebula/index.html", true, true)
+                .unwrap_err(),
+            "Remote symlink traversal is denied"
+        );
+        assert_eq!(
+            resolve_remote_path_with_options(
+                &sftp,
+                "/root",
+                "file.txt/nebula/index.html",
+                true,
+                true,
+            )
+            .unwrap_err(),
+            "Remote destination parent is not a directory"
+        );
+        assert_eq!(
+            resolve_remote_path_with_options(&sftp, "/root", "/etc/nebula/index.html", true, true)
+                .unwrap_err(),
+            "Remote path escapes the frozen root"
+        );
+
+        // ensure_remote_parent_dirs creates nested dirs (and tolerates concurrent mkdir race).
+        let operations = FileOperationRegistryNative::default();
+        let operation = operations
+            .begin("task-remote-mkdir", "call-remote-mkdir")
+            .unwrap();
+        ensure_remote_parent_dirs(&sftp, "/root", "/root/apps/nebula/assets", &operation).unwrap();
+        assert!(sftp
+            .entries
+            .lock()
+            .unwrap()
+            .contains_key("/root/apps/nebula"));
+        assert!(sftp
+            .entries
+            .lock()
+            .unwrap()
+            .contains_key("/root/apps/nebula/assets"));
+
+        // Re-resolving strictly after directory creation succeeds and reports exists=true.
+        assert_eq!(
+            resolve_remote_path_with_options(
+                &sftp,
+                "/root",
+                "/root/apps/nebula/assets",
+                false,
+                false,
+            )
+            .unwrap(),
+            ("/root/apps/nebula/assets".into(), true)
+        );
+
+        // ensure_remote_parent_dirs still rejects symlink/file ancestors, traversal, and root escapes.
+        assert_eq!(
+            ensure_remote_parent_dirs(&sftp, "/root", "/root/link/sub", &operation).unwrap_err(),
+            "Remote symlink traversal is denied"
+        );
+        assert_eq!(
+            ensure_remote_parent_dirs(&sftp, "/root", "/root/file.txt/sub", &operation)
+                .unwrap_err(),
+            "Remote destination parent is not a directory"
+        );
+        assert_eq!(
+            ensure_remote_parent_dirs(&sftp, "/root", "/root/apps/../etc", &operation).unwrap_err(),
+            "Remote path traversal is denied"
+        );
+        assert_eq!(
+            ensure_remote_parent_dirs(&sftp, "/root", "/etc/nebula", &operation).unwrap_err(),
+            "Remote destination escapes the frozen root"
+        );
     }
 }

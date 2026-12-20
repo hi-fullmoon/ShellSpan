@@ -272,7 +272,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "write_file".into(),
-            description: "Atomically create/replace UTF-8 up to 128 KiB (instead of cat, echo, heredocs); creates missing parent dirs inside frozen local workspace. Omit precondition (or use {mustNotExist:true}) for new files — existing files are never overwritten without a digest. Replace: read_file first, {sha256:<digest>}. Never combine these fields or add null fields. If asked to create a new file and it already exists, do not overwrite or truncate it without explicit user confirmation. Prefer edit_file or apply_patch for existing files. Rejects protected system trees.".into(),
+            description: "Atomically create/replace UTF-8 up to 128 KiB (instead of cat, echo, heredocs); creates missing parent dirs inside frozen workspace. Omit precondition (or use {mustNotExist:true}) for new files — existing files are never overwritten without a digest. Replace: read_file first, {sha256:<digest>}. Never combine these fields or add null fields. If asked to create a new file and it already exists, do not overwrite or truncate it without explicit user confirmation. Prefer edit_file or apply_patch for existing files. Rejects protected system trees.".into(),
             input_schema: object_schema(
                 &["path", "content"],
                 json!({

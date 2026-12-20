@@ -299,6 +299,17 @@ impl SandboxSftp {
     fn unlink(&self, path: &Path) -> Result<(), Error> {
         self.wait(self.sftp.remove(path_string(path)?)).map(|_| ())
     }
+
+    fn mkdir(&self, path: &Path, mode: u32) -> Result<(), Error> {
+        self.wait(self.sftp.mkdir(
+            path_string(path)?,
+            FileAttributes {
+                permissions: Some(mode & 0o777),
+                ..Default::default()
+            },
+        ))
+        .map(|_| ())
+    }
 }
 
 impl Drop for SandboxSftp {
@@ -625,6 +636,12 @@ impl AgentSftp<'_> {
         match self {
             Self::Host(s) => s.unlink(p),
             Self::Sandbox(s) => s.unlink(p),
+        }
+    }
+    pub(crate) fn mkdir(&self, p: &Path, mode: u32) -> Result<(), Error> {
+        match self {
+            Self::Host(s) => s.mkdir(p, (mode & 0o777) as i32),
+            Self::Sandbox(s) => s.mkdir(p, mode),
         }
     }
     pub(crate) fn setstat(&self, p: &Path, stat: FileStat) -> Result<(), Error> {
