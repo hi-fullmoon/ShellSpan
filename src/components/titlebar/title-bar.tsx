@@ -16,23 +16,34 @@ function RightSidebarToggleIcon({ open }: { readonly open: boolean }): React.Rea
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.75}
+      strokeWidth={1.8}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
       data-slot="sidebar-toggle-icon"
       data-open={open ? 'true' : 'false'}
     >
-      <rect x="3" y="3.5" width="18" height="17" rx="3" />
-      {open && (
-        <path
-          d="M15 3.5h3a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3h-3z"
+      <rect x="2.5" y="3" width="19" height="18" rx="4" />
+      {open ? (
+        <rect
+          x="14"
+          y="6"
+          width="4.5"
+          height="12"
+          rx="1.5"
           fill="currentColor"
           stroke="none"
           data-slot="sidebar-toggle-fill"
         />
+      ) : (
+        <line
+          x1="17.6"
+          y1="6.9"
+          x2="17.6"
+          y2="17.1"
+          data-slot="sidebar-toggle-line"
+        />
       )}
-      <path d="M15 3.5v17" />
     </svg>
   );
 }

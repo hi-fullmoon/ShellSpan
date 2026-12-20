@@ -74,10 +74,11 @@ describe('TitleBar', () => {
 
     expect(terminalNav.querySelector('.lucide-square-terminal')).toBeInTheDocument();
     expect(agentToggle.querySelector('.lucide-square-terminal')).not.toBeInTheDocument();
-    expect(agentToggle).toHaveClass('text-app-text-soft', 'hover:text-app-text-soft');
+    expect(agentToggle).toHaveClass('[&_svg]:size-4', 'text-app-text-soft', 'hover:text-app-text-soft');
 
     const icon = agentToggle.querySelector('[data-slot="sidebar-toggle-icon"]');
     expect(icon).toHaveAttribute('data-open', 'false');
+    expect(agentToggle.querySelector('[data-slot="sidebar-toggle-line"]')).toBeInTheDocument();
     expect(agentToggle.querySelector('[data-slot="sidebar-toggle-fill"]')).not.toBeInTheDocument();
 
     await user.hover(agentToggle);
@@ -91,6 +92,7 @@ describe('TitleBar', () => {
 
     expect(agentToggle).toHaveAttribute('aria-pressed', 'true');
     expect(agentToggle.querySelector('[data-slot="sidebar-toggle-icon"]')).toHaveAttribute('data-open', 'true');
+    expect(agentToggle.querySelector('[data-slot="sidebar-toggle-line"]')).not.toBeInTheDocument();
     expect(agentToggle.querySelector('[data-slot="sidebar-toggle-fill"]')).toBeInTheDocument();
   });
 
@@ -107,6 +109,7 @@ describe('TitleBar', () => {
     const askToggle = screen.getByRole('button', { name: 'ai.workbench.toggle' });
 
     expect(askToggle.querySelector('[data-slot="sidebar-toggle-icon"]')).toHaveAttribute('data-open', 'false');
+    expect(askToggle.querySelector('[data-slot="sidebar-toggle-line"]')).toBeInTheDocument();
     expect(askToggle.querySelector('[data-slot="sidebar-toggle-fill"]')).not.toBeInTheDocument();
 
     await user.hover(askToggle);
@@ -120,6 +123,7 @@ describe('TitleBar', () => {
 
     expect(askToggle).toHaveAttribute('aria-pressed', 'true');
     expect(askToggle.querySelector('[data-slot="sidebar-toggle-icon"]')).toHaveAttribute('data-open', 'true');
+    expect(askToggle.querySelector('[data-slot="sidebar-toggle-line"]')).not.toBeInTheDocument();
     expect(askToggle.querySelector('[data-slot="sidebar-toggle-fill"]')).toBeInTheDocument();
   });
 });
