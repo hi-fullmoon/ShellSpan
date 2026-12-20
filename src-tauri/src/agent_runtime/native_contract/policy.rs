@@ -473,35 +473,53 @@ fn decode_arguments<T: DeserializeOwned>(value: &serde_json::Value) -> Result<T,
     serde_json::from_value(value.clone()).map_err(|error| error.to_string())
 }
 
-const WRITE_FILE_PRECONDITION_ERROR: &str = "write_file precondition must be exactly {\"mustNotExist\":true} for a new file or {\"sha256\":\"<64 lowercase hex characters>\"} for an existing file; use one form with no extra fields. No file was changed. Do not retry unchanged arguments.";
+const WRITE_FILE_PRECONDITION_ERROR: &str = "write_file precondition is optional for new files (defaults to {\"mustNotExist\":true}); when provided it must be exactly {\"mustNotExist\":true} for a new file or {\"sha256\":\"<64 lowercase hex characters>\"} for an existing file with no extra fields. No file was changed. Do not retry unchanged arguments.";
 
 pub(crate) fn decode_write_file_arguments_native(
     arguments: &serde_json::Value,
 ) -> Result<WriteFileArgumentsNative, String> {
-    let precondition = match arguments.get("precondition") {
-        None => {
-            return Err(format!(
-                "Missing required argument precondition. {WRITE_FILE_PRECONDITION_ERROR}"
-            ));
+    let mut normalized = arguments.clone();
+    match arguments.get("precondition") {
+        None | Some(serde_json::Value::Null) => {
+            if let Some(obj) = normalized.as_object_mut() {
+                obj.remove("precondition");
+            }
         }
-        Some(value) => value.as_object().ok_or(WRITE_FILE_PRECONDITION_ERROR)?,
-    };
-    if precondition.len() == 1
-        && precondition
-            .get("mustNotExist")
-            .is_some_and(serde_json::Value::is_string)
-    {
-        return Err(format!("precondition.mustNotExist has type string; expected JSON boolean true (without quotes). Resend with precondition: {{\"mustNotExist\":true}}. {WRITE_FILE_PRECONDITION_ERROR}"));
+        Some(value) => {
+            let precondition = value.as_object().ok_or(WRITE_FILE_PRECONDITION_ERROR)?;
+            if precondition.len() == 1 {
+                if let Some(raw) = precondition
+                    .get("mustNotExist")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    if raw == "true" {
+                        if let Some(obj) = normalized.as_object_mut() {
+                            obj.insert(
+                                "precondition".into(),
+                                serde_json::json!({ "mustNotExist": true }),
+                            );
+                        }
+                    } else {
+                        return Err(format!(
+                            "precondition.mustNotExist has type string; expected JSON boolean true (without quotes) or omit precondition for a new file. {WRITE_FILE_PRECONDITION_ERROR}"
+                        ));
+                    }
+                } else if precondition.get("mustNotExist") == Some(&serde_json::Value::Bool(true))
+                    || precondition
+                        .get("sha256")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some()
+                {
+                    // Explicit creation or digest precondition.
+                } else {
+                    return Err(WRITE_FILE_PRECONDITION_ERROR.into());
+                }
+            } else {
+                return Err(WRITE_FILE_PRECONDITION_ERROR.into());
+            }
+        }
     }
-    match precondition.len() {
-        1 if precondition.get("mustNotExist") == Some(&serde_json::Value::Bool(true)) => {}
-        1 if precondition
-            .get("sha256")
-            .and_then(serde_json::Value::as_str)
-            .is_some() => {}
-        _ => return Err(WRITE_FILE_PRECONDITION_ERROR.into()),
-    }
-    decode_arguments::<WriteFileArgumentsNative>(arguments)
+    decode_arguments::<WriteFileArgumentsNative>(&normalized)
         .map_err(|error| format!("invalid write_file arguments: {error}"))
 }
 
@@ -1166,14 +1184,31 @@ mod tests {
     }
 
     #[test]
-    fn write_file_precondition_errors_explain_both_valid_forms_without_file_content() {
+    fn write_file_precondition_defaults_safely_and_rejects_malformed_forms_without_file_content() {
+        for arguments in [
+            json!({ "path": "page.html", "content": "private file content" }),
+            json!({ "path": "page.html", "content": "private file content", "precondition": null }),
+            json!({ "path": "page.html", "content": "private file content", "precondition": { "mustNotExist": "true" } }),
+        ] {
+            let decoded = decode_write_file_arguments_native(&arguments).unwrap();
+            assert_eq!(
+                decoded.precondition,
+                WriteFilePreconditionNative::MustNotExist(
+                    crate::agent_runtime::WriteFileAbsentPreconditionNative {
+                        must_not_exist: true
+                    }
+                )
+            );
+            assert!(validate_tool_arguments_native("write_file", &arguments).is_ok());
+        }
         for precondition in [
-            json!(null),
             json!({}),
             json!({ "must_not_exist": true }),
             json!({ "mustNotExist": false }),
             json!({ "mustNotExist": true, "sha256": null }),
             json!({ "sha256": null }),
+            json!(123),
+            json!([]),
         ] {
             let arguments = json!({
                 "path": "page.html",
@@ -1184,14 +1219,7 @@ mod tests {
             assert_eq!(error, WRITE_FILE_PRECONDITION_ERROR);
             assert!(!error.contains("private file content"));
         }
-        let error = validate_tool_arguments_native(
-            "write_file",
-            &json!({ "path": "page.html", "content": "private file content" }),
-        )
-        .unwrap_err();
-        assert!(error.starts_with("Missing required argument precondition."));
-        assert!(error.contains(WRITE_FILE_PRECONDITION_ERROR));
-        for value in ["true", "false", "private file content"] {
+        for value in ["false", "private file content"] {
             let error = validate_tool_arguments_native(
                 "write_file",
                 &json!({ "path": "page.html", "content": "private file content", "precondition": { "mustNotExist": value } }),

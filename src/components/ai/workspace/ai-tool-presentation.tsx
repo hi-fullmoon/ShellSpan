@@ -50,6 +50,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useI18n } from '@/hooks/useI18n';
 import { useToast } from '@/hooks/useToast';
 import type { AiConversationNodeOf } from '@/lib/ai/conversation-node';
+import { isPreparationValidationFailure, isUnexecutedRejectedTool } from '@/lib/ai/conversation-tool';
 import { aiErrorMessage, httpProbeTimeoutKind } from '@/lib/ai/error-message';
 import {
   EMPTY_SANDBOX_DOMAINS,
@@ -565,27 +566,15 @@ function localizedAppControlSummary(
   return null;
 }
 
-function isPreparationValidationFailure(node: ToolNode): boolean {
-  if (node.state !== 'rejected' || node.approval?.status === 'rejected') return false;
-  const outputRecord = asRecord(node.output);
-  if (firstString(outputRecord, ['code']) !== 'TOOL_PREPARATION_REJECTED') return false;
-  if (outputRecord?.policyDenied === true) return false;
-  const diagnostic = `${node.error ?? ''} ${node.summary ?? ''}`.toLowerCase();
-  if (
-    /\bagent_[a-z_]+_denied\b/.test(diagnostic)
-    || diagnostic.includes('policy_denied')
-    || diagnostic.includes('traversal is denied')
-    || diagnostic.includes('escapes the frozen root')
-  ) {
-    return false;
-  }
-  return true;
-}
-
 export function toolDisplaySummary(node: ToolNode, t: ReturnType<typeof useI18n>['t']): string {
-  if (node.recoveredByToolKey) return t('ai.workspace.tool.recoveredSummary');
-  if (node.state === 'uncertain') return t('ai.workspace.tool.uncertain');
   const variant = classifyAiTool(node.name, node.nativeName);
+  if (node.recoveredByToolKey) {
+    if (node.name === 'read_tool_result') return t('ai.workspace.tool.recoveredSummary');
+    const targetPath = toolInputSummary(node, variant);
+    const recoveredLabel = t('ai.workspace.tool.retryRecoveredSummary');
+    return targetPath ? `${targetPath} · ${recoveredLabel}` : recoveredLabel;
+  }
+  if (node.state === 'uncertain') return t('ai.workspace.tool.uncertain');
   if (node.state !== 'failed' && node.state !== 'rejected') {
     if (variant === 'plan') {
       const planSummary = localizedPlanSummary(node, t);
@@ -1800,6 +1789,7 @@ function diffModel(node: ToolNode): DiffModel {
 export function toolDiffPreview(node: ToolNode): DiffModel | null {
   const variant = classifyAiTool(node.name, node.nativeName);
   if (variant !== 'write' && variant !== 'edit') return null;
+  if (isUnexecutedRejectedTool(node)) return null;
   const diagnostic = failureOnly(node);
   if (diagnostic && !httpProbeTimeoutKind(diagnostic)) return null;
   const model = diffModel(node);
@@ -4397,7 +4387,10 @@ export function AiToolExpandedContent({
 }) {
   const { t } = useI18n();
   const variant = classifyAiTool(node.name, node.nativeName);
-  const diagnostic = failureOnly(node);
+  const diagnostic = failureOnly(node)
+    ?? ((variant === 'write' || variant === 'edit') && isUnexecutedRejectedTool(node)
+      ? (node.error || node.summary || null)
+      : null);
   if (diagnostic && !httpProbeTimeoutKind(diagnostic)) {
     return <FailureSurface node={node} diagnostic={diagnostic} showCopyActions={showCopyActions} scrollable={scrollable} headerAction={headerAction} />;
   }
@@ -4859,7 +4852,7 @@ function StandardAiToolRow({
     ? t(linkedJob.action === 'kill' ? 'ai.workspace.tool.title.stopBackgroundJob' : 'ai.workspace.tool.title.checkBackgroundJob')
     : toolTitle(node, variant, t);
   const model = useMemo(() => variant === 'write' || variant === 'edit' ? diffModel(node) : null, [node, variant]);
-  const changeStat = model ? diffStat(model) : null;
+  const changeStat = model && !isUnexecutedRejectedTool(node) ? diffStat(model) : null;
   const appActionCard = useMemo(() => extractAppActionFromToolOutput(node), [node]);
   const summaryRef = useRef<HTMLSpanElement>(null);
   const [isSummaryTruncated, setIsSummaryTruncated] = useState(false);
@@ -5093,7 +5086,11 @@ function StandardAiToolRow({
         data-tool-variant={variant}
         data-tool-fallback={variant === 'generic' || undefined}
       >
-        <span className="sr-only" role="status">{t(node.recoveredByToolKey ? 'ai.workspace.tool.recovered' : stateKey)}</span>
+        <span className="sr-only" role="status">
+          {t(node.recoveredByToolKey
+            ? (node.name === 'read_tool_result' ? 'ai.workspace.tool.recovered' : 'ai.workspace.tool.retryRecovered')
+            : stateKey)}
+        </span>
         {appActionCard ? (
           <div className={cn('flex min-h-6 w-full min-w-0 flex-wrap justify-end gap-x-2 gap-y-1', open ? 'items-start' : 'items-center')}>
             {trigger}

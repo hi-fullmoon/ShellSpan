@@ -383,7 +383,7 @@
     "writeFileArguments": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["path", "content", "precondition"],
+      "required": ["path", "content"],
       "properties": {
         "path": { "$ref": "#/$defs/path" },
         "content": { "type": "string", "maxLength": 131072 },

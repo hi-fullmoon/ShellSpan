@@ -2873,6 +2873,8 @@ export default {
   'ai.workspace.tool.failureSummary': '调用失败，展开查看详情',
   'ai.workspace.tool.recovered': '读取已恢复',
   'ai.workspace.tool.recoveredSummary': '重试读取成功，展开查看原始错误',
+  'ai.workspace.tool.retryRecovered': '已修正重试',
+  'ai.workspace.tool.retryRecoveredSummary': '首次未执行，已修正参数重试成功',
   'ai.workspace.tool.rejected': '已拒绝',
   'ai.workspace.tool.title.terminal': '运行命令',
   'ai.workspace.tool.title.read': '读取',

@@ -464,6 +464,13 @@ describe('terminal execution protocol contract', () => {
       arguments: {
         path: 'page.html',
         content: '',
+      },
+    }), validator.errorsText(validate.errors)).toBe(true);
+    expect(validate({
+      ...base,
+      arguments: {
+        path: 'page.html',
+        content: '',
         precondition: { mustNotExist: true },
       },
     }), validator.errorsText(validate.errors)).toBe(true);

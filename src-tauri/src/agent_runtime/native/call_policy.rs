@@ -1,10 +1,10 @@
 //! Policy inspection utilities.  Durable Agent state is owned by SessionStore.
 use crate::agent_runtime::{
-    AgentEffectKindNative, AgentNetworkDestinationNative, AgentObservedEffectNative,
-    AgentPermissionModeNative, AgentToolCallNative, ApplyPatchArgumentsNative,
-    EditFileArgumentsNative, ListDirectoryArgumentsNative, ProbeHttpArgumentsNative,
-    ReadFileArgumentsNative, SearchTextArgumentsNative, TransferDirectionNative,
-    TransferFileArgumentsNative, TrashFileArgumentsNative, WriteFileArgumentsNative,
+    decode_write_file_arguments_native, AgentEffectKindNative, AgentNetworkDestinationNative,
+    AgentObservedEffectNative, AgentPermissionModeNative, AgentToolCallNative,
+    ApplyPatchArgumentsNative, EditFileArgumentsNative, ListDirectoryArgumentsNative,
+    ProbeHttpArgumentsNative, ReadFileArgumentsNative, SearchTextArgumentsNative,
+    TransferDirectionNative, TransferFileArgumentsNative, TrashFileArgumentsNative,
 };
 use serde_json::Value;
 
@@ -97,7 +97,7 @@ pub(crate) fn inspect_call_policy_scope_with_managed_root_native(
                 .path,
         ],
         "write_file" => vec![
-            serde_json::from_value::<WriteFileArgumentsNative>(call.arguments.clone())
+            decode_write_file_arguments_native(&call.arguments)
                 .map_err(|_| "write_file policy arguments were invalid".to_string())?
                 .path,
         ],

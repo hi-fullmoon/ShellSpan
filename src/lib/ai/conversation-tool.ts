@@ -194,23 +194,82 @@ function resultReadIdentity(node: AiToolNode): string | null {
   return JSON.stringify([node.sessionId, node.turnId, input.artifactId, offset]);
 }
 
-/** Derive presentation metadata from committed reads without changing failure evidence. */
+const RECOVERABLE_FILE_WRITE_TOOLS = new Set(['write_file', 'edit_file', 'apply_patch']);
+
+export function isUnexecutedRejectedTool(node: AiToolNode): boolean {
+  if (node.state !== 'rejected') return false;
+  if (typeof node.output !== 'object' || node.output === null || Array.isArray(node.output)) return false;
+  return (node.output as Record<string, unknown>).executed === false;
+}
+
+export function isPreparationValidationFailure(node: AiToolNode): boolean {
+  if (node.state !== 'rejected' || node.approval?.status === 'rejected') return false;
+  if (typeof node.output !== 'object' || node.output === null || Array.isArray(node.output)) return false;
+  const output = node.output as Record<string, unknown>;
+  if (output.code !== 'TOOL_PREPARATION_REJECTED' || output.policyDenied === true) {
+    return false;
+  }
+  const diagnostic = `${node.error ?? ''} ${node.summary ?? ''}`.toLowerCase();
+  return !(
+    /\bagent_[a-z_]+_denied\b/.test(diagnostic)
+    || diagnostic.includes('policy_denied')
+    || diagnostic.includes('traversal is denied')
+    || diagnostic.includes('escapes the frozen root')
+  );
+}
+
+function fileMutationTarget(node: AiToolNode): { readonly scope: string; readonly path: string } | null {
+  if (typeof node.input !== 'object' || node.input === null || Array.isArray(node.input)) return null;
+  const input = node.input as Record<string, unknown>;
+  const scope = typeof input.fileScope === 'string' && input.fileScope.trim()
+    ? input.fileScope.trim()
+    : 'workspace';
+  const direct = typeof input.path === 'string' ? input.path.trim() : '';
+  if (direct) return { scope, path: direct };
+  if (Array.isArray(input.preconditions)) {
+    for (const item of input.preconditions) {
+      if (typeof item === 'object' && item !== null && !Array.isArray(item)) {
+        const candidate = (item as Record<string, unknown>).path;
+        if (typeof candidate === 'string' && candidate.trim()) {
+          return { scope, path: candidate.trim() };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function preparationRetryIdentity(node: AiToolNode): string | null {
+  if (!node.turnId) return null;
+  const toolName = node.nativeName ?? node.name;
+  if (!RECOVERABLE_FILE_WRITE_TOOLS.has(toolName)) return null;
+  if (node.state === 'rejected' && (!isPreparationValidationFailure(node) || !isUnexecutedRejectedTool(node))) {
+    return null;
+  }
+  const target = fileMutationTarget(node);
+  if (!target) return null;
+  return JSON.stringify(['prep', node.sessionId, node.turnId, toolName, target.scope, target.path]);
+}
+
+/** Derive presentation metadata from committed retries without changing failure evidence. */
 export function markRecoveredToolReads(children: readonly AiTurnProcessChildNode[]): AiTurnProcessChildNode[] {
   const pending = new Map<string, AiToolNode[]>();
   const recovered = new Map<string, string>();
   const tools = children.filter((child): child is AiToolNode => child.kind === 'tool')
     .sort((left, right) => left.lastSeq - right.lastSeq);
   for (const tool of tools) {
-    if (tool.state !== 'failed' && tool.state !== 'succeeded') continue;
-    const identity = resultReadIdentity(tool);
+    if (tool.state !== 'failed' && tool.state !== 'rejected' && tool.state !== 'succeeded') continue;
+    const identity = tool.state === 'rejected'
+      ? preparationRetryIdentity(tool)
+      : resultReadIdentity(tool) ?? (tool.state === 'succeeded' ? preparationRetryIdentity(tool) : null);
     if (!identity) continue;
-    if (tool.state === 'failed') {
+    if (tool.state === 'failed' || tool.state === 'rejected') {
       const failures = pending.get(identity) ?? [];
       failures.push(tool);
       pending.set(identity, failures);
     } else {
       for (const failure of pending.get(identity) ?? []) {
-        // A concurrent read started before the failure is not a recovery attempt.
+        // A concurrent attempt started before the failure is not a recovery attempt.
         if (tool.firstSeq > failure.lastSeq) recovered.set(failure.key, tool.key);
       }
       pending.set(identity, (pending.get(identity) ?? []).filter(failure => !recovered.has(failure.key)));

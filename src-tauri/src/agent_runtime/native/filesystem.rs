@@ -1068,7 +1068,7 @@ fn compute_write_preview(
                 return Err("write_file mustNotExist precondition must be true".into());
             }
             if before.is_some() {
-                return Err("write_file destination already exists".into());
+                return Err("write_file destination already exists; no file was changed. Read the current file with read_file and use edit_file, apply_patch, or write_file with precondition {\"sha256\":\"<digest>\"} to modify an existing file.".into());
             }
         }
         WriteFilePreconditionNative::MatchSha256(precondition) => {
@@ -4531,18 +4531,14 @@ mod tests {
             target: target.clone(),
             capability_id: "capability".into(),
         };
-        // Reproduce the omitted and string-valued preconditions from provider calls.
-        // Neither may write; the corrected boolean call below must still succeed.
-        for precondition in [None, Some(json!({ "mustNotExist": "true" }))] {
+        // Malformed preconditions must still reject before writing.
+        for precondition in [
+            json!({}),
+            json!({ "mustNotExist": false }),
+            json!({ "mustNotExist": "false" }),
+        ] {
             let mut rejected = create.clone();
-            rejected
-                .arguments
-                .as_object_mut()
-                .unwrap()
-                .remove("precondition");
-            if let Some(precondition) = precondition {
-                rejected.arguments["precondition"] = precondition;
-            }
+            rejected.arguments["precondition"] = precondition;
             let error = execute_file_tool_native(FileExecutionContextNative {
                 task_id: "task",
                 call: &rejected,
@@ -4558,9 +4554,16 @@ mod tests {
             assert!(error.contains("precondition"));
             assert!(!workspace.path().join("cool-css-effect.html").exists());
         }
+        // Omitting precondition defaults safely to mustNotExist=true for creating new files.
+        let mut omitted_create = create.clone();
+        omitted_create
+            .arguments
+            .as_object_mut()
+            .unwrap()
+            .remove("precondition");
         let created = execute_file_tool_native(FileExecutionContextNative {
             task_id: "task",
-            call: &create,
+            call: &omitted_create,
             database: &database,
             credentials: &credentials,
             known_hosts_path: &known_hosts_path,
@@ -4696,8 +4699,79 @@ mod tests {
             Ok(_) => panic!("mustNotExist unexpectedly replaced an existing file"),
             Err(error) => error,
         };
-        assert_eq!(error, "write_file destination already exists");
+        assert!(error.starts_with("write_file destination already exists"));
+        assert!(error.contains("read_file"));
         assert_eq!(fs::read_to_string(&path).unwrap(), "replacement");
+
+        // Omitting precondition on an existing file must also refuse to overwrite it.
+        let omitted_conflict = AgentToolCallNative {
+            request_id: "request".into(),
+            call_id: "omitted-conflict".into(),
+            tool_name: "write_file".into(),
+            arguments: json!({
+                "path": "cool-css-effect.html",
+                "content": "must not overwrite without digest"
+            }),
+            target: target.clone(),
+            capability_id: "capability".into(),
+        };
+        let omitted_error = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task",
+            call: &omitted_conflict,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts_path,
+            checkpoint_root: runtime_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .err()
+        .expect("omitted precondition must not overwrite an existing file");
+        assert!(omitted_error.starts_with("write_file destination already exists"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "replacement");
+
+        // String-valued mustNotExist="true" succeeds for a brand-new file and still refuses existing files.
+        let string_true_create = AgentToolCallNative {
+            request_id: "request".into(),
+            call_id: "string-true-create".into(),
+            tool_name: "write_file".into(),
+            arguments: json!({
+                "path": "string-true.txt",
+                "content": "hello",
+                "precondition": { "mustNotExist": "true" }
+            }),
+            target: target.clone(),
+            capability_id: "capability".into(),
+        };
+        let string_true_created = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task",
+            call: &string_true_create,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts_path,
+            checkpoint_root: runtime_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .unwrap();
+        assert_eq!(string_true_created.data["operation"], "create");
+        assert_eq!(
+            fs::read_to_string(workspace.path().join("string-true.txt")).unwrap(),
+            "hello"
+        );
+        let string_true_conflict = execute_file_tool_native(FileExecutionContextNative {
+            task_id: "task",
+            call: &string_true_create,
+            database: &database,
+            credentials: &credentials,
+            known_hosts_path: &known_hosts_path,
+            checkpoint_root: runtime_root.path(),
+            checkpoints: &checkpoints,
+            operations: &operations,
+        })
+        .err()
+        .expect("string mustNotExist must not overwrite an existing file");
+        assert!(string_true_conflict.starts_with("write_file destination already exists"));
 
         let truncate = AgentToolCallNative {
             request_id: "request".into(),

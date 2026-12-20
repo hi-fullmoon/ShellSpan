@@ -164,11 +164,14 @@ digest checks, checkpoints, atomic replacement, cancellation and read-back
 verification remain mandatory.
 
 The model-facing `write_file.precondition` schema exposes both fields directly
-and retains the exclusive creation/digest alternatives. `mustNotExist` explicitly
-has JSON boolean type and constant `true`. Missing preconditions and string-valued
-`mustNotExist` return specific correction guidance without echoing file content
-or argument values. Native validation never coerces strings or supplies a missing
-precondition; rejected calls still change no files.
+and retains the exclusive creation/digest alternatives. `precondition` is optional
+for new files: omitting it (or passing `null` or `{"mustNotExist":"true"}`)
+defaults safely to `{"mustNotExist":true}` so new files succeed on the first try
+while existing files are still refused without a matching `sha256` digest.
+Other malformed preconditions (such as `{"mustNotExist":false}`, unknown keys,
+combined fields, or non-`"true"` string values) return specific correction
+guidance without echoing file content or argument values; rejected calls still
+change no files.
 
 Durable JSONL events allow up to 512 KiB so JSON escaping of bounded write
 arguments and exact-diff approval prompts fits. Provider replay still moves to

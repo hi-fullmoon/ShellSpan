@@ -421,11 +421,18 @@ pub enum WriteFilePreconditionNative {
     MatchSha256(WriteFileDigestPreconditionNative),
 }
 
+fn default_write_file_precondition() -> WriteFilePreconditionNative {
+    WriteFilePreconditionNative::MustNotExist(WriteFileAbsentPreconditionNative {
+        must_not_exist: true,
+    })
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WriteFileArgumentsNative {
     pub path: String,
     pub content: String,
+    #[serde(default = "default_write_file_precondition")]
     pub precondition: WriteFilePreconditionNative,
 }
 

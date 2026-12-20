@@ -2875,6 +2875,8 @@ export default {
   'ai.workspace.tool.failureSummary': 'Call failed; expand for details',
   'ai.workspace.tool.recovered': 'Read recovered',
   'ai.workspace.tool.recoveredSummary': 'Read retry succeeded; expand for the original error',
+  'ai.workspace.tool.retryRecovered': 'Retry succeeded',
+  'ai.workspace.tool.retryRecoveredSummary': 'Not executed; retried with corrected arguments',
   'ai.workspace.tool.rejected': 'Rejected',
   'ai.workspace.tool.title.terminal': 'Command',
   'ai.workspace.tool.title.read': 'Read',

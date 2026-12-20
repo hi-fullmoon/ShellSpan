@@ -119,7 +119,7 @@ export interface AiToolNode extends AiConversationNodeBase {
   readonly input: unknown;
   readonly output: unknown | null;
   readonly error: string | null;
-  /** A later successful read of the same stored result range; the original state remains failed. */
+  /** A later successful retry (stored-result read or unexecuted preparation-rejected file write); the original state remains intact. */
   readonly recoveredByToolKey?: string;
   /** Aggregated lifecycle and output from later process observations targeting the same handle. */
   readonly backgroundJob?: AiBackgroundJobObservationSummary;

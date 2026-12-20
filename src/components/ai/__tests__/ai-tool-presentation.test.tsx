@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { hostname } from 'node:os';
 
-import { AiToolExpandedContent, AiToolGroupRow, AiToolRow, classifyAiTool, toolOutputForCopy } from '@/components/ai/workspace/ai-tool-presentation';
+import { AiToolExpandedContent, AiToolGroupRow, AiToolRow, classifyAiTool, toolDiffPreview, toolOutputForCopy } from '@/components/ai/workspace/ai-tool-presentation';
 import type { AiConversationNodeOf } from '@/lib/ai/conversation-node';
 import { initI18n } from '@/locales';
 import { useAppStore } from '@/stores/appStore';
@@ -872,6 +872,22 @@ describe('AI tool presentation', () => {
     const { container, rerender } = render(<AiToolRow node={preparationFailure} />);
     expect(container.querySelector('.ai-tool-meta')).toHaveTextContent('失败');
     expect(container.querySelector('.ai-tool-meta')).not.toHaveTextContent('已拒绝');
+    expect(container.querySelector('.ai-tool-diff-stat')).toBeNull();
+    expect(toolDiffPreview(preparationFailure)).toBeNull();
+
+    const expandedRejected = render(<AiToolExpandedContent node={preparationFailure} />);
+    expect(expandedRejected.container.querySelector('[data-ai-tool-view="diff"]')).toBeNull();
+    expect(expandedRejected.container).toHaveTextContent('write_file digest precondition failed');
+    expandedRejected.unmount();
+
+    const recoveredWrite: AiConversationNodeOf<'tool'> = {
+      ...preparationFailure,
+      recoveredByToolKey: 'tool:write-2',
+    };
+    rerender(<AiToolRow node={recoveredWrite} />);
+    expect(container.querySelector('.ai-state-dot[data-state="failed"]')).toBeNull();
+    expect(container.querySelector('.ai-tool-diff-stat')).toBeNull();
+    expect(container.querySelector('.ai-disclosure-summary')).toHaveTextContent('store.js · 首次未执行，已修正参数重试成功');
 
     const policyDenial: AiConversationNodeOf<'tool'> = {
       ...preparationFailure,

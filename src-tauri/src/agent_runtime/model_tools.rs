@@ -272,15 +272,15 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "write_file".into(),
-            description: "Atomically create/replace UTF-8 up to 128 KiB (instead of cat, echo, heredocs); creates missing parent dirs inside frozen local workspace. New: {mustNotExist:true}; replace: read_file first, {sha256:<digest>}. Never combine these fields or add null fields. If asked to create a new file and it already exists, do not overwrite or truncate it without explicit user confirmation. Prefer edit_file or apply_patch for existing files. Rejects protected system trees.".into(),
+            description: "Atomically create/replace UTF-8 up to 128 KiB (instead of cat, echo, heredocs); creates missing parent dirs inside frozen local workspace. Omit precondition (or use {mustNotExist:true}) for new files — existing files are never overwritten without a digest. Replace: read_file first, {sha256:<digest>}. Never combine these fields or add null fields. If asked to create a new file and it already exists, do not overwrite or truncate it without explicit user confirmation. Prefer edit_file or apply_patch for existing files. Rejects protected system trees.".into(),
             input_schema: object_schema(
-                &["path", "content", "precondition"],
+                &["path", "content"],
                 json!({
                     "path": bounded_string(4096),
                     "content": { "type": "string", "maxLength": super::MAX_WRITE_FILE_CONTENT_BYTES },
                     "precondition": {
                         "type": "object",
-                        "description": "Use {\"mustNotExist\":true} (boolean true, never the string \"true\") for new files, or {\"sha256\":\"<digest>\"} to replace.",
+                        "description": "Optional for new files (omitting defaults to {\"mustNotExist\":true} and refuses to overwrite existing files). Required as {\"sha256\":\"<digest>\"} to replace an existing file.",
                         "additionalProperties": false,
                         "properties": {
                             "mustNotExist": { "type": "boolean", "const": true },
@@ -981,10 +981,7 @@ mod tests {
         assert!(write
             .description
             .contains("do not overwrite or truncate it without explicit user confirmation"));
-        assert_eq!(
-            write.input_schema["required"],
-            json!(["path", "content", "precondition"])
-        );
+        assert_eq!(write.input_schema["required"], json!(["path", "content"]));
         assert_eq!(
             write.input_schema["properties"]["content"]["maxLength"],
             crate::agent_runtime::MAX_WRITE_FILE_CONTENT_BYTES
@@ -1011,7 +1008,7 @@ mod tests {
         assert!(precondition["description"]
             .as_str()
             .unwrap()
-            .contains("never the string"));
+            .contains("Optional for new files"));
 
         let patch = tools
             .iter()
