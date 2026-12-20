@@ -209,5 +209,29 @@ describe('stored-result read recovery', () => {
       output: { statusCode: 200 },
     };
     expect((markRecoveredToolReads([rejectedProbe, succeededProbe])[0] as AiToolNode).recoveredByToolKey).toBe(succeededProbe.key);
+
+    const rejectedTransfer: AiToolNode = {
+      ...rejectedCmd,
+      key: 'tool:transfer-1',
+      name: 'transfer_file',
+      input: { direction: 'upload', sourcePath: 'dist/app.tgz', destinationPath: '/srv/app.tgz' },
+      summary: 'transfer_file requires an expected source digest',
+    };
+    const succeededTransfer: AiToolNode = {
+      ...rejectedTransfer,
+      key: 'tool:transfer-2',
+      firstSeq: 12,
+      lastSeq: 14,
+      nativeName: 'transfer_file',
+      state: 'succeeded',
+      input: {
+        direction: 'upload',
+        sourcePath: 'dist/app.tgz',
+        destinationPath: '/srv/app.tgz',
+        expectedSha256: 'a'.repeat(64),
+      },
+      output: { verified: true },
+    };
+    expect((markRecoveredToolReads([rejectedTransfer, succeededTransfer])[0] as AiToolNode).recoveredByToolKey).toBe(succeededTransfer.key);
   });
 });

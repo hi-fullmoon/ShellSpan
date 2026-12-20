@@ -281,6 +281,13 @@ function preparationRetryIdentity(node: AiToolNode): string | null {
     if (port === null || !path) return null;
     return JSON.stringify(['prep-http', node.sessionId, node.turnId, port, path]);
   }
+  if (canonicalName === 'transfer_file') {
+    const direction = typeof input.direction === 'string' ? input.direction.trim() : '';
+    const sourcePath = typeof input.sourcePath === 'string' ? input.sourcePath.trim() : '';
+    const destinationPath = typeof input.destinationPath === 'string' ? input.destinationPath.trim() : '';
+    if (!direction || !sourcePath || !destinationPath) return null;
+    return JSON.stringify(['prep-transfer', node.sessionId, node.turnId, direction, sourcePath, destinationPath]);
+  }
   if (RECOVERABLE_PROCESS_TOOLS.has(canonicalName)) {
     const handle = typeof input.processHandle === 'string' ? input.processHandle.trim() : '';
     if (!handle) return null;

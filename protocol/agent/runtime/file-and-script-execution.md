@@ -148,12 +148,17 @@ an explicitly opted-in integration test.
 
 ## File and script limits
 
-`write_file` accepts up to 128 KiB (131072 UTF-8 bytes). This is a native safety
-ceiling, not a generation target; the current model output budget still applies.
-`edit_file` retains its 32 KiB per-string ceiling. Existing files should normally
-be changed through digest-bound `apply_patch` or `edit_file` calls. Large new
-files can be built with an initial write followed by focused patches. The patch
-format remains standard unified diff parsed by diffy, not Codex's custom syntax.
+`write_file` accepts up to 128 KiB (131072 UTF-8 bytes) and creates missing
+parent directories inside the frozen workspace on both local and remote targets
+when creating new files (never when replacing an existing file). This is a
+native safety ceiling, not a generation target; the current model output budget
+still applies. `edit_file` retains its 32 KiB per-string ceiling. Existing files
+should normally be changed through digest-bound `apply_patch` or `edit_file`
+calls. Large new files can be built with an initial write followed by focused
+patches. The patch format remains standard unified diff parsed by diffy, not
+Codex's custom syntax; when only `@@` hunk line counts are miscounted, native
+parsing recalibrates header counts from the exact hunk lines without relaxing
+exact context matching or SHA-256 verification.
 
 Write validation distinguishes `content_too_large` (actual and maximum UTF-8
 bytes) from `invalid_control_character` (code point and byte offset). Both report
@@ -162,6 +167,14 @@ The 240 KiB exact-diff bound remains enforced before committing, with an explici
 `diff_too_large` error and incremental-edit guidance. Creation preconditions,
 digest checks, checkpoints, atomic replacement, cancellation and read-back
 verification remain mandatory.
+
+Safe ergonomic defaults apply to common tool parameters without weakening
+security boundaries: `read_file.encoding` defaults to `"utf8"`,
+`search_text.mode` defaults to `"content"`, `transfer_file.overwrite` defaults
+to `false`, `kill_process.signal` defaults to `"terminate"`, and
+`probe_http.method` defaults to `"get"` (accepting uppercase HTTP method names).
+SHA-256 digest arguments accept 64-character hexadecimal values case-insensitively
+and normalize to lowercase for comparison and checkpoint storage.
 
 The model-facing `write_file.precondition` schema exposes both fields directly
 and retains the exclusive creation/digest alternatives. `precondition` is optional
