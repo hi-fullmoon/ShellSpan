@@ -3,12 +3,39 @@ import { cn } from '@/lib/utils';
 import { usePlatform } from '@/hooks/usePlatform';
 import { SectionNav } from './section-nav';
 import { WindowControls } from './window-controls';
-import { MessageCircleQuestionIcon, SquareTerminalIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAppStore } from '@/stores/appStore';
 import { useI18n } from '@/hooks/useI18n';
 import { useFocusStore } from '@/stores/focusStore';
+
+function RightSidebarToggleIcon({ open }: { readonly open: boolean }): React.ReactNode {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      data-slot="sidebar-toggle-icon"
+      data-open={open ? 'true' : 'false'}
+    >
+      <rect x="3" y="3.5" width="18" height="17" rx="3" />
+      {open && (
+        <path
+          d="M15 3.5h3a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3h-3z"
+          fill="currentColor"
+          stroke="none"
+          data-slot="sidebar-toggle-fill"
+        />
+      )}
+      <path d="M15 3.5v17" />
+    </svg>
+  );
+}
 
 export const TitleBar: React.FC = () => {
   const platform = usePlatform();
@@ -24,9 +51,6 @@ export const TitleBar: React.FC = () => {
   const aiLabel = activeSection === 'terminal'
     ? t('ai.terminal.toggle')
     : t('ai.workbench.toggle');
-  const AiToggleIcon = activeSection === 'terminal'
-    ? SquareTerminalIcon
-    : MessageCircleQuestionIcon;
 
   return (
     <div
@@ -42,19 +66,26 @@ export const TitleBar: React.FC = () => {
         data-slot="titlebar-actions"
       >
         {activeSection !== 'sftp' && !focusEnabled && (
-          <Button
-            variant={aiOpen ? 'secondary' : 'ghost'}
-            size="icon"
-            className="size-7"
-            onClick={() => toggleAi(panelSection)}
-            aria-pressed={aiOpen}
-            aria-label={aiLabel}
-            data-ai-mode={panelSection === 'terminal' ? 'agent' : 'ask'}
-            data-shortcut-action="toggleAiPanel"
-            data-shortcut-hint-placement="center"
-          >
-            <AiToggleIcon />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={(
+                <Button
+                  variant={aiOpen ? 'secondary' : 'ghost'}
+                  size="icon"
+                  className="size-7 text-app-text-soft hover:text-app-text-soft"
+                  onClick={() => toggleAi(panelSection)}
+                  aria-pressed={aiOpen}
+                  aria-label={aiLabel}
+                  data-ai-mode={panelSection === 'terminal' ? 'agent' : 'ask'}
+                  data-shortcut-action="toggleAiPanel"
+                  data-shortcut-hint-placement="center"
+                />
+              )}
+            >
+              <RightSidebarToggleIcon open={aiOpen} />
+            </TooltipTrigger>
+            <TooltipContent side="bottom" align="end">{aiLabel}</TooltipContent>
+          </Tooltip>
         )}
         {!isMacOS && <WindowControls />}
       </div>

@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { Platform } from '@/lib/platform';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { useAppStore } from '@/stores/appStore';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { TitleBar } from '../title-bar';
@@ -55,5 +57,69 @@ describe('TitleBar', () => {
 
     expect(container.querySelector('[data-slot="titlebar-actions"]')).toHaveClass('pr-2');
     expect(screen.queryByRole('button', { name: 'window.close' })).not.toBeInTheDocument();
+  });
+
+  it('uses a two-state sidebar icon and tooltip for the terminal agent toggle', async () => {
+    const user = userEvent.setup();
+    useAppStore.setState({ activeSection: 'terminal' });
+
+    render(
+      <TooltipProvider delay={0}>
+        <TitleBar />
+      </TooltipProvider>,
+    );
+
+    const terminalNav = screen.getByRole('button', { name: 'section.terminal' });
+    const agentToggle = screen.getByRole('button', { name: 'ai.terminal.toggle' });
+
+    expect(terminalNav.querySelector('.lucide-square-terminal')).toBeInTheDocument();
+    expect(agentToggle.querySelector('.lucide-square-terminal')).not.toBeInTheDocument();
+    expect(agentToggle).toHaveClass('text-app-text-soft', 'hover:text-app-text-soft');
+
+    const icon = agentToggle.querySelector('[data-slot="sidebar-toggle-icon"]');
+    expect(icon).toHaveAttribute('data-open', 'false');
+    expect(agentToggle.querySelector('[data-slot="sidebar-toggle-fill"]')).not.toBeInTheDocument();
+
+    await user.hover(agentToggle);
+
+    expect(await screen.findByText('ai.terminal.toggle')).toHaveAttribute(
+      'data-slot',
+      'tooltip-content',
+    );
+
+    await user.click(agentToggle);
+
+    expect(agentToggle).toHaveAttribute('aria-pressed', 'true');
+    expect(agentToggle.querySelector('[data-slot="sidebar-toggle-icon"]')).toHaveAttribute('data-open', 'true');
+    expect(agentToggle.querySelector('[data-slot="sidebar-toggle-fill"]')).toBeInTheDocument();
+  });
+
+  it('uses the same two-state sidebar icon and tooltip for the workbench ask toggle', async () => {
+    const user = userEvent.setup();
+    useAppStore.setState({ activeSection: 'workbench' });
+
+    render(
+      <TooltipProvider delay={0}>
+        <TitleBar />
+      </TooltipProvider>,
+    );
+
+    const askToggle = screen.getByRole('button', { name: 'ai.workbench.toggle' });
+
+    expect(askToggle.querySelector('[data-slot="sidebar-toggle-icon"]')).toHaveAttribute('data-open', 'false');
+    expect(askToggle.querySelector('[data-slot="sidebar-toggle-fill"]')).not.toBeInTheDocument();
+
+    await user.hover(askToggle);
+
+    expect(await screen.findByText('ai.workbench.toggle')).toHaveAttribute(
+      'data-slot',
+      'tooltip-content',
+    );
+
+    await user.click(askToggle);
+
+    expect(askToggle).toHaveAttribute('aria-pressed', 'true');
+    expect(askToggle.querySelector('[data-slot="sidebar-toggle-icon"]')).toHaveAttribute('data-open', 'true');
+    expect(askToggle.querySelector('[data-slot="sidebar-toggle-fill"]')).toBeInTheDocument();
   });
 });
