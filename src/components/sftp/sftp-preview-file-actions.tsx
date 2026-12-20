@@ -108,7 +108,8 @@ export function SftpPreviewOpenControls({ target, actions, defaultIcon }: {
               {t(actions.isRemote ? 'sftp.preview.defaultApplicationCopy' : 'sftp.preview.defaultApplication')}
             </DropdownMenuItem>
             {hasSystemPicker && (
-              <DropdownMenuItem inset onClick={() => void run(() => actions.open(target, 'system-picker'))}>
+              <DropdownMenuItem onClick={() => void run(() => actions.open(target, 'system-picker'))}>
+                <AppWindowIcon />
                 {t('sftp.preview.chooseApplication')}
               </DropdownMenuItem>
             )}

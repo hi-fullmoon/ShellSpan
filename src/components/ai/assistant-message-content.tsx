@@ -11,7 +11,7 @@ import Markdown, { defaultUrlTransform, type Components, type ExtraProps, type U
 import remarkGfm from 'remark-gfm';
 import hljs from 'highlight.js/lib/common';
 import { toast } from 'sonner';
-import { Check, Copy, Terminal } from 'lucide-react';
+import { Check, Copy, ExternalLink, Terminal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { AiContentTitle } from './workspace/ai-content-title';
 import { AiNativeCodeFade } from './workspace/ai-native-code-fade';
@@ -154,7 +154,7 @@ function MarkdownLink({ children, href }: { children: React.ReactNode; href?: st
       </ContextMenuTrigger>
       <ContextMenuContent>
         <ContextMenuGroup>
-          <ContextMenuItem onClick={openLink}>{t('ai.link.open')}</ContextMenuItem>
+          <ContextMenuItem onClick={openLink}><ExternalLink />{t('ai.link.open')}</ContextMenuItem>
           <ContextMenuSeparator />
           <CopyMenuItem text={href} label={t('ai.link.copyAddress')} errorLabel={t('ai.link.copyFailed')} />
           {label && label !== href && (

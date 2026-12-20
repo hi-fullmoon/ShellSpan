@@ -121,6 +121,12 @@ describe('AssistantMessageContent', () => {
     const openItem = await screen.findByRole('menuitem', { name: 'ai.link.open' });
     expect(openItem).toHaveAttribute('data-slot', 'dropdown-menu-item');
     expect(openItem).toHaveClass('text-xs', 'leading-4', 'px-2.5', 'py-1.5');
+    expect(openItem.querySelector('.lucide-external-link')).toBeInTheDocument();
+    const copyAddressItem = screen.getByRole('menuitem', { name: 'ai.link.copyAddress' });
+    expect(copyAddressItem.querySelector('.lucide-copy')).toBeInTheDocument();
+    for (const menuItem of screen.getAllByRole('menuitem')) {
+      expect(menuItem.querySelector('svg')).toBeInTheDocument();
+    }
     expect(screen.getByRole('menu')).toHaveClass('bg-popover', 'shadow-md');
     expect(screen.getByRole('separator')).toHaveClass('mx-0', 'my-0.5');
     fireEvent.click(openItem);

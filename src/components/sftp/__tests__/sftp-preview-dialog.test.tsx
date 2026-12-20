@@ -1020,4 +1020,41 @@ describe('SftpPreviewDialog', () => {
     const link = screen.getByRole('link', { name: 'https://8.216.9.10:8443/bijie-report/' });
     expect(link).toHaveAttribute('href', 'https://8.216.9.10:8443/bijie-report/');
   });
+
+  it('renders an icon on the Windows choose-application action in the preview open menu', async () => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(navigator, 'platform');
+    Object.defineProperty(navigator, 'platform', { configurable: true, value: 'Win32' });
+    const openFile = vi.fn().mockResolvedValue(undefined);
+    try {
+      render(
+        <SftpPreviewDialog
+          open
+          content={response({ path: '/srv/notes.txt', name: 'notes.txt', content: 'hello', size: 5 })}
+          onClose={vi.fn()}
+          fileActions={{
+            isRemote: false,
+            open: openFile,
+            getDefaultApplicationIcon: vi.fn().mockResolvedValue(null),
+            listApplications: vi.fn().mockResolvedValue([]),
+            reveal: vi.fn().mockResolvedValue(undefined),
+            saveAs: vi.fn().mockResolvedValue(undefined),
+          }}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'sftp.preview.openOptions' }));
+      const chooseItem = await screen.findByRole('menuitem', { name: 'sftp.preview.chooseApplication' });
+      expect(chooseItem).not.toHaveAttribute('data-inset', 'true');
+      expect(chooseItem.querySelector('.lucide-app-window')).toBeInTheDocument();
+      for (const menuItem of screen.getAllByRole('menuitem')) {
+        expect(menuItem.querySelector('svg')).toBeInTheDocument();
+      }
+      fireEvent.click(chooseItem);
+      await waitFor(() => {
+        expect(openFile).toHaveBeenCalledWith({ path: '/srv/notes.txt', name: 'notes.txt', size: 5 }, 'system-picker');
+      });
+    } finally {
+      if (originalPlatform) Object.defineProperty(navigator, 'platform', originalPlatform);
+    }
+  });
 });
