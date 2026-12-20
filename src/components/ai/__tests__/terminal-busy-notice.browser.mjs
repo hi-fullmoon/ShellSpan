@@ -148,7 +148,7 @@ try {
           gap: icon ? textBox.x - icon.right : null,
           fits: el.scrollWidth <= el.clientWidth && button.right <= box.right && button.bottom <= box.bottom };
       });
-      assert.equal(geometry.buttonHeight, 24, `Compact action height at ${width}px`);
+      assert.equal(geometry.buttonHeight, 16, `Compact action height at ${width}px`);
       assert.equal(geometry.buttonFontSize, '11px', 'Notice actions use smaller text');
       assert.ok(geometry.fits, `Action must remain inside the notice at ${width}px`);
       assert.ok(Math.abs(geometry.rightInset) < 1,
@@ -159,10 +159,10 @@ try {
         assert.equal(geometry.gap, 4);
       }
       if (width === 1000) {
-        if (locale === 'zh-CN' && !longText) assert.equal(geometry.height, 38, 'Single-line action notice remains compact');
+        if (locale === 'zh-CN' && !longText) assert.equal(geometry.height, 30, 'Single-line action notice remains 30px compact');
       }
       assert.equal(geometry.wrapped, geometry.needsWrap, 'Actions wrap when the text and button do not fit together');
-      if (geometry.wrapped) assert.ok(geometry.height > 38, 'Narrow notices wrap without clipping');
+      if (geometry.wrapped) assert.ok(geometry.height > 30, 'Narrow notices wrap without clipping');
       else assert.equal(geometry.buttonOffset, 0, 'Action and first text line centers match');
     }
     await page.screenshot({ path: `/tmp/shellspan-terminal-action-notices-${locale}-${action}-${width}${longText ? '-long' : ''}.png` });

@@ -531,7 +531,6 @@ export function ConnectionSudoPolicyDialog({
                   size="sm"
                   role="note"
                   data-testid="connection-sudo-root-notice"
-                  className="px-3 py-2.5"
                 >
                   <InfoIcon aria-hidden="true" />
                   <AlertDescription>{t('connection.sudo.rootProfileUnsupported')}</AlertDescription>

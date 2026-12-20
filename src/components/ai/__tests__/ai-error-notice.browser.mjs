@@ -65,8 +65,9 @@ try {
     });
     const [error, status, plainError] = geometry.alerts;
     if (width === 1280) {
+      assert.equal(status.height, 30, 'Single-line compact status notice is 30px');
       assert.equal(status.height, plainError.height, 'Single-line notices without actions stay compact');
-      assert.equal(error.height, status.height + 8, 'Action uses the same vertical inset as its text');
+      assert.equal(error.height, status.height, 'Action notice matches single-line compact notice height');
       wideHeight = plainError.height;
     }
     if (width === 320) {
@@ -99,7 +100,7 @@ try {
       assert.ok(geometry.errorText.right <= geometry.button.x, 'Text must not overlap the button');
     }
     assert.ok(geometry.button.y >= error.y && geometry.button.bottom <= error.bottom);
-    assert.equal(geometry.button.height, 24, 'Keep the dismiss hit area');
+    assert.equal(geometry.button.height, 16, 'Action matches single-line text height');
     if (width === 640) await page.locator('#notice-check').screenshot({ path: '/tmp/shellspan-notice-alignment.png' });
   }
   await page.locator('#notice-check button').focus();
@@ -155,7 +156,7 @@ try {
         firstLineOffset: box.top + box.height / 2 - firstLine, wrapped: box.top >= copy.bottom,
         border: css.borderTopWidth, fits: button.closest('[role="alert"]').scrollWidth <= button.closest('[role="alert"]').clientWidth };
     });
-    assert.equal(style.height, 24);
+    assert.equal(style.height, 16);
     assert.equal(style.fontSize, '11px');
     assert.equal(style.border, '0px', 'Retry uses the same borderless notice action style');
     assert.equal(style.rightGap, 0, 'Retry button stays at the right edge');

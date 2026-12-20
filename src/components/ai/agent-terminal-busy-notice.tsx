@@ -182,8 +182,7 @@ function TerminalBusyFeedback({
                 : t(descriptions[state][focusMode ? 'focus' : 'terminal']);
 
   return (
-    <Alert variant="warning" size="sm" role="status" data-slot="terminal-busy-notice"
-      className={action ? '[--alert-icon-inset:--spacing(1)]' : undefined}>
+    <Alert variant="warning" size="sm" role="status" data-slot="terminal-busy-notice">
       <TriangleAlertIcon aria-hidden="true" />
       <AlertDescription className={AI_NOTICE_ACTION_ROW_CLASS}>
         <span className={cn(AI_NOTICE_COPY_CLASS, action && AI_NOTICE_COPY_WITH_ACTION_CLASS)}>{message}</span>

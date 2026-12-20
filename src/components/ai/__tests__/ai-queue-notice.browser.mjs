@@ -52,7 +52,7 @@ try {
           fontSize: getComputedStyle(button).fontSize };
       });
       assert.equal(action.rightGap, 0, 'Retry button stays at the right edge');
-      assert.equal(action.height, 24);
+      assert.equal(action.height, 16);
       assert.equal(action.fontSize, '11px');
       assert.equal(action.fontSize, await details.evaluate(button => getComputedStyle(button).fontSize));
       if (width === 240) assert.equal(action.wrapped, true, 'Retry moves below the copy in a narrow panel');

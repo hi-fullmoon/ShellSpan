@@ -3,10 +3,10 @@ import { useState } from 'react';
 import { flushSync } from 'react-dom';
 import { InfoIcon } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '../alert';
-import { Button } from '../button';
 import { Toaster } from '../sonner';
 import { AiWorkspaceRoot } from '@/components/ai/workspace/ai-workspace-root';
 import { AiErrorNotice } from '@/components/ai/workspace/ai-error-notice';
+import { AiNoticeAction } from '@/components/ai/workspace/ai-notice-action';
 import { AiConversationNodeList } from '@/components/ai/workspace/ai-conversation-node-seat';
 import { projectAgentChatNodes } from '@/lib/ai/conversation-projection';
 import type { AiConversationNode } from '@/lib/ai/conversation-node';
@@ -42,8 +42,8 @@ export async function show(locale: Locale, theme: 'light' | 'dark') {
   flushSync(() => root.render(<main className="ai-panel-shell flex min-w-0 flex-col gap-3 p-4">
     <section data-cases="notices" className="flex min-w-0 flex-col gap-3">
       <FocusNoTarget />
-      <AiErrorNotice title={t('ai.requestFailed')} action={<Button size="xs" variant="ghost"
-        onClick={() => { document.body.dataset.noticeAction = 'dismiss'; }}>{t('common.close')}</Button>}>
+      <AiErrorNotice title={t('ai.requestFailed')} action={<AiNoticeAction
+        onClick={() => { document.body.dataset.noticeAction = 'dismiss'; }}>{t('common.close')}</AiNoticeAction>}>
         {message}
       </AiErrorNotice>
       {[false, true].map(action => <section key={String(action)} data-case={`availability-${action}`}

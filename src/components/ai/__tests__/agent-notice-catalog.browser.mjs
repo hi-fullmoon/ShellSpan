@@ -178,7 +178,7 @@ try {
                   padding: css.padding, margin: css.margin };
               }));
               for (const action of actions) assert.deepEqual(action, {
-                hasText: true, hasIcon: false, height: 24, border: '0px', background: 'rgba(0, 0, 0, 0)', padding: '0px', margin: '0px',
+                hasText: true, hasIcon: false, height: 16, border: '0px', background: 'rgba(0, 0, 0, 0)', padding: '0px', margin: '0px',
               }, `${sample.id}: notice actions use borderless text with no padding or margin`);
             }
             if (sample.id === 'draft-error') {

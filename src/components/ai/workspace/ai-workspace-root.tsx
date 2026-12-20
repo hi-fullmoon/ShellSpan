@@ -866,11 +866,9 @@ export function AiWorkspaceRoot({
         : resolvedAvailabilityAction === 'openSettings' && onOpenModel
           ? <AiNoticeAction onClick={onOpenModel}>{t('ai.workspace.status.openSettings')}</AiNoticeAction>
           : null;
-  const inlineAvailabilityAction = Boolean(availabilityAction && !hasDualAvailabilityActions);
   const availabilityCopyClass = cn(
     'min-w-0 flex-1',
     hasDualAvailabilityActions ? 'basis-full' : 'basis-48',
-    inlineAvailabilityAction && 'py-1',
   );
 
   const canContinueGeneration = Boolean(
@@ -1235,11 +1233,10 @@ export function AiWorkspaceRoot({
                     size="sm"
                     role="status"
                     data-vim-bridge-attach-notice=""
-                    className="[--alert-icon-inset:--spacing(1)]"
                   >
                     <InfoIcon aria-hidden="true" />
-                    <AlertDescription className="flex min-w-0 flex-wrap items-center gap-1.5 break-words">
-                      <span className="min-w-0 flex-1 basis-48 py-1">{t('ai.workspace.vimBridge.attachHint')}</span>
+                    <AlertDescription className="flex min-w-0 flex-wrap items-start gap-1.5 break-words">
+                      <span className="min-w-0 flex-1 basis-48">{t('ai.workspace.vimBridge.attachHint')}</span>
                       <span className="flex shrink-0 items-center gap-2.5">
                         <AiNoticeAction disabled={!terminalInsertTarget} onClick={handleActivateVimBridge}>
                           {t('ai.workspace.vimBridge.attachAction')}
@@ -1253,8 +1250,7 @@ export function AiWorkspaceRoot({
                 )}
                 <AiNoticeTransition key={subagent ? selectedSessionId : undefined}>
                   {!subagent && !terminalRecovery && (agentUnavailableReason || onContinueOnReconnectedTerminal) ? (
-                    <Alert id={availabilityHintId} variant={availabilityWarning ? 'warning' : 'info'} size="sm" role="status" aria-label={t('agent.availability.title')}
-                      className={inlineAvailabilityAction ? '[--alert-icon-inset:--spacing(1)]' : undefined}>
+                    <Alert id={availabilityHintId} variant={availabilityWarning ? 'warning' : 'info'} size="sm" role="status" aria-label={t('agent.availability.title')}>
                       {availabilityWarning ? <TriangleAlertIcon aria-hidden="true" /> : <InfoIcon aria-hidden="true" />}
                       <AlertDescription className="flex min-w-0 flex-wrap items-start gap-1 break-words">
                         {verifyingConnection ? (

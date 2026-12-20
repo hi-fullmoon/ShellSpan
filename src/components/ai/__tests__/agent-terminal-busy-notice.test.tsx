@@ -102,7 +102,7 @@ describe('terminal busy feedback', () => {
     expect(screen.getByRole('status')).toHaveAttribute('data-size', 'sm');
     expect(screen.getByRole('status').querySelector(':scope > svg')).toHaveAttribute('aria-hidden', 'true');
     const button = screen.getByRole('button', { name: t('agent.executionSurface.v1.switchDirect') });
-    expect(button).toHaveClass('h-6');
+    expect(button).toHaveClass('h-4');
     button.focus();
     await userEvent.keyboard('{Enter}');
     expect(switches).toBe(1);

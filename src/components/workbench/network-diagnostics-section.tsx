@@ -666,7 +666,7 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
       >
         {selfCheckError && (
           <div className="p-4">
-            <Alert variant="destructive">
+            <Alert variant="destructive" size="sm">
               <AlertDescription>{selfCheckError}</AlertDescription>
             </Alert>
           </div>
@@ -747,7 +747,7 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
       >
         {envError && (
           <div className="p-4">
-            <Alert variant="destructive">
+            <Alert variant="destructive" size="sm">
               <AlertDescription>{envError}</AlertDescription>
             </Alert>
           </div>
@@ -1005,7 +1005,7 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
           </div>
 
           {probeError && (
-            <Alert variant="destructive">
+            <Alert variant="destructive" size="sm">
               <AlertDescription>{probeError}</AlertDescription>
             </Alert>
           )}

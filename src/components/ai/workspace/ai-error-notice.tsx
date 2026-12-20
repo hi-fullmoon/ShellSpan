@@ -26,7 +26,7 @@ export function AiErrorNotice({
       data-ai-error-notice=""
       variant="destructiveSubtle"
       size="sm"
-      className={cn('items-center', action && '[--alert-icon-inset:--spacing(1)]', className)}
+      className={cn('items-center', className)}
       {...props}
     >
       <CircleAlertIcon aria-hidden="true" />

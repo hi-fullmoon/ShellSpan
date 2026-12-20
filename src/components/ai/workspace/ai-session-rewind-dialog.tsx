@@ -85,7 +85,7 @@ export function AiSessionRewindDialog({
               )}
 
               {!loading && error && (
-                <Alert variant="destructiveSubtle">
+                <Alert variant="destructiveSubtle" size="sm">
                   <AlertDescription>{error}</AlertDescription>
                 </Alert>
               )}

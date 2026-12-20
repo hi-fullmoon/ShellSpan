@@ -194,9 +194,10 @@ describe('ConnectionSudoPolicyDialog', () => {
     render(<ConnectionSudoPolicyDialog profileId="profile-root" />);
     fireEvent.click(screen.getByRole('button', { name: 'connection.sudo.manage' }));
 
-    expect(await screen.findByTestId('connection-sudo-root-notice')).toHaveTextContent(
-      'connection.sudo.rootProfileUnsupported',
-    );
+    const rootNotice = await screen.findByTestId('connection-sudo-root-notice');
+    expect(rootNotice).toHaveTextContent('connection.sudo.rootProfileUnsupported');
+    expect(rootNotice).toHaveClass('py-1.5');
+    expect(rootNotice).not.toHaveClass('py-2.5');
     expect(screen.getByRole('switch', { name: 'connection.sudo.runnerEnabled' })).toHaveAttribute(
       'aria-disabled',
       'true',

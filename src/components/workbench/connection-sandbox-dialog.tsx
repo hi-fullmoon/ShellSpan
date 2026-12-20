@@ -749,7 +749,7 @@ export function ConnectionSandboxDialog({
           />
           <CompactDialogBody className="flex-1" aria-busy={loading || runningAsyncOp || trusting}>
             {loading && <p role="status" className="text-sm text-muted-foreground">{t('connection.sandbox.loading')}</p>}
-            {loadFailed && <Alert variant="destructiveSubtle"><AlertDescription>{t('connection.sandbox.loadFailed')}</AlertDescription></Alert>}
+            {loadFailed && <Alert variant="destructiveSubtle" size="sm"><AlertDescription>{t('connection.sandbox.loadFailed')}</AlertDescription></Alert>}
             {saved && <FieldGroup className="gap-3.5">
               <Field className="gap-1.5">
                 <FieldLabel id={`${id}-mode-label`}>{t('connection.sandbox.mode')}</FieldLabel>
@@ -1217,7 +1217,7 @@ export function ConnectionSandboxDialog({
                   <span>{t('connection.sandbox.creatingWorkspace')}</span>
                 </div>
               )}
-              {testError && <Alert variant="destructiveSubtle"><AlertDescription>{t('connection.sandbox.testFailed')}</AlertDescription></Alert>}
+              {testError && <Alert variant="destructiveSubtle" size="sm"><AlertDescription>{t('connection.sandbox.testFailed')}</AlertDescription></Alert>}
             {deployResult && (() => {
               const isFinishedCheckSteps =
                 !deployResult.cancelled

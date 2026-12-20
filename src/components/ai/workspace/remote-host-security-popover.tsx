@@ -231,7 +231,6 @@ export function RemoteHostSecurityNotice({
       size="sm"
       role="status"
       data-slot="remote-security-blocked-notice"
-      className="[--alert-icon-inset:--spacing(1)]"
     >
       <TriangleAlertIcon aria-hidden="true" />
       <AlertDescription className={AI_NOTICE_ACTION_ROW_CLASS}>

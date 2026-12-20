@@ -185,7 +185,7 @@ it.each(['zh-CN', 'en-US'] as const)('keeps failed-send recovery beside its mess
   expect(screen.getAllByText(t('ai.workspace.messageNotSent'))).toHaveLength(1);
   expect(screen.getAllByText(state.failedDrafts[0].content)).toHaveLength(1);
   const retry = within(row as HTMLElement).getByRole('button', { name: t('common.retry') });
-  expect(retry).toHaveClass('h-6', 'p-0', 'shrink-0');
+  expect(retry).toHaveClass('h-4', 'p-0', 'shrink-0');
   expect(retry).toHaveTextContent(t('common.retry'));
   retry.focus();
   await userEvent.setup().keyboard('{Enter}');
@@ -381,7 +381,7 @@ describe('AiWorkspaceRoot conversation structure', () => {
     const continuation = within(notices).getByRole('button', { name: 'Verify and continue' });
     expect(continuation).toBeVisible();
     expect(continuation.querySelector('svg')).toBeNull();
-    expect(continuation).toHaveClass('h-6', 'text-[11px]');
+    expect(continuation).toHaveClass('h-4', 'text-[11px]');
     expect(continuation).not.toHaveClass('h-8');
   });
 
@@ -428,8 +428,8 @@ describe('AiWorkspaceRoot conversation structure', () => {
     const directButton = within(alert).getByRole('button', { name: 'Continue in Direct' });
     expect(reconnectButton.querySelector('svg')).toBeNull();
     expect(directButton.querySelector('svg')).toBeNull();
-    expect(reconnectButton).toHaveClass('h-6', 'text-[11px]');
-    expect(directButton).toHaveClass('h-6', 'text-[11px]');
+    expect(reconnectButton).toHaveClass('h-4', 'text-[11px]');
+    expect(directButton).toHaveClass('h-4', 'text-[11px]');
 
     await user.click(reconnectButton);
     await user.click(directButton);
@@ -476,14 +476,14 @@ describe('AiWorkspaceRoot conversation structure', () => {
     }
     const { container } = render(<AvailabilityWorkspace />);
     const notices = container.querySelector<HTMLElement>('[data-slot="ai-workspace-status-notices"]')!;
-    expect(within(notices).getByRole('button', { name: label })).toHaveClass('h-6', 'text-[11px]');
+    expect(within(notices).getByRole('button', { name: label })).toHaveClass('h-4', 'text-[11px]');
     expect(within(notices).getByRole('button', { name: label })).not.toHaveClass('h-8');
     await user.click(within(notices).getByRole('button', { name: label }));
     expect(container.querySelector('output')).toHaveTextContent(action === 'reconnect' ? 'reconnected' : 'settings opened');
     expect(screen.getByRole('textbox')).toHaveTextContent('Unsent message');
   });
 
-  it('removes and restores icon inset with the reconnect action while preserving the notice and draft', async () => {
+  it('keeps notice vertical geometry stable when toggling the reconnect action while preserving the draft', async () => {
     const user = userEvent.setup();
     const props = { scope: 'terminal' as const, view: null, agentUnavailableReason: 'Connect a terminal',
       defaultDraft: 'Unsent message' };
@@ -491,8 +491,9 @@ describe('AiWorkspaceRoot conversation structure', () => {
     const { rerender } = render(<AiWorkspaceRoot {...props} onReconnectTerminal={reconnect} />);
     const notice = screen.getByRole('status', { name: 'Agent is unavailable' });
     const text = within(notice).getByText('Connect a terminal');
-    expect(notice).toHaveClass('[--alert-icon-inset:--spacing(1)]');
-    expect(text).toHaveClass('py-1');
+    expect(notice).not.toHaveClass('[--alert-icon-inset:--spacing(1)]');
+    expect(notice).toHaveClass('[--alert-icon-inset:0px]');
+    expect(text).not.toHaveClass('py-1');
 
     await user.click(within(notice).getByRole('button', { name: 'Reconnect terminal' }));
     expect(screen.getByRole('status', { name: 'Agent is unavailable' })).toBe(notice);
@@ -504,8 +505,9 @@ describe('AiWorkspaceRoot conversation structure', () => {
     rerender(<AiWorkspaceRoot {...props} onReconnectTerminal={reconnect} />);
     expect(screen.getByRole('status', { name: 'Agent is unavailable' })).toBe(notice);
     expect(within(notice).getByRole('button', { name: 'Reconnect terminal' })).toBeVisible();
-    expect(notice).toHaveClass('[--alert-icon-inset:--spacing(1)]');
-    expect(text).toHaveClass('py-1');
+    expect(notice).not.toHaveClass('[--alert-icon-inset:--spacing(1)]');
+    expect(notice).toHaveClass('[--alert-icon-inset:0px]');
+    expect(text).not.toHaveClass('py-1');
     expect(screen.getByRole('textbox')).toHaveTextContent('Unsent message');
   });
 

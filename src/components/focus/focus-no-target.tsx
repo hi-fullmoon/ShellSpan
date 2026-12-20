@@ -25,11 +25,10 @@ export function FocusNoTarget(): React.ReactNode {
     : reconnectTarget
       ? t('focus.targetDisconnectedReconnect')
       : `${targetConnecting ? t('focus.targetConnecting') : targetDisconnected ? t('focus.targetDisconnected') : targetClosed ? t('focus.targetClosed') : ''}${candidate ? t('focus.useTerminalHint', { terminal: candidate.title }) : t('focus.connectFirst')}`;
-  return <Alert variant="info" size="sm" role="status" data-slot="focus-start-notice"
-    className={hasAction ? '[--alert-icon-inset:--spacing(1)]' : undefined}>
+  return <Alert variant="info" size="sm" role="status" data-slot="focus-start-notice">
     <InfoIcon aria-hidden="true" />
     <AlertDescription className="flex min-w-0 flex-wrap items-start gap-1 break-words">
-    <span className={hasAction ? 'min-w-0 flex-1 basis-48 py-1' : 'min-w-0 flex-1 basis-48'}>{message}</span>
+    <span className="min-w-0 flex-1 basis-48">{message}</span>
     {hasAction && <AiNoticeAction className="shrink-0" disabled={busy || Boolean(reconnectTarget?.reconnecting)} onClick={() => {
       if (reconnectTarget) {
         void reconnectSession(reconnectTarget.sessionId);
