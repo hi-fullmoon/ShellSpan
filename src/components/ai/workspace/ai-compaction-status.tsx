@@ -6,6 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useI18n } from '@/hooks/useI18n';
 import { cn } from '@/lib/utils';
 import type { AiConversationNodeOf } from '@/lib/ai/conversation-node';
+import { AI_DISCLOSURE_LEADING_CLASS } from './ai-style-classes';
 
 function formatCompactionTokens(value: number): string {
   const scaled = (candidate: number): string => {
@@ -70,8 +71,10 @@ export function AiCompactionStatus({
           standaloneBoundary ? 'justify-center' : 'justify-start',
         )}
       >
-        <span className="inline-flex min-w-0 items-center gap-1">
-          <MarkerIcon>{active ? <Spinner aria-hidden="true" /> : <Icon aria-hidden="true" />}</MarkerIcon>
+        <span className={cn('inline-flex min-w-0 items-center', inTurnProcess ? 'gap-0' : 'gap-1')}>
+          <MarkerIcon className={inTurnProcess ? AI_DISCLOSURE_LEADING_CLASS : undefined}>
+            {active ? <Spinner aria-hidden="true" /> : <Icon aria-hidden="true" />}
+          </MarkerIcon>
           <MarkerContent className={active ? 'shimmer' : undefined}>{t(`ai.workspace.compaction.${node.state}`)}</MarkerContent>
         </span>
         {tokenRange !== null && (

@@ -921,6 +921,7 @@ function turnProcessSummary(node: AiConversationNodeOf<'turnProcess'>, t: Return
   const counts = new Map<AiConversationNodeOf<'turnProcess'>['children'][number]['kind'], number>();
   for (const child of node.children) {
     if (!isVisibleTurnProcessChild(child, node.children)) continue;
+    if (child.kind === 'error' && child.state === 'cancelled') continue;
     const kind = child.kind === 'question' ? 'tool' : child.kind;
     counts.set(kind, (counts.get(kind) ?? 0) + 1);
   }

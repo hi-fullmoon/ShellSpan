@@ -277,6 +277,7 @@ it.each(['zh-CN', 'en-US'] as const)('renders standalone completed compaction as
   const inTurnMarker = inTurnContainer.querySelector('[data-ai-compaction-status="completed"]');
   expect(inTurnMarker).toHaveAttribute('data-variant', 'default');
   expect(inTurnMarker).not.toHaveAttribute('data-ai-compaction-boundary');
+  expect(inTurnMarker?.querySelector('[data-slot="marker-icon"]')).toHaveClass('ai-disclosure-leading');
 });
 
 it.each(['zh-CN', 'en-US'] as const)('displays estimated token range with accessible tooltip when present and omits it for legacy records in %s', async locale => {
@@ -303,4 +304,129 @@ it.each(['zh-CN', 'en-US'] as const)('displays estimated token range with access
   const legacy = makeInTurnCompaction('session-tokens', 'manual-compact-turn-2', 2, 'cmp-legacy', 'completed', 3_000);
   rerender(<AiConversation nodes={[legacy]} status="idle" throughSeq={2} />);
   expect(container.querySelector('[data-ai-compaction-tokens]')).toBeNull();
+});
+
+it.each(['zh-CN', 'en-US'] as const)('renders cancelled manual compaction standalone without Process history or Stopped, alongside a later completed compaction in %s', async locale => {
+  useAppStore.setState({ locale });
+  await initI18n(locale);
+  const base = { version: 5 as const, sessionId: `session-manual-ui-${locale}` };
+  const events: AgentSessionEvent[] = [
+    { ...base, seq: 0, timeUnixMs: 1_000, type: 'session/created', data: { taskId: base.sessionId, goal: 'Manual compact UI', executionSurface: 'direct' } },
+    { ...base, seq: 1, timeUnixMs: 1_010, type: 'turn/start', turnId: 'turn-1' },
+    { ...base, seq: 2, timeUnixMs: 1_020, type: 'assistant/message', turnId: 'turn-1', stepId: 'step-1', data: {
+      messageId: 'msg-1', content: [{ type: 'text', text: 'Previous turn finished.' }], usage: {}, stopReason: 'stop', interrupted: false,
+    } },
+    { ...base, seq: 3, timeUnixMs: 1_030, type: 'turn/end', turnId: 'turn-1', data: { reason: 'completed' } },
+    { ...base, seq: 4, timeUnixMs: 2_000, type: 'compaction/start', turnId: 'manual-compact-turn-1', stepId: 'manual-compact-step-1', data: {
+      reason: 'manualCompact', compactionId: 'cmp-cancel-1',
+    } },
+    { ...base, seq: 5, timeUnixMs: 4_000, type: 'compaction/end', turnId: 'manual-compact-turn-1', stepId: 'manual-compact-step-1', data: {
+      status: 'cancelled', compactionId: 'cmp-cancel-1', durationMs: 2_000, replacedThroughSeq: 3, surfaceGeneration: 1, reason: 'cancelled',
+    } },
+    { ...base, seq: 6, timeUnixMs: 4_010, type: 'agent/status', data: { status: 'idle', reason: 'stoppedByUser' } },
+    { ...base, seq: 7, timeUnixMs: 5_000, type: 'compaction/start', turnId: 'manual-compact-turn-2', stepId: 'manual-compact-step-2', data: {
+      reason: 'manualCompact', compactionId: 'cmp-ok-2',
+    } },
+    { ...base, seq: 8, timeUnixMs: 13_000, type: 'compaction/end', turnId: 'manual-compact-turn-2', stepId: 'manual-compact-step-2', data: {
+      status: 'completed', compactionId: 'cmp-ok-2', durationMs: 8_000, replacedThroughSeq: 3, surfaceGeneration: 2,
+      postCompactionContext: { beforeInputTokens: 212_000, inputTokens: 64_200, contextWindow: 256_000 },
+    } },
+  ];
+
+  const projected = projectAgentChatNodes(events);
+  const { container } = render(<AiConversation nodes={projected} status="idle" throughSeq={8} />);
+
+  // Neither manual compaction should create a Process history disclosure or Stopped notice.
+  expect(container.querySelector('.ai-turn-process-trigger')).toBeNull();
+  expect(container.querySelector('[data-variant="cancelled"]')).toBeNull();
+  expect(container).not.toHaveTextContent(locale === 'zh-CN' ? '处理记录' : 'Process history');
+  expect(container).not.toHaveTextContent(locale === 'zh-CN' ? '个错误' : 'errors');
+
+  const markers = container.querySelectorAll('[data-ai-compaction-status]');
+  expect(markers).toHaveLength(2);
+  expect(markers[0]).toHaveAttribute('data-ai-compaction-status', 'cancelled');
+  expect(markers[0]).toHaveAttribute('data-variant', 'default');
+  expect(markers[0]?.closest('[data-ai-process-owner]')).toBeNull();
+  expect(markers[1]).toHaveAttribute('data-ai-compaction-status', 'completed');
+  expect(markers[1]).toHaveAttribute('data-variant', 'separator');
+  expect(markers[1]).toHaveAttribute('data-ai-compaction-boundary', 'true');
+  expect(markers[1]?.closest('[data-ai-process-owner]')).toBeNull();
+});
+
+it.each(['zh-CN', 'en-US'] as const)('excludes user-cancelled Stopped nodes from Process error counts while still counting real failures in %s', async locale => {
+  useAppStore.setState({ locale });
+  await initI18n(locale);
+  const sessionId = `session-cancel-count-${locale}`;
+  const tool = makeInTurnTool(sessionId, 'turn-cancelled', 1, 'call-c1');
+  const compact = makeInTurnCompaction(sessionId, 'turn-cancelled', 2, 'cmp-c1', 'cancelled', 2_000);
+  const cancelledProcess: AiTurnProcessNode = {
+    kind: 'turnProcess',
+    key: 'turn-process:turn-cancelled',
+    sourceKind: 'agent',
+    sessionId,
+    turnId: 'turn-cancelled',
+    stepId: null,
+    firstSeq: 0,
+    lastSeq: 3,
+    timestamp: '2026-12-17T06:00:00.000Z',
+    status: 'cancelled',
+    answerGeneration: 'req-c1',
+    hasStartBoundary: true,
+    hasEndBoundary: true,
+    hasFinalAnswer: false,
+    children: [
+      tool,
+      compact,
+      {
+        kind: 'error',
+        key: 'error:turn:turn-cancelled',
+        sourceKind: 'agent',
+        sessionId,
+        turnId: 'turn-cancelled',
+        stepId: null,
+        firstSeq: 3,
+        lastSeq: 3,
+        timestamp: '2026-12-17T06:00:07.000Z',
+        scope: 'turn',
+        message: 'cancelled',
+        code: null,
+        state: 'cancelled',
+      },
+    ],
+    childKeys: [tool.key, compact.key, 'error:turn:turn-cancelled'],
+  };
+
+  const { container, rerender } = render(<AiConversation nodes={[cancelledProcess]} status="idle" throughSeq={3} />);
+  const trigger = container.querySelector('.ai-turn-process-trigger');
+  expect(trigger).toHaveTextContent(locale === 'zh-CN' ? '处理已取消' : 'Process cancelled');
+  expect(trigger).toHaveTextContent(locale === 'zh-CN' ? '1 次上下文压缩' : '1 compactions');
+  expect(trigger).not.toHaveTextContent(locale === 'zh-CN' ? '个错误' : 'errors');
+
+  const failedProcess: AiTurnProcessNode = {
+    ...cancelledProcess,
+    key: 'turn-process:turn-failed',
+    turnId: 'turn-failed',
+    status: 'failed',
+    children: [
+      tool,
+      {
+        kind: 'error',
+        key: 'error:turn:turn-failed',
+        sourceKind: 'agent',
+        sessionId,
+        turnId: 'turn-failed',
+        stepId: null,
+        firstSeq: 3,
+        lastSeq: 3,
+        timestamp: '2026-12-17T06:00:07.000Z',
+        scope: 'turn',
+        message: 'Provider error',
+        code: null,
+        state: 'failed',
+      },
+    ],
+    childKeys: [tool.key, 'error:turn:turn-failed'],
+  };
+  rerender(<AiConversation nodes={[failedProcess]} status="idle" throughSeq={3} />);
+  expect(container.querySelector('.ai-turn-process-trigger')).toHaveTextContent(locale === 'zh-CN' ? '1 个错误' : '1 errors');
 });

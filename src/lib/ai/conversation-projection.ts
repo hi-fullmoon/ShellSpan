@@ -525,6 +525,22 @@ function createChatProjection() {
     putAssistant(turnId, node);
   };
 
+  const canAttachSessionCancellation = (event: RuntimeEventLike): boolean => {
+    const resolvedTurnId = event.turnId ?? latestTurnId;
+    if (resolvedTurnId === null) return false;
+    const turn = turns.get(resolvedTurnId);
+    if (!turn) return false;
+    if (turn.endSeq !== undefined && turn.status !== 'cancelled') return false;
+    if (turn.startSeq === undefined) {
+      // Standalone compaction (e.g. manual compact) has no admitted turn;
+      // its compaction/end already records cancellation.
+      return turn.assistants.size > 0
+        || turn.requestIds.length > 0
+        || [...turn.children.values()].some((child) => child.kind !== 'compaction');
+    }
+    return true;
+  };
+
   const upsertTurnError = (
     event: RuntimeEventLike,
     status: AgentSessionRuntimeStatus | Exclude<AiTurnProcessStatus, 'running' | 'partial'>,
@@ -737,21 +753,24 @@ function createChatProjection() {
       }
       case 'agent/status':
         if (event.data.status !== 'running' && event.data.status !== 'waiting') stopCompactions(event);
-        if (event.data.status === 'idle' && event.data.reason === 'stoppedByUser') {
+        if (event.data.status === 'idle' && event.data.reason === 'stoppedByUser'
+          && canAttachSessionCancellation(event)) {
           upsertTurnError(event, 'cancelled', event.data.reason, 'session');
         }
         if (event.data.status === 'completed' || event.data.status === 'failed'
           || event.data.status === 'cancelled') {
           settleStreamingOutput(event, event.data.status, 'session');
         }
-        if (event.data.status === 'failed' || event.data.status === 'cancelled') {
+        if (event.data.status === 'failed'
+          || (event.data.status === 'cancelled' && canAttachSessionCancellation(event))) {
           upsertTurnError(event, event.data.status, event.data.reason ?? event.data.status, 'session');
         }
         break;
       case 'session/ended':
         stopCompactions(event);
         settleStreamingOutput(event, event.data.status, 'session');
-        if (event.data.status !== 'completed') {
+        if (event.data.status !== 'completed'
+          && (event.data.status !== 'cancelled' || canAttachSessionCancellation(event))) {
           upsertTurnError(event, event.data.status, event.data.reason ?? event.data.status, 'session');
         }
         break;
