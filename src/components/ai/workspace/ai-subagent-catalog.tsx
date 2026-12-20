@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BotIcon, ChevronDownIcon, HouseIcon } from 'lucide-react';
+import { ChevronDownIcon, HouseIcon, NetworkIcon } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -119,7 +119,7 @@ export function AiSubagentCatalog({
           />
         )}
       >
-        <BotIcon data-icon="inline-start" />
+        <NetworkIcon data-icon="inline-start" />
         <span className="truncate">{compactPositionText}</span>
         {attentionState && (
           <span className="ai-subagent-switcher-dot size-1.5 shrink-0" data-state={attentionState} aria-hidden="true" />

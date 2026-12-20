@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { BotIcon, ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
+import { ChevronDownIcon, ChevronUpIcon, NetworkIcon } from 'lucide-react';
 
 import {
   Collapsible,
@@ -57,7 +57,7 @@ export function AiSubagentStrip({
         aria-label={t('ai.workspace.subagents.toggleStrip', { count: entries.length })}
         aria-describedby={summaryId}
       >
-        <BotIcon aria-hidden="true" data-icon="inline-start" />
+        <NetworkIcon aria-hidden="true" data-icon="inline-start" />
         <span className="ai-subagent-strip-title shrink-0">{t('ai.workspace.subagents.title')}</span>
         <span id={summaryId} className="ai-subagent-strip-progress min-w-0 flex-auto truncate">
           {progress}
