@@ -6,6 +6,7 @@ import { createTerminalCommandBlocks, type TerminalCommandBlocks } from '@/lib/t
 import { useAiDraftStore } from '@/stores/aiDraftStore';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAppStore } from '@/stores/appStore';
+import { useFocusStore } from '@/stores/focusStore';
 import { TerminalCommandBlockOverlay } from '../terminal-command-block-overlay';
 
 const trackerMocks = vi.hoisted(() => ({
@@ -130,6 +131,45 @@ describe('TerminalCommandBlockOverlay', () => {
     fireEvent.click(diagnoseButton);
     expect(useAiPanelStore.getState().panelOpenBySection.terminal).toBe(true);
     expect(useAiDraftStore.getState().terminalInsertions['terminal:s1']).toContain('No such file');
+  });
+
+  it('routes command block diagnose to focus-project and exits right-pane maximize in Focus project lane', async () => {
+    useAiDraftStore.setState({ terminalInsertions: {} });
+    useFocusStore.setState({
+      enabled: true,
+      activeLane: 'project',
+      terminalOpen: true,
+      rightPaneMaximized: true,
+      targetSessionId: 's1',
+    });
+
+    await new Promise<void>((resolve) => {
+      terminal.write('\u001b]133;A\u0007$ npm test\r\n\u001b]133;C;ShellSpan=20\u0007AssertionError\r\n\u001b]133;D;1;ShellSpan=20\u0007', resolve);
+    });
+    tracker.update({
+      sessionId: 's1',
+      terminalSessionId: 'ts1',
+      terminalGeneration: 1,
+      commandId: 20,
+      phase: 'completed',
+      startedAt: 1,
+      exitCode: 1,
+      durationMs: 120,
+      cwd: '/srv',
+    });
+
+    render(<TerminalCommandBlockOverlay terminal={terminal} sessionId="s1" />);
+    const trigger = await screen.findByRole('button', {
+      name: 'terminal.commandBlock.result:{"code":1,"seconds":"0.1"}',
+    });
+    await act(async () => {
+      fireEvent.click(trigger);
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'terminal.commandBlock.diagnose' }));
+
+    expect(useAiDraftStore.getState().terminalInsertions['focus-project']).toContain('AssertionError');
+    expect(useFocusStore.getState().rightPaneMaximized).toBe(false);
+    useFocusStore.setState({ enabled: false, rightPaneMaximized: false });
   });
 
   it('uses a compact single-row toolbar with ghost buttons and a centered divider for succeeded commands', async () => {

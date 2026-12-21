@@ -9,11 +9,8 @@ import { useToast } from '@/hooks/useToast';
 import { writeClipboardText } from '@/lib/clipboard';
 import { readTerminalCommandOutput, type TerminalCommandBlock } from '@/lib/terminal/terminal-command-blocks';
 import { cn } from '@/lib/utils';
-import { useAiDraftStore } from '@/stores/aiDraftStore';
-import { useAiPanelStore } from '@/stores/aiPanelStore';
+import { sendTerminalTextToAi } from '@/components/ai/workspace/ai-terminal-insert';
 import { useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
-import { useTerminalStore } from '@/stores/terminalStore';
 import { resolveTerminalTheme } from './registry/terminal-registry';
 import { subscribeTerminalCommandTrackers, terminalCommandTracker } from './terminal-command-activity';
 
@@ -191,19 +188,11 @@ export function TerminalCommandBlockOverlay({ terminal, sessionId }: { terminal:
                 const output = read(block);
                 if (output === null) return;
                 setOpenBlockId(null);
-                const focusState = useFocusStore.getState();
-                const workspace = focusState.enabled ? 'focus' : 'terminal';
-                const ownerId = focusState.enabled ? (focusState.targetSessionId ?? sessionId) : sessionId;
-                useAiDraftStore.getState().insertTerminalText(`${workspace}:${ownerId}`, [
+                sendTerminalTextToAi(sessionId, [
                   t('terminal.commandBlock.draft', { code: lifecycle.exitCode ?? 0, directory: lifecycle.cwd }),
                   output.slice(0, 16_000),
                   ...(output.length > 16_000 ? [t('terminal.commandBlock.truncated')] : []),
                 ].join('\n\n'));
-                if (!focusState.enabled) {
-                  useTerminalStore.getState().setActiveSession(sessionId);
-                  useAiPanelStore.getState().setOpen(true, 'terminal');
-                }
-                requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
               }}>
                 <span>{t('terminal.commandBlock.diagnose')}</span>
               </Button>

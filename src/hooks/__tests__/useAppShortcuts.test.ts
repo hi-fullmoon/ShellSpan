@@ -226,4 +226,90 @@ describe('useAppShortcuts', () => {
     document.removeEventListener('shellspan:sftp-parent-directory', parentListener);
     document.removeEventListener('shellspan:sftp-open-terminal-here', openTerminalListener);
   });
+
+  it('aligns Focus Mode shortcuts with companion tabs (file find, close tab, switcher, cycle tabs, toggle pane)', () => {
+    useAppStore.setState({ activeSection: 'terminal', showFocusMode: true });
+    useTerminalStore.setState({
+      sessions: [
+        { sessionId: 's1', title: 'One', host: '10.0.0.1', port: 22, username: 'root', status: 'connected' },
+      ],
+      activeSessionId: 's1',
+    });
+    useFocusStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'project',
+      terminalOpen: true,
+      terminalOpenByLane: { project: true, terminal: true },
+      rightPaneTab: 'file',
+      rightPaneTabByLane: { project: 'file', terminal: 'terminal' },
+      companionTabs: [
+        { id: 'changes', kind: 'changes' },
+        { id: 'file:/repo/a.ts', kind: 'file', path: '/repo/a.ts', title: 'a.ts', preview: false },
+      ],
+      activeCompanionTabId: 'file:/repo/a.ts',
+      rightPaneTabOrder: ['changes', 'file:/repo/a.ts', 'terminal:s1'],
+    });
+
+    const findTerminal = vi.fn();
+    const closeTerminal = vi.fn();
+    const clearScreen = vi.fn();
+    const sendToAi = vi.fn();
+    const switchTerminal = vi.fn();
+    document.addEventListener('shellspan:find-terminal', findTerminal);
+    document.addEventListener('shellspan:close-terminal-tab', closeTerminal);
+    document.addEventListener('shellspan:clear-terminal-screen', clearScreen);
+    document.addEventListener('shellspan:send-terminal-to-ai', sendToAi);
+    document.addEventListener('shellspan:switch-terminal-tab', switchTerminal);
+    renderHook(() => useAppShortcuts());
+
+    try {
+      // Mod+F yields to file preview find instead of hijacking back to terminal.
+      const findEvent = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true });
+      document.dispatchEvent(findEvent);
+      expect(findEvent.defaultPrevented).toBe(false);
+      expect(findTerminal).not.toHaveBeenCalled();
+      expect(useFocusStore.getState().rightPaneTab).toBe('file');
+
+      // Terminal-only shortcuts are suppressed while a non-terminal companion tab is active.
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, shiftKey: true, bubbles: true }));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', ctrlKey: true, shiftKey: true, bubbles: true }));
+      expect(clearScreen).not.toHaveBeenCalled();
+      expect(sendToAi).not.toHaveBeenCalled();
+
+      // Mod+Shift+] cycles through companion + terminal tabs in header order.
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: ']', ctrlKey: true, shiftKey: true, bubbles: true }));
+      expect(useFocusStore.getState().rightPaneTab).toBe('terminal');
+      expect(useTerminalStore.getState().activeSessionId).toBe('s1');
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: '[', ctrlKey: true, shiftKey: true, bubbles: true }));
+      expect(useFocusStore.getState().rightPaneTab).toBe('file');
+      expect(useFocusStore.getState().activeCompanionTabId).toBe('file:/repo/a.ts');
+
+      // Mod+W closes the active file companion tab rather than the hidden terminal.
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true }));
+      expect(closeTerminal).not.toHaveBeenCalled();
+      expect(useFocusStore.getState().companionTabs.map((tab) => tab.id)).toEqual(['changes']);
+
+      // Mod+Shift+A collapses and restores the right pane while preserving the Changes tab.
+      useFocusStore.getState().activateCompanionTab('changes');
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, shiftKey: true, bubbles: true }));
+      expect(useFocusStore.getState().terminalOpen).toBe(false);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, shiftKey: true, bubbles: true }));
+      expect(useFocusStore.getState().terminalOpen).toBe(true);
+      expect(useFocusStore.getState().rightPaneTab).toBe('changes');
+
+      // Mod+Shift+O does not clobber Changes tab when no terminal sessions exist.
+      useTerminalStore.setState({ sessions: [], activeSessionId: null });
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'o', ctrlKey: true, shiftKey: true, bubbles: true }));
+      expect(switchTerminal).not.toHaveBeenCalled();
+      expect(useFocusStore.getState().rightPaneTab).toBe('changes');
+    } finally {
+      document.removeEventListener('shellspan:find-terminal', findTerminal);
+      document.removeEventListener('shellspan:close-terminal-tab', closeTerminal);
+      document.removeEventListener('shellspan:clear-terminal-screen', clearScreen);
+      document.removeEventListener('shellspan:send-terminal-to-ai', sendToAi);
+      document.removeEventListener('shellspan:switch-terminal-tab', switchTerminal);
+    }
+  });
 });

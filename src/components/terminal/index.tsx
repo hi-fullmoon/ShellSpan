@@ -1306,7 +1306,7 @@ const Terminal: React.FC = () => {
         )}
         {sessions.length > 0 && isSideTabBar && (
           <TerminalSideTabBar
-            hiddenInFocus={focusEnabled && !split}
+            hiddenInFocus={focusEnabled}
             sessions={sessions}
             activeSessionId={activeSessionId}
             groups={sideGroups}

@@ -23,7 +23,7 @@ import {
 } from '@/lib/shortcuts';
 import { cn } from '@/lib/utils';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { isFocusTerminalVisible, useFocusStore } from '@/stores/focusStore';
 import type { AppSection, ShortcutAction, ShortcutBindings } from '@/types';
 
 export type ShortcutHintPlacement = 'bottom-end' | 'center' | 'center-end' | 'top-end';
@@ -123,6 +123,11 @@ const FOCUS_TERMINAL_ACTIONS = new Set<ShortcutAction>([
   'previousTerminalTab',
 ]);
 
+const FOCUS_VISIBLE_TERMINAL_ONLY_ACTIONS = new Set<ShortcutAction>([
+  'terminalClearScreen',
+  'terminalSendToAi',
+]);
+
 const VIEWPORT_PADDING = 10;
 
 export function isActionAvailableInContext(
@@ -130,6 +135,8 @@ export function isActionAvailableInContext(
   activeSection: AppSection,
   focusEnabled: boolean,
   showFocusMode: boolean,
+  focusTerminalVisible = true,
+  focusRightPaneOpen = true,
 ): boolean {
   if (action === 'terminalLeader' || isLeaderShortcutAction(action)) return false;
   if (action === 'toggleFocusMode' && !showFocusMode) return false;
@@ -137,7 +144,11 @@ export function isActionAvailableInContext(
 
   const scope = SHORTCUT_SCOPES[action];
   if (scope === 'global') return true;
-  if (focusEnabled) return FOCUS_TERMINAL_ACTIONS.has(action);
+  if (focusEnabled) {
+    if (action === 'closeTerminalTab') return focusRightPaneOpen;
+    if (FOCUS_VISIBLE_TERMINAL_ONLY_ACTIONS.has(action)) return focusTerminalVisible;
+    return FOCUS_TERMINAL_ACTIONS.has(action);
+  }
   if (scope === 'terminal') return activeSection === 'terminal';
   if (scope === 'sftp') return activeSection === 'sftp';
   return false;
@@ -245,6 +256,8 @@ function collectVisibleAnchors(
   activeSection: AppSection,
   focusEnabled: boolean,
   showFocusMode: boolean,
+  focusTerminalVisible: boolean,
+  focusRightPaneOpen: boolean,
 ): AnchorHint[] {
   const nodes = Array.from(document.querySelectorAll<HTMLElement>('[data-shortcut-action]'));
   const focusedSftpPane = document.activeElement?.closest('[data-sftp-pane]') ?? null;
@@ -255,7 +268,14 @@ function collectVisibleAnchors(
   for (const el of nodes) {
     const action = el.dataset.shortcutAction as ShortcutAction | undefined;
     if (!action || !(action in SHORTCUT_SCOPES)) continue;
-    if (!isActionAvailableInContext(action, activeSection, focusEnabled, showFocusMode)) continue;
+    if (!isActionAvailableInContext(
+      action,
+      activeSection,
+      focusEnabled,
+      showFocusMode,
+      focusTerminalVisible,
+      focusRightPaneOpen,
+    )) continue;
     if (!isElementVisibleInViewport(el)) continue;
 
     const list = candidatesByAction.get(action);
@@ -304,6 +324,8 @@ export const ShortcutHintOverlay: React.FC = () => {
   const activeSection = useAppStore((state) => state.activeSection);
   const showFocusMode = useAppStore((state) => state.showFocusMode);
   const focusEnabled = useFocusStore((state) => state.enabled);
+  const focusRightPaneOpen = useFocusStore((state) => state.terminalOpen);
+  const focusTerminalVisible = useFocusStore((state) => isFocusTerminalVisible(state));
 
   const holdState = useModifierHoldHint(shortcutHoldHints);
   const [leaderArmed, setLeaderArmed] = useState<boolean>(() => isTerminalLeaderArmed());
@@ -313,10 +335,10 @@ export const ShortcutHintOverlay: React.FC = () => {
   useEffect(() => subscribeTerminalLeaderArmed(setLeaderArmed), []);
 
   useEffect(() => {
-    if (leaderArmed && activeSection !== 'terminal' && !focusEnabled) {
+    if (leaderArmed && (activeSection !== 'terminal' || (focusEnabled && !focusTerminalVisible))) {
       resetTerminalLeader();
     }
-  }, [activeSection, focusEnabled, leaderArmed]);
+  }, [activeSection, focusEnabled, focusTerminalVisible, leaderArmed]);
 
   useEffect(() => {
     if (!leaderArmed || !shortcutHoldHints) {
@@ -362,7 +384,10 @@ export const ShortcutHintOverlay: React.FC = () => {
     [shortcuts],
   );
 
-  const shouldShowLeaderHud = shortcutHoldHints && leaderArmed && leaderHudVisible && (activeSection === 'terminal' || focusEnabled);
+  const shouldShowLeaderHud = shortcutHoldHints
+    && leaderArmed
+    && leaderHudVisible
+    && (focusEnabled ? focusTerminalVisible : activeSection === 'terminal');
   const shouldShowHoldHints = shortcutHoldHints && holdState.visible && !leaderArmed;
   const dialogBlocked = (shouldShowHoldHints || shouldShowLeaderHud) && hasOpenModalDialog();
 
@@ -381,6 +406,8 @@ export const ShortcutHintOverlay: React.FC = () => {
           activeSection,
           focusEnabled,
           showFocusMode,
+          focusTerminalVisible,
+          focusRightPaneOpen,
         ),
       );
     };
@@ -397,6 +424,8 @@ export const ShortcutHintOverlay: React.FC = () => {
     dialogBlocked,
     effectiveShortcuts,
     focusEnabled,
+    focusRightPaneOpen,
+    focusTerminalVisible,
     holdState,
     platform,
     shouldShowHoldHints,
@@ -422,7 +451,14 @@ export const ShortcutHintOverlay: React.FC = () => {
     for (const action of candidateActions) {
       if (seen.has(action) || anchoredActionSet.has(action)) continue;
       seen.add(action);
-      if (!isActionAvailableInContext(action, activeSection, focusEnabled, showFocusMode)) continue;
+      if (!isActionAvailableInContext(
+        action,
+        activeSection,
+        focusEnabled,
+        showFocusMode,
+        focusTerminalVisible,
+        focusRightPaneOpen,
+      )) continue;
       const parsed = parseHoldShortcut(effectiveShortcuts[action], platform, holdState);
       if (!parsed) continue;
       items.push({
@@ -439,6 +475,8 @@ export const ShortcutHintOverlay: React.FC = () => {
     dialogBlocked,
     effectiveShortcuts,
     focusEnabled,
+    focusRightPaneOpen,
+    focusTerminalVisible,
     holdState,
     platform,
     shouldShowHoldHints,

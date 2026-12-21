@@ -83,7 +83,13 @@ export function TerminalCommandActivity() {
         || state.settingsDialogOpen !== previous.settingsDialogOpen) markActiveRead();
     });
     const unsubscribeFocus = useFocusStore.subscribe((state, previous) => {
-      if (state.terminalOpen !== previous.terminalOpen) markActiveRead();
+      if (
+        state.enabled !== previous.enabled
+        || state.terminalOpen !== previous.terminalOpen
+        || state.rightPaneTab !== previous.rightPaneTab
+      ) {
+        markActiveRead();
+      }
     });
     document.addEventListener('visibilitychange', markActiveRead);
     document.addEventListener('shellspan:jump-terminal-command', onJump);

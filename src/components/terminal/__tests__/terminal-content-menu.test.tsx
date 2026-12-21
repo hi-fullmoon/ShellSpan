@@ -3,6 +3,8 @@ import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/re
 import { TerminalContentMenu } from '../terminal-content-menu';
 import { terminalRegistry } from '../registry/terminal-registry';
 import { agentTerminalLeaseState } from '../agent-terminal-lease-state';
+import { useAiDraftStore } from '@/stores/aiDraftStore';
+import { useFocusStore } from '@/stores/focusStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useToastStore } from '@/stores/toastStore';
@@ -202,5 +204,34 @@ describe('TerminalContentMenu reconnect', () => {
       expect(mockStopTerminalRecording).toHaveBeenCalledWith('s1');
     });
     expect(useTerminalStore.getState().sessions[0]?.recording).toBeUndefined();
+  });
+
+  it('routes Send-to-AI from context menu to focus-project and restores maximized right pane in Focus project lane', () => {
+    const controller = terminalRegistry.create('s1', vi.fn(), vi.fn(), () => 'connected', vi.fn());
+    vi.spyOn(controller.terminal, 'hasSelection').mockReturnValue(true);
+    vi.spyOn(controller.terminal, 'getSelection').mockReturnValue('fatal: merge conflict');
+    const session = useTerminalStore.getState().sessions[0] ?? null;
+
+    useAiDraftStore.setState({ terminalInsertions: {} });
+    useFocusStore.setState({
+      enabled: true,
+      activeLane: 'project',
+      terminalOpen: true,
+      rightPaneMaximized: true,
+      targetSessionId: 's1',
+    });
+
+    render(
+      <TerminalContentMenu session={session} terminal={controller.terminal} onPaste={vi.fn()} onSearch={vi.fn()}>
+        <div data-testid="terminal-surface">surface</div>
+      </TerminalContentMenu>,
+    );
+
+    fireEvent.contextMenu(screen.getByTestId('terminal-surface'));
+    fireEvent.click(screen.getByRole('menuitem', { name: /terminal\.menu\.sendAi/ }));
+
+    expect(useAiDraftStore.getState().terminalInsertions['focus-project']).toContain('fatal: merge conflict');
+    expect(useFocusStore.getState().rightPaneMaximized).toBe(false);
+    useFocusStore.setState({ enabled: false, rightPaneMaximized: false });
   });
 });

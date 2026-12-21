@@ -26,10 +26,8 @@ import { clearTerminalScreen, TerminalContentMenu } from './terminal-content-men
 import { TerminalCommandBlockOverlay } from './terminal-command-block-overlay';
 import { openTerminalTask, terminalTaskWorkspace } from './agent-terminal-task-navigation';
 import { useAgentQuestionStore } from '@/stores/agentQuestionStore';
-import { useAiDraftStore } from '@/stores/aiDraftStore';
-import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { sendTerminalTextToAi } from '@/components/ai/workspace/ai-terminal-insert';
 import {
   EMPTY_SANDBOX_DOMAINS,
   ensureManagedSandboxTerminal,
@@ -794,19 +792,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       const selection = terminal.getSelection();
       if (!selection) return;
       const session = useTerminalStore.getState().sessions.find((item) => item.sessionId === activeSessionId);
-      const focusState = useFocusStore.getState();
       const text = `${t('terminal.menu.source', { target: session?.title ?? '' })}\n${selection}`;
-      const ownerKey = focusState.enabled
-        ? (focusState.activeLane === 'project'
-          ? 'focus-project'
-          : `focus:${focusState.targetSessionId ?? activeSessionId}`)
-        : `terminal:${activeSessionId}`;
-      useAiDraftStore.getState().insertTerminalText(ownerKey, text);
-      if (!focusState.enabled) {
-        useTerminalStore.getState().setActiveSession(activeSessionId);
-        useAiPanelStore.getState().setOpen(true, 'terminal');
-      }
-      requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
+      sendTerminalTextToAi(activeSessionId, text);
     };
     document.addEventListener('shellspan:find-terminal', handleOpenSearchRequest);
     document.addEventListener('shellspan:clear-terminal-screen', handleClearScreen);

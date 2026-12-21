@@ -595,6 +595,43 @@ describe('app-actions registry', () => {
     }
   });
 
+  it('switches the Focus right pane back to terminal when focusing or navigating to terminal from a non-terminal tab', () => {
+    const dedupe = new AppActionDedupeSet();
+    useTerminalStore.getState().addSession({
+      sessionId: 'term-focus-1',
+      title: 'prod-focus',
+      host: '10.0.0.10',
+      port: 22,
+      username: 'root',
+    });
+    useTerminalStore.getState().setActiveSession('term-focus-1');
+    useAppStore.setState({ activeSection: 'terminal', settingsDialogOpen: false });
+    useFocusStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'project',
+      terminalOpen: true,
+      rightPaneTab: 'file',
+    });
+
+    const focusResult = dispatchAppAction(
+      { type: 'focusTerminal', terminalSessionId: 'term-focus-1' },
+      { source: 'user' },
+      dedupe,
+    );
+    expect(focusResult).toEqual({ status: 'applied', exitedFocusMode: false });
+    expect(useFocusStore.getState().rightPaneTab).toBe('terminal');
+
+    useFocusStore.setState({ rightPaneTab: 'changes' });
+    const navResult = dispatchAppAction(
+      { type: 'navigateSection', section: 'terminal' },
+      { source: 'user' },
+      dedupe,
+    );
+    expect(navResult).toEqual({ status: 'applied', exitedFocusMode: false });
+    expect(useFocusStore.getState().rightPaneTab).toBe('terminal');
+  });
+
   it('reuses an open matching profile session when no prior in-memory action link exists', () => {
     const dedupe = new AppActionDedupeSet();
     const connectListener = vi.fn();

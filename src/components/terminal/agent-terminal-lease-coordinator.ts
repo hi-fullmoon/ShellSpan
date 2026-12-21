@@ -1,7 +1,7 @@
 import { flushSync } from 'react-dom';
 import { useTerminalStore, type TerminalWorkspace } from '@/stores/terminalStore';
 import { useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { isFocusTerminalVisible, useFocusStore } from '@/stores/focusStore';
 import {
   invokeGetAgentRuntimeSession,
   invokeAgentTerminalLeaseReady,
@@ -396,10 +396,10 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
     const workspace = useTerminalStore.getState().workspace;
     const focusTerminal = (): void => {
       const store = useTerminalStore.getState();
-      const { enabled, terminalOpen } = useFocusStore.getState();
+      const focusState = useFocusStore.getState();
       if (!controller?.terminal.textarea?.isConnected || controller.sessionId !== sessionId
         || terminalRegistry.get(sessionId) !== controller || store.workspace !== workspace
-        || useAppStore.getState().activeSection !== 'terminal' || (enabled && !terminalOpen)
+        || useAppStore.getState().activeSection !== 'terminal' || !isFocusTerminalVisible(focusState)
         || agentTerminalLeaseState.blocksUserInput(sessionId)) return;
       store.setActiveSession(sessionId);
       controller.focus();

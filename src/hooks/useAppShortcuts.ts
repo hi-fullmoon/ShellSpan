@@ -9,7 +9,14 @@ import type { ShortcutAction } from '@/types';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
-import { useFocusStore } from '@/stores/focusStore';
+import {
+  FOCUS_CHANGES_TAB_ID,
+  FOCUS_LAUNCHER_TAB_ID,
+  focusTerminalTabKey,
+  isFocusTerminalVisible,
+  resolveOrderedRightPaneKeys,
+  useFocusStore,
+} from '@/stores/focusStore';
 import { useSftpStore } from '@/stores/sftpStore';
 
 // The leader binding and its sub-keys live in the terminal input layer
@@ -49,14 +56,13 @@ export function useAppShortcuts(): void {
         return;
       }
 
+      const focus = useFocusStore.getState();
+      if (action === 'findTerminal' && focus.enabled && focus.terminalOpen && focus.rightPaneTab === 'file') {
+        return;
+      }
+
       event.preventDefault();
       const { openSettings, setActiveSection } = useAppStore.getState();
-      const focus = useFocusStore.getState();
-      if (focus.enabled && (
-        action === 'newTerminalTab' || action === 'switchTerminalTab'
-        || action === 'findTerminal' || action === 'nextTerminalTab'
-        || action === 'previousTerminalTab'
-      )) focus.setTerminalOpen(true);
 
       switch (action) {
         case 'openWorkbench':
@@ -81,14 +87,16 @@ export function useAppShortcuts(): void {
           document.dispatchEvent(new Event('shellspan:open-command-palette'));
           break;
         case 'toggleAiPanel':
-          if (useFocusStore.getState().enabled) {
-            const focus = useFocusStore.getState();
-            const nextTerminalOpen = !focus.terminalOpen;
-            focus.setTerminalOpen(nextTerminalOpen);
-            if (nextTerminalOpen) {
-              const targetId = useTerminalStore.getState().activeSessionId ?? focus.targetSessionId;
-              if (targetId) {
-                requestAnimationFrame(() => terminalRegistry.get(targetId)?.focus());
+          if (focus.enabled) {
+            const nextOpen = !focus.terminalOpen;
+            focus.setRightPaneOpen(nextOpen);
+            if (nextOpen) {
+              const updatedFocus = useFocusStore.getState();
+              if (updatedFocus.rightPaneTab === 'terminal') {
+                const targetId = useTerminalStore.getState().activeSessionId ?? updatedFocus.targetSessionId;
+                if (targetId) {
+                  requestAnimationFrame(() => terminalRegistry.get(targetId)?.focus());
+                }
               }
             } else {
               requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
@@ -119,21 +127,52 @@ export function useAppShortcuts(): void {
           break;
         }
         case 'newTerminalTab':
+          if (focus.enabled) {
+            focus.setTerminalOpen(true);
+          }
           document.dispatchEvent(new Event('shellspan:new-terminal-tab'));
           break;
         case 'closeTerminalTab':
+          if (focus.enabled) {
+            if (!focus.terminalOpen) break;
+            if (focus.rightPaneTab === 'changes') {
+              focus.closeCompanionTab(FOCUS_CHANGES_TAB_ID);
+              break;
+            }
+            if (focus.rightPaneTab === 'launcher') {
+              focus.closeCompanionTab(FOCUS_LAUNCHER_TAB_ID);
+              break;
+            }
+            if (focus.rightPaneTab === 'file') {
+              if (focus.activeCompanionTabId) {
+                focus.closeCompanionTab(focus.activeCompanionTabId);
+              }
+              break;
+            }
+          }
           document.dispatchEvent(new Event('shellspan:close-terminal-tab'));
           break;
         case 'switchTerminalTab':
+          if (focus.enabled) {
+            if (useTerminalStore.getState().sessions.length === 0) break;
+            if (!isFocusTerminalVisible(focus)) {
+              focus.setTerminalOpen(true);
+            }
+          }
           document.dispatchEvent(new Event('shellspan:switch-terminal-tab'));
           break;
         case 'findTerminal':
+          if (focus.enabled && !isFocusTerminalVisible(focus)) {
+            focus.setTerminalOpen(true);
+          }
           document.dispatchEvent(new Event('shellspan:find-terminal'));
           break;
         case 'terminalClearScreen':
+          if (focus.enabled && !isFocusTerminalVisible(focus)) break;
           document.dispatchEvent(new Event('shellspan:clear-terminal-screen'));
           break;
         case 'terminalSendToAi':
+          if (focus.enabled && !isFocusTerminalVisible(focus)) break;
           document.dispatchEvent(new Event('shellspan:send-terminal-to-ai'));
           break;
         case 'newSftpConnection':
@@ -179,11 +218,42 @@ export function useAppShortcuts(): void {
         case 'nextTerminalTab':
         case 'previousTerminalTab': {
           const terminal = useTerminalStore.getState();
+          const direction = action === 'nextTerminalTab' ? 1 : -1;
+          if (focus.enabled && focus.terminalOpen) {
+            const orderedKeys = resolveOrderedRightPaneKeys(
+              focus.rightPaneTabOrder,
+              focus.companionTabs,
+              terminal.sessions.map((session) => session.sessionId),
+            );
+            if (orderedKeys.length < 2) break;
+            const currentKey = focus.rightPaneTab === 'changes'
+              ? FOCUS_CHANGES_TAB_ID
+              : focus.rightPaneTab === 'launcher'
+                ? FOCUS_LAUNCHER_TAB_ID
+                : focus.rightPaneTab === 'file'
+                  ? focus.activeCompanionTabId
+                  : terminal.activeSessionId
+                    ? focusTerminalTabKey(terminal.activeSessionId)
+                    : null;
+            const currentIndex = currentKey ? orderedKeys.indexOf(currentKey) : -1;
+            const nextIndex = currentIndex >= 0
+              ? (currentIndex + direction + orderedKeys.length) % orderedKeys.length
+              : (direction > 0 ? 0 : orderedKeys.length - 1);
+            const nextKey = orderedKeys[nextIndex];
+            if (nextKey.startsWith('terminal:')) {
+              focus.activateTerminalTab(nextKey.slice('terminal:'.length));
+            } else {
+              focus.activateCompanionTab(nextKey);
+            }
+            break;
+          }
           if (terminal.sessions.length < 2) break;
+          if (focus.enabled) {
+            focus.setTerminalOpen(true);
+          }
           const currentIndex = terminal.sessions.findIndex(
             (session) => session.sessionId === terminal.activeSessionId,
           );
-          const direction = action === 'nextTerminalTab' ? 1 : -1;
           const nextIndex = (currentIndex + direction + terminal.sessions.length) % terminal.sessions.length;
           terminal.setActiveSession(terminal.sessions[nextIndex]?.sessionId ?? null);
           break;

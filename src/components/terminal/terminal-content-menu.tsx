@@ -13,9 +13,7 @@ import { getShortcutKeys } from '@/lib/shortcuts';
 import { revealTerminalCurrentDirectory } from '@/lib/terminal/terminal-current-directory';
 import { findFileLinksInLine, findHttpLinksInBuffer, findLinksInTerminalBuffer, openTerminalFileLink, parseTerminalFileLink } from '@/lib/terminal/terminal-links';
 import { useAppStore, DEFAULT_SHORTCUTS } from '@/stores/appStore';
-import { useAiDraftStore } from '@/stores/aiDraftStore';
-import { useAiPanelStore } from '@/stores/aiPanelStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { sendTerminalTextToAi } from '@/components/ai/workspace/ai-terminal-insert';
 import { useProfileStore } from '@/stores/profileStore';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import { terminalRegistry } from './registry/terminal-registry';
@@ -150,15 +148,8 @@ export function TerminalContentMenu({ session, terminal, onPaste, onSearch, chil
   const transfer = (analyze: boolean): void => run(() => {
     if (!snapshot.selection || !sessionId) return;
     restoreFocus.current = false;
-    const focusState = useFocusStore.getState();
-    const ownerId = focusState.enabled ? (focusState.targetSessionId ?? sessionId) : sessionId;
     const text = `${analyze ? `${t('terminal.menu.analysisPrompt')}\n\n` : ''}${t('terminal.menu.source', { target: session?.title ?? '' })}\n${snapshot.selection}`;
-    useAiDraftStore.getState().insertTerminalText(`${focusState.enabled ? 'focus' : 'terminal'}:${ownerId}`, text);
-    if (!focusState.enabled) {
-      useTerminalStore.getState().setActiveSession(sessionId);
-      useAiPanelStore.getState().setOpen(true, 'terminal');
-    }
-    requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
+    sendTerminalTextToAi(sessionId, text);
   });
 
   return <>

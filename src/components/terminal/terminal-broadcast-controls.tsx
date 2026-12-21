@@ -9,7 +9,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { EmptyState } from '@/components/ui/empty-state';
 import { useI18n } from '@/hooks/useI18n';
 import { cn } from '@/lib/utils';
-import { useFocusStore } from '@/stores/focusStore';
+import { isFocusTerminalVisible, useFocusStore } from '@/stores/focusStore';
 import { canReceiveTerminalBroadcast, useTerminalBroadcastStore } from '@/stores/terminalBroadcastStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { agentTerminalLeaseState } from './agent-terminal-lease-state';
@@ -43,7 +43,7 @@ export function TerminalBroadcastControls({
   const sessions = useTerminalStore((state) => state.sessions);
   const activeSessionId = useTerminalStore((state) => state.activeSessionId);
   const split = useTerminalStore((state) => state.workspaceSplit);
-  const focusHidden = useFocusStore((state) => state.enabled && !state.terminalOpen);
+  const focusHidden = useFocusStore((state) => !isFocusTerminalVisible(state));
   const effectiveVisible = visible && !focusHidden;
   const connected = sessions.filter((session) => session.status === 'connected' && !session.pendingConnection);
   const protectionSnapshot = () => connected

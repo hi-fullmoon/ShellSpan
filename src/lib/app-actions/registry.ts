@@ -3,7 +3,7 @@ import { openHostPath } from '@/lib/host/host-navigation';
 import { t } from '@/locales';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { isFocusTerminalVisible, useFocusStore } from '@/stores/focusStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useSftpStore } from '@/stores/sftpStore';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
@@ -213,9 +213,9 @@ function focusTerminalSession(
     && !app.settingsDialogOpen
     && app.activeSection === 'terminal'
     && terminal.activeSessionId === target.sessionId
-    && (!focus.enabled || focus.terminalOpen);
+    && isFocusTerminalVisible(focus);
   terminal.setActiveSession(target.sessionId);
-  if (focus.enabled && !focus.terminalOpen) {
+  if (focus.enabled && !isFocusTerminalVisible(focus)) {
     focus.setTerminalOpen(true);
   }
   app.setActiveSection('terminal');
@@ -230,7 +230,7 @@ function focusTerminalSession(
         return;
       }
       const currentFocus = useFocusStore.getState();
-      if (currentFocus.enabled && !currentFocus.terminalOpen) {
+      if (!isFocusTerminalVisible(currentFocus)) {
         return;
       }
       terminalRegistry.get(target.sessionId)?.focus();
@@ -415,7 +415,7 @@ function maybeExitFocusModeFor(action: AppUiAction, source: AppActionDispatchCon
     return false;
   }
   if (action.type === 'navigateSection' && action.section === 'terminal') {
-    if (!focus.terminalOpen) focus.setTerminalOpen(true);
+    if (!isFocusTerminalVisible(focus)) focus.setTerminalOpen(true);
     return false;
   }
   focus.leave();
@@ -435,7 +435,7 @@ export function dispatchAppAction(
   }
 
   const focusBefore = useFocusStore.getState();
-  const focusTerminalWasClosed = focusBefore.enabled && !focusBefore.terminalOpen;
+  const focusTerminalWasHidden = focusBefore.enabled && !isFocusTerminalVisible(focusBefore);
   let exitedFocusMode = maybeExitFocusModeFor(action, context.source);
 
   switch (action.type) {
@@ -443,7 +443,7 @@ export function dispatchAppAction(
       const app = useAppStore.getState();
       const alreadyInView = !exitedFocusMode
         && !app.settingsDialogOpen
-        && !(action.section === 'terminal' && focusTerminalWasClosed)
+        && !(action.section === 'terminal' && focusTerminalWasHidden)
         && app.activeSection === action.section
         && (!action.workbenchTab || app.activeWorkbenchTab === action.workbenchTab);
       app.setActiveSection(action.section);
@@ -482,7 +482,7 @@ export function dispatchAppAction(
         }
         if (linkKey && (inFlightConnectCountByActionId.get(linkKey) ?? 0) > 0) {
           const focus = useFocusStore.getState();
-          if (focus.enabled && !focus.terminalOpen) {
+          if (focus.enabled && !isFocusTerminalVisible(focus)) {
             focus.setTerminalOpen(true);
           }
           return { status: 'applied', exitedFocusMode };
@@ -497,7 +497,7 @@ export function dispatchAppAction(
         };
       }
       const focus = useFocusStore.getState();
-      if (focus.enabled && !focus.terminalOpen) {
+      if (focus.enabled && !isFocusTerminalVisible(focus)) {
         focus.setTerminalOpen(true);
       }
       let connectStarted = false;
@@ -540,7 +540,7 @@ export function dispatchAppAction(
     }
     case 'openLocalTerminal': {
       const focus = useFocusStore.getState();
-      if (focus.enabled && !focus.terminalOpen) {
+      if (focus.enabled && !isFocusTerminalVisible(focus)) {
         focus.setTerminalOpen(true);
       }
       useAppStore.getState().setActiveSection('terminal');
