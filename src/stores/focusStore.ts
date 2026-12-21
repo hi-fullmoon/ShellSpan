@@ -63,6 +63,15 @@ function savedActiveLane(): FocusSessionLane | null {
   }
 }
 
+export type FocusRightPaneTab = 'terminal' | 'changes';
+
+export interface FocusChangesTarget {
+  readonly sessionId: string | null;
+  readonly turnKey: string | null;
+  readonly filePath: string | null;
+  readonly nonce: number;
+}
+
 interface FocusState {
   enabled: boolean;
   hasOpened: boolean;
@@ -72,6 +81,9 @@ interface FocusState {
   sidebarWidth: number;
   terminalOpen: boolean;
   terminalOpenByLane: Record<FocusSessionLane, boolean>;
+  rightPaneTab: FocusRightPaneTab;
+  rightPaneTabByLane: Record<FocusSessionLane, FocusRightPaneTab>;
+  changesTarget: FocusChangesTarget | null;
   targetSessionId: string | null;
   conversationSessionId: string | null;
   busy: boolean;
@@ -85,6 +97,14 @@ interface FocusState {
   toggleSidebar: () => void;
   setSidebarWidth: (width: number) => void;
   setTerminalOpen: (open: boolean) => void;
+  setRightPaneOpen: (open: boolean) => void;
+  setRightPaneTab: (tab: FocusRightPaneTab) => void;
+  openChangesPane: (target?: {
+    readonly sessionId?: string | null;
+    readonly turnKey?: string | null;
+    readonly filePath?: string | null;
+  }) => void;
+  clearChangesTarget: () => void;
   setTarget: (sessionId: string) => boolean;
   alignTargetForSession: (sessionId: string) => boolean;
   setBusy: (busy: boolean) => void;
@@ -104,6 +124,9 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
   sidebarWidth: savedSidebarWidth(),
   terminalOpen: (persistedLane ?? 'terminal') === 'terminal',
   terminalOpenByLane: { project: false, terminal: true },
+  rightPaneTab: (persistedLane ?? 'terminal') === 'project' ? 'changes' : 'terminal',
+  rightPaneTabByLane: { project: 'changes', terminal: 'terminal' },
+  changesTarget: null,
   targetSessionId: null,
   conversationSessionId: null,
   busy: false,
@@ -130,6 +153,7 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
         hasOpened: true,
         activeLane: nextLane,
         terminalOpen: state.terminalOpenByLane[nextLane],
+        rightPaneTab: state.rightPaneTabByLane[nextLane],
         targetSessionId: state.hasOpened && targetStillLive
           ? state.targetSessionId
           : current?.sessionId ?? null,
@@ -149,6 +173,7 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
     const current = get();
     const nextConversation = sessionId !== undefined ? sessionId : current.conversationSessionId;
     const nextTerminalOpen = current.terminalOpenByLane.project;
+    const nextRightPaneTab = current.rightPaneTabByLane.project;
     if (current.activeLane !== 'project' || !current.hasExplicitLane) {
       persistFocusValue(ACTIVE_LANE_KEY, 'project');
     }
@@ -158,6 +183,7 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
       || current.activeLane !== 'project'
       || !current.hasExplicitLane
       || current.terminalOpen !== nextTerminalOpen
+      || current.rightPaneTab !== nextRightPaneTab
       || current.conversationSessionId !== nextConversation
     ) {
       set((state) => ({
@@ -166,6 +192,7 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
         activeLane: 'project',
         hasExplicitLane: true,
         terminalOpen: state.terminalOpenByLane.project,
+        rightPaneTab: state.rightPaneTabByLane.project,
         ...(sessionId !== undefined ? { conversationSessionId: sessionId } : {}),
       }));
     }
@@ -206,6 +233,8 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
         && state.hasExplicitLane
         && state.terminalOpen
         && state.terminalOpenByLane.terminal
+        && state.rightPaneTab === 'terminal'
+        && state.rightPaneTabByLane.terminal === 'terminal'
         && state.targetSessionId === nextTarget
         && state.conversationSessionId === nextConversation
       ) {
@@ -218,6 +247,8 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
         hasExplicitLane: true,
         terminalOpen: true,
         terminalOpenByLane: { ...state.terminalOpenByLane, terminal: true },
+        rightPaneTab: 'terminal',
+        rightPaneTabByLane: { ...state.rightPaneTabByLane, terminal: 'terminal' },
         targetSessionId: nextTarget,
         ...(sessionId !== undefined ? { conversationSessionId: sessionId } : {}),
       };
@@ -238,6 +269,7 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
       activeLane: lane,
       hasExplicitLane: true,
       terminalOpen: state.terminalOpenByLane[lane],
+      rightPaneTab: state.rightPaneTabByLane[lane],
     }));
   },
 
@@ -265,7 +297,51 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
       ...state.terminalOpenByLane,
       [state.activeLane]: terminalOpen,
     },
+    ...(terminalOpen ? {
+      rightPaneTab: 'terminal' as const,
+      rightPaneTabByLane: {
+        ...state.rightPaneTabByLane,
+        [state.activeLane]: 'terminal' as const,
+      },
+    } : {}),
   })),
+
+  setRightPaneOpen: (open) => set((state) => ({
+    terminalOpen: open,
+    terminalOpenByLane: {
+      ...state.terminalOpenByLane,
+      [state.activeLane]: open,
+    },
+  })),
+
+  setRightPaneTab: (tab) => set((state) => ({
+    rightPaneTab: tab,
+    rightPaneTabByLane: {
+      ...state.rightPaneTabByLane,
+      [state.activeLane]: tab,
+    },
+  })),
+
+  openChangesPane: (target) => set((state) => ({
+    terminalOpen: true,
+    terminalOpenByLane: {
+      ...state.terminalOpenByLane,
+      [state.activeLane]: true,
+    },
+    rightPaneTab: 'changes',
+    rightPaneTabByLane: {
+      ...state.rightPaneTabByLane,
+      [state.activeLane]: 'changes',
+    },
+    changesTarget: {
+      sessionId: target?.sessionId !== undefined ? target.sessionId : state.conversationSessionId,
+      turnKey: target?.turnKey ?? null,
+      filePath: target?.filePath ?? null,
+      nonce: (state.changesTarget?.nonce ?? 0) + 1,
+    },
+  })),
+
+  clearChangesTarget: () => set({ changesTarget: null }),
 
   setTarget: (sessionId) => {
     const state = get();
@@ -281,6 +357,8 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
       targetSessionId: sessionId,
       terminalOpen: true,
       terminalOpenByLane: { ...prev.terminalOpenByLane, terminal: true },
+      rightPaneTab: 'terminal',
+      rightPaneTabByLane: { ...prev.rightPaneTabByLane, terminal: 'terminal' },
     }));
     useTerminalStore.getState().setActiveSession(sessionId);
     return true;
@@ -299,6 +377,8 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
       targetSessionId: sessionId,
       terminalOpen: true,
       terminalOpenByLane: { ...prev.terminalOpenByLane, terminal: true },
+      rightPaneTab: 'terminal',
+      rightPaneTabByLane: { ...prev.rightPaneTabByLane, terminal: 'terminal' },
     }));
     useTerminalStore.getState().setActiveSession(sessionId);
     return true;
@@ -325,6 +405,7 @@ onLocalStateHydrated(() => {
       activeLane: lane,
       hasExplicitLane: true,
       terminalOpen: state.terminalOpenByLane[lane],
+      rightPaneTab: state.rightPaneTabByLane[lane],
     } : {}),
   }));
 });

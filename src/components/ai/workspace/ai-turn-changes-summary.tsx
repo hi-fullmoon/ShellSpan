@@ -33,8 +33,13 @@ import {
   type ToolFileChangeEntry,
 } from './ai-tool-presentation';
 
+export interface AiTurnChangesExternalHandler {
+  readonly onOpenTurnChanges: (turnKey: string, filePath?: string) => void;
+}
+
 export const AiTurnFileBaselinesContext = createContext<ReadonlyMap<string, ReadonlyMap<string, string>> | null>(null);
 export const AiTurnRollbackContext = createContext<((paths: readonly string[]) => void) | undefined>(undefined);
+export const AiTurnChangesExternalContext = createContext<AiTurnChangesExternalHandler | null>(null);
 
 export interface TurnChangedFileEntry extends ToolFileChangeEntry {
   readonly tools: readonly ToolFileChangeEntry['tool'][];
@@ -47,12 +52,23 @@ export interface TurnFileChangesSummary {
   readonly totalRemoved: number | null;
 }
 
+export interface SessionTurnFileChanges {
+  readonly turnKey: string;
+  readonly turnNumber: number;
+  readonly summary: TurnFileChangesSummary;
+}
+
+export interface SessionFileChangesData {
+  readonly all: TurnFileChangesSummary | null;
+  readonly turns: readonly SessionTurnFileChanges[];
+}
+
 const MAX_TRACKED_BASELINE_BYTES = 200_000;
 export const TURN_CHANGES_AUTO_EXPAND_MAX_FILES = 6;
 export const TURN_CHANGES_AUTO_EXPAND_MAX_LINES = 400;
-const TURN_CHANGES_JUMP_MENU_MIN_FILES = 8;
+export const TURN_CHANGES_JUMP_MENU_MIN_FILES = 8;
 const REVIEW_FILE_INITIAL_ROWS = 200;
-const REVIEW_BATCH_READY_PER_FRAME = 3;
+export const REVIEW_BATCH_READY_PER_FRAME = 3;
 const ESTIMATED_DIFF_LINE_HEIGHT_PX = 18;
 const MIN_PLACEHOLDER_HEIGHT_PX = 48;
 const MAX_ESTIMATED_PLACEHOLDER_HEIGHT_PX = 420;
@@ -65,7 +81,7 @@ export function shouldAutoExpandAllFiles(summary: TurnFileChangesSummary): boole
   return true;
 }
 
-function estimateReviewBodyHeight(file: TurnChangedFileEntry): number {
+export function estimateReviewBodyHeight(file: TurnChangedFileEntry): number {
   if (file.kind === 'deleted') return 56;
   const changedLines = (file.added ?? 0) + (file.removed ?? 0);
   if (changedLines <= 0) return 80;
@@ -328,6 +344,76 @@ export function summarizeTurnFileChanges(
   };
 }
 
+export function summarizeSessionFileChanges(
+  nodes: readonly AiConversationNode[],
+): SessionFileChangesData {
+  const baselinesByTurn = buildConversationTurnBaselines(nodes);
+  const turns: SessionTurnFileChanges[] = [];
+  const merged = new Map<string, TurnChangedFileEntry>();
+  let turnNumber = 0;
+
+  for (const node of nodes) {
+    if (node.kind !== 'turnProcess') continue;
+    turnNumber += 1;
+    const summary = summarizeTurnFileChanges(node, baselinesByTurn.get(node.key));
+    if (!summary) continue;
+    turns.push({ turnKey: node.key, turnNumber, summary });
+    for (const file of summary.files) {
+      const existing = merged.get(file.path);
+      if (!existing) {
+        merged.set(file.path, file);
+        continue;
+      }
+      const exact = existing.added !== null && existing.removed !== null
+        && file.added !== null && file.removed !== null
+        && file.kind !== 'deleted' && existing.kind !== 'deleted';
+      const tools = file.kind === 'deleted' || existing.kind === 'deleted'
+        ? file.tools
+        : [...existing.tools, ...file.tools.filter((tool, idx) => idx > 0 || existing.tools[existing.tools.length - 1] !== tool)];
+      merged.set(file.path, {
+        path: file.path,
+        added: exact ? (existing.added ?? 0) + (file.added ?? 0) : null,
+        removed: exact ? (existing.removed ?? 0) + (file.removed ?? 0) : null,
+        kind: file.kind,
+        tool: file.tool,
+        tools,
+        baseText: file.kind === 'deleted' ? null : existing.baseText,
+      });
+    }
+  }
+
+  if (merged.size === 0) {
+    return { all: null, turns: [] };
+  }
+
+  const allFiles = [...merged.values()];
+  let totalAdded: number | null = 0;
+  let totalRemoved: number | null = 0;
+  let hasAnyCounts = false;
+  for (const file of allFiles) {
+    if (file.added === null || file.removed === null) {
+      if (file.kind !== 'deleted') {
+        totalAdded = null;
+        totalRemoved = null;
+        break;
+      }
+      continue;
+    }
+    hasAnyCounts = true;
+    if (totalAdded !== null) totalAdded += file.added;
+    if (totalRemoved !== null) totalRemoved += file.removed;
+  }
+
+  return {
+    all: {
+      files: allFiles,
+      totalAdded: hasAnyCounts ? totalAdded : null,
+      totalRemoved: hasAnyCounts ? totalRemoved : null,
+    },
+    turns,
+  };
+}
+
 function extractSavedLineCount(output: unknown): number | null {
   if (!output || typeof output !== 'object' || Array.isArray(output)) return null;
   const record = output as Record<string, unknown>;
@@ -354,7 +440,7 @@ const CONFIG_EXTENSIONS = new Set([
   'json', 'yaml', 'yml', 'toml', 'ini', 'conf', 'cfg', 'env', 'xml', 'lock',
 ]);
 
-function splitFilePath(path: string): { basename: string; directory: string | null } {
+export function splitFilePath(path: string): { basename: string; directory: string | null } {
   const normalized = path.replace(/\\/g, '/');
   const lastSlash = normalized.lastIndexOf('/');
   if (lastSlash < 0) return { basename: path, directory: null };
@@ -363,7 +449,7 @@ function splitFilePath(path: string): { basename: string; directory: string | nu
   return { basename, directory };
 }
 
-function FileChangeIcon({ path, kind }: { readonly path: string; readonly kind: ToolFileChangeEntry['kind'] }) {
+export function FileChangeIcon({ path, kind }: { readonly path: string; readonly kind: ToolFileChangeEntry['kind'] }) {
   if (kind === 'deleted') {
     return <Trash2Icon className="ai-turn-changes-file-icon size-3.5 shrink-0" aria-hidden="true" />;
   }
@@ -490,7 +576,7 @@ const TurnReviewFileBody = memo(function TurnReviewFileBody({
   );
 });
 
-const TurnReviewFileSection = memo(function TurnReviewFileSection({
+export const TurnReviewFileSection = memo(function TurnReviewFileSection({
   file,
   expanded,
   renderContent,
@@ -499,6 +585,7 @@ const TurnReviewFileSection = memo(function TurnReviewFileSection({
   registerSection,
   onTogglePath,
   onMeasureBodyHeight,
+  onRollbackFile,
 }: {
   readonly file: TurnChangedFileEntry;
   readonly expanded: boolean;
@@ -513,6 +600,7 @@ const TurnReviewFileSection = memo(function TurnReviewFileSection({
     previousPlaceholderHeight: number,
     anchorScroll: boolean,
   ) => void;
+  readonly onRollbackFile?: (path: string) => void;
 }) {
   const { t } = useI18n();
   const { basename, directory } = useMemo(() => splitFilePath(file.path), [file.path]);
@@ -523,6 +611,27 @@ const TurnReviewFileSection = memo(function TurnReviewFileSection({
     onTogglePath(file.path, open);
   }, [file.path, onTogglePath]);
 
+  const rollbackAction = onRollbackFile ? (
+    <Tooltip>
+      <TooltipTrigger
+        render={(
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="mr-1.5 h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
+            data-testid="turn-changes-file-rollback"
+            aria-label={t('ai.workspace.turnChanges.rollbackFileAria', { path: file.path })}
+            onClick={() => onRollbackFile(file.path)}
+          />
+        )}
+      >
+        <span>{t('ai.workspace.turnChanges.rollbackShort')}</span>
+      </TooltipTrigger>
+      <TooltipContent>{t('ai.workspace.turnChanges.rollbackFileAria', { path: file.path })}</TooltipContent>
+    </Tooltip>
+  ) : null;
+
   if (file.kind === 'deleted') {
     return (
       <section
@@ -531,7 +640,7 @@ const TurnReviewFileSection = memo(function TurnReviewFileSection({
         data-ai-turn-changes-review-file={file.path}
       >
         <div
-          className="ai-turn-changes-review-row flex h-9 min-w-0 items-center justify-between gap-2 border-b border-app-border/40 px-3.5"
+          className="ai-turn-changes-review-row flex h-9 min-w-0 items-center justify-between gap-2 border-b border-app-border/40 pl-3.5 pr-2"
           data-static=""
           tabIndex={-1}
         >
@@ -544,7 +653,10 @@ const TurnReviewFileSection = memo(function TurnReviewFileSection({
               <span className="ai-turn-changes-dir min-w-0 truncate">{directory}</span>
             )}
           </span>
-          <span className="ai-turn-changes-deleted shrink-0 text-xs">{t('ai.workspace.turnChanges.deleted')}</span>
+          <span className="flex shrink-0 items-center gap-1.5">
+            <span className="ai-turn-changes-deleted shrink-0 text-xs">{t('ai.workspace.turnChanges.deleted')}</span>
+            {rollbackAction}
+          </span>
         </div>
       </section>
     );
@@ -598,6 +710,7 @@ const TurnReviewFileSection = memo(function TurnReviewFileSection({
               )}
             </span>
           </CollapsibleTrigger>
+          {rollbackAction}
         </div>
         <CollapsibleContent>
           {expanded && (
@@ -628,12 +741,14 @@ const TurnReviewFileSection = memo(function TurnReviewFileSection({
   );
 });
 
-function TurnReviewFileJumpMenu({
+export function TurnReviewFileJumpMenu({
   files,
   onJumpToFile,
+  buttonSize = 'header',
 }: {
   readonly files: readonly TurnChangedFileEntry[];
   readonly onJumpToFile: (path: string) => void;
+  readonly buttonSize?: 'header' | 'sm';
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -686,7 +801,15 @@ function TurnReviewFileJumpMenu({
         <TooltipTrigger
           render={(
             <PopoverTrigger
-              render={(
+              render={buttonSize === 'sm' ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t('ai.workspace.turnChanges.jumpToFile')}
+                  data-testid="turn-changes-jump-trigger"
+                />
+              ) : (
                 <AiHeaderIconButton
                   type="button"
                   aria-label={t('ai.workspace.turnChanges.jumpToFile')}
@@ -1221,6 +1344,7 @@ export function AiTurnChangesSummary({
   const [portalContainer, setPortalContainer] = useState<HTMLElement | null>(null);
   const baselinesByTurn = useContext(AiTurnFileBaselinesContext);
   const onOpenRollback = useContext(AiTurnRollbackContext);
+  const externalHandler = useContext(AiTurnChangesExternalContext);
   const priorBaselines = process ? baselinesByTurn?.get(process.key) : undefined;
   const summary = useMemo(() => summarizeTurnFileChanges(process, priorBaselines), [process, priorBaselines]);
 
@@ -1276,6 +1400,61 @@ export function AiTurnChangesSummary({
   const handleCloseOverlay = useCallback(() => {
     setSelectedFilePath(null);
   }, []);
+
+  if (externalHandler && process) {
+    return (
+      <div
+        ref={rootRef}
+        className="ai-turn-changes mb-2 ml-1.5 min-w-0 max-w-full overflow-hidden"
+        data-ai-turn-changes=""
+        data-ai-turn-changes-compact="true"
+      >
+        <div className="ai-turn-changes-header flex min-w-0 items-center transition-colors">
+          <Button
+            type="button"
+            variant="plain"
+            size="sm"
+            className="ai-turn-changes-trigger flex h-9 min-w-0 flex-1 items-center justify-between gap-2 px-3.5 text-left"
+            data-testid="turn-changes-compact-trigger"
+            onClick={() => externalHandler.onOpenTurnChanges(process.key)}
+          >
+            <span className="flex min-w-0 flex-1 items-center gap-2">
+              <span className="ai-turn-changes-title min-w-0 truncate">{title}</span>
+              {summary.totalAdded !== null && summary.totalRemoved !== null && (
+                <span className="ai-turn-changes-counts inline-flex shrink-0 items-center gap-1 tabular-nums" data-ai-turn-changes-totals="">
+                  <span data-diff-count="added">+{summary.totalAdded}</span>
+                  <span data-diff-count="removed">-{summary.totalRemoved}</span>
+                </span>
+              )}
+            </span>
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {t('ai.workspace.turnChanges.viewInPanel')}
+            </span>
+          </Button>
+          {onOpenRollback && (
+            <Tooltip>
+              <TooltipTrigger
+                render={(
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="mr-1.5 h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
+                    data-testid="turn-changes-rollback-trigger"
+                    aria-label={t('ai.workspace.turnChanges.rollbackAria')}
+                    onClick={() => onOpenRollback(summary.files.map((file) => file.path))}
+                  />
+                )}
+              >
+                <span>{t('ai.workspace.turnChanges.rollback')}</span>
+              </TooltipTrigger>
+              <TooltipContent>{t('ai.workspace.turnChanges.rollbackAria')}</TooltipContent>
+            </Tooltip>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>

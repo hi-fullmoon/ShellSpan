@@ -15,8 +15,19 @@ export interface FocusControlsProps {
 
 export function FocusControls({ variant = 'terminal' }: FocusControlsProps): React.ReactNode {
   const { t } = useI18n();
-  const { enabled, sidebarOpen, terminalOpen, toggleSidebar, setTerminalOpen } = useFocusStore();
+  const {
+    enabled,
+    sidebarOpen,
+    terminalOpen,
+    rightPaneTab,
+    toggleSidebar,
+    setRightPaneOpen,
+  } = useFocusStore();
   if (!enabled) return null;
+
+  const isChangesTab = rightPaneTab === 'changes';
+  const expandLabel = t(isChangesTab ? 'focus.expandChanges' : 'focus.expandTerminal');
+  const collapseLabel = t(isChangesTab ? 'focus.collapseChanges' : 'focus.collapseTerminal');
 
   if (variant === 'sidebar') {
     return (
@@ -50,15 +61,15 @@ export function FocusControls({ variant = 'terminal' }: FocusControlsProps): Rea
             render={(
               <AiHeaderIconButton
                 type="button"
-                aria-label={t('focus.expandTerminal')}
+                aria-label={expandLabel}
                 aria-expanded={false}
-                onClick={() => setTerminalOpen(true)}
+                onClick={() => setRightPaneOpen(true)}
               />
             )}
           >
             <PanelRightOpenIcon />
           </TooltipTrigger>
-          <TooltipContent>{t('focus.expandTerminal')}</TooltipContent>
+          <TooltipContent>{expandLabel}</TooltipContent>
         </Tooltip>
       </div>
     );
@@ -71,16 +82,16 @@ export function FocusControls({ variant = 'terminal' }: FocusControlsProps): Rea
           render={(
             <AiHeaderIconButton
               type="button"
-              aria-label={t(terminalOpen ? 'focus.collapseTerminal' : 'focus.expandTerminal')}
+              aria-label={terminalOpen ? collapseLabel : expandLabel}
               aria-expanded={terminalOpen}
-              onClick={() => setTerminalOpen(!terminalOpen)}
+              onClick={() => setRightPaneOpen(!terminalOpen)}
             />
           )}
         >
           {terminalOpen ? <PanelRightCloseIcon /> : <PanelRightOpenIcon />}
         </TooltipTrigger>
         <TooltipContent>
-          {t(terminalOpen ? 'focus.collapseTerminal' : 'focus.expandTerminal')}
+          {terminalOpen ? collapseLabel : expandLabel}
         </TooltipContent>
       </Tooltip>
     </div>

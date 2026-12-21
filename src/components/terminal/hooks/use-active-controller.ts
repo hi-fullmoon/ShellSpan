@@ -24,8 +24,8 @@ export function useActiveController(
 } {
   const attachedRef = useRef<{ controller: { host: HTMLElement | null; detach(): void }; host: HTMLElement } | null>(null);
   const focusEnabled = useFocusStore(state => state.enabled);
-  const terminalOpen = useFocusStore(state => state.terminalOpen);
-  const autoFocus = shouldFocus && shouldAttach && (!focusEnabled || terminalOpen);
+  const terminalVisible = useFocusStore(state => state.terminalOpen && state.rightPaneTab === 'terminal');
+  const autoFocus = shouldFocus && shouldAttach && (!focusEnabled || terminalVisible);
   const focusTarget = useRef({ activeSessionId, autoFocus });
   focusTarget.current = { activeSessionId, autoFocus };
   const hasProvidedController = providedController !== undefined;
@@ -67,8 +67,8 @@ export function useActiveController(
   // Mode switches change both pane width and header height in one commit.
   // Fit before paint instead of displaying the previous grid for the resize debounce.
   useLayoutEffect(() => {
-    if (shouldAttach && (!focusEnabled || terminalOpen)) controller?.fit();
-  }, [controller, shouldAttach, focusEnabled, terminalOpen]);
+    if (shouldAttach && (!focusEnabled || terminalVisible)) controller?.fit();
+  }, [controller, shouldAttach, focusEnabled, terminalVisible]);
 
   useEffect(() => {
     if (!autoFocus || activeSessionId === null || agentTerminalLeaseState.blocksUserInput(activeSessionId)) return;

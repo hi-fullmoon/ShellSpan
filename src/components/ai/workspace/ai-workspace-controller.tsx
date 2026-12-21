@@ -16,6 +16,8 @@ import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { FocusNoTarget } from '@/components/focus/focus-no-target';
 import { FocusControls } from '@/components/focus/focus-controls';
+import type { AiFocusChangesBridge } from '@/components/focus/focus-changes-panel';
+import { summarizeSessionFileChanges } from './ai-turn-changes-summary';
 import { useAppStore } from '@/stores/appStore';
 import { useLlmRoutesStore } from '@/stores/llmRoutesStore';
 import { useProfileStore } from '@/stores/profileStore';
@@ -84,6 +86,7 @@ export interface AiWorkspaceControllerProps {
   readonly scope: Extract<AppSection, 'terminal' | 'workbench'>;
   readonly adapter?: AiSessionControllerAdapter;
   readonly onSidebarBridge?: (bridge: AiSidebarBridge) => void;
+  readonly onChangesBridge?: (bridge: AiFocusChangesBridge) => void;
   readonly onClose?: () => void;
 }
 
@@ -93,6 +96,7 @@ export function AiWorkspaceController({
   focusMode = false,
   adapter,
   onSidebarBridge,
+  onChangesBridge,
   onClose,
 }: AiWorkspaceControllerProps): React.ReactNode {
   const { t } = useI18n();
@@ -604,6 +608,33 @@ export function AiWorkspaceController({
     && !controller.readOnlySession
     && checkpointCount > 0,
   );
+  const sessionFileChanges = useMemo(
+    () => (onChangesBridge ? summarizeSessionFileChanges(controller.view?.nodes ?? []) : null),
+    [controller.view?.nodes, onChangesBridge],
+  );
+  useEffect(() => {
+    if (!onChangesBridge || !sessionFileChanges) return;
+    onChangesBridge({
+      sessionId: controller.view?.summary.id ?? null,
+      sessionTitle: controller.view?.summary.title ?? null,
+      changes: sessionFileChanges,
+      onOpenRollback: canRollbackCheckpoints ? handleOpenRollback : undefined,
+    });
+  }, [
+    canRollbackCheckpoints,
+    controller.view?.summary.id,
+    controller.view?.summary.title,
+    handleOpenRollback,
+    onChangesBridge,
+    sessionFileChanges,
+  ]);
+  const handleOpenFocusTurnChanges = useCallback((turnKey: string, filePath?: string) => {
+    useFocusStore.getState().openChangesPane({
+      sessionId: controller.view?.summary.id ?? null,
+      turnKey,
+      filePath: filePath ?? null,
+    });
+  }, [controller.view?.summary.id]);
   const sandboxSyncAction = session?.header.target?.localSandboxRequired
     ? (
         <SandboxSyncDialog
@@ -979,6 +1010,7 @@ export function AiWorkspaceController({
       onApprove={controller.approve}
       onReject={controller.reject}
       onOpenRollback={canRollbackCheckpoints ? handleOpenRollback : undefined}
+      onOpenTurnChanges={focusMode ? handleOpenFocusTurnChanges : undefined}
       messageRewind={messageRewindContext}
       onLoadOlder={controller.loadOlder}
       loadArtifact={controller.loadArtifact}

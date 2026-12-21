@@ -36,7 +36,11 @@ import type { WorkbenchTargetReference } from './workbench-target-picker';
 import { useFirstSubmitTransition } from './use-first-submit-transition';
 import { AiEmptyHero, AiEmptyQuickActions, type AiEmptyHeroQuickAction } from './ai-empty-hero';
 import { AiConversation } from './ai-conversation';
-import { AiTurnRollbackContext } from './ai-turn-changes-summary';
+import {
+  AiTurnChangesExternalContext,
+  AiTurnRollbackContext,
+  type AiTurnChangesExternalHandler,
+} from './ai-turn-changes-summary';
 import { builtinSkills } from '@/lib/ai/builtin-skills';
 import { decodeDocumentMessage, encodeDocumentMessage } from '@/lib/ai/document-message';
 import { AiFailureRecoveryContext } from './ai-failure-recovery';
@@ -327,6 +331,7 @@ export interface AiWorkspaceRootProps {
   readonly onApprove?: (options?: { readonly allowForSession?: boolean }) => void;
   readonly onReject?: (reason?: string) => void;
   readonly onOpenRollback?: (paths: readonly string[]) => void;
+  readonly onOpenTurnChanges?: (turnKey: string, filePath?: string) => void;
   readonly messageRewind?: AiMessageRewindContextValue;
   readonly onLoadOlder?: () => void;
   readonly loadArtifact?: (sessionId: string, artifactId: string, maxBytes: number) => Promise<AgentArtifactResponse>;
@@ -455,6 +460,7 @@ export function AiWorkspaceRoot({
   onApprove,
   onReject,
   onOpenRollback,
+  onOpenTurnChanges,
   messageRewind,
   onLoadOlder,
   loadArtifact,
@@ -1143,6 +1149,11 @@ export function AiWorkspaceRoot({
     failedDraftRetryBlockedReason,
   }), [composerState, failedDraftRetryBlockedReason, onDiscardFailedDraft, onRetryFailedDraft, onRetrySync, readOnlySession, view?.syncRecovery]);
 
+  const turnChangesExternalHandler = useMemo<AiTurnChangesExternalHandler | null>(
+    () => (onOpenTurnChanges ? { onOpenTurnChanges } : null),
+    [onOpenTurnChanges],
+  );
+
   return (
     <section
       ref={rootRef}
@@ -1245,6 +1256,7 @@ export function AiWorkspaceRoot({
             <AiContinueGenerationContext.Provider value={continueGenerationContext}>
             <AiSubagentContext.Provider value={subagentContextValue}>
             <AiTurnRollbackContext.Provider value={onOpenRollback}>
+            <AiTurnChangesExternalContext.Provider value={turnChangesExternalHandler}>
             <AiMessageRewindContext.Provider value={messageRewind}>
             <AiConversation
               key={conversationIdentity.generation}
@@ -1274,6 +1286,7 @@ export function AiWorkspaceRoot({
               onLoadOlder={onLoadOlder}
             />
             </AiMessageRewindContext.Provider>
+            </AiTurnChangesExternalContext.Provider>
             </AiTurnRollbackContext.Provider>
             </AiSubagentContext.Provider>
             </AiContinueGenerationContext.Provider>

@@ -1,5 +1,6 @@
 import { Activity, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { AiSidebarBridge } from '@/components/ai/workspace/ai-workspace-controller';
+import type { AiFocusChangesBridge } from './focus-changes-panel';
 import {
   FOCUS_SIDEBAR_MAX_WIDTH,
   FOCUS_SIDEBAR_MIN_WIDTH,
@@ -20,11 +21,15 @@ const AiWorkspaceController = lazy(() =>
 export interface FocusAgentProps {
   readonly onProjectBridge?: (bridge: AiSidebarBridge) => void;
   readonly onTerminalBridge?: (bridge: AiSidebarBridge) => void;
+  readonly onProjectChangesBridge?: (bridge: AiFocusChangesBridge) => void;
+  readonly onTerminalChangesBridge?: (bridge: AiFocusChangesBridge) => void;
 }
 
 export function FocusAgent({
   onProjectBridge,
   onTerminalBridge,
+  onProjectChangesBridge,
+  onTerminalChangesBridge,
 }: FocusAgentProps = {}): React.ReactNode {
   const enabled = useFocusStore((state) => state.enabled);
   const hasOpened = useFocusStore((state) => state.hasOpened);
@@ -45,6 +50,7 @@ export function FocusAgent({
             focusMode
             active={enabled && activeLane === 'project'}
             onSidebarBridge={onProjectBridge}
+            onChangesBridge={onProjectChangesBridge}
           />
         </Activity>
         <Activity mode={activeLane === 'terminal' ? 'visible' : 'hidden'}>
@@ -53,6 +59,7 @@ export function FocusAgent({
             focusMode
             active={enabled && activeLane === 'terminal'}
             onSidebarBridge={onTerminalBridge}
+            onChangesBridge={onTerminalChangesBridge}
           />
         </Activity>
       </Suspense>

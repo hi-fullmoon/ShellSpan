@@ -4,6 +4,8 @@
 .ai-completion-popup,
 .ai-turn-stat-panel,
 .ai-turn-changes-dialog,
+.focus-changes-panel,
+[data-slot='focus-terminal-header'],
 .ai-turn-changes-jump-popover,
 .ai-checkpoint-rollback-dialog,
 .ai-skill-proposal-dialog,

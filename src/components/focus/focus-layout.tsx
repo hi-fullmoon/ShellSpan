@@ -6,6 +6,7 @@ import { useFocusStore } from '@/stores/focusStore';
 import { useAppStore } from '@/stores/appStore';
 import { cn } from '@/lib/utils';
 import { FocusAgent, FocusDivider, FocusSidebarDivider } from './focus-workspace';
+import { FocusChangesPanel, type AiFocusChangesBridge } from './focus-changes-panel';
 import { FocusSidebar } from './focus-sidebar';
 import { FocusTerminalHeader } from './focus-terminal-header';
 import './focus.css';
@@ -103,10 +104,12 @@ function useFocusPaneTransition(
 }
 
 export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
-  const { enabled, hasOpened, terminalOpen, sidebarOpen, sidebarWidth, split } = useFocusStore();
+  const { enabled, hasOpened, activeLane, terminalOpen, rightPaneTab, sidebarOpen, sidebarWidth, split } = useFocusStore();
   const section = useAppStore((s) => s.activeSection);
   const [projectBridge, setProjectBridge] = useState<AiSidebarBridge | null>(null);
   const [terminalBridge, setTerminalBridge] = useState<AiSidebarBridge | null>(null);
+  const [projectChangesBridge, setProjectChangesBridge] = useState<AiFocusChangesBridge | null>(null);
+  const [terminalChangesBridge, setTerminalChangesBridge] = useState<AiFocusChangesBridge | null>(null);
   const [resizing, setResizing] = useState(false);
   const [sidebarResizing, setSidebarResizing] = useState(false);
 
@@ -163,6 +166,15 @@ export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
   const handleTerminalBridge = useCallback((bridge: AiSidebarBridge) => {
     setTerminalBridge(bridge);
   }, []);
+  const handleProjectChangesBridge = useCallback((bridge: AiFocusChangesBridge) => {
+    setProjectChangesBridge(bridge);
+  }, []);
+  const handleTerminalChangesBridge = useCallback((bridge: AiFocusChangesBridge) => {
+    setTerminalChangesBridge(bridge);
+  }, []);
+
+  const activeChangesBridge = activeLane === 'project' ? projectChangesBridge : terminalChangesBridge;
+  const showingChangesTab = enabled && rightPaneTab === 'changes';
 
   useEffect(() => {
     if (section !== 'terminal') useFocusStore.getState().leave();
@@ -233,6 +245,8 @@ export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
             <FocusAgent
               onProjectBridge={handleProjectBridge}
               onTerminalBridge={handleTerminalBridge}
+              onProjectChangesBridge={handleProjectChangesBridge}
+              onTerminalChangesBridge={handleTerminalChangesBridge}
             />
           </div>
           <div
@@ -257,8 +271,20 @@ export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
               data-slot="focus-terminal-inner"
               className="focus-terminal-inner flex min-h-0 min-w-0 flex-1 flex-col"
             >
-              <FocusTerminalHeader />
-              <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">{children}</div>
+              <FocusTerminalHeader changesSummary={activeChangesBridge?.changes.all ?? null} />
+              {showingChangesTab && (
+                <FocusChangesPanel bridge={activeChangesBridge} />
+              )}
+              <div
+                data-slot="focus-terminal-content"
+                aria-hidden={showingChangesTab || undefined}
+                className={cn(
+                  'flex min-h-0 min-w-0 flex-1 overflow-hidden',
+                  showingChangesTab && 'hidden',
+                )}
+              >
+                {children}
+              </div>
             </div>
           </div>
         </div>
