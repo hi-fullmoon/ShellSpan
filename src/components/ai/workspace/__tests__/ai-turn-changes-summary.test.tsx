@@ -803,4 +803,44 @@ describe('AiTurnChangesSummary', () => {
     const foundationCss = readFileSync('src/components/ai/styles/foundation.css', 'utf8');
     expect(foundationCss).toContain('.ai-turn-changes-jump-popover');
   });
+
+  it('uses shared horizontal ScrollArea instead of native overflow for diff sections in the review overlay', () => {
+    const editTool = makeTool({
+      key: 'tool:wide-diff',
+      callId: 'call-wide-diff',
+      input: {
+        path: 'src/wide.ts',
+        old_string: 'const a = 1;\n',
+        new_string: `const a = "${'x'.repeat(160)}";\n`,
+      },
+    });
+    const process = makeProcess({
+      children: [editTool],
+      childKeys: [editTool.key],
+    });
+    const { container } = render(
+      <div className="ai-panel-shell relative">
+        <AiTurnChangesSummary process={process} />
+      </div>,
+    );
+
+    fireEvent.click(container.querySelector<HTMLButtonElement>('.ai-turn-changes-trigger')!);
+    fireEvent.click(screen.getByRole('button', { name: 'View changes in src/wide.ts' }));
+
+    const dialog = screen.getByRole('dialog');
+    const diffContent = dialog.querySelector<HTMLElement>('.ai-diff-content');
+    expect(diffContent).not.toBeNull();
+    expect(diffContent).toHaveAttribute('data-slot', 'scroll-area');
+    expect(diffContent).toHaveClass('max-h-none', 'overflow-hidden');
+    expect(diffContent).not.toHaveClass('ai-tool-scroll-area');
+
+    const viewport = diffContent?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]');
+    expect(viewport).not.toBeNull();
+    expect(viewport?.style.overflowY).toBe('hidden');
+    expect(diffContent?.querySelector('[data-slot="scroll-area-scrollbar"][data-orientation="vertical"]')).toBeNull();
+
+    const turnFooterCss = readFileSync('src/components/ai/styles/turn-footer.css', 'utf8');
+    expect(turnFooterCss).not.toMatch(/\.ai-turn-changes-dialog\s+\.ai-diff-content\s*\{\s*overflow-x:\s*auto;/);
+    expect(turnFooterCss).toMatch(/\.ai-turn-changes-dialog\s+\.ai-diff-content\[data-has-overflow-x\]\s+\.ai-diff-body\s*\{\s*padding-bottom:\s*10px;\s*\}/);
+  });
 });

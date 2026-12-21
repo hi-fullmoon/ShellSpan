@@ -230,6 +230,70 @@ try {
       );
       await page.evaluate(() => window.getSelection()?.removeAllRanges());
 
+      // Verify the diff section uses the same shared ScrollArea scrollbar styling as the outer vertical scrollbar.
+      const scrollbarParity = await dialog.evaluate((el, path) => {
+        const outerScrollbar = el.querySelector(':scope > [data-slot="scroll-area"] > [data-slot="scroll-area-scrollbar"][data-orientation="vertical"]');
+        const outerThumb = outerScrollbar?.querySelector('[data-slot="scroll-area-thumb"]');
+        const section = el.querySelector(`[data-ai-turn-changes-review-file="${path}"]`);
+        const diffScrollArea = section?.querySelector('.ai-diff-content[data-slot="scroll-area"]');
+        const diffViewport = diffScrollArea?.querySelector('[data-slot="scroll-area-viewport"]');
+        const innerScrollbar = diffScrollArea?.querySelector(':scope > [data-slot="scroll-area-scrollbar"][data-orientation="horizontal"]');
+        const innerThumb = innerScrollbar?.querySelector('[data-slot="scroll-area-thumb"]');
+        const paginationBar = section?.querySelector('[data-diff-pagination]');
+        const outerBarRect = outerScrollbar?.getBoundingClientRect();
+        const outerThumbRect = outerThumb?.getBoundingClientRect();
+        const innerBarRect = innerScrollbar?.getBoundingClientRect();
+        const innerThumbRect = innerThumb?.getBoundingClientRect();
+        const paginationRect = paginationBar?.getBoundingClientRect();
+        return {
+          hasDiffScrollArea: Boolean(diffScrollArea),
+          viewportOverflowY: diffViewport ? getComputedStyle(diffViewport).overflowY : null,
+          hasHorizontalOverflow: Boolean(diffViewport && diffViewport.scrollWidth > diffViewport.clientWidth),
+          hasHorizontalScrollbar: Boolean(innerScrollbar && innerThumb),
+          outerBarWidth: outerBarRect ? Math.round(outerBarRect.width) : null,
+          outerThumbWidth: outerThumbRect ? Math.round(outerThumbRect.width) : null,
+          outerThumbBg: outerThumb ? getComputedStyle(outerThumb).backgroundColor : null,
+          outerThumbRadius: outerThumb ? getComputedStyle(outerThumb).borderRadius : null,
+          outerBarOpacity: outerScrollbar ? getComputedStyle(outerScrollbar).opacity : null,
+          innerBarHeight: innerBarRect ? Math.round(innerBarRect.height) : null,
+          innerThumbHeight: innerThumbRect ? Math.round(innerThumbRect.height) : null,
+          innerThumbBg: innerThumb ? getComputedStyle(innerThumb).backgroundColor : null,
+          innerThumbRadius: innerThumb ? getComputedStyle(innerThumb).borderRadius : null,
+          innerBarOpacity: innerScrollbar ? getComputedStyle(innerScrollbar).opacity : null,
+          innerThumbLeftInset: innerBarRect && innerThumbRect ? Math.round(innerThumbRect.left - innerBarRect.left) : null,
+          paginationClearOfScrollbar: paginationRect && innerBarRect ? paginationRect.bottom <= innerBarRect.top + 0.5 : null,
+        };
+      }, targetPath);
+      assert.equal(scrollbarParity.hasDiffScrollArea, true, `${context}: diff content must use shared ScrollArea`);
+      assert.equal(scrollbarParity.viewportOverflowY, 'hidden', `${context}: embedded diff viewport must delegate vertical scroll`);
+      if (width === 380) {
+        assert.equal(scrollbarParity.hasHorizontalOverflow, true, `${context}: 380px viewport should overflow horizontally`);
+      }
+      if (scrollbarParity.hasHorizontalOverflow) {
+        assert.equal(scrollbarParity.hasHorizontalScrollbar, true, `${context}: horizontal ScrollArea scrollbar must render on overflow`);
+        assert.equal(scrollbarParity.innerBarHeight, scrollbarParity.outerBarWidth, `${context}: horizontal and vertical scrollbar track sizes must match`);
+        assert.equal(scrollbarParity.innerThumbHeight, scrollbarParity.outerThumbWidth, `${context}: horizontal and vertical scrollbar thumb thicknesses must match`);
+        assert.equal(scrollbarParity.innerThumbBg, scrollbarParity.outerThumbBg, `${context}: horizontal and vertical scrollbar thumb colors must match`);
+        assert.equal(scrollbarParity.innerThumbRadius, scrollbarParity.outerThumbRadius, `${context}: horizontal and vertical scrollbar thumb radii must match`);
+        assert.equal(scrollbarParity.innerBarOpacity, scrollbarParity.outerBarOpacity, `${context}: horizontal and vertical scrollbar visibility must match`);
+        assert.equal(scrollbarParity.innerThumbLeftInset, 2, `${context}: horizontal scrollbar thumb must keep 2px inset padding`);
+        assert.equal(scrollbarParity.paginationClearOfScrollbar, true, `${context}: pagination fold bar must stay clear of horizontal scrollbar`);
+
+        // Verify horizontal scrolling works and keeps sticky fold bar pinned to the viewport left edge.
+        const diffViewport = targetSection.locator('.ai-diff-content [data-slot="scroll-area-viewport"]');
+        const viewportRect = await diffViewport.boundingBox();
+        const foldBefore = await targetSection.locator('.ai-diff-fold-bar').boundingBox();
+        await diffViewport.evaluate((el) => { el.scrollLeft = 120; });
+        const scrollState = await diffViewport.evaluate((el) => el.scrollLeft);
+        const foldAfter = await targetSection.locator('.ai-diff-fold-bar').boundingBox();
+        assert.ok(scrollState > 0, `${context}: diff viewport must scroll horizontally`);
+        assert.ok(
+          viewportRect && foldBefore && foldAfter && Math.abs(foldAfter.x - viewportRect.x) <= 1 && foldAfter.x > foldBefore.x - scrollState + 10,
+          `${context}: fold bar must stay sticky during horizontal scroll (before=${foldBefore?.x}, after=${foldAfter?.x}, viewportX=${viewportRect?.x}, scrollLeft=${scrollState})`,
+        );
+        await diffViewport.evaluate((el) => { el.scrollLeft = 0; });
+      }
+
       // Verify jump-to-file popover scrolls for 30 files, keeps scrollbar flush to the popover edge without overlapping counts, and filters/jumps properly.
       await page.getByTestId('turn-changes-jump-trigger').click();
       const jumpPopover = page.locator('.ai-turn-changes-jump-popover');
@@ -337,7 +401,7 @@ try {
       );
 
       // Scroll back to the very top and verify the first large file mounts smoothly.
-      await dialog.locator('[data-slot="scroll-area-viewport"]').evaluate((el) => { el.scrollTop = 0; });
+      await dialog.locator(':scope > [data-slot="scroll-area"] > [data-slot="scroll-area-viewport"]').evaluate((el) => { el.scrollTop = 0; });
       await page.waitForFunction(
         () => {
           const first = document.querySelector('[data-ai-turn-changes-review-file="src/features/group-0/large-file-0.ts"]');

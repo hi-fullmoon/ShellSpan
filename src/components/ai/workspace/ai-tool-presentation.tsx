@@ -842,8 +842,43 @@ function ToolScrollArea({ children, className, contentClassName, viewportClassNa
   readonly viewportRef?: RefObject<HTMLDivElement | null>;
   readonly onViewportScroll?: () => void;
 }) {
-  // Embedded previews may delegate vertical scrolling to their parent section.
-  if (!scrollable) return <div ref={viewportRef} onScroll={onViewportScroll} className={cn(className, contentClassName, 'max-h-none overflow-auto')} data-ai-tool-view={view}>{children}</div>;
+  // Embedded previews delegate vertical scrolling to their parent section while
+  // keeping the shared ScrollArea for horizontal scrolling.
+  if (!scrollable) {
+    if (!horizontal) {
+      return (
+        <div
+          ref={viewportRef}
+          onScroll={onViewportScroll}
+          className={cn(className, contentClassName, 'max-h-none overflow-hidden')}
+          data-ai-tool-view={view}
+        >
+          {children}
+        </div>
+      );
+    }
+    return (
+      <ScrollArea
+        className={cn('flex min-h-0 flex-col overflow-hidden', className, 'max-h-none')}
+        data-ai-tool-view={view}
+        vertical={false}
+        horizontal
+        viewportRender={(
+          <div
+            ref={viewportRef}
+            onScroll={onViewportScroll}
+            className={cn('ai-tool-scroll-viewport h-auto min-w-0', viewportClassName)}
+            aria-label={label}
+            style={{ overflowY: 'hidden' }}
+          />
+        )}
+      >
+        <ScrollAreaContent className={cn('min-w-0', contentClassName)} style={{ minWidth: 0 }}>
+          {children}
+        </ScrollAreaContent>
+      </ScrollArea>
+    );
+  }
   return (
     <ScrollArea
       className={cn('ai-tool-scroll-area flex min-h-0 flex-col overflow-hidden', className)}
