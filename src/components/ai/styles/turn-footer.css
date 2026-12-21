@@ -204,10 +204,6 @@
   background: transparent;
 }
 
-.ai-turn-changes-dialog .ai-diff-content[data-has-overflow-x] .ai-diff-body {
-  padding-bottom: 10px;
-}
-
 :is(.ai-turn-changes-dialog, .ai-checkpoint-rollback-dialog, .ai-skill-proposal-dialog) .ai-diff-fold-bar {
   position: sticky;
   left: 0;

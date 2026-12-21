@@ -841,6 +841,6 @@ describe('AiTurnChangesSummary', () => {
 
     const turnFooterCss = readFileSync('src/components/ai/styles/turn-footer.css', 'utf8');
     expect(turnFooterCss).not.toMatch(/\.ai-turn-changes-dialog\s+\.ai-diff-content\s*\{\s*overflow-x:\s*auto;/);
-    expect(turnFooterCss).toMatch(/\.ai-turn-changes-dialog\s+\.ai-diff-content\[data-has-overflow-x\]\s+\.ai-diff-body\s*\{\s*padding-bottom:\s*10px;\s*\}/);
+    expect(turnFooterCss).not.toMatch(/\.ai-turn-changes-dialog\s+\.ai-diff-content\[data-has-overflow-x\]\s+\.ai-diff-body\s*\{\s*padding-bottom:/);
   });
 });

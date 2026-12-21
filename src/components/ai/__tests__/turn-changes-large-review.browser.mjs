@@ -239,12 +239,11 @@ try {
         const diffViewport = diffScrollArea?.querySelector('[data-slot="scroll-area-viewport"]');
         const innerScrollbar = diffScrollArea?.querySelector(':scope > [data-slot="scroll-area-scrollbar"][data-orientation="horizontal"]');
         const innerThumb = innerScrollbar?.querySelector('[data-slot="scroll-area-thumb"]');
-        const paginationBar = section?.querySelector('[data-diff-pagination]');
+        const diffBody = section?.querySelector('.ai-diff-body');
         const outerBarRect = outerScrollbar?.getBoundingClientRect();
         const outerThumbRect = outerThumb?.getBoundingClientRect();
         const innerBarRect = innerScrollbar?.getBoundingClientRect();
         const innerThumbRect = innerThumb?.getBoundingClientRect();
-        const paginationRect = paginationBar?.getBoundingClientRect();
         return {
           hasDiffScrollArea: Boolean(diffScrollArea),
           viewportOverflowY: diffViewport ? getComputedStyle(diffViewport).overflowY : null,
@@ -261,7 +260,7 @@ try {
           innerThumbRadius: innerThumb ? getComputedStyle(innerThumb).borderRadius : null,
           innerBarOpacity: innerScrollbar ? getComputedStyle(innerScrollbar).opacity : null,
           innerThumbLeftInset: innerBarRect && innerThumbRect ? Math.round(innerThumbRect.left - innerBarRect.left) : null,
-          paginationClearOfScrollbar: paginationRect && innerBarRect ? paginationRect.bottom <= innerBarRect.top + 0.5 : null,
+          diffBodyPaddingBottom: diffBody ? parseFloat(getComputedStyle(diffBody).paddingBottom) : null,
         };
       }, targetPath);
       assert.equal(scrollbarParity.hasDiffScrollArea, true, `${context}: diff content must use shared ScrollArea`);
@@ -277,7 +276,7 @@ try {
         assert.equal(scrollbarParity.innerThumbRadius, scrollbarParity.outerThumbRadius, `${context}: horizontal and vertical scrollbar thumb radii must match`);
         assert.equal(scrollbarParity.innerBarOpacity, scrollbarParity.outerBarOpacity, `${context}: horizontal and vertical scrollbar visibility must match`);
         assert.equal(scrollbarParity.innerThumbLeftInset, 2, `${context}: horizontal scrollbar thumb must keep 2px inset padding`);
-        assert.equal(scrollbarParity.paginationClearOfScrollbar, true, `${context}: pagination fold bar must stay clear of horizontal scrollbar`);
+        assert.equal(scrollbarParity.diffBodyPaddingBottom, 0, `${context}: horizontal scrollbar must overlay without adding a reserved bottom track strip`);
 
         // Verify horizontal scrolling works and keeps sticky fold bar pinned to the viewport left edge.
         const diffViewport = targetSection.locator('.ai-diff-content [data-slot="scroll-area-viewport"]');
