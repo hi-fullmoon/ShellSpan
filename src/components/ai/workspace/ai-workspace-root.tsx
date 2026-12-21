@@ -1412,9 +1412,9 @@ export function AiWorkspaceRoot({
                 </div>
                 <Button
                   type="button"
-                  variant="default"
-                  size="sm"
-                  className="w-full shrink-0 rounded-lg px-3 @min-[27rem]/recovery-dock:w-auto"
+                  variant="outline"
+                  size="xs"
+                  className="ai-historical-recovery-action h-7 w-full shrink-0 rounded-md px-2.5 @min-[27rem]/recovery-dock:w-auto"
                   disabled={historicalTerminalRecovery.busy}
                   aria-busy={historicalTerminalRecovery.busy || undefined}
                   onClick={() => {

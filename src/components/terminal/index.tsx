@@ -155,7 +155,8 @@ const Terminal: React.FC = () => {
   );
   const splitEnabled = split !== null;
   const focusEnabled = useFocusStore((state) => state.enabled);
-  const terminalVisible = activeSection === 'terminal';
+  const focusTerminalVisible = useFocusStore((state) => state.terminalOpen && state.rightPaneTab === 'terminal');
+  const terminalVisible = activeSection === 'terminal' && (!focusEnabled || focusTerminalVisible);
   const configureBroadcast = sessions.filter((session) => session.status === 'connected' && !session.pendingConnection).length >= 2
     ? () => document.dispatchEvent(new Event('shellspan:configure-terminal-broadcast')) : undefined;
 

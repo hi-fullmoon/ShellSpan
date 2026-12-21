@@ -771,6 +771,22 @@ describe('useConnectSession', () => {
       expect(useFocusStore.getState().enabled).toBe(true);
       expect(useFocusStore.getState().activeLane).toBe('project');
       expect(useFocusStore.getState().terminalOpen).toBe(true);
+      expect(useFocusStore.getState().rightPaneTab).toBe('terminal');
+
+      // Opening a local terminal while Focus right pane is already open on Changes switches to Terminal.
+      useFocusStore.setState({ enabled: true, activeLane: 'project', terminalOpen: true, rightPaneTab: 'changes' });
+      vi.mocked(invokeCreateLocalSession).mockResolvedValueOnce({
+        sessionId: 'local-focus-2',
+        title: 'zsh',
+        host: '',
+        port: 0,
+        username: '',
+      });
+      await act(async () => {
+        await result.current.openLocal();
+      });
+      expect(useFocusStore.getState().terminalOpen).toBe(true);
+      expect(useFocusStore.getState().rightPaneTab).toBe('terminal');
 
       // Start connecting from Workbench, enter Focus Mode during password prompt, then cancel.
       useFocusStore.setState({ enabled: false, terminalOpen: true });

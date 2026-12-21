@@ -4,13 +4,14 @@ import {
   BracesIcon,
   ChevronRightIcon,
   CopyIcon,
-  EllipsisVerticalIcon,
+  EllipsisIcon,
   ExternalLinkIcon,
   FileDiffIcon,
   FileIcon,
+  FileTextIcon,
   FolderOpenIcon,
+  FolderTreeIcon,
   ListOrderedIcon,
-  ListTreeIcon,
   RotateCwIcon,
   SearchIcon,
   WrapTextIcon,
@@ -22,6 +23,7 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
@@ -78,6 +80,9 @@ const SftpPdfPreview = lazy(() =>
 );
 
 const MIN_PREVIEW_CONTENT_WIDTH = 220;
+const TOOLBAR_ICON_BUTTON_CLASS = 'text-muted-foreground hover:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground [&_svg]:size-3.5';
+const PREVIEW_MENU_ITEM_CLASS = "px-2 py-1.5 text-xs leading-4 whitespace-nowrap [&_svg:not([class*='size-'])]:size-3.5";
+const PREVIEW_MENU_CHECKBOX_ITEM_CLASS = "w-full py-1.5 pr-8 pl-2 text-xs leading-4 whitespace-nowrap [&_svg:not([class*='size-'])]:size-3.5";
 
 function FocusFileExplorerDivider(): ReactNode {
   const { t } = useI18n();
@@ -349,14 +354,10 @@ export function FocusFilePreviewPanel({
     if (textCtx?.languageLabel) metadataParts.push(textCtx.languageLabel);
     if (textCtx) metadataParts.push(t('sftp.preview.lineCount', { count: textCtx.lineCount }));
     if (content) metadataParts.push(formatSize(content.size));
-    const toolbarButtonClass = 'size-7 [&_svg]:size-3.5';
-    const menuItemClass = "whitespace-nowrap [&_svg:not([class*='size-'])]:size-3.5";
-    const checkboxItemClass = "w-full py-1.5 pr-8 pl-2.5 text-xs leading-4 whitespace-nowrap [&_svg:not([class*='size-'])]:size-3.5";
-
     return (
       <div
         data-slot="focus-file-preview-toolbar"
-        className="col-span-full flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-app-border/40 bg-card px-2.5 py-1"
+        className="col-span-full flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-app-border/40 bg-card px-3 py-1"
       >
         <Tooltip>
           <TooltipTrigger
@@ -387,7 +388,7 @@ export function FocusFilePreviewPanel({
           <TooltipContent>{path}</TooltipContent>
         </Tooltip>
 
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div data-slot="focus-file-preview-actions" className="flex shrink-0 items-center gap-0.5">
           {matchedChangedFilePath && (
             <Tooltip>
               <TooltipTrigger
@@ -396,7 +397,7 @@ export function FocusFilePreviewPanel({
                     type="button"
                     variant="ghost"
                     size="icon-xs"
-                    className={toolbarButtonClass}
+                    className={TOOLBAR_ICON_BUTTON_CLASS}
                     data-slot="focus-file-preview-view-changes"
                     aria-label={t('focus.filePreview.viewChanges')}
                     onClick={handleViewChanges}
@@ -417,7 +418,7 @@ export function FocusFilePreviewPanel({
                     type="button"
                     variant="ghost"
                     size="icon-xs"
-                    className={cn(toolbarButtonClass, textCtx.showFind && sftpPreviewToolbarToggleActiveClassName)}
+                    className={cn(TOOLBAR_ICON_BUTTON_CLASS, textCtx.showFind && sftpPreviewToolbarToggleActiveClassName)}
                     aria-label={t('sftp.preview.findInFile')}
                     aria-pressed={textCtx.showFind}
                     onClick={textCtx.onToggleFind}
@@ -437,7 +438,7 @@ export function FocusFilePreviewPanel({
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  className={toolbarButtonClass}
+                  className={TOOLBAR_ICON_BUTTON_CLASS}
                   aria-label={t('focus.filePreview.reload')}
                   disabled={showLoading}
                   onClick={handleReload}
@@ -449,27 +450,6 @@ export function FocusFilePreviewPanel({
             <TooltipContent>{t('focus.filePreview.reload')}</TooltipContent>
           </Tooltip>
 
-          {textCtx && (
-            <Tooltip>
-              <TooltipTrigger
-                render={(
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    className={cn(toolbarButtonClass, textCtx.wrap && sftpPreviewToolbarToggleActiveClassName)}
-                    aria-label={t('sftp.preview.toggleWrap')}
-                    aria-pressed={textCtx.wrap}
-                    onClick={textCtx.onToggleWrap}
-                  />
-                )}
-              >
-                <WrapTextIcon aria-hidden="true" />
-              </TooltipTrigger>
-              <TooltipContent>{t('sftp.preview.toggleWrap')}</TooltipContent>
-            </Tooltip>
-          )}
-
           <DropdownMenu open={moreMenuOpen} onOpenChange={setMoreMenuOpen}>
             <Tooltip disabled={moreMenuOpen}>
               <TooltipTrigger
@@ -480,7 +460,7 @@ export function FocusFilePreviewPanel({
                         type="button"
                         variant="ghost"
                         size="icon-xs"
-                        className={toolbarButtonClass}
+                        className={TOOLBAR_ICON_BUTTON_CLASS}
                         data-slot="focus-file-preview-more"
                         aria-label={t('focus.filePreview.moreActions')}
                       />
@@ -488,64 +468,91 @@ export function FocusFilePreviewPanel({
                   />
                 )}
               >
-                <EllipsisVerticalIcon aria-hidden="true" />
+                <EllipsisIcon aria-hidden="true" />
               </TooltipTrigger>
               <TooltipContent>{t('focus.filePreview.moreActions')}</TooltipContent>
             </Tooltip>
-            <DropdownMenuContent align="end" className="w-max min-w-48 max-w-72">
+            <DropdownMenuContent
+              align="end"
+              sideOffset={6}
+              className="w-max min-w-44 max-w-64"
+            >
               {textCtx && (
-                <DropdownMenuItem
-                  size="sm"
-                  className={menuItemClass}
-                  onClick={() => handleCopyContent(textCtx.content)}
-                >
-                  <CopyIcon aria-hidden="true" />
-                  {t('focus.filePreview.copyContent')}
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem size="sm" className={menuItemClass} onClick={handleCopyPath}>
-                <CopyIcon aria-hidden="true" />
-                {t('focus.filePreview.copyPath')}
-              </DropdownMenuItem>
-              {textCtx?.canFormatJson && (
-                <DropdownMenuCheckboxItem
-                  className={checkboxItemClass}
-                  checked={textCtx.formatJson}
-                  onCheckedChange={() => textCtx.onToggleFormatJson()}
-                >
-                  <BracesIcon aria-hidden="true" />
-                  {t('sftp.preview.formatJson')}
-                </DropdownMenuCheckboxItem>
-              )}
-              {textCtx && (
-                <DropdownMenuCheckboxItem
-                  className={checkboxItemClass}
-                  checked={textCtx.showLineNumbers}
-                  onCheckedChange={() => textCtx.onToggleLineNumbers()}
-                >
-                  <ListOrderedIcon aria-hidden="true" />
-                  {t('sftp.preview.toggleLineNumbers')}
-                </DropdownMenuCheckboxItem>
-              )}
-              {canOpenExternally && (
                 <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem size="sm" className={menuItemClass} onClick={handleReveal}>
-                    <FolderOpenIcon aria-hidden="true" />
-                    {t('focus.filePreview.reveal')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem size="sm" className={menuItemClass} onClick={handleOpenExternal}>
-                    <ExternalLinkIcon aria-hidden="true" />
-                    {t('focus.filePreview.openExternal')}
-                  </DropdownMenuItem>
+                  <DropdownMenuGroup>
+                    <DropdownMenuCheckboxItem
+                      className={PREVIEW_MENU_CHECKBOX_ITEM_CLASS}
+                      checked={textCtx.wrap}
+                      closeOnClick={false}
+                      onCheckedChange={() => textCtx.onToggleWrap()}
+                    >
+                      <WrapTextIcon aria-hidden="true" className="text-muted-foreground" />
+                      {t('focus.filePreview.wrapLines')}
+                    </DropdownMenuCheckboxItem>
+                    <DropdownMenuCheckboxItem
+                      className={PREVIEW_MENU_CHECKBOX_ITEM_CLASS}
+                      checked={textCtx.showLineNumbers}
+                      closeOnClick={false}
+                      onCheckedChange={() => textCtx.onToggleLineNumbers()}
+                    >
+                      <ListOrderedIcon aria-hidden="true" className="text-muted-foreground" />
+                      {t('focus.filePreview.lineNumbers')}
+                    </DropdownMenuCheckboxItem>
+                    {textCtx.canFormatJson && (
+                      <DropdownMenuCheckboxItem
+                        className={PREVIEW_MENU_CHECKBOX_ITEM_CLASS}
+                        checked={textCtx.formatJson}
+                        closeOnClick={false}
+                        onCheckedChange={() => textCtx.onToggleFormatJson()}
+                      >
+                        <BracesIcon aria-hidden="true" className="text-muted-foreground" />
+                        {t('focus.filePreview.formatJson')}
+                      </DropdownMenuCheckboxItem>
+                    )}
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator inset className="my-1" />
                 </>
               )}
+
+              <DropdownMenuGroup>
+                {textCtx && (
+                  <DropdownMenuItem
+                    size="sm"
+                    className={PREVIEW_MENU_ITEM_CLASS}
+                    onClick={() => handleCopyContent(textCtx.content)}
+                  >
+                    <FileTextIcon aria-hidden="true" className="text-muted-foreground" />
+                    {t('focus.filePreview.copyContent')}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem size="sm" className={PREVIEW_MENU_ITEM_CLASS} onClick={handleCopyPath}>
+                  <CopyIcon aria-hidden="true" className="text-muted-foreground" />
+                  {t('focus.filePreview.copyPath')}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+
+              {canOpenExternally && (
+                <>
+                  <DropdownMenuSeparator inset className="my-1" />
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem size="sm" className={PREVIEW_MENU_ITEM_CLASS} onClick={handleReveal}>
+                      <FolderOpenIcon aria-hidden="true" className="text-muted-foreground" />
+                      {t('focus.filePreview.reveal')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem size="sm" className={PREVIEW_MENU_ITEM_CLASS} onClick={handleOpenExternal}>
+                      <ExternalLinkIcon aria-hidden="true" className="text-muted-foreground" />
+                      {t('focus.filePreview.openExternal')}
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                </>
+              )}
+
               {metadataParts.length > 0 && (
                 <>
-                  <DropdownMenuSeparator />
+                  <DropdownMenuSeparator inset className="my-1" />
                   <div
                     data-slot="focus-file-preview-metadata"
-                    className="px-2.5 py-1 text-[11px] whitespace-nowrap tabular-nums text-muted-foreground"
+                    className="px-2 py-1 text-[11px] leading-4 whitespace-nowrap tabular-nums text-muted-foreground/80"
                   >
                     {metadataParts.join(' · ')}
                   </div>
@@ -555,27 +562,34 @@ export function FocusFilePreviewPanel({
           </DropdownMenu>
 
           {explorerRoot && (
-            <Tooltip>
-              <TooltipTrigger
-                render={(
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    className={cn(toolbarButtonClass, fileExplorerOpen && sftpPreviewToolbarToggleActiveClassName)}
-                    data-slot="focus-file-preview-explorer-toggle"
-                    aria-label={t(fileExplorerOpen ? 'focus.fileExplorer.hide' : 'focus.fileExplorer.show')}
-                    aria-pressed={fileExplorerOpen}
-                    onClick={toggleFileExplorer}
-                  />
-                )}
-              >
-                <ListTreeIcon aria-hidden="true" />
-              </TooltipTrigger>
-              <TooltipContent>
-                {t(fileExplorerOpen ? 'focus.fileExplorer.hide' : 'focus.fileExplorer.show')}
-              </TooltipContent>
-            </Tooltip>
+            <>
+              <span
+                aria-hidden="true"
+                data-slot="focus-file-preview-actions-divider"
+                className="mx-1 h-3.5 w-px shrink-0 bg-app-border/70"
+              />
+              <Tooltip>
+                <TooltipTrigger
+                  render={(
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      className={cn(TOOLBAR_ICON_BUTTON_CLASS, fileExplorerOpen && sftpPreviewToolbarToggleActiveClassName)}
+                      data-slot="focus-file-preview-explorer-toggle"
+                      aria-label={t(fileExplorerOpen ? 'focus.fileExplorer.hide' : 'focus.fileExplorer.show')}
+                      aria-pressed={fileExplorerOpen}
+                      onClick={toggleFileExplorer}
+                    />
+                  )}
+                >
+                  <FolderTreeIcon aria-hidden="true" />
+                </TooltipTrigger>
+                <TooltipContent>
+                  {t(fileExplorerOpen ? 'focus.fileExplorer.hide' : 'focus.fileExplorer.show')}
+                </TooltipContent>
+              </Tooltip>
+            </>
           )}
         </div>
       </div>

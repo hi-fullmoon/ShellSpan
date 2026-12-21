@@ -3,6 +3,18 @@ export interface TextMatchRange {
   end: number;
 }
 
+export interface LineMatchSegment {
+  readonly start: number;
+  readonly end: number;
+  readonly matchIndex: number;
+  readonly isMatchStart: boolean;
+}
+
+export interface TextLineMatchIndex {
+  readonly matchLines: readonly number[];
+  readonly segmentsByLine: ReadonlyMap<number, readonly LineMatchSegment[]>;
+}
+
 const MATCH_MARK_BASE_CLASS = 'rounded-[2px] text-inherit';
 const MATCH_MARK_ACTIVE_CLASS = `${MATCH_MARK_BASE_CLASS} bg-app-warning/75 ring-1 ring-app-warning`;
 const MATCH_MARK_INACTIVE_CLASS = `${MATCH_MARK_BASE_CLASS} bg-app-warning/30`;
@@ -176,6 +188,165 @@ export function injectMatchesIntoHighlightedHtml(
 
   closeMark();
   return out.join('');
+}
+
+/**
+ * Indexes full-document match ranges onto 0-based line numbers so virtualized
+ * views can jump directly to any match line and highlight only visible rows.
+ */
+export function buildTextLineMatchIndex(
+  lines: readonly string[],
+  ranges: readonly TextMatchRange[],
+): TextLineMatchIndex {
+  const matchLines: number[] = new Array<number>(ranges.length);
+  const segmentsByLine = new Map<number, LineMatchSegment[]>();
+  if (lines.length === 0 || ranges.length === 0) {
+    return { matchLines, segmentsByLine };
+  }
+
+  let lineStart = 0;
+  let rangeIdx = 0;
+  for (let lineIdx = 0; lineIdx < lines.length && rangeIdx < ranges.length; lineIdx += 1) {
+    const lineEnd = lineStart + lines[lineIdx].length;
+    while (rangeIdx < ranges.length && ranges[rangeIdx].end <= lineStart) {
+      rangeIdx += 1;
+    }
+    let cursorRange = rangeIdx;
+    while (cursorRange < ranges.length && ranges[cursorRange].start < lineEnd) {
+      const range = ranges[cursorRange];
+      const segStart = Math.max(range.start, lineStart) - lineStart;
+      const segEnd = Math.min(range.end, lineEnd) - lineStart;
+      const isMatchStart = range.start >= lineStart && range.start <= lineEnd;
+      if (isMatchStart) {
+        matchLines[cursorRange] = lineIdx;
+      }
+      if (segEnd > segStart) {
+        let bucket = segmentsByLine.get(lineIdx);
+        if (!bucket) {
+          bucket = [];
+          segmentsByLine.set(lineIdx, bucket);
+        }
+        bucket.push({
+          start: segStart,
+          end: segEnd,
+          matchIndex: cursorRange,
+          isMatchStart,
+        });
+      }
+      if (range.end <= lineEnd) {
+        cursorRange += 1;
+        rangeIdx = cursorRange;
+      } else {
+        break;
+      }
+    }
+    // Account for the single '\n' delimiter; if a match starts directly on '\n', map it to this line.
+    while (rangeIdx < ranges.length && ranges[rangeIdx].start === lineEnd) {
+      if (matchLines[rangeIdx] === undefined) {
+        matchLines[rangeIdx] = lineIdx;
+      }
+      if (ranges[rangeIdx].end <= lineEnd + 1) {
+        rangeIdx += 1;
+      } else {
+        break;
+      }
+    }
+    lineStart = lineEnd + 1;
+  }
+
+  return { matchLines, segmentsByLine };
+}
+
+/**
+ * Injects `<mark>` tags into a single already-split highlighted HTML line
+ * using precomputed line-local match segments.
+ */
+export function injectLineMatchesIntoHighlightedHtml(
+  lineHtml: string,
+  segments: readonly LineMatchSegment[],
+  activeMatchIndex: number,
+): string {
+  if (!lineHtml || segments.length === 0) return lineHtml;
+  const tokens = tokenizeHighlightedHtml(lineHtml);
+  let segIndex = 0;
+  let plainPos = 0;
+  let markOpen = false;
+  let activeEmitted = false;
+  const out: string[] = [];
+
+  const openMark = (segment: LineMatchSegment): void => {
+    const isActiveMatch = segment.matchIndex === activeMatchIndex;
+    const isActive = isActiveMatch && segment.isMatchStart && !activeEmitted;
+    if (isActive) activeEmitted = true;
+    const attr = isActive ? 'active' : 'match';
+    const cls = isActiveMatch ? MATCH_MARK_ACTIVE_CLASS : MATCH_MARK_INACTIVE_CLASS;
+    out.push(`<mark data-preview-match="${attr}" class="${cls}">`);
+    markOpen = true;
+  };
+
+  const closeMark = (): void => {
+    if (!markOpen) return;
+    out.push('</mark>');
+    markOpen = false;
+  };
+
+  for (const token of tokens) {
+    if (token.kind === 'tag') {
+      const wasOpen = markOpen;
+      if (wasOpen) closeMark();
+      out.push(token.raw);
+      if (wasOpen && segIndex < segments.length && plainPos < segments[segIndex].end) {
+        openMark(segments[segIndex]);
+      }
+      continue;
+    }
+
+    const tokenLen = token.decoded.length;
+    while (segIndex < segments.length && segments[segIndex].end <= plainPos) {
+      closeMark();
+      segIndex += 1;
+    }
+
+    const current = segments[segIndex];
+    if (current && plainPos >= current.start && plainPos < current.end) {
+      if (!markOpen) openMark(current);
+    } else if (markOpen) {
+      closeMark();
+    }
+
+    out.push(token.raw);
+    plainPos += tokenLen;
+
+    if (current && plainPos >= current.end) {
+      closeMark();
+      segIndex += 1;
+    }
+  }
+
+  closeMark();
+  return out.join('');
+}
+
+/**
+ * Estimates the widest line's monospace column width (counting tabs as 4 and
+ * CJK/wide code points as 2) so virtualized unwrapped views keep a stable
+ * horizontal scrollbar width while scrolling vertically.
+ */
+export function estimateMaxLineColumns(lines: readonly string[]): number {
+  let maxCols = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (line.length * 4 <= maxCols) continue;
+    let cols = 0;
+    for (let j = 0; j < line.length; j += 1) {
+      const code = line.charCodeAt(j);
+      if (code === 9) cols += 4;
+      else if (code >= 0x2e80) cols += 2;
+      else cols += 1;
+    }
+    if (cols > maxCols) maxCols = cols;
+  }
+  return maxCols;
 }
 
 function getClosingTag(openTag: string): string {

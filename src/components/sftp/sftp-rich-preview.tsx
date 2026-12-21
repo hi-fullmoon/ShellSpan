@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -39,12 +40,16 @@ import {
 } from '@/lib/sftp/sftp-code-highlight';
 import { getSftpPreviewDescriptor } from '@/lib/sftp/sftp-preview';
 import {
+  buildTextLineMatchIndex,
   countTextLines,
   countTextMatches,
+  estimateMaxLineColumns,
   findTextMatchRanges,
   formatPrettyJson,
+  injectLineMatchesIntoHighlightedHtml,
   injectMatchesIntoHighlightedHtml,
   splitHighlightedHtmlByLines,
+  type LineMatchSegment,
 } from '@/lib/sftp/sftp-preview-text';
 import {
   parseArchiveEntries,
@@ -365,6 +370,44 @@ function TextPreviewFindBar({
   );
 }
 
+const TEXT_PREVIEW_VIRTUALIZE_LINE_THRESHOLD = 300;
+const TEXT_PREVIEW_FIXED_LINE_HEIGHT_PX = 24;
+const TEXT_PREVIEW_VIRTUAL_OVERSCAN = 20;
+
+function renderPlainLineMatches(
+  line: string,
+  segments: readonly LineMatchSegment[] | undefined,
+  activeMatchIndex: number,
+): React.ReactNode {
+  if (!segments || segments.length === 0) return line;
+  const nodes: React.ReactNode[] = [];
+  let cursor = 0;
+  for (const segment of segments) {
+    if (segment.start > cursor) {
+      nodes.push(line.slice(cursor, segment.start));
+    }
+    const isActiveMatch = segment.matchIndex === activeMatchIndex;
+    const isActive = isActiveMatch && segment.isMatchStart;
+    nodes.push(
+      <mark
+        key={`${segment.matchIndex}-${segment.start}`}
+        data-preview-match={isActive ? 'active' : 'match'}
+        className={cn(
+          'rounded-[2px] text-inherit',
+          isActiveMatch ? 'bg-app-warning/75 ring-1 ring-app-warning' : 'bg-app-warning/30',
+        )}
+      >
+        {line.slice(segment.start, segment.end)}
+      </mark>,
+    );
+    cursor = segment.end;
+  }
+  if (cursor < line.length) {
+    nodes.push(line.slice(cursor));
+  }
+  return nodes.length > 0 ? nodes : line;
+}
+
 function TextPreviewBody({
   content,
   lineCount,
@@ -388,6 +431,7 @@ function TextPreviewBody({
 }) {
   const { t } = useI18n();
   const [highlighted, setHighlighted] = useState<{ content: string; fileName?: string; html: string | null }>();
+  const viewportRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const language = getSftpCodeLanguage(fileName);
   const hasFindQuery = findQuery.length > 0;
@@ -404,136 +448,168 @@ function TextPreviewBody({
     return () => controller.abort();
   }, [cachedHighlightedHtml, content, fileName]);
 
-  const highlightedHtml = useMemo(() => {
-    if (baseHighlightedHtml === null) return null;
+  const rawLines = useMemo(() => (content ? content.split('\n') : []), [content]);
+  const isVirtualized = rawLines.length >= TEXT_PREVIEW_VIRTUALIZE_LINE_THRESHOLD;
+  const renderAsLineRows = Boolean(content) && (isVirtualized || (showLineNumbers && lineCount > 0));
+
+  const baseHighlightedLines = useMemo(() => {
+    if (!renderAsLineRows || baseHighlightedHtml === null) return null;
+    return splitHighlightedHtmlByLines(baseHighlightedHtml);
+  }, [baseHighlightedHtml, renderAsLineRows]);
+
+  const highlightedBlockHtml = useMemo(() => {
+    if (renderAsLineRows || baseHighlightedHtml === null) return null;
     if (!hasFindQuery) return baseHighlightedHtml;
     return injectMatchesIntoHighlightedHtml(baseHighlightedHtml, findQuery, activeMatchIndex, caseSensitive);
-  }, [activeMatchIndex, baseHighlightedHtml, caseSensitive, findQuery, hasFindQuery]);
+  }, [activeMatchIndex, baseHighlightedHtml, caseSensitive, findQuery, hasFindQuery, renderAsLineRows]);
 
-  const highlightedLines = useMemo(() => {
-    if (!showLineNumbers || highlightedHtml === null) return null;
-    return splitHighlightedHtmlByLines(highlightedHtml);
-  }, [highlightedHtml, showLineNumbers]);
+  const lineMatchIndex = useMemo(() => {
+    if (!renderAsLineRows || !hasFindQuery || rawLines.length === 0) return null;
+    return buildTextLineMatchIndex(rawLines, findTextMatchRanges(content, findQuery, caseSensitive));
+  }, [caseSensitive, content, findQuery, hasFindQuery, rawLines, renderAsLineRows]);
 
-  const plainLines = useMemo(() => {
-    if (!showLineNumbers || highlightedHtml !== null || !content) return null;
-    const rawLines = content.split('\n');
-    if (!hasFindQuery) return rawLines.map((line) => ({ text: line, nodes: line as React.ReactNode }));
-    const ranges = findTextMatchRanges(content, findQuery, caseSensitive);
-    let lineStart = 0;
-    let rangeIdx = 0;
-    return rawLines.map((line) => {
-      const lineEnd = lineStart + line.length;
-      const nodes: React.ReactNode[] = [];
-      let cursor = lineStart;
-      while (rangeIdx < ranges.length && ranges[rangeIdx].start < lineEnd) {
-        const range = ranges[rangeIdx];
-        const segStart = Math.max(range.start, lineStart);
-        const segEnd = Math.min(range.end, lineEnd);
-        if (segStart > cursor) {
-          nodes.push(content.slice(cursor, segStart));
-        }
-        const isActive = rangeIdx === activeMatchIndex && segStart === range.start;
-        const isActiveMatch = rangeIdx === activeMatchIndex;
-        nodes.push(
-          <mark
-            key={segStart}
-            data-preview-match={isActive ? 'active' : 'match'}
-            className={cn(
-              'rounded-[2px] text-inherit',
-              isActiveMatch ? 'bg-app-warning/75 ring-1 ring-app-warning' : 'bg-app-warning/30',
-            )}
-          >
-            {content.slice(segStart, segEnd)}
-          </mark>,
-        );
-        cursor = segEnd;
-        if (range.end <= lineEnd) {
-          rangeIdx += 1;
-        } else {
-          break;
-        }
-      }
-      if (cursor < lineEnd) {
-        nodes.push(content.slice(cursor, lineEnd));
-      }
-      lineStart = lineEnd + 1;
-      return { text: line, nodes: nodes.length > 0 ? nodes : line };
-    });
-  }, [activeMatchIndex, caseSensitive, content, findQuery, hasFindQuery, highlightedHtml, showLineNumbers]);
+  const maxLineCols = useMemo(
+    () => (isVirtualized && !wrap ? estimateMaxLineColumns(rawLines) : 0),
+    [isVirtualized, rawLines, wrap],
+  );
+
+  const virtualizer = useVirtualizer({
+    count: isVirtualized ? rawLines.length : 0,
+    getScrollElement: () => viewportRef.current,
+    estimateSize: () => TEXT_PREVIEW_FIXED_LINE_HEIGHT_PX,
+    initialRect: { width: 800, height: 600 },
+    measureElement: wrap
+      ? (element) => element.getBoundingClientRect().height
+      : undefined,
+    overscan: TEXT_PREVIEW_VIRTUAL_OVERSCAN,
+    useFlushSync: false,
+  });
+
+  useEffect(() => {
+    if (isVirtualized) {
+      virtualizer.measure();
+    }
+  }, [content, isVirtualized, showLineNumbers, virtualizer, wrap]);
 
   useEffect(() => {
     if (!hasFindQuery) return;
+    if (isVirtualized) {
+      const targetLine = lineMatchIndex?.matchLines[activeMatchIndex];
+      if (targetLine !== undefined) {
+        virtualizer.scrollToIndex(targetLine, { align: 'center' });
+        const frame = requestAnimationFrame(() => {
+          containerRef.current
+            ?.querySelector<HTMLElement>('[data-preview-match="active"]')
+            ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+        });
+        return () => cancelAnimationFrame(frame);
+      }
+      return;
+    }
     const activeMark = containerRef.current?.querySelector<HTMLElement>('[data-preview-match="active"]');
     activeMark?.scrollIntoView?.({ block: 'center', inline: 'nearest' });
-  }, [activeMatchIndex, caseSensitive, findQuery, hasFindQuery]);
+  }, [activeMatchIndex, caseSensitive, findQuery, hasFindQuery, isVirtualized, lineMatchIndex, virtualizer]);
 
   const gutterDigits = Math.max(2, String(Math.max(1, lineCount)).length);
   const topPaddingClass = showFind ? 'pt-11' : 'pt-2';
+  const gutterWidthStyle = showLineNumbers
+    ? ({ '--preview-gutter-width': `calc(${gutterDigits}ch + 1.5rem)` } as React.CSSProperties)
+    : undefined;
+
+  const renderLineRow = (
+    index: number,
+    virtualRow?: { readonly index: number; readonly start: number; readonly size: number },
+  ): React.ReactNode => {
+    const segments = lineMatchIndex?.segmentsByLine.get(index);
+    const isHighlighted = baseHighlightedLines !== null;
+    const baseLineHtml = isHighlighted ? (baseHighlightedLines[index] ?? '') : null;
+    const lineHtml = baseLineHtml !== null
+      ? (segments ? injectLineMatchesIntoHighlightedHtml(baseLineHtml, segments, activeMatchIndex) : baseLineHtml)
+      : null;
+
+    return (
+      <div
+        key={index}
+        ref={virtualRow && wrap ? virtualizer.measureElement : undefined}
+        data-index={virtualRow ? virtualRow.index : undefined}
+        style={virtualRow ? {
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          transform: `translateY(${virtualRow.start}px)`,
+          height: wrap ? undefined : `${virtualRow.size}px`,
+          width: wrap ? '100%' : undefined,
+        } : undefined}
+        className={cn(
+          'flex [contain:layout_style]',
+          virtualRow ? (wrap ? 'w-full' : 'w-max min-w-full') : 'w-full',
+        )}
+      >
+        {showLineNumbers && (
+          <span
+            data-slot="sftp-preview-line-number"
+            aria-hidden="true"
+            className="w-[var(--preview-gutter-width)] shrink-0 select-none border-r border-app-border/50 px-3 text-right text-[12px] leading-6 text-muted-foreground/60 tabular-nums"
+          >
+            {index + 1}
+          </span>
+        )}
+        {lineHtml !== null ? (
+          <code
+            className={cn(
+              'sftp-source-code min-h-6 flex-1 px-3',
+              wrap ? 'min-w-0 whitespace-pre-wrap break-words' : 'whitespace-pre',
+            )}
+            data-language={language}
+            data-highlighted="true"
+            // The worker returns only escaped highlight.js markup, never raw file HTML.
+            dangerouslySetInnerHTML={{ __html: lineHtml }}
+          />
+        ) : (
+          <code
+            className={cn(
+              'sftp-source-code min-h-6 flex-1 px-3',
+              wrap ? 'min-w-0 whitespace-pre-wrap break-words' : 'whitespace-pre',
+            )}
+            data-language={language}
+            data-highlighted="false"
+          >
+            {renderPlainLineMatches(rawLines[index] ?? '', segments, activeMatchIndex)}
+          </code>
+        )}
+      </div>
+    );
+  };
 
   return (
-    <SftpPreviewScrollArea className="bg-app-surface" horizontal={!wrap}>
+    <SftpPreviewScrollArea viewportRef={viewportRef} className="bg-app-surface" horizontal={!wrap}>
       <div ref={containerRef} className={cn('flex min-h-full', !wrap && 'w-max min-w-full')}>
-        {showLineNumbers && lineCount > 0 && content ? (
+        {renderAsLineRows ? (
           <div
-            data-slot="sftp-preview-line-numbers"
+            data-slot={showLineNumbers ? 'sftp-preview-line-numbers' : 'sftp-preview-lines'}
+            data-virtualized={isVirtualized ? 'true' : undefined}
+            style={gutterWidthStyle}
             className={cn(
               'min-h-full flex-1 pb-4 font-mono text-[13px] leading-6 text-foreground selection:bg-primary/20',
               topPaddingClass,
               wrap ? 'w-full min-w-0' : 'w-max min-w-full',
             )}
           >
-            {highlightedLines !== null
-              ? highlightedLines.map((lineHtml, index) => (
-                  <div
-                    key={index}
-                    className="grid"
-                    style={{ gridTemplateColumns: `calc(${gutterDigits}ch + 1.5rem) minmax(0, 1fr)` }}
-                  >
-                    <span
-                      data-slot="sftp-preview-line-number"
-                      aria-hidden="true"
-                      className="select-none border-r border-app-border/50 px-3 text-right text-[12px] leading-6 text-muted-foreground/60 tabular-nums"
-                    >
-                      {index + 1}
-                    </span>
-                    <code
-                      className={cn(
-                        'sftp-source-code min-h-6 px-3',
-                        wrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre',
-                      )}
-                      data-language={language}
-                      data-highlighted="true"
-                      // The worker returns only escaped highlight.js markup, never raw file HTML.
-                      dangerouslySetInnerHTML={{ __html: lineHtml }}
-                    />
-                  </div>
-                ))
-              : plainLines?.map((line, index) => (
-                  <div
-                    key={index}
-                    className="grid"
-                    style={{ gridTemplateColumns: `calc(${gutterDigits}ch + 1.5rem) minmax(0, 1fr)` }}
-                  >
-                    <span
-                      data-slot="sftp-preview-line-number"
-                      aria-hidden="true"
-                      className="select-none border-r border-app-border/50 px-3 text-right text-[12px] leading-6 text-muted-foreground/60 tabular-nums"
-                    >
-                      {index + 1}
-                    </span>
-                    <code
-                      className={cn(
-                        'sftp-source-code min-h-6 px-3',
-                        wrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre',
-                      )}
-                      data-language={language}
-                      data-highlighted="false"
-                    >
-                      {line.nodes}
-                    </code>
-                  </div>
-                ))}
+            {isVirtualized ? (
+              <div
+                className="relative w-full"
+                style={{
+                  height: `${virtualizer.getTotalSize()}px`,
+                  minWidth: !wrap && maxLineCols > 0
+                    ? `calc(${maxLineCols}ch + ${showLineNumbers ? 'var(--preview-gutter-width) + ' : ''}2rem)`
+                    : undefined,
+                }}
+              >
+                {virtualizer.getVirtualItems().map((virtualRow) => renderLineRow(virtualRow.index, virtualRow))}
+              </div>
+            ) : (
+              rawLines.map((_, index) => renderLineRow(index))
+            )}
           </div>
         ) : (
           <pre
@@ -543,9 +619,9 @@ function TextPreviewBody({
               wrap ? 'whitespace-pre-wrap break-words' : 'w-max min-w-full whitespace-pre',
             )}
           >
-            {highlightedHtml !== null ? (
+            {highlightedBlockHtml !== null ? (
               // The worker returns only escaped highlight.js markup, never raw file HTML.
-              <code className="sftp-source-code" data-language={language} data-highlighted="true" dangerouslySetInnerHTML={{ __html: highlightedHtml }} />
+              <code className="sftp-source-code" data-language={language} data-highlighted="true" dangerouslySetInnerHTML={{ __html: highlightedBlockHtml }} />
             ) : (
               <code className="sftp-source-code" data-language={language} data-highlighted="false">
                 {content

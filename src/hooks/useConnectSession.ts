@@ -59,7 +59,7 @@ export function useConnectSession(): {
 
   const revealTerminalSection = useCallback((): void => {
     const focus = useFocusStore.getState();
-    if (focus.enabled && !focus.terminalOpen) {
+    if (focus.enabled && (!focus.terminalOpen || focus.rightPaneTab !== 'terminal')) {
       focus.setTerminalOpen(true);
     }
     setActiveSection('terminal');

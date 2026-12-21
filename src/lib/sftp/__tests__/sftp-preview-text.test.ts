@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { getSftpCodeLanguage } from '../sftp-code-highlight';
 import {
+  buildTextLineMatchIndex,
   countTextLines,
   countTextMatches,
+  estimateMaxLineColumns,
+  findTextMatchRanges,
   formatPrettyJson,
+  injectLineMatchesIntoHighlightedHtml,
   injectMatchesIntoHighlightedHtml,
   splitHighlightedHtmlByLines,
 } from '../sftp-preview-text';
@@ -61,5 +65,36 @@ describe('sftp-preview-text', () => {
     expect(getSftpCodeLanguage('snippet.shell')).toBe('bash');
     expect(getSftpCodeLanguage('snippet.dockerfile')).toBe('dockerfile');
     expect(() => injectMatchesIntoHighlightedHtml('bad &#99999999; entity', 'entity', 0, false)).not.toThrow();
+  });
+
+  it('indexes match ranges by line and injects per-line marks without re-scanning the whole file', () => {
+    const content = 'const a = 1;\nconst b = "x & y";\nconst c = a + b;';
+    const lines = content.split('\n');
+    const ranges = findTextMatchRanges(content, 'const', false);
+    const index = buildTextLineMatchIndex(lines, ranges);
+
+    expect(index.matchLines).toEqual([0, 1, 2]);
+    expect(index.segmentsByLine.get(1)).toEqual([
+      { start: 0, end: 5, matchIndex: 1, isMatchStart: true },
+    ]);
+
+    const lineHtml = '<span class="hljs-keyword">const</span> b = <span class="hljs-string">&quot;x &amp; y&quot;</span>;';
+    const activeHtml = injectLineMatchesIntoHighlightedHtml(lineHtml, index.segmentsByLine.get(1) ?? [], 1);
+    const inactiveHtml = injectLineMatchesIntoHighlightedHtml(lineHtml, index.segmentsByLine.get(1) ?? [], 0);
+
+    const container = document.createElement('div');
+    container.innerHTML = activeHtml;
+    expect(container.textContent).toBe('const b = "x & y";');
+    expect(container.querySelector('[data-preview-match="active"]')?.textContent).toBe('const');
+
+    container.innerHTML = inactiveHtml;
+    expect(container.querySelector('[data-preview-match="active"]')).toBeNull();
+    expect(container.querySelector('[data-preview-match="match"]')?.textContent).toBe('const');
+  });
+
+  it('estimates widest monospace column count across ASCII, tabs, and CJK characters', () => {
+    expect(estimateMaxLineColumns(['short', '\t\tindented', '中文测试12'])).toBe(16);
+    expect(estimateMaxLineColumns(['abc', '手术麻醉系统'])).toBe(12);
+    expect(estimateMaxLineColumns(['12345678901234567890', '\t\t\t\t\t\t\t\t'])).toBe(32);
   });
 });

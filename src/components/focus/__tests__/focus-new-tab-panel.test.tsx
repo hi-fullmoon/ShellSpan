@@ -201,4 +201,20 @@ describe('FocusNewTabPanel', () => {
     expect(useFocusStore.getState().rightPaneTab).toBe('terminal');
     expect(useTerminalStore.getState().activeSessionId).toBe('term-1');
   });
+
+  it('preserves shared input-group slot and compact search framing to avoid nested focus outlines', () => {
+    render(
+      <TooltipProvider>
+        <FocusNewTabPanel />
+      </TooltipProvider>,
+    );
+
+    const searchInput = screen.getByRole('searchbox', { name: t('focus.launcher.searchLabel') });
+    const searchGroup = searchInput.closest('[data-slot="input-group"]');
+
+    expect(searchGroup).not.toBeNull();
+    expect(searchGroup).toHaveClass('focus-launcher-search', 'h-9', 'rounded-lg');
+    expect(searchInput).toHaveAttribute('data-slot', 'input-group-control');
+    expect(searchInput).toHaveClass('h-full', 'pl-1');
+  });
 });

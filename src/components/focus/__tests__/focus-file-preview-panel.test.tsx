@@ -156,7 +156,7 @@ describe('FocusFilePreviewPanel', () => {
     });
   });
 
-  it('anchors the more-actions menu on the far right with single-line, aligned menu items', async () => {
+  it('renders a compact grouped toolbar and system-styled more-actions menu with inset separators and view toggles', async () => {
     invokePreviewLocalFileMock.mockResolvedValueOnce({
       path: '/Users/dev/ShellSpan/src/smoke.js',
       name: 'smoke.js',
@@ -183,11 +183,12 @@ describe('FocusFilePreviewPanel', () => {
 
     const toolbar = document.querySelector<HTMLElement>('[data-slot="focus-file-preview-toolbar"]')!;
     const toolbarButtons = Array.from(toolbar.querySelectorAll<HTMLButtonElement>('button'));
-    expect(toolbarButtons.length).toBeGreaterThanOrEqual(5);
+    expect(toolbarButtons).toHaveLength(4);
     expect(toolbarButtons[toolbarButtons.length - 2]).toHaveAttribute('data-slot', 'focus-file-preview-more');
     expect(toolbarButtons[toolbarButtons.length - 1]).toHaveAttribute('data-slot', 'focus-file-preview-explorer-toggle');
+    expect(toolbar.querySelector('[data-slot="focus-file-preview-actions-divider"]')).not.toBeNull();
     for (const button of toolbarButtons) {
-      expect(button).toHaveClass('size-7');
+      expect(button).toHaveClass('size-6', 'text-muted-foreground');
     }
 
     fireEvent.click(toolbarButtons[toolbarButtons.length - 2]);
@@ -197,16 +198,35 @@ describe('FocusFilePreviewPanel', () => {
       return el!;
     });
 
-    expect(menuContent).toHaveClass('w-max', 'min-w-48');
+    expect(menuContent).toHaveClass('w-max', 'min-w-44');
+    expect(menuContent.querySelector('[data-slot="dropdown-menu-label"]')).toBeNull();
+
     const menuItems = Array.from(menuContent.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]'));
-    expect(menuItems.length).toBeGreaterThanOrEqual(3);
+    expect(menuItems.length).toBeGreaterThanOrEqual(4);
     for (const item of menuItems) {
       expect(item).toHaveClass('text-xs', 'whitespace-nowrap');
     }
-    const checkboxItem = menuContent.querySelector<HTMLElement>('[role="menuitemcheckbox"]');
-    expect(checkboxItem).toHaveClass('pl-2.5', 'pr-8');
+
+    const wrapItem = screen.getByRole('menuitemcheckbox', { name: t('focus.filePreview.wrapLines') });
+    const lineNumbersItem = screen.getByRole('menuitemcheckbox', { name: t('focus.filePreview.lineNumbers') });
+    expect(wrapItem).toHaveClass('pl-2', 'pr-8');
+    expect(wrapItem).toHaveAttribute('aria-checked', 'false');
+    expect(lineNumbersItem).toHaveAttribute('aria-checked', 'true');
+
+    // Toggling word wrap updates state without dismissing the menu.
+    fireEvent.click(wrapItem);
+    await waitFor(() => {
+      expect(wrapItem).toHaveAttribute('aria-checked', 'true');
+    });
+
+    const separators = Array.from(menuContent.querySelectorAll<HTMLElement>('[data-slot="dropdown-menu-separator"]'));
+    expect(separators.length).toBeGreaterThanOrEqual(2);
+    for (const separator of separators) {
+      expect(separator).toHaveAttribute('data-inset', 'true');
+    }
+
     const metadata = menuContent.querySelector<HTMLElement>('[data-slot="focus-file-preview-metadata"]');
-    expect(metadata).toHaveClass('whitespace-nowrap', 'px-2.5');
+    expect(metadata).toHaveClass('whitespace-nowrap', 'px-2');
   });
 
   it('omits leading ellipsis in deep breadcrumbs and toggles the workspace file explorer tree', async () => {
@@ -466,5 +486,83 @@ describe('FocusFilePreviewPanel', () => {
     await waitFor(() => {
       expect(screen.getByText(/second/)).toBeVisible();
     });
+  });
+
+  it('virtualizes large text files and keeps line-number toggling and find working smoothly', async () => {
+    const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+    const origOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.dataset?.slot === 'scroll-area-viewport' ? 480 : 24;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.dataset?.slot === 'scroll-area-viewport' ? 800 : 400;
+      },
+    });
+
+    try {
+      const lines = Array.from({ length: 600 }, (_, idx) => (
+        idx === 520 ? `const needleLine = "手术麻醉系统_${idx + 1}";` : `const row_${idx + 1} = ${idx + 1};`
+      ));
+      invokePreviewLocalFileMock.mockResolvedValueOnce({
+        path: '/repo/large.html',
+        name: 'large.html',
+        size: 18_000,
+        content: lines.join('\n'),
+        isText: true,
+        contentEncoding: 'utf8',
+        truncated: false,
+      });
+
+      render(
+        <TooltipProvider>
+          <FocusFilePreviewPanel
+            path="/repo/large.html"
+            title="large.html"
+            workspaceRoot="/repo"
+          />
+        </TooltipProvider>,
+      );
+
+      const lineNumbersContainer = await waitFor(() => {
+        const el = document.querySelector<HTMLElement>('[data-slot="sftp-preview-line-numbers"]');
+        expect(el).not.toBeNull();
+        return el!;
+      });
+
+      expect(lineNumbersContainer).toHaveAttribute('data-virtualized', 'true');
+      await waitFor(() => {
+        const renderedRows = document.querySelectorAll('[data-slot="sftp-preview-line-number"]');
+        expect(renderedRows.length).toBeGreaterThan(0);
+        expect(renderedRows.length).toBeLessThan(120);
+      });
+
+      // Open in-file find and search for a token on line 521.
+      const viewport = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+      Object.defineProperty(viewport, 'scrollHeight', { configurable: true, value: 600 * 24 + 40 });
+      Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 480 });
+      viewport.scrollTo = ((options?: ScrollToOptions | number, y?: number) => {
+        const nextTop = typeof options === 'number' ? (y ?? 0) : (options?.top ?? 0);
+        viewport.scrollTop = nextTop;
+        fireEvent.scroll(viewport);
+      }) as typeof viewport.scrollTo;
+
+      fireEvent.click(screen.getByRole('button', { name: t('sftp.preview.findInFile') }));
+      const findInput = screen.getByPlaceholderText(t('sftp.preview.findPlaceholder'));
+      fireEvent.change(findInput, { target: { value: 'needleLine' } });
+      expect(screen.getByText('1/1')).toBeVisible();
+      await waitFor(() => {
+        expect(viewport.scrollTop).toBeGreaterThan(10_000);
+        const activeMark = document.querySelector<HTMLElement>('[data-preview-match="active"]');
+        expect(activeMark?.textContent).toBe('needleLine');
+      });
+    } finally {
+      if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
+      if (origOffsetWidth) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', origOffsetWidth);
+    }
   });
 });

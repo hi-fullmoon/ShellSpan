@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type WheelEvent } from 'react';
 import {
-  CopyIcon,
   FileDiffIcon,
-  FolderOpenIcon,
-  PinIcon,
   PlusIcon,
   SearchIcon,
   SquareTerminalIcon,
@@ -412,10 +409,9 @@ export function FocusTerminalHeader({
                   {isPreviewFile && (
                     <>
                       <ContextMenuItem
-                        className="whitespace-nowrap [&_svg:not([class*='size-'])]:size-3.5"
+                        className="whitespace-nowrap"
                         onClick={() => pinFileTab(item.key)}
                       >
-                        <PinIcon aria-hidden="true" />
                         {t('focus.rightPane.menu.keepOpen')}
                       </ContextMenuItem>
                       <ContextMenuSeparator />
@@ -453,24 +449,22 @@ export function FocusTerminalHeader({
                     <>
                       <ContextMenuSeparator />
                       <ContextMenuItem
-                        className="whitespace-nowrap [&_svg:not([class*='size-'])]:size-3.5"
+                        className="whitespace-nowrap"
                         onClick={() => {
                           void writeClipboardText(item.tab.path)
                             .then(() => toast.success(t('focus.filePreview.copyPathDone')))
                             .catch(() => undefined);
                         }}
                       >
-                        <CopyIcon aria-hidden="true" />
                         {t('focus.filePreview.copyPath')}
                       </ContextMenuItem>
                       {canRevealLocally && (
                         <ContextMenuItem
-                          className="whitespace-nowrap [&_svg:not([class*='size-'])]:size-3.5"
+                          className="whitespace-nowrap"
                           onClick={() => {
                             void invokeRevealPath(item.tab.path);
                           }}
                         >
-                          <FolderOpenIcon aria-hidden="true" />
                           {t('focus.filePreview.reveal')}
                         </ContextMenuItem>
                       )}
