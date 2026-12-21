@@ -684,6 +684,7 @@ function useTextPreviewControls(
   useEffect(() => {
     if (!enabled) return undefined;
     const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented) return;
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
         event.preventDefault();
         setShowFind(true);
