@@ -167,7 +167,7 @@ export function AiActiveTasksSwitcher({
           )}
         >
           <span
-            className="ai-session-status-dot size-[7px] shrink-0"
+            className="ai-session-status-dot relative size-1.5 shrink-0"
             data-state={attentionState}
             aria-hidden="true"
           />

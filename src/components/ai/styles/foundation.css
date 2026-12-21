@@ -112,7 +112,28 @@
     corner-shape: var(--ai-corner-shape);
   }
 
-  .ai-panel-shell :is(button, [data-slot='badge'], [data-slot='message-scroller-button']) {
+  .ai-panel-shell :is(
+    button,
+    [data-slot='badge'],
+    [data-slot='message-scroller-button'],
+    .rounded-full,
+    .ai-session-status-dot,
+    .ai-session-row-status,
+    .ai-historical-recovery-dot,
+    .ai-subagent-switcher-dot,
+    .ai-state-dot,
+    .ai-scroll-loading > span
+  ),
+  .ai-panel-shell :is(
+    .rounded-full,
+    .ai-session-status-dot,
+    .ai-session-row-status
+  )::before,
+  .ai-panel-shell :is(
+    .rounded-full,
+    .ai-session-status-dot,
+    .ai-session-row-status
+  )::after {
     corner-shape: round;
   }
 }

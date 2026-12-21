@@ -113,7 +113,7 @@ export function AiSessionHeader({
           ) : (
             <span className="ai-session-mode-icon relative grid size-7 shrink-0 place-items-center rounded-[9px] bg-primary/10 text-primary [&>svg]:size-[15px]" aria-hidden="true">
               <NetworkIcon />
-              <span className="ai-session-status-dot absolute -right-0.5 -bottom-0.5 size-[7px] shrink-0" data-state={status} />
+              <span className="ai-session-status-dot absolute -right-0.5 -bottom-0.5 size-2 shrink-0" data-state={status} />
             </span>
           )}
           <span className="ai-session-heading flex min-w-0 flex-1 flex-col">
@@ -138,7 +138,7 @@ export function AiSessionHeader({
           {!hideModeIcon && (
             <span className="ai-session-mode-icon relative grid size-7 shrink-0 place-items-center rounded-[9px] bg-primary/10 text-primary [&>svg]:size-[15px]" aria-hidden="true">
               {mode === 'ask' ? <MessageCircleQuestionIcon /> : <ShellSpanGlyph />}
-              <span className="ai-session-status-dot absolute -right-0.5 -bottom-0.5 size-[7px] shrink-0" data-state={status} />
+              <span className="ai-session-status-dot absolute -right-0.5 -bottom-0.5 size-2 shrink-0" data-state={status} />
             </span>
           )}
           <span className="ai-session-heading flex min-w-0 flex-1 flex-col">

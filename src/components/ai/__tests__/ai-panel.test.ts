@@ -119,4 +119,14 @@ describe('AI panel shell divider contract', () => {
     expect(turnFooterCss).toMatch(/\.ai-turn-stat-panel\s*\{[^}]*box-shadow:\s*var\(--ai-shadow-popover\);/);
     expect(turnFooterCss).toMatch(/\.ai-turn-changes-jump-popover\s*\{[^}]*box-shadow:\s*var\(--ai-shadow-popover\);/);
   });
+
+  it('keeps circular status dots and rounded-full elements truly round under superellipse corner-shape', () => {
+    const foundationCss = readFileSync('src/components/ai/styles/foundation.css', 'utf8');
+    const workspaceCss = readFileSync('src/components/ai/styles/workspace.css', 'utf8');
+
+    expect(foundationCss).toMatch(/\.ai-panel-shell\s*:is\([\s\S]*\.rounded-full[\s\S]*\.ai-session-status-dot[\s\S]*\.ai-session-row-status[\s\S]*\)[^{]*\{[^}]*corner-shape:\s*round;/);
+    expect(foundationCss).toMatch(/\.ai-session-row-status[\s\S]*\)::after\s*\{[^}]*corner-shape:\s*round;/);
+    expect(workspaceCss).toMatch(/\.ai-session-status-dot,\s*\.ai-session-row-status\s*\{[^}]*border-radius:\s*9999px;/);
+    expect(workspaceCss).toMatch(/\.ai-session-row-status\[data-state='running'\]::after\s*\{[^}]*border-radius:\s*9999px;/);
+  });
 });

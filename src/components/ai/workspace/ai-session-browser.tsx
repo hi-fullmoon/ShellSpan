@@ -184,7 +184,7 @@ function SessionRow({
         onClick={onOpen}
         aria-current={selected ? 'page' : undefined}
       >
-        <span className="ai-session-row-status mr-2 ml-0.5 size-[7px] shrink-0" data-state={summary.status} aria-hidden="true" />
+        <span className="ai-session-row-status relative mr-2 ml-0.5 size-1.5 shrink-0" data-state={summary.status} aria-hidden="true" />
         <span className="ai-session-row-title min-w-0 flex-1 truncate">{summary.title}</span>
         <span className="ai-session-row-time ml-2 shrink-0 whitespace-nowrap">{relativeTimeLabel(summary.updatedAt, locale)}</span>
         <span className="sr-only">{status} · {summary.scopeKey}</span>
