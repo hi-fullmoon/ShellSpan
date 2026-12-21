@@ -60,19 +60,7 @@ export function navigateToNotificationTarget(target: DesktopNotificationTarget):
         if (focusLane === 'project') {
           focus.enterForProject(undefined, target.agentSessionId);
         } else {
-          if (!focus.enabled) {
-            focus.enterForTerminal(target.terminalSessionId, target.agentSessionId);
-          } else {
-            focus.setActiveLane('terminal');
-            useFocusStore.getState().setConversation(target.agentSessionId);
-            if (target.terminalSessionId) {
-              const currentFocus = useFocusStore.getState();
-              if (currentFocus.targetSessionId !== target.terminalSessionId) {
-                currentFocus.setTarget(target.terminalSessionId);
-              }
-            }
-          }
-          app.setActiveSection('terminal');
+          focus.enterForTerminal(target.terminalSessionId, target.agentSessionId);
         }
       } else if (workspace === 'workbench') {
         if (focus.enabled) {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -54,8 +54,10 @@ export function WorkbenchInlineApprovalDialog({
   const [approval, setApproval] = useState<AiPendingApproval | null>(null);
   const [decision, setDecision] = useState<ApprovalDecision | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const requestEpochRef = useRef(0);
 
   useEffect(() => {
+    requestEpochRef.current += 1;
     if (!open || !sessionId) {
       setLoading(false);
       setLoadError(null);
@@ -107,11 +109,13 @@ export function WorkbenchInlineApprovalDialog({
 
     return () => {
       cancelled = true;
+      requestEpochRef.current += 1;
     };
   }, [loadPendingApproval, open, sessionId, t]);
 
   const handleApprove = useCallback((options?: { readonly allowForSession?: boolean }) => {
     if (!approval || decision !== null) return;
+    const epoch = requestEpochRef.current;
     setDecision('approve');
     setActionError(null);
     const run = approveTool
@@ -127,10 +131,12 @@ export function WorkbenchInlineApprovalDialog({
         }).then(() => undefined);
     void run.then(
       () => {
+        if (requestEpochRef.current !== epoch) return;
         setDecision(null);
         onOpenChange(false);
       },
       (error: unknown) => {
+        if (requestEpochRef.current !== epoch) return;
         const message = error instanceof Error ? error.message : String(error);
         setDecision(null);
         setActionError(aiErrorMessage(message, t));
@@ -140,6 +146,7 @@ export function WorkbenchInlineApprovalDialog({
 
   const handleReject = useCallback((reason?: string) => {
     if (!approval || decision !== null) return;
+    const epoch = requestEpochRef.current;
     setDecision('reject');
     setActionError(null);
     const run = rejectTool
@@ -155,10 +162,12 @@ export function WorkbenchInlineApprovalDialog({
         }).then(() => undefined);
     void run.then(
       () => {
+        if (requestEpochRef.current !== epoch) return;
         setDecision(null);
         onOpenChange(false);
       },
       (error: unknown) => {
+        if (requestEpochRef.current !== epoch) return;
         const message = error instanceof Error ? error.message : String(error);
         setDecision(null);
         setActionError(aiErrorMessage(message, t));
@@ -176,7 +185,7 @@ export function WorkbenchInlineApprovalDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <ScrollArea className="min-h-0 flex-1">
+        <ScrollArea className="flex min-h-0 flex-1 flex-col" viewportClassName="min-h-0 flex-1">
           <div className="flex min-w-0 flex-col gap-3 pr-1">
             {loading && (
               <div role="status" className="flex items-center justify-center py-6 text-xs text-muted-foreground">

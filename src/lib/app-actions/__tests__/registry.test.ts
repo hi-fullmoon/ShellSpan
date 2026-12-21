@@ -4,7 +4,11 @@ import { AppActionDedupeSet } from '../dedupe';
 import {
   consumePendingAiCatalogOverride,
   consumePendingAiProviderDraft,
+  consumePendingConnectionDraft,
+  consumePendingLocalTerminalOpen,
+  consumePendingPrefillPrompt,
   dispatchAppAction,
+  OPEN_LOCAL_TERMINAL_EVENT,
   resetAppActionTerminalLinks,
   resolveConnectTerminalTarget,
 } from '../registry';
@@ -45,6 +49,9 @@ describe('app-actions registry', () => {
 
   beforeEach(() => {
     resetAppActionTerminalLinks();
+    consumePendingLocalTerminalOpen();
+    consumePendingConnectionDraft();
+    consumePendingPrefillPrompt();
     useAppStore.setState({
       activeSection: 'terminal',
       activeWorkbenchTab: 'connections',
@@ -263,13 +270,12 @@ describe('app-actions registry', () => {
     const dedupe = new AppActionDedupeSet();
     const connectListener = vi.fn();
     const newTabListener = vi.fn();
-    const originalRaf = window.requestAnimationFrame;
-    window.requestAnimationFrame = (callback) => {
-      callback(0);
-      return 1;
-    };
+    const openLocalListener = vi.fn((event: Event) => {
+      event.preventDefault();
+    });
     document.addEventListener('shellspan:connect-profile', connectListener);
     document.addEventListener('shellspan:new-terminal-tab', newTabListener);
+    document.addEventListener(OPEN_LOCAL_TERMINAL_EVENT, openLocalListener);
     try {
       const missingConnect = dispatchAppAction(
         { type: 'connectTerminalProfile', profileId: 'unknown-profile' },
@@ -288,18 +294,40 @@ describe('app-actions registry', () => {
 
       const local = dispatchAppAction(
         { type: 'openLocalTerminal' },
-        { source: 'agent', actionId: 'act-term-local' },
+        { source: 'user', actionId: 'act-term-local' },
         dedupe,
       );
       expect(local.status).toBe('applied');
       expect(useAppStore.getState().activeSection).toBe('terminal');
-      expect(newTabListener).toHaveBeenCalledTimes(1);
-      expect((newTabListener.mock.calls[0][0] as CustomEvent<{ mode?: string }>).detail).toEqual({
-        mode: 'open',
-      });
+      expect(openLocalListener).toHaveBeenCalledTimes(1);
+      expect(newTabListener).not.toHaveBeenCalled();
+      expect(consumePendingLocalTerminalOpen()).toBe(false);
     } finally {
-      window.requestAnimationFrame = originalRaf;
       document.removeEventListener('shellspan:connect-profile', connectListener);
+      document.removeEventListener('shellspan:new-terminal-tab', newTabListener);
+      document.removeEventListener(OPEN_LOCAL_TERMINAL_EVENT, openLocalListener);
+    }
+  });
+
+  it('opens a local terminal directly inside Focus Mode without exiting Focus or opening the picker dialog', () => {
+    const dedupe = new AppActionDedupeSet();
+    useFocusStore.setState({ enabled: true, terminalOpen: false });
+    const newTabListener = vi.fn();
+    document.addEventListener('shellspan:new-terminal-tab', newTabListener);
+    try {
+      const result = dispatchAppAction(
+        { type: 'openLocalTerminal' },
+        { source: 'user' },
+        dedupe,
+      );
+      expect(result).toEqual({ status: 'applied', exitedFocusMode: false });
+      expect(useFocusStore.getState().enabled).toBe(true);
+      expect(useFocusStore.getState().terminalOpen).toBe(true);
+      expect(useAppStore.getState().activeSection).toBe('terminal');
+      expect(newTabListener).not.toHaveBeenCalled();
+      expect(consumePendingLocalTerminalOpen()).toBe(true);
+      expect(consumePendingLocalTerminalOpen()).toBe(false);
+    } finally {
       document.removeEventListener('shellspan:new-terminal-tab', newTabListener);
     }
   });
@@ -323,6 +351,11 @@ describe('app-actions registry', () => {
       expect(result.status).toBe('applied');
       expect(useAiPanelStore.getState().panelOpenBySection.terminal).toBe(true);
       expect(prefillListener).toHaveBeenCalledTimes(1);
+      expect(consumePendingPrefillPrompt()).toEqual({
+        prompt: 'Inspect nginx errors',
+        profileId: SAMPLE_PROFILE.id,
+      });
+      expect(consumePendingPrefillPrompt()).toBeNull();
       expect(useToastStore.getState().toasts).toHaveLength(1);
     } finally {
       window.requestAnimationFrame = originalRaf;

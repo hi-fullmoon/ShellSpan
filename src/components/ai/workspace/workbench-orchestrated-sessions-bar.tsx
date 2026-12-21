@@ -92,6 +92,16 @@ export function WorkbenchOrchestratedSessionsBar({
 
   const trackedKey = tracked.map((item) => item.sessionId).join(',');
   useEffect(() => {
+    const trackedIds = new Set(tracked.map((item) => item.sessionId));
+    setLiveStatuses((prev) => {
+      const keys = Object.keys(prev);
+      if (keys.every((key) => trackedIds.has(key))) return prev;
+      const next: Record<string, AgentSessionRuntimeStatus> = {};
+      for (const key of keys) {
+        if (trackedIds.has(key)) next[key] = prev[key];
+      }
+      return next;
+    });
     if (!tracked.length || !isTauriRuntime()) return;
     let active = true;
     const unlisteners: (() => void)[] = [];
@@ -137,6 +147,16 @@ export function WorkbenchOrchestratedSessionsBar({
 
   const waiting = resolved.filter((item) => item.status === 'waiting');
   const running = resolved.filter((item) => item.status === 'running');
+  const activeApprovalTarget = inlineApprovalTarget
+    && waiting.some((item) => item.sessionId === inlineApprovalTarget.sessionId)
+    ? inlineApprovalTarget
+    : null;
+
+  useEffect(() => {
+    if (inlineApprovalTarget && !activeApprovalTarget) {
+      setInlineApprovalTarget(null);
+    }
+  }, [activeApprovalTarget, inlineApprovalTarget]);
 
   if (waiting.length === 0 && running.length === 0) return null;
 
@@ -196,12 +216,12 @@ export function WorkbenchOrchestratedSessionsBar({
           </AlertDescription>
         </Alert>
         <WorkbenchInlineApprovalDialog
-          open={inlineApprovalTarget !== null}
-          sessionId={inlineApprovalTarget?.sessionId ?? null}
-          sessionTitle={inlineApprovalTarget?.title ?? ''}
+          open={activeApprovalTarget !== null}
+          sessionId={activeApprovalTarget?.sessionId ?? null}
+          sessionTitle={activeApprovalTarget?.title ?? ''}
           onOpenChange={(open) => {
             if (!open) {
-              const closedId = inlineApprovalTarget?.sessionId;
+              const closedId = activeApprovalTarget?.sessionId;
               setInlineApprovalTarget(null);
               if (closedId) refreshSessionStatus(closedId);
             }

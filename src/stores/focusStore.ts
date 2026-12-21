@@ -86,7 +86,6 @@ interface FocusState {
   changesTarget: FocusChangesTarget | null;
   targetSessionId: string | null;
   conversationSessionId: string | null;
-  busy: boolean;
   split: number;
   enter: () => void;
   enterForProject: (root?: string | null, sessionId?: string | null) => void;
@@ -105,16 +104,14 @@ interface FocusState {
     readonly filePath?: string | null;
   }) => void;
   clearChangesTarget: () => void;
-  setTarget: (sessionId: string) => boolean;
   alignTargetForSession: (sessionId: string) => boolean;
-  setBusy: (busy: boolean) => void;
   setConversation: (sessionId: string | null) => void;
   setSplit: (split: number) => void;
 }
 
 const persistedLane = savedActiveLane();
 
-/** Viewing another terminal never changes the explicit Agent target. */
+/** Viewing another terminal in the companion pane never changes the active session's bound terminal. */
 export const useFocusStore = create<FocusState>()((set, get) => ({
   enabled: false,
   hasOpened: false,
@@ -129,7 +126,6 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
   changesTarget: null,
   targetSessionId: null,
   conversationSessionId: null,
-  busy: false,
   split: savedSplit(),
 
   enter: () => {
@@ -145,9 +141,9 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
       );
       const nextLane: FocusSessionLane = state.hasExplicitLane
         ? state.activeLane
-        : currentSection === 'workbench' && !current && !targetStillLive
-          ? 'project'
-          : 'terminal';
+        : currentSection === 'terminal' && (current || targetStillLive)
+          ? 'terminal'
+          : 'project';
       return {
         enabled: true,
         hasOpened: true,
@@ -207,7 +203,8 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
       terminal.switchWorkspace('focus');
     }
     const workspace = useTerminalStore.getState();
-    const requested = terminalSessionId
+    const explicitOffline = terminalSessionId === null;
+    const requested = typeof terminalSessionId === 'string' && terminalSessionId.length > 0
       ? workspace.sessions.find((s) => s.sessionId === terminalSessionId)
       : undefined;
     const currentTerminal = workspace.sessions.find((s) => s.sessionId === workspace.activeSessionId && s.status === 'connected');
@@ -223,18 +220,30 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
         state.targetSessionId
         && workspace.sessions.some((s) => s.sessionId === state.targetSessionId),
       );
-      const nextTarget = requested?.sessionId
-        ?? (state.hasOpened && targetStillLive ? state.targetSessionId : currentTerminal?.sessionId ?? null);
+      const nextTarget = explicitOffline
+        ? null
+        : requested?.sessionId
+          ?? (state.hasOpened && targetStillLive ? state.targetSessionId : currentTerminal?.sessionId ?? null);
+      const nextTerminalOpen = explicitOffline ? state.terminalOpen : true;
+      const nextTerminalOpenByLane = explicitOffline
+        ? state.terminalOpenByLane
+        : { ...state.terminalOpenByLane, terminal: true };
+      const nextRightPaneTab: FocusRightPaneTab = explicitOffline
+        ? state.rightPaneTabByLane.terminal
+        : 'terminal';
+      const nextRightPaneTabByLane = explicitOffline
+        ? state.rightPaneTabByLane
+        : { ...state.rightPaneTabByLane, terminal: 'terminal' as const };
       const nextConversation = sessionId !== undefined ? sessionId : state.conversationSessionId;
       if (
         state.enabled
         && state.hasOpened
         && state.activeLane === 'terminal'
         && state.hasExplicitLane
-        && state.terminalOpen
-        && state.terminalOpenByLane.terminal
-        && state.rightPaneTab === 'terminal'
-        && state.rightPaneTabByLane.terminal === 'terminal'
+        && state.terminalOpen === nextTerminalOpen
+        && state.terminalOpenByLane.terminal === nextTerminalOpenByLane.terminal
+        && state.rightPaneTab === nextRightPaneTab
+        && state.rightPaneTabByLane.terminal === nextRightPaneTabByLane.terminal
         && state.targetSessionId === nextTarget
         && state.conversationSessionId === nextConversation
       ) {
@@ -245,10 +254,10 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
         hasOpened: true,
         activeLane: 'terminal',
         hasExplicitLane: true,
-        terminalOpen: true,
-        terminalOpenByLane: { ...state.terminalOpenByLane, terminal: true },
-        rightPaneTab: 'terminal',
-        rightPaneTabByLane: { ...state.rightPaneTabByLane, terminal: 'terminal' },
+        terminalOpen: nextTerminalOpen,
+        terminalOpenByLane: nextTerminalOpenByLane,
+        rightPaneTab: nextRightPaneTab,
+        rightPaneTabByLane: nextRightPaneTabByLane,
         targetSessionId: nextTarget,
         ...(sessionId !== undefined ? { conversationSessionId: sessionId } : {}),
       };
@@ -343,27 +352,6 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
 
   clearChangesTarget: () => set({ changesTarget: null }),
 
-  setTarget: (sessionId) => {
-    const state = get();
-    if (
-      !state.enabled
-      || (state.activeLane === 'terminal' && state.busy)
-      || !useTerminalStore.getState().sessions.some((s) => s.sessionId === sessionId && s.status === 'connected')
-    ) return false;
-    persistFocusValue(ACTIVE_LANE_KEY, 'terminal');
-    set((prev) => ({
-      activeLane: 'terminal',
-      hasExplicitLane: true,
-      targetSessionId: sessionId,
-      terminalOpen: true,
-      terminalOpenByLane: { ...prev.terminalOpenByLane, terminal: true },
-      rightPaneTab: 'terminal',
-      rightPaneTabByLane: { ...prev.rightPaneTabByLane, terminal: 'terminal' },
-    }));
-    useTerminalStore.getState().setActiveSession(sessionId);
-    return true;
-  },
-
   alignTargetForSession: (sessionId) => {
     const state = get();
     if (
@@ -384,7 +372,6 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
     return true;
   },
 
-  setBusy: (busy) => set({ busy }),
   setConversation: (conversationSessionId) => set({ conversationSessionId }),
 
   setSplit: (value) => {
@@ -410,17 +397,40 @@ onLocalStateHydrated(() => {
   }));
 });
 
-// Follow the replacement of the selected connection, including while Focus
-// is hidden or its Agent is busy. This updates the UI target only; the Agent
-// controller/backend still enforce broker ancestry and settled execution.
+// 1. Follow the replacement of the selected connection, including while Focus
+//    is hidden. The Agent controller/backend still enforce broker ancestry.
+// 2. On an empty terminal-lane draft with no live bound terminal, adopt a newly
+//    connected terminal so connecting from FocusNoTarget immediately unblocks input.
 useTerminalStore.subscribe((state, previous) => {
-  const target = useFocusStore.getState().targetSessionId;
-  if (!target || state.sessions === previous.sessions
-    || state.sessions.some((session) => session.sessionId === target)) return;
-  const original = previous.sessions.find((session) => session.sessionId === target);
-  if (!original) return;
-  const replacement = state.sessions.find((session) => session.replacesSessionId === target
-    && session.host === original.host && session.port === original.port
-    && session.username === original.username && session.profileId === original.profileId);
-  if (replacement) useFocusStore.setState({ targetSessionId: replacement.sessionId });
+  if (state.sessions === previous.sessions) return;
+  const focus = useFocusStore.getState();
+  const target = focus.targetSessionId;
+  if (target && !state.sessions.some((session) => session.sessionId === target)) {
+    const original = previous.sessions.find((session) => session.sessionId === target);
+    if (original) {
+      const replacement = state.sessions.find((session) => session.replacesSessionId === target
+        && session.host === original.host && session.port === original.port
+        && session.username === original.username && session.profileId === original.profileId);
+      if (replacement) {
+        useFocusStore.setState({ targetSessionId: replacement.sessionId });
+        return;
+      }
+    }
+  }
+  if (focus.enabled && focus.activeLane === 'terminal' && !focus.conversationSessionId) {
+    const hasLiveTarget = Boolean(target && state.sessions.some((session) => session.sessionId === target));
+    if (!hasLiveTarget) {
+      const previouslyConnected = new Set(
+        previous.sessions.filter((session) => session.status === 'connected').map((session) => session.sessionId),
+      );
+      const newlyConnected = state.sessions.find(
+        (session) => session.status === 'connected'
+          && !session.ptyInfo?.sandboxBinding
+          && !previouslyConnected.has(session.sessionId),
+      );
+      if (newlyConnected) {
+        useFocusStore.setState({ targetSessionId: newlyConnected.sessionId });
+      }
+    }
+  }
 });

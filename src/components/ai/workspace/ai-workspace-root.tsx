@@ -487,10 +487,11 @@ export function AiWorkspaceRoot({
     : [];
   const surfaceMode = mode ?? 'agent';
   const workbenchWorkspaceMode = scope === 'workbench' && surfaceMode === 'agent' && Boolean(workbenchFolderName);
+  const workbenchGeneralAgentMode = scope === 'workbench' && surfaceMode === 'agent' && !workbenchFolderName;
   const resolvedTitle = title ?? view?.summary.title
     ?? sessions.find((summary) => summary.id === selectedSessionId)?.title
     ?? t(scope === 'workbench'
-      ? (workbenchWorkspaceMode ? 'ai.workbench.workspaceTitle' : 'ai.workbench.conversationTitle')
+      ? (workbenchWorkspaceMode || workbenchGeneralAgentMode ? 'ai.workbench.workspaceTitle' : 'ai.workbench.conversationTitle')
       : 'ai.newConversation');
   const heroTitle = scope === 'terminal'
     ? profileName
@@ -500,14 +501,20 @@ export function AiWorkspaceRoot({
       ? profileName
         ? t('ai.workbench.workspaceEmptyTitleWithName', { name: profileName })
         : t('ai.workbench.workspaceEmptyTitle')
-      : profileName
-        ? t('ai.workbench.emptyTitleWithName', { name: profileName })
-        : t('ai.workbench.emptyTitle');
+      : workbenchGeneralAgentMode
+        ? profileName
+          ? t('ai.workbench.generalEmptyTitleWithName', { name: profileName })
+          : t('ai.workbench.generalEmptyTitle')
+        : profileName
+          ? t('ai.workbench.emptyTitleWithName', { name: profileName })
+          : t('ai.workbench.emptyTitle');
   const heroDescription = scope === 'terminal'
     ? t('agent.emptyDescription')
     : workbenchWorkspaceMode
       ? t('ai.workbench.workspaceEmpty')
-      : t('ai.workbench.empty');
+      : workbenchGeneralAgentMode
+        ? t('ai.workbench.generalEmpty')
+        : t('ai.workbench.empty');
   const subagent = view?.snapshot.value.header.subagent ?? view?.summary.subagent;
   const subagentReadOnly = Boolean(subagent && (readOnlySession || view?.snapshot.value.ended
     || view?.snapshot.value.archived || view?.summary.archived
@@ -646,7 +653,7 @@ export function AiWorkspaceRoot({
   const quickHeroActions = useMemo<readonly AiEmptyHeroQuickAction[]>(() => {
     if (readOnlySession || submissionDisabled || !onDraftChange) return [];
     if (scope === 'workbench') {
-      if (surfaceMode !== 'ask') return [];
+      if (workbenchWorkspaceMode) return [];
       const actions: AiEmptyHeroQuickAction[] = [];
       if (onMountFolder) {
         actions.push({
@@ -686,7 +693,7 @@ export function AiWorkspaceRoot({
         description: locale === 'zh-CN' ? skill.descriptionZh : skill.description,
       }];
     });
-  }, [locale, onDraftChange, onMountFolder, readOnlySession, scope, submissionDisabled, surfaceMode, t, workbenchTargets]);
+  }, [locale, onDraftChange, onMountFolder, readOnlySession, scope, submissionDisabled, surfaceMode, t, workbenchTargets, workbenchWorkspaceMode]);
   useEffect(() => {
     const handleFocusComposer = (): void => {
       if (rootRef.current?.closest('[hidden]')) return;

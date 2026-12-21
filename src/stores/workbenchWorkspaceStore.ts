@@ -27,6 +27,15 @@ interface PersistedWorkbenchWorkspaceV2 {
   readonly hiddenAutoRoots: readonly string[];
   readonly viewMode: WorkspaceSidebarViewMode;
   readonly sortBy: WorkspaceProjectSortBy;
+  readonly generalGroupName: string | null;
+}
+
+const MAX_GENERAL_GROUP_NAME_LENGTH = 60;
+
+export function normalizeGeneralGroupName(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().slice(0, MAX_GENERAL_GROUP_NAME_LENGTH);
+  return trimmed.length > 0 ? trimmed : null;
 }
 
 export function normalizeWorkbenchRootPath(raw: string | null | undefined): string | null {
@@ -50,6 +59,7 @@ function emptyPersistedState(): PersistedWorkbenchWorkspaceV2 {
     hiddenAutoRoots: [],
     viewMode: 'grouped',
     sortBy: 'recent',
+    generalGroupName: null,
   };
 }
 
@@ -114,7 +124,8 @@ function loadPersistedState(): PersistedWorkbenchWorkspaceV2 {
         : parsed.sortBy === 'manual'
           ? 'manual'
           : 'recent';
-      return { selectedRoot, projects, hiddenAutoRoots, viewMode, sortBy };
+      const generalGroupName = normalizeGeneralGroupName(parsed.generalGroupName);
+      return { selectedRoot, projects, hiddenAutoRoots, viewMode, sortBy, generalGroupName };
     } catch {
       return emptyPersistedState();
     }
@@ -149,6 +160,7 @@ function loadPersistedState(): PersistedWorkbenchWorkspaceV2 {
       hiddenAutoRoots: [],
       viewMode: 'grouped',
       sortBy: 'recent',
+      generalGroupName: null,
     };
   } catch {
     return emptyPersistedState();
@@ -167,6 +179,7 @@ function toPersisted(state: WorkbenchWorkspaceState): PersistedWorkbenchWorkspac
     hiddenAutoRoots: state.hiddenAutoRoots,
     viewMode: state.viewMode,
     sortBy: state.sortBy,
+    generalGroupName: state.generalGroupName,
   };
 }
 
@@ -188,9 +201,11 @@ export interface WorkbenchWorkspaceState {
   readonly hiddenAutoRoots: readonly string[];
   readonly viewMode: WorkspaceSidebarViewMode;
   readonly sortBy: WorkspaceProjectSortBy;
+  readonly generalGroupName: string | null;
   readonly permissionMode: AgentPermissionMode | null;
   readonly setSelectedRoot: (path: string | null) => void;
   readonly setPermissionMode: (mode: AgentPermissionMode | null) => void;
+  readonly setGeneralGroupName: (name: string | null) => void;
   readonly addProject: (path: string) => void;
   readonly removeProject: (path: string) => void;
   readonly removeRecentRoot: (path: string) => void;
@@ -212,6 +227,7 @@ export const useWorkbenchWorkspaceStore = create<WorkbenchWorkspaceState>((set, 
   hiddenAutoRoots: initial.hiddenAutoRoots,
   viewMode: initial.viewMode,
   sortBy: initial.sortBy,
+  generalGroupName: initial.generalGroupName,
   permissionMode: null,
 
   setSelectedRoot: (raw) => {
@@ -244,6 +260,18 @@ export const useWorkbenchWorkspaceStore = create<WorkbenchWorkspaceState>((set, 
   },
 
   setPermissionMode: (mode) => set({ permissionMode: mode }),
+
+  setGeneralGroupName: (raw) => {
+    const generalGroupName = normalizeGeneralGroupName(raw);
+    const current = get();
+    if (current.generalGroupName === generalGroupName) return;
+    const persisted: PersistedWorkbenchWorkspaceV2 = {
+      ...toPersisted(current),
+      generalGroupName,
+    };
+    persistState(persisted);
+    set({ generalGroupName });
+  },
 
   addProject: (raw) => {
     const normalized = normalizeWorkbenchRootPath(raw);

@@ -686,24 +686,44 @@ impl AppSessionCoordinator for TauriAppSessionCoordinator {
                 crate::models::SessionTerminalKind::Remote => "remote",
             };
             let label = found.title.clone();
-            let resolved_profile_id = request.profile_id.clone().or_else(|| {
+            let resolved_profile_id = if let Some(profile_id) = request.profile_id.as_deref() {
                 if kind != "remote" {
-                    return None;
+                    return Err(
+                        "APP_ACTION_INVALID_TARGET: profileId cannot be combined with a local terminalSessionId"
+                            .into(),
+                    );
                 }
                 let db = self.app.state::<crate::db::Database>();
-                let matches: Vec<String> = db
-                    .list_profiles()
-                    .ok()?
-                    .into_iter()
-                    .filter(|row| {
-                        row.host == found.host
-                            && row.port == found.port
-                            && row.username == found.username
-                    })
-                    .map(|row| row.id)
-                    .collect();
-                (matches.len() == 1).then(|| matches[0].clone())
-            });
+                let profile = db
+                    .get_profile(profile_id)?
+                    .ok_or_else(|| format!("Connection profile '{profile_id}' was not found"))?;
+                if profile.host != found.host
+                    || profile.port != found.port
+                    || profile.username != found.username
+                {
+                    return Err(
+                        "APP_ACTION_INVALID_TARGET: profileId does not match the selected terminalSessionId"
+                            .into(),
+                    );
+                }
+                Some(profile.id)
+            } else if kind == "remote" {
+                let db = self.app.state::<crate::db::Database>();
+                db.list_profiles().ok().and_then(|rows| {
+                    let matches: Vec<String> = rows
+                        .into_iter()
+                        .filter(|row| {
+                            row.host == found.host
+                                && row.port == found.port
+                                && row.username == found.username
+                        })
+                        .map(|row| row.id)
+                        .collect();
+                    (matches.len() == 1).then(|| matches[0].clone())
+                })
+            } else {
+                None
+            };
             (
                 Some(AgentSessionTarget {
                     kind: kind.into(),
@@ -896,6 +916,7 @@ impl AppSessionCoordinator for TauriAppSessionCoordinator {
             false,
             None,
         )?;
+        runtime.record_orchestrated_session(target_session_id, origin_session_id);
         let started = self.try_start_with_selection(&runtime, target_session_id, selection);
         let title = target.header.title.unwrap_or(target.header.goal);
         Ok(AppSentPromptOutcome {
@@ -2349,6 +2370,12 @@ fn execute_session(
 
     match args.action.as_str() {
         "create" => {
+            if ctx.permission_mode == AgentSessionPermissionMode::Plan {
+                return Err(
+                    "APP_ACTION_APPROVAL_REQUIRED: creating new AI sessions is disabled in Plan mode"
+                        .into(),
+                );
+            }
             ensure_not_recursive_orchestrator(ctx.sessions, ctx.session_id, "create")?;
             if ctx.sessions_created_in_turn >= MAX_APP_SESSIONS_PER_TURN {
                 return Err(format!(
@@ -2812,15 +2839,10 @@ fn summarize_plan_progress(
     })
 }
 
-fn inspect_orchestrated_session_status(
-    sessions: &AgentSessionStore,
-    origin_session_id: &str,
+fn status_from_snapshot(
     target_session_id: &str,
+    snapshot: &super::AgentSessionSnapshot,
 ) -> Result<OrchestratedSessionStatus, String> {
-    if target_session_id == origin_session_id {
-        return Err("APP_ACTION_INVALID_TARGET: cannot inspect current active session".into());
-    }
-    let snapshot = sessions.snapshot(target_session_id)?;
     if snapshot.header.parent_session_id.is_some() || snapshot.header.subagent.is_some() {
         return Err(
             "APP_ACTION_INVALID_TARGET: app_session targets only independent root sessions; use inspect_child_agent for subagents"
@@ -2853,15 +2875,29 @@ fn inspect_orchestrated_session_status(
     })
 }
 
+fn inspect_orchestrated_session_status(
+    sessions: &AgentSessionStore,
+    origin_session_id: &str,
+    target_session_id: &str,
+) -> Result<OrchestratedSessionStatus, String> {
+    if target_session_id == origin_session_id {
+        return Err("APP_ACTION_INVALID_TARGET: cannot inspect current active session".into());
+    }
+    let snapshot = sessions.snapshot(target_session_id)?;
+    status_from_snapshot(target_session_id, &snapshot)
+}
+
 fn read_orchestrated_session_result(
     sessions: &AgentSessionStore,
     origin_session_id: &str,
     target_session_id: &str,
     max_bytes: usize,
 ) -> Result<OrchestratedSessionResult, String> {
-    let status =
-        inspect_orchestrated_session_status(sessions, origin_session_id, target_session_id)?;
+    if target_session_id == origin_session_id {
+        return Err("APP_ACTION_INVALID_TARGET: cannot inspect current active session".into());
+    }
     let snapshot = sessions.snapshot(target_session_id)?;
+    let status = status_from_snapshot(target_session_id, &snapshot)?;
 
     let raw_assistant = snapshot
         .surface
@@ -2917,7 +2953,29 @@ fn read_orchestrated_session_result(
                     ) {
                         continue;
                     }
+                    if call.name == "apply_patch"
+                        && call.arguments.get("dryRun").and_then(Value::as_bool) == Some(true)
+                    {
+                        continue;
+                    }
+                    let mut extracted: Vec<&str> = Vec::new();
                     if let Some(path) = call.arguments.get("path").and_then(Value::as_str) {
+                        extracted.push(path);
+                    }
+                    if call.name == "apply_patch" {
+                        if let Some(items) = call
+                            .arguments
+                            .get("preconditions")
+                            .and_then(Value::as_array)
+                        {
+                            for item in items {
+                                if let Some(path) = item.get("path").and_then(Value::as_str) {
+                                    extracted.push(path);
+                                }
+                            }
+                        }
+                    }
+                    for path in extracted {
                         let redacted = crate::redaction::redact_sensitive_text(path);
                         if !paths.contains(&redacted) {
                             paths.push(redacted);
@@ -2925,6 +2983,9 @@ fn read_orchestrated_session_result(
                                 break;
                             }
                         }
+                    }
+                    if paths.len() >= MAX_MODIFIED_FILES_SUMMARY {
+                        break;
                     }
                 }
             }
@@ -3057,23 +3118,28 @@ pub(crate) async fn execute_async_app_session_tool(
                     cancelled = true;
                     break current;
                 }
-                tokio::select! {
-                    _ = cancellation.cancelled() => {
-                        cancelled = true;
-                        break current;
-                    }
-                    _ = tokio::time::sleep_until(deadline) => {
-                        timed_out = true;
-                        break current;
-                    }
-                    changed = rx.recv() => {
-                        match changed {
-                            Ok(changed_id) if target_ids.contains(&changed_id) => continue,
-                            Ok(_) => continue,
-                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break current,
+                let should_break = loop {
+                    tokio::select! {
+                        _ = cancellation.cancelled() => {
+                            cancelled = true;
+                            break true;
+                        }
+                        _ = tokio::time::sleep_until(deadline) => {
+                            timed_out = true;
+                            break true;
+                        }
+                        changed = rx.recv() => {
+                            match changed {
+                                Ok(changed_id) if target_ids.contains(&changed_id) => break false,
+                                Ok(_) => continue,
+                                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break false,
+                                Err(tokio::sync::broadcast::error::RecvError::Closed) => break true,
+                            }
                         }
                     }
+                };
+                if should_break {
+                    break current;
                 }
             };
             let waiting_sessions: Vec<&OrchestratedSessionStatus> = statuses
@@ -4387,6 +4453,159 @@ mod tests {
         assert_eq!(wait_res.data["timedOut"], json!(false));
         assert_eq!(wait_res.data["sessions"][0]["pendingTurns"], json!(0));
         assert_eq!(wait_res.data["sessions"][0]["status"], json!("idle"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn plan_mode_rejects_app_session_create_and_read_result_extracts_apply_patch_paths() {
+        let (store, dir) = configured_test_store();
+        let err = execute_app_control_tool(
+            AppControlCallContext {
+                session_id: "session-origin",
+                is_subagent: false,
+                permission_mode: AgentSessionPermissionMode::Plan,
+                call_id: "call-plan-create",
+                sessions_created_in_turn: 0,
+                sessions: &store,
+                inspector: None,
+                coordinator: Some(&MockCoordinator),
+            },
+            APP_SESSION_TOOL,
+            json!({
+                "action": "create",
+                "title": "Blocked in plan mode",
+                "explanation": "Should fail in Plan mode"
+            }),
+        )
+        .err()
+        .expect("Plan mode must reject app_session create");
+        assert!(err.starts_with("APP_ACTION_APPROVAL_REQUIRED:"));
+
+        create_target_session(&store, "term-worker-patch", "Patch worker");
+        store
+            .append_batch(
+                "term-worker-patch",
+                vec![
+                    super::super::AgentScopedPayload {
+                        turn_id: Some("turn-1".into()),
+                        step_id: Some("step-1".into()),
+                        payload: AgentSessionEventPayload::ToolCall {
+                            call: super::super::RecordedToolCall {
+                                call_id: "call-dry".into(),
+                                provider_call_id: None,
+                                name: "apply_patch".into(),
+                                native_name: Some("apply_patch".into()),
+                                arguments: json!({
+                                    "patch": "--- a/ignored.txt\n+++ b/ignored.txt\n",
+                                    "dryRun": true,
+                                    "preconditions": [{ "path": "ignored.txt", "sha256": "0".repeat(64) }]
+                                }),
+                                title: Some("Apply patch".into()),
+                                effect: Some(AgentSessionEffect::StateChange),
+                                target: None,
+                            },
+                        },
+                    },
+                    super::super::AgentScopedPayload {
+                        turn_id: Some("turn-1".into()),
+                        step_id: Some("step-1".into()),
+                        payload: AgentSessionEventPayload::ToolApproval {
+                            request_id: "req-dry".into(),
+                            call_id: "call-dry".into(),
+                            approval_id: None,
+                            status: super::super::AgentToolApprovalStatus::Approved,
+                            risk: Some(AgentSessionEffect::StateChange),
+                            reason: Some("approved".into()),
+                            expires_at_unix_ms: None,
+                            prompt: None,
+                        },
+                    },
+                    super::super::AgentScopedPayload {
+                        turn_id: Some("turn-1".into()),
+                        step_id: Some("step-1".into()),
+                        payload: AgentSessionEventPayload::ToolExecution {
+                            call_id: "call-dry".into(),
+                            status: super::super::AgentToolExecutionStatus::Dispatched,
+                            idempotency: "conditional".into(),
+                        },
+                    },
+                    super::super::AgentScopedPayload {
+                        turn_id: Some("turn-1".into()),
+                        step_id: Some("step-1".into()),
+                        payload: AgentSessionEventPayload::ToolResult {
+                            call_id: "call-dry".into(),
+                            name: "apply_patch".into(),
+                            status: super::super::AgentToolResultStatus::Completed,
+                            summary: "dry run".into(),
+                            data: None,
+                            duration_ms: Some(5),
+                            evidence_refs: Vec::new(),
+                        },
+                    },
+                    super::super::AgentScopedPayload {
+                        turn_id: Some("turn-1".into()),
+                        step_id: Some("step-1".into()),
+                        payload: AgentSessionEventPayload::ToolCall {
+                            call: super::super::RecordedToolCall {
+                                call_id: "call-apply".into(),
+                                provider_call_id: None,
+                                name: "apply_patch".into(),
+                                native_name: Some("apply_patch".into()),
+                                arguments: json!({
+                                    "patch": "--- a/src/app.ts\n+++ b/src/app.ts\n",
+                                    "preconditions": [{ "path": "src/app.ts", "sha256": "0".repeat(64) }]
+                                }),
+                                title: Some("Apply patch".into()),
+                                effect: Some(AgentSessionEffect::StateChange),
+                                target: None,
+                            },
+                        },
+                    },
+                    super::super::AgentScopedPayload {
+                        turn_id: Some("turn-1".into()),
+                        step_id: Some("step-1".into()),
+                        payload: AgentSessionEventPayload::ToolApproval {
+                            request_id: "req-apply".into(),
+                            call_id: "call-apply".into(),
+                            approval_id: None,
+                            status: super::super::AgentToolApprovalStatus::Approved,
+                            risk: Some(AgentSessionEffect::StateChange),
+                            reason: Some("approved".into()),
+                            expires_at_unix_ms: None,
+                            prompt: None,
+                        },
+                    },
+                    super::super::AgentScopedPayload {
+                        turn_id: Some("turn-1".into()),
+                        step_id: Some("step-1".into()),
+                        payload: AgentSessionEventPayload::ToolExecution {
+                            call_id: "call-apply".into(),
+                            status: super::super::AgentToolExecutionStatus::Dispatched,
+                            idempotency: "conditional".into(),
+                        },
+                    },
+                    super::super::AgentScopedPayload {
+                        turn_id: Some("turn-1".into()),
+                        step_id: Some("step-1".into()),
+                        payload: AgentSessionEventPayload::ToolResult {
+                            call_id: "call-apply".into(),
+                            name: "apply_patch".into(),
+                            status: super::super::AgentToolResultStatus::Completed,
+                            summary: "patched".into(),
+                            data: None,
+                            duration_ms: Some(5),
+                            evidence_refs: Vec::new(),
+                        },
+                    },
+                ],
+            )
+            .unwrap();
+
+        let result =
+            read_orchestrated_session_result(&store, "session-origin", "term-worker-patch", 4096)
+                .expect("readResult should succeed");
+        assert_eq!(result.modified_files, vec!["src/app.ts".to_string()]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

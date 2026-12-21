@@ -4,6 +4,7 @@ import Workbench from '../index';
 import { useAppStore } from '@/stores/appStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useWorkbenchToolsStore } from '@/stores/workbenchToolsStore';
+import { consumePendingConnectionDraft, dispatchAppAction } from '@/lib/app-actions/registry';
 import type { ConnectionProfile } from '@/types';
 
 vi.mock('@/hooks/useI18n', () => ({
@@ -93,6 +94,26 @@ describe('Workbench new connection request', () => {
     useAppStore.setState(initialAppState, true);
     useProfileStore.setState(initialProfileState, true);
     useWorkbenchToolsStore.setState(initialWorkbenchToolsState, true);
+    consumePendingConnectionDraft();
+  });
+
+  it('opens a queued connection draft when Workbench mounts lazily after dispatch', async () => {
+    dispatchAppAction(
+      {
+        type: 'openProposalDraft',
+        kind: 'connectionProfile',
+        proposalId: 'prop-lazy-1',
+        draft: { name: 'Lazy Prod', host: '10.0.0.99', port: 2222, username: 'ops' },
+      },
+      { source: 'user' },
+    );
+
+    render(<Workbench />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('connection-form-drawer')).toBeInTheDocument();
+    });
+    expect(consumePendingConnectionDraft()).toBeNull();
   });
 
   it('opens the connection form and consumes a request from another section', async () => {

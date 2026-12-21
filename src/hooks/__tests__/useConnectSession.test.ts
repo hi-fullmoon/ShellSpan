@@ -5,6 +5,7 @@ import { useHostKeyDialogStore } from '@/stores/hostKeyDialogStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { useAppStore } from '@/stores/appStore';
+import { useFocusStore } from '@/stores/focusStore';
 import { useRecentProfilesStore } from '@/stores/recentProfilesStore';
 import { useKeychainKeyPromptStore } from '@/stores/keychainKeyPromptStore';
 import { useToastStore } from '@/stores/toastStore';
@@ -747,5 +748,65 @@ describe('useConnectSession', () => {
     expect(promptForMissingPassword).toHaveBeenCalledTimes(1);
     expect(invokeCreateSession).toHaveBeenCalledTimes(1);
     expect(useTerminalStore.getState().sessions).toHaveLength(1);
+  });
+
+  it('opens the Focus terminal pane when opening a local terminal in Focus Mode and preserves Focus when cancelling a prompt entered mid-connect', async () => {
+    const previousFocus = useFocusStore.getState();
+    try {
+      useAppStore.setState({ activeSection: 'terminal' });
+      useFocusStore.setState({ enabled: true, activeLane: 'project', terminalOpen: false });
+      vi.mocked(invokeCreateLocalSession).mockResolvedValueOnce({
+        sessionId: 'local-focus-1',
+        title: 'zsh',
+        host: '',
+        port: 0,
+        username: '',
+      });
+
+      const { result } = renderHook(() => useConnectSession());
+      await act(async () => {
+        await result.current.openLocal();
+      });
+
+      expect(useFocusStore.getState().enabled).toBe(true);
+      expect(useFocusStore.getState().activeLane).toBe('project');
+      expect(useFocusStore.getState().terminalOpen).toBe(true);
+
+      // Start connecting from Workbench, enter Focus Mode during password prompt, then cancel.
+      useFocusStore.setState({ enabled: false, terminalOpen: true });
+      useAppStore.setState({ activeSection: 'workbench' });
+      let resolveKey!: (resolved: ConnectionProfile | null) => void;
+      vi.mocked(invokeCreateSession).mockRejectedValueOnce({
+        type: 'Other',
+        payload: { message: 'keychain key not found: old-key' },
+      });
+      vi.mocked(getMissingKeychainKeyTarget).mockReturnValueOnce('main');
+      vi.mocked(promptForMissingKeychainKey).mockImplementationOnce(
+        () => new Promise<ConnectionProfile | null>((resolve) => {
+          resolveKey = resolve;
+        }),
+      );
+
+      let connecting!: Promise<void>;
+      act(() => {
+        connecting = result.current.connect(profile);
+      });
+      await waitFor(() => expect(promptForMissingKeychainKey).toHaveBeenCalled());
+
+      act(() => {
+        useFocusStore.setState({ enabled: true, activeLane: 'project', terminalOpen: false });
+        useAppStore.setState({ activeSection: 'terminal' });
+      });
+
+      await act(async () => {
+        resolveKey(null);
+        await connecting;
+      });
+
+      expect(useAppStore.getState().activeSection).toBe('terminal');
+      expect(useFocusStore.getState().enabled).toBe(true);
+    } finally {
+      useFocusStore.setState(previousFocus);
+    }
   });
 });

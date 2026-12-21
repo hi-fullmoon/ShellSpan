@@ -61,7 +61,6 @@ describe('FocusSidebar', () => {
       terminalOpenByLane: { project: false, terminal: true },
       targetSessionId: null,
       conversationSessionId: null,
-      busy: false,
     });
   });
 
@@ -148,8 +147,12 @@ describe('FocusSidebar', () => {
     expect(screen.getByText('infra-ops')).toBeVisible();
 
     // Remove project requires confirmation before hiding it from the sidebar.
-    await user.click(screen.getByRole('button', { name: t('focus.sidebar.projectActions', { name: 'infra-ops' }) }));
-    await user.click(await screen.findByRole('menuitem', { name: t('focus.sidebar.removeProject') }));
+    const actionsButton = screen.getByRole('button', { name: t('focus.sidebar.projectActions', { name: 'infra-ops' }) });
+    expect(actionsButton).toHaveClass('data-popup-open:bg-foreground/10', 'data-popup-open:text-foreground');
+    await user.click(actionsButton);
+    const removeMenuItem = await screen.findByRole('menuitem', { name: t('focus.sidebar.removeProject') });
+    expect(actionsButton).toHaveAttribute('data-popup-open');
+    await user.click(removeMenuItem);
     expect(await screen.findByText(t('focus.sidebar.removeProjectConfirmTitle'))).toBeVisible();
     // Canceling keeps the project in the sidebar.
     await user.click(screen.getByRole('button', { name: t('common.cancel') }));
@@ -392,6 +395,7 @@ describe('FocusSidebar', () => {
     expect(projectGroup?.querySelector('[data-slot="focus-project-folder-icon"]')).toHaveAttribute('data-state', 'expanded');
     const folderRow = projectGroup?.querySelector('.focus-sidebar-folder-row');
     expect(folderRow).toHaveClass('pr-1');
+    expect(projectGroup?.querySelector('button')).toHaveClass('h-full', 'pl-1.5');
     const sessionRow = projectGroup?.querySelector('[data-slot="focus-sidebar-session-row"]');
     expect(sessionRow).toHaveClass('pr-1');
     expect(sessionRow?.querySelector('.focus-sidebar-session-menu')).not.toHaveClass('mr-0.5');
@@ -461,5 +465,414 @@ describe('FocusSidebar', () => {
         value: originalGetAnimations,
       });
     }
+  });
+
+  it('shows active filter indicator, unified empty search state, loading skeleton, and error notice', async () => {
+    const user = userEvent.setup();
+
+    // Initial loading skeleton when both bridges are loading with no items yet.
+    const { rerender } = render(
+      <TooltipProvider>
+        <FocusSidebar
+          projectBridge={makeBridge({ loading: true })}
+          terminalBridge={makeBridge({ loading: true })}
+        />
+      </TooltipProvider>,
+    );
+    expect(document.querySelector('[data-slot="focus-sidebar-loading"]')).not.toBeNull();
+
+    // Error notice renders inline when session fetch fails.
+    rerender(
+      <TooltipProvider>
+        <FocusSidebar
+          projectBridge={makeBridge({ error: 'Failed to load sessions' })}
+          terminalBridge={makeBridge()}
+        />
+      </TooltipProvider>,
+    );
+    expect(screen.getByText('Failed to load sessions')).toBeVisible();
+
+    // Grouped search with zero matches renders a single unified empty state (no orphan terminal section).
+    rerender(
+      <TooltipProvider>
+        <FocusSidebar
+          projectBridge={makeBridge({
+            sessions: [
+              makeSummary({ id: 's-1', title: 'Alpha task', workspaceRoot: '/Users/dev/alpha' }),
+            ],
+          })}
+          terminalBridge={makeBridge()}
+        />
+      </TooltipProvider>,
+    );
+    const search = screen.getByRole('searchbox', { name: t('focus.sidebar.searchPlaceholder') });
+    await user.type(search, 'zzzz-no-match');
+    expect(document.querySelector('[data-slot="focus-sidebar-empty"]')).toHaveTextContent(t('common.noSearchResults'));
+    expect(document.querySelector('[data-slot="focus-terminals-section"]')).toBeNull();
+
+    // Clear search button resets query immediately.
+    await user.click(document.querySelector('[data-slot="focus-sidebar-search-clear"]')!);
+    expect(search).toHaveValue('');
+    expect(screen.getByText('Alpha task')).toBeVisible();
+
+    // Selecting "Running" filter surfaces active indicator + filter chip and allows one-click reset.
+    await user.click(document.querySelector('[data-slot="focus-sidebar-filter"]')!);
+    await user.click(await screen.findByRole('menuitemradio', { name: t('ai.workspace.sessions.filter.running') }));
+    expect(document.querySelector('[data-slot="focus-sidebar-filter-dot"]')).not.toBeNull();
+    const filterChip = document.querySelector('[data-slot="focus-sidebar-active-filter"]') as HTMLElement;
+    expect(filterChip).not.toBeNull();
+    expect(document.querySelector('[data-slot="focus-sidebar-empty"]')).toHaveTextContent(t('focus.sidebar.emptyFiltered'));
+
+    await user.click(within(filterChip).getByRole('button', { name: t('focus.sidebar.clearFilter') }));
+    expect(document.querySelector('[data-slot="focus-sidebar-active-filter"]')).toBeNull();
+    expect(screen.getByText('Alpha task')).toBeVisible();
+  });
+
+  it('marks offline terminals cleanly without exposing raw scope keys, preserves collapsed active orientation, and separates pinned projects', async () => {
+    const user = userEvent.setup();
+    useWorkbenchWorkspaceStore.getState().addProject('/Users/dev/empty-repo');
+    useWorkbenchWorkspaceStore.getState().addProject('/Users/dev/pinned-repo');
+    useWorkbenchWorkspaceStore.getState().togglePinProject('/Users/dev/pinned-repo');
+    useWorkbenchWorkspaceStore.getState().setProjectCollapsed('/Users/dev/pinned-repo', true);
+
+    const activeSession = makeSummary({
+      id: 'active-in-pinned',
+      title: 'Fix deploy pipeline',
+      workspaceRoot: '/Users/dev/pinned-repo',
+    });
+    const offlineTerminalSession = makeSummary({
+      id: 'offline-term-sess',
+      title: 'Check nginx config',
+      scopeKey: 'terminal-login:["ops","10.0.0.42",22]',
+      targetLabel: '',
+    });
+
+    render(
+      <TooltipProvider>
+        <FocusSidebar
+          projectBridge={makeBridge({
+            sessions: [activeSession],
+            activeSessionId: activeSession.id,
+          })}
+          terminalBridge={makeBridge({
+            sessions: [offlineTerminalSession],
+          })}
+        />
+      </TooltipProvider>,
+    );
+
+    // Pinned separator appears between pinned and unpinned projects.
+    expect(document.querySelector('[data-slot="focus-pinned-separator"]')).not.toBeNull();
+
+    // Collapsed project containing active session highlights its parent header.
+    const pinnedGroup = document.querySelector('[data-project-path="/Users/dev/pinned-repo"]') as HTMLElement;
+    expect(pinnedGroup).toHaveAttribute('data-has-active-session', 'true');
+    const pinnedToggle = within(pinnedGroup).getByRole('button', { name: 'pinned-repo' });
+    expect(pinnedToggle).toHaveAttribute('aria-expanded', 'false');
+
+    // Empty project does not claim collapsible aria-expanded state.
+    const emptyGroup = document.querySelector('[data-project-path="/Users/dev/empty-repo"]') as HTMLElement;
+    const emptyToggle = within(emptyGroup).getByRole('button', { name: 'empty-repo' });
+    expect(emptyToggle).not.toHaveAttribute('aria-expanded');
+    expect(emptyGroup.querySelector('[data-slot="focus-project-folder-icon"]')).toHaveAttribute('data-state', 'collapsed');
+
+    // Offline terminal renders readable endpoint + Offline badge instead of raw terminal-login JSON.
+    const offlineGroup = document.querySelector('[data-terminal-offline="true"]') as HTMLElement;
+    expect(offlineGroup).not.toBeNull();
+    expect(within(offlineGroup).getByText('ops@10.0.0.42:22')).toBeVisible();
+    expect(within(offlineGroup).getByText(t('focus.sidebar.offline'))).toBeVisible();
+    expect(offlineGroup.textContent).not.toContain('terminal-login:');
+
+    // Switch to recent flat mode and confirm readable subtitle without raw scopeKey.
+    await user.click(document.querySelector('[data-slot="focus-sidebar-filter"]')!);
+    await user.click(await screen.findByRole('menuitemradio', { name: t('focus.sidebar.viewMode.recent') }));
+    const recentList = document.querySelector('[data-slot="focus-sidebar-recent-list"]') as HTMLElement;
+    expect(within(recentList).getByText('ops@10.0.0.42:22')).toBeVisible();
+    expect(recentList.textContent).not.toContain('terminal-login:');
+  });
+
+  it('resets sidebar width and split ratio on divider double-click', () => {
+    useAppStore.setState({ activeSection: 'terminal' });
+    useFocusStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'terminal',
+      terminalOpen: true,
+      sidebarOpen: true,
+      sidebarWidth: 340,
+      split: 0.45,
+    });
+
+    render(
+      <TooltipProvider>
+        <FocusLayout>
+          <div data-testid="terminal-child" />
+        </FocusLayout>
+      </TooltipProvider>,
+    );
+
+    const sidebarDivider = document.querySelector<HTMLElement>('[data-slot="focus-sidebar-divider"]')!;
+    const rightDivider = document.querySelector<HTMLElement>('[data-slot="focus-divider"]')!;
+
+    act(() => {
+      sidebarDivider.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      rightDivider.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+
+    expect(useFocusStore.getState().sidebarWidth).toBe(256);
+    expect(useFocusStore.getState().split).toBe(0.6);
+  });
+
+  it('opens the new terminal dialog from the sidebar plus button without switching away from the active project lane', async () => {
+    const user = userEvent.setup();
+    useFocusStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'project',
+      terminalOpen: false,
+      sidebarOpen: true,
+    });
+    const newTabListener = vi.fn();
+    document.addEventListener('shellspan:new-terminal-tab', newTabListener);
+
+    try {
+      render(
+        <TooltipProvider>
+          <FocusSidebar
+            projectBridge={makeBridge()}
+            terminalBridge={makeBridge()}
+          />
+        </TooltipProvider>,
+      );
+
+      await user.click(screen.getByRole('button', { name: t('focus.connect') }));
+
+      expect(newTabListener).toHaveBeenCalledTimes(1);
+      expect((newTabListener.mock.calls[0][0] as CustomEvent<{ mode?: string }>).detail).toEqual({
+        mode: 'open',
+      });
+      expect(useFocusStore.getState().activeLane).toBe('project');
+      expect(useFocusStore.getState().terminalOpen).toBe(false);
+    } finally {
+      document.removeEventListener('shellspan:new-terminal-tab', newTabListener);
+    }
+  });
+
+  it('defaults Focus cold-start to project lane from workbench or when no terminals are connected', () => {
+    useTerminalStore.getState().addSession({
+      sessionId: 'term-bg',
+      title: 'prod-1',
+      host: '10.0.0.1',
+      port: 22,
+      username: 'root',
+    });
+    useTerminalStore.getState().setStatus('term-bg', { sessionId: 'term-bg', status: 'connected' });
+    useTerminalStore.getState().setActiveSession('term-bg');
+    useFocusStore.setState({
+      enabled: false,
+      hasOpened: false,
+      activeLane: 'terminal',
+      hasExplicitLane: false,
+      targetSessionId: null,
+      terminalOpenByLane: { project: false, terminal: true },
+    });
+
+    // From workbench, cold-start opens the project lane even if a background terminal exists.
+    useAppStore.setState({ activeSection: 'workbench' });
+    useFocusStore.getState().enter();
+    expect(useFocusStore.getState().activeLane).toBe('project');
+    expect(useFocusStore.getState().terminalOpen).toBe(false);
+
+    // From terminal with no connected terminals, cold-start also opens the project lane.
+    useTerminalStore.setState({ sessions: [], activeSessionId: null });
+    useFocusStore.setState({
+      enabled: false,
+      hasOpened: false,
+      activeLane: 'terminal',
+      hasExplicitLane: false,
+      targetSessionId: null,
+    });
+    useAppStore.setState({ activeSection: 'terminal' });
+    useFocusStore.getState().enter();
+    expect(useFocusStore.getState().activeLane).toBe('project');
+  });
+
+  it('clears stale targetSessionId and keeps terminal pane closed when opening an offline terminal session', async () => {
+    const user = userEvent.setup();
+    useTerminalStore.getState().addSession({
+      sessionId: 'term-online',
+      title: 'prod-online',
+      host: '10.0.0.1',
+      port: 22,
+      username: 'root',
+    });
+    useTerminalStore.getState().setStatus('term-online', { sessionId: 'term-online', status: 'connected' });
+    useTerminalStore.getState().setActiveSession('term-online');
+    useFocusStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'project',
+      terminalOpen: false,
+      targetSessionId: 'term-online',
+      conversationSessionId: null,
+    });
+
+    const offlineSession = makeSummary({
+      id: 'focus-agent-offline-1',
+      title: 'Offline incident review',
+      scopeKey: 'terminal-login:["ops","10.0.0.99",22]',
+      targetId: 'terminal-gone',
+      targetLabel: 'prod-offline',
+    });
+    const terminalBridge = makeBridge({ sessions: [offlineSession] });
+
+    render(
+      <TooltipProvider>
+        <FocusSidebar projectBridge={makeBridge()} terminalBridge={terminalBridge} />
+      </TooltipProvider>,
+    );
+
+    await user.click(screen.getByText('Offline incident review'));
+
+    expect(terminalBridge.openSession).toHaveBeenCalledWith(offlineSession);
+    expect(useFocusStore.getState().activeLane).toBe('terminal');
+    expect(useFocusStore.getState().targetSessionId).toBeNull();
+    expect(useFocusStore.getState().terminalOpen).toBe(false);
+  });
+
+  it('rebinds an already-opened offline session when clicked again after the same host reconnects', async () => {
+    const user = userEvent.setup();
+    const session = makeSummary({
+      id: 'focus-agent-reconnected-1',
+      title: 'Recovered incident',
+      scopeKey: 'terminal-login:["ops","10.0.0.99",22]',
+      targetId: 'terminal-gone',
+      targetLabel: 'prod-99',
+    });
+    useTerminalStore.getState().addSession({
+      sessionId: 'term-99-new',
+      title: 'prod-99',
+      host: '10.0.0.99',
+      port: 22,
+      username: 'ops',
+    });
+    useTerminalStore.getState().setStatus('term-99-new', { sessionId: 'term-99-new', status: 'connected' });
+    useFocusStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'terminal',
+      terminalOpen: false,
+      targetSessionId: null,
+      conversationSessionId: session.id,
+    });
+    const terminalBridge = makeBridge({
+      sessions: [session],
+      activeSessionId: session.id,
+    });
+
+    render(
+      <TooltipProvider>
+        <FocusSidebar projectBridge={makeBridge()} terminalBridge={terminalBridge} />
+      </TooltipProvider>,
+    );
+
+    await user.click(screen.getByText('Recovered incident'));
+
+    expect(useFocusStore.getState().targetSessionId).toBe('term-99-new');
+    expect(useFocusStore.getState().terminalOpen).toBe(true);
+    expect(terminalBridge.openSession).toHaveBeenCalledWith(session);
+  });
+
+  it('hides the ungrouped group when empty, reveals it on explicit new session, and supports custom renaming', async () => {
+    const user = userEvent.setup();
+    const repoSession = makeSummary({
+      id: 'focus-project-repo-only',
+      title: 'Repo work',
+      workspaceRoot: '/Users/dev/ShellSpan',
+    });
+    const ungroupedSession = makeSummary({
+      id: 'focus-project-ungrouped-1',
+      title: 'Cross-host audit',
+    });
+    const projectBridge = makeBridge({
+      sessions: [repoSession],
+      activeSessionId: repoSession.id,
+    });
+    const terminalBridge = makeBridge();
+
+    const { rerender } = render(
+      <TooltipProvider>
+        <FocusSidebar projectBridge={projectBridge} terminalBridge={terminalBridge} />
+      </TooltipProvider>,
+    );
+
+    // Hidden when there are no ungrouped sessions.
+    expect(document.querySelector('[data-slot="focus-general-group"]')).toBeNull();
+    expect(screen.queryByText(t('focus.sidebar.general'))).toBeNull();
+
+    // Clicking the header button starts an ungrouped draft and surfaces the group row.
+    await user.click(document.querySelector('[data-slot="focus-new-general-session"]')!);
+    expect(projectBridge.newSession).toHaveBeenCalledTimes(1);
+    expect(useWorkbenchWorkspaceStore.getState().selectedRoot).toBeNull();
+    const generalGroup = document.querySelector('[data-slot="focus-general-group"]') as HTMLElement;
+    expect(generalGroup).not.toBeNull();
+    expect(within(generalGroup).getByText(t('focus.sidebar.general'))).toBeVisible();
+
+    // Switching back to a project session hides the empty ungrouped draft again.
+    await user.click(screen.getByText('Repo work').closest('button')!);
+    expect(document.querySelector('[data-slot="focus-general-group"]')).toBeNull();
+
+    // When an ungrouped session exists, the group is shown and can be renamed via its actions menu.
+    rerender(
+      <TooltipProvider>
+        <FocusSidebar
+          projectBridge={makeBridge({ sessions: [repoSession, ungroupedSession] })}
+          terminalBridge={terminalBridge}
+        />
+      </TooltipProvider>,
+    );
+    const activeGeneralGroup = document.querySelector('[data-slot="focus-general-group"]') as HTMLElement;
+    expect(activeGeneralGroup).not.toBeNull();
+    await user.click(within(activeGeneralGroup).getByRole('button', {
+      name: t('focus.sidebar.generalActions', { name: t('focus.sidebar.general') }),
+    }));
+    await user.click(await screen.findByRole('menuitem', { name: t('focus.sidebar.renameGeneral') }));
+
+    const input = await screen.findByLabelText(t('focus.sidebar.renameGeneralLabel'));
+    const cancelButton = screen.getByRole('button', { name: t('common.cancel') });
+    const saveButton = screen.getByRole('button', { name: t('common.save') });
+    expect(cancelButton).toHaveClass('h-8', 'text-xs');
+    expect(saveButton).toHaveClass('h-8', 'text-xs');
+    await user.clear(input);
+    await user.type(input, 'Ops Inbox');
+    await user.click(saveButton);
+
+    expect(useWorkbenchWorkspaceStore.getState().generalGroupName).toBe('Ops Inbox');
+    expect(within(activeGeneralGroup).getByText('Ops Inbox')).toBeVisible();
+
+    // Custom name is searchable and shown as subtitle in recent flat view.
+    const search = screen.getByRole('searchbox', { name: t('focus.sidebar.searchPlaceholder') });
+    await user.type(search, 'Ops Inbox');
+    expect(screen.getByText('Cross-host audit')).toBeVisible();
+    await user.clear(search);
+
+    await user.click(document.querySelector('[data-slot="focus-sidebar-filter"]')!);
+    await user.click(await screen.findByRole('menuitemradio', { name: t('focus.sidebar.viewMode.recent') }));
+    const recentList = document.querySelector('[data-slot="focus-sidebar-recent-list"]') as HTMLElement;
+    expect(within(recentList).getByText('Ops Inbox')).toBeVisible();
+
+    // Switch back to grouped view and clear name to restore default label.
+    await user.click(document.querySelector('[data-slot="focus-sidebar-filter"]')!);
+    await user.click(await screen.findByRole('menuitemradio', { name: t('focus.sidebar.viewMode.grouped') }));
+    await user.click(screen.getByRole('button', {
+      name: t('focus.sidebar.generalActions', { name: 'Ops Inbox' }),
+    }));
+    await user.click(await screen.findByRole('menuitem', { name: t('focus.sidebar.renameGeneral') }));
+    const resetInput = await screen.findByLabelText(t('focus.sidebar.renameGeneralLabel'));
+    await user.clear(resetInput);
+    await user.click(screen.getByRole('button', { name: t('common.save') }));
+
+    expect(useWorkbenchWorkspaceStore.getState().generalGroupName).toBeNull();
+    expect(screen.getByText(t('focus.sidebar.general'))).toBeVisible();
   });
 });

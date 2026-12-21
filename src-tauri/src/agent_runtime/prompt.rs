@@ -145,6 +145,7 @@ fn accepts_shell_command(header: &AgentSessionHeader, tools: &[AgentRequestToolS
 enum WorkbenchPromptMode {
     None,
     Ask,
+    General,
     Workspace,
 }
 
@@ -169,14 +170,17 @@ fn workbench_prompt_mode(
     if !is_workbench_target(header) {
         return WorkbenchPromptMode::None;
     }
-    if target_root(header.target.as_ref().expect("checked workbench target")).is_none()
+    let has_root = target_root(header.target.as_ref().expect("checked workbench target")).is_some();
+    if !has_root
         && tools
             .iter()
             .all(|tool| is_workbench_ask_allowed_tool(&tool.name))
     {
         WorkbenchPromptMode::Ask
-    } else {
+    } else if has_root {
         WorkbenchPromptMode::Workspace
+    } else {
+        WorkbenchPromptMode::General
     }
 }
 
@@ -196,6 +200,7 @@ fn identity_prompt(mode: WorkbenchPromptMode, tools: &[AgentRequestToolSchema]) 
     let has_tool = |name: &str| tools.iter().any(|tool| tool.name == name);
     let mut prompt = match mode {
         WorkbenchPromptMode::Ask => "You are the ShellSpan Ask Assistant in the Workbench. Your primary role is answering technical questions, helping troubleshoot SSH, Linux, and operations issues, and giving clear configuration or command advice.".to_string(),
+        WorkbenchPromptMode::General => "You are the ShellSpan Workbench Agent in General & Orchestration mode. Your primary role is running bounded local Direct commands, answering technical questions, managing ShellSpan workspace actions, and coordinating Terminal Agent sessions across hosts.".to_string(),
         WorkbenchPromptMode::Workspace => "You are the ShellSpan Workbench Agent. Your primary role is working directly on the user's mounted local workspace (reading, writing, and editing files, running bounded local Direct commands), answering technical questions, managing ShellSpan workspace actions, and coordinating Terminal Agent sessions across hosts.".to_string(),
         WorkbenchPromptMode::None => unreachable!(),
     };
@@ -214,16 +219,20 @@ fn identity_prompt(mode: WorkbenchPromptMode, tools: &[AgentRequestToolSchema]) 
         capabilities.push("open or focus terminal tabs");
     }
     if has_tool(super::app_actions::APP_SESSION_TOOL) {
-        let can_send_prompt = tools
+        let actions = tools
             .iter()
             .find(|tool| tool.name == super::app_actions::APP_SESSION_TOOL)
             .and_then(|tool| tool.input_schema.pointer("/properties/action/enum"))
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|actions| actions.iter().any(|value| value == "sendPrompt"));
+            .and_then(serde_json::Value::as_array);
+        let can_send_prompt =
+            actions.is_some_and(|list| list.iter().any(|value| value == "sendPrompt"));
+        let can_create = actions.is_some_and(|list| list.iter().any(|value| value == "create"));
         capabilities.push(if can_send_prompt {
             "manage and coordinate separate Terminal or Workbench AI sessions"
+        } else if can_create {
+            "create, inspect, or open separate AI sessions"
         } else {
-            "create or open separate AI sessions"
+            "inspect or open separate AI sessions"
         });
     }
     if !capabilities.is_empty() {
@@ -235,6 +244,9 @@ fn identity_prompt(mode: WorkbenchPromptMode, tools: &[AgentRequestToolSchema]) 
     match mode {
         WorkbenchPromptMode::Ask => {
             prompt.push_str(" You do not have terminal execution, terminal output reading, or host filesystem access in this conversation.");
+        }
+        WorkbenchPromptMode::General => {
+            prompt.push_str(" No local project folder is mounted in this conversation (native file tools are limited to this session's private scratch files; the user can mount a local folder when direct project file edits are needed), and you have no bound interactive terminal screen (no live PTY output reading, interactive terminal input, or remote Vim editing); use app_terminal or app_session when live single-host terminal work or remote execution is needed.");
         }
         WorkbenchPromptMode::Workspace => {
             prompt.push_str(" You have no bound interactive terminal screen (no live PTY output reading, interactive terminal input, or remote Vim editing); use app_terminal or app_session when live single-host terminal work or remote execution is needed.");
@@ -250,6 +262,7 @@ fn app_control_capability_overview(
 ) -> String {
     let lead = match mode {
         WorkbenchPromptMode::Ask => "Q&A, troubleshooting advice, and ShellSpan workspace actions in Workbench Ask",
+        WorkbenchPromptMode::General => "local Direct commands, ShellSpan workspace actions, and coordinating Terminal Agent sessions across hosts in Workbench General & Orchestration",
         WorkbenchPromptMode::Workspace => "mounted local workspace tasks, ShellSpan workspace actions, and coordinating Terminal Agent sessions in Workbench Agent",
         WorkbenchPromptMode::None => "terminal and workspace tasks in Terminal Agent",
     };
@@ -751,6 +764,8 @@ fn workspace_prompt(
                 }
                 if wb_mode == WorkbenchPromptMode::Workspace {
                     prompt.push_str(" This Workbench session operates on the mounted local workspace via Direct execution with no bound interactive terminal screen; use app_terminal or app_session when live single-host terminal work or remote-host execution is needed.");
+                } else if wb_mode == WorkbenchPromptMode::General {
+                    prompt.push_str(" This Workbench session runs via local Direct execution with no mounted project folder and no bound interactive terminal screen; use app_terminal or app_session when live single-host terminal work or remote-host execution is needed.");
                 }
             }
             prompt
@@ -1191,13 +1206,16 @@ fn specialize_tools_for_target(tools: &mut [AgentRequestToolSchema], header: &Ag
             .iter_mut()
             .find(|tool| tool.name == super::app_actions::APP_SESSION_TOOL)
         {
-            session_tool.description = "Create an independent peer root AI session (distinct from spawn_*_agent subagents; use when the user asks to start a separate session/thread for another task) or open an existing root session. In request-approval mode, cross-session sendPrompt is unavailable and newly created sessions with a queued prompt require explicit user start. Leaves the current session view intact by default and renders a clickable 'Open session' card unless focusNewSession=true is explicitly requested. Root session only; max 3 created sessions per turn.".into();
+            session_tool.description = "Create/open/inspect peer root AI sessions (status, wait, readResult); sendPrompt/stop disabled, new sessions require user start. Keeps view unless focusNewSession=true. Root only; max 3/turn.".into();
             if let Some(action) = session_tool
                 .input_schema
                 .pointer_mut("/properties/action")
                 .and_then(serde_json::Value::as_object_mut)
             {
-                action.insert("enum".into(), json!(["create", "open"]));
+                action.insert(
+                    "enum".into(),
+                    json!(["create", "open", "status", "wait", "readResult"]),
+                );
             }
             if let Some(auto_start) = session_tool
                 .input_schema
@@ -1207,7 +1225,7 @@ fn specialize_tools_for_target(tools: &mut [AgentRequestToolSchema], header: &Ag
                 auto_start.insert("default".into(), json!(false));
                 auto_start.insert(
                     "description".into(),
-                    json!("Silent auto-start is disabled in request-approval mode; newly created sessions wait for explicit user start."),
+                    json!("Disabled in request-approval mode; requires user start."),
                 );
             }
         }
@@ -3431,7 +3449,7 @@ mod tests {
             .expect("app_session should be supplied");
         assert_eq!(
             session_tool.input_schema.pointer("/properties/action/enum"),
-            Some(&json!(["create", "open"]))
+            Some(&json!(["create", "open", "status", "wait", "readResult"]))
         );
         assert_eq!(
             session_tool
@@ -3536,6 +3554,73 @@ mod tests {
             .tools
             .iter()
             .any(|t| t.name == super::super::app_actions::APP_SESSION_TOOL));
+        assert!(!assembly.tools.iter().any(|t| matches!(
+            t.name.as_str(),
+            "read_terminal" | "write_terminal_input" | "wait_terminal"
+        )));
+    }
+
+    #[test]
+    fn workbench_general_orchestration_prompt_exposes_local_direct_and_scratch_without_pty() {
+        let mut session = header();
+        session.target = Some(AgentSessionTarget {
+            kind: "local".into(),
+            target_id: WORKBENCH_ASK_TARGET_ID.into(),
+            session_id: WORKBENCH_ASK_TARGET_ID.into(),
+            label: Some("General & orchestration".into()),
+            profile_id: None,
+            host: None,
+            port: None,
+            username: None,
+            cwd: None,
+            root_path: None,
+            local_root: None,
+            remote_sandbox_required: None,
+            local_sandbox_required: None,
+        });
+        session.permission_mode = Some(AgentSessionPermissionMode::ScopedAutopilot);
+        session.execution_surface = crate::agent_runtime::AgentExecutionSurface::Direct;
+        session.capability_scope = None;
+
+        let assembly = assemble_model_input(
+            &session,
+            crate::agent_runtime::model_tools_with_terminal_interaction(true),
+        );
+
+        assert!(assembly
+            .system_prompt
+            .contains("ShellSpan Workbench Agent in General & Orchestration mode"));
+        assert!(!assembly
+            .system_prompt
+            .contains("ShellSpan Ask Assistant in the Workbench"));
+        assert!(assembly
+            .system_prompt
+            .contains("no mounted project folder and no bound interactive terminal screen"));
+        assert!(assembly
+            .tools
+            .iter()
+            .any(|t| t.name == "run_terminal_command"));
+        let session_tool = assembly
+            .tools
+            .iter()
+            .find(|t| t.name == super::super::app_actions::APP_SESSION_TOOL)
+            .expect("app_session should be supplied");
+        assert!(session_tool
+            .input_schema
+            .pointer("/properties/action/enum")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|actions| actions.iter().any(|value| value == "sendPrompt")));
+        let write_file = assembly
+            .tools
+            .iter()
+            .find(|t| t.name == "write_file")
+            .expect("write_file should remain available in scratch scope");
+        assert_eq!(
+            write_file
+                .input_schema
+                .pointer("/properties/fileScope/enum"),
+            Some(&json!(["scratch"]))
+        );
         assert!(!assembly.tools.iter().any(|t| matches!(
             t.name.as_str(),
             "read_terminal" | "write_terminal_input" | "wait_terminal"

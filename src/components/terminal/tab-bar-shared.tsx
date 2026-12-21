@@ -85,7 +85,6 @@ export interface TerminalTabIndicators {
   canCancel: boolean;
   hasAction: boolean;
   canUnpin: boolean;
-  agentTarget: boolean;
   agentActiveInBackground: boolean;
   agentWaitingForUser: boolean;
   broadcastTarget: boolean;
@@ -98,7 +97,6 @@ export function useTerminalTabIndicators(
   const canCancel = Boolean(session.profileId && (session.pendingConnection || session.reconnecting));
   const hasAction = !session.pendingConnection || canCancel;
   const canUnpin = Boolean(session.pinned && !canCancel);
-  const agentTarget = useFocusStore((state) => state.enabled && state.targetSessionId === session.sessionId);
   const inBroadcast = useTerminalBroadcastStore((state) => state.sessionIds.has(session.sessionId));
   const broadcastPreparing = useSyncExternalStore(
     terminalInputReadiness.subscribe,
@@ -121,7 +119,6 @@ export function useTerminalTabIndicators(
     canCancel,
     hasAction,
     canUnpin,
-    agentTarget,
     agentActiveInBackground,
     agentWaitingForUser,
     broadcastTarget,

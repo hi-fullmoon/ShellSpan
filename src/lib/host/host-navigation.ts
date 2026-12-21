@@ -56,6 +56,20 @@ export function findSftpPaneForLocation(
   }
 }
 
+export interface PendingSftpConnectRequest {
+  readonly profileId: string;
+  readonly initialDirectory?: string;
+  readonly locationRequest?: SftpLocationRequest;
+}
+
+let pendingSftpConnectRequest: PendingSftpConnectRequest | null = null;
+
+export function consumePendingSftpConnectRequest(): PendingSftpConnectRequest | null {
+  const next = pendingSftpConnectRequest;
+  pendingSftpConnectRequest = null;
+  return next;
+}
+
 export function openHostPath(
   profile: ConnectionProfile,
   path: string,
@@ -93,13 +107,23 @@ export function openHostPath(
     useAppStore.getState().setActiveSection('sftp');
     return true;
   }
-  document.dispatchEvent(new CustomEvent('shellspan:connect-profile', {
+  const event = new CustomEvent('shellspan:connect-profile', {
+    cancelable: true,
     detail: {
       profileId: profile.id,
       target: 'sftp',
       initialDirectory: path,
       ...(locationRequest && { locationRequest }),
     },
-  }));
+  });
+  const handled = !document.dispatchEvent(event);
+  if (!handled) {
+    pendingSftpConnectRequest = {
+      profileId: profile.id,
+      initialDirectory: path,
+      ...(locationRequest && { locationRequest }),
+    };
+    useAppStore.getState().setActiveSection('sftp');
+  }
   return true;
 }

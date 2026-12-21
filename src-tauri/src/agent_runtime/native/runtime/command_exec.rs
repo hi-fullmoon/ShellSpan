@@ -434,14 +434,28 @@ impl NativeToolEngine {
                     timeout,
                 )?
             }
-            AgentToolTargetNative::Local { target_id, cwd, .. } => spawn_local_process_native(
-                context.request.task_id.clone(),
-                context.request.request_id.clone(),
-                target_id.clone(),
-                &arguments.command,
-                cwd.as_deref().map(Path::new),
-                timeout,
-            )?,
+            AgentToolTargetNative::Local {
+                target_id,
+                session_id,
+                cwd,
+            } => {
+                let fallback_home = if cwd.is_none()
+                    && session_id == crate::agent_runtime::prompt::WORKBENCH_ASK_TARGET_ID
+                {
+                    default_workbench_local_cwd()
+                } else {
+                    None
+                };
+                let effective_cwd = cwd.as_deref().map(Path::new).or(fallback_home.as_deref());
+                spawn_local_process_native(
+                    context.request.task_id.clone(),
+                    context.request.request_id.clone(),
+                    target_id.clone(),
+                    &arguments.command,
+                    effective_cwd,
+                    timeout,
+                )?
+            }
             AgentToolTargetNative::Remote {
                 target_id,
                 session_id,
@@ -1201,6 +1215,14 @@ fn remote_command_with_cwd(
         return command.to_string();
     };
     format!("cd -- {quoted} && {{\n{command}\n}}")
+}
+
+fn default_workbench_local_cwd() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    let home = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from);
+    #[cfg(not(windows))]
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    home.filter(|path| path.is_absolute() && path.is_dir())
 }
 
 fn validate_frozen_cwd(

@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { beginInFlightSftpOpen, endInFlightSftpOpen, openHostPath } from '@/lib/host/host-navigation';
+import {
+  beginInFlightSftpOpen,
+  consumePendingSftpConnectRequest,
+  endInFlightSftpOpen,
+  openHostPath,
+} from '@/lib/host/host-navigation';
 import { useAppStore } from '@/stores/appStore';
 import { useSftpStore, type SftpConnection } from '@/stores/sftpStore';
 import type { ConnectionProfile } from '@/types';
@@ -53,8 +58,11 @@ describe('host navigation', () => {
     document.removeEventListener('shellspan:open-sftp-path', listener);
   });
 
-  it('creates a host-bound connection when a path has no open pane', () => {
-    const listener = vi.fn();
+  it('creates a host-bound connection when a path has no open pane and queues pending connect when unhandled', () => {
+    consumePendingSftpConnectRequest();
+    const listener = vi.fn((event: Event) => {
+      event.preventDefault();
+    });
     document.addEventListener('shellspan:connect-profile', listener);
 
     openHostPath(profile, '/srv/api');
@@ -64,7 +72,16 @@ describe('host navigation', () => {
       target: 'sftp',
       initialDirectory: '/srv/api',
     });
+    expect(consumePendingSftpConnectRequest()).toBeNull();
     document.removeEventListener('shellspan:connect-profile', listener);
+
+    openHostPath(profile, '/var/log/app');
+    expect(useAppStore.getState().activeSection).toBe('sftp');
+    expect(consumePendingSftpConnectRequest()).toEqual({
+      profileId: profile.id,
+      initialDirectory: '/var/log/app',
+    });
+    expect(consumePendingSftpConnectRequest()).toBeNull();
   });
 
   it('reuses an in-flight SFTP open and updates its target directory instead of dispatching a duplicate connect', () => {

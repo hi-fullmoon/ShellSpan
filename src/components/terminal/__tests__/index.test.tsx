@@ -5,8 +5,14 @@ import Terminal from '../index';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { useAppStore } from '@/stores/appStore';
 import { terminalRegistry } from '../registry/terminal-registry';
+import {
+  consumePendingLocalTerminalOpen,
+  dispatchAppAction,
+  OPEN_LOCAL_TERMINAL_EVENT,
+} from '@/lib/app-actions/registry';
 
 const mockConnect = vi.fn();
+const mockOpenLocal = vi.fn();
 let capturedTerminalFileDrop: ((sessionId: string, paths: string[]) => void) | undefined;
 
 vi.mock('@/hooks/useTerminalFileDrop', () => ({
@@ -37,6 +43,7 @@ vi.mock('@/hooks/useI18n', () => ({
 vi.mock('@/hooks/useConnectSession', () => ({
   useConnectSession: () => ({
     connect: mockConnect,
+    openLocal: mockOpenLocal,
   }),
 }));
 
@@ -124,6 +131,8 @@ describe('Terminal', () => {
       terminalHideSingleTabBar: false,
     });
     mockConnect.mockReset();
+    mockOpenLocal.mockReset();
+    consumePendingLocalTerminalOpen();
     capturedTerminalFileDrop = undefined;
   });
 
@@ -226,6 +235,24 @@ describe('Terminal', () => {
       document.dispatchEvent(new CustomEvent('shellspan:new-terminal-tab', { detail: { mode: 'open' } }));
     });
     expect(screen.getByTestId('new-session-dialog')).toBeInTheDocument();
+  });
+
+  it('opens a local terminal directly via open-local-terminal event and queued mount request without opening the picker dialog', () => {
+    const { unmount } = render(<Terminal />);
+
+    act(() => {
+      document.dispatchEvent(new CustomEvent(OPEN_LOCAL_TERMINAL_EVENT, { cancelable: true }));
+    });
+    expect(mockOpenLocal).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('new-session-dialog')).not.toBeInTheDocument();
+
+    unmount();
+    mockOpenLocal.mockReset();
+
+    dispatchAppAction({ type: 'openLocalTerminal' }, { source: 'user' });
+    render(<Terminal />);
+    expect(mockOpenLocal).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('new-session-dialog')).not.toBeInTheDocument();
   });
 
   it('opens the terminal tab switcher event and activates the chosen tab', () => {

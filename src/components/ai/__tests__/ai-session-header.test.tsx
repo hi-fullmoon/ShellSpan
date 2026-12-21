@@ -268,6 +268,7 @@ describe('AiSessionHeader', () => {
     );
     const { container, rerender } = render(
       <AiSessionHeader
+        leadingAction={<button type="button" aria-label="Show project sidebar">S</button>}
         title={child.title}
         context="Agent"
         status="running"
@@ -289,6 +290,7 @@ describe('AiSessionHeader', () => {
     const header = container.querySelector<HTMLElement>('.ai-session-header')!;
     expect(header).toHaveAttribute('data-subagent-view', 'true');
     expect(header).toHaveClass('h-10', 'min-h-10', 'border-b', 'border-app-border/50', 'px-2.5');
+    expect(within(header).getByRole('button', { name: 'Show project sidebar' })).toBeVisible();
     expect(header.querySelector('.ai-session-heading .ai-session-status-dot')).toBeNull();
     const roleBadge = within(header).getByText('Explorer');
     const heading = within(header).getByRole('heading', { name: 'Inspect service logs' });

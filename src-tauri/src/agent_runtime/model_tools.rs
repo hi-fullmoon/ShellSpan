@@ -114,22 +114,22 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: super::app_actions::APP_NAVIGATE_TOOL.into(),
-            description: "Navigate ShellSpan UI: section, workbenchTab (connections/portForwards/knownHosts/keychain/monitor/logs), settings, terminal, sftpPath, hostTool (overview/portForward/agentSecurity), or agentSession. Use hostTool=agentSecurity for Agent Security settings. Root only; exits Focus Mode when needed.".into(),
+            description: "Navigate ShellSpan UI: section, workbenchTab (connections/portForwards/knownHosts/keychain/monitor/logs), settings, terminal, sftpPath, hostTool (overview/portForward/agentSecurity), or agentSession. Root only; exits Focus Mode when needed.".into(),
             input_schema: super::app_actions::navigate_schema(),
         },
         ModelToolDefinition {
             name: super::app_actions::APP_PROPOSE_ACTION_TOOL.into(),
-            description: "Open a secret-free draft or confirmation form for explicit user review: connectionProfile (new unsaved SSH profile only), portForward, aiProviderRoute (add new AI provider or update an existing route), or aiCatalogOverride (update global built-in catalog defaults/models). Never edit existing SSH connections, change security/sandbox settings, or include secrets. Root session only.".into(),
+            description: "Open a secret-free draft/confirmation form for user review: connectionProfile (new unsaved SSH profile only), portForward, aiProviderRoute, or aiCatalogOverride. Never edit existing SSH profiles, security/sandbox settings, or include secrets. Root only.".into(),
             input_schema: super::app_actions::propose_action_schema(),
         },
         ModelToolDefinition {
             name: super::app_actions::APP_TERMINAL_TOOL.into(),
-            description: "Open a saved SSH profile (via standard auth/host-key flow), open a local terminal tab, or focus an existing terminal. Root session only.".into(),
+            description: "Open a saved SSH profile (standard auth/host-key flow), open a local terminal, or focus an existing terminal. Root only.".into(),
             input_schema: super::app_actions::terminal_schema(),
         },
         ModelToolDefinition {
             name: super::app_actions::APP_SESSION_TOOL.into(),
-            description: "Create or coordinate independent peer root AI sessions (e.g. Terminal Agents bound to an open terminal or SSH profile): create, open, sendPrompt, status, wait (event-driven until completed or awaiting human approval), readResult (bounded redacted outcome), or stop. Keeps current view unless focusNewSession=true. Root only; max 3 created/turn; no recursive orchestration.".into(),
+            description: "Create/coordinate peer root AI sessions (create, open, sendPrompt, status, wait, readResult, stop). Keeps current view unless focusNewSession=true. Root only; max 3/turn; no recursive orchestration.".into(),
             input_schema: super::app_actions::session_schema(),
         },
         ModelToolDefinition {
@@ -231,7 +231,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "read_file".into(),
-            description: "Read a bounded file from the frozen target (offset/maxBytes in bytes). Pass a path relative to the workspace root (e.g. 'package.json') or an absolute path inside it — never '/' as a virtual root. While truncated is true, pass returned nextOffset for the next page.".into(),
+            description: "Read a bounded file from the frozen target (offset/maxBytes). While truncated is true, pass nextOffset for the next page.".into(),
             input_schema: object_schema(
                 &["path"],
                 json!({
@@ -245,7 +245,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "list_directory".into(),
-            description: "List one bounded page of a directory on the frozen target. Omit path or pass '.' for the workspace root — never pass '/' as a virtual root.".into(),
+            description: "List one bounded page of a directory on the frozen target (defaults to '.').".into(),
             input_schema: object_schema(
                 &[],
                 json!({
@@ -258,7 +258,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "search_text".into(),
-            description: "Recursively search a file or directory on the frozen target (no symlinks). Omit path or pass '.' to search from the workspace root — never pass '/' as a virtual root. query is literal by default; regex=true enables bounded Rust regex. Optional globs filter paths.".into(),
+            description: "Recursively search target files (no symlinks; default '.'). Literal query by default; regex=true enables bounded Rust regex; globs filter paths.".into(),
             input_schema: object_schema(
                 &["query"],
                 json!({
@@ -283,7 +283,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
                     "content": { "type": "string", "maxLength": super::MAX_WRITE_FILE_CONTENT_BYTES },
                     "precondition": {
                         "type": "object",
-                        "description": "Optional for new files (omitting defaults to {\"mustNotExist\":true} and refuses to overwrite existing files). Required as {\"sha256\":\"<digest>\"} to replace an existing file.",
+                        "description": "Optional for new files ({mustNotExist:true}); pass {sha256} to replace.",
                         "additionalProperties": false,
                         "properties": {
                             "mustNotExist": { "type": "boolean", "const": true },
@@ -299,7 +299,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "edit_file".into(),
-            description: "Replace a unique exact substring (or all with replaceAll=true) in an existing UTF-8 file (read first for sha256; max 32 KiB; empty newString deletes). Returns diff and files[0].afterSha256. Rejects protected system trees.".into(),
+            description: "Replace a unique exact substring (or all with replaceAll=true) in an existing UTF-8 file (read first for sha256; max 32 KiB; empty deletes). Returns diff and files[0].afterSha256. Rejects protected system trees.".into(),
             input_schema: object_schema(
                 &["path", "oldString", "newString", "precondition"],
                 json!({
@@ -313,7 +313,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: "apply_patch".into(),
-            description: "Apply a standard unified diff (with exact hunk counts) to one existing UTF-8 file; read first and pass sha256 in preconditions. Use dryRun=true to validate and afterSha256 for chained edits. Use write_file to create/replace. Rejects protected system trees.".into(),
+            description: "Apply a unified diff (exact hunk counts) to one existing UTF-8 file; read first and pass sha256 in preconditions. dryRun=true validates; afterSha256 chains edits. Use write_file to create. Rejects protected system trees.".into(),
             input_schema: object_schema(
                 &["patch", "preconditions"],
                 json!({
@@ -672,7 +672,7 @@ fn workspace_path_schema() -> Value {
         "type": "string",
         "minLength": 1,
         "maxLength": 4096,
-        "description": "Path relative to the workspace root (e.g. 'package.json', 'src/index.ts') or an absolute path inside the workspace root. Never use a leading '/' as a virtual workspace root (use 'package.json', not '/package.json')."
+        "description": "Relative to workspace root (no '/')."
     })
 }
 
@@ -682,7 +682,7 @@ fn workspace_dir_path_schema() -> Value {
         "minLength": 1,
         "maxLength": 4096,
         "default": ".",
-        "description": "Directory or file path relative to the workspace root (defaults to '.' for the workspace root; e.g. '.', 'src'), or an absolute path inside the workspace root. Never pass '/' as a virtual workspace root."
+        "description": "Relative to workspace root (default '.')."
     })
 }
 

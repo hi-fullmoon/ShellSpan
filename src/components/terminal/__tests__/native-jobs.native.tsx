@@ -252,8 +252,7 @@ async function verify() {
     assert(!powershell || identity.integrationShell === nativeShell, 'Wrong actual PowerShell executable');
     disposers.push(controller.subscribeOutput(chunk => { output += chunk; }));
     if (focusPolling) {
-      flushSync(() => useFocusStore.getState().enter());
-      flushSync(() => { assert(useFocusStore.getState().setTarget(terminals[1]), 'Cannot bind production Focus target'); });
+      flushSync(() => useFocusStore.getState().enterForTerminal(terminals[1]));
       await eventually(() => !!document.querySelector('[data-slot="focus-agent"] [data-composer-editor]'), 'Production Focus composer did not render');
     }
     const editorSelector = focusPolling ? '[data-slot="focus-agent"] [data-composer-editor]'
@@ -636,7 +635,7 @@ async function verify() {
       // explicit user review. Calibrate cells at this final visible geometry.
       monitoring = false;
       flushSync(() => {
-        if (useFocusStore.getState().enabled) assert(useFocusStore.getState().setTarget(terminals[0]), 'Cannot explicitly review the actual Focus source');
+        if (useFocusStore.getState().enabled) useFocusStore.getState().enterForTerminal(terminals[0]);
         useAppStore.getState().setActiveSection('terminal');
         useTerminalStore.getState().setActiveSession(terminals[0]);
       });

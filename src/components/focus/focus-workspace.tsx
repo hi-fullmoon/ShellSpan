@@ -67,6 +67,9 @@ export function FocusAgent({
   );
 }
 
+const DEFAULT_FOCUS_SPLIT = 0.6;
+const DEFAULT_FOCUS_SIDEBAR_WIDTH = 256;
+
 export interface FocusDividerProps {
   readonly onResizingChange?: (resizing: boolean) => void;
 }
@@ -77,9 +80,18 @@ export function FocusDivider({ onResizingChange }: FocusDividerProps = {}): Reac
   const drag = useRef<{ pointer: number; element: HTMLElement } | null>(null);
   const [separatorState, setSeparatorState] = useState<'hover' | 'active'>();
   const { t } = useI18n();
+  const endDrag = (hovered = false): void => {
+    drag.current = null;
+    setSeparatorState(hovered ? 'hover' : undefined);
+    onResizingChange?.(false);
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  };
   useEffect(() => () => {
     drag.current = null;
     onResizingChange?.(false);
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
   }, [onResizingChange]);
   return <div data-slot="focus-divider" role="separator" tabIndex={0} aria-label={t('focus.resize')}
     aria-orientation="vertical" aria-valuemin={30} aria-valuemax={75} aria-valuenow={Math.round(split * 100)}
@@ -87,6 +99,7 @@ export function FocusDivider({ onResizingChange }: FocusDividerProps = {}): Reac
     className={cn(RESIZABLE_HANDLE_CLASS_NAME, splitPaneDividerClassName('horizontal', 'default'), 'cursor-col-resize touch-none before:absolute before:inset-y-0 before:left-1/2 before:w-1.5 before:-translate-x-1/2')}
     onPointerEnter={() => { if (!drag.current) setSeparatorState('hover'); }}
     onPointerLeave={() => { if (!drag.current) setSeparatorState(undefined); }}
+    onDoubleClick={() => useFocusStore.getState().setSplit(DEFAULT_FOCUS_SPLIT)}
     onPointerDown={(e) => {
       if (e.button !== 0) return;
       const element = e.currentTarget.closest<HTMLElement>('[data-slot="focus-layout"]');
@@ -96,16 +109,16 @@ export function FocusDivider({ onResizingChange }: FocusDividerProps = {}): Reac
       drag.current = { pointer: e.pointerId, element };
       setSeparatorState('active');
       onResizingChange?.(true);
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
     }}
     onPointerMove={(e) => { if (drag.current?.pointer !== e.pointerId) return; const rect = drag.current.element.getBoundingClientRect(); if (rect.width) useFocusStore.getState().setSplit((e.clientX - rect.left) / rect.width); }}
     onPointerUp={(e) => {
-      drag.current = null;
-      setSeparatorState(e.currentTarget.matches(':hover') ? 'hover' : undefined);
-      onResizingChange?.(false);
+      endDrag(e.currentTarget.matches(':hover'));
       if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     }}
-    onLostPointerCapture={() => { if (drag.current) { drag.current = null; setSeparatorState(undefined); onResizingChange?.(false); } }}
-    onPointerCancel={() => { drag.current = null; setSeparatorState(undefined); onResizingChange?.(false); }}
+    onLostPointerCapture={() => { if (drag.current) endDrag(false); }}
+    onPointerCancel={() => endDrag(false)}
     onKeyDown={(e) => { const next = e.key === 'ArrowLeft' ? split - 0.03 : e.key === 'ArrowRight' ? split + 0.03 : e.key === 'Home' ? 0.3 : e.key === 'End' ? 0.75 : null; if (next !== null) { e.preventDefault(); useFocusStore.getState().setSplit(next); } }} />;
 }
 
@@ -118,9 +131,18 @@ export function FocusSidebarDivider({ onResizingChange }: FocusSidebarDividerPro
   const drag = useRef<{ pointer: number; element: HTMLElement } | null>(null);
   const [separatorState, setSeparatorState] = useState<'hover' | 'active'>();
   const { t } = useI18n();
+  const endDrag = (hovered = false): void => {
+    drag.current = null;
+    setSeparatorState(hovered ? 'hover' : undefined);
+    onResizingChange?.(false);
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  };
   useEffect(() => () => {
     drag.current = null;
     onResizingChange?.(false);
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
   }, [onResizingChange]);
   return (
     <div
@@ -140,6 +162,7 @@ export function FocusSidebarDivider({ onResizingChange }: FocusSidebarDividerPro
       )}
       onPointerEnter={() => { if (!drag.current) setSeparatorState('hover'); }}
       onPointerLeave={() => { if (!drag.current) setSeparatorState(undefined); }}
+      onDoubleClick={() => useFocusStore.getState().setSidebarWidth(DEFAULT_FOCUS_SIDEBAR_WIDTH)}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         const element = e.currentTarget.closest<HTMLElement>('.focus-layout');
@@ -149,6 +172,8 @@ export function FocusSidebarDivider({ onResizingChange }: FocusSidebarDividerPro
         drag.current = { pointer: e.pointerId, element };
         setSeparatorState('active');
         onResizingChange?.(true);
+        document.body.style.cursor = 'col-resize';
+        document.body.style.userSelect = 'none';
       }}
       onPointerMove={(e) => {
         if (drag.current?.pointer !== e.pointerId) return;
@@ -158,23 +183,13 @@ export function FocusSidebarDivider({ onResizingChange }: FocusSidebarDividerPro
         useFocusStore.getState().setSidebarWidth(Math.min(e.clientX - rect.left, maxAvailable));
       }}
       onPointerUp={(e) => {
-        drag.current = null;
-        setSeparatorState(e.currentTarget.matches(':hover') ? 'hover' : undefined);
-        onResizingChange?.(false);
+        endDrag(e.currentTarget.matches(':hover'));
         if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
       }}
       onLostPointerCapture={() => {
-        if (drag.current) {
-          drag.current = null;
-          setSeparatorState(undefined);
-          onResizingChange?.(false);
-        }
+        if (drag.current) endDrag(false);
       }}
-      onPointerCancel={() => {
-        drag.current = null;
-        setSeparatorState(undefined);
-        onResizingChange?.(false);
-      }}
+      onPointerCancel={() => endDrag(false)}
       onKeyDown={(e) => {
         const next = e.key === 'ArrowLeft'
           ? sidebarWidth - 16
@@ -187,7 +202,11 @@ export function FocusSidebarDivider({ onResizingChange }: FocusSidebarDividerPro
                 : null;
         if (next !== null) {
           e.preventDefault();
-          useFocusStore.getState().setSidebarWidth(next);
+          const containerWidth = e.currentTarget.closest<HTMLElement>('.focus-layout')?.getBoundingClientRect().width ?? 0;
+          const clamped = containerWidth > 0
+            ? Math.min(next, Math.max(FOCUS_SIDEBAR_MIN_WIDTH, containerWidth - 360))
+            : next;
+          useFocusStore.getState().setSidebarWidth(clamped);
         }
       }}
     />

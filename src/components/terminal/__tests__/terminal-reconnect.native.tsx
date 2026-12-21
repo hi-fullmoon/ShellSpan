@@ -149,7 +149,7 @@ async function verify() {
       }
       return;
     }
-    if (focusReconnect) assert(useFocusStore.getState().setTarget(original.sessionId), 'Cannot select the actual Focus target');
+    if (focusReconnect) useFocusStore.getState().enterForTerminal(original.sessionId);
     const projectRoot = await readTerminalCurrentDirectory(live()!);
     assert(projectRoot, 'Missing actual terminal project directory');
     await invokeCreateAgentRuntimeSession({ sessionId: agentId, taskId: `task-${crypto.randomUUID()}`,

@@ -11,7 +11,6 @@ import {
 } from '@/lib/terminal/sandbox-terminal';
 import { agentTerminalLeaseState, type AgentTerminalLeaseView } from '@/components/terminal/agent-terminal-lease-state';
 import { useTerminalTaskNavigation } from '@/components/terminal/agent-terminal-task-navigation';
-import { canSwitchFocusTarget } from '@/lib/ai/focus-target';
 import { toast } from 'sonner';
 import { latestFailureRecovery } from '@/lib/ai/failure-recovery';
 import { aiErrorMessage } from '@/lib/ai/error-message';
@@ -86,6 +85,7 @@ import {
   type OpenAgentSessionEventDetail,
   type PrefillAgentPromptEventDetail,
 } from '@/lib/app-actions/types';
+import { consumePendingPrefillPrompt } from '@/lib/app-actions/registry';
 import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { flushAiSettingsPreferences, useAiSettingsStore } from '@/stores/aiSettingsStore';
@@ -464,7 +464,7 @@ export function useAiSessionController({
     scope === 'terminal' ? activeTerminal : undefined,
     {
       localSandboxOptOut,
-      localWorkspace: projectFocusMode && Boolean(workbenchSelectedRoot),
+      localWorkspace: projectFocusMode,
     },
   );
   const {
@@ -1000,51 +1000,29 @@ export function useAiSessionController({
       if (projectFocusMode) {
         const mountedRoot = workspaceRoot ?? workbenchSelectedRoot ?? undefined;
         const sessionId = `focus-project-${operationId()}`;
-        if (mountedRoot) {
-          return {
-            kind: 'agent',
-            request: {
-              sessionId,
-              taskId: `task-${sessionId}`,
-              goal: intent.goal,
-              target: {
-                kind: 'local',
-                targetId: WORKBENCH_AI_TARGET_ID,
-                sessionId: WORKBENCH_AI_TARGET_ID,
-                label: workbenchWorkspaceFolderName(mountedRoot),
-                cwd: mountedRoot,
-                localRoot: mountedRoot,
-                ...(newLocalSandboxKind && { localSandboxRequired: newLocalSandboxKind }),
-              },
-              permissionMode: permissionMode(
-                useWorkbenchWorkspaceStore.getState().permissionMode
-                  ?? useAiSettingsStore.getState().agentPermissionMode,
-              ),
-              executionSurface: 'direct',
-              successCriteria: intent.successCriteria,
-              ...(localSandboxOptOut && executionCanToggleLocalSandbox ? { bypassLocalSandbox: true } : {}),
-            },
-          };
-        }
         return {
           kind: 'agent',
           request: {
             sessionId,
-            taskId: `conversation-${sessionId}`,
+            taskId: `task-${sessionId}`,
             goal: intent.goal,
             target: {
               kind: 'local',
               targetId: WORKBENCH_AI_TARGET_ID,
               sessionId: WORKBENCH_AI_TARGET_ID,
-              label: t('focus.sidebar.general'),
+              label: mountedRoot
+                ? workbenchWorkspaceFolderName(mountedRoot)
+                : (useWorkbenchWorkspaceStore.getState().generalGroupName ?? t('focus.sidebar.general')),
+              ...(mountedRoot ? { cwd: mountedRoot, localRoot: mountedRoot } : {}),
+              ...(newLocalSandboxKind && { localSandboxRequired: newLocalSandboxKind }),
             },
-            permissionMode: 'requestApproval',
+            permissionMode: permissionMode(
+              useWorkbenchWorkspaceStore.getState().permissionMode
+                ?? useAiSettingsStore.getState().agentPermissionMode,
+            ),
             executionSurface: 'direct',
-            capabilityScope: {
-              toolNames: ['ask_user_question'],
-              effects: ['none'],
-              targetIds: [WORKBENCH_AI_TARGET_ID],
-            },
+            successCriteria: intent.successCriteria,
+            ...(localSandboxOptOut && executionCanToggleLocalSandbox ? { bypassLocalSandbox: true } : {}),
           },
         };
       }
@@ -1206,7 +1184,7 @@ export function useAiSessionController({
     // Browsing bundled instructions must not create a cold Session or freeze a directory.
     if (root === undefined && !viewRef.current && !openedSessionId && !coldSkillSession.current) {
       if (scope === 'workbench') {
-        if (!workbenchSelectedRoot) throw new Error(t('ai.workspace.skills.unavailable'));
+        if (!projectFocusMode && !workbenchSelectedRoot) throw new Error(t('ai.workspace.skills.unavailable'));
         return builtinSkillPreview;
       }
       if (scope !== 'terminal' || !activeTerminal || activeTerminal.status !== 'connected') throw new Error(t('ai.workspace.error.connectedTerminalRequired'));
@@ -1890,8 +1868,8 @@ export function useAiSessionController({
     && (directContinuationOptedIn || (!directTerminalReconnect && !canVerifyCurrentTerminal && !boundTerminalReconnectBlocked))
     && visibleView?.snapshot.kind === 'agent'
     && Boolean(provider)
-    && (focusMode ? !sandboxDirectOnly && !sandboxChecking && canSwitchFocusTarget(visibleView, activeTerminal)
-      : canContinueHistoricalConversation(visibleView.snapshot.value, activeTerminal));
+    && canContinueHistoricalConversation(visibleView.snapshot.value, activeTerminal)
+    && (!focusMode || (!sandboxDirectOnly && !sandboxChecking && visibleView.snapshot.value.header.executionSurface === 'boundTerminal'));
   const continueReconnectedInDirect = useCallback((): void => {
     if (!directContinuationScopeKey || !canOfferDirectContinuation) return;
     dispatch({ type: 'error.dismissed' });
@@ -1958,14 +1936,8 @@ export function useAiSessionController({
   }, [activeTerminal, canContinueReconnectedView, reconnectAgentTerminal, terminalReconnectBusy, visibleView]);
   useLayoutEffect(() => {
     if (!focusMode || !active) return;
-    const busy = composer.phase === 'submitting' || composer.phase === 'stopping' || settingsBusy || imageDraft.busy
-      || historicalContinuationBusy || Boolean(openedSessionId && !view)
-      || composer.pendingSubmissions.length > 0
-      || Boolean(terminalFocusMode && view && !canSwitchFocusTarget(view, activeTerminal, true));
-    useFocusStore.getState().setBusy(busy);
     useFocusStore.getState().setConversation(openedSessionId);
-  }, [active, focusMode, terminalFocusMode, composer.phase, composer.pendingSubmissions.length, settingsBusy, imageDraft.busy, historicalContinuationBusy, openedSessionId, view, activeTerminal]);
-  useEffect(() => () => { if (focusMode && active) useFocusStore.getState().setBusy(false); }, [active, focusMode]);
+  }, [active, focusMode, openedSessionId]);
   const sessionSurface = visibleView?.snapshot.value.header.executionSurface;
   const visibleSessionId = visibleView?.summary.id;
   const activeConversationId = !workspaceChanging && !readOnlySession && !isSubagent
@@ -2322,7 +2294,8 @@ export function useAiSessionController({
       || imageDraft.busy || (hasImages && imageDraft.locked)
       || terminalNow?.sessionId !== activeTerminal?.sessionId || !provider
       || current?.snapshot.kind !== 'agent'
-      || !(focusMode ? canSwitchFocusTarget(current, terminalNow) : canContinueHistoricalConversation(current.snapshot.value, terminalNow))) return;
+      || !canContinueHistoricalConversation(current.snapshot.value, terminalNow)
+      || (focusMode && current.snapshot.value.header.executionSurface !== 'boundTerminal')) return;
     let imageProvider: AiProviderConfig | undefined;
     if (hasImages) {
       try {
@@ -2367,9 +2340,7 @@ export function useAiSessionController({
       }
       const input = await createInputWithFrozenTargetRoot(hasImages ? content : message);
       if (!isStillActive()) return;
-      const create = focusMode ? adapter.continueOnTarget : adapter.create;
-      if (!create) throw new Error('Target continuation is unavailable');
-      const created = await create({
+      const created = await adapter.create({
         ...input,
         request: {
           ...input.request,
@@ -2526,12 +2497,22 @@ export function useAiSessionController({
       openById(sessionId);
     };
     window.addEventListener(OPEN_AGENT_SESSION_EVENT, onOpenAgentSession);
-    const onPrefillPrompt = (event: Event): void => {
-      if (!active) return;
-      const prompt = (event as CustomEvent<PrefillAgentPromptEventDetail>).detail?.prompt?.trim();
+    const applyPrefillPrompt = (rawPrompt: string | undefined): void => {
+      const prompt = rawPrompt?.trim();
       if (!prompt) return;
       claimWorkspace();
       dispatch({ type: 'draft.changed', value: prompt });
+    };
+    if (active) {
+      const pendingPrompt = consumePendingPrefillPrompt();
+      if (pendingPrompt) {
+        applyPrefillPrompt(pendingPrompt.prompt);
+      }
+    }
+    const onPrefillPrompt = (event: Event): void => {
+      if (!active) return;
+      consumePendingPrefillPrompt();
+      applyPrefillPrompt((event as CustomEvent<PrefillAgentPromptEventDetail>).detail?.prompt);
     };
     window.addEventListener(PREFILL_AGENT_PROMPT_EVENT, onPrefillPrompt);
     return () => {
@@ -2864,19 +2845,24 @@ export function useAiSessionController({
     return () => { alive = false; };
   }, [activeTerminalId, adapter, focusMode, openSession, scope, taskRequest, workspaceChanging]);
   useEffect(() => {
-    if (scope !== 'terminal' || !activeTerminalId || workspaceChanging) return;
-    const prefix = focusMode ? 'focus' : 'terminal';
-    const candidateIds = focusMode ? [activeTerminalId] : [activeTerminalId, ...predecessorTerminalIds];
-    const owner = candidateIds
-      .map((id) => `${prefix}:${id}`)
-      .find((key) => Boolean(terminalInsertions[key]));
+    if (workspaceChanging || !active) return;
+    let owner: string | undefined;
+    if (projectFocusMode) {
+      if (terminalInsertions['focus-project']) owner = 'focus-project';
+    } else if (scope === 'terminal' && activeTerminalId) {
+      const prefix = focusMode ? 'focus' : 'terminal';
+      const candidateIds = focusMode ? [activeTerminalId] : [activeTerminalId, ...predecessorTerminalIds];
+      owner = candidateIds
+        .map((id) => `${prefix}:${id}`)
+        .find((key) => Boolean(terminalInsertions[key]));
+    }
     if (!owner) return;
     const text = useAiDraftStore.getState().takeTerminalText(owner);
     if (!text) return;
     claimWorkspace();
     dispatch({ type: 'draft.changed', value: [composerRef.current.draft, text].filter(Boolean).join('\n\n') });
     requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
-  }, [activeTerminalId, claimWorkspace, dispatch, focusMode, predecessorTerminalIds, scope, terminalInsertions, workspaceChanging]);
+  }, [active, activeTerminalId, claimWorkspace, dispatch, focusMode, predecessorTerminalIds, projectFocusMode, scope, terminalInsertions, workspaceChanging]);
 
   const retrySync = async (): Promise<void> => {
     if (retrySyncPendingRef.current) return;
@@ -3180,7 +3166,7 @@ export function useAiSessionController({
       return activeTerminal ? `${activeTerminal.title} (${activeTerminal.host === 'local' ? 'local' : `${activeTerminal.username}@${activeTerminal.host}:${activeTerminal.port}`})${skillRoot ? ` · ${skillRoot}` : ''}` : '';
     })(),
     skillsNeedsRoot: !skillRoot && !(visibleView?.snapshot.value.header.target?.cwd || visibleView?.snapshot.value.header.target?.rootPath)
-      && !(scope === 'workbench' && Boolean(workbenchSelectedRoot) && !openedSessionId && !visibleView)
+      && !(projectFocusMode && !openedSessionId && !visibleView)
       && !(scope === 'terminal' && activeTerminal?.status === 'connected'
         && (!openedSessionId && !visibleView
           || matchesActiveTerminalTarget(visibleView, activeTerminal))),
@@ -3234,7 +3220,7 @@ export function useAiSessionController({
     localSandbox,
     sandboxVisiblePty,
     canToggleLocalSandbox: ((scope === 'terminal' && !focusMode)
-      || (scope === 'workbench' && Boolean(workbenchSelectedRoot)))
+      || projectFocusMode)
       && !visibleView
       && !openedSessionId
       && executionCanToggleLocalSandbox,
@@ -3370,7 +3356,7 @@ export function useAiSessionController({
         && viewRef.current?.snapshot.kind === 'agent'
         && canContinueHistoricalView
         && viewRef.current.summary.id === visibleView?.summary.id
-        && (focusMode ? canSwitchFocusTarget(viewRef.current, activeTerminal) : canContinueHistoricalConversation(viewRef.current.snapshot.value, activeTerminal))) {
+        && canContinueHistoricalConversation(viewRef.current.snapshot.value, activeTerminal)) {
         startHistoricalContinuation(effectiveDraft);
         return true;
       }
@@ -3512,7 +3498,7 @@ export function useAiSessionController({
         && viewRef.current?.snapshot.kind === 'agent'
         && canContinueHistoricalView
         && viewRef.current.summary.id === visibleView?.summary.id
-        && (focusMode ? canSwitchFocusTarget(viewRef.current, activeTerminal) : canContinueHistoricalConversation(viewRef.current.snapshot.value, activeTerminal))) {
+        && canContinueHistoricalConversation(viewRef.current.snapshot.value, activeTerminal)) {
         startHistoricalContinuation(content, false);
         return;
       }

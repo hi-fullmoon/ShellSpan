@@ -1154,6 +1154,7 @@ try {
         const duplicatePreservedFocus = document.activeElement === input;
         coordinator.handleSession({ type: 'turn/end', sessionId: lease.agentSessionId });
         input.blur();
+        flushSync(() => useAppStore.getState().setActiveSection('terminal'));
         const visibleLease = { ...lease, operationId: crypto.randomUUID() };
         await coordinator.handle(visibleLease);
         await new Promise(requestAnimationFrame);
@@ -1349,6 +1350,7 @@ try {
         const releasePreservedFocus = document.activeElement === input;
         coordinator.handleSession({ type: 'turn/end', sessionId: terminalLease.agentSessionId });
         flushSync(() => useFocusStore.getState().leave());
+        flushSync(() => useAppStore.getState().setActiveSection('terminal'));
         input.blur();
         await coordinator.handle({
           ...terminalLease, operationId: crypto.randomUUID(),

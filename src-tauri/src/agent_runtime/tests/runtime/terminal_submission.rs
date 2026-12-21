@@ -517,12 +517,12 @@ async fn missing_search_mode_returns_canonical_schema_and_allows_corrected_call(
     };
     run(vec![file_call(
         "search_text",
-        "missing-mode",
-        json!({ "path": "README.md", "query": "src/lib" }),
+        "invalid-mode",
+        json!({ "path": "README.md", "query": "src/lib", "mode": "invalid" }),
     )])
     .await
     .unwrap();
-    let (status, rejected) = recorded_result(&scenario, session, "missing-mode");
+    let (status, rejected) = recorded_result(&scenario, session, "invalid-mode");
     assert_eq!(status, AgentToolResultStatus::Rejected);
     assert_eq!(rejected["execution"], "notStarted");
     assert_eq!(rejected["executed"], false);
@@ -530,6 +530,16 @@ async fn missing_search_mode_returns_canonical_schema_and_allows_corrected_call(
         rejected["inputSchema"]["properties"]["mode"]["enum"],
         json!(["content", "fileName", "both"])
     );
+    run(vec![file_call(
+        "search_text",
+        "default-mode",
+        json!({ "path": "README.md", "query": "src/lib" }),
+    )])
+    .await
+    .unwrap();
+    let (status, defaulted) = recorded_result(&scenario, session, "default-mode");
+    assert_eq!(status, AgentToolResultStatus::Completed, "{defaulted}");
+    assert!(!defaulted["matches"].as_array().unwrap().is_empty());
     run(vec![file_call(
         "search_text",
         "corrected-mode",

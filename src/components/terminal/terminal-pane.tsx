@@ -796,8 +796,12 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       const session = useTerminalStore.getState().sessions.find((item) => item.sessionId === activeSessionId);
       const focusState = useFocusStore.getState();
       const text = `${t('terminal.menu.source', { target: session?.title ?? '' })}\n${selection}`;
-      const ownerId = focusState.enabled ? (focusState.targetSessionId ?? activeSessionId) : activeSessionId;
-      useAiDraftStore.getState().insertTerminalText(`${focusState.enabled ? 'focus' : 'terminal'}:${ownerId}`, text);
+      const ownerKey = focusState.enabled
+        ? (focusState.activeLane === 'project'
+          ? 'focus-project'
+          : `focus:${focusState.targetSessionId ?? activeSessionId}`)
+        : `terminal:${activeSessionId}`;
+      useAiDraftStore.getState().insertTerminalText(ownerKey, text);
       if (!focusState.enabled) {
         useTerminalStore.getState().setActiveSession(activeSessionId);
         useAiPanelStore.getState().setOpen(true, 'terminal');

@@ -188,12 +188,11 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
     canCancel,
     hasAction,
     canUnpin,
-    agentTarget,
     agentActiveInBackground,
     agentWaitingForUser,
     broadcastTarget,
   } = useTerminalTabIndicators(session, active);
-  const linkedIndicator = agentTarget || sandboxPresentation.linkedToActiveAi;
+  const linkedIndicator = sandboxPresentation.linkedToActiveAi;
   const showTrailingIndicatorInActionSlot = !canUnpin && !canCancel
     && (agentActiveInBackground || linkedIndicator || Boolean(session.unreadCommand));
 
@@ -322,9 +321,9 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
         )}
         {linkedIndicator && (session.pinned || session.pendingConnection) && (
           <span
-            data-slot={agentTarget ? 'focus-tab-target' : 'sandbox-tab-linked'}
+            data-slot="sandbox-tab-linked"
             role="img"
-            aria-label={t(agentTarget ? 'focus.agentTarget' : 'terminal.sandbox.linkedToActiveAi')}
+            aria-label={t('terminal.sandbox.linkedToActiveAi')}
             className="flex size-4 shrink-0 items-center justify-center text-app-success"
           >
             <Link2Icon aria-hidden="true" className="size-3" />
@@ -374,9 +373,9 @@ const SideSessionTab: React.FC<SideSessionTabProps> = ({
                 />
               ) : linkedIndicator && !canCancel ? (
                 <span
-                  data-slot={agentTarget ? 'focus-tab-target' : 'sandbox-tab-linked'}
+                  data-slot="sandbox-tab-linked"
                   role="img"
-                  aria-label={t(agentTarget ? 'focus.agentTarget' : 'terminal.sandbox.linkedToActiveAi')}
+                  aria-label={t('terminal.sandbox.linkedToActiveAi')}
                   className="flex size-4 items-center justify-center text-app-success group-hover/session-tab-slot:hidden group-focus-within/session-tab-slot:hidden"
                 >
                   <Link2Icon aria-hidden="true" className="size-3" />
@@ -497,7 +496,6 @@ const CollapsedSortableTab: React.FC<CollapsedSortableTabProps> = ({
   const { t } = useI18n();
   const sandboxPresentation = useSandboxTabPresentation(session);
   const {
-    agentTarget,
     agentActiveInBackground,
     agentWaitingForUser,
     broadcastTarget,
@@ -531,7 +529,7 @@ const CollapsedSortableTab: React.FC<CollapsedSortableTabProps> = ({
     ? 'broadcast'
     : session.readOnly
       ? 'readonly'
-      : agentTarget || sandboxPresentation.linkedToActiveAi
+      : sandboxPresentation.linkedToActiveAi
         ? 'focus'
         : session.pinned
           ? 'pinned'
@@ -562,9 +560,6 @@ const CollapsedSortableTab: React.FC<CollapsedSortableTabProps> = ({
   }
   if (session.readOnly) {
     tooltipMetaParts.push(t('terminal.inputLock.label'));
-  }
-  if (agentTarget) {
-    tooltipMetaParts.push(t('focus.agentTarget'));
   }
   if (session.unreadCommand) {
     tooltipMetaParts.push(

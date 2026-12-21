@@ -16,6 +16,7 @@ import type { AiPendingApproval, AiSessionAdapter } from '@/lib/ai/session-adapt
 import { initI18n, t } from '@/locales';
 import { useAppStore } from '@/stores/appStore';
 import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
+import { useAiDraftStore } from '@/stores/aiDraftStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { useFocusStore } from '@/stores/focusStore';
 import { useProfileStore } from '@/stores/profileStore';
@@ -75,7 +76,6 @@ describe('Workbench local workspace mode (M1)', () => {
       terminalOpenByLane: { project: false, terminal: true },
       targetSessionId: null,
       conversationSessionId: null,
-      busy: false,
     });
     useWorkbenchWorkspaceStore.getState().resetForTests();
     useAgentPermissionStore.setState({ preferences: {}, bindings: {}, conversationSurfaces: {} });
@@ -552,5 +552,177 @@ describe('Workbench local workspace mode (M1)', () => {
     await user.click(await screen.findByRole('menuitem', { name: t('ai.workbench.workspace.chooseLocalFolder') }));
     await waitFor(() => expect(failingPick).toHaveBeenCalledTimes(1));
     expect(useWorkbenchWorkspaceStore.getState().selectedRoot).toBeNull();
+  });
+
+  it('runs Focus General & Orchestration in full Agent mode without a mounted folder, exposes permission control, and submits without ask-only capabilityScope', async () => {
+    const user = userEvent.setup();
+    const adapter = createMockAdapter();
+
+    render(
+      <TooltipProvider>
+        <AiWorkspaceController scope="workbench" focusMode adapter={adapter} />
+      </TooltipProvider>,
+    );
+
+    expect(document.querySelector('[data-ai-mode="agent"]')).not.toBeNull();
+    expect(screen.queryByText(t('ai.workbench.capabilityNote'))).toBeNull();
+    expect(screen.getByText(t('ai.workbench.generalEmptyTitle'))).toBeVisible();
+    const permissionTrigger = document.querySelector('[data-permission-mode="autoApproveReadOnly"]') as HTMLButtonElement;
+    expect(permissionTrigger).not.toBeNull();
+    expect(permissionTrigger).toBeEnabled();
+
+    await user.click(permissionTrigger);
+    await user.click(await screen.findByRole('menuitemradio', { name: new RegExp(t('agent.permission.composer.fullAccess'), 'u') }));
+    expect(await screen.findByText(`${t('ai.workbench.workspaceTitle')} (${t('focus.sidebar.general')})`)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: t('agent.permission.fullAccessConfirm') }));
+    await waitFor(() => {
+      expect(document.querySelector('[data-permission-mode="fullAccess"]')).not.toBeNull();
+    });
+
+    const textbox = screen.getByRole('textbox');
+    await user.type(textbox, 'Check local uname and orchestrate hosts');
+    fireEvent.keyDown(textbox, { key: 'Enter' });
+
+    await waitFor(() => expect(adapter.submit).toHaveBeenCalledWith(null, expect.objectContaining({
+      create: expect.objectContaining({
+        request: expect.objectContaining({
+          sessionId: expect.stringMatching(/^focus-project-/u),
+          target: expect.objectContaining({
+            kind: 'local',
+            targetId: 'workbench-ai',
+            sessionId: 'workbench-ai',
+            label: t('focus.sidebar.general'),
+          }),
+          permissionMode: 'operator',
+          executionSurface: 'direct',
+        }),
+      }),
+    })));
+    const submittedCreate = (adapter.submit as ReturnType<typeof vi.fn>).mock.calls[0][1].create.request;
+    expect(submittedCreate.capabilityScope).toBeUndefined();
+    expect(submittedCreate.target.cwd).toBeUndefined();
+    expect(submittedCreate.target.localRoot).toBeUndefined();
+  });
+
+  it('keeps legacy ask-only focus-project sessions truthfully in ask mode when reopened', async () => {
+    const legacySessionId = 'focus-project-legacy-ask';
+    useFocusStore.setState({ conversationSessionId: legacySessionId });
+    const adapter = createMockAdapter({
+      list: vi.fn(async () => ({
+        sessions: [{
+          id: legacySessionId,
+          kind: 'agent' as const,
+          title: 'Legacy Ask Session',
+          updatedAt: '2026-12-20T00:00:00Z',
+          status: 'idle' as const,
+          scopeKey: 'workbench-ai',
+          targetId: 'workbench-ai',
+          targetLabel: t('focus.sidebar.general'),
+          archived: false,
+        }],
+      })),
+      open: vi.fn(async () => ({
+        summary: {
+          id: legacySessionId,
+          kind: 'agent' as const,
+          title: 'Legacy Ask Session',
+          updatedAt: '2026-12-20T00:00:00Z',
+          status: 'idle' as const,
+          scopeKey: 'workbench-ai',
+          targetId: 'workbench-ai',
+          targetLabel: t('focus.sidebar.general'),
+          archived: false,
+        },
+        snapshot: {
+          kind: 'agent' as const,
+          value: {
+            header: {
+              sessionId: legacySessionId,
+              taskId: `conversation-${legacySessionId}`,
+              goal: 'Hello',
+              title: 'Legacy Ask Session',
+              target: {
+                kind: 'local' as const,
+                targetId: 'workbench-ai',
+                sessionId: 'workbench-ai',
+                label: t('focus.sidebar.general'),
+              },
+              permissionMode: 'requestApproval' as const,
+              executionSurface: 'direct' as const,
+              capabilityScope: {
+                toolNames: ['ask_user_question'],
+                effects: ['none' as const],
+                targetIds: ['workbench-ai'],
+              },
+              createdAtUnixMs: 1_700_000_000_000,
+            },
+            status: 'idle' as const,
+            ended: false,
+            archived: false,
+            eventCount: 1,
+            surface: {
+              generation: 0,
+              messages: [],
+              context: [],
+              appliedSeq: 1,
+            },
+            inbox: { nextTurn: [], nextStep: [] },
+            task: {
+              taskId: `conversation-${legacySessionId}`,
+              goal: 'Hello',
+              successCriteria: [],
+              evidence: [],
+              plan: undefined,
+            },
+            recovery: {
+              kind: 'idle' as const,
+              status: 'none' as const,
+              summary: '',
+              lastCommittedSeq: 1,
+            },
+          },
+        },
+        nodes: [],
+        activityNodes: [],
+        status: 'idle' as const,
+        pendingApproval: null,
+        pendingQuestion: null,
+        pendingSkillProposal: null,
+        error: null,
+        throughSeq: 1,
+        canLoadOlder: false,
+        inbox: [],
+        metadataEvents: [],
+      })),
+    });
+
+    render(
+      <TooltipProvider>
+        <AiWorkspaceController scope="workbench" focusMode adapter={adapter} />
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-ai-mode="ask"]')).not.toBeNull();
+    });
+    expect(screen.getByText(t('ai.workbench.capabilityNote'))).toBeVisible();
+  });
+
+  it('consumes terminal Send-to-AI insertions while Focus Mode is in the project lane', async () => {
+    useFocusStore.setState({ enabled: true, hasOpened: true, activeLane: 'project', terminalOpen: true });
+    const adapter = createMockAdapter();
+
+    render(
+      <TooltipProvider>
+        <AiWorkspaceController scope="workbench" focusMode active adapter={adapter} />
+      </TooltipProvider>,
+    );
+
+    useAiDraftStore.getState().insertTerminalText('focus-project', 'From prod-1:\nERROR 502 Bad Gateway');
+
+    await waitFor(() => {
+      const editor = document.querySelector<HTMLElement>('[data-composer-editor]');
+      expect(editor?.textContent).toContain('ERROR 502 Bad Gateway');
+    });
   });
 });

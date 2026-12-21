@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { useAppStore } from '@/stores/appStore';
+import { useFocusStore } from '@/stores/focusStore';
 import { useRecentProfilesStore } from '@/stores/recentProfilesStore';
 import type { ConnectionProfile, LocalTerminalProfile } from '@/types';
 import {
@@ -56,6 +57,14 @@ export function useConnectSession(): {
   const endConnectionAttempt = useTerminalStore((state) => state.endConnectionAttempt);
   const setActiveSection = useAppStore((state) => state.setActiveSection);
 
+  const revealTerminalSection = useCallback((): void => {
+    const focus = useFocusStore.getState();
+    if (focus.enabled && !focus.terminalOpen) {
+      focus.setTerminalOpen(true);
+    }
+    setActiveSection('terminal');
+  }, [setActiveSection]);
+
   const handleConnectionError = useCallback((
     error: unknown,
     retry: () => void,
@@ -95,12 +104,13 @@ export function useConnectSession(): {
     const trackInFlight = !options?.connectionAttemptId && Boolean(profile.id);
     if (trackInFlight) {
       if (inFlightTerminalConnects.has(profile.id)) {
-        setActiveSection('terminal');
+        revealTerminalSection();
         return;
       }
       inFlightTerminalConnects.add(profile.id);
     }
     const originalSection = useAppStore.getState().activeSection;
+    const originalFocusEnabled = useFocusStore.getState().enabled;
     const originalSessionId = useTerminalStore.getState().activeSessionId;
     let connectionAttemptId = options?.connectionAttemptId;
     let cancelled = false;
@@ -147,7 +157,7 @@ export function useConnectSession(): {
         }, connectionAttemptId);
         attempt ??= beginSshConnection(connectionAttemptId);
         options?.onAttemptStarted?.(connectionAttemptId);
-        setActiveSection('terminal');
+        revealTerminalSection();
 
         try {
           const summary = await attempt.connect(
@@ -236,13 +246,16 @@ export function useConnectSession(): {
             terminal.setActiveSession(originalSessionId);
           }
           if (useAppStore.getState().activeSection === 'terminal') {
-            setActiveSection(originalSection);
+            const focusNow = useFocusStore.getState();
+            if (!focusNow.enabled || originalFocusEnabled) {
+              setActiveSection(originalSection);
+            }
           }
         }
         endConnectionAttempt(connectionAttemptId);
       }
     }
-  }, [beginConnectionAttempt, endConnectionAttempt, handleConnectionError, resolveConnectionAttempt, setActiveSection]);
+  }, [beginConnectionAttempt, endConnectionAttempt, handleConnectionError, resolveConnectionAttempt, revealTerminalSection, setActiveSection]);
 
   const openLocal = useCallback(async (localProfile?: LocalTerminalProfile, options?: LocalSessionOptions): Promise<void> => {
     const connectionAttemptId = beginConnectionAttempt({
@@ -252,7 +265,7 @@ export function useConnectSession(): {
       username: '',
       insertAfterId: options?.insertAfterId,
     });
-    setActiveSection('terminal');
+    revealTerminalSection();
     try {
       options?.onAttemptStarted?.(connectionAttemptId);
       const dimensions = await terminalRegistry.measureInitialDimensions(connectionAttemptId);
@@ -277,7 +290,7 @@ export function useConnectSession(): {
     } finally {
       endConnectionAttempt(connectionAttemptId);
     }
-  }, [beginConnectionAttempt, endConnectionAttempt, resolveConnectionAttempt, setActiveSection]);
+  }, [beginConnectionAttempt, endConnectionAttempt, resolveConnectionAttempt, revealTerminalSection]);
 
   return {
     connect,

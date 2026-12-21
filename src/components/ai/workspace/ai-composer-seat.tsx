@@ -282,7 +282,7 @@ export function AiComposerSeat({
   const missingChatTitles = message.documents.flatMap(document => document.chatTitle && !message.text.includes(document.chatTitle) ? [document.chatTitle] : []);
   const draft = missingChatTitles.length ? `${[message.text, ...missingChatTitles].filter(Boolean).join(' ')} ` : message.text;
   const running = status === 'running' || status === 'waiting';
-  const waitingApproval = mode === 'agent' && (Boolean(pendingApproval) || composerState?.phase === 'waitingApproval');
+  const waitingApproval = (mode === 'agent' || Boolean(pendingApproval)) && (Boolean(pendingApproval) || composerState?.phase === 'waitingApproval');
   const waitingQuestion = Boolean(pendingQuestion || pendingSkillProposal) || composerState?.phase === 'waitingQuestion';
   const submitting = imageBusy;
   const terminal = composerState?.terminal ?? false;

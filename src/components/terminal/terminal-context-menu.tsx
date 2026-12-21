@@ -18,7 +18,6 @@ import type { TerminalSplitDirection } from './terminal-split';
 import { TerminalCloseDetails } from './terminal-close-details';
 import { agentTerminalLeaseState } from './agent-terminal-lease-state';
 import { useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
 import { useToast } from '@/hooks/useToast';
 import { isManagedSandboxSession } from '@/lib/terminal/sandbox-terminal';
 import { getTerminalMenuDirectory, openTerminalSftpPath, revealTerminalCurrentDirectory } from '@/lib/terminal/terminal-current-directory';
@@ -92,7 +91,6 @@ export const TerminalContextMenu: React.FC<TerminalContextMenuProps> = ({
 }) => {
   const { t } = useI18n();
   const { error: showError } = useToast();
-  const focus = useFocusStore();
   const sessions = useTerminalStore((state) => state.sessions);
   const closeTerminal = useCloseTerminal();
   const updateTitle = useTerminalStore((state) => state.updateTitle);
@@ -317,14 +315,6 @@ export const TerminalContextMenu: React.FC<TerminalContextMenuProps> = ({
             style={position}
             {...navigation}
           >
-        {focus.enabled && <>
-          <MenuItem disabled={focus.busy || focus.targetSessionId === target.sessionId
-            || sessions.find(s => s.sessionId === target.sessionId)?.status !== 'connected'}
-            onClick={() => { if (focus.setTarget(target.sessionId)) onClose(); }}>
-            {focus.targetSessionId === target.sessionId ? t('focus.agentTarget') : t('focus.setTarget')}
-          </MenuItem>
-          <Separator className="my-0.5" />
-        </>}
         <MenuItem onClick={handleTogglePin}>
           {target.pinned ? t('terminal.tab.unpin') : t('terminal.tab.pin')}
         </MenuItem>

@@ -1,27 +1,34 @@
 import { useEffect } from 'react';
+import { useConnectSession } from '@/hooks/useConnectSession';
 import { dispatchAppAction } from '@/lib/app-actions/registry';
 import {
   invokeDrainPendingDeepLinks,
   isTauriRuntime,
-  listenToAgentRuntimeSession,
   listenToDeepLink,
 } from '@/lib/ipc/tauri';
 import { createLogger } from '@/lib/logger';
+import { useProfileStore } from '@/stores/profileStore';
 import type { DeepLinkDispatch } from '@/types/agent-app-action';
 import type { AgentSessionEvent } from '@/types/agent-session';
 
 const logger = createLogger('app-action-bridge');
 
+interface ConnectProfileEventDetail {
+  profileId?: string;
+  target?: 'terminal' | 'sftp';
+  initialDirectory?: string;
+  onConnectStart?: () => void;
+  onConnectEnd?: () => void;
+  onAttemptStarted?: (attemptId: string) => void;
+}
+
+/**
+ * Live agent `app_action/dispatched` events intentionally remain card-only so
+ * active or background turns never jump pages, exit Focus Mode, or open dialogs
+ * unexpectedly. Users trigger agent app actions explicitly via their inline card.
+ */
 export function handleLiveAgentAppActionEvent(event: AgentSessionEvent): void {
   if (event.type !== 'app_action/dispatched') return;
-  const result = dispatchAppAction(event.data.action, {
-    source: 'agent',
-    actionId: event.data.actionId,
-    requiresFocus: event.data.requiresFocus,
-  });
-  if (result.status === 'invalidPayload' || result.status === 'targetNotFound') {
-    logger.warn(`App action ${event.data.actionId} was not applied (${result.status}): ${result.detail ?? ''}`);
-  }
 }
 
 export function handleDeepLinkDispatch(dispatch: DeepLinkDispatch): void {
@@ -36,29 +43,37 @@ export function handleDeepLinkDispatch(dispatch: DeepLinkDispatch): void {
 }
 
 /**
- * Listens only to live committed Agent Session events and validated
- * `shellspan://` deep links so historical replay or app restarts never
- * re-execute UI navigation or draft dialogs automatically.
+ * Listens to validated `shellspan://` deep links and root-level terminal
+ * connect requests so SSH profile actions work even before lazy sections mount.
+ * Live and replayed agent app actions remain card-only and execute only when
+ * clicked by the user.
  */
 export function useAppActionBridge(): void {
+  const { connect } = useConnectSession();
+
+  useEffect(() => {
+    const handleConnectTerminalProfile = (event: Event): void => {
+      const detail = (event as CustomEvent<ConnectProfileEventDetail>).detail;
+      if (!detail?.profileId || detail.target === 'sftp') return;
+      const profile = useProfileStore.getState().getProfile(detail.profileId);
+      if (!profile) return;
+      event.preventDefault();
+      detail.onConnectStart?.();
+      void connect(profile, {
+        initialDirectory: detail.initialDirectory,
+        onAttemptStarted: detail.onAttemptStarted,
+      }).finally(() => {
+        detail.onConnectEnd?.();
+      });
+    };
+    document.addEventListener('shellspan:connect-profile', handleConnectTerminalProfile);
+    return () => document.removeEventListener('shellspan:connect-profile', handleConnectTerminalProfile);
+  }, [connect]);
+
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let disposed = false;
-    let unlistenSession: (() => void) | undefined;
     let unlistenDeepLink: (() => void) | undefined;
-
-    void listenToAgentRuntimeSession((event) => {
-      if (disposed) return;
-      handleLiveAgentAppActionEvent(event.payload);
-    }).then((dispose) => {
-      if (disposed) {
-        dispose();
-      } else {
-        unlistenSession = dispose;
-      }
-    }).catch((error) => {
-      logger.warn('Failed to attach live app action bridge', error);
-    });
 
     void listenToDeepLink((event) => {
       if (disposed) return;
@@ -84,7 +99,6 @@ export function useAppActionBridge(): void {
 
     return () => {
       disposed = true;
-      unlistenSession?.();
       unlistenDeepLink?.();
     };
   }, []);

@@ -219,7 +219,7 @@ async function verify() {
         executionSurface: 'boundTerminal', target: { kind: 'local', targetId: `terminal-${terminalId}`, sessionId: terminalId },
       });
       created.push(ids[1]);
-      flushSync(() => { useFocusStore.getState().enter(); useFocusStore.getState().setTarget(session.sessionId); });
+      flushSync(() => { useFocusStore.getState().enterForTerminal(session.sessionId); });
       useTerminalTaskNavigation.getState().setRequest({ workspace: 'focus', agentSessionId: ids[1], terminalSessionId: terminalId });
       await eventually(() => workspaceRoot(true)?.dataset.sessionId === ids[1], 'Diagnostic Focus composer did not open');
       await setDraft(true, 'Call run_terminal_command exactly once on the bound visible terminal with this exact command. Do not use Direct, background execution, other tools, or alter the command. Reply done after it completes.\nStart-Sleep -Seconds 0; [Console]::WriteLine(\'原生输入字😀\')', powershell);
@@ -242,7 +242,7 @@ async function verify() {
       flushSync(() => useAiPanelStore.getState().setOpen(false, 'terminal'));
       assert(useTerminalTaskNavigation.getState().displayedSessionByWorkspace.terminal === null,
         'Closing the panel must clear the displayed conversation');
-      flushSync(() => { useFocusStore.getState().enter(); useFocusStore.getState().setTarget(terminalId!); });
+      flushSync(() => { useFocusStore.getState().enterForTerminal(terminalId!); });
       useTerminalTaskNavigation.getState().setRequest({ workspace: 'focus', agentSessionId: ids[1], terminalSessionId: terminalId });
       await eventually(() => useTerminalTaskNavigation.getState().displayedSessionByWorkspace.focus === ids[1],
         'The production Focus controller must publish its own loaded conversation');
@@ -407,7 +407,7 @@ async function verify() {
       }
       assert(transientWarnings.length === 0, 'Switching from an idle Agent to its running terminal owner flashed a conflict warning');
     } finally { observer.disconnect(); }
-    flushSync(() => { useFocusStore.getState().enter(); useFocusStore.getState().setTarget(session.sessionId); });
+    flushSync(() => { useFocusStore.getState().enterForTerminal(session.sessionId); });
     useTerminalTaskNavigation.getState().setRequest({ workspace: 'focus', agentSessionId: ids[1], terminalSessionId: terminalId });
     await eventually(() => workspaceRoot(true)?.dataset.sessionId === ids[1], 'Focus task did not open in the production UI');
     await reportProgress('First real Agent owns the PTY; checking competing submission and task navigation.');

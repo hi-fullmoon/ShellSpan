@@ -13,7 +13,11 @@ import { createLogger } from '@/lib/logger';
 import { findManagedSandboxTerminal } from '@/lib/terminal/sandbox-terminal';
 import { terminalRegistry, type TerminalController } from './registry/terminal-registry';
 import { agentTerminalLeaseState, type AgentTerminalLeaseView } from './agent-terminal-lease-state';
-import { isFocusTerminalSessionId, isTerminalAgentSessionId } from '@/lib/ai/session-ownership';
+import {
+  isFocusProjectSessionId,
+  isFocusTerminalSessionId,
+  isTerminalAgentSessionId,
+} from '@/lib/ai/session-ownership';
 import type { AgentSessionEvent, AgentTerminalLeaseEvent, LiveTerminalManualHandoff, TerminalManualHandoff } from '@/types/agent-session';
 import type { ClosedEvent } from '@/types';
 
@@ -22,7 +26,7 @@ export const TAKEOVER_CONFIRMATION_TIMEOUT_MS = 5_000;
 const INPUT_BLOCKED_DISMISS_MS = 2_500;
 
 function rootWorkspace(sessionId: string): TerminalWorkspace | undefined {
-  if (isFocusTerminalSessionId(sessionId)) return 'focus';
+  if (isFocusTerminalSessionId(sessionId) || isFocusProjectSessionId(sessionId)) return 'focus';
   if (isTerminalAgentSessionId(sessionId)) return 'terminal';
   return undefined;
 }
@@ -143,9 +147,20 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
     }
   };
 
-  const runsBehindFocus = (agentSessionId: string): boolean =>
-    useFocusStore.getState().enabled
-    && (workspaceOwners.get(agentSessionId) ?? rootWorkspace(agentSessionId)) === 'terminal';
+  const runsBehindFocus = (agentSessionId: string): boolean => {
+    const focus = useFocusStore.getState();
+    if (!focus.enabled) return false;
+    const owner = workspaceOwners.get(agentSessionId) ?? rootWorkspace(agentSessionId);
+    if (owner === 'terminal') return true;
+    // Inside Focus Mode, a terminal lease must not pop open the terminal pane
+    // while working in the Project lane or switch tabs behind another session.
+    if (focus.activeLane !== 'terminal') return true;
+    const rootId = rootSessionOwners.get(agentSessionId) ?? agentSessionId;
+    if (focus.conversationSessionId && focus.conversationSessionId !== rootId) {
+      return true;
+    }
+    return false;
+  };
 
   const releaseResources = (active: ActiveLeaseResources, focus: boolean): boolean => {
     const { lease, controller } = active;
@@ -752,10 +767,12 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
       ) return;
 
       const focused = document.activeElement;
-      const changesView = useAppStore.getState().activeSection !== 'terminal'
+      const changesSection = useAppStore.getState().activeSection !== 'terminal';
+      const changesView = changesSection
         || useTerminalStore.getState().activeSessionId !== lease.sessionId;
-      // Changing tabs or sections may detach the currently focused input.
+      // Never pull the user out of Workbench/SFTP or detach a focused input.
       const preserveView = inheritedInput !== undefined || preserveDelegatedView || runsBehindFocus(lease.agentSessionId)
+        || changesSection
         || (changesView && focused !== null && focused !== document.body);
       if (controller && controller.sessionId === lease.sessionId
         && terminalRegistry.get(lease.sessionId) === controller && !preserveView) {

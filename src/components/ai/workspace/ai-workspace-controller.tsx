@@ -109,6 +109,10 @@ export function AiWorkspaceController({
   const workbenchSelectedRoot = useWorkbenchWorkspaceStore((state) => (
     projectFocusMode ? state.selectedRoot : null
   ));
+  const customGeneralGroupName = useWorkbenchWorkspaceStore((state) => (
+    projectFocusMode ? state.generalGroupName : null
+  ));
+  const generalGroupLabel = customGeneralGroupName ?? t('focus.sidebar.general');
   const displayedSessionId = active ? (controller.view?.summary.id ?? null) : null;
   useLayoutEffect(() => {
     if (!active) return;
@@ -525,8 +529,23 @@ export function AiWorkspaceController({
   const handleOpenRollback = useCallback((focusPaths: readonly string[]) => {
     setRollbackRequest((current) => ({ nonce: (current?.nonce ?? 0) + 1, focusPaths }));
   }, []);
+  const sessionIsLegacyAskWorkbench = Boolean(
+    session?.header.target?.targetId === WORKBENCH_AI_TARGET_ID
+    && !session.header.target.localRoot?.trim()
+    && !session.header.target.cwd?.trim()
+    && session.header.capabilityScope
+    && session.header.capabilityScope.effects.every((effect) => effect === 'none')
+    && session.header.capabilityScope.toolNames.every((name) => (
+      name === 'ask_user_question'
+      || name === 'read_tool_result'
+      || name === 'update_plan'
+      || name.startsWith('app_')
+    )),
+  );
   const sessionFrozenWorkbenchRoot = projectFocusMode
-    ? (session?.header.target?.localRoot ?? session?.header.target?.cwd ?? null)
+    ? (session?.header.target?.localSandboxRequired
+      ? null
+      : (session?.header.target?.localRoot ?? session?.header.target?.cwd ?? null))
     : null;
   const effectiveWorkbenchRoot = projectFocusMode
     ? (session ? sessionFrozenWorkbenchRoot : workbenchSelectedRoot)
@@ -534,7 +553,7 @@ export function AiWorkspaceController({
   const workbenchFolderName = effectiveWorkbenchRoot
     ? workbenchWorkspaceFolderName(effectiveWorkbenchRoot)
     : null;
-  const workbenchWorkspaceActive = projectFocusMode && Boolean(effectiveWorkbenchRoot);
+  const workbenchAgentActive = projectFocusMode && !sessionIsLegacyAskWorkbench;
   const workbenchTargets = useWorkbenchTargetReferences(projectFocusMode);
   const [selectedWorkbenchTargets, setSelectedWorkbenchTargets] = useState<readonly WorkbenchTargetReference[]>([]);
   const pickingWorkbenchFolderRef = useRef(false);
@@ -746,7 +765,7 @@ export function AiWorkspaceController({
       headerContextControl={projectFocusMode ? (
         <WorkbenchFolderMenu
           variant="header"
-          unmountedLabel={t('focus.sidebar.general')}
+          unmountedLabel={generalGroupLabel}
           frozenRoot={sessionFrozenWorkbenchRoot}
           hasActiveSession={Boolean(session)}
           disabled={workbenchFolderDisabled}
@@ -763,7 +782,7 @@ export function AiWorkspaceController({
       workbenchTargets={projectFocusMode ? workbenchTargets : undefined}
       onSelectTarget={projectFocusMode ? handleSelectWorkbenchTarget : undefined}
       onMountFolder={canMountWorkbenchFolder ? handleMountWorkbenchFolder : undefined}
-      mode={scope === 'workbench' && !workbenchWorkspaceActive ? 'ask' : 'agent'}
+      mode={scope === 'workbench' && !workbenchAgentActive ? 'ask' : 'agent'}
       workbenchFolderName={workbenchFolderName}
       workspaceBar={projectFocusMode ? (
         <WorkbenchOrchestratedSessionsBar nodes={controller.view?.nodes ?? []} />
@@ -847,7 +866,7 @@ export function AiWorkspaceController({
               onModeChange={controller.view && !configuringContinuation ? controller.selectPermission : undefined}
             />
         )
-        : workbenchWorkspaceActive
+        : workbenchAgentActive
           ? (
               <AgentPermissionSelector
                 sessionId={WORKBENCH_AI_TARGET_ID}
@@ -856,10 +875,10 @@ export function AiWorkspaceController({
                 mode={controller.selectedPermission}
                 localDirectSandboxEnabled={controller.localSandbox && sandboxEnabled}
                 nonTerminalTarget={{
-                  identity: `${WORKBENCH_AI_TARGET_ID}:${effectiveWorkbenchRoot ?? ''}`,
+                  identity: `${WORKBENCH_AI_TARGET_ID}:${effectiveWorkbenchRoot ?? 'general'}`,
                   label: workbenchFolderName
                     ? `${t('ai.workbench.workspaceTitle')} (${workbenchFolderName})`
-                    : t('ai.workbench.workspaceTitle'),
+                    : `${t('ai.workbench.workspaceTitle')} (${generalGroupLabel})`,
                   sandboxed: controller.localSandbox,
                 }}
                 onModeChange={controller.selectPermission}
@@ -933,7 +952,7 @@ export function AiWorkspaceController({
               />
             )
           : undefined}
-        {terminalFocusMode && activeTerminalStatus !== 'connected' ? <FocusNoTarget /> : scope === 'terminal' && activeTerminalStatus === 'connected' && noticeState !== null
+        {terminalFocusMode && activeTerminalStatus !== 'connected' && !controller.readOnlySession ? <FocusNoTarget /> : scope === 'terminal' && activeTerminalStatus === 'connected' && noticeState !== null
         && !(controller.sandboxVisiblePty && !activeSandboxAgentId)
         && !(terminalNeedsRecovery && terminalRecovery)
         && (controller.selectedExecutionSurface === 'boundTerminal' || controller.glibcMismatch || controller.windowsPowerShell7Fallback)

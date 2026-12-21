@@ -35,14 +35,7 @@ export function terminalTaskWorkspace(lease: AgentTerminalLeaseView): 'terminal'
 export function openTerminalTask(lease: AgentTerminalLeaseView): boolean {
   const workspace = terminalTaskWorkspace(lease);
   if (workspace === 'focus') {
-    const focus = useFocusStore.getState();
-    if (focus.busy && focus.targetSessionId !== lease.sessionId) return false;
-    if (!focus.enabled) focus.enterForTerminal(lease.sessionId, lease.agentSessionId);
-    else {
-      focus.setActiveLane('terminal');
-      if (useFocusStore.getState().targetSessionId !== lease.sessionId
-        && !useFocusStore.getState().setTarget(lease.sessionId)) return false;
-    }
+    useFocusStore.getState().enterForTerminal(lease.sessionId, lease.agentSessionId);
   } else {
     useFocusStore.getState().leave();
   }

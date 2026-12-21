@@ -12,6 +12,7 @@ import {
   OPEN_CONNECTION_DRAFT_EVENT,
   type ConnectionDraftEventDetail,
 } from '@/lib/app-actions/types';
+import { consumePendingConnectionDraft } from '@/lib/app-actions/registry';
 import { ConnectionList } from './connection-list';
 import { HostOverviewDialog } from './host-overview-dialog';
 import { KnownHostsPanel } from './known-hosts-panel';
@@ -223,43 +224,32 @@ const Workbench: React.FC<WorkbenchProps> = ({
 
   useEffect(() => {
     const handleConnectProfile = (event: Event): void => {
+      if (event.defaultPrevented) return;
       const detail = (event as CustomEvent<{
         profileId?: string;
         target?: 'terminal' | 'sftp';
         initialDirectory?: string;
-        onConnectStart?: () => void;
-        onConnectEnd?: () => void;
-        onAttemptStarted?: (attemptId: string) => void;
         locationRequest?: import('@/stores/sftpStore').SftpLocationRequest;
       }>).detail;
-      const profile = detail?.profileId
+      if (detail?.target !== 'sftp') return;
+      const profile = detail.profileId
         ? useProfileStore.getState().getProfile(detail.profileId)
         : undefined;
       if (!profile) return;
-      if (detail.target === 'sftp') {
-        void openSftpConnection(
-          profile,
-          undefined,
-          'remote',
-          detail.locationRequest ?? detail.initialDirectory,
-        );
-      } else {
-        detail.onConnectStart?.();
-        void connect(profile, {
-          initialDirectory: detail.initialDirectory,
-          onAttemptStarted: detail.onAttemptStarted,
-        }).finally(() => {
-          detail.onConnectEnd?.();
-        });
-      }
+      event.preventDefault();
+      void openSftpConnection(
+        profile,
+        undefined,
+        'remote',
+        detail.locationRequest ?? detail.initialDirectory,
+      );
     };
     document.addEventListener('shellspan:connect-profile', handleConnectProfile);
     return () => document.removeEventListener('shellspan:connect-profile', handleConnectProfile);
-  }, [connect, openSftpConnection]);
+  }, [openSftpConnection]);
 
   useEffect(() => {
-    const handleOpenConnectionDraft = (event: Event): void => {
-      const detail = (event as CustomEvent<ConnectionDraftEventDetail>).detail;
+    const applyConnectionDraft = (detail: ConnectionDraftEventDetail | null | undefined): void => {
       const draft = detail?.draft;
       if (!draft?.host) return;
       editRequestRef.current += 1;
@@ -276,6 +266,14 @@ const Workbench: React.FC<WorkbenchProps> = ({
       setActiveTab('connections');
       setFormOpen(true);
     };
+    const handleOpenConnectionDraft = (event: Event): void => {
+      consumePendingConnectionDraft();
+      applyConnectionDraft((event as CustomEvent<ConnectionDraftEventDetail>).detail);
+    };
+    const pending = consumePendingConnectionDraft();
+    if (pending) {
+      applyConnectionDraft(pending);
+    }
     document.addEventListener(OPEN_CONNECTION_DRAFT_EVENT, handleOpenConnectionDraft);
     return () => document.removeEventListener(OPEN_CONNECTION_DRAFT_EVENT, handleOpenConnectionDraft);
   }, [setActiveTab]);

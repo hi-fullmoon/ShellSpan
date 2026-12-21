@@ -403,6 +403,7 @@ pub(crate) fn agent_runtime_continue_on_target(
 
 pub(super) fn is_workbench_ask_only_target(target: &super::AgentSessionTarget) -> bool {
     target.target_id == super::prompt::WORKBENCH_ASK_TARGET_ID
+        && target.session_id == super::prompt::WORKBENCH_ASK_TARGET_ID
         && target
             .local_root
             .as_deref()
@@ -415,6 +416,34 @@ pub(super) fn is_workbench_ask_only_target(target: &super::AgentSessionTarget) -
             .map(str::trim)
             .unwrap_or("")
             .is_empty()
+        && target
+            .root_path
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
+}
+
+pub(super) fn is_workbench_ask_only_request(request: &CreateAgentSessionRequest) -> bool {
+    let Some(target) = request.target.as_ref() else {
+        return false;
+    };
+    if !is_workbench_ask_only_target(target) {
+        return false;
+    }
+    request.capability_scope.as_ref().is_some_and(|scope| {
+        scope.tool_names.iter().all(|name| {
+            super::user_questions::is_question_tool(name)
+                || super::app_actions::is_app_control_tool(name)
+                || matches!(
+                    name.as_str(),
+                    super::tool_output::READ_TOOL_RESULT | "update_plan"
+                )
+        }) && scope
+            .effects
+            .iter()
+            .all(|effect| *effect == super::AgentSessionEffect::None)
+    })
 }
 
 pub(super) fn validate_workbench_local_root(
@@ -437,16 +466,31 @@ pub(super) fn validate_workbench_local_root(
         .ok_or_else(|| "WORKBENCH_WORKSPACE_INVALID: workspace path must be valid UTF-8".into())
 }
 
+fn validate_workbench_target_identity(target: &super::AgentSessionTarget) -> Result<bool, String> {
+    let is_wb_target = target.target_id == super::prompt::WORKBENCH_ASK_TARGET_ID;
+    let is_wb_session = target.session_id == super::prompt::WORKBENCH_ASK_TARGET_ID;
+    if !is_wb_target && !is_wb_session {
+        return Ok(false);
+    }
+    if is_wb_target != is_wb_session {
+        return Err(
+            "WORKBENCH_WORKSPACE_INVALID: workbench target_id and session_id must match".into(),
+        );
+    }
+    Ok(true)
+}
+
 fn prepare_workbench_workspace_target(
     app: &AppHandle,
     request: &mut CreateAgentSessionRequest,
 ) -> Result<(), String> {
+    if is_workbench_ask_only_request(request) {
+        return Ok(());
+    }
     let Some(target) = request.target.as_mut() else {
         return Ok(());
     };
-    if target.target_id != super::prompt::WORKBENCH_ASK_TARGET_ID
-        || is_workbench_ask_only_target(target)
-    {
+    if !validate_workbench_target_identity(target)? {
         return Ok(());
     }
     if target.kind != "local" {
@@ -460,6 +504,9 @@ fn prepare_workbench_workspace_target(
             "WORKBENCH_WORKSPACE_DIRECT_REQUIRED: workbench workspace sessions use Direct execution"
                 .into(),
         );
+    }
+    if is_workbench_ask_only_target(target) {
+        return Ok(());
     }
     let raw_root = target
         .local_root
@@ -488,6 +535,7 @@ pub(super) fn apply_connection_sandbox(
     bypass_local_sandbox: bool,
 ) -> Result<Option<(super::LocalSandboxKind, String)>, String> {
     prepare_workbench_workspace_target(app, request)?;
+    let ask_only_workbench = is_workbench_ask_only_request(request);
     #[cfg(all(
         feature = "native-input-acceptance",
         debug_assertions,
@@ -498,7 +546,7 @@ pub(super) fn apply_connection_sandbox(
         if let Some(target) = request
             .target
             .as_mut()
-            .filter(|target| target.kind == "local" && !is_workbench_ask_only_target(target))
+            .filter(|target| target.kind == "local" && !ask_only_workbench)
         {
             require_mac_sandbox_direct(target, request.execution_surface)?;
             let workspace = crate::commands::terminal_acceptance_directory()?.join("home");
@@ -523,7 +571,7 @@ pub(super) fn apply_connection_sandbox(
     target.remote_sandbox_required = None;
     #[cfg(windows)]
     if target.kind == "local"
-        && !is_workbench_ask_only_target(target)
+        && !ask_only_workbench
         && !bypass_local_sandbox
         && target.local_sandbox_required.is_none()
     {
@@ -533,7 +581,7 @@ pub(super) fn apply_connection_sandbox(
         }
     }
     #[cfg(target_os = "macos")]
-    if target.kind == "local" && !is_workbench_ask_only_target(target) {
+    if target.kind == "local" && !ask_only_workbench {
         let trial_active = {
             #[cfg(all(
                 feature = "native-input-acceptance",
@@ -571,7 +619,7 @@ pub(super) fn apply_connection_sandbox(
     match target.local_sandbox_required {
         Some(super::LocalSandboxKind::WindowsAppContainer) => {
             if target.kind != "local"
-                || is_workbench_ask_only_target(target)
+                || ask_only_workbench
                 || request.execution_surface != super::AgentExecutionSurface::Direct
             {
                 return Err(
@@ -651,7 +699,7 @@ pub(super) fn apply_connection_sandbox(
         }
         Some(super::LocalSandboxKind::MacNono) => {
             if target.kind != "local"
-                || is_workbench_ask_only_target(target)
+                || ask_only_workbench
                 || (request.execution_surface != super::AgentExecutionSurface::Direct
                     && !super::LocalSandboxKind::MacNono.supports_visible_pty())
             {
@@ -2025,6 +2073,41 @@ mod workbench_workspace_tests {
             Some("/tmp/project"),
             None
         )));
+        let mut with_root_path = target(None, None);
+        with_root_path.root_path = Some("/srv/app".into());
+        assert!(!is_workbench_ask_only_target(&with_root_path));
+
+        let mut mismatched = target(Some("/tmp/project"), None);
+        mismatched.target_id = "other-target".into();
+        let err = validate_workbench_target_identity(&mismatched).unwrap_err();
+        assert!(err.contains("WORKBENCH_WORKSPACE_INVALID"));
+    }
+
+    #[test]
+    fn distinguishes_ask_only_and_general_workbench_requests() {
+        let base_request = |capability_scope| CreateAgentSessionRequest {
+            session_id: "focus-project-1".into(),
+            task_id: "task-1".into(),
+            goal: "Run local check and orchestrate hosts".into(),
+            parent_session_id: None,
+            continued_from_session_id: None,
+            target: Some(target(None, None)),
+            permission_mode: Some(super::super::AgentSessionPermissionMode::ScopedAutopilot),
+            execution_surface: super::super::AgentExecutionSurface::Direct,
+            success_criteria: Vec::new(),
+            capability_scope,
+            subagent: None,
+        };
+
+        let ask_request = base_request(Some(super::super::AgentCapabilityScope {
+            tool_names: vec!["ask_user_question".into()],
+            effects: vec![super::super::AgentSessionEffect::None],
+            target_ids: vec![crate::agent_runtime::prompt::WORKBENCH_ASK_TARGET_ID.into()],
+        }));
+        assert!(is_workbench_ask_only_request(&ask_request));
+
+        let general_request = base_request(None);
+        assert!(!is_workbench_ask_only_request(&general_request));
     }
 
     #[test]

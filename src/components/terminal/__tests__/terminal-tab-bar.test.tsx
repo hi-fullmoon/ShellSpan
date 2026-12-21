@@ -1043,20 +1043,15 @@ describe('TerminalTabBar', () => {
     expect(onArrangePanes).toHaveBeenCalledWith('terminalZoomPane');
   });
 
-  it('swaps the Agent target icon to the close icon only on close button hover/focus', () => {
+  it('does not render a Focus Agent target icon on terminal tabs', () => {
     addSession('s1', 'Primary');
     const previousFocus = useFocusStore.getState();
     useFocusStore.setState({ enabled: true, targetSessionId: 's1' });
     try {
       render(<TerminalTabBar />);
       const actionButton = screen.getByRole('button', { name: 'sessionTab.close' });
-      const targetIcon = within(actionButton).getByRole('img', { name: 'focus.agentTarget' });
-      const closeIcon = actionButton.querySelector('svg.lucide-x');
-      expect(actionButton).toHaveClass('group/close');
-      expect(targetIcon).toHaveClass('group-hover/close:hidden', 'group-focus-visible/close:hidden');
-      expect(targetIcon).not.toHaveClass('group-hover/session-tab-slot:hidden');
-      expect(closeIcon).toHaveClass('hidden', 'group-hover/close:block', 'group-focus-visible/close:block');
-      expect(closeIcon).not.toHaveClass('group-hover/session-tab-slot:block');
+      expect(actionButton.querySelector('[data-slot="focus-tab-target"]')).toBeNull();
+      expect(actionButton.querySelector('svg.lucide-link-2')).toBeNull();
     } finally {
       useFocusStore.setState(previousFocus, true);
     }

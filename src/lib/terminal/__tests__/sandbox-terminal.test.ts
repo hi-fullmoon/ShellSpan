@@ -250,4 +250,39 @@ describe('sandbox allowlist validation and policy drift detection', () => {
       ),
     ).toBe('disconnected');
   });
+
+  it('does not steal the active terminal tab when the user switches tabs while sandbox open is in flight', async () => {
+    useTerminalStore.setState({ sessions: [], activeSessionId: null });
+    useTerminalStore.getState().addSession({
+      sessionId: 'term-a',
+      title: 'Term A',
+      host: '',
+      port: 0,
+      username: '',
+    });
+    useTerminalStore.getState().addSession({
+      sessionId: 'term-b',
+      title: 'Term B',
+      host: '',
+      port: 0,
+      username: '',
+    });
+    useTerminalStore.getState().setActiveSession('term-a');
+
+    let resolveOpen!: (summary: SessionSummary) => void;
+    invokeOpenLocalSandboxTerminal.mockImplementationOnce(
+      () => new Promise<SessionSummary>((resolve) => {
+        resolveOpen = resolve;
+      }),
+    );
+
+    const opening = ensureManagedSandboxTerminal('agent-async-tab');
+    useTerminalStore.getState().setActiveSession('term-b');
+    resolveOpen(sandboxSummary('sandbox-term-async', 'agent-async-tab'));
+    await opening;
+
+    expect(useTerminalStore.getState().activeSessionId).toBe('term-b');
+    expect(useTerminalStore.getState().sessions.some((s) => s.sessionId === 'sandbox-term-async')).toBe(true);
+    useTerminalStore.setState({ sessions: [], activeSessionId: null });
+  });
 });

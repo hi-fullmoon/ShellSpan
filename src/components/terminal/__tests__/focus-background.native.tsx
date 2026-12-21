@@ -86,8 +86,7 @@ async function verify() {
     const broker = (await invokeGetTerminalBrokerSnapshot(terminals[0])).session;
     assert(broker?.integrationState === 'ready' && broker.promptReady, 'Background broker is not ready');
     disposers.push(controller.subscribeOutput(chunk => { output += chunk; }));
-    flushSync(() => useFocusStore.getState().enter());
-    flushSync(() => { assert(useFocusStore.getState().setTarget(terminals[1]), 'Cannot bind Focus terminal'); });
+    flushSync(() => useFocusStore.getState().enterForTerminal(terminals[1]));
     await eventually(() => Boolean(document.querySelector('[data-slot="focus-agent"] [data-composer-editor]')),
       'Focus composer was not rendered');
     const editor = document.querySelector<HTMLElement>('[data-slot="focus-agent"] [data-composer-editor]')!;

@@ -188,12 +188,11 @@ const SessionTab: React.FC<SessionTabProps> = ({
     canCancel,
     hasAction,
     canUnpin,
-    agentTarget,
     agentActiveInBackground,
     agentWaitingForUser,
     broadcastTarget,
   } = useTerminalTabIndicators(session, active);
-  const linkedIndicator = agentTarget || sandboxPresentation.linkedToActiveAi;
+  const linkedIndicator = sandboxPresentation.linkedToActiveAi;
   const terminalTheme = colorScheme === 'app' ? colorOverrides : resolveTerminalTheme(colorScheme, colorOverrides);
   const tab = (
     <div
@@ -301,9 +300,9 @@ const SessionTab: React.FC<SessionTabProps> = ({
           className={cn('size-2 shrink-0 rounded-full', session.unreadCommand === 'failed' ? 'bg-destructive' : 'bg-app-success')} />}
         {linkedIndicator && (session.pinned || session.pendingConnection) && (
           <span
-            data-slot={agentTarget ? 'focus-tab-target' : 'sandbox-tab-linked'}
+            data-slot="sandbox-tab-linked"
             role="img"
-            aria-label={t(agentTarget ? 'focus.agentTarget' : 'terminal.sandbox.linkedToActiveAi')}
+            aria-label={t('terminal.sandbox.linkedToActiveAi')}
             className="flex size-4 shrink-0 items-center justify-center text-app-success"
           >
             <Link2Icon aria-hidden="true" className="size-3" />
@@ -353,9 +352,9 @@ const SessionTab: React.FC<SessionTabProps> = ({
                 />
               ) : linkedIndicator && !canCancel && (
                 <span
-                  data-slot={agentTarget ? 'focus-tab-target' : 'sandbox-tab-linked'}
+                  data-slot="sandbox-tab-linked"
                   role="img"
-                  aria-label={t(agentTarget ? 'focus.agentTarget' : 'terminal.sandbox.linkedToActiveAi')}
+                  aria-label={t('terminal.sandbox.linkedToActiveAi')}
                   className="flex size-4 items-center justify-center text-app-success group-hover/close:hidden group-focus-visible/close:hidden"
                 >
                   <Link2Icon aria-hidden="true" className="size-3" />

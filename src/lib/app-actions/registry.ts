@@ -35,8 +35,10 @@ import {
   type AppActionDispatchContext,
   type AppActionDispatchResult,
   type AppUiAction,
+  type ConnectionDraftEventDetail,
   type ConnectionProfileDraft,
   type PortForwardRuleDraft,
+  type PrefillAgentPromptEventDetail,
 } from './types';
 
 const ALLOWED_AI_PROVIDER_PRESETS = new Set<AiProviderPreset>([
@@ -64,8 +66,13 @@ const ALLOWED_CATALOG_OVERRIDE_PROFILES = new Set<string>([
   'volcengine',
 ]);
 
+export const OPEN_LOCAL_TERMINAL_EVENT = 'shellspan:open-local-terminal';
+
 let pendingAiProviderDraft: AiProviderDraftEventDetail | null = null;
 let pendingAiCatalogOverride: AiCatalogOverrideEventDetail | null = null;
+let pendingConnectionDraft: ConnectionDraftEventDetail | null = null;
+let pendingPrefillPrompt: PrefillAgentPromptEventDetail | null = null;
+let pendingLocalTerminalOpen = false;
 
 export function consumePendingAiProviderDraft(): AiProviderDraftEventDetail | null {
   const next = pendingAiProviderDraft;
@@ -77,6 +84,24 @@ export function consumePendingAiCatalogOverride(): AiCatalogOverrideEventDetail 
   const next = pendingAiCatalogOverride;
   pendingAiCatalogOverride = null;
   return next;
+}
+
+export function consumePendingConnectionDraft(): ConnectionDraftEventDetail | null {
+  const next = pendingConnectionDraft;
+  pendingConnectionDraft = null;
+  return next;
+}
+
+export function consumePendingPrefillPrompt(): PrefillAgentPromptEventDetail | null {
+  const next = pendingPrefillPrompt;
+  pendingPrefillPrompt = null;
+  return next;
+}
+
+export function consumePendingLocalTerminalOpen(): boolean {
+  if (!pendingLocalTerminalOpen) return false;
+  pendingLocalTerminalOpen = false;
+  return true;
 }
 
 const MAX_LINKED_TERMINAL_ACTIONS = 256;
@@ -519,11 +544,11 @@ export function dispatchAppAction(
         focus.setTerminalOpen(true);
       }
       useAppStore.getState().setActiveSection('terminal');
-      requestAnimationFrame(() => {
-        document.dispatchEvent(new CustomEvent('shellspan:new-terminal-tab', {
-          detail: { mode: 'open' },
-        }));
-      });
+      const event = new CustomEvent(OPEN_LOCAL_TERMINAL_EVENT, { cancelable: true });
+      const handled = !document.dispatchEvent(event);
+      if (!handled) {
+        pendingLocalTerminalOpen = true;
+      }
       return { status: 'applied', exitedFocusMode };
     }
     case 'openSftpPath': {
@@ -640,9 +665,11 @@ export function dispatchAppAction(
         }
         useAiPanelStore.getState().setOpen(true, aiSection);
       }
+      const detail: PrefillAgentPromptEventDetail = { prompt, profileId: action.profileId };
+      pendingPrefillPrompt = detail;
       requestAnimationFrame(() => {
         window.dispatchEvent(new CustomEvent(PREFILL_AGENT_PROMPT_EVENT, {
-          detail: { prompt, profileId: action.profileId },
+          detail,
         }));
       });
       if (context.source === 'deepLink') {
@@ -660,12 +687,14 @@ export function dispatchAppAction(
         if (!draft) {
           return { status: 'invalidPayload', exitedFocusMode, detail: 'Invalid connectionProfile draft' };
         }
+        const detail: ConnectionDraftEventDetail = { proposalId: action.proposalId, draft };
+        pendingConnectionDraft = detail;
         const app = useAppStore.getState();
         app.setActiveSection('workbench');
         app.setActiveWorkbenchTab('connections');
         requestAnimationFrame(() => {
           document.dispatchEvent(new CustomEvent(OPEN_CONNECTION_DRAFT_EVENT, {
-            detail: { proposalId: action.proposalId, draft },
+            detail,
           }));
         });
         return { status: 'applied', exitedFocusMode };

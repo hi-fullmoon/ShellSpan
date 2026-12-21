@@ -86,7 +86,7 @@ export function useAppShortcuts(): void {
             const nextTerminalOpen = !focus.terminalOpen;
             focus.setTerminalOpen(nextTerminalOpen);
             if (nextTerminalOpen) {
-              const targetId = focus.targetSessionId ?? useTerminalStore.getState().activeSessionId;
+              const targetId = useTerminalStore.getState().activeSessionId ?? focus.targetSessionId;
               if (targetId) {
                 requestAnimationFrame(() => terminalRegistry.get(targetId)?.focus());
               }

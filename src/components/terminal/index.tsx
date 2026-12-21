@@ -15,6 +15,10 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { Maximize2Icon, Minimize2Icon, SquareTerminalIcon } from 'lucide-react';
 import { SplitPane } from '@/components/ui/split-pane';
 import { useConnectSession } from '@/hooks/useConnectSession';
+import {
+  consumePendingLocalTerminalOpen,
+  OPEN_LOCAL_TERMINAL_EVENT,
+} from '@/lib/app-actions/registry';
 import { serializeTerminalWorkspace } from '@/lib/terminal/terminal-workspace';
 import {
   clearTerminalWorkspace,
@@ -266,6 +270,18 @@ const Terminal: React.FC = () => {
     document.addEventListener('shellspan:new-terminal-tab', handleNewTabRequest);
     return () => document.removeEventListener('shellspan:new-terminal-tab', handleNewTabRequest);
   }, []);
+
+  useEffect(() => {
+    const handleOpenLocalRequest = (event: Event): void => {
+      event.preventDefault();
+      void openLocal();
+    };
+    document.addEventListener(OPEN_LOCAL_TERMINAL_EVENT, handleOpenLocalRequest);
+    if (consumePendingLocalTerminalOpen()) {
+      void openLocal();
+    }
+    return () => document.removeEventListener(OPEN_LOCAL_TERMINAL_EVENT, handleOpenLocalRequest);
+  }, [openLocal]);
 
   const shouldLoadLocalTerminalOptions = platform !== 'windows' || newSessionDialogOpen;
   useEffect(() => {

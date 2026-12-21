@@ -36,6 +36,7 @@ import { useToast } from '@/hooks/useToast';
 import { getBackendDirectoryListRequestKey, nextDirectoryListRequestId } from '@/hooks/utils';
 import { invokeCancelRemoteCopy, invokeListLocalDirectory, invokeListRemoteDirectory } from '@/lib/ipc/tauri';
 import { sshRouteKey } from '@/lib/connections/ssh-route';
+import { consumePendingSftpConnectRequest } from '@/lib/host/host-navigation';
 import { getLocalizedErrorMessage } from '@/lib/error';
 import { normalizePortablePath, parentPortablePath } from '@/lib/path-utils';
 import {
@@ -88,6 +89,38 @@ const Sftp: React.FC = () => {
     document.addEventListener('shellspan:new-sftp-connection', handleNewConnectionRequest);
     return () => document.removeEventListener('shellspan:new-sftp-connection', handleNewConnectionRequest);
   }, []);
+
+  useEffect(() => {
+    const openByProfileId = (
+      profileId: string | undefined,
+      initialDirectory?: string,
+      locationRequest?: import('@/stores/sftpStore').SftpLocationRequest,
+    ): boolean => {
+      const profile = profileId ? useProfileStore.getState().getProfile(profileId) : undefined;
+      if (!profile) return false;
+      void openSftpConnection(profile, undefined, 'remote', locationRequest ?? initialDirectory);
+      return true;
+    };
+    const handleConnectSftpProfile = (event: Event): void => {
+      if (event.defaultPrevented) return;
+      const detail = (event as CustomEvent<{
+        profileId?: string;
+        target?: 'terminal' | 'sftp';
+        initialDirectory?: string;
+        locationRequest?: import('@/stores/sftpStore').SftpLocationRequest;
+      }>).detail;
+      if (detail?.target !== 'sftp') return;
+      if (openByProfileId(detail.profileId, detail.initialDirectory, detail.locationRequest)) {
+        event.preventDefault();
+      }
+    };
+    const pending = consumePendingSftpConnectRequest();
+    if (pending) {
+      openByProfileId(pending.profileId, pending.initialDirectory, pending.locationRequest);
+    }
+    document.addEventListener('shellspan:connect-profile', handleConnectSftpProfile);
+    return () => document.removeEventListener('shellspan:connect-profile', handleConnectSftpProfile);
+  }, [openSftpConnection]);
 
   useEffect(() => {
     if (!restoreWorkspace) {

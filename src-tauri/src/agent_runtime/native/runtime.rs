@@ -1649,23 +1649,31 @@ impl NativeToolEngine {
     ) -> Result<(), String> {
         match target {
             AgentToolTargetNative::Local {
-                session_id, cwd, ..
+                target_id,
+                session_id,
+                cwd,
             } => {
                 if session_id == crate::agent_runtime::prompt::WORKBENCH_ASK_TARGET_ID {
-                    let Some(root) = cwd
+                    if target_id != crate::agent_runtime::prompt::WORKBENCH_ASK_TARGET_ID
+                        && !target_id.starts_with("scratch-")
+                    {
+                        return Err(terminal_target_unavailable(
+                            "Workbench workspace target identity is invalid",
+                        ));
+                    }
+                    if let Some(root) = cwd
                         .as_deref()
                         .map(str::trim)
                         .filter(|value| !value.is_empty())
-                    else {
-                        return Err("Workbench workspace has no mounted local directory".into());
-                    };
-                    let metadata = std::fs::symlink_metadata(root).map_err(|_| {
-                        format!("Mounted Workbench directory is no longer available: {root}")
-                    })?;
-                    if metadata.file_type().is_symlink() || !metadata.is_dir() {
-                        return Err(format!(
-                            "Mounted Workbench directory is no longer a valid directory: {root}"
-                        ));
+                    {
+                        let metadata = std::fs::symlink_metadata(root).map_err(|_| {
+                            format!("Mounted Workbench directory is no longer available: {root}")
+                        })?;
+                        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                            return Err(format!(
+                                "Mounted Workbench directory is no longer a valid directory: {root}"
+                            ));
+                        }
                     }
                     return Ok(());
                 }
@@ -3854,18 +3862,130 @@ mod tests {
             .to_string();
         assert!(content.contains("for-you"), "unexpected content: {content}");
 
-        // Unmounted Workbench target fails cleanly without terminalTargetUnavailable.
+        // Unmounted Workbench General & Orchestration target revalidates cleanly for local Direct
+        // commands while workspace file tools without a frozen root are still rejected.
         let unmounted = AgentToolTargetNative::Local {
             target_id: crate::agent_runtime::prompt::WORKBENCH_ASK_TARGET_ID.into(),
             session_id: crate::agent_runtime::prompt::WORKBENCH_ASK_TARGET_ID.into(),
             cwd: None,
         };
-        let unmounted_err = engine
+        engine
             .revalidate_target(&context, &unmounted, &sessions, &database)
+            .unwrap();
+        let unmounted_context = NativeExecutionContext {
+            #[cfg(windows)]
+            windows_sandbox_required: false,
+            #[cfg(target_os = "macos")]
+            mac_sandbox_required: false,
+            bound_terminal_surface: false,
+            request: AgentRequestNative {
+                contract_version: crate::agent_runtime::NATIVE_TOOL_CONTRACT_VERSION,
+                request_id: "wb-general-req".into(),
+                user_session_id: "wb-general-session".into(),
+                task_id: "wb-general-task".into(),
+                goal: "Run local command without a mounted directory".into(),
+                success_criteria: vec!["Observe stdout".into()],
+                targets: vec![unmounted.clone()],
+                permission_mode: AgentPermissionModeNative::Operator,
+            },
+            turn_id: "wb-general-turn".into(),
+            step_id: "wb-general-step".into(),
+        };
+        let unmounted_read_prepared = engine
+            .prepare_authorization(
+                unmounted_context.clone(),
+                AgentAuthorizeCallRequestNative {
+                    request_id: unmounted_context.request.request_id.clone(),
+                    call_id: "wb-unmounted-read".into(),
+                    tool_name: "read_file".into(),
+                    arguments: json!({ "path": "package.json" }),
+                    target: unmounted.clone(),
+                    ttl_ms: None,
+                },
+                &sessions,
+                &database,
+                &credentials,
+                &known_hosts,
+            )
+            .unwrap();
+        let unmounted_read_grant = engine
+            .issue_prepared_authorization(&unmounted_read_prepared, true)
+            .unwrap();
+        let unmounted_read_err = engine
+            .execute_tool(
+                &unmounted_context,
+                AgentToolCallNative {
+                    request_id: unmounted_context.request.request_id.clone(),
+                    call_id: "wb-unmounted-read".into(),
+                    tool_name: "read_file".into(),
+                    arguments: unmounted_read_grant.effective_arguments,
+                    target: unmounted.clone(),
+                    capability_id: unmounted_read_grant.capability_id,
+                },
+                &sessions,
+                &database,
+                &credentials,
+                &known_hosts,
+                &CancellationToken::new(),
+                None,
+            )
             .unwrap_err();
         assert!(!crate::agent_runtime::is_terminal_target_unavailable(
-            &unmounted_err
+            &unmounted_read_err
         ));
+        assert!(unmounted_read_err.contains("frozen cwd root"));
+        let unmounted_exec_prepared = engine
+            .prepare_authorization(
+                unmounted_context.clone(),
+                AgentAuthorizeCallRequestNative {
+                    request_id: unmounted_context.request.request_id.clone(),
+                    call_id: "wb-unmounted-exec".into(),
+                    tool_name: "exec_command".into(),
+                    arguments: json!({
+                        "channel": "direct",
+                        "command": "echo wb-general-ok",
+                        "explanation": "Verify local Direct command without mounted folder"
+                    }),
+                    target: unmounted.clone(),
+                    ttl_ms: None,
+                },
+                &sessions,
+                &database,
+                &credentials,
+                &known_hosts,
+            )
+            .unwrap();
+        let unmounted_exec_grant = engine
+            .issue_prepared_authorization(&unmounted_exec_prepared, true)
+            .unwrap();
+        let unmounted_exec_call = AgentToolCallNative {
+            request_id: unmounted_context.request.request_id.clone(),
+            call_id: "wb-unmounted-exec".into(),
+            tool_name: "exec_command".into(),
+            arguments: unmounted_exec_grant.effective_arguments,
+            target: unmounted.clone(),
+            capability_id: unmounted_exec_grant.capability_id,
+        };
+        let unmounted_exec_result = engine
+            .execute_tool(
+                &unmounted_context,
+                unmounted_exec_call,
+                &sessions,
+                &database,
+                &credentials,
+                &known_hosts,
+                &CancellationToken::new(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            unmounted_exec_result.status,
+            AgentToolResultStatusNative::Completed
+        );
+        assert!(unmounted_exec_result.data.unwrap()["stdout"]
+            .as_str()
+            .unwrap_or("")
+            .contains("wb-general-ok"));
 
         // Regular local terminal target still requires a live SessionManager entry.
         let terminal_target = AgentToolTargetNative::Local {

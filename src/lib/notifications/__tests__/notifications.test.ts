@@ -371,7 +371,6 @@ describe('navigateToNotificationTarget', () => {
       terminalOpen: true,
       targetSessionId: null,
       conversationSessionId: null,
-      busy: false,
     });
     useAiPanelStore.setState({
       panelOpenBySection: { workbench: false, terminal: false },

@@ -711,7 +711,7 @@ try {
     }
     assert.deepEqual(previewAppearances[1], previewAppearances[0], `Drag preview styles at ${theme}, ${width}px`);
   }
-  // A target remains marked after a connection error and while another tab is active.
+  // Focus Mode no longer renders a Focus Agent target badge on terminal tabs.
   await page.evaluate(async () => {
     const { useTerminalStore, useFocusStore } = await import('/tab-runtime.js');
     const sessionId = useTerminalStore.getState().sessions[0].sessionId;
@@ -719,7 +719,6 @@ try {
   });
   const targetTab = page.locator('[data-terminal-tab-bar] [role="tab"]').first();
   const closeTarget = targetTab.locator('xpath=following-sibling::button');
-  const targetIcon = closeTarget.locator('[data-slot="focus-tab-target"]');
   const closeIcon = closeTarget.locator('svg.lucide-x');
   const more = page.getByRole('button', { name: '终端页签操作' });
   const sftpInactiveClose = sftpTabs.nth(1).locator('xpath=following-sibling::button');
@@ -744,34 +743,15 @@ try {
       }, active);
       await targetTab.scrollIntoViewIfNeeded();
       await page.mouse.click(width - 10, 300);
-      await targetIcon.waitFor({ state: 'visible' });
-      assert.equal(await targetIcon.getAttribute('aria-label'), 'Agent 目标');
-      const { width: iconWidth, height: iconHeight } = await targetIcon.locator('svg').boundingBox();
-      assert.equal(iconWidth, 12, 'Target icon must fit the compact tab');
-      assert.equal(iconHeight, 12);
-      assert.equal(await targetIcon.evaluate(el => {
-        const reference = document.createElement('span');
-        reference.style.color = 'var(--app-success)';
-        el.append(reference);
-        const matches = getComputedStyle(el.querySelector('svg')).color === getComputedStyle(reference).color;
-        reference.remove();
-        return matches;
-      }), true, 'Target icon uses the theme success color');
-      if (process.env.TAB_SCREENSHOT_DIR) {
-        await page.locator('[data-terminal-tab-bar]').screenshot({ path: `${process.env.TAB_SCREENSHOT_DIR}/terminal-target-${theme}-${width}-${active}.png` });
-      }
-      assert.equal(await closeIcon.isVisible(), false);
-      assert.equal(await closeTarget.locator('[data-slot="focus-tab-target"]').count(), 1);
+      assert.equal(await closeTarget.locator('[data-slot="focus-tab-target"]').count(), 0);
       const before = await closeTarget.boundingBox();
       assert.equal(before.width, 20);
       assert.equal(before.height, 20);
       await targetTab.hover({ position: { x: 30, y: 16 } });
-      assert.equal(await targetIcon.isVisible(), true);
-      assert.equal(await closeIcon.isVisible(), false);
+      await closeIcon.waitFor({ state: 'visible' });
       assert.deepEqual(await closeTarget.boundingBox(), before);
       await closeTarget.hover();
       await closeIcon.waitFor({ state: 'visible' });
-      assert.equal(await targetIcon.isVisible(), false);
       assert.deepEqual(await closeTarget.boundingBox(), before);
       const closeFill = await background(closeTarget);
       assert.notEqual(closeFill, 'rgba(0, 0, 0, 0)');
@@ -801,7 +781,6 @@ try {
       await page.mouse.move(width - 10, 300);
       await closeTarget.focus();
       await closeIcon.waitFor({ state: 'visible' });
-      assert.equal(await targetIcon.isVisible(), false);
     }
   }
   await page.evaluate(async () => {
@@ -809,7 +788,6 @@ try {
     useAppStore.getState().setLocale('en-US');
   });
   await page.mouse.click(300, 300);
-  await closeTarget.getByRole('img', { name: 'Agent target', exact: true }).waitFor({ state: 'visible' });
   assert.equal(await closeTarget.getAttribute('title'), null);
   await targetTab.focus();
   await page.keyboard.press('Alt+Tab');
@@ -823,9 +801,7 @@ try {
     useTerminalStore.getState().togglePin(useFocusStore.getState().targetSessionId);
   });
   await closeTarget.and(page.getByRole('button', { name: /^Unpin tab / })).waitFor();
-  const pinnedTargetIcon = targetTab.getByRole('img', { name: 'Agent target', exact: true });
-  await pinnedTargetIcon.waitFor();
-  assert.equal(await pinnedTargetIcon.getAttribute('title'), null);
+  assert.equal(await targetTab.locator('[data-slot="focus-tab-target"]').count(), 0);
   await targetTab.focus();
   await page.keyboard.press('Alt+Tab');
   assert.ok(await closeTarget.evaluate(button => button === document.activeElement), 'Terminal unpin is the next keyboard stop');

@@ -93,6 +93,7 @@ export function AiSessionHeader({
     >
       {subagentNav ? (
         <div className="ai-session-title-cluster flex min-w-0 flex-1 items-center gap-2">
+          {leadingAction}
           {subagentNav.onBack && subagentNav.backLabel ? (
             <Tooltip>
               <TooltipTrigger

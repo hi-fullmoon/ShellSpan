@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { invokeOpenLocalSandboxTerminal, isTauriRuntime } from '@/lib/ipc/tauri';
 import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
+import { useAppStore } from '@/stores/appStore';
+import { useFocusStore } from '@/stores/focusStore';
 import type { AgentSandboxNetworkMode } from '@/stores/aiSettingsStore';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import type { LocalSandboxPtyBinding, SessionSummary } from '@/types';
@@ -295,6 +297,14 @@ export async function ensureManagedSandboxTerminal(
   const inflight = pendingOpens.get(key);
   if (inflight) return inflight;
 
+  const shouldActivate = options?.activate !== false;
+  const sectionBefore = useAppStore.getState().activeSection;
+  const focusBefore = useFocusStore.getState();
+  const focusEnabledBefore = focusBefore.enabled;
+  const focusLaneBefore = focusBefore.activeLane;
+  const focusConversationBefore = focusBefore.conversationSessionId;
+  const activeTerminalBefore = useTerminalStore.getState().activeSessionId;
+
   const task = (async (): Promise<SessionSummary | null> => {
     const summary = await invokeOpenLocalSandboxTerminal(
       agentSessionId,
@@ -308,6 +318,16 @@ export async function ensureManagedSandboxTerminal(
     const title = knownTitle ?? (options?.formatTitle ? options.formatTitle(summary.title) : summary.title);
     const titledSummary: SessionSummary = { ...summary, title };
     const store = useTerminalStore.getState();
+    const appNow = useAppStore.getState();
+    const focusNow = useFocusStore.getState();
+    const activeBeforeAdd = store.activeSessionId;
+    const userMovedAway = appNow.activeSection !== sectionBefore
+      || focusNow.enabled !== focusEnabledBefore
+      || (focusNow.enabled && (
+        focusNow.activeLane !== focusLaneBefore
+        || focusNow.conversationSessionId !== focusConversationBefore
+      ))
+      || (activeTerminalBefore !== null && activeBeforeAdd !== activeTerminalBefore);
     store.addSession(titledSummary, undefined, {
       insertAfterId: options?.replacesSessionId ?? options?.insertAfterId,
       replacesSessionId: options?.replacesSessionId,
@@ -319,8 +339,14 @@ export async function ensureManagedSandboxTerminal(
       agentSessionId,
       surface: 'boundTerminal',
     });
-    if (options?.activate !== false) {
+    if (shouldActivate && !userMovedAway) {
       useTerminalStore.getState().setActiveSession(titledSummary.sessionId);
+    } else if (
+      activeBeforeAdd
+      && activeBeforeAdd !== options?.replacesSessionId
+      && useTerminalStore.getState().sessions.some((session) => session.sessionId === activeBeforeAdd)
+    ) {
+      useTerminalStore.getState().setActiveSession(activeBeforeAdd);
     }
     return titledSummary;
   })();

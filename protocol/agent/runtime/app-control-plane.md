@@ -25,11 +25,14 @@ executor.
   (`openProfile`, `openLocal`, `focus`). Opening a saved SSH profile always
   routes through ShellSpan's standard interactive credential and host-key flow.
 - `app_session`: Root-session-only independent top-level AI session control
-  (`create`, `open`, `sendPrompt`). Distinct from `spawn_*_agent` subagents:
-  created sessions are peer root sessions with no parent ownership, inherit no
-  elevated permissions, remain in the current view by default (rendering a
-  clickable "Open session" card unless `focusNewSession: true` is explicitly
-  requested), and are rate-limited to 3 creations per turn.
+  (`create`, `open`, `sendPrompt`, `status`, `wait`, `readResult`, `stop`).
+  Distinct from `spawn_*_agent` subagents: created sessions are peer root
+  sessions with no parent ownership, inherit no elevated permissions, remain in
+  the current view by default (rendering a clickable "Open session" card unless
+  `focusNewSession: true` is explicitly requested), and are rate-limited to 3
+  creations per turn. Disconnected terminals are rejected with
+  `APP_ACTION_TERMINAL_DISCONNECTED`, and single-level orchestration blocks
+  recursive dispatch with `APP_ACTION_RECURSION_FORBIDDEN`.
 
 ## Invariants
 
@@ -47,8 +50,12 @@ executor.
 4. **Credential Zero-Exposure**: Any draft, prompt, title, or path containing
    redacted secrets is rejected with `APP_ACTION_REDACTION_REQUIRED`.
 5. **Session Spawn Guardrail**: `app_session(create)` is capped at 3 new root
-   sessions per turn (`APP_ACTION_RATE_LIMITED`) and `sendPrompt` rejects
-   self-targeting, subagents, and archived sessions.
+   sessions per turn (`APP_ACTION_RATE_LIMITED`), disabled in `Plan` mode
+   (`APP_ACTION_APPROVAL_REQUIRED`), and single-level orchestration rejects
+   recursive `create`/`sendPrompt` from orchestrated sessions
+   (`APP_ACTION_RECURSION_FORBIDDEN`). `sendPrompt`, `status`, `wait`,
+   `readResult`, and `stop` reject self-targeting, subagents, and archived
+   sessions (where applicable).
 6. **Security Settings Navigation-Only**: Sandbox, workspace, and elevation
    policies are never editable through `app_propose_action`. Agents must use
    read-only `app_navigate(target="hostTool", hostTool="agentSecurity", profileId=...)`
