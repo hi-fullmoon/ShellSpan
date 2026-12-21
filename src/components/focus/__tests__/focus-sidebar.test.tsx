@@ -1331,4 +1331,106 @@ describe('FocusSidebar', () => {
     expect(document.querySelector('[data-slot="focus-projects-section"]')).toBeNull();
     expect(document.querySelector('[data-slot="focus-terminals-section"]')).not.toHaveClass('border-t');
   });
+
+  it('renders the empty projects action as a compact inline sidebar row aligned with folder rows and hides it after adding a project', async () => {
+    const user = userEvent.setup();
+    const projectBridge = makeBridge();
+    const terminalBridge = makeBridge();
+    const onPickFolder = vi.fn(async () => '/Users/dev/clean-repo');
+
+    render(
+      <TooltipProvider>
+        <FocusSidebar
+          projectBridge={projectBridge}
+          terminalBridge={terminalBridge}
+          onPickFolder={onPickFolder}
+        />
+      </TooltipProvider>,
+    );
+
+    const projectsSection = document.querySelector('[data-slot="focus-projects-section"]') as HTMLElement;
+    const emptyAction = projectsSection.querySelector('[data-slot="focus-projects-empty-action"]') as HTMLButtonElement;
+    expect(emptyAction).not.toBeNull();
+    expect(emptyAction).toBeVisible();
+    expect(emptyAction).toHaveTextContent(t('focus.sidebar.addProject'));
+    expect(emptyAction).toHaveClass('flex', 'h-7', 'w-full', 'items-center', 'gap-1', 'rounded-lg', 'pl-1.5');
+    expect(projectsSection.querySelector('.border-dashed')).toBeNull();
+
+    await user.click(emptyAction);
+    await waitFor(() => expect(onPickFolder).toHaveBeenCalledTimes(1));
+    expect(screen.getByText('clean-repo')).toBeVisible();
+    expect(document.querySelector('[data-slot="focus-projects-empty-action"]')).toBeNull();
+  });
+
+  it('renders session status dots at an even integer size centered inside the 14px status slot', () => {
+    const projectBridge = makeBridge({
+      sessions: [
+        makeSummary({
+          id: 'running-dot-1',
+          title: 'Active task',
+          status: 'running',
+        }),
+      ],
+    });
+
+    render(
+      <TooltipProvider>
+        <FocusSidebar projectBridge={projectBridge} terminalBridge={makeBridge()} />
+      </TooltipProvider>,
+    );
+
+    const statusDot = document.querySelector('.ai-session-row-status[data-state="running"]') as HTMLElement;
+    expect(statusDot).not.toBeNull();
+    expect(statusDot).toHaveClass('size-1.5', 'shrink-0');
+    expect(statusDot.parentElement).toHaveClass('size-3.5', 'items-center', 'justify-center');
+  });
+
+  it('keeps parent folder and terminal group rows hover-only without selected highlight styles', () => {
+    useWorkbenchWorkspaceStore.getState().addProject('/Users/dev/hover-only-repo');
+    useWorkbenchWorkspaceStore.getState().setSelectedRoot('/Users/dev/hover-only-repo');
+    useTerminalStore.setState({
+      sessions: [
+        {
+          sessionId: 'term-hover-1',
+          title: 'prod-hover',
+          host: '10.0.0.11',
+          port: 22,
+          username: 'ops',
+          status: 'connected',
+        } as never,
+      ],
+      activeSessionId: 'term-hover-1',
+    });
+
+    const projectBridge = makeBridge({
+      sessions: [
+        makeSummary({
+          id: 'general-active-1',
+          title: 'General active session',
+          status: 'running',
+        }),
+      ],
+      activeSessionId: 'general-active-1',
+    });
+
+    render(
+      <TooltipProvider>
+        <FocusSidebar projectBridge={projectBridge} terminalBridge={makeBridge()} />
+      </TooltipProvider>,
+    );
+
+    const folderRows = document.querySelectorAll('.focus-sidebar-folder-row');
+    expect(folderRows.length).toBeGreaterThanOrEqual(3);
+    for (const row of folderRows) {
+      expect(row).toHaveClass('hover:bg-accent');
+      expect(row).not.toHaveClass('bg-app-tab-active');
+      expect(row).not.toHaveClass('bg-app-tab-active/60');
+      expect(row).not.toHaveClass('text-app-tab-accent');
+      expect(row).not.toHaveClass('focus-within:bg-accent');
+    }
+
+    // Child session row still preserves active selected styling.
+    const activeSessionRow = document.querySelector('[data-slot="focus-sidebar-session-row"][data-selected="true"]');
+    expect(activeSessionRow).toHaveClass('bg-app-tab-active', 'text-app-tab-accent');
+  });
 });

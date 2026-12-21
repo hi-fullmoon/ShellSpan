@@ -7,8 +7,10 @@ import {
   sanitizeSingleLineTerminalCommand,
   terminalSessionDisplayName,
 } from '@/lib/ai/terminal-insert';
+import { useAiDraftStore } from '@/stores/aiDraftStore';
+import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { isFocusTerminalVisible, useFocusStore } from '@/stores/focusStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 
 export interface TerminalInsertTarget {
@@ -38,8 +40,9 @@ export function insertCommandIntoTerminal(sessionId: string, code: string): bool
       : false,
   });
   if (!ready || !controller?.terminal) return false;
-  if (useFocusStore.getState().enabled && !useFocusStore.getState().terminalOpen) {
-    useFocusStore.getState().setTerminalOpen(true);
+  const focus = useFocusStore.getState();
+  if (focus.enabled && !isFocusTerminalVisible(focus)) {
+    focus.setTerminalOpen(true);
   }
   useTerminalStore.getState().setActiveSession(sessionId);
   useAppStore.getState().setActiveSection('terminal');
@@ -48,6 +51,25 @@ export function insertCommandIntoTerminal(sessionId: string, code: string): bool
   if (typeof controller.pasteUserText === 'function') controller.pasteUserText(sanitized, false);
   else controller.terminal.paste(sanitized);
   return true;
+}
+
+export function sendTerminalTextToAi(sessionId: string, text: string): void {
+  const focusState = useFocusStore.getState();
+  const ownerKey = focusState.enabled
+    ? (focusState.activeLane === 'project'
+      ? 'focus-project'
+      : `focus:${focusState.targetSessionId ?? sessionId}`)
+    : `terminal:${sessionId}`;
+  useAiDraftStore.getState().insertTerminalText(ownerKey, text);
+  if (focusState.enabled) {
+    if (focusState.rightPaneMaximized) {
+      focusState.setRightPaneMaximized(false);
+    }
+  } else {
+    useTerminalStore.getState().setActiveSession(sessionId);
+    useAiPanelStore.getState().setOpen(true, 'terminal');
+  }
+  requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
 }
 
 export async function activateVimBridgeInTerminal(sessionId: string): Promise<boolean> {
@@ -61,8 +83,9 @@ export async function activateVimBridgeInTerminal(sessionId: string): Promise<bo
     allowVimAttached: true,
   });
   if (!ready || !controller?.terminal) return false;
-  if (useFocusStore.getState().enabled && !useFocusStore.getState().terminalOpen) {
-    useFocusStore.getState().setTerminalOpen(true);
+  const focus = useFocusStore.getState();
+  if (focus.enabled && !isFocusTerminalVisible(focus)) {
+    focus.setTerminalOpen(true);
   }
   useTerminalStore.getState().setActiveSession(sessionId);
   useAppStore.getState().setActiveSection('terminal');

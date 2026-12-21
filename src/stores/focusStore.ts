@@ -165,7 +165,7 @@ function appendOrderKey(order: readonly string[], key: string): readonly string[
   return order.includes(key) ? order : [...order, key];
 }
 
-function resolveOrderedRightPaneKeys(
+export function resolveOrderedRightPaneKeys(
   order: readonly string[],
   companionTabs: readonly FocusCompanionTab[],
   terminalSessionIds: readonly string[],
@@ -241,7 +241,7 @@ export interface FocusChangesTarget {
   readonly nonce: number;
 }
 
-interface FocusState {
+export interface FocusState {
   enabled: boolean;
   hasOpened: boolean;
   activeLane: FocusSessionLane;
@@ -299,6 +299,18 @@ interface FocusState {
   setSplit: (split: number) => void;
 }
 
+export function isFocusTerminalVisible(
+  state: Pick<FocusState, 'enabled' | 'terminalOpen' | 'rightPaneTab'>,
+): boolean {
+  return !state.enabled || (state.terminalOpen && state.rightPaneTab === 'terminal');
+}
+
+export function isFocusAgentVisible(
+  state: Pick<FocusState, 'enabled' | 'rightPaneMaximized'>,
+): boolean {
+  return state.enabled && !state.rightPaneMaximized;
+}
+
 const persistedLane = savedActiveLane();
 
 /** Viewing another terminal in the companion pane never changes the active session's bound terminal. */
@@ -352,6 +364,7 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
         hasOpened: true,
         activeLane: nextLane,
         terminalOpen: state.terminalOpenByLane[nextLane],
+        rightPaneMaximized: false,
         rightPaneTab: resolved.rightPaneTab,
         activeCompanionTabId: resolved.activeCompanionTabId,
         rightPaneTabOrder: resolveOrderedRightPaneKeys(
@@ -394,6 +407,7 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
       || current.activeLane !== 'project'
       || !current.hasExplicitLane
       || current.terminalOpen !== nextTerminalOpen
+      || current.rightPaneMaximized
       || current.rightPaneTab !== nextRightPaneTab
       || current.activeCompanionTabId !== resolvedProject.activeCompanionTabId
       || current.conversationSessionId !== nextConversation
@@ -411,6 +425,7 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
           activeLane: 'project',
           hasExplicitLane: true,
           terminalOpen: state.terminalOpenByLane.project,
+          rightPaneMaximized: false,
           rightPaneTab: resolved.rightPaneTab,
           activeCompanionTabId: resolved.activeCompanionTabId,
           ...(sessionId !== undefined ? { conversationSessionId: sessionId } : {}),
@@ -453,11 +468,22 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
       const nextTerminalOpenByLane = explicitOffline
         ? state.terminalOpenByLane
         : { ...state.terminalOpenByLane, terminal: true };
-      const nextRightPaneTab: FocusRightPaneTab = explicitOffline
-        ? state.rightPaneTabByLane.terminal
+      const resolvedOffline = explicitOffline
+        ? resolveLaneRightPaneTab(
+            'terminal',
+            state.rightPaneTabByLane.terminal,
+            state.companionTabs,
+            state.activeCompanionTabId,
+          )
+        : null;
+      const nextRightPaneTab: FocusRightPaneTab = resolvedOffline
+        ? resolvedOffline.rightPaneTab
         : 'terminal';
-      const nextRightPaneTabByLane = explicitOffline
-        ? state.rightPaneTabByLane
+      const nextActiveCompanionTabId = resolvedOffline
+        ? resolvedOffline.activeCompanionTabId
+        : state.activeCompanionTabId;
+      const nextRightPaneTabByLane = resolvedOffline
+        ? { ...state.rightPaneTabByLane, terminal: resolvedOffline.rightPaneTab }
         : { ...state.rightPaneTabByLane, terminal: 'terminal' as const };
       const nextConversation = sessionId !== undefined ? sessionId : state.conversationSessionId;
       if (
@@ -466,8 +492,10 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
         && state.activeLane === 'terminal'
         && state.hasExplicitLane
         && state.terminalOpen === nextTerminalOpen
+        && !state.rightPaneMaximized
         && state.terminalOpenByLane.terminal === nextTerminalOpenByLane.terminal
         && state.rightPaneTab === nextRightPaneTab
+        && state.activeCompanionTabId === nextActiveCompanionTabId
         && state.rightPaneTabByLane.terminal === nextRightPaneTabByLane.terminal
         && state.targetSessionId === nextTarget
         && state.conversationSessionId === nextConversation
@@ -480,8 +508,10 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
         activeLane: 'terminal',
         hasExplicitLane: true,
         terminalOpen: nextTerminalOpen,
+        rightPaneMaximized: false,
         terminalOpenByLane: nextTerminalOpenByLane,
         rightPaneTab: nextRightPaneTab,
+        activeCompanionTabId: nextActiveCompanionTabId,
         rightPaneTabByLane: nextRightPaneTabByLane,
         targetSessionId: nextTarget,
         ...(sessionId !== undefined ? { conversationSessionId: sessionId } : {}),
@@ -510,6 +540,7 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
         activeLane: lane,
         hasExplicitLane: true,
         terminalOpen: state.terminalOpenByLane[lane],
+        rightPaneMaximized: false,
         rightPaneTab: resolved.rightPaneTab,
         activeCompanionTabId: resolved.activeCompanionTabId,
       };
@@ -1102,6 +1133,7 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
       hasExplicitLane: true,
       targetSessionId: sessionId,
       terminalOpen: true,
+      rightPaneMaximized: false,
       terminalOpenByLane: { ...prev.terminalOpenByLane, terminal: true },
       rightPaneTab: 'terminal',
       rightPaneTabByLane: { ...prev.rightPaneTabByLane, terminal: 'terminal' },
@@ -1110,7 +1142,14 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
     return true;
   },
 
-  setConversation: (conversationSessionId) => set({ conversationSessionId }),
+  setConversation: (conversationSessionId) => set((state) => (
+    state.conversationSessionId === conversationSessionId
+      ? state
+      : {
+          conversationSessionId,
+          ...(state.rightPaneMaximized ? { rightPaneMaximized: false } : {}),
+        }
+  )),
 
   setSplit: (value) => {
     if (!Number.isFinite(value)) return;
@@ -1134,6 +1173,12 @@ onLocalStateHydrated(() => {
       rightPaneTab: state.rightPaneTabByLane[lane],
     } : {}),
   }));
+});
+
+useAppStore.subscribe((state, previous) => {
+  if (previous.showFocusMode && !state.showFocusMode && useFocusStore.getState().enabled) {
+    useFocusStore.getState().leave();
+  }
 });
 
 // 1. Follow the replacement of the selected connection, including while Focus

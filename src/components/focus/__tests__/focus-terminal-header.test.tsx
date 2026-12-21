@@ -71,6 +71,8 @@ describe('FocusTerminalHeader', () => {
 
     const prodTab = screen.getByRole('tab', { name: 'prod-1' });
     const zshTab = screen.getByRole('tab', { name: 'zsh' });
+    const header = document.querySelector('[data-slot="focus-terminal-header"]');
+    expect(header).toHaveClass('px-1');
     const prodTabItem = prodTab.closest('[data-slot="focus-right-tab-item"]');
     const zshTabItem = zshTab.closest('[data-slot="focus-right-tab-item"]');
     const addButton = screen.getByRole('button', { name: t('focus.rightPane.addTab') });
@@ -368,5 +370,34 @@ describe('FocusTerminalHeader', () => {
     });
     const previewTabAfter = screen.getByRole('tab', { name: 'b.ts' });
     expect(previewTabAfter).toBe(previewTabBefore);
+  });
+
+  it('shows the sidebar toggle in the right-pane header when maximized and keeps tablist keyboard focusable without an active tab', () => {
+    useFocusStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'project',
+      sidebarOpen: true,
+      terminalOpen: true,
+      rightPaneMaximized: true,
+      rightPaneTab: 'file',
+      companionTabs: [{ id: FOCUS_CHANGES_TAB_ID, kind: 'changes' }],
+      activeCompanionTabId: null,
+      rightPaneTabOrder: [FOCUS_CHANGES_TAB_ID],
+    });
+
+    render(
+      <TooltipProvider>
+        <FocusTerminalHeader />
+      </TooltipProvider>,
+    );
+
+    const sidebarToggle = screen.getByRole('button', { name: t('focus.collapseSidebar') });
+    fireEvent.click(sidebarToggle);
+    expect(useFocusStore.getState().sidebarOpen).toBe(false);
+
+    // Even if rightPaneTab momentarily has no matching active tab, the first tab remains reachable via Tab.
+    const firstTab = screen.getByRole('tab', { name: t('focus.rightPane.changesTab') });
+    expect(firstTab).toHaveAttribute('tabindex', '0');
   });
 });

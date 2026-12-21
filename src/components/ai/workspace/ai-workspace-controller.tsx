@@ -191,6 +191,9 @@ export function AiWorkspaceController({
     const myScope = focusMode ? 'focus' : scope;
     if (pendingNewSessionScope === myScope) {
       useAiPanelStore.getState().consumePendingNewSession(myScope);
+      if (focusMode && useFocusStore.getState().rightPaneMaximized) {
+        useFocusStore.getState().setRightPaneMaximized(false);
+      }
       controller.newSession();
     }
   }, [active, controller.newSession, focusMode, pendingNewSessionScope, scope]);
@@ -200,6 +203,9 @@ export function AiWorkspaceController({
     const handleNewSession = (event: Event): void => {
       const targetScope = (event as CustomEvent<{ scope?: string }>).detail?.scope;
       if (targetScope && targetScope !== myScope) return;
+      if (focusMode && useFocusStore.getState().rightPaneMaximized) {
+        useFocusStore.getState().setRightPaneMaximized(false);
+      }
       controller.newSession();
     };
     document.addEventListener('shellspan:new-ai-session', handleNewSession);

@@ -309,6 +309,7 @@ describe('FocusChangesPanel & Focus mode diff integration', () => {
     expect(focusGutter).toHaveClass('flex');
     expect(focusGutter).not.toHaveClass('hidden');
     expect(sidebarGutter).not.toHaveAttribute('data-right-maximized');
+    expect(document.querySelector('[data-slot="focus-right-surface"]')).toHaveClass('mx-1', 'mb-1', 'rounded-lg');
 
     fireEvent.click(screen.getByRole('button', { name: t('focus.maximizeRightPane') }));
     expect(document.querySelector('[data-slot="focus-layout"]')).toHaveAttribute('data-right-maximized', 'true');

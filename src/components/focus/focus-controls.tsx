@@ -13,9 +13,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 
 export interface FocusControlsProps {
   readonly variant?: 'sidebar' | 'agent' | 'terminal';
+  readonly className?: string;
 }
 
-export function FocusControls({ variant = 'terminal' }: FocusControlsProps): React.ReactNode {
+export function FocusControls({ variant = 'terminal', className }: FocusControlsProps): React.ReactNode {
   const { t } = useI18n();
   const {
     enabled,
@@ -57,6 +58,7 @@ export function FocusControls({ variant = 'terminal' }: FocusControlsProps): Rea
               data-slot="focus-sidebar-toggle"
               aria-label={t(sidebarOpen ? 'focus.collapseSidebar' : 'focus.expandSidebar')}
               aria-expanded={sidebarOpen}
+              className={className}
               onClick={toggleSidebar}
             />
           )}

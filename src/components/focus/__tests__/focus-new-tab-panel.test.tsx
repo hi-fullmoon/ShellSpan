@@ -196,10 +196,67 @@ describe('FocusNewTabPanel', () => {
 
     fireEvent.click(screen.getByText('Run frontend review checks'));
     expect(openSession).toHaveBeenCalledTimes(1);
+    expect(useFocusStore.getState().companionTabs.some((tab) => tab.id === FOCUS_LAUNCHER_TAB_ID)).toBe(false);
 
+    useFocusStore.getState().openLauncherTab();
     fireEvent.click(screen.getByText('prod-web'));
     expect(useFocusStore.getState().rightPaneTab).toBe('terminal');
     expect(useTerminalStore.getState().activeSessionId).toBe('term-1');
+  });
+
+  it('aligns terminal target, exits maximize, and closes launcher when selecting a running terminal AI task', () => {
+    useTerminalStore.getState().addSession({
+      sessionId: 'term-9',
+      title: 'db-prod',
+      host: '10.0.0.9',
+      port: 22,
+      username: 'ops',
+    });
+    useTerminalStore.getState().setStatus('term-9', { sessionId: 'term-9', status: 'connected' });
+    useFocusStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'project',
+      terminalOpen: true,
+      rightPaneMaximized: true,
+      rightPaneTab: 'launcher',
+      companionTabs: [{ id: FOCUS_LAUNCHER_TAB_ID, kind: 'launcher' }],
+      activeCompanionTabId: FOCUS_LAUNCHER_TAB_ID,
+      rightPaneTabOrder: [FOCUS_LAUNCHER_TAB_ID, 'terminal:term-9'],
+      targetSessionId: null,
+    });
+
+    const openSession = vi.fn();
+    const terminalBridge = createSidebarBridge({
+      sessions: [
+        {
+          id: 'focus-agent-term-9-1',
+          title: 'Inspect postgres locks',
+          status: 'waiting',
+          archived: false,
+          createdAt: '2026-12-21T10:00:00.000Z',
+          updatedAt: '2026-12-21T10:05:00.000Z',
+          targetId: 'terminal-term-9',
+          scopeKey: 'terminal-login:["ops","10.0.0.9",22]',
+        } as never,
+      ],
+      openSession,
+    });
+
+    render(
+      <TooltipProvider>
+        <FocusNewTabPanel terminalBridge={terminalBridge} />
+      </TooltipProvider>,
+    );
+
+    fireEvent.click(screen.getByText('Inspect postgres locks'));
+
+    const state = useFocusStore.getState();
+    expect(openSession).toHaveBeenCalledTimes(1);
+    expect(state.activeLane).toBe('terminal');
+    expect(state.targetSessionId).toBe('term-9');
+    expect(state.rightPaneMaximized).toBe(false);
+    expect(state.companionTabs.some((tab) => tab.id === FOCUS_LAUNCHER_TAB_ID)).toBe(false);
   });
 
   it('preserves shared input-group slot and compact search framing to avoid nested focus outlines', () => {
@@ -213,8 +270,21 @@ describe('FocusNewTabPanel', () => {
     const searchGroup = searchInput.closest('[data-slot="input-group"]');
 
     expect(searchGroup).not.toBeNull();
-    expect(searchGroup).toHaveClass('focus-launcher-search', 'h-9', 'rounded-lg');
+    expect(searchGroup).toHaveClass('focus-launcher-search', 'h-8', 'rounded-lg');
     expect(searchInput).toHaveAttribute('data-slot', 'input-group-control');
     expect(searchInput).toHaveClass('h-full', 'pl-1');
+
+    const container = searchGroup?.parentElement;
+    expect(container).toHaveClass('gap-3', 'p-3');
+
+    const items = document.querySelectorAll('[data-slot="focus-launcher-item"]');
+    expect(items.length).toBeGreaterThan(0);
+    for (const item of items) {
+      expect(item).toHaveClass('h-7', 'px-2', 'text-xs');
+      const leading = item.firstElementChild;
+      expect(leading).toHaveClass('items-center', 'gap-1');
+      expect(leading?.firstElementChild).toHaveClass('inline-flex', 'h-4', 'min-w-4', 'items-center', 'justify-center');
+      expect(leading?.children[1]).toHaveClass('focus-launcher-text-trim');
+    }
   });
 });

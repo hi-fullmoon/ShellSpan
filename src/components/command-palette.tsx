@@ -127,6 +127,7 @@ interface BuildCommandPaletteItemsOptions {
   changeTerminalRecording?: (sessionId: string, format?: TerminalRecordingFormat) => void | Promise<void>;
   recordingBusy?: boolean;
   focusEnabled?: boolean;
+  showFocusMode?: boolean;
   toggleAiPanel?: () => void;
   newAiSession?: () => void;
   toggleFocusMode?: () => void;
@@ -192,6 +193,7 @@ export function buildCommandPaletteItems({
   changeTerminalRecording,
   recordingBusy,
   focusEnabled = false,
+  showFocusMode = true,
   toggleAiPanel,
   newAiSession,
   toggleFocusMode,
@@ -235,8 +237,11 @@ export function buildCommandPaletteItems({
           const focus = useFocusStore.getState();
           const section = useAppStore.getState().activeSection === 'terminal' ? 'terminal' : 'workbench';
           if (focus.enabled) {
-            focus.leave();
-            useAiPanelStore.getState().setOpen(true, section);
+            const nextOpen = !focus.terminalOpen;
+            focus.setRightPaneOpen(nextOpen);
+            if (!nextOpen) {
+              requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
+            }
           } else {
             useAiPanelStore.getState().toggleOpen(section);
           }
@@ -261,7 +266,10 @@ export function buildCommandPaletteItems({
         }
       },
     },
-    {
+  );
+
+  if (showFocusMode || focusEnabled) {
+    navigation.push({
       id: 'ai-toggle-focus',
       group: 'navigation',
       label: label(focusEnabled ? 'commandPalette.action.exitFocusMode' : 'commandPalette.action.enterFocusMode'),
@@ -273,11 +281,11 @@ export function buildCommandPaletteItems({
         } else {
           const focus = useFocusStore.getState();
           if (focus.enabled) focus.leave();
-          else focus.enter();
+          else if (showFocusMode) focus.enter();
         }
       },
-    },
-  );
+    });
+  }
 
   const activeTerminal = terminalSessions.find((session) => session.sessionId === activeTerminalSessionId);
   if (activeTerminal && !activeTerminal.pendingConnection) {
@@ -513,6 +521,7 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
     ? getShortcutKeys(commandPaletteShortcut, platform).join(' ')
     : '';
   const activeSection = useAppStore((state) => state.activeSection);
+  const showFocusMode = useAppStore((state) => state.showFocusMode);
   const focusEnabled = useFocusStore((state) => state.enabled);
   const profiles = useProfileStore((state) => state.profiles);
   const terminalSessions = useTerminalStore((state) => state.sessions);
@@ -637,18 +646,24 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
       },
       recordingBusy,
       focusEnabled,
+      showFocusMode,
       toggleAiPanel: () => {
         const focus = useFocusStore.getState();
         const section = activeSection === 'terminal' ? 'terminal' : 'workbench';
         if (focus.enabled) {
-          focus.leave();
-          if (activeSection !== 'terminal' && activeSection !== 'workbench') {
-            dispatchAppAction(
-              { type: 'navigateSection', section },
-              { source: 'palette' },
-            );
+          const nextOpen = !focus.terminalOpen;
+          focus.setRightPaneOpen(nextOpen);
+          if (nextOpen) {
+            const updatedFocus = useFocusStore.getState();
+            if (updatedFocus.rightPaneTab === 'terminal') {
+              const targetId = useTerminalStore.getState().activeSessionId ?? updatedFocus.targetSessionId;
+              if (targetId) {
+                requestAnimationFrame(() => terminalRegistry.get(targetId)?.focus());
+              }
+            }
+          } else {
+            requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
           }
-          useAiPanelStore.getState().setOpen(true, section);
           return;
         }
         if (activeSection !== 'terminal' && activeSection !== 'workbench') {
@@ -679,7 +694,7 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
       toggleFocusMode: () => {
         const focus = useFocusStore.getState();
         if (focus.enabled) focus.leave();
-        else focus.enter();
+        else if (useAppStore.getState().showFocusMode) focus.enter();
       },
     }),
     [
@@ -691,6 +706,7 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
       recordingBusy,
       sftpConnections,
       showError,
+      showFocusMode,
       t,
       terminalSessions,
       activeTerminalSessionId,

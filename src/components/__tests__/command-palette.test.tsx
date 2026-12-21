@@ -492,6 +492,19 @@ describe('CommandPalette', () => {
     const exitFocusItems = buildCommandPaletteItems(buildOptions({ focusEnabled: true }));
     expect(exitFocusItems.find((item) => item.id === 'ai-toggle-focus')?.label)
       .toBe('commandPalette.action.exitFocusMode');
+
+    const hiddenFocusItems = buildCommandPaletteItems(buildOptions({
+      focusEnabled: false,
+      showFocusMode: false,
+    }));
+    expect(hiddenFocusItems.find((item) => item.id === 'ai-toggle-focus')).toBeUndefined();
+
+    const escapeFocusItems = buildCommandPaletteItems(buildOptions({
+      focusEnabled: true,
+      showFocusMode: false,
+    }));
+    expect(escapeFocusItems.find((item) => item.id === 'ai-toggle-focus')?.label)
+      .toBe('commandPalette.action.exitFocusMode');
   });
 
   it('opens the AI panel and queues a scoped new session request from the rendered CommandPalette', async () => {
@@ -512,12 +525,21 @@ describe('CommandPalette', () => {
     });
   });
 
-  it('leaves Focus mode and opens the AI panel when toggling AI panel in Focus mode', async () => {
+  it('stays in Focus mode and toggles the companion right pane when toggling AI panel in Focus mode', async () => {
     useAiPanelStore.setState({
       panelOpenBySection: { workbench: false, terminal: false },
       pendingNewSessionScope: null,
     });
-    useFocusStore.setState({ enabled: true });
+    useFocusStore.setState({
+      enabled: true,
+      activeLane: 'project',
+      terminalOpen: true,
+      terminalOpenByLane: { project: true, terminal: true },
+      rightPaneTab: 'changes',
+      rightPaneTabByLane: { project: 'changes', terminal: 'terminal' },
+      companionTabs: [{ id: 'changes', kind: 'changes' }],
+      activeCompanionTabId: 'changes',
+    });
 
     render(<CommandPalette defaultOpen />);
     const input = screen.getByRole('textbox');
@@ -525,8 +547,11 @@ describe('CommandPalette', () => {
     fireEvent.click(screen.getByText('Toggle AI assistant panel'));
 
     await waitFor(() => {
-      expect(useFocusStore.getState().enabled).toBe(false);
-      expect(useAiPanelStore.getState().panelOpenBySection.workbench).toBe(true);
+      expect(useFocusStore.getState().enabled).toBe(true);
+      expect(useFocusStore.getState().terminalOpen).toBe(false);
     });
+
+    useFocusStore.getState().setRightPaneOpen(true);
+    expect(useFocusStore.getState().rightPaneTab).toBe('changes');
   });
 });

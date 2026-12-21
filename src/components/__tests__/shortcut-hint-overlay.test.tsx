@@ -10,7 +10,7 @@ vi.mock('@/hooks/usePlatform', () => ({
   usePlatform: () => mockPlatform.current,
 }));
 
-import { ShortcutHintOverlay } from '../shortcut-hint-overlay';
+import { isActionAvailableInContext, ShortcutHintOverlay } from '../shortcut-hint-overlay';
 import {
   handleTerminalLeaderKeydown,
   resetTerminalLeader,
@@ -331,5 +331,14 @@ describe('ShortcutHintOverlay', () => {
     expect(split).toHaveBeenCalledTimes(2);
 
     document.removeEventListener('shellspan:split-terminal-pane', split);
+  });
+
+  it('gates Focus Mode terminal actions by right-pane open state and terminal tab visibility', () => {
+    expect(isActionAvailableInContext('closeTerminalTab', 'terminal', true, true, false, true)).toBe(true);
+    expect(isActionAvailableInContext('closeTerminalTab', 'terminal', true, true, false, false)).toBe(false);
+    expect(isActionAvailableInContext('terminalClearScreen', 'terminal', true, true, true, true)).toBe(true);
+    expect(isActionAvailableInContext('terminalClearScreen', 'terminal', true, true, false, true)).toBe(false);
+    expect(isActionAvailableInContext('terminalSendToAi', 'terminal', true, true, true, true)).toBe(true);
+    expect(isActionAvailableInContext('terminalSendToAi', 'terminal', true, true, false, true)).toBe(false);
   });
 });

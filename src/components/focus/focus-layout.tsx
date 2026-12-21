@@ -323,7 +323,7 @@ export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
                 data-slot="focus-right-surface"
                 className={cn(
                   'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
-                  enabled && 'mx-1.5 mb-1.5 rounded-xl border border-app-border/60 bg-card shadow-2xs',
+                  enabled && 'mx-1 mb-1 rounded-lg border border-app-border/60 bg-card shadow-2xs',
                 )}
               >
                 {showingChangesTab && (

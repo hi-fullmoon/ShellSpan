@@ -24,7 +24,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { sessionStatusDotClass } from '@/components/terminal/terminal-tab-bar';
 import { useI18n } from '@/hooks/useI18n';
-import { terminalLoginLabel } from '@/lib/ai/terminal-login-scope';
+import { terminalLoginLabel, terminalLoginScopeKey } from '@/lib/ai/terminal-login-scope';
 import { invokePickLocalFiles, isTauriRuntime } from '@/lib/ipc/tauri';
 import type { AiSessionSummary } from '@/lib/ai/session-adapter';
 import { cn } from '@/lib/utils';
@@ -89,7 +89,6 @@ export function FocusNewTabPanel({
   const activateTerminalTab = useFocusStore((state) => state.activateTerminalTab);
   const closeCompanionTab = useFocusStore((state) => state.closeCompanionTab);
   const setTerminalOpen = useFocusStore((state) => state.setTerminalOpen);
-  const setActiveLane = useFocusStore((state) => state.setActiveLane);
   const recentFilePaths = useFocusStore((state) => state.recentFilePaths);
   const sessions = useTerminalStore((state) => state.sessions);
 
@@ -171,9 +170,21 @@ export function FocusNewTabPanel({
     bridge: AiSidebarBridge,
     summary: AiSessionSummary,
   ) => {
-    setActiveLane(lane);
+    const focus = useFocusStore.getState();
+    if (lane === 'terminal') {
+      const connected = useTerminalStore.getState().sessions.filter((item) => item.status === 'connected');
+      const directId = summary.targetId?.startsWith('terminal-')
+        ? summary.targetId.slice('terminal-'.length)
+        : null;
+      const matched = (directId ? connected.find((item) => item.sessionId === directId) : undefined)
+        ?? connected.find((item) => terminalLoginScopeKey(item) === summary.scopeKey);
+      focus.enterForTerminal(matched?.sessionId ?? null, summary.id);
+    } else {
+      focus.enterForProject(undefined, summary.id);
+    }
+    focus.closeCompanionTab(FOCUS_LAUNCHER_TAB_ID);
     bridge.openSession(summary);
-  }, [setActiveLane]);
+  }, []);
 
   const activeAgentTasks = useMemo(() => {
     const items: Array<{
@@ -206,10 +217,10 @@ export function FocusNewTabPanel({
         id: 'action:changes',
         group: 'action',
         label: t('focus.rightPane.addChanges'),
-        icon: <FileDiffIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />,
+        icon: <FileDiffIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />,
         badge: changedFileCount > 0 ? (
-          <span className="rounded-full bg-muted px-1.5 text-[11px] leading-4 font-medium tabular-nums text-muted-foreground">
-            {changedFileCount}
+          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-foreground/[0.06] px-1.5 text-[11px] leading-none font-medium tabular-nums text-muted-foreground dark:bg-foreground/[0.09]">
+            <span className="focus-launcher-text-trim">{changedFileCount}</span>
           </span>
         ) : undefined,
         onSelect: () => openChangesPane(),
@@ -218,7 +229,7 @@ export function FocusNewTabPanel({
         id: 'action:open-file',
         group: 'action',
         label: t('focus.rightPane.addFilePreview'),
-        icon: <FileTextIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />,
+        icon: <FileTextIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />,
         disabled: !canPickLocalFiles,
         onSelect: () => {
           void handlePickFiles();
@@ -228,7 +239,7 @@ export function FocusNewTabPanel({
         id: 'action:new-terminal',
         group: 'action',
         label: t('focus.rightPane.addTerminal'),
-        icon: <SquareTerminalIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />,
+        icon: <SquareTerminalIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />,
         onSelect: handleNewTerminal,
       },
     ] satisfies LauncherRow[]).filter((row) => matchesQuery(row.label));
@@ -308,7 +319,7 @@ export function FocusNewTabPanel({
         subtitle: identity !== session.title ? identity : undefined,
         icon: (
           <span className="relative inline-flex shrink-0 items-center">
-            <SquareTerminalIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+            <SquareTerminalIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
             <span
               aria-hidden="true"
               className={cn(
@@ -331,11 +342,13 @@ export function FocusNewTabPanel({
         group: 'task' as const,
         label: title,
         icon: isWaiting
-          ? <PauseCircleIcon aria-hidden="true" className="size-4 shrink-0 text-amber-500" />
-          : <LoaderCircleIcon aria-hidden="true" className="size-4 shrink-0 animate-spin text-muted-foreground" />,
+          ? <PauseCircleIcon aria-hidden="true" className="size-3.5 shrink-0 text-amber-500" />
+          : <LoaderCircleIcon aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-muted-foreground" />,
         badge: (
-          <span className="rounded-full bg-muted px-1.5 text-[11px] leading-4 text-muted-foreground">
-            {t(isWaiting ? 'focus.launcher.taskWaiting' : 'focus.launcher.taskRunning')}
+          <span className="inline-flex h-4 items-center justify-center rounded-full bg-foreground/[0.06] px-1.5 text-[11px] leading-none text-muted-foreground dark:bg-foreground/[0.09]">
+            <span className="focus-launcher-text-trim">
+              {t(isWaiting ? 'focus.launcher.taskWaiting' : 'focus.launcher.taskRunning')}
+            </span>
           </span>
         ),
         onSelect: () => openSessionTask(lane, bridge, summary),
@@ -450,7 +463,7 @@ export function FocusNewTabPanel({
               if (!row.disabled) row.onSelect();
             }}
             className={cn(
-              'flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 text-left text-[13px] transition-colors outline-none',
+              'flex h-7 w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2 text-left text-xs transition-colors outline-none',
               isHighlighted
                 ? 'bg-muted/85 text-foreground'
                 : 'text-foreground/90 hover:bg-muted/60',
@@ -458,15 +471,17 @@ export function FocusNewTabPanel({
             )}
           >
             <span className="flex min-w-0 flex-1 items-center gap-1">
-              {row.icon}
-              <span className="min-w-0 truncate font-medium">{row.label}</span>
+              <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center">
+                {row.icon}
+              </span>
+              <span className="focus-launcher-text-trim min-w-0 truncate leading-4 font-medium">{row.label}</span>
               {row.subtitle && (
-                <span className="ml-1 min-w-0 truncate text-xs text-muted-foreground">
+                <span className="focus-launcher-text-trim ml-1 min-w-0 truncate text-[11px] leading-4 text-muted-foreground">
                   {row.subtitle}
                 </span>
               )}
             </span>
-            {row.badge && <span className="shrink-0">{row.badge}</span>}
+            {row.badge && <span className="inline-flex shrink-0 items-center">{row.badge}</span>}
           </button>
         );
       })}
@@ -480,19 +495,19 @@ export function FocusNewTabPanel({
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card"
     >
       <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto flex w-full max-w-[540px] flex-col gap-5 px-5 py-7">
+        <div className="mx-auto flex w-full max-w-[540px] flex-col gap-3 p-3">
           <InputGroup
             variant="transparent"
-            className="focus-launcher-search h-9 rounded-lg has-[>[data-align=inline-start]]:[&>input]:pl-1"
+            className="focus-launcher-search h-8 rounded-lg has-[>[data-align=inline-start]]:[&>input]:pl-1"
           >
             <InputGroupAddon
               align="inline-start"
-              className="py-0 pr-0 pl-2.5 text-muted-foreground/80 transition-colors group-focus-within/input-group:text-muted-foreground"
+              className="py-0 pr-0 pl-2 text-muted-foreground/80 transition-colors group-focus-within/input-group:text-muted-foreground"
             >
               {searchingFiles ? (
-                <LoaderCircleIcon aria-hidden="true" className="size-4 animate-spin" />
+                <LoaderCircleIcon aria-hidden="true" className="size-3.5 animate-spin" />
               ) : (
-                <SearchIcon aria-hidden="true" className="size-4" />
+                <SearchIcon aria-hidden="true" className="size-3.5" />
               )}
             </InputGroupAddon>
             <InputGroupInput
@@ -503,10 +518,10 @@ export function FocusNewTabPanel({
               onKeyDown={handleInputKeyDown}
               placeholder={t('focus.launcher.searchPlaceholder')}
               aria-label={t('focus.launcher.searchLabel')}
-              className="focus-sidebar-search-input h-full min-w-0 py-0 pr-2.5 pl-1 text-[13px] placeholder:text-muted-foreground/65"
+              className="focus-sidebar-search-input h-full min-w-0 py-0 pr-2 pl-1 text-xs placeholder:text-muted-foreground/65"
             />
             {query && (
-              <InputGroupAddon align="inline-end" className="py-0 pr-1.5 pl-0">
+              <InputGroupAddon align="inline-end" className="py-0 pr-1 pl-0">
                 <Tooltip>
                   <TooltipTrigger
                     render={(
@@ -531,11 +546,11 @@ export function FocusNewTabPanel({
           </InputGroup>
 
           {sections.workspaceRows.length > 0 && (
-            <div data-slot="focus-launcher-workspace-files" className="flex flex-col gap-1.5">
-              <div className="flex items-center gap-1.5 px-2.5 text-xs font-medium text-muted-foreground">
+            <div data-slot="focus-launcher-workspace-files" className="flex flex-col gap-1">
+              <div className="flex items-center gap-1.5 px-2 text-[11px] font-medium text-muted-foreground">
                 <span>{t('focus.launcher.workspaceFiles')}</span>
-                <span className="rounded-full bg-muted px-1.5 text-[11px] leading-4 tabular-nums">
-                  {sections.workspaceRows.length}
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-foreground/[0.06] px-1.5 text-[11px] leading-none tabular-nums dark:bg-foreground/[0.09]">
+                  <span className="focus-launcher-text-trim">{sections.workspaceRows.length}</span>
                 </span>
               </div>
               {renderRows(sections.workspaceRows)}
@@ -549,11 +564,11 @@ export function FocusNewTabPanel({
           )}
 
           {sections.modifiedRows.length > 0 && (
-            <div data-slot="focus-launcher-modified-files" className="flex flex-col gap-1.5">
-              <div className="flex items-center gap-1.5 px-2.5 text-xs font-medium text-muted-foreground">
+            <div data-slot="focus-launcher-modified-files" className="flex flex-col gap-1">
+              <div className="flex items-center gap-1.5 px-2 text-[11px] font-medium text-muted-foreground">
                 <span>{t('focus.launcher.modifiedFiles')}</span>
-                <span className="rounded-full bg-muted px-1.5 text-[11px] leading-4 tabular-nums">
-                  {sections.modifiedRows.length}
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-foreground/[0.06] px-1.5 text-[11px] leading-none tabular-nums dark:bg-foreground/[0.09]">
+                  <span className="focus-launcher-text-trim">{sections.modifiedRows.length}</span>
                 </span>
               </div>
               {renderRows(sections.modifiedRows)}
@@ -561,11 +576,11 @@ export function FocusNewTabPanel({
           )}
 
           {sections.recentRows.length > 0 && (
-            <div data-slot="focus-launcher-recent-files" className="flex flex-col gap-1.5">
-              <div className="flex items-center gap-1.5 px-2.5 text-xs font-medium text-muted-foreground">
+            <div data-slot="focus-launcher-recent-files" className="flex flex-col gap-1">
+              <div className="flex items-center gap-1.5 px-2 text-[11px] font-medium text-muted-foreground">
                 <span>{t('focus.launcher.recentFiles')}</span>
-                <span className="rounded-full bg-muted px-1.5 text-[11px] leading-4 tabular-nums">
-                  {sections.recentRows.length}
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-foreground/[0.06] px-1.5 text-[11px] leading-none tabular-nums dark:bg-foreground/[0.09]">
+                  <span className="focus-launcher-text-trim">{sections.recentRows.length}</span>
                 </span>
               </div>
               {renderRows(sections.recentRows)}
@@ -573,11 +588,11 @@ export function FocusNewTabPanel({
           )}
 
           {sections.backgroundRows.length > 0 && (
-            <div data-slot="focus-launcher-background-tasks" className="flex flex-col gap-1.5">
-              <div className="flex items-center gap-1.5 px-2.5 text-xs font-medium text-muted-foreground">
+            <div data-slot="focus-launcher-background-tasks" className="flex flex-col gap-1">
+              <div className="flex items-center gap-1.5 px-2 text-[11px] font-medium text-muted-foreground">
                 <span>{t('focus.launcher.backgroundTasks')}</span>
-                <span className="rounded-full bg-muted px-1.5 text-[11px] leading-4 tabular-nums">
-                  {sections.backgroundRows.length}
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-foreground/[0.06] px-1.5 text-[11px] leading-none tabular-nums dark:bg-foreground/[0.09]">
+                  <span className="focus-launcher-text-trim">{sections.backgroundRows.length}</span>
                 </span>
               </div>
               {renderRows(sections.backgroundRows)}
@@ -585,7 +600,7 @@ export function FocusNewTabPanel({
           )}
 
           {flatRows.length === 0 && !searchingFiles && (
-            <p className="px-2.5 py-6 text-center text-xs text-muted-foreground">
+            <p className="px-2 py-5 text-center text-xs text-muted-foreground">
               {t('focus.launcher.emptyResults')}
             </p>
           )}

@@ -70,6 +70,7 @@ export function FocusTerminalHeader({
 }: FocusTerminalHeaderProps = {}): ReactNode {
   const { t } = useI18n();
   const enabled = useFocusStore((state) => state.enabled);
+  const rightPaneMaximized = useFocusStore((state) => state.rightPaneMaximized);
   const rightPaneTab = useFocusStore((state) => state.rightPaneTab);
   const companionTabs = useFocusStore((state) => state.companionTabs);
   const activeCompanionTabId = useFocusStore((state) => state.activeCompanionTabId);
@@ -236,9 +237,15 @@ export function FocusTerminalHeader({
     <header
       data-slot="focus-terminal-header"
       data-right-tab={rightPaneTab}
-      className="flex h-10 min-h-10 min-w-0 shrink-0 items-center gap-1 bg-transparent px-2"
+      className="flex h-10 min-h-10 min-w-0 shrink-0 items-center gap-1 bg-transparent px-1"
     >
       <div className="flex min-w-0 flex-1 items-center gap-1">
+        {rightPaneMaximized && (
+          <FocusControls
+            variant="sidebar"
+            className="text-muted-foreground hover:text-foreground"
+          />
+        )}
         <div
           ref={scrollRef}
           role="tablist"
@@ -337,7 +344,7 @@ export function FocusTerminalHeader({
                         type="button"
                         role="tab"
                         aria-selected={item.active}
-                        tabIndex={item.active ? 0 : -1}
+                        tabIndex={item.active || (activeTabKey === null && index === 0) ? 0 : -1}
                         data-slot={slotName}
                         data-active={item.active || undefined}
                         data-preview={isPreviewFile || undefined}

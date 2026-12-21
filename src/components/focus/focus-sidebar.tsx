@@ -21,6 +21,7 @@ import {
   EllipsisIcon,
   FolderIcon,
   FolderOpenIcon,
+  FolderPlusIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -274,7 +275,7 @@ function SidebarSessionRow({
       >
         <span className="inline-flex size-3.5 shrink-0 items-center justify-center" aria-hidden="true">
           <span
-            className="ai-session-row-status size-[7px]"
+            className="ai-session-row-status relative size-1.5 shrink-0"
             data-state={summary.status}
           />
         </span>
@@ -406,7 +407,6 @@ interface ProjectGroupItem {
 interface SortableProjectGroupProps {
   readonly group: ProjectGroupItem;
   readonly draggable: boolean;
-  readonly isSelectedDraft: boolean;
   readonly hasHiddenActiveSession: boolean;
   readonly onToggleOrStart: () => void;
   readonly onTogglePin: () => void;
@@ -418,7 +418,6 @@ interface SortableProjectGroupProps {
 function SortableProjectGroup({
   group,
   draggable,
-  isSelectedDraft,
   hasHiddenActiveSession,
   onToggleOrStart,
   onTogglePin,
@@ -444,8 +443,7 @@ function SortableProjectGroup({
     : undefined;
   const hasSessions = group.sessions.length > 0;
   const visuallyExpanded = hasSessions && !group.collapsed;
-  const isHighlighted = isSelectedDraft || hasHiddenActiveSession;
-  const iconToneClass = isHighlighted ? 'text-app-tab-accent/80' : 'text-muted-foreground';
+  const iconToneClass = 'text-muted-foreground';
 
   return (
     <div
@@ -462,12 +460,7 @@ function SortableProjectGroup({
       data-has-active-session={hasHiddenActiveSession || undefined}
     >
       <div
-        className={cn(
-          'focus-sidebar-folder-row flex h-7 min-w-0 items-center rounded-lg pr-1 transition-colors hover:bg-accent focus-within:bg-accent has-[[data-popup-open]]:bg-accent',
-          isSelectedDraft
-            ? 'bg-app-tab-active text-app-tab-accent'
-            : hasHiddenActiveSession && 'bg-app-tab-active/60 text-app-tab-accent',
-        )}
+        className="focus-sidebar-folder-row flex h-7 min-w-0 items-center rounded-lg pr-1 transition-colors hover:bg-accent has-[[data-popup-open]]:bg-accent"
       >
         <Tooltip disableHoverablePopup disabled={isDragging}>
           <TooltipTrigger
@@ -498,7 +491,7 @@ function SortableProjectGroup({
               : <FolderIcon data-slot="focus-project-folder-icon" data-state="collapsed" className={cn('size-3.5 shrink-0', iconToneClass)} aria-hidden="true" />}
             <span className="min-w-0 flex-1 truncate">{group.name}</span>
             {group.pinned && (
-              <PinIcon className={cn('size-3 shrink-0', isHighlighted ? 'text-app-tab-accent/70' : 'text-muted-foreground/70')} aria-hidden="true" />
+              <PinIcon className="size-3 shrink-0 text-muted-foreground/70" aria-hidden="true" />
             )}
           </TooltipTrigger>
           <TooltipContent side="top" align="start" className="pointer-events-none max-w-72 break-all">
@@ -658,9 +651,6 @@ export function FocusSidebar({
   const terminalSessions = terminalBridge?.sessions ?? [];
   const activeProjectSessionId = activeLane === 'project' ? (projectBridge?.activeSessionId ?? null) : null;
   const activeTerminalSessionId = activeLane === 'terminal' ? (terminalBridge?.activeSessionId ?? null) : null;
-  const generalSelectedDraft = activeLane === 'project'
-    && selectedRoot === null
-    && activeProjectSessionId === null;
 
   const topLevelProjectSessions = useMemo(
     () => projectSessions.filter((summary) => (
@@ -988,12 +978,17 @@ export function FocusSidebar({
 
   const handleOpenProjectSession = (summary: AiSessionSummary): void => {
     setExplicitGeneralDraft(false);
-    if (activeLane === 'project' && summary.id === activeProjectSessionId) return;
     const focus = useFocusStore.getState();
+    if (activeLane === 'project' && summary.id === activeProjectSessionId) {
+      if (focus.rightPaneMaximized) focus.setRightPaneMaximized(false);
+      return;
+    }
     if (!focus.enabled) {
       focus.enterForProject(undefined, summary.id);
     } else if (focus.activeLane !== 'project') {
       focus.setActiveLane('project');
+    } else if (focus.rightPaneMaximized) {
+      focus.setRightPaneMaximized(false);
     }
     projectBridge?.openSession(summary);
   };
@@ -1005,10 +1000,15 @@ export function FocusSidebar({
   };
 
   const handleOpenTerminalSession = (summary: AiSessionSummary, terminalId: string | null): void => {
-    if (activeLane === 'terminal' && summary.id === activeTerminalSessionId && focusTargetId === terminalId) return;
     const focus = useFocusStore.getState();
+    if (activeLane === 'terminal' && summary.id === activeTerminalSessionId && focusTargetId === terminalId) {
+      if (focus.rightPaneMaximized) focus.setRightPaneMaximized(false);
+      return;
+    }
     if (!focus.enabled || focus.activeLane !== 'terminal' || focus.targetSessionId !== terminalId) {
       focus.enterForTerminal(terminalId, summary.id);
+    } else if (focus.rightPaneMaximized) {
+      focus.setRightPaneMaximized(false);
     }
     terminalBridge?.openSession(summary);
   };
@@ -1666,8 +1666,7 @@ export function FocusSidebar({
                       effectiveGeneralCollapsed,
                     );
                     const generalVisuallyExpanded = generalHasSessions && !effectiveGeneralCollapsed;
-                    const generalHighlighted = generalSelectedDraft || generalHiddenActive;
-                    const generalIconTone = generalHighlighted ? 'text-app-tab-accent/80' : 'text-muted-foreground';
+                    const generalIconTone = 'text-muted-foreground';
                     return (
                       <div
                         className="flex min-w-0 flex-col"
@@ -1675,12 +1674,7 @@ export function FocusSidebar({
                         data-has-active-session={generalHiddenActive || undefined}
                       >
                         <div
-                          className={cn(
-                            'focus-sidebar-folder-row flex h-7 min-w-0 items-center rounded-lg pr-1 transition-colors hover:bg-accent focus-within:bg-accent has-[[data-popup-open]]:bg-accent',
-                            generalSelectedDraft
-                              ? 'bg-app-tab-active text-app-tab-accent'
-                              : generalHiddenActive && 'bg-app-tab-active/60 text-app-tab-accent',
-                          )}
+                          className="focus-sidebar-folder-row flex h-7 min-w-0 items-center rounded-lg pr-1 transition-colors hover:bg-accent has-[[data-popup-open]]:bg-accent"
                         >
                           <button
                             type="button"
@@ -1774,20 +1768,30 @@ export function FocusSidebar({
 
                   {/* Local Projects */}
                   {projectGroups.projects.length === 0 && !normalizedQuery && !hasActiveStatusFilter ? (
-                    <div className="mt-1 flex flex-col items-start gap-2 rounded-lg border border-dashed border-app-border/70 px-2.5 py-2.5">
-                      <p className="text-xs text-muted-foreground">
-                        {t('focus.sidebar.emptyProjects')}
-                      </p>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={!folderPickerAvailable || pickingFolder}
-                        onClick={() => void handleAddProject()}
+                    <Tooltip disableHoverablePopup>
+                      <TooltipTrigger
+                        render={(
+                          <button
+                            type="button"
+                            data-slot="focus-projects-empty-action"
+                            disabled={!folderPickerAvailable || pickingFolder}
+                            onClick={() => void handleAddProject()}
+                            className="flex h-7 w-full min-w-0 items-center gap-1 overflow-hidden rounded-lg pr-2 pl-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+                          />
+                        )}
                       >
-                        {t('focus.sidebar.addProject')}
-                      </Button>
-                    </div>
+                        <span className="size-3.5 shrink-0" aria-hidden="true" />
+                        {pickingFolder
+                          ? <Spinner className="size-3.5 shrink-0" aria-hidden="true" />
+                          : <FolderPlusIcon className="size-3.5 shrink-0" aria-hidden="true" />}
+                        <span className="min-w-0 flex-1 truncate">
+                          {t('focus.sidebar.addProject')}
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent side="right" className="max-w-56">
+                        {t('focus.sidebar.emptyProjects')}
+                      </TooltipContent>
+                    </Tooltip>
                   ) : projectGroups.projects.length > 0 ? (
                     <DndContext
                       sensors={projectSensors}
@@ -1797,9 +1801,6 @@ export function FocusSidebar({
                     >
                       <SortableContext items={projectSortableIds} strategy={verticalListSortingStrategy}>
                         {projectGroups.projects.map((group, index) => {
-                          const isSelectedDraft = activeLane === 'project'
-                            && selectedRoot === group.path
-                            && activeProjectSessionId === null;
                           const hasHiddenActive = hasHiddenActiveInGroup(
                             group.sessions,
                             activeProjectSessionId,
@@ -1819,7 +1820,6 @@ export function FocusSidebar({
                               <SortableProjectGroup
                                 group={group}
                                 draggable={canDragProjects}
-                                isSelectedDraft={isSelectedDraft}
                                 hasHiddenActiveSession={hasHiddenActive}
                                 onToggleOrStart={() => {
                                   if (group.sessions.length === 0) {
@@ -1887,22 +1887,15 @@ export function FocusSidebar({
                     const collapsed = normalizedQuery.length > 0 || hasActiveStatusFilter
                       ? false
                       : Boolean(collapsedTerminals[group.key]);
-                    const isCurrentTarget = activeLane === 'terminal'
-                      && group.terminalId !== null
-                      && focusTargetId === group.terminalId
-                      && activeTerminalSessionId === null;
                     const hasHiddenActive = hasHiddenActiveInGroup(
                       group.sessions,
                       activeTerminalSessionId,
                       collapsed,
                     );
-                    const isHighlighted = isCurrentTarget || hasHiddenActive;
                     const isOffline = group.kind === 'offline';
-                    const iconTone = isHighlighted
-                      ? 'text-app-tab-accent/80'
-                      : isOffline
-                        ? 'text-muted-foreground/60'
-                        : 'text-muted-foreground';
+                    const iconTone = isOffline
+                      ? 'text-muted-foreground/60'
+                      : 'text-muted-foreground';
                     return (
                       <div
                         key={group.key}
@@ -1914,12 +1907,8 @@ export function FocusSidebar({
                       >
                         <div
                           className={cn(
-                            'focus-sidebar-folder-row flex h-7 min-w-0 items-center rounded-lg pr-1 transition-colors hover:bg-accent focus-within:bg-accent',
-                            isCurrentTarget
-                              ? 'bg-app-tab-active text-app-tab-accent'
-                              : hasHiddenActive
-                                ? 'bg-app-tab-active/60 text-app-tab-accent'
-                                : isOffline && 'text-muted-foreground',
+                            'focus-sidebar-folder-row flex h-7 min-w-0 items-center rounded-lg pr-1 transition-colors hover:bg-accent',
+                            isOffline && 'text-muted-foreground',
                           )}
                         >
                           <Tooltip disableHoverablePopup>

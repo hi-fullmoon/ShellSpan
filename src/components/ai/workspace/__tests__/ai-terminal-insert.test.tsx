@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agentTerminalLeaseState } from '@/components/terminal/agent-terminal-lease-state';
 import { terminalInputReadiness } from '@/components/terminal/terminal-input-readiness';
 import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
+import { useAiDraftStore } from '@/stores/aiDraftStore';
 import { useAppStore } from '@/stores/appStore';
 import { useFocusStore } from '@/stores/focusStore';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
-import { insertCommandIntoTerminal, useTerminalInsertTarget } from '../ai-terminal-insert';
+import { insertCommandIntoTerminal, sendTerminalTextToAi, useTerminalInsertTarget } from '../ai-terminal-insert';
 
 function makeSession(overrides: Partial<TerminalSession> = {}): TerminalSession {
   return {
@@ -104,5 +105,59 @@ describe('ai-terminal-insert', () => {
     expect(insertCommandIntoTerminal('term-1', 'ls -la')).toBe(false);
     expect(pasteUserText).not.toHaveBeenCalled();
     useFocusStore.setState({ enabled: false, terminalOpen: true, targetSessionId: null });
+  });
+
+  it('switches the Focus right pane back to terminal when inserting from a non-terminal companion tab', () => {
+    const focus = vi.fn();
+    const pasteUserText = vi.fn();
+    vi.spyOn(terminalRegistry, 'get').mockReturnValue({
+      terminal: { focus, paste: vi.fn() },
+      focus,
+      pasteUserText,
+      hasKnownCredentialPrompt: () => false,
+    } as unknown as ReturnType<typeof terminalRegistry.get>);
+
+    useFocusStore.setState({
+      enabled: true,
+      terminalOpen: true,
+      rightPaneTab: 'file',
+      targetSessionId: 'term-1',
+    });
+
+    expect(insertCommandIntoTerminal('term-1', 'pwd')).toBe(true);
+    expect(useFocusStore.getState().rightPaneTab).toBe('terminal');
+    expect(pasteUserText).toHaveBeenCalledWith('pwd', false);
+    useFocusStore.setState({ enabled: false, terminalOpen: true, rightPaneTab: 'terminal', targetSessionId: null });
+  });
+
+  it('routes Send-to-AI to focus-project in Project lane and restores maximized right pane', () => {
+    useAiDraftStore.setState({ terminalInsertions: {} });
+    useFocusStore.setState({
+      enabled: true,
+      activeLane: 'project',
+      terminalOpen: true,
+      rightPaneMaximized: true,
+      targetSessionId: 'term-1',
+    });
+
+    sendTerminalTextToAi('term-1', 'error output');
+
+    expect(useAiDraftStore.getState().terminalInsertions['focus-project']).toBe('error output');
+    expect(useFocusStore.getState().rightPaneMaximized).toBe(false);
+
+    useAiDraftStore.setState({ terminalInsertions: {} });
+    useFocusStore.setState({
+      enabled: true,
+      activeLane: 'terminal',
+      terminalOpen: true,
+      rightPaneMaximized: true,
+      targetSessionId: 'term-1',
+    });
+
+    sendTerminalTextToAi('term-other', 'terminal snippet');
+
+    expect(useAiDraftStore.getState().terminalInsertions['focus:term-1']).toBe('terminal snippet');
+    expect(useFocusStore.getState().rightPaneMaximized).toBe(false);
+    useFocusStore.setState({ enabled: false, rightPaneMaximized: false, targetSessionId: null });
   });
 });

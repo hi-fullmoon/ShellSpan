@@ -39,7 +39,9 @@ export function FocusNoTarget(): React.ReactNode {
                 return;
               }
               useFocusStore.getState().setTerminalOpen(true);
-              document.dispatchEvent(new Event('shellspan:new-terminal-tab'));
+              document.dispatchEvent(new CustomEvent('shellspan:new-terminal-tab', {
+                detail: { mode: 'open' },
+              }));
             }}
           >
             {t(reconnectTarget ? 'ai.workspace.status.reconnect' : 'focus.connect')}

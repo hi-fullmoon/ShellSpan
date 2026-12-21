@@ -89,6 +89,7 @@ describe('FocusNoTarget', () => {
       fireEvent.click(screen.getByRole('button', { name: t('focus.connect') }));
       expect(useFocusStore.getState().terminalOpen).toBe(true);
       expect(newTabListener).toHaveBeenCalledTimes(1);
+      expect((newTabListener.mock.calls[0]?.[0] as CustomEvent<{ mode?: string }>).detail).toEqual({ mode: 'open' });
     } finally {
       document.removeEventListener('shellspan:new-terminal-tab', newTabListener);
     }
