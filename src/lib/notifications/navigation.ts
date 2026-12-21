@@ -1,20 +1,11 @@
 import { dispatchAppAction } from '@/lib/app-actions/registry';
 import { OPEN_AGENT_SESSION_EVENT } from '@/lib/app-actions/types';
+import { resolveFocusSessionLane, resolveSessionOwner } from '@/lib/ai/session-ownership';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAppStore } from '@/stores/appStore';
 import { useFocusStore } from '@/stores/focusStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import type { DesktopNotificationTarget } from '@/types';
-
-function resolveAgentSessionWorkspace(agentSessionId: string): 'focus' | 'workbench' | 'terminal' {
-  if (agentSessionId.startsWith('focus-agent-')) {
-    return 'focus';
-  }
-  if (agentSessionId.startsWith('ask-workbench-')) {
-    return 'workbench';
-  }
-  return 'terminal';
-}
 
 export function navigateToNotificationTarget(target: DesktopNotificationTarget): void {
   switch (target.type) {
@@ -54,7 +45,8 @@ export function navigateToNotificationTarget(target: DesktopNotificationTarget):
     }
 
     case 'agentSession': {
-      const workspace = resolveAgentSessionWorkspace(target.agentSessionId);
+      const workspace = resolveSessionOwner(target.agentSessionId);
+      const focusLane = resolveFocusSessionLane(target.agentSessionId);
       const app = useAppStore.getState();
       const focus = useFocusStore.getState();
       const aiPanel = useAiPanelStore.getState();
@@ -65,17 +57,23 @@ export function navigateToNotificationTarget(target: DesktopNotificationTarget):
       }
 
       if (workspace === 'focus') {
-        if (!focus.enabled) {
-          focus.enter();
-        }
-        useFocusStore.getState().setConversation(target.agentSessionId);
-        if (target.terminalSessionId) {
-          const currentFocus = useFocusStore.getState();
-          if (currentFocus.targetSessionId !== target.terminalSessionId) {
-            currentFocus.setTarget(target.terminalSessionId);
+        if (focusLane === 'project') {
+          focus.enterForProject(undefined, target.agentSessionId);
+        } else {
+          if (!focus.enabled) {
+            focus.enterForTerminal(target.terminalSessionId, target.agentSessionId);
+          } else {
+            focus.setActiveLane('terminal');
+            useFocusStore.getState().setConversation(target.agentSessionId);
+            if (target.terminalSessionId) {
+              const currentFocus = useFocusStore.getState();
+              if (currentFocus.targetSessionId !== target.terminalSessionId) {
+                currentFocus.setTarget(target.terminalSessionId);
+              }
+            }
           }
+          app.setActiveSection('terminal');
         }
-        app.setActiveSection('terminal');
       } else if (workspace === 'workbench') {
         if (focus.enabled) {
           focus.leave();

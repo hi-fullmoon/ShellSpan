@@ -194,7 +194,7 @@ async function verify() {
       flushSync(() => button.click());
     };
     toggleTerminal();
-    assert(getComputedStyle(host.querySelector('[data-slot="focus-terminal"]')!).display === 'none', 'Terminal collapse failed');
+    await eventually(() => getComputedStyle(host.querySelector('[data-slot="focus-terminal"]')!).display === 'none', 'Terminal collapse failed');
     const collapsedActions = host.querySelector('.ai-session-actions')!;
     const historyAction = collapsedActions.querySelector<HTMLButtonElement>(`button[aria-label="${t('ai.history')}"]`)!;
     const expandAction = collapsedActions.querySelector('[data-slot="focus-controls"] button')!;

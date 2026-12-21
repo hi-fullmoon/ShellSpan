@@ -30,6 +30,10 @@ export interface AiSessionSummary {
   readonly scopeKey: string;
   /** The exact execution target, which changes when a terminal reconnects. */
   readonly targetId?: string;
+  /** Readable target label (e.g. folder name or terminal host label). */
+  readonly targetLabel?: string;
+  /** Bound local workspace root path for project-scoped sessions. */
+  readonly workspaceRoot?: string;
   /** Parent ownership is retained so subagent Sessions stay out of ordinary history. */
   readonly parentSessionId?: string;
   readonly subagent?: AiSessionSubagentSummary;

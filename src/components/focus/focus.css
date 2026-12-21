@@ -1,14 +1,158 @@
 .focus-layout { container-type: inline-size; }
 .focus-frame[data-focus] {
-  grid-template-columns: minmax(min(320px, 100%), var(--focus-agent-width)) 1px minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
+  display: flex;
+  flex-direction: row;
 }
-.focus-frame[data-focus] > [data-slot='focus-agent'] { grid-column: 1; grid-row: 1; }
-.focus-frame[data-focus] > .focus-gutter { grid-column: 2; grid-row: 1; display: flex; }
+.focus-frame[data-focus] > [data-slot='focus-agent'] {
+  flex: 1 1 0%;
+  min-width: min(320px, 100%);
+}
+.focus-frame[data-focus] > .focus-gutter {
+  display: flex;
+  width: 1px;
+}
 .focus-gutter > [data-slot='focus-divider'] { height: 100%; }
-.focus-frame[data-focus] > [data-slot='focus-terminal'] { grid-column: 3; grid-row: 1; }
-.focus-frame[data-focus][data-terminal-open='false'] { grid-template-columns: minmax(0, 1fr); }
-.focus-frame[data-focus][data-terminal-open='false'] > .focus-gutter { display: none; }
+.focus-frame[data-focus] > [data-slot='focus-terminal'] {
+  flex: 0 0 auto;
+  width: calc((1 - var(--focus-split, 0.6)) * 100% - 1px);
+}
+.focus-terminal-inner {
+  width: 100%;
+  height: 100%;
+}
+.focus-frame[data-focus] > [data-slot='focus-terminal'][data-pane-transition] > .focus-terminal-inner {
+  flex: 0 0 auto;
+  width: var(--focus-terminal-lock-width, 100%);
+  min-width: var(--focus-terminal-lock-width, 0);
+  height: var(--focus-terminal-lock-height, 100%);
+  min-height: var(--focus-terminal-lock-height, 0);
+}
+
+/* Smooth pane open / close transitions aligned with AiPanelShell */
+.focus-sidebar-pane,
+.focus-sidebar-inner {
+  --focus-sidebar-resolved-width: var(--focus-sidebar-width, 256px);
+}
+.focus-sidebar-pane {
+  width: var(--focus-sidebar-resolved-width);
+}
+.focus-sidebar-inner {
+  width: var(--focus-sidebar-resolved-width);
+  min-width: var(--focus-sidebar-resolved-width);
+}
+.focus-sidebar-gutter {
+  width: 1px;
+}
+.focus-sidebar-gutter > [data-slot='focus-sidebar-divider'] {
+  height: 100%;
+}
+.focus-sidebar-gutter[data-pane-transition='opening-start'],
+.focus-sidebar-gutter[data-pane-transition='closing'] {
+  width: 0;
+  opacity: 0;
+}
+.focus-sidebar-gutter[data-pane-transition='opening'],
+.focus-sidebar-gutter[data-pane-transition='closing'] {
+  transition-property: width, opacity;
+  transition-duration: 180ms, 130ms;
+  transition-timing-function: ease-out;
+}
+.focus-layout[data-sidebar-resizing] .focus-sidebar-pane,
+.focus-layout[data-sidebar-resizing] .focus-sidebar-gutter {
+  transition: none;
+}
+.focus-sidebar-pane[data-pane-transition='opening-start'] {
+  width: 0;
+  opacity: 0;
+  transition: none;
+}
+.focus-sidebar-pane[data-pane-transition='opening'] {
+  width: var(--focus-sidebar-resolved-width);
+  opacity: 1;
+  transition-property: width, opacity;
+  transition-duration: 200ms, 150ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1), ease-out;
+  will-change: width, opacity;
+}
+.focus-sidebar-pane[data-pane-transition='closing'] {
+  width: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition-property: width, opacity;
+  transition-duration: 180ms, 130ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1), ease-in;
+  will-change: width, opacity;
+}
+
+.focus-frame[data-focus] > [data-slot='focus-terminal'][data-pane-transition='opening-start'] {
+  width: 0;
+  opacity: 0;
+  transition: none;
+}
+.focus-frame[data-focus] > [data-slot='focus-terminal'][data-pane-transition='opening'] {
+  opacity: 1;
+  transition-property: width, opacity;
+  transition-duration: 200ms, 150ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1), ease-out;
+  will-change: width, opacity;
+}
+.focus-frame[data-focus] > [data-slot='focus-terminal'][data-pane-transition='closing'] {
+  width: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition-property: width, opacity;
+  transition-duration: 180ms, 130ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1), ease-in;
+  will-change: width, opacity;
+}
+.focus-frame[data-focus] > .focus-gutter[data-pane-transition='opening-start'],
+.focus-frame[data-focus] > .focus-gutter[data-pane-transition='closing'] {
+  width: 0;
+  opacity: 0;
+}
+.focus-frame[data-focus] > .focus-gutter[data-pane-transition='opening'],
+.focus-frame[data-focus] > .focus-gutter[data-pane-transition='closing'] {
+  transition-property: width, opacity;
+  transition-duration: 180ms, 130ms;
+  transition-timing-function: ease-out;
+}
+.focus-frame[data-resizing] > [data-slot='focus-terminal'],
+.focus-frame[data-resizing] > .focus-gutter {
+  transition: none;
+}
+
+/* Hover / focus-within / menu-open action disclosure matching AiSessionBrowser */
+.focus-sidebar-folder-actions {
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+}
+:is([data-slot='focus-general-group'], [data-slot='focus-project-group'], [data-slot='focus-terminal-group']):is(:hover, :focus-within, :has([data-popup-open])) > .focus-sidebar-folder-row > .focus-sidebar-folder-actions {
+  max-width: 56px;
+  opacity: 1;
+}
+
+.focus-sidebar-session-menu {
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.focus-sidebar-session-row:hover .focus-sidebar-session-menu,
+.focus-sidebar-session-row:focus-within .focus-sidebar-session-menu,
+.focus-sidebar-session-row:has([data-popup-open]) .focus-sidebar-session-menu,
+.focus-sidebar-session-row[data-menu-busy] .focus-sidebar-session-menu {
+  max-width: 28px;
+  opacity: 1;
+  pointer-events: auto;
+}
+.focus-sidebar-session-row:hover .focus-sidebar-session-time,
+.focus-sidebar-session-row:focus-within .focus-sidebar-session-time,
+.focus-sidebar-session-row:has([data-popup-open]) .focus-sidebar-session-time,
+.focus-sidebar-session-row[data-menu-busy] .focus-sidebar-session-time {
+  display: none;
+}
+
 @container (width > 700px) {
   /* The pane divider owns the leading edge. Keep the tab's border box so
      selection and dragging do not change its size or text position. */
@@ -16,15 +160,60 @@
     border-left-color: transparent;
   }
 }
-@container (max-width: 700px) {
-  .focus-frame[data-focus][data-terminal-open='true'] {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+@container (max-width: 960px) {
+  .focus-sidebar-pane,
+  .focus-sidebar-inner {
+    --focus-sidebar-resolved-width: min(var(--focus-sidebar-width, 256px), 260px);
   }
-  .focus-frame[data-focus] > .focus-gutter { display: none; }
-  .focus-frame[data-focus][data-terminal-open='true'] > [data-slot='focus-terminal'] {
-    grid-column: 1;
-    grid-row: 2;
+}
+@container (max-width: 700px) {
+  .focus-frame[data-focus] {
+    flex-direction: column;
+  }
+  .focus-frame[data-focus] > [data-slot='focus-agent'] {
+    min-width: 0;
+    min-height: 0;
+  }
+  .focus-frame[data-focus] > .focus-gutter {
+    display: none;
+  }
+  .focus-frame[data-focus] > [data-slot='focus-terminal'] {
+    width: 100%;
+    height: 40%;
     border-top: 1px solid var(--app-border);
+  }
+  .focus-frame[data-focus] > [data-slot='focus-terminal'][data-pane-transition='opening-start'] {
+    width: 100%;
+    height: 0;
+    opacity: 0;
+    transition: none;
+  }
+  .focus-frame[data-focus] > [data-slot='focus-terminal'][data-pane-transition='opening'] {
+    width: 100%;
+    height: 40%;
+    opacity: 1;
+    transition-property: height, opacity;
+    transition-duration: 200ms, 150ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1), ease-out;
+  }
+  .focus-frame[data-focus] > [data-slot='focus-terminal'][data-pane-transition='closing'] {
+    width: 100%;
+    height: 0;
+    opacity: 0;
+    transition-property: height, opacity;
+    transition-duration: 180ms, 130ms;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1), ease-in;
+  }
+  .focus-sidebar-pane,
+  .focus-sidebar-inner {
+    --focus-sidebar-resolved-width: min(var(--focus-sidebar-width, 256px), 200px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .focus-sidebar-pane[data-pane-transition],
+  .focus-sidebar-gutter[data-pane-transition],
+  .focus-frame[data-focus] > [data-slot='focus-terminal'][data-pane-transition],
+  .focus-frame[data-focus] > .focus-gutter[data-pane-transition] {
+    transition: none;
   }
 }

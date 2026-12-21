@@ -1,26 +1,268 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
+import type { AiSidebarBridge } from '@/components/ai/workspace/ai-workspace-controller';
+import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { useFocusStore } from '@/stores/focusStore';
 import { useAppStore } from '@/stores/appStore';
 import { cn } from '@/lib/utils';
-import { FocusAgent, FocusDivider } from './focus-workspace';
+import { FocusAgent, FocusDivider, FocusSidebarDivider } from './focus-workspace';
+import { FocusSidebar } from './focus-sidebar';
 import { FocusTerminalHeader } from './focus-terminal-header';
 import './focus.css';
 
+const PANE_OPEN_TRANSITION_MS = 200;
+const PANE_CLOSE_TRANSITION_MS = 180;
+const PANE_TRANSITION_FALLBACK_BUFFER_MS = 80;
+
+type FocusPaneTransitionPhase =
+  | 'closed'
+  | 'opening-start'
+  | 'opening'
+  | 'open'
+  | 'closing';
+
+function canAnimateFocusPane(): boolean {
+  if (typeof window === 'undefined' || typeof HTMLElement === 'undefined') return false;
+  if (typeof HTMLElement.prototype.getAnimations !== 'function') return false;
+  return !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+}
+
+function useFocusPaneTransition(
+  open: boolean,
+  enabled: boolean,
+  elementRef: React.RefObject<HTMLElement | null>,
+): FocusPaneTransitionPhase {
+  const visible = enabled && open;
+  const [phase, setPhase] = useState<FocusPaneTransitionPhase>(() => (visible ? 'open' : 'closed'));
+  const [prev, setPrev] = useState({ open, enabled });
+
+  if (prev.open !== open || prev.enabled !== enabled) {
+    const enabledChanged = prev.enabled !== enabled;
+    setPrev({ open, enabled });
+
+    if (enabledChanged) {
+      setPhase(visible ? 'open' : 'closed');
+    } else if (open) {
+      if (enabled && canAnimateFocusPane()) {
+        setPhase((current) => (current === 'closing' ? 'opening' : 'opening-start'));
+      } else {
+        setPhase(visible ? 'open' : 'closed');
+      }
+    } else if (enabled && canAnimateFocusPane()) {
+      setPhase((current) => (current === 'closed' || current === 'opening-start' ? 'closed' : 'closing'));
+    } else {
+      setPhase('closed');
+    }
+  }
+
+  useEffect(() => {
+    if (phase !== 'opening-start') return;
+    const node = elementRef.current;
+    if (!node) {
+      setPhase('open');
+      return;
+    }
+    let innerFrameId: number | null = null;
+    const outerFrameId = window.requestAnimationFrame(() => {
+      void node.getBoundingClientRect();
+      innerFrameId = window.requestAnimationFrame(() => {
+        setPhase((current) => (current === 'opening-start' ? 'opening' : current));
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(outerFrameId);
+      if (innerFrameId !== null) window.cancelAnimationFrame(innerFrameId);
+    };
+  }, [elementRef, phase]);
+
+  useEffect(() => {
+    if (phase !== 'opening' && phase !== 'closing') return;
+    const expected = phase;
+    const settled: FocusPaneTransitionPhase = expected === 'opening' ? 'open' : 'closed';
+    const node = elementRef.current;
+    const finish = (): void => {
+      setPhase((current) => (current === expected ? settled : current));
+    };
+    const handleEnd = (event: TransitionEvent): void => {
+      if (event.target !== node) return;
+      if (event.propertyName !== 'width' && event.propertyName !== 'height') return;
+      finish();
+    };
+    const duration = expected === 'opening' ? PANE_OPEN_TRANSITION_MS : PANE_CLOSE_TRANSITION_MS;
+    const timer = window.setTimeout(finish, duration + PANE_TRANSITION_FALLBACK_BUFFER_MS);
+    node?.addEventListener('transitionend', handleEnd);
+    node?.addEventListener('transitioncancel', handleEnd);
+    return () => {
+      window.clearTimeout(timer);
+      node?.removeEventListener('transitionend', handleEnd);
+      node?.removeEventListener('transitioncancel', handleEnd);
+    };
+  }, [elementRef, phase]);
+
+  return phase;
+}
+
 export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
-  const { enabled, terminalOpen, split } = useFocusStore();
-  const section = useAppStore(s => s.activeSection);
-  useEffect(() => { if (section !== 'terminal') useFocusStore.getState().leave(); }, [section]);
-  return <div className="focus-layout min-h-0 min-w-0 flex-1">
-    <div data-slot="focus-layout" data-focus={enabled || undefined} data-terminal-open={terminalOpen}
-      className={cn('focus-frame relative h-full min-h-0 min-w-0', enabled ? 'grid' : 'flex')}
-      style={{ '--focus-agent-width': `${split * 100}%` } as CSSProperties}>
-      <div data-slot="focus-agent" className={cn('ai-panel-shell min-h-0 min-w-0 overflow-hidden bg-card font-sans text-sm leading-[22px] text-foreground', !enabled && 'hidden')}><FocusAgent /></div>
-      <div className={cn('focus-gutter min-h-0', (!enabled || !terminalOpen) && 'hidden')}><FocusDivider /></div>
-      <div data-slot="focus-terminal" className={cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden', enabled && !terminalOpen && 'hidden')}>
-        <FocusTerminalHeader />
-        <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">{children}</div>
+  const { enabled, hasOpened, terminalOpen, sidebarOpen, sidebarWidth, split } = useFocusStore();
+  const section = useAppStore((s) => s.activeSection);
+  const [projectBridge, setProjectBridge] = useState<AiSidebarBridge | null>(null);
+  const [terminalBridge, setTerminalBridge] = useState<AiSidebarBridge | null>(null);
+  const [resizing, setResizing] = useState(false);
+  const [sidebarResizing, setSidebarResizing] = useState(false);
+
+  const sidebarRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const terminalRef = useRef<HTMLDivElement>(null);
+
+  const sidebarPhase = useFocusPaneTransition(sidebarOpen, enabled && hasOpened, sidebarRef);
+  const terminalPhase = useFocusPaneTransition(terminalOpen, enabled, terminalRef);
+
+  const isSidebarTransitioning = sidebarPhase === 'opening-start'
+    || sidebarPhase === 'opening'
+    || sidebarPhase === 'closing';
+  const isTerminalTransitioning = terminalPhase === 'opening-start'
+    || terminalPhase === 'opening'
+    || terminalPhase === 'closing';
+  const isAnyTransitioning = isSidebarTransitioning || isTerminalTransitioning;
+
+  useLayoutEffect(() => {
+    const terminalNode = terminalRef.current;
+    if (!terminalNode) return;
+    if (!isTerminalTransitioning) {
+      terminalNode.style.removeProperty('--focus-terminal-lock-width');
+      terminalNode.style.removeProperty('--focus-terminal-lock-height');
+      return;
+    }
+    const frameNode = frameRef.current;
+    if (!frameNode) return;
+    const rect = frameNode.getBoundingClientRect();
+    const stacked = window.getComputedStyle(frameNode).flexDirection === 'column';
+    if (stacked) {
+      terminalNode.style.removeProperty('--focus-terminal-lock-width');
+      const lockHeight = Math.round(rect.height * 0.4);
+      if (lockHeight > 0) {
+        terminalNode.style.setProperty('--focus-terminal-lock-height', `${lockHeight}px`);
+      }
+    } else {
+      terminalNode.style.removeProperty('--focus-terminal-lock-height');
+      const lockWidth = Math.round((1 - split) * rect.width - 1);
+      if (lockWidth > 0) {
+        terminalNode.style.setProperty('--focus-terminal-lock-width', `${lockWidth}px`);
+      }
+    }
+  }, [isTerminalTransitioning, split]);
+
+  useLayoutEffect(() => {
+    if (!isAnyTransitioning) return;
+    return terminalRegistry.suspendResize();
+  }, [isAnyTransitioning]);
+
+  const handleProjectBridge = useCallback((bridge: AiSidebarBridge) => {
+    setProjectBridge(bridge);
+  }, []);
+  const handleTerminalBridge = useCallback((bridge: AiSidebarBridge) => {
+    setTerminalBridge(bridge);
+  }, []);
+
+  useEffect(() => {
+    if (section !== 'terminal') useFocusStore.getState().leave();
+  }, [section]);
+
+  const sidebarRendered = enabled && hasOpened;
+  const sidebarHidden = sidebarPhase === 'closed';
+  const terminalHidden = enabled && terminalPhase === 'closed';
+  const gutterHidden = !enabled || terminalPhase === 'closed';
+
+  return (
+    <div
+      className="focus-layout min-h-0 min-w-0 flex-1"
+      data-sidebar-resizing={sidebarResizing || undefined}
+      style={{ '--focus-sidebar-width': `${sidebarWidth}px` } as CSSProperties}
+    >
+      <div className="flex h-full min-h-0 min-w-0">
+        {sidebarRendered && (
+          <>
+            <div
+              ref={sidebarRef}
+              data-slot="focus-sidebar-pane"
+              data-pane-transition={isSidebarTransitioning ? sidebarPhase : undefined}
+              aria-hidden={sidebarHidden || sidebarPhase === 'closing' || undefined}
+              inert={sidebarHidden || sidebarPhase === 'closing'}
+              hidden={sidebarHidden}
+              className={cn(
+                'focus-sidebar-pane h-full min-h-0 shrink-0 overflow-hidden',
+                sidebarHidden && 'hidden',
+              )}
+            >
+              <div className="focus-sidebar-inner h-full min-h-0">
+                <FocusSidebar
+                  projectBridge={projectBridge}
+                  terminalBridge={terminalBridge}
+                />
+              </div>
+            </div>
+            <div
+              data-slot="focus-sidebar-gutter"
+              data-pane-transition={isSidebarTransitioning ? sidebarPhase : undefined}
+              className={cn('focus-sidebar-gutter flex min-h-0 shrink-0', sidebarHidden && 'hidden')}
+            >
+              <FocusSidebarDivider onResizingChange={setSidebarResizing} />
+            </div>
+          </>
+        )}
+        <div
+          ref={frameRef}
+          data-slot="focus-layout"
+          data-focus={enabled || undefined}
+          data-terminal-open={terminalOpen}
+          data-sidebar-open={sidebarOpen}
+          data-resizing={resizing || undefined}
+          className="focus-frame relative flex h-full min-h-0 min-w-0 flex-1"
+          style={{
+            '--focus-agent-width': `${split * 100}%`,
+            '--focus-split': String(split),
+          } as CSSProperties}
+        >
+          <div
+            data-slot="focus-agent"
+            className={cn(
+              'ai-panel-shell flex min-h-0 min-w-0 flex-1 overflow-hidden bg-card font-sans text-sm leading-[22px] text-foreground',
+              !enabled && 'hidden',
+            )}
+          >
+            <FocusAgent
+              onProjectBridge={handleProjectBridge}
+              onTerminalBridge={handleTerminalBridge}
+            />
+          </div>
+          <div
+            data-pane-transition={isTerminalTransitioning ? terminalPhase : undefined}
+            className={cn('focus-gutter min-h-0 shrink-0', gutterHidden && 'hidden')}
+          >
+            <FocusDivider onResizingChange={setResizing} />
+          </div>
+          <div
+            ref={terminalRef}
+            data-slot="focus-terminal"
+            data-pane-transition={isTerminalTransitioning ? terminalPhase : undefined}
+            aria-hidden={terminalHidden || terminalPhase === 'closing' || undefined}
+            inert={terminalHidden || terminalPhase === 'closing'}
+            className={cn(
+              'focus-terminal-pane flex min-h-0 min-w-0 flex-col overflow-hidden',
+              !enabled && 'flex-1',
+              terminalHidden && 'hidden',
+            )}
+          >
+            <div
+              data-slot="focus-terminal-inner"
+              className="focus-terminal-inner flex min-h-0 min-w-0 flex-1 flex-col"
+            >
+              <FocusTerminalHeader />
+              <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">{children}</div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
-  </div>;
+  );
 }

@@ -1,0 +1,1506 @@
+import { useEffect, useId, useMemo, useState } from 'react';
+import {
+  DndContext,
+  KeyboardSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type Modifier,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import {
+  ArchiveIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  EllipsisIcon,
+  FolderIcon,
+  FolderOpenIcon,
+  FolderPlusIcon,
+  PencilIcon,
+  PinIcon,
+  PinOffIcon,
+  PlusIcon,
+  SearchIcon,
+  SlidersHorizontalIcon,
+  SparklesIcon,
+  SquareTerminalIcon,
+  Trash2Icon,
+} from 'lucide-react';
+
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { BADGE_TONES, Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from '@/components/ui/input-group';
+import { ScrollArea, ScrollAreaContent } from '@/components/ui/scroll-area';
+import { Spinner } from '@/components/ui/empty-state';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { AiHeaderIconButton } from '@/components/ai/workspace/ai-header-icon-button';
+import type { AiSidebarBridge } from '@/components/ai/workspace/ai-workspace-controller';
+import { useI18n } from '@/hooks/useI18n';
+import { useToast } from '@/hooks/useToast';
+import type { AiSessionSummary } from '@/lib/ai/session-adapter';
+import { isTopLevelAiSession } from '@/lib/ai/session-list';
+import { terminalLoginLabel, terminalLoginScopeKey } from '@/lib/ai/terminal-login-scope';
+import { invokePickLocalFolder, isTauriRuntime } from '@/lib/ipc/tauri';
+import { TrackpadSafePointerSensor } from '@/lib/trackpad-safe-pointer-sensor';
+import { cn } from '@/lib/utils';
+import { useFocusStore } from '@/stores/focusStore';
+import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
+import {
+  normalizeWorkbenchRootPath,
+  useWorkbenchWorkspaceStore,
+  workbenchWorkspaceFolderName,
+  type WorkspaceProjectSortBy,
+  type WorkspaceSidebarViewMode,
+} from '@/stores/workbenchWorkspaceStore';
+
+type SessionStatusFilter = 'all' | 'active' | 'archived';
+
+const INITIAL_GROUP_SESSION_LIMIT = 5;
+const restrictToVerticalAxis: Modifier = ({ transform }) => ({ ...transform, x: 0 });
+const relativeTimeFormatterCache = new Map<string, Intl.RelativeTimeFormat>();
+
+function getRelativeTimeFormatter(locale: string): Intl.RelativeTimeFormat {
+  let formatter = relativeTimeFormatterCache.get(locale);
+  if (!formatter) {
+    formatter = new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'narrow' });
+    relativeTimeFormatterCache.set(locale, formatter);
+  }
+  return formatter;
+}
+
+function relativeTimeLabel(timestamp: string, locale: string): string {
+  const then = Date.parse(timestamp);
+  if (!Number.isFinite(then)) return timestamp;
+  const deltaSeconds = Math.round((then - Date.now()) / 1_000);
+  const absoluteSeconds = Math.abs(deltaSeconds);
+  const [value, unit]: [number, Intl.RelativeTimeFormatUnit] = absoluteSeconds < 60
+    ? [deltaSeconds, 'second']
+    : absoluteSeconds < 3_600
+      ? [Math.round(deltaSeconds / 60), 'minute']
+      : absoluteSeconds < 86_400
+        ? [Math.round(deltaSeconds / 3_600), 'hour']
+        : [Math.round(deltaSeconds / 86_400), 'day'];
+  return getRelativeTimeFormatter(locale).format(value, unit);
+}
+
+function matchesStatusFilter(summary: AiSessionSummary, filter: SessionStatusFilter): boolean {
+  if (filter === 'archived') return summary.archived;
+  if (filter === 'all') return !summary.archived;
+  return !summary.archived && (summary.status === 'running' || summary.status === 'waiting');
+}
+
+function countActiveSessions(sessions: readonly AiSessionSummary[]): {
+  readonly waiting: number;
+  readonly running: number;
+} {
+  let waiting = 0;
+  let running = 0;
+  for (const session of sessions) {
+    if (session.archived) continue;
+    if (session.status === 'waiting') waiting += 1;
+    else if (session.status === 'running') running += 1;
+  }
+  return { waiting, running };
+}
+
+function latestTimestampMs(sessions: readonly AiSessionSummary[], fallbackMs = 0): number {
+  let max = fallbackMs;
+  for (const session of sessions) {
+    const parsed = Date.parse(session.updatedAt);
+    if (Number.isFinite(parsed) && parsed > max) max = parsed;
+  }
+  return max;
+}
+
+function matchTerminalForSession(
+  summary: AiSessionSummary,
+  terminals: readonly TerminalSession[],
+): TerminalSession | undefined {
+  if (summary.targetId?.startsWith('terminal-')) {
+    const id = summary.targetId.slice('terminal-'.length);
+    const direct = terminals.find((item) => item.sessionId === id);
+    if (direct) return direct;
+  }
+  return terminals.find((item) => terminalLoginScopeKey(item) === summary.scopeKey);
+}
+
+const SIDEBAR_MENU_LABEL_CLASS = 'px-2 py-1 text-[11px]';
+const SIDEBAR_MENU_ITEM_CLASS = "px-2 py-1.5 text-xs leading-4 [&_svg:not([class*='size-'])]:size-3.5";
+const SIDEBAR_MENU_RADIO_ITEM_CLASS = "px-2 py-1.5 pr-8 text-xs leading-4 [&_svg:not([class*='size-'])]:size-3.5";
+
+interface SidebarSessionRowProps {
+  readonly summary: AiSessionSummary;
+  readonly selected: boolean;
+  readonly busy: boolean;
+  readonly locale: string;
+  readonly subtitle?: string;
+  readonly indented?: boolean;
+  readonly onOpen: () => void;
+  readonly onRename: () => void;
+  readonly onArchive: () => void;
+  readonly onDelete: () => void;
+}
+
+function SidebarSessionRow({
+  summary,
+  selected,
+  busy,
+  locale,
+  subtitle,
+  indented = true,
+  onOpen,
+  onRename,
+  onArchive,
+  onDelete,
+}: SidebarSessionRowProps): React.ReactNode {
+  const { t } = useI18n();
+  const active = summary.status === 'running' || summary.status === 'waiting';
+  const terminal = summary.status === 'completed'
+    || summary.status === 'failed'
+    || summary.status === 'cancelled';
+  const canRename = !summary.archived && !terminal;
+  const canArchive = !summary.archived && !active;
+  const canDelete = summary.archived;
+  const hasActions = canRename || canArchive || canDelete;
+
+  return (
+    <div
+      data-slot="focus-sidebar-session-row"
+      data-selected={selected || undefined}
+      data-menu-busy={busy || undefined}
+      data-status={summary.status}
+      className={cn(
+        'focus-sidebar-session-row flex min-w-0 items-center rounded-lg pr-1 transition-colors',
+        indented ? 'ml-3.5 pl-1' : 'pl-1',
+        selected
+          ? 'bg-app-tab-active text-app-tab-accent'
+          : 'text-foreground hover:bg-accent focus-within:bg-accent has-[[data-popup-open]]:bg-accent',
+      )}
+    >
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-current={selected ? 'page' : undefined}
+        className="flex min-h-7 min-w-0 flex-1 items-center gap-1 overflow-hidden py-1 pl-1.5 text-left text-xs"
+      >
+        <span
+          className="ai-session-row-status mr-0.5 size-[7px] shrink-0"
+          data-state={summary.status}
+          aria-hidden="true"
+        />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className={cn('truncate', selected ? 'font-medium' : 'font-normal')}>
+            {summary.title}
+          </span>
+          {subtitle && (
+            <span className="truncate text-[10px] leading-3.5 text-muted-foreground">
+              {subtitle}
+            </span>
+          )}
+        </span>
+        <span className="focus-sidebar-session-time ml-1 shrink-0 pr-0.5 whitespace-nowrap text-[11px] text-muted-foreground tabular-nums">
+          {relativeTimeLabel(summary.updatedAt, locale)}
+        </span>
+      </button>
+      {hasActions && (
+        <DropdownMenu>
+          <Tooltip>
+            <TooltipTrigger
+              render={(
+                <DropdownMenuTrigger
+                  render={(
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-label={t('ai.workspace.sessions.actions', { title: summary.title })}
+                      className="focus-sidebar-session-menu inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                    />
+                  )}
+                />
+              )}
+            >
+              {busy ? <Spinner /> : <EllipsisIcon className="size-3.5" />}
+            </TooltipTrigger>
+            <TooltipContent>{t('ai.workspace.sessions.actions', { title: summary.title })}</TooltipContent>
+          </Tooltip>
+          <DropdownMenuContent align="end" className="w-max max-w-(--available-width)">
+            <DropdownMenuGroup>
+              {canRename && (
+                <DropdownMenuItem className={SIDEBAR_MENU_ITEM_CLASS} onClick={onRename}>
+                  <PencilIcon className="opacity-65" />
+                  {t('ai.workspace.sessions.rename')}
+                </DropdownMenuItem>
+              )}
+              {canArchive && (
+                <DropdownMenuItem className={SIDEBAR_MENU_ITEM_CLASS} onClick={onArchive}>
+                  <ArchiveIcon className="opacity-65" />
+                  {t('ai.workspace.sessions.archive')}
+                </DropdownMenuItem>
+              )}
+              {canDelete && (
+                <DropdownMenuItem className={SIDEBAR_MENU_ITEM_CLASS} variant="destructive" onClick={onDelete}>
+                  <Trash2Icon />
+                  {t('ai.workspace.sessions.delete')}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </div>
+  );
+}
+
+function GroupActivityIndicator({
+  waiting,
+  running,
+  waitingLabel,
+  runningLabel,
+}: {
+  readonly waiting: number;
+  readonly running: number;
+  readonly waitingLabel: string;
+  readonly runningLabel: string;
+}): React.ReactNode {
+  if (waiting === 0 && running === 0) return null;
+  if (waiting > 0) {
+    return (
+      <Tooltip>
+        <TooltipTrigger
+          render={(
+            <Badge
+              variant="secondary"
+              size="sm"
+              data-slot="focus-group-waiting-badge"
+              className={cn('mr-0.5 rounded-full px-1.5 tabular-nums', BADGE_TONES.amber)}
+            />
+          )}
+        >
+          {waiting}
+        </TooltipTrigger>
+        <TooltipContent>{waitingLabel}</TooltipContent>
+      </Tooltip>
+    );
+  }
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={(
+          <Badge
+            variant="secondary"
+            size="sm"
+            data-slot="focus-group-running-badge"
+            className="mr-0.5 rounded-full bg-primary/10 px-1.5 text-primary tabular-nums"
+          />
+        )}
+      >
+        {running}
+      </TooltipTrigger>
+      <TooltipContent>{runningLabel}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+interface ProjectGroupItem {
+  readonly path: string;
+  readonly name: string;
+  readonly pinned: boolean;
+  readonly collapsed: boolean;
+  readonly sessions: readonly AiSessionSummary[];
+  readonly waitingCount: number;
+  readonly runningCount: number;
+}
+
+interface SortableProjectGroupProps {
+  readonly group: ProjectGroupItem;
+  readonly draggable: boolean;
+  readonly isSelectedDraft: boolean;
+  readonly onToggleOrStart: () => void;
+  readonly onTogglePin: () => void;
+  readonly onRemove: () => void;
+  readonly onNewSession: () => void;
+  readonly children: React.ReactNode;
+}
+
+function SortableProjectGroup({
+  group,
+  draggable,
+  isSelectedDraft,
+  onToggleOrStart,
+  onTogglePin,
+  onRemove,
+  onNewSession,
+  children,
+}: SortableProjectGroupProps): React.ReactNode {
+  const { t } = useI18n();
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({
+    id: group.path,
+    disabled: !draggable,
+  });
+  const style = transform || transition
+    ? { transform: CSS.Translate.toString(transform), transition }
+    : undefined;
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={cn(
+        'flex min-w-0 flex-col',
+        isDragging && 'relative z-10 rounded-lg bg-card/95 opacity-90 shadow-sm ring-1 ring-border/70',
+      )}
+      data-slot="focus-project-group"
+      data-project-path={group.path}
+      data-draggable={draggable || undefined}
+      data-dragging={isDragging || undefined}
+    >
+      <div
+        className={cn(
+          'focus-sidebar-folder-row flex h-8 min-w-0 items-center rounded-lg pr-1 pl-1.5 transition-colors hover:bg-accent focus-within:bg-accent has-[[data-popup-open]]:bg-accent',
+          isSelectedDraft && 'bg-app-tab-active text-app-tab-accent',
+        )}
+      >
+        <Tooltip disableHoverablePopup disabled={isDragging}>
+          <TooltipTrigger
+            render={(
+              <button
+                ref={setActivatorNodeRef}
+                type="button"
+                {...(draggable ? { ...attributes, ...listeners } : {})}
+                onClick={onToggleOrStart}
+                className={cn(
+                  'flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-left text-[13px] font-medium',
+                  draggable && 'touch-none select-none',
+                  isDragging && 'cursor-grabbing',
+                )}
+              />
+            )}
+          >
+            {group.collapsed
+              ? <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              : <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
+            {group.collapsed
+              ? <FolderIcon data-slot="focus-project-folder-icon" data-state="collapsed" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              : <FolderOpenIcon data-slot="focus-project-folder-icon" data-state="expanded" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
+            <span className="min-w-0 flex-1 truncate">{group.name}</span>
+            {group.pinned && (
+              <PinIcon className="size-3 shrink-0 text-muted-foreground/70" aria-hidden="true" />
+            )}
+          </TooltipTrigger>
+          <TooltipContent side="top" align="start" className="pointer-events-none max-w-72 break-all">
+            {group.path}
+          </TooltipContent>
+        </Tooltip>
+
+        {group.collapsed && (
+          <GroupActivityIndicator
+            waiting={group.waitingCount}
+            running={group.runningCount}
+            waitingLabel={t('focus.sidebar.waitingBadge', { count: group.waitingCount })}
+            runningLabel={t('focus.sidebar.runningBadge', { count: group.runningCount })}
+          />
+        )}
+
+        <div className="focus-sidebar-folder-actions flex shrink-0 items-center">
+          <DropdownMenu>
+            <Tooltip>
+              <TooltipTrigger
+                render={(
+                  <DropdownMenuTrigger
+                    render={(
+                      <button
+                        type="button"
+                        aria-label={t('focus.sidebar.projectActions', { name: group.name })}
+                        className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                      />
+                    )}
+                  />
+                )}
+              >
+                <EllipsisIcon className="size-3.5" />
+              </TooltipTrigger>
+              <TooltipContent>{t('focus.sidebar.projectActions', { name: group.name })}</TooltipContent>
+            </Tooltip>
+            <DropdownMenuContent align="end" className="w-max max-w-(--available-width)">
+              <DropdownMenuGroup>
+                <DropdownMenuItem className={SIDEBAR_MENU_ITEM_CLASS} onClick={onTogglePin}>
+                  {group.pinned
+                    ? <PinOffIcon className="opacity-65" />
+                    : <PinIcon className="opacity-65" />}
+                  {t(group.pinned ? 'focus.sidebar.unpinProject' : 'focus.sidebar.pinProject')}
+                </DropdownMenuItem>
+                <DropdownMenuItem className={SIDEBAR_MENU_ITEM_CLASS} onClick={onRemove}>
+                  <Trash2Icon className="opacity-65" />
+                  {t('focus.sidebar.removeProject')}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={(
+                <button
+                  type="button"
+                  data-slot="focus-project-new-session"
+                  aria-label={t('focus.sidebar.newProjectSession', { name: group.name })}
+                  onClick={onNewSession}
+                  className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                />
+              )}
+            >
+              <PlusIcon className="size-3.5" />
+            </TooltipTrigger>
+            <TooltipContent>{t('focus.sidebar.newProjectSession', { name: group.name })}</TooltipContent>
+          </Tooltip>
+        </div>
+      </div>
+
+      {children}
+    </div>
+  );
+}
+
+export interface FocusSidebarProps {
+  readonly projectBridge: AiSidebarBridge | null;
+  readonly terminalBridge: AiSidebarBridge | null;
+  /** Optional override for picking a local folder (primarily for tests). */
+  readonly onPickFolder?: () => Promise<string | null>;
+}
+
+interface PendingSessionAction {
+  readonly lane: 'project' | 'terminal';
+  readonly summary: AiSessionSummary;
+}
+
+export function FocusSidebar({
+  projectBridge,
+  terminalBridge,
+  onPickFolder,
+}: FocusSidebarProps): React.ReactNode {
+  const { locale, t } = useI18n();
+  const { error: showError } = useToast();
+  const renameInputId = useId();
+
+  const activeLane = useFocusStore((state) => state.activeLane);
+  const focusTargetId = useFocusStore((state) => state.targetSessionId);
+  const focusBusy = useFocusStore((state) => state.busy);
+
+  const selectedRoot = useWorkbenchWorkspaceStore((state) => state.selectedRoot);
+  const projects = useWorkbenchWorkspaceStore((state) => state.projects);
+  const hiddenAutoRoots = useWorkbenchWorkspaceStore((state) => state.hiddenAutoRoots);
+  const viewMode = useWorkbenchWorkspaceStore((state) => state.viewMode);
+  const sortBy = useWorkbenchWorkspaceStore((state) => state.sortBy);
+  const addProject = useWorkbenchWorkspaceStore((state) => state.addProject);
+  const removeProject = useWorkbenchWorkspaceStore((state) => state.removeProject);
+  const togglePinProject = useWorkbenchWorkspaceStore((state) => state.togglePinProject);
+  const toggleCollapseProject = useWorkbenchWorkspaceStore((state) => state.toggleCollapseProject);
+  const setProjectCollapsed = useWorkbenchWorkspaceStore((state) => state.setProjectCollapsed);
+  const setViewMode = useWorkbenchWorkspaceStore((state) => state.setViewMode);
+  const setSortBy = useWorkbenchWorkspaceStore((state) => state.setSortBy);
+  const reorderProjects = useWorkbenchWorkspaceStore((state) => state.reorderProjects);
+
+  const projectSensors = useSensors(
+    useSensor(TrackpadSafePointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+
+  const terminals = useTerminalStore((state) => state.sessions);
+
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<SessionStatusFilter>('all');
+  const [generalCollapsed, setGeneralCollapsed] = useState(false);
+  const [collapsedTerminals, setCollapsedTerminals] = useState<Readonly<Record<string, boolean>>>({});
+  const [expandedLimits, setExpandedLimits] = useState<Readonly<Record<string, boolean>>>({});
+  const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [pickingFolder, setPickingFolder] = useState(false);
+
+  const [archiveTarget, setArchiveTarget] = useState<PendingSessionAction | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<PendingSessionAction | null>(null);
+  const [removeProjectTarget, setRemoveProjectTarget] = useState<{ readonly path: string; readonly name: string } | null>(null);
+  const [renameTarget, setRenameTarget] = useState<PendingSessionAction | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [submittedTitle, setSubmittedTitle] = useState<string | null>(null);
+
+  const normalizedQuery = query.trim().toLocaleLowerCase(locale);
+  const folderPickerAvailable = Boolean(onPickFolder) || isTauriRuntime();
+
+  const projectSessions = projectBridge?.sessions ?? [];
+  const terminalSessions = terminalBridge?.sessions ?? [];
+  const activeProjectSessionId = activeLane === 'project' ? (projectBridge?.activeSessionId ?? null) : null;
+  const activeTerminalSessionId = activeLane === 'terminal' ? (terminalBridge?.activeSessionId ?? null) : null;
+
+  const topLevelProjectSessions = useMemo(
+    () => projectSessions.filter((summary) => (
+      isTopLevelAiSession(summary, projectSessions)
+      && matchesStatusFilter(summary, statusFilter)
+    )),
+    [projectSessions, statusFilter],
+  );
+
+  const topLevelTerminalSessions = useMemo(
+    () => terminalSessions.filter((summary) => (
+      isTopLevelAiSession(summary, terminalSessions)
+      && matchesStatusFilter(summary, statusFilter)
+    )),
+    [statusFilter, terminalSessions],
+  );
+
+  // Build unified project groups from explicit workspace projects + discovered session roots.
+  const projectGroups = useMemo(() => {
+    const byRoot = new Map<string, AiSessionSummary[]>();
+    const general: AiSessionSummary[] = [];
+
+    for (const summary of topLevelProjectSessions) {
+      const root = normalizeWorkbenchRootPath(summary.workspaceRoot);
+      if (!root) {
+        general.push(summary);
+        continue;
+      }
+      const list = byRoot.get(root);
+      if (list) list.push(summary);
+      else byRoot.set(root, [summary]);
+    }
+
+    const entryMap = new Map(projects.map((entry) => [entry.path, entry]));
+    const hiddenSet = new Set(hiddenAutoRoots);
+    const allRoots = new Set<string>(projects.map((entry) => entry.path));
+    for (const root of byRoot.keys()) {
+      if (!hiddenSet.has(root)) allRoots.add(root);
+    }
+
+    const groups = [...allRoots].map((path) => {
+      const entry = entryMap.get(path);
+      const name = workbenchWorkspaceFolderName(path);
+      const sessions = byRoot.get(path) ?? [];
+      const activity = countActiveSessions(sessions);
+      const hasActiveSession = sessions.some((session) => session.id === activeProjectSessionId);
+      const matchesProjectQuery = normalizedQuery.length === 0
+        || name.toLocaleLowerCase(locale).includes(normalizedQuery)
+        || path.toLocaleLowerCase(locale).includes(normalizedQuery);
+      const filteredSessions = normalizedQuery.length === 0 || matchesProjectQuery
+        ? sessions
+        : sessions.filter((session) => session.title.toLocaleLowerCase(locale).includes(normalizedQuery));
+      const visible = normalizedQuery.length === 0 || matchesProjectQuery || filteredSessions.length > 0;
+      const collapsed = normalizedQuery.length > 0
+        ? false
+        : entry?.collapsed ?? false;
+      return {
+        path,
+        name,
+        pinned: entry?.pinned ?? false,
+        collapsed,
+        addedAt: entry?.addedAt ?? 0,
+        sessions: filteredSessions,
+        allSessionsCount: sessions.length,
+        waitingCount: activity.waiting,
+        runningCount: activity.running,
+        hasActiveSession,
+        latestActivityMs: latestTimestampMs(sessions, entry?.addedAt ?? 0),
+        visible,
+      };
+    }).filter((group) => group.visible);
+
+    const entryIndexMap = new Map(projects.map((entry, index) => [entry.path, index]));
+    groups.sort((left, right) => {
+      if (left.pinned !== right.pinned) return left.pinned ? -1 : 1;
+      if (sortBy === 'manual') {
+        const leftIdx = entryIndexMap.get(left.path) ?? Number.MAX_SAFE_INTEGER;
+        const rightIdx = entryIndexMap.get(right.path) ?? Number.MAX_SAFE_INTEGER;
+        if (leftIdx !== rightIdx) return leftIdx - rightIdx;
+      }
+      if (sortBy === 'name') {
+        return left.name.localeCompare(right.name, locale);
+      }
+      return right.latestActivityMs - left.latestActivityMs
+        || left.name.localeCompare(right.name, locale);
+    });
+
+    const generalQueryMatch = normalizedQuery.length === 0
+      || t('focus.sidebar.general').toLocaleLowerCase(locale).includes(normalizedQuery);
+    const filteredGeneral = normalizedQuery.length === 0 || generalQueryMatch
+      ? general
+      : general.filter((session) => session.title.toLocaleLowerCase(locale).includes(normalizedQuery));
+    const generalActivity = countActiveSessions(general);
+
+    return {
+      general: {
+        sessions: filteredGeneral,
+        waitingCount: generalActivity.waiting,
+        runningCount: generalActivity.running,
+        visible: normalizedQuery.length === 0 || generalQueryMatch || filteredGeneral.length > 0,
+      },
+      projects: groups,
+    };
+  }, [
+    activeProjectSessionId,
+    hiddenAutoRoots,
+    locale,
+    normalizedQuery,
+    projects,
+    sortBy,
+    t,
+    topLevelProjectSessions,
+  ]);
+
+  // Build terminal groups: all connected terminals + any offline terminal scope with existing sessions.
+  const terminalGroups = useMemo(() => {
+    const liveBySessionId = new Map<string, {
+      readonly terminal: TerminalSession;
+      readonly sessions: AiSessionSummary[];
+    }>();
+    const connected = terminals.filter((item) => item.status === 'connected');
+    for (const terminal of connected) {
+      liveBySessionId.set(terminal.sessionId, { terminal, sessions: [] });
+    }
+
+    const orphanByScope = new Map<string, {
+      readonly key: string;
+      readonly label: string;
+      readonly sessions: AiSessionSummary[];
+    }>();
+
+    for (const summary of topLevelTerminalSessions) {
+      const matched = matchTerminalForSession(summary, connected);
+      if (matched) {
+        liveBySessionId.get(matched.sessionId)?.sessions.push(summary);
+      } else {
+        const key = summary.scopeKey;
+        const existing = orphanByScope.get(key);
+        if (existing) {
+          existing.sessions.push(summary);
+        } else {
+          orphanByScope.set(key, {
+            key,
+            label: summary.targetLabel || summary.scopeKey,
+            sessions: [summary],
+          });
+        }
+      }
+    }
+
+    const liveGroups = [...liveBySessionId.values()].map(({ terminal, sessions }) => {
+      const detail = terminal.host === 'local' && terminal.port === 0
+        ? t('ai.workspace.localTarget')
+        : terminalLoginLabel(terminal) ?? terminal.host;
+      const matchesQuery = normalizedQuery.length === 0
+        || terminal.title.toLocaleLowerCase(locale).includes(normalizedQuery)
+        || detail.toLocaleLowerCase(locale).includes(normalizedQuery);
+      const filteredSessions = normalizedQuery.length === 0 || matchesQuery
+        ? sessions
+        : sessions.filter((session) => session.title.toLocaleLowerCase(locale).includes(normalizedQuery));
+      const activity = countActiveSessions(sessions);
+      return {
+        kind: 'live' as const,
+        key: `live:${terminal.sessionId}`,
+        terminalId: terminal.sessionId,
+        label: terminal.title,
+        detail,
+        sessions: filteredSessions,
+        waitingCount: activity.waiting,
+        runningCount: activity.running,
+        visible: normalizedQuery.length === 0 || matchesQuery || filteredSessions.length > 0,
+      };
+    }).filter((group) => group.visible);
+
+    const orphanGroups = [...orphanByScope.values()].map((entry) => {
+      const matchesQuery = normalizedQuery.length === 0
+        || entry.label.toLocaleLowerCase(locale).includes(normalizedQuery);
+      const filteredSessions = normalizedQuery.length === 0 || matchesQuery
+        ? entry.sessions
+        : entry.sessions.filter((session) => session.title.toLocaleLowerCase(locale).includes(normalizedQuery));
+      const activity = countActiveSessions(entry.sessions);
+      return {
+        kind: 'offline' as const,
+        key: `offline:${entry.key}`,
+        terminalId: null,
+        label: entry.label,
+        detail: entry.key,
+        sessions: filteredSessions,
+        waitingCount: activity.waiting,
+        runningCount: activity.running,
+        visible: filteredSessions.length > 0,
+      };
+    }).filter((group) => group.visible);
+
+    return [...liveGroups, ...orphanGroups];
+  }, [locale, normalizedQuery, t, terminals, topLevelTerminalSessions]);
+
+  const recentFlatSessions = useMemo(() => {
+    const items: Array<{
+      readonly lane: 'project' | 'terminal';
+      readonly summary: AiSessionSummary;
+      readonly subtitle: string;
+    }> = [];
+    for (const summary of topLevelProjectSessions) {
+      const subtitle = summary.workspaceRoot
+        ? workbenchWorkspaceFolderName(summary.workspaceRoot)
+        : t('focus.sidebar.general');
+      if (
+        normalizedQuery.length === 0
+        || summary.title.toLocaleLowerCase(locale).includes(normalizedQuery)
+        || subtitle.toLocaleLowerCase(locale).includes(normalizedQuery)
+        || (summary.workspaceRoot?.toLocaleLowerCase(locale).includes(normalizedQuery) ?? false)
+      ) {
+        items.push({ lane: 'project', summary, subtitle });
+      }
+    }
+    for (const summary of topLevelTerminalSessions) {
+      const subtitle = summary.targetLabel || summary.scopeKey;
+      if (
+        normalizedQuery.length === 0
+        || summary.title.toLocaleLowerCase(locale).includes(normalizedQuery)
+        || subtitle.toLocaleLowerCase(locale).includes(normalizedQuery)
+      ) {
+        items.push({ lane: 'terminal', summary, subtitle });
+      }
+    }
+    items.sort((left, right) => (
+      right.summary.updatedAt.localeCompare(left.summary.updatedAt)
+      || right.summary.id.localeCompare(left.summary.id)
+    ));
+    return items;
+  }, [locale, normalizedQuery, t, topLevelProjectSessions, topLevelTerminalSessions]);
+
+  const activeRenameBridge = renameTarget?.lane === 'terminal' ? terminalBridge : projectBridge;
+  const activeRenamingId = activeRenameBridge?.renamingId ?? null;
+  const activeRenameError = activeRenameBridge?.renameError ?? null;
+
+  useEffect(() => {
+    if (!renameTarget || !submittedTitle || activeRenamingId !== null) return;
+    const list = renameTarget.lane === 'terminal' ? terminalSessions : projectSessions;
+    const committed = list.find((summary) => summary.id === renameTarget.summary.id);
+    if (committed?.title === submittedTitle) {
+      setRenameTarget(null);
+      setSubmittedTitle(null);
+    } else if (committed && committed.revision !== renameTarget.summary.revision) {
+      setRenameTarget({ ...renameTarget, summary: committed });
+    }
+  }, [activeRenamingId, projectSessions, renameTarget, submittedTitle, terminalSessions]);
+
+  const handleAddProject = async (): Promise<void> => {
+    if (pickingFolder || !folderPickerAvailable) return;
+    setPickingFolder(true);
+    try {
+      const picked = onPickFolder
+        ? await onPickFolder()
+        : isTauriRuntime()
+          ? (await invokePickLocalFolder(t('ai.workbench.workspace.pickTitle')))[0] ?? null
+          : null;
+      if (!picked) return;
+      addProject(picked);
+      setProjectCollapsed(picked, false);
+      useFocusStore.getState().enterForProject(picked);
+      projectBridge?.newSession();
+    } catch (error: unknown) {
+      showError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPickingFolder(false);
+    }
+  };
+
+  const handleNewGeneralSession = (): void => {
+    setGeneralCollapsed(false);
+    useFocusStore.getState().enterForProject(null);
+    projectBridge?.newSession();
+  };
+
+  const handleNewProjectSession = (path: string): void => {
+    setProjectCollapsed(path, false);
+    useFocusStore.getState().enterForProject(path);
+    projectBridge?.newSession();
+  };
+
+  const handleOpenProjectSession = (summary: AiSessionSummary): void => {
+    if (activeLane === 'project' && summary.id === activeProjectSessionId) return;
+    const focus = useFocusStore.getState();
+    if (!focus.enabled) {
+      focus.enterForProject(undefined, summary.id);
+    } else if (focus.activeLane !== 'project') {
+      focus.setActiveLane('project');
+    }
+    projectBridge?.openSession(summary);
+  };
+
+  const handleNewTerminalSession = (terminalId: string): void => {
+    if (focusBusy && activeLane === 'terminal' && focusTargetId !== terminalId) return;
+    setCollapsedTerminals((prev) => ({ ...prev, [`live:${terminalId}`]: false }));
+    useFocusStore.getState().enterForTerminal(terminalId);
+    terminalBridge?.newSession();
+  };
+
+  const handleOpenTerminalSession = (summary: AiSessionSummary, terminalId: string | null): void => {
+    if (activeLane === 'terminal' && summary.id === activeTerminalSessionId) return;
+    const focus = useFocusStore.getState();
+    if (!focus.enabled || focus.activeLane !== 'terminal' || (terminalId && focus.targetSessionId !== terminalId)) {
+      focus.enterForTerminal(terminalId ?? undefined, summary.id);
+    }
+    terminalBridge?.openSession(summary);
+  };
+
+  const handleRefreshAll = (): void => {
+    projectBridge?.refreshSessions();
+    terminalBridge?.refreshSessions();
+  };
+
+  const canDragProjects = normalizedQuery.length === 0 && projectGroups.projects.length > 1;
+  const projectSortableIds = useMemo(
+    () => projectGroups.projects.map((group) => group.path),
+    [projectGroups.projects],
+  );
+
+  const handleProjectDragEnd = (event: DragEndEvent): void => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIndex = projectGroups.projects.findIndex((group) => group.path === active.id);
+    const newIndex = projectGroups.projects.findIndex((group) => group.path === over.id);
+    if (oldIndex < 0 || newIndex < 0 || oldIndex === newIndex) return;
+    const activeGroup = projectGroups.projects[oldIndex];
+    const overGroup = projectGroups.projects[newIndex];
+    const moved = arrayMove(projectGroups.projects, oldIndex, newIndex);
+    const pinOverrides = activeGroup.pinned !== overGroup.pinned
+      ? { [activeGroup.path]: overGroup.pinned }
+      : undefined;
+    reorderProjects(moved.map((group) => group.path), pinOverrides);
+  };
+
+  const isLoading = Boolean(projectBridge?.loading || terminalBridge?.loading);
+
+  const renderGroupSessions = (
+    groupKey: string,
+    sessions: readonly AiSessionSummary[],
+    lane: 'project' | 'terminal',
+    terminalId: string | null = null,
+  ): React.ReactNode => {
+    if (sessions.length === 0) return null;
+    const expandedAll = Boolean(expandedLimits[groupKey]) || normalizedQuery.length > 0;
+    const shown = expandedAll ? sessions : sessions.slice(0, INITIAL_GROUP_SESSION_LIMIT);
+    const hiddenCount = sessions.length - shown.length;
+    const bridge = lane === 'terminal' ? terminalBridge : projectBridge;
+
+    return (
+      <div className="mt-0.5 flex min-w-0 flex-col gap-0.5">
+        {shown.map((summary) => (
+          <SidebarSessionRow
+            key={`${lane}:${summary.id}`}
+            summary={summary}
+            selected={lane === 'project'
+              ? summary.id === activeProjectSessionId
+              : summary.id === activeTerminalSessionId}
+            busy={Boolean(
+              bridge?.archivingId === summary.id
+              || bridge?.deletingId === summary.id
+              || bridge?.renamingId === summary.id,
+            )}
+            locale={locale}
+            onOpen={() => (
+              lane === 'project'
+                ? handleOpenProjectSession(summary)
+                : handleOpenTerminalSession(summary, terminalId)
+            )}
+            onRename={() => {
+              setRenameTarget({ lane, summary });
+              setRenameValue(summary.title);
+              setSubmittedTitle(null);
+            }}
+            onArchive={() => setArchiveTarget({ lane, summary })}
+            onDelete={() => setDeleteTarget({ lane, summary })}
+          />
+        ))}
+        {hiddenCount > 0 && (
+          <button
+            type="button"
+            onClick={() => setExpandedLimits((prev) => ({ ...prev, [groupKey]: true }))}
+            className="ml-5 px-2 py-1 text-left text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+          >
+            {t('focus.sidebar.showMoreSessions', { count: hiddenCount })}
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <aside
+      data-slot="focus-sidebar"
+      aria-label={t('focus.sidebar.title')}
+      className="ai-panel-shell flex h-full min-h-0 min-w-0 flex-col bg-muted/35 text-foreground"
+    >
+      <header className="flex h-10 min-h-10 shrink-0 items-center justify-between gap-1 border-b border-app-border/50 px-2.5">
+        <span className="truncate text-xs font-medium text-muted-foreground">
+          {t('focus.sidebar.title')}
+        </span>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <Tooltip>
+            <TooltipTrigger
+              render={(
+                <AiHeaderIconButton
+                  type="button"
+                  data-slot="focus-add-project"
+                  disabled={!folderPickerAvailable || pickingFolder}
+                  aria-label={t('focus.sidebar.addProject')}
+                  onClick={() => void handleAddProject()}
+                />
+              )}
+            >
+              <FolderPlusIcon data-icon="inline-start" />
+            </TooltipTrigger>
+            <TooltipContent>{t('focus.sidebar.addProject')}</TooltipContent>
+          </Tooltip>
+
+          <DropdownMenu open={filterMenuOpen} onOpenChange={setFilterMenuOpen}>
+            <Tooltip disabled={filterMenuOpen}>
+              <TooltipTrigger
+                render={(
+                  <DropdownMenuTrigger
+                    render={(
+                      <AiHeaderIconButton
+                        type="button"
+                        data-slot="focus-sidebar-filter"
+                        aria-label={t('focus.sidebar.viewOptions')}
+                      />
+                    )}
+                  />
+                )}
+              >
+                <SlidersHorizontalIcon data-icon="inline-start" />
+              </TooltipTrigger>
+              <TooltipContent>{t('focus.sidebar.viewOptions')}</TooltipContent>
+            </Tooltip>
+            <DropdownMenuContent align="end" className="w-max min-w-40 max-w-(--available-width)">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel className={SIDEBAR_MENU_LABEL_CLASS}>
+                  {t('focus.sidebar.viewModeLabel')}
+                </DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={viewMode}
+                  onValueChange={(value) => setViewMode(value as WorkspaceSidebarViewMode)}
+                >
+                  <DropdownMenuRadioItem className={SIDEBAR_MENU_RADIO_ITEM_CLASS} value="grouped" closeOnClick>
+                    {t('focus.sidebar.viewMode.grouped')}
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem className={SIDEBAR_MENU_RADIO_ITEM_CLASS} value="recent" closeOnClick>
+                    {t('focus.sidebar.viewMode.recent')}
+                  </DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator inset className="my-1" />
+              <DropdownMenuGroup>
+                <DropdownMenuLabel className={SIDEBAR_MENU_LABEL_CLASS}>
+                  {t('ai.workspace.sessions.filter')}
+                </DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={statusFilter}
+                  onValueChange={(value) => setStatusFilter(value as SessionStatusFilter)}
+                >
+                  <DropdownMenuRadioItem className={SIDEBAR_MENU_RADIO_ITEM_CLASS} value="all" closeOnClick>
+                    {t('ai.workspace.sessions.filter.all')}
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem className={SIDEBAR_MENU_RADIO_ITEM_CLASS} value="active" closeOnClick>
+                    {t('ai.workspace.sessions.filter.running')}
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem className={SIDEBAR_MENU_RADIO_ITEM_CLASS} value="archived" closeOnClick>
+                    {t('ai.workspace.sessions.filter.archived')}
+                  </DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+              </DropdownMenuGroup>
+              {viewMode === 'grouped' && (
+                <>
+                  <DropdownMenuSeparator inset className="my-1" />
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel className={SIDEBAR_MENU_LABEL_CLASS}>
+                      {t('focus.sidebar.sortLabel')}
+                    </DropdownMenuLabel>
+                    <DropdownMenuRadioGroup
+                      value={sortBy}
+                      onValueChange={(value) => setSortBy(value as WorkspaceProjectSortBy)}
+                    >
+                      <DropdownMenuRadioItem className={SIDEBAR_MENU_RADIO_ITEM_CLASS} value="manual" closeOnClick>
+                        {t('focus.sidebar.sort.manual')}
+                      </DropdownMenuRadioItem>
+                      <DropdownMenuRadioItem className={SIDEBAR_MENU_RADIO_ITEM_CLASS} value="recent" closeOnClick>
+                        {t('focus.sidebar.sort.recent')}
+                      </DropdownMenuRadioItem>
+                      <DropdownMenuRadioItem className={SIDEBAR_MENU_RADIO_ITEM_CLASS} value="name" closeOnClick>
+                        {t('focus.sidebar.sort.name')}
+                      </DropdownMenuRadioItem>
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuGroup>
+                </>
+              )}
+              <DropdownMenuSeparator inset className="my-1" />
+              <DropdownMenuGroup>
+                <DropdownMenuItem
+                  className={SIDEBAR_MENU_ITEM_CLASS}
+                  disabled={isLoading}
+                  onClick={handleRefreshAll}
+                >
+                  {isLoading ? <Spinner className="size-3.5" /> : null}
+                  {t('common.refresh')}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </header>
+
+      <div className="shrink-0 px-2 pt-2 pb-1.5">
+        <InputGroup className="ai-session-search h-[30px]">
+          <InputGroupAddon className="pl-2">
+            <SearchIcon className="size-3.5" aria-hidden="true" />
+          </InputGroupAddon>
+          <InputGroupInput
+            className="h-7 min-w-0 pr-2 pl-1 text-xs"
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            aria-label={t('focus.sidebar.searchPlaceholder')}
+            placeholder={t('focus.sidebar.searchPlaceholder')}
+          />
+        </InputGroup>
+      </div>
+
+      <ScrollArea className="ai-session-browser-scroll min-h-0 min-w-0 flex-1">
+        <ScrollAreaContent className="flex min-h-full flex-col gap-0.5 px-2 pb-3" style={{ minWidth: 0 }}>
+          {viewMode === 'recent' ? (
+            <div className="flex min-w-0 flex-col gap-0.5" data-slot="focus-sidebar-recent-list">
+              {recentFlatSessions.length === 0 ? (
+                <p className="px-2 py-4 text-center text-xs text-muted-foreground">
+                  {normalizedQuery ? t('common.noSearchResults') : t('ai.workspace.sessions.emptyTitle')}
+                </p>
+              ) : recentFlatSessions.map(({ lane, summary, subtitle }) => {
+                const bridge = lane === 'terminal' ? terminalBridge : projectBridge;
+                const matchedTerminal = lane === 'terminal'
+                  ? matchTerminalForSession(summary, terminals.filter((item) => item.status === 'connected'))
+                  : undefined;
+                return (
+                  <SidebarSessionRow
+                    key={`${lane}:${summary.id}`}
+                    summary={summary}
+                    subtitle={subtitle}
+                    indented={false}
+                    selected={lane === 'project'
+                      ? summary.id === activeProjectSessionId
+                      : summary.id === activeTerminalSessionId}
+                    busy={Boolean(
+                      bridge?.archivingId === summary.id
+                      || bridge?.deletingId === summary.id
+                      || bridge?.renamingId === summary.id,
+                    )}
+                    locale={locale}
+                    onOpen={() => (
+                      lane === 'project'
+                        ? handleOpenProjectSession(summary)
+                        : handleOpenTerminalSession(summary, matchedTerminal?.sessionId ?? null)
+                    )}
+                    onRename={() => {
+                      setRenameTarget({ lane, summary });
+                      setRenameValue(summary.title);
+                      setSubmittedTitle(null);
+                    }}
+                    onArchive={() => setArchiveTarget({ lane, summary })}
+                    onDelete={() => setDeleteTarget({ lane, summary })}
+                  />
+                );
+              })}
+            </div>
+          ) : (
+            <>
+              {/* General / Cross-host orchestration group */}
+              {projectGroups.general.visible && (
+                <div className="flex min-w-0 flex-col" data-slot="focus-general-group">
+                  <div
+                    className={cn(
+                      'focus-sidebar-folder-row flex h-8 min-w-0 items-center rounded-lg pr-1 pl-1.5 transition-colors hover:bg-accent focus-within:bg-accent',
+                      activeLane === 'project' && selectedRoot === null && activeProjectSessionId === null
+                        && 'bg-app-tab-active text-app-tab-accent',
+                    )}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (projectGroups.general.sessions.length === 0) {
+                          handleNewGeneralSession();
+                        } else {
+                          setGeneralCollapsed((current) => !current);
+                        }
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-left text-[13px] font-medium"
+                    >
+                      {generalCollapsed
+                        ? <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                        : <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
+                      <SparklesIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate">{t('focus.sidebar.general')}</span>
+                    </button>
+                    {generalCollapsed && (
+                      <GroupActivityIndicator
+                        waiting={projectGroups.general.waitingCount}
+                        running={projectGroups.general.runningCount}
+                        waitingLabel={t('focus.sidebar.waitingBadge', { count: projectGroups.general.waitingCount })}
+                        runningLabel={t('focus.sidebar.runningBadge', { count: projectGroups.general.runningCount })}
+                      />
+                    )}
+                    <div className="focus-sidebar-folder-actions flex shrink-0 items-center">
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={(
+                            <button
+                              type="button"
+                              data-slot="focus-general-new-session"
+                              aria-label={t('focus.sidebar.newGeneralSession')}
+                              onClick={handleNewGeneralSession}
+                              className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                            />
+                          )}
+                        >
+                          <PlusIcon className="size-3.5" />
+                        </TooltipTrigger>
+                        <TooltipContent>{t('focus.sidebar.newGeneralSession')}</TooltipContent>
+                      </Tooltip>
+                    </div>
+                  </div>
+                  {!generalCollapsed && renderGroupSessions('general', projectGroups.general.sessions, 'project')}
+                </div>
+              )}
+
+              {/* Local Projects */}
+              <div className="flex min-w-0 flex-col gap-0.5" data-slot="focus-projects-section">
+                {projectGroups.projects.length === 0 && !normalizedQuery ? (
+                  <div className="flex flex-col items-start gap-2 rounded-lg border border-dashed border-app-border/70 px-2.5 py-2.5">
+                    <p className="text-xs text-muted-foreground">
+                      {t('focus.sidebar.emptyProjects')}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={!folderPickerAvailable || pickingFolder}
+                      onClick={() => void handleAddProject()}
+                    >
+                      {t('focus.sidebar.addProject')}
+                    </Button>
+                  </div>
+                ) : (
+                  <DndContext
+                    sensors={projectSensors}
+                    collisionDetection={closestCenter}
+                    modifiers={[restrictToVerticalAxis]}
+                    onDragEnd={handleProjectDragEnd}
+                  >
+                    <SortableContext items={projectSortableIds} strategy={verticalListSortingStrategy}>
+                      {projectGroups.projects.map((group) => {
+                        const isSelectedDraft = activeLane === 'project'
+                          && selectedRoot === group.path
+                          && activeProjectSessionId === null;
+                        return (
+                          <SortableProjectGroup
+                            key={group.path}
+                            group={group}
+                            draggable={canDragProjects}
+                            isSelectedDraft={isSelectedDraft}
+                            onToggleOrStart={() => {
+                              if (group.sessions.length === 0) {
+                                handleNewProjectSession(group.path);
+                              } else {
+                                toggleCollapseProject(group.path);
+                              }
+                            }}
+                            onTogglePin={() => togglePinProject(group.path)}
+                            onRemove={() => setRemoveProjectTarget({ path: group.path, name: group.name })}
+                            onNewSession={() => handleNewProjectSession(group.path)}
+                          >
+                            {!group.collapsed && renderGroupSessions(`project:${group.path}`, group.sessions, 'project')}
+                          </SortableProjectGroup>
+                        );
+                      })}
+                    </SortableContext>
+                  </DndContext>
+                )}
+              </div>
+
+              {/* Connected Terminals */}
+              <div className="mt-2 flex min-w-0 flex-col gap-0.5 border-t border-app-border/50 pt-2" data-slot="focus-terminals-section">
+                <div className="flex h-7 items-center justify-between pr-1 pl-1.5">
+                  <span className="truncate text-[11px] font-medium text-muted-foreground">
+                    {t('focus.sidebar.terminalsTitle')}
+                  </span>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={(
+                        <button
+                          type="button"
+                          aria-label={t('focus.connect')}
+                          onClick={() => {
+                            useFocusStore.getState().setActiveLane('terminal');
+                            useFocusStore.getState().setTerminalOpen(true);
+                            document.dispatchEvent(new Event('shellspan:new-terminal-tab'));
+                          }}
+                          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                        />
+                      )}
+                    >
+                      <PlusIcon className="size-3.5" />
+                    </TooltipTrigger>
+                    <TooltipContent>{t('focus.connect')}</TooltipContent>
+                  </Tooltip>
+                </div>
+
+                {terminalGroups.length === 0 ? (
+                  <p className="px-2 py-1.5 text-xs text-muted-foreground">
+                    {normalizedQuery ? t('common.noSearchResults') : t('focus.sidebar.noTerminals')}
+                  </p>
+                ) : terminalGroups.map((group) => {
+                  const collapsed = normalizedQuery.length > 0
+                    ? false
+                    : Boolean(collapsedTerminals[group.key]);
+                  const isCurrentTarget = activeLane === 'terminal'
+                    && group.terminalId !== null
+                    && focusTargetId === group.terminalId
+                    && activeTerminalSessionId === null;
+                  return (
+                    <div
+                      key={group.key}
+                      className="flex min-w-0 flex-col"
+                      data-slot="focus-terminal-group"
+                      data-terminal-id={group.terminalId ?? undefined}
+                    >
+                      <div
+                        className={cn(
+                          'focus-sidebar-folder-row flex h-8 min-w-0 items-center rounded-lg pr-1 pl-1.5 transition-colors hover:bg-accent focus-within:bg-accent',
+                          isCurrentTarget && 'bg-app-tab-active text-app-tab-accent',
+                        )}
+                      >
+                        <Tooltip disableHoverablePopup>
+                          <TooltipTrigger
+                            render={(
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (group.sessions.length === 0 && group.terminalId) {
+                                    handleNewTerminalSession(group.terminalId);
+                                  } else {
+                                    setCollapsedTerminals((prev) => ({ ...prev, [group.key]: !collapsed }));
+                                  }
+                                }}
+                                className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-left text-[13px] font-medium"
+                              />
+                            )}
+                          >
+                            {collapsed
+                              ? <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                              : <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
+                            <SquareTerminalIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                            <span className="min-w-0 flex-1 truncate">{group.label}</span>
+                          </TooltipTrigger>
+                          <TooltipContent side="top" align="start" className="pointer-events-none max-w-72 break-all">
+                            {group.detail}
+                          </TooltipContent>
+                        </Tooltip>
+
+                        {collapsed && (
+                          <GroupActivityIndicator
+                            waiting={group.waitingCount}
+                            running={group.runningCount}
+                            waitingLabel={t('focus.sidebar.waitingBadge', { count: group.waitingCount })}
+                            runningLabel={t('focus.sidebar.runningBadge', { count: group.runningCount })}
+                          />
+                        )}
+
+                        {group.terminalId && (
+                          <div className="focus-sidebar-folder-actions flex shrink-0 items-center">
+                            <Tooltip>
+                              <TooltipTrigger
+                                render={(
+                                  <button
+                                    type="button"
+                                    data-slot="focus-terminal-new-session"
+                                    disabled={focusBusy && activeLane === 'terminal' && focusTargetId !== group.terminalId}
+                                    aria-label={t('focus.sidebar.newTerminalSession', { name: group.label })}
+                                    onClick={() => handleNewTerminalSession(group.terminalId!)}
+                                    className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                                  />
+                                )}
+                              >
+                                <PlusIcon className="size-3.5" />
+                              </TooltipTrigger>
+                              <TooltipContent>
+                                {t('focus.sidebar.newTerminalSession', { name: group.label })}
+                              </TooltipContent>
+                            </Tooltip>
+                          </div>
+                        )}
+                      </div>
+
+                      {!collapsed && renderGroupSessions(group.key, group.sessions, 'terminal', group.terminalId)}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </ScrollAreaContent>
+      </ScrollArea>
+
+      <ConfirmationDialog
+        textOnlyActions
+        open={removeProjectTarget !== null}
+        onOpenChange={(open) => { if (!open) setRemoveProjectTarget(null); }}
+        title={t('focus.sidebar.removeProjectConfirmTitle')}
+        description={t('focus.sidebar.removeProjectConfirmDescription', { name: removeProjectTarget?.name ?? '' })}
+        confirmLabel={t('focus.sidebar.removeProject')}
+        media={<FolderIcon />}
+        onConfirm={() => {
+          if (removeProjectTarget) {
+            removeProject(removeProjectTarget.path);
+          }
+          setRemoveProjectTarget(null);
+        }}
+      />
+
+      <ConfirmationDialog
+        textOnlyActions
+        open={archiveTarget !== null}
+        onOpenChange={(open) => { if (!open) setArchiveTarget(null); }}
+        title={t('ai.workspace.sessions.archiveConfirmTitle')}
+        description={t('ai.workspace.sessions.archiveConfirmDescription', { title: archiveTarget?.summary.title ?? '' })}
+        confirmLabel={t('ai.workspace.sessions.archive')}
+        media={<ArchiveIcon />}
+        onConfirm={() => {
+          if (archiveTarget) {
+            const bridge = archiveTarget.lane === 'terminal' ? terminalBridge : projectBridge;
+            bridge?.archiveSession(archiveTarget.summary);
+          }
+          setArchiveTarget(null);
+        }}
+      />
+
+      <ConfirmationDialog
+        textOnlyActions
+        open={deleteTarget !== null}
+        onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}
+        title={t('ai.workspace.sessions.deleteConfirmTitle')}
+        description={t('ai.workspace.sessions.deleteConfirmDescription', { title: deleteTarget?.summary.title ?? '' })}
+        confirmLabel={t('ai.workspace.sessions.delete')}
+        confirmVariant="destructive"
+        media={<Trash2Icon />}
+        mediaVariant="destructive"
+        onConfirm={() => {
+          if (deleteTarget) {
+            const bridge = deleteTarget.lane === 'terminal' ? terminalBridge : projectBridge;
+            bridge?.deleteSession(deleteTarget.summary);
+          }
+          setDeleteTarget(null);
+        }}
+      />
+
+      <AlertDialog
+        open={renameTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && activeRenamingId === null) {
+            setRenameTarget(null);
+            setSubmittedTitle(null);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('ai.workspace.sessions.renameTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('ai.workspace.sessions.renameDescription')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <FieldGroup>
+            <Field data-invalid={!renameValue.trim() || activeRenameError !== null}>
+              <FieldLabel htmlFor={renameInputId}>
+                {t('ai.workspace.sessions.renameLabel')}
+              </FieldLabel>
+              <Input
+                id={renameInputId}
+                value={renameValue}
+                maxLength={120}
+                disabled={activeRenamingId !== null}
+                aria-invalid={!renameValue.trim() || activeRenameError !== null}
+                autoFocus
+                onChange={(event) => {
+                  setRenameValue(event.target.value);
+                  setSubmittedTitle(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && renameTarget && renameValue.trim() && activeRenamingId === null) {
+                    event.preventDefault();
+                    const title = renameValue.trim();
+                    setSubmittedTitle(title);
+                    activeRenameBridge?.renameSession(renameTarget.summary, title);
+                  }
+                }}
+              />
+              <FieldError>{activeRenameError}</FieldError>
+            </Field>
+          </FieldGroup>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="sm" disabled={activeRenamingId !== null}>
+              {t('common.cancel')}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              size="sm"
+              disabled={!renameTarget || !renameValue.trim() || activeRenamingId !== null}
+              onClick={() => {
+                if (!renameTarget) return;
+                const title = renameValue.trim();
+                setSubmittedTitle(title);
+                activeRenameBridge?.renameSession(renameTarget.summary, title);
+              }}
+            >
+              {t('common.save')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </aside>
+  );
+}

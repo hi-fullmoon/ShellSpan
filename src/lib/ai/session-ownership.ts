@@ -1,0 +1,154 @@
+import type { AiSessionSummary } from './session-adapter';
+
+export type AiWorkspaceOwner = 'workbench' | 'terminal' | 'focus';
+export type FocusSessionLane = 'project' | 'terminal';
+
+export type SessionOwnershipCandidate = Pick<AiSessionSummary, 'id' | 'parentSessionId'> & {
+  readonly workspaceRoot?: string;
+};
+
+export const FOCUS_PROJECT_SESSION_PREFIX = 'focus-project-';
+export const LEGACY_WORKBENCH_AGENT_SESSION_PREFIX = 'workbench-agent-';
+export const WORKBENCH_ASK_SESSION_PREFIX = 'ask-workbench-';
+export const FOCUS_TERMINAL_SESSION_PREFIX = 'focus-agent-';
+export const TERMINAL_AGENT_SESSION_PREFIX = 'agent-';
+
+export function isFocusProjectSessionId(sessionId: string): boolean {
+  return sessionId.startsWith(FOCUS_PROJECT_SESSION_PREFIX)
+    || sessionId.startsWith(LEGACY_WORKBENCH_AGENT_SESSION_PREFIX);
+}
+
+export function isFocusTerminalSessionId(sessionId: string): boolean {
+  return sessionId.startsWith(FOCUS_TERMINAL_SESSION_PREFIX);
+}
+
+export function isWorkbenchAskSessionId(sessionId: string): boolean {
+  return sessionId.startsWith(WORKBENCH_ASK_SESSION_PREFIX);
+}
+
+export function isTerminalAgentSessionId(sessionId: string): boolean {
+  return sessionId.startsWith(TERMINAL_AGENT_SESSION_PREFIX);
+}
+
+function resolveRootSession(
+  candidate: SessionOwnershipCandidate,
+  sessions: readonly SessionOwnershipCandidate[] = [],
+): { readonly root: SessionOwnershipCandidate | null; readonly missingParentId?: string } {
+  let current = candidate;
+  const visited = new Set<string>();
+  while (current.parentSessionId) {
+    if (visited.has(current.id)) return { root: null };
+    visited.add(current.id);
+    const parentId = current.parentSessionId;
+    const parent = sessions.find((session) => session.id === parentId);
+    if (!parent) {
+      return { root: null, missingParentId: parentId };
+    }
+    current = parent;
+  }
+  return { root: current };
+}
+
+function resolveKnownIdOwner(sessionId: string): AiWorkspaceOwner | null {
+  if (isFocusTerminalSessionId(sessionId) || isFocusProjectSessionId(sessionId)) {
+    return 'focus';
+  }
+  if (isWorkbenchAskSessionId(sessionId)) {
+    return 'workbench';
+  }
+  if (isTerminalAgentSessionId(sessionId)) {
+    return 'terminal';
+  }
+  return null;
+}
+
+function resolveKnownIdFocusLane(sessionId: string): FocusSessionLane | null {
+  if (isFocusTerminalSessionId(sessionId)) return 'terminal';
+  if (isFocusProjectSessionId(sessionId)) return 'project';
+  return null;
+}
+
+/**
+ * Single source of truth for which top-level AI surface owns a session.
+ * Disjoint partition:
+ * - Workbench drawer: `ask-workbench-*`
+ * - Focus workspace: `focus-project-*`, legacy `workbench-agent-*`, `focus-agent-*`
+ * - Terminal drawer: `agent-*` (default fallback for terminal-scoped sessions)
+ */
+export function resolveSessionOwner(
+  summaryOrId: string | SessionOwnershipCandidate,
+  sessions: readonly SessionOwnershipCandidate[] = [],
+): AiWorkspaceOwner {
+  if (typeof summaryOrId === 'string') {
+    const matched = sessions.find((session) => session.id === summaryOrId);
+    if (matched) return resolveSessionOwner(matched, sessions);
+    return resolveKnownIdOwner(summaryOrId) ?? 'terminal';
+  }
+
+  const { root, missingParentId } = resolveRootSession(summaryOrId, sessions);
+  if (missingParentId) {
+    return resolveKnownIdOwner(missingParentId) ?? 'terminal';
+  }
+  if (!root) return 'terminal';
+
+  const known = resolveKnownIdOwner(root.id);
+  if (known) return known;
+  if (root.workspaceRoot) return 'focus';
+  return 'terminal';
+}
+
+export function resolveFocusSessionLane(
+  summaryOrId: string | SessionOwnershipCandidate,
+  sessions: readonly SessionOwnershipCandidate[] = [],
+): FocusSessionLane | null {
+  if (typeof summaryOrId === 'string') {
+    const matched = sessions.find((session) => session.id === summaryOrId);
+    if (matched) return resolveFocusSessionLane(matched, sessions);
+    return resolveKnownIdFocusLane(summaryOrId);
+  }
+
+  const { root, missingParentId } = resolveRootSession(summaryOrId, sessions);
+  if (missingParentId) {
+    return resolveKnownIdFocusLane(missingParentId);
+  }
+  if (!root) return null;
+
+  const known = resolveKnownIdFocusLane(root.id);
+  if (known) return known;
+  if (root.workspaceRoot) return 'project';
+  return null;
+}
+
+export function belongsToWorkspaceSurface(
+  summary: SessionOwnershipCandidate,
+  scope: 'workbench' | 'terminal',
+  focusMode: boolean,
+  sessions: readonly SessionOwnershipCandidate[] = [],
+): boolean {
+  const { root, missingParentId } = resolveRootSession(summary, sessions);
+  if (missingParentId) {
+    const knownOwner = resolveKnownIdOwner(missingParentId);
+    if (!knownOwner) return false;
+    if (scope === 'terminal') {
+      if (focusMode) return resolveKnownIdFocusLane(missingParentId) === 'terminal';
+      return knownOwner === 'terminal';
+    }
+    if (focusMode) return resolveKnownIdFocusLane(missingParentId) === 'project';
+    return knownOwner === 'workbench';
+  }
+  if (!root) return false;
+
+  if (scope === 'terminal') {
+    return isFocusTerminalSessionId(root.id) === focusMode
+      && !isFocusProjectSessionId(root.id)
+      && !isWorkbenchAskSessionId(root.id);
+  }
+
+  // scope === 'workbench'
+  if (isFocusTerminalSessionId(root.id)) return false;
+  const isFocusProject = isFocusProjectSessionId(root.id) || Boolean(root.workspaceRoot);
+  if (focusMode) {
+    return isFocusProject;
+  }
+  return !isFocusProject;
+}

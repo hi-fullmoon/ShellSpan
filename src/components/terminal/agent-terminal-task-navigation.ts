@@ -3,6 +3,7 @@ import { useFocusStore } from '@/stores/focusStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { useAppStore } from '@/stores/appStore';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
+import { isFocusTerminalSessionId } from '@/lib/ai/session-ownership';
 import type { AgentTerminalLeaseView } from './agent-terminal-lease-state';
 
 export interface TerminalTaskRequest {
@@ -28,7 +29,7 @@ export const useTerminalTaskNavigation = create<{
 }));
 
 export function terminalTaskWorkspace(lease: AgentTerminalLeaseView): 'terminal' | 'focus' {
-  return lease.workspace ?? (lease.agentSessionId.startsWith('focus-agent-') ? 'focus' : 'terminal');
+  return lease.workspace ?? (isFocusTerminalSessionId(lease.agentSessionId) ? 'focus' : 'terminal');
 }
 
 export function openTerminalTask(lease: AgentTerminalLeaseView): boolean {
@@ -36,9 +37,12 @@ export function openTerminalTask(lease: AgentTerminalLeaseView): boolean {
   if (workspace === 'focus') {
     const focus = useFocusStore.getState();
     if (focus.busy && focus.targetSessionId !== lease.sessionId) return false;
-    if (!focus.enabled) focus.enter();
-    if (useFocusStore.getState().targetSessionId !== lease.sessionId
-      && !useFocusStore.getState().setTarget(lease.sessionId)) return false;
+    if (!focus.enabled) focus.enterForTerminal(lease.sessionId, lease.agentSessionId);
+    else {
+      focus.setActiveLane('terminal');
+      if (useFocusStore.getState().targetSessionId !== lease.sessionId
+        && !useFocusStore.getState().setTarget(lease.sessionId)) return false;
+    }
   } else {
     useFocusStore.getState().leave();
   }

@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
+import { useToast } from '@/hooks/useToast';
 import { invokePickLocalFolder, isTauriRuntime } from '@/lib/ipc/tauri';
 import {
   useWorkbenchWorkspaceStore,
@@ -21,6 +22,8 @@ import {
 export interface WorkbenchFolderMenuProps {
   /** Where the trigger is rendered: header subtitle or bottom-left Ask pill. */
   readonly variant: 'header' | 'composer';
+  /** Optional custom subtitle when no local workspace folder is mounted. */
+  readonly unmountedLabel?: string;
   /** Frozen folder path when viewing an existing workspace session. */
   readonly frozenRoot?: string | null;
   /** True when an existing session (Ask or Workspace) is already open/active. */
@@ -40,6 +43,7 @@ export interface WorkbenchFolderMenuProps {
  */
 export function WorkbenchFolderMenu({
   variant,
+  unmountedLabel,
   frozenRoot,
   hasActiveSession,
   disabled = false,
@@ -47,6 +51,7 @@ export function WorkbenchFolderMenu({
   onPickFolder,
 }: WorkbenchFolderMenuProps): React.ReactNode {
   const { t } = useI18n();
+  const { error: showError } = useToast();
   const selectedRoot = useWorkbenchWorkspaceStore((state) => state.selectedRoot);
   const recentRoots = useWorkbenchWorkspaceStore((state) => state.recentRoots);
   const setSelectedRoot = useWorkbenchWorkspaceStore((state) => state.setSelectedRoot);
@@ -70,6 +75,8 @@ export function WorkbenchFolderMenu({
       if (!picked) return;
       setSelectedRoot(picked);
       if (startNewOnSelect) onStartWithFolder?.(picked);
+    } catch (error: unknown) {
+      showError(error instanceof Error ? error.message : String(error));
     } finally {
       setPicking(false);
     }
@@ -107,7 +114,7 @@ export function WorkbenchFolderMenu({
 
   const headerLabel = effectiveRoot && folderName
     ? t('ai.workbench.workspaceScopeDescription', { folder: folderName })
-    : t('ai.workbench.headerSubtitleUnmounted');
+    : unmountedLabel ?? t('ai.workbench.headerSubtitleUnmounted');
   const tooltipLabel = variant === 'composer'
     ? t('ai.workbench.askPillTooltip')
     : effectiveRoot ?? t('ai.workbench.askPillTooltip');

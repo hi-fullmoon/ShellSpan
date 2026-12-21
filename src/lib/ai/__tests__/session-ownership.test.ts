@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import {
+  belongsToWorkspaceSurface,
+  resolveFocusSessionLane,
+  resolveSessionOwner,
+} from '../session-ownership';
+
+describe('session ownership (disjoint three-entry AI partition)', () => {
+  it('assigns each session prefix to exactly one AI surface', () => {
+    expect(resolveSessionOwner('ask-workbench-1')).toBe('workbench');
+    expect(resolveSessionOwner('focus-project-1')).toBe('focus');
+    expect(resolveSessionOwner('workbench-agent-1')).toBe('focus');
+    expect(resolveSessionOwner('focus-agent-term-1')).toBe('focus');
+    expect(resolveSessionOwner('agent-term-1')).toBe('terminal');
+
+    expect(resolveFocusSessionLane('ask-workbench-1')).toBeNull();
+    expect(resolveFocusSessionLane('focus-project-1')).toBe('project');
+    expect(resolveFocusSessionLane('workbench-agent-1')).toBe('project');
+    expect(resolveFocusSessionLane('focus-agent-term-1')).toBe('terminal');
+    expect(resolveFocusSessionLane('agent-term-1')).toBeNull();
+  });
+
+  it('keeps Workbench Ask, Focus Project, Terminal Copilot, and Focus Terminal strictly disjoint', () => {
+    const ask = { id: 'ask-workbench-1' };
+    const focusProject = { id: 'focus-project-1', workspaceRoot: '/repo/a' };
+    const legacyWorkbenchAgent = { id: 'workbench-agent-1', workspaceRoot: '/repo/b' };
+    const focusTerminal = { id: 'focus-agent-s1-1' };
+    const terminal = { id: 'agent-s1-1' };
+
+    // Workbench Ask drawer (scope='workbench', focusMode=false)
+    expect(belongsToWorkspaceSurface(ask, 'workbench', false)).toBe(true);
+    expect(belongsToWorkspaceSurface(focusProject, 'workbench', false)).toBe(false);
+    expect(belongsToWorkspaceSurface(legacyWorkbenchAgent, 'workbench', false)).toBe(false);
+    expect(belongsToWorkspaceSurface(focusTerminal, 'workbench', false)).toBe(false);
+
+    // Focus Project lane (scope='workbench', focusMode=true)
+    expect(belongsToWorkspaceSurface(ask, 'workbench', true)).toBe(false);
+    expect(belongsToWorkspaceSurface(focusProject, 'workbench', true)).toBe(true);
+    expect(belongsToWorkspaceSurface(legacyWorkbenchAgent, 'workbench', true)).toBe(true);
+    expect(belongsToWorkspaceSurface(focusTerminal, 'workbench', true)).toBe(false);
+
+    // Terminal Copilot drawer (scope='terminal', focusMode=false)
+    expect(belongsToWorkspaceSurface(terminal, 'terminal', false)).toBe(true);
+    expect(belongsToWorkspaceSurface(focusTerminal, 'terminal', false)).toBe(false);
+    expect(belongsToWorkspaceSurface(focusProject, 'terminal', false)).toBe(false);
+    expect(belongsToWorkspaceSurface(ask, 'terminal', false)).toBe(false);
+
+    // Focus Terminal lane (scope='terminal', focusMode=true)
+    expect(belongsToWorkspaceSurface(terminal, 'terminal', true)).toBe(false);
+    expect(belongsToWorkspaceSurface(focusTerminal, 'terminal', true)).toBe(true);
+    expect(belongsToWorkspaceSurface(focusProject, 'terminal', true)).toBe(false);
+    expect(belongsToWorkspaceSurface(ask, 'terminal', true)).toBe(false);
+  });
+
+  it('inherits root ownership across subagent chains including missing archived parents', () => {
+    const rootProject = { id: 'focus-project-root', workspaceRoot: '/repo/a' };
+    const child = { id: 'sub-1', parentSessionId: rootProject.id };
+    const grandChild = { id: 'sub-2', parentSessionId: child.id };
+
+    expect(resolveSessionOwner(grandChild, [rootProject, child, grandChild])).toBe('focus');
+    expect(resolveFocusSessionLane(grandChild, [rootProject, child, grandChild])).toBe('project');
+    expect(belongsToWorkspaceSurface(grandChild, 'workbench', true, [rootProject, child, grandChild])).toBe(true);
+    expect(belongsToWorkspaceSurface(grandChild, 'workbench', false, [rootProject, child, grandChild])).toBe(false);
+
+    // Missing archived parent still routes by known parent prefix.
+    const orphanProjectChild = { id: 'sub-orphan', parentSessionId: 'workbench-agent-archived' };
+    expect(resolveSessionOwner(orphanProjectChild)).toBe('focus');
+    expect(resolveFocusSessionLane(orphanProjectChild)).toBe('project');
+    expect(belongsToWorkspaceSurface(orphanProjectChild, 'workbench', true)).toBe(true);
+    expect(belongsToWorkspaceSurface(orphanProjectChild, 'workbench', false)).toBe(false);
+  });
+});

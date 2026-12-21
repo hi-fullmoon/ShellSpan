@@ -1,16 +1,35 @@
 import { create } from 'zustand';
-import { readLocalState, saveLocalState } from '@/lib/preferences/local-state';
+import { onLocalStateHydrated, readLocalState, saveLocalState } from '@/lib/preferences/local-state';
 import type { AgentPermissionMode } from '@/types/agent-approval';
 
-const WORKBENCH_WORKSPACE_STORAGE_KEY = 'shellspan.workbenchWorkspace.v1';
+const WORKBENCH_WORKSPACE_STORAGE_KEY_V1 = 'shellspan.workbenchWorkspace.v1';
+const WORKBENCH_WORKSPACE_STORAGE_KEY_V2 = 'shellspan.workbenchWorkspace.v2';
 const MAX_RECENT_ROOTS = 5;
 
-interface PersistedWorkbenchWorkspace {
+export type WorkspaceSidebarViewMode = 'grouped' | 'recent';
+export type WorkspaceProjectSortBy = 'manual' | 'recent' | 'name';
+
+export interface WorkspaceProjectEntry {
+  readonly path: string;
+  readonly pinned: boolean;
+  readonly collapsed: boolean;
+  readonly addedAt: number;
+}
+
+interface PersistedWorkbenchWorkspaceV1 {
   readonly selectedRoot: string | null;
   readonly recentRoots: readonly string[];
 }
 
-function normalizeRootPath(raw: string | null | undefined): string | null {
+interface PersistedWorkbenchWorkspaceV2 {
+  readonly selectedRoot: string | null;
+  readonly projects: readonly WorkspaceProjectEntry[];
+  readonly hiddenAutoRoots: readonly string[];
+  readonly viewMode: WorkspaceSidebarViewMode;
+  readonly sortBy: WorkspaceProjectSortBy;
+}
+
+export function normalizeWorkbenchRootPath(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -19,48 +38,168 @@ function normalizeRootPath(raw: string | null | undefined): string | null {
 }
 
 export function workbenchWorkspaceFolderName(path: string): string {
-  const normalized = normalizeRootPath(path) ?? path;
+  const normalized = normalizeWorkbenchRootPath(path) ?? path;
   const parts = normalized.split(/[\\/]/u).filter(Boolean);
   return parts[parts.length - 1] ?? normalized;
 }
 
-function loadPersistedState(): PersistedWorkbenchWorkspace {
-  if (typeof window === 'undefined') {
-    return { selectedRoot: null, recentRoots: [] };
-  }
-  const raw = readLocalState(WORKBENCH_WORKSPACE_STORAGE_KEY);
-  if (!raw) return { selectedRoot: null, recentRoots: [] };
-  try {
-    const parsed = JSON.parse(raw) as Partial<PersistedWorkbenchWorkspace>;
-    const selectedRoot = typeof parsed.selectedRoot === 'string'
-      ? normalizeRootPath(parsed.selectedRoot)
+function emptyPersistedState(): PersistedWorkbenchWorkspaceV2 {
+  return {
+    selectedRoot: null,
+    projects: [],
+    hiddenAutoRoots: [],
+    viewMode: 'grouped',
+    sortBy: 'recent',
+  };
+}
+
+function deriveRecentRoots(projects: readonly WorkspaceProjectEntry[]): readonly string[] {
+  return projects.map((entry) => entry.path).slice(0, MAX_RECENT_ROOTS);
+}
+
+function normalizeProjects(rawProjects: unknown): readonly WorkspaceProjectEntry[] {
+  if (!Array.isArray(rawProjects)) return [];
+  const seen = new Set<string>();
+  const normalized: WorkspaceProjectEntry[] = [];
+  for (const item of rawProjects) {
+    if (!item || typeof item !== 'object') continue;
+    const candidate = item as Partial<WorkspaceProjectEntry>;
+    const path = typeof candidate.path === 'string'
+      ? normalizeWorkbenchRootPath(candidate.path)
       : null;
-    const recentRoots = Array.isArray(parsed.recentRoots)
-      ? parsed.recentRoots
-        .filter((item): item is string => typeof item === 'string')
-        .map((item) => normalizeRootPath(item))
-        .filter((item): item is string => item !== null)
-        .filter((item, index, list) => list.indexOf(item) === index)
-        .slice(0, MAX_RECENT_ROOTS)
-      : [];
-    return { selectedRoot, recentRoots };
+    if (!path || seen.has(path)) continue;
+    seen.add(path);
+    normalized.push({
+      path,
+      pinned: candidate.pinned === true,
+      collapsed: candidate.collapsed === true,
+      addedAt: typeof candidate.addedAt === 'number' && Number.isFinite(candidate.addedAt)
+        ? candidate.addedAt
+        : Date.now(),
+    });
+  }
+  return normalized;
+}
+
+function normalizePathList(rawList: unknown): readonly string[] {
+  if (!Array.isArray(rawList)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of rawList) {
+    if (typeof item !== 'string') continue;
+    const path = normalizeWorkbenchRootPath(item);
+    if (!path || seen.has(path)) continue;
+    seen.add(path);
+    result.push(path);
+  }
+  return result;
+}
+
+function loadPersistedState(): PersistedWorkbenchWorkspaceV2 {
+  if (typeof window === 'undefined') {
+    return emptyPersistedState();
+  }
+  const rawV2 = readLocalState(WORKBENCH_WORKSPACE_STORAGE_KEY_V2);
+  if (rawV2) {
+    try {
+      const parsed = JSON.parse(rawV2) as Partial<PersistedWorkbenchWorkspaceV2>;
+      const selectedRoot = typeof parsed.selectedRoot === 'string'
+        ? normalizeWorkbenchRootPath(parsed.selectedRoot)
+        : null;
+      const projects = normalizeProjects(parsed.projects);
+      const hiddenAutoRoots = normalizePathList(parsed.hiddenAutoRoots);
+      const viewMode: WorkspaceSidebarViewMode = parsed.viewMode === 'recent' ? 'recent' : 'grouped';
+      const sortBy: WorkspaceProjectSortBy = parsed.sortBy === 'name'
+        ? 'name'
+        : parsed.sortBy === 'manual'
+          ? 'manual'
+          : 'recent';
+      return { selectedRoot, projects, hiddenAutoRoots, viewMode, sortBy };
+    } catch {
+      return emptyPersistedState();
+    }
+  }
+
+  const rawV1 = readLocalState(WORKBENCH_WORKSPACE_STORAGE_KEY_V1);
+  if (!rawV1) return emptyPersistedState();
+  try {
+    const parsed = JSON.parse(rawV1) as Partial<PersistedWorkbenchWorkspaceV1>;
+    const selectedRoot = typeof parsed.selectedRoot === 'string'
+      ? normalizeWorkbenchRootPath(parsed.selectedRoot)
+      : null;
+    const recentRoots = normalizePathList(parsed.recentRoots).slice(0, MAX_RECENT_ROOTS);
+    const now = Date.now();
+    const migratedProjects: WorkspaceProjectEntry[] = recentRoots.map((path, index) => ({
+      path,
+      pinned: false,
+      collapsed: false,
+      addedAt: now - index * 1000,
+    }));
+    if (selectedRoot && !migratedProjects.some((entry) => entry.path === selectedRoot)) {
+      migratedProjects.unshift({
+        path: selectedRoot,
+        pinned: false,
+        collapsed: false,
+        addedAt: now,
+      });
+    }
+    return {
+      selectedRoot,
+      projects: migratedProjects,
+      hiddenAutoRoots: [],
+      viewMode: 'grouped',
+      sortBy: 'recent',
+    };
   } catch {
-    return { selectedRoot: null, recentRoots: [] };
+    return emptyPersistedState();
   }
 }
 
-function persistState(state: PersistedWorkbenchWorkspace): void {
+function persistState(state: PersistedWorkbenchWorkspaceV2): void {
   if (typeof window === 'undefined') return;
-  saveLocalState(WORKBENCH_WORKSPACE_STORAGE_KEY, JSON.stringify(state));
+  saveLocalState(WORKBENCH_WORKSPACE_STORAGE_KEY_V2, JSON.stringify(state));
+}
+
+function toPersisted(state: WorkbenchWorkspaceState): PersistedWorkbenchWorkspaceV2 {
+  return {
+    selectedRoot: state.selectedRoot,
+    projects: state.projects,
+    hiddenAutoRoots: state.hiddenAutoRoots,
+    viewMode: state.viewMode,
+    sortBy: state.sortBy,
+  };
+}
+
+function upsertProjectFront(
+  projects: readonly WorkspaceProjectEntry[],
+  path: string,
+): readonly WorkspaceProjectEntry[] {
+  const existing = projects.find((entry) => entry.path === path);
+  const nextEntry: WorkspaceProjectEntry = existing
+    ? { ...existing }
+    : { path, pinned: false, collapsed: false, addedAt: Date.now() };
+  return [nextEntry, ...projects.filter((entry) => entry.path !== path)];
 }
 
 export interface WorkbenchWorkspaceState {
   readonly selectedRoot: string | null;
   readonly recentRoots: readonly string[];
+  readonly projects: readonly WorkspaceProjectEntry[];
+  readonly hiddenAutoRoots: readonly string[];
+  readonly viewMode: WorkspaceSidebarViewMode;
+  readonly sortBy: WorkspaceProjectSortBy;
   readonly permissionMode: AgentPermissionMode | null;
   readonly setSelectedRoot: (path: string | null) => void;
   readonly setPermissionMode: (mode: AgentPermissionMode | null) => void;
+  readonly addProject: (path: string) => void;
+  readonly removeProject: (path: string) => void;
   readonly removeRecentRoot: (path: string) => void;
+  readonly togglePinProject: (path: string) => void;
+  readonly toggleCollapseProject: (path: string) => void;
+  readonly setProjectCollapsed: (path: string, collapsed: boolean) => void;
+  readonly setViewMode: (mode: WorkspaceSidebarViewMode) => void;
+  readonly setSortBy: (sortBy: WorkspaceProjectSortBy) => void;
+  readonly reorderProjects: (orderedPaths: readonly string[], pinOverrides?: Readonly<Record<string, boolean>>) => void;
   readonly resetForTests: () => void;
 }
 
@@ -68,45 +207,216 @@ const initial = loadPersistedState();
 
 export const useWorkbenchWorkspaceStore = create<WorkbenchWorkspaceState>((set, get) => ({
   selectedRoot: initial.selectedRoot,
-  recentRoots: initial.recentRoots,
+  recentRoots: deriveRecentRoots(initial.projects),
+  projects: initial.projects,
+  hiddenAutoRoots: initial.hiddenAutoRoots,
+  viewMode: initial.viewMode,
+  sortBy: initial.sortBy,
   permissionMode: null,
+
   setSelectedRoot: (raw) => {
-    const normalized = normalizeRootPath(raw);
-    const previousRoot = get().selectedRoot;
-    const nextRecents = normalized
-      ? [normalized, ...get().recentRoots.filter((item) => item !== normalized)].slice(0, MAX_RECENT_ROOTS)
-      : get().recentRoots;
-    const next: PersistedWorkbenchWorkspace = {
+    const normalized = normalizeWorkbenchRootPath(raw);
+    const current = get();
+    const previousRoot = current.selectedRoot;
+    const nextProjects = !normalized
+      ? current.projects
+      : current.sortBy === 'manual' && current.projects.some((entry) => entry.path === normalized)
+        ? current.projects
+        : upsertProjectFront(current.projects, normalized);
+    const nextHidden = normalized
+      ? current.hiddenAutoRoots.filter((item) => item !== normalized)
+      : current.hiddenAutoRoots;
+    const persisted: PersistedWorkbenchWorkspaceV2 = {
+      ...toPersisted(current),
       selectedRoot: normalized,
-      recentRoots: nextRecents,
+      projects: nextProjects,
+      hiddenAutoRoots: nextHidden,
     };
-    persistState(next);
+    persistState(persisted);
     set((state) => ({
-      ...next,
+      ...persisted,
+      recentRoots: deriveRecentRoots(nextProjects),
       // Never carry fullAccess elevation across different workspace folders.
       permissionMode: previousRoot !== normalized && state.permissionMode === 'fullAccess'
         ? null
         : state.permissionMode,
     }));
   },
+
   setPermissionMode: (mode) => set({ permissionMode: mode }),
-  removeRecentRoot: (raw) => {
-    const normalized = normalizeRootPath(raw);
+
+  addProject: (raw) => {
+    const normalized = normalizeWorkbenchRootPath(raw);
     if (!normalized) return;
     const current = get();
-    const next: PersistedWorkbenchWorkspace = {
-      selectedRoot: current.selectedRoot === normalized ? null : current.selectedRoot,
-      recentRoots: current.recentRoots.filter((item) => item !== normalized),
+    const nextProjects = current.projects.some((entry) => entry.path === normalized)
+      ? current.projects
+      : [{ path: normalized, pinned: false, collapsed: false, addedAt: Date.now() }, ...current.projects];
+    const nextHidden = current.hiddenAutoRoots.filter((item) => item !== normalized);
+    const persisted: PersistedWorkbenchWorkspaceV2 = {
+      ...toPersisted(current),
+      projects: nextProjects,
+      hiddenAutoRoots: nextHidden,
     };
-    persistState(next);
+    persistState(persisted);
+    set({
+      ...persisted,
+      recentRoots: deriveRecentRoots(nextProjects),
+    });
+  },
+
+  removeProject: (raw) => {
+    const normalized = normalizeWorkbenchRootPath(raw);
+    if (!normalized) return;
+    const current = get();
+    const nextProjects = current.projects.filter((entry) => entry.path !== normalized);
+    const nextHidden = current.hiddenAutoRoots.includes(normalized)
+      ? current.hiddenAutoRoots
+      : [...current.hiddenAutoRoots, normalized];
+    const clearedSelected = current.selectedRoot === normalized;
+    const persisted: PersistedWorkbenchWorkspaceV2 = {
+      ...toPersisted(current),
+      selectedRoot: clearedSelected ? null : current.selectedRoot,
+      projects: nextProjects,
+      hiddenAutoRoots: nextHidden,
+    };
+    persistState(persisted);
     set((state) => ({
-      ...next,
-      permissionMode: current.selectedRoot === normalized && state.permissionMode === 'fullAccess'
+      ...persisted,
+      recentRoots: deriveRecentRoots(nextProjects),
+      permissionMode: clearedSelected && state.permissionMode === 'fullAccess'
         ? null
         : state.permissionMode,
     }));
   },
+
+  removeRecentRoot: (raw) => {
+    get().removeProject(raw);
+  },
+
+  togglePinProject: (raw) => {
+    const normalized = normalizeWorkbenchRootPath(raw);
+    if (!normalized) return;
+    const current = get();
+    const exists = current.projects.some((entry) => entry.path === normalized);
+    const nextProjects = exists
+      ? current.projects.map((entry) => (
+          entry.path === normalized ? { ...entry, pinned: !entry.pinned } : entry
+        ))
+      : [{ path: normalized, pinned: true, collapsed: false, addedAt: Date.now() }, ...current.projects];
+    const nextHidden = current.hiddenAutoRoots.filter((item) => item !== normalized);
+    const persisted: PersistedWorkbenchWorkspaceV2 = {
+      ...toPersisted(current),
+      projects: nextProjects,
+      hiddenAutoRoots: nextHidden,
+    };
+    persistState(persisted);
+    set({
+      ...persisted,
+      recentRoots: deriveRecentRoots(nextProjects),
+    });
+  },
+
+  toggleCollapseProject: (raw) => {
+    const normalized = normalizeWorkbenchRootPath(raw);
+    if (!normalized) return;
+    const current = get();
+    const existing = current.projects.find((entry) => entry.path === normalized);
+    const nextCollapsed = existing ? !existing.collapsed : true;
+    get().setProjectCollapsed(normalized, nextCollapsed);
+  },
+
+  setProjectCollapsed: (raw, collapsed) => {
+    const normalized = normalizeWorkbenchRootPath(raw);
+    if (!normalized) return;
+    const current = get();
+    const exists = current.projects.some((entry) => entry.path === normalized);
+    const nextProjects = exists
+      ? current.projects.map((entry) => (
+          entry.path === normalized ? { ...entry, collapsed } : entry
+        ))
+      : [...current.projects, { path: normalized, pinned: false, collapsed, addedAt: Date.now() }];
+    const persisted: PersistedWorkbenchWorkspaceV2 = {
+      ...toPersisted(current),
+      projects: nextProjects,
+    };
+    persistState(persisted);
+    set({
+      ...persisted,
+      recentRoots: deriveRecentRoots(nextProjects),
+    });
+  },
+
+  setViewMode: (viewMode) => {
+    const current = get();
+    if (current.viewMode === viewMode) return;
+    const persisted: PersistedWorkbenchWorkspaceV2 = { ...toPersisted(current), viewMode };
+    persistState(persisted);
+    set({ viewMode });
+  },
+
+  setSortBy: (sortBy) => {
+    const current = get();
+    if (current.sortBy === sortBy) return;
+    const persisted: PersistedWorkbenchWorkspaceV2 = { ...toPersisted(current), sortBy };
+    persistState(persisted);
+    set({ sortBy });
+  },
+
+  reorderProjects: (orderedPaths, pinOverrides) => {
+    const current = get();
+    const existingByPath = new Map(current.projects.map((entry) => [entry.path, entry]));
+    const seen = new Set<string>();
+    const reordered: WorkspaceProjectEntry[] = [];
+    const now = Date.now();
+    for (const raw of orderedPaths) {
+      const normalized = normalizeWorkbenchRootPath(raw);
+      if (!normalized || seen.has(normalized)) continue;
+      seen.add(normalized);
+      const existing = existingByPath.get(normalized);
+      const pinned = pinOverrides && normalized in pinOverrides
+        ? pinOverrides[normalized]
+        : (existing?.pinned ?? false);
+      reordered.push({
+        path: normalized,
+        pinned,
+        collapsed: existing?.collapsed ?? false,
+        addedAt: existing?.addedAt ?? now,
+      });
+    }
+    for (const entry of current.projects) {
+      if (!seen.has(entry.path)) {
+        reordered.push(entry);
+      }
+    }
+    const nextHidden = current.hiddenAutoRoots.filter((item) => !seen.has(item));
+    const persisted: PersistedWorkbenchWorkspaceV2 = {
+      ...toPersisted(current),
+      projects: reordered,
+      hiddenAutoRoots: nextHidden,
+      sortBy: 'manual',
+    };
+    persistState(persisted);
+    set({
+      ...persisted,
+      recentRoots: deriveRecentRoots(reordered),
+    });
+  },
+
   resetForTests: () => {
-    set({ selectedRoot: null, recentRoots: [], permissionMode: null });
+    const empty = emptyPersistedState();
+    set({
+      ...empty,
+      recentRoots: [],
+      permissionMode: null,
+    });
   },
 }));
+
+onLocalStateHydrated(() => {
+  const loaded = loadPersistedState();
+  useWorkbenchWorkspaceStore.setState({
+    ...loaded,
+    recentRoots: deriveRecentRoots(loaded.projects),
+  });
+});

@@ -10,10 +10,11 @@ import { FocusControls } from './focus-controls';
 
 export function FocusTerminalHeader(): React.ReactNode {
   const { t } = useI18n();
-  const { enabled, targetSessionId, busy, setTarget } = useFocusStore();
+  const { enabled, activeLane, targetSessionId, busy, setTarget } = useFocusStore();
   const viewing = useTerminalStore(state => state.sessions.find(s => s.sessionId === state.activeSessionId));
   if (!enabled) return null;
-  const currentTarget = Boolean(viewing && viewing.sessionId === targetSessionId);
+  const currentTarget = activeLane === 'terminal' && Boolean(viewing && viewing.sessionId === targetSessionId);
+  const targetLocked = activeLane === 'terminal' && busy;
   const identity = viewing ? viewing.port === 0 ? t('ai.workspace.localTarget') : terminalLoginLabel(viewing) ?? viewing.host : t('terminal.empty');
   const context = viewing ? `${identity} · ${t(`terminal.status.${viewing.status}`)}` : identity;
   return <header data-slot="focus-terminal-header" className="flex h-10 min-h-10 min-w-0 shrink-0 items-center gap-2 border-b border-app-border/50 bg-card px-2.5">
@@ -35,8 +36,8 @@ export function FocusTerminalHeader(): React.ReactNode {
     </div>
     {!currentTarget && viewing && <Tooltip>
         <TooltipTrigger render={<AiHeaderIconButton type="button" aria-label={t('focus.setTarget')}
-          disabled={busy || viewing.status !== 'connected'} onClick={() => setTarget(viewing.sessionId)} />}><Link2Icon /></TooltipTrigger>
-        <TooltipContent>{t(busy ? 'focus.targetLocked' : 'focus.setTarget')}</TooltipContent>
+          disabled={targetLocked || viewing.status !== 'connected'} onClick={() => setTarget(viewing.sessionId)} />}><Link2Icon /></TooltipTrigger>
+        <TooltipContent>{t(targetLocked ? 'focus.targetLocked' : 'focus.setTarget')}</TooltipContent>
       </Tooltip>}
     <FocusControls />
   </header>;

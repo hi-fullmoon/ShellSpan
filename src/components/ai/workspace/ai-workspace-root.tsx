@@ -200,10 +200,12 @@ function historicalOutput<Node extends AiConversationNode>(node: Node): Node {
 }
 
 export interface AiWorkspaceRootProps {
+  readonly headerLeadingAction?: React.ReactNode;
   readonly headerSessionActions?: React.ReactNode;
   readonly headerActions?: React.ReactNode;
   readonly headerBadge?: React.ReactNode;
   readonly headerContextControl?: React.ReactNode;
+  readonly hideHistory?: boolean;
   readonly mode?: 'ask' | 'agent';
   readonly imageControls?: React.ReactNode;
   readonly onPasteImages?: (files: File[]) => void | Promise<void>;
@@ -332,10 +334,12 @@ export interface AiWorkspaceRootProps {
 
 export function AiWorkspaceRoot({
   mode,
+  headerLeadingAction,
   headerSessionActions,
   headerActions,
   headerBadge,
   headerContextControl,
+  hideHistory = false,
   imageControls, onPasteImages, hasImages, imageBusy, imageSubmissionId, imageLocked,
   submissionContext,
   view,
@@ -1163,6 +1167,7 @@ export function AiWorkspaceRoot({
       ) : null}
       <Activity mode={route.kind === 'artifactDetails' ? 'hidden' : 'visible'}>
       <AiSessionHeader
+        leadingAction={headerLeadingAction}
         sessionActions={headerSessionActions}
         extraActions={headerActions}
         activeTasksSwitcher={activeTasksSwitcher}
@@ -1175,8 +1180,8 @@ export function AiWorkspaceRoot({
         mode={surfaceMode}
         subagentNav={subagentNav}
         onClose={onClose}
-        onHistory={onHistory}
-        historyOpen={route.kind === 'sessions'}
+        onHistory={hideHistory ? undefined : onHistory}
+        historyOpen={hideHistory ? false : route.kind === 'sessions'}
         onHistoryClose={onBack}
         historyContent={(
           <AiSessionBrowser

@@ -13,6 +13,7 @@ import { createLogger } from '@/lib/logger';
 import { findManagedSandboxTerminal } from '@/lib/terminal/sandbox-terminal';
 import { terminalRegistry, type TerminalController } from './registry/terminal-registry';
 import { agentTerminalLeaseState, type AgentTerminalLeaseView } from './agent-terminal-lease-state';
+import { isFocusTerminalSessionId, isTerminalAgentSessionId } from '@/lib/ai/session-ownership';
 import type { AgentSessionEvent, AgentTerminalLeaseEvent, LiveTerminalManualHandoff, TerminalManualHandoff } from '@/types/agent-session';
 import type { ClosedEvent } from '@/types';
 
@@ -21,8 +22,8 @@ export const TAKEOVER_CONFIRMATION_TIMEOUT_MS = 5_000;
 const INPUT_BLOCKED_DISMISS_MS = 2_500;
 
 function rootWorkspace(sessionId: string): TerminalWorkspace | undefined {
-  if (sessionId.startsWith('focus-agent-')) return 'focus';
-  if (sessionId.startsWith('agent-')) return 'terminal';
+  if (isFocusTerminalSessionId(sessionId)) return 'focus';
+  if (isTerminalAgentSessionId(sessionId)) return 'terminal';
   return undefined;
 }
 

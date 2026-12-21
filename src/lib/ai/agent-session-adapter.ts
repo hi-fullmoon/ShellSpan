@@ -241,6 +241,17 @@ function sessionSubagentSummary(
     : undefined;
 }
 
+function sessionWorkspaceRoot(
+  target: AgentSessionSnapshot['header']['target'],
+): string | undefined {
+  const raw = target?.localRoot ?? target?.cwd;
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed === '/' || /^[A-Za-z]:[\\/]?$/u.test(trimmed)) return trimmed;
+  return trimmed.replace(/[\\/]+$/u, '');
+}
+
 function sessionSummary(
   snapshot: AgentSessionSnapshot,
   events: readonly AgentSessionEvent[],
@@ -248,6 +259,9 @@ function sessionSummary(
   metadataEvents: readonly AgentSessionEvent[] = events,
 ): AiSessionSummary {
   const lastEvent = events[events.length - 1];
+  const workspaceRoot = snapshot.header.target?.targetId === 'workbench-ai'
+    ? sessionWorkspaceRoot(snapshot.header.target)
+    : undefined;
   return {
     id: snapshot.header.sessionId,
     kind: 'agent',
@@ -258,6 +272,8 @@ function sessionSummary(
     status,
     scopeKey: sessionScopeKey(snapshot.header.target, snapshot.header.sessionId),
     targetId: snapshot.header.target?.targetId,
+    targetLabel: snapshot.header.target?.label,
+    ...(workspaceRoot ? { workspaceRoot } : {}),
     parentSessionId: snapshot.header.parentSessionId,
     subagent: sessionSubagentSummary(snapshot.header.subagent),
     archived: snapshot.archived,
@@ -678,19 +694,26 @@ export function createAgentSessionViewProjector(): (state: AgentSessionStreamSta
 }
 
 function listSummary(page: AgentSessionListPage): readonly AiSessionSummary[] {
-  return page.sessions.map((session) => ({
-    id: session.header.sessionId,
-    kind: 'agent',
-    title: session.header.title ?? fallbackSessionTitle(session.header.goal),
-    updatedAt: new Date(session.header.createdAtUnixMs).toISOString(),
-    status: session.status,
-    scopeKey: sessionScopeKey(session.header.target, session.header.sessionId),
-    targetId: session.header.target?.targetId,
-    parentSessionId: session.header.parentSessionId,
-    subagent: sessionSubagentSummary(session.header.subagent),
-    archived: session.archived,
-    revision: session.eventCount,
-  }));
+  return page.sessions.map((session) => {
+    const workspaceRoot = session.header.target?.targetId === 'workbench-ai'
+      ? sessionWorkspaceRoot(session.header.target)
+      : undefined;
+    return {
+      id: session.header.sessionId,
+      kind: 'agent',
+      title: session.header.title ?? fallbackSessionTitle(session.header.goal),
+      updatedAt: new Date(session.header.createdAtUnixMs).toISOString(),
+      status: session.status,
+      scopeKey: sessionScopeKey(session.header.target, session.header.sessionId),
+      targetId: session.header.target?.targetId,
+      targetLabel: session.header.target?.label,
+      ...(workspaceRoot ? { workspaceRoot } : {}),
+      parentSessionId: session.header.parentSessionId,
+      subagent: sessionSubagentSummary(session.header.subagent),
+      archived: session.archived,
+      revision: session.eventCount,
+    };
+  });
 }
 
 function sessionScopeKey(

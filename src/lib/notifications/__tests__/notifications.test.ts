@@ -429,6 +429,25 @@ describe('navigateToNotificationTarget', () => {
     expect(useAiPanelStore.getState().pendingOpenSessionId).toBe('ask-workbench-7');
   });
 
+  it('enters focus mode project lane for focus-project and legacy workbench-agent sessions', () => {
+    navigateToNotificationTarget({
+      type: 'agentSession',
+      agentSessionId: 'workbench-agent-legacy-42',
+    });
+    expect(useFocusStore.getState().enabled).toBe(true);
+    expect(useFocusStore.getState().activeLane).toBe('project');
+    expect(useFocusStore.getState().conversationSessionId).toBe('workbench-agent-legacy-42');
+    expect(useAiPanelStore.getState().pendingOpenSessionId).toBe('workbench-agent-legacy-42');
+
+    navigateToNotificationTarget({
+      type: 'agentSession',
+      agentSessionId: 'focus-project-88',
+    });
+    expect(useFocusStore.getState().enabled).toBe(true);
+    expect(useFocusStore.getState().activeLane).toBe('project');
+    expect(useFocusStore.getState().conversationSessionId).toBe('focus-project-88');
+  });
+
   it('enters focus mode for focus-agent sessions and focuses terminal or settings targets', () => {
     navigateToNotificationTarget({
       type: 'agentSession',

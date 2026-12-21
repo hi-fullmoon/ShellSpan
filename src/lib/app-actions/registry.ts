@@ -13,6 +13,13 @@ import type { PortForwardKind } from '@/types';
 import type { AiProviderPreset } from '@/types/ai';
 import { liveAppActionDedupe, type AppActionDedupeSet } from './dedupe';
 import {
+  isFocusProjectSessionId,
+  isFocusTerminalSessionId,
+  isTerminalAgentSessionId,
+  isWorkbenchAskSessionId,
+  resolveFocusSessionLane,
+} from '@/lib/ai/session-ownership';
+import {
   OPEN_AGENT_SESSION_EVENT,
   OPEN_AI_CATALOG_OVERRIDE_EVENT,
   OPEN_AI_PROVIDER_DRAFT_EVENT,
@@ -404,7 +411,7 @@ export function dispatchAppAction(
 
   const focusBefore = useFocusStore.getState();
   const focusTerminalWasClosed = focusBefore.enabled && !focusBefore.terminalOpen;
-  const exitedFocusMode = maybeExitFocusModeFor(action, context.source);
+  let exitedFocusMode = maybeExitFocusModeFor(action, context.source);
 
   switch (action.type) {
     case 'navigateSection': {
@@ -577,18 +584,44 @@ export function dispatchAppAction(
       return { status: 'applied', exitedFocusMode };
     }
     case 'openAgentSession': {
+      const sessionId = action.agentSessionId;
       const focus = useFocusStore.getState();
-      if (!focus.enabled) {
+      const aiPanel = useAiPanelStore.getState();
+      if (isFocusProjectSessionId(sessionId) || isFocusTerminalSessionId(sessionId)) {
+        const lane = resolveFocusSessionLane(sessionId);
+        if (lane === 'project') {
+          focus.enterForProject(undefined, sessionId);
+        } else {
+          focus.enterForTerminal(undefined, sessionId);
+        }
+        aiPanel.requestOpenSession(sessionId);
+      } else if (isWorkbenchAskSessionId(sessionId)) {
+        if (focus.enabled) {
+          focus.leave();
+          exitedFocusMode = true;
+        }
+        useAppStore.getState().setActiveSection('workbench');
+        aiPanel.setOpen(true, 'workbench');
+        aiPanel.requestOpenSession(sessionId);
+      } else if (isTerminalAgentSessionId(sessionId)) {
+        if (focus.enabled) {
+          focus.leave();
+          exitedFocusMode = true;
+        }
+        useAppStore.getState().setActiveSection('terminal');
+        aiPanel.setOpen(true, 'terminal');
+        aiPanel.requestOpenSession(sessionId);
+      } else if (!focus.enabled) {
         const activeSection = useAppStore.getState().activeSection;
         const aiSection = activeSection === 'terminal' ? 'terminal' : 'workbench';
         if (activeSection === 'sftp') {
           useAppStore.getState().setActiveSection('workbench');
         }
-        useAiPanelStore.getState().setOpen(true, aiSection);
+        aiPanel.setOpen(true, aiSection);
       }
       requestAnimationFrame(() => {
         window.dispatchEvent(new CustomEvent(OPEN_AGENT_SESSION_EVENT, {
-          detail: { sessionId: action.agentSessionId },
+          detail: { sessionId },
         }));
       });
       return { status: 'applied', exitedFocusMode };

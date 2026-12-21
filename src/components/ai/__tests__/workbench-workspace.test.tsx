@@ -17,6 +17,7 @@ import { initI18n, t } from '@/locales';
 import { useAppStore } from '@/stores/appStore';
 import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
+import { useFocusStore } from '@/stores/focusStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { useWorkbenchWorkspaceStore } from '@/stores/workbenchWorkspaceStore';
@@ -62,9 +63,20 @@ function createMockAdapter(overrides?: Partial<AiSessionAdapter<'agent'>>): AiSe
 
 describe('Workbench local workspace mode (M1)', () => {
   beforeEach(async () => {
-    useAppStore.setState({ locale: 'en-US' });
+    useAppStore.setState({ locale: 'en-US', showFocusMode: true });
     await initI18n('en-US');
     useTerminalStore.setState({ sessions: [], activeSessionId: null });
+    useFocusStore.setState({
+      enabled: false,
+      hasOpened: false,
+      activeLane: 'project',
+      hasExplicitLane: true,
+      terminalOpen: false,
+      terminalOpenByLane: { project: false, terminal: true },
+      targetSessionId: null,
+      conversationSessionId: null,
+      busy: false,
+    });
     useWorkbenchWorkspaceStore.getState().resetForTests();
     useAgentPermissionStore.setState({ preferences: {}, bindings: {}, conversationSurfaces: {} });
     useAiSettingsStore.setState({
@@ -131,7 +143,9 @@ describe('Workbench local workspace mode (M1)', () => {
     });
   });
 
-  it('keeps the space above the composer clean in Workbench Ask mode and exposes Ask pill + quick hero chips', async () => {
+  it('keeps Workbench right drawer strictly Ask-only with a quick entry into Focus workspace', async () => {
+    const user = userEvent.setup();
+    useWorkbenchWorkspaceStore.getState().setSelectedRoot('/Users/dev/my-ops-repo');
     const adapter = createMockAdapter();
     render(
       <TooltipProvider>
@@ -139,19 +153,27 @@ describe('Workbench local workspace mode (M1)', () => {
       </TooltipProvider>,
     );
 
+    // Workbench drawer stays lightweight Ask-only even when a Focus project is selected.
+    expect(document.querySelector('[data-ai-mode="ask"]')).not.toBeNull();
     expect(document.querySelector('[data-slot="workbench-workspace-bar"]')).toBeNull();
-    expect(document.querySelector('[data-slot="workbench-folder-trigger"]')).not.toBeNull();
-    expect(document.querySelector('[data-slot="workbench-ask-mode-trigger"]')).not.toBeNull();
+    expect(document.querySelector('[data-slot="workbench-folder-trigger"]')).toBeNull();
+    expect(document.querySelector('[data-slot="workbench-ask-mode-trigger"]')).toBeNull();
     expect(await screen.findByRole('button', { name: t('ai.workbench.quickActions.sshTroubleshoot') })).toBeVisible();
+
+    const openFocusButton = document.querySelector('[data-slot="ai-open-focus-workspace"]') as HTMLButtonElement;
+    expect(openFocusButton).not.toBeNull();
+    await user.click(openFocusButton);
+    expect(useFocusStore.getState().enabled).toBe(true);
+    expect(useFocusStore.getState().activeLane).toBe('project');
   });
 
-  it('upgrades Workbench to full local Agent mode when a local folder is mounted and submits localRoot', async () => {
+  it('upgrades Focus Project workspace to full local Agent mode when a local folder is mounted and submits focus-project localRoot', async () => {
     useWorkbenchWorkspaceStore.getState().setSelectedRoot('/Users/dev/my-ops-repo');
     const adapter = createMockAdapter();
 
     render(
       <TooltipProvider>
-        <AiWorkspaceController scope="workbench" adapter={adapter} />
+        <AiWorkspaceController scope="workbench" focusMode adapter={adapter} />
       </TooltipProvider>,
     );
 
@@ -168,6 +190,7 @@ describe('Workbench local workspace mode (M1)', () => {
     await waitFor(() => expect(adapter.submit).toHaveBeenCalledWith(null, expect.objectContaining({
       create: expect.objectContaining({
         request: expect.objectContaining({
+          sessionId: expect.stringMatching(/^focus-project-/u),
           target: expect.objectContaining({
             kind: 'local',
             targetId: 'workbench-ai',
@@ -183,14 +206,14 @@ describe('Workbench local workspace mode (M1)', () => {
     expect(submittedCreate.capabilityScope).toBeUndefined();
   });
 
-  it('allows switching Workbench permission mode to fullAccess with confirmation without any connected terminal', async () => {
+  it('allows switching Focus Project permission mode to fullAccess with confirmation without any connected terminal', async () => {
     useWorkbenchWorkspaceStore.getState().setSelectedRoot('/Users/dev/my-ops-repo');
     const user = userEvent.setup();
     const adapter = createMockAdapter();
 
     render(
       <TooltipProvider>
-        <AiWorkspaceController scope="workbench" adapter={adapter} />
+        <AiWorkspaceController scope="workbench" focusMode adapter={adapter} />
       </TooltipProvider>,
     );
 
@@ -379,7 +402,7 @@ describe('Workbench local workspace mode (M1)', () => {
 
     render(
       <TooltipProvider>
-        <AiWorkspaceController scope="workbench" adapter={adapter} />
+        <AiWorkspaceController scope="workbench" focusMode adapter={adapter} />
       </TooltipProvider>,
     );
 
@@ -422,7 +445,7 @@ describe('Workbench local workspace mode (M1)', () => {
 
     render(
       <TooltipProvider>
-        <AiWorkspaceController scope="workbench" adapter={adapter} />
+        <AiWorkspaceController scope="workbench" focusMode adapter={adapter} />
       </TooltipProvider>,
     );
 
@@ -440,5 +463,94 @@ describe('Workbench local workspace mode (M1)', () => {
     const removeBtn = screen.getByRole('button', { name: t('ai.workbench.targets.removeChip', { label: 'staging-db' }) });
     await user.click(removeBtn);
     expect(document.querySelector('[data-slot="workbench-target-chip"]')).toBeNull();
+  });
+
+  it('resets inline approval dialog target when waiting state clears and does not reopen for a later waiting session', async () => {
+    const user = userEvent.setup();
+    const loadPendingApproval = vi.fn().mockResolvedValue(null);
+    const makeWaitNode = (sessionId: string, title: string, status: 'waiting' | 'running'): AiConversationNodeOf<'tool'> => ({
+      kind: 'tool',
+      key: `tool-wait-${sessionId}-${status}`,
+      sourceKind: 'agent',
+      sessionId: 'wb-1',
+      turnId: 't-1',
+      stepId: 's-1',
+      firstSeq: 1,
+      lastSeq: 2,
+      callId: `c-wait-${sessionId}`,
+      name: 'app_session',
+      nativeName: null,
+      state: 'succeeded',
+      effect: 'readOnly',
+      detailRef: { kind: 'agentTool', sessionId: 'wb-1', callId: `c-wait-${sessionId}` },
+      evidenceRefs: [],
+      target: null,
+      idempotency: 'conditional',
+      approval: null,
+      error: null,
+      durationMs: 100,
+      title: 'Manage ShellSpan AI session',
+      summary: status === 'waiting' ? 'Waiting for approval' : 'Running',
+      input: { action: 'wait', targetSessionIds: [sessionId] },
+      output: {
+        sessionAction: 'wait',
+        hasWaitingApprovalOrQuestion: status === 'waiting',
+        sessions: [{ sessionId, title, status }],
+      },
+      timestamp: '2026-12-20T00:00:00Z',
+    });
+
+    const { rerender } = render(
+      <TooltipProvider>
+        <WorkbenchOrchestratedSessionsBar
+          nodes={[makeWaitNode('term-1', 'First task', 'waiting')]}
+          loadPendingApproval={loadPendingApproval}
+        />
+      </TooltipProvider>,
+    );
+
+    await user.click(screen.getByRole('button', { name: t('ai.workbench.orchestration.approveHere') }));
+    expect(await screen.findByText(t('ai.workbench.orchestration.inlineApprovalTitle'))).toBeVisible();
+
+    rerender(
+      <TooltipProvider>
+        <WorkbenchOrchestratedSessionsBar
+          nodes={[makeWaitNode('term-1', 'First task', 'running')]}
+          loadPendingApproval={loadPendingApproval}
+        />
+      </TooltipProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.queryByText(t('ai.workbench.orchestration.inlineApprovalTitle'))).toBeNull();
+    });
+
+    rerender(
+      <TooltipProvider>
+        <WorkbenchOrchestratedSessionsBar
+          nodes={[makeWaitNode('term-2', 'Second task', 'waiting')]}
+          loadPendingApproval={loadPendingApproval}
+        />
+      </TooltipProvider>,
+    );
+    expect(screen.queryByText(t('ai.workbench.orchestration.inlineApprovalTitle'))).toBeNull();
+  });
+
+  it('handles folder picker errors gracefully without unhandled rejections', async () => {
+    const user = userEvent.setup();
+    const failingPick = vi.fn().mockRejectedValue(new Error('picker failed'));
+    render(
+      <TooltipProvider>
+        <WorkbenchFolderMenu
+          variant="composer"
+          hasActiveSession={false}
+          onPickFolder={failingPick}
+        />
+      </TooltipProvider>,
+    );
+
+    await user.click(screen.getByRole('button'));
+    await user.click(await screen.findByRole('menuitem', { name: t('ai.workbench.workspace.chooseLocalFolder') }));
+    await waitFor(() => expect(failingPick).toHaveBeenCalledTimes(1));
+    expect(useWorkbenchWorkspaceStore.getState().selectedRoot).toBeNull();
   });
 });

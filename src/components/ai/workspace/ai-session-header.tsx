@@ -28,6 +28,7 @@ export interface AiSessionHeaderSubagentNav {
 }
 
 export interface AiSessionHeaderProps {
+  readonly leadingAction?: React.ReactNode;
   readonly title: string;
   readonly context: string;
   readonly contextControl?: React.ReactNode;
@@ -50,6 +51,7 @@ export interface AiSessionHeaderProps {
 }
 
 export function AiSessionHeader({
+  leadingAction,
   title,
   context,
   contextControl,
@@ -129,6 +131,7 @@ export function AiSessionHeader({
         </div>
       ) : (
         <div className="ai-session-title-cluster flex min-w-0 flex-1 items-center gap-2">
+          {leadingAction}
           <span className="ai-session-mode-icon relative grid size-7 shrink-0 place-items-center rounded-[9px] bg-primary/10 text-primary [&>svg]:size-[15px]" aria-hidden="true">
             {mode === 'ask' ? <MessageCircleQuestionIcon /> : <ShellSpanGlyph />}
             <span className="ai-session-status-dot absolute -right-0.5 -bottom-0.5 size-[7px] shrink-0" data-state={status} />

@@ -49,9 +49,8 @@ export function isAgentSessionCurrentlyVisible(agentSessionId: string): boolean 
   const aiPanel = useAiPanelStore.getState();
 
   if (focus.enabled) {
-    return app.activeSection === 'terminal'
-      && (aiPanel.activeSessionByScope.focus === agentSessionId
-        || focus.conversationSessionId === agentSessionId);
+    return aiPanel.activeSessionByScope.focus === agentSessionId
+      || focus.conversationSessionId === agentSessionId;
   }
 
   if (app.activeSection === 'terminal') {

@@ -471,27 +471,29 @@ export const AiPanel: React.FC = () => {
   const terminalOpen = useAiPanelStore((state) => state.panelOpenBySection.terminal);
   const setOpen = useAiPanelStore((state) => state.setOpen);
   const focusEnabled = useFocusStore(state => state.enabled);
+  const workbenchVisible = !focusEnabled && activeSection === 'workbench';
+  const terminalVisible = !focusEnabled && activeSection === 'terminal';
   return (
     <>
       <AiPanelShell
         open={workbenchOpen}
-        visible={!focusEnabled && activeSection === 'workbench'}
+        visible={workbenchVisible}
         animateOnMount
         panelTitle={t('ai.workbench.title')}
         scope="workbench"
         onOpenChange={(nextOpen) => setOpen(nextOpen, 'workbench')}
       >
-        <WorkbenchAskController active={workbenchOpen} />
+        <WorkbenchAskController active={workbenchOpen && workbenchVisible} />
       </AiPanelShell>
       <AiPanelShell
         open={terminalOpen}
-        visible={!focusEnabled && activeSection === 'terminal'}
+        visible={terminalVisible}
         animateOnMount
         panelTitle={t('ai.terminal.title')}
         scope="terminal"
         onOpenChange={(nextOpen) => setOpen(nextOpen, 'terminal')}
       >
-        <TerminalAgentController active={terminalOpen} />
+        <TerminalAgentController active={terminalOpen && terminalVisible} />
       </AiPanelShell>
     </>
   );

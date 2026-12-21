@@ -14,6 +14,11 @@ use tauri::State;
 pub(crate) const DATABASE_NAME: &str = "frontend-state.db";
 const PREFERENCE_KEYS: &[&str] = &[
     "shellspan.focus.split",
+    "shellspan.focus.sidebarOpen",
+    "shellspan.focus.sidebarWidth",
+    "shellspan.focus.activeLane",
+    "shellspan.workbenchWorkspace.v1",
+    "shellspan.workbenchWorkspace.v2",
     "shellspan.connections.sort",
     "shellspan.connections.viewMode",
     "shellspan.workbench.viewMode.portForwards",
@@ -32,6 +37,15 @@ const PREFERENCE_KEYS: &[&str] = &[
     "shellspan.aiPanelWidth.workbench",
 ];
 const MAX_PREFERENCE_VALUE_BYTES: usize = 1024;
+const MAX_WORKSPACE_PROJECTS_PREFERENCE_BYTES: usize = 16 * 1024;
+
+fn max_preference_bytes(key: &str) -> usize {
+    if key == "shellspan.workbenchWorkspace.v2" || key == "shellspan.workbenchWorkspace.v1" {
+        MAX_WORKSPACE_PROJECTS_PREFERENCE_BYTES
+    } else {
+        MAX_PREFERENCE_VALUE_BYTES
+    }
+}
 
 #[derive(Clone)]
 pub(crate) struct FrontendStorage(Arc<Mutex<Connection>>);
@@ -177,7 +191,8 @@ impl FrontendStorage {
     pub(crate) fn save_preferences(&self, entries: Vec<(String, String)>) -> Result<(), String> {
         if entries.len() > PREFERENCE_KEYS.len()
             || entries.iter().any(|(key, value)| {
-                !PREFERENCE_KEYS.contains(&key.as_str()) || value.len() > MAX_PREFERENCE_VALUE_BYTES
+                !PREFERENCE_KEYS.contains(&key.as_str())
+                    || value.len() > max_preference_bytes(key.as_str())
             })
         {
             return Err("Invalid frontend preference".into());
@@ -422,16 +437,28 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let store = FrontendStorage::open(directory.path()).unwrap();
         store
-            .save_preferences(vec![("shellspan.focus.split".into(), "0.65".into())])
+            .save_preferences(vec![
+                ("shellspan.focus.split".into(), "0.65".into()),
+                ("shellspan.focus.sidebarOpen".into(), "true".into()),
+                ("shellspan.focus.sidebarWidth".into(), "260".into()),
+                ("shellspan.focus.activeLane".into(), "project".into()),
+                (
+                    "shellspan.workbenchWorkspace.v2".into(),
+                    r#"{"selectedRoot":"/repo/demo","projects":[{"path":"/repo/demo","pinned":true,"collapsed":false,"addedAt":1}],"hiddenAutoRoots":[],"viewMode":"grouped","sortBy":"recent"}"#.into(),
+                ),
+            ])
             .unwrap();
         let original = draft("agent:storage-check");
         put(&store, original.clone(), 0).unwrap();
         drop(store);
         let reopened = FrontendStorage::open(directory.path()).unwrap();
-        assert_eq!(
-            reopened.preferences().unwrap(),
-            vec![("shellspan.focus.split".into(), "0.65".into())]
-        );
+        let prefs = reopened.preferences().unwrap();
+        assert!(prefs.contains(&("shellspan.focus.split".into(), "0.65".into())));
+        assert!(prefs.contains(&("shellspan.focus.sidebarOpen".into(), "true".into())));
+        assert!(prefs.contains(&("shellspan.focus.activeLane".into(), "project".into())));
+        assert!(prefs
+            .iter()
+            .any(|(k, v)| k == "shellspan.workbenchWorkspace.v2" && v.contains("/repo/demo")));
         let restored = exact(&reopened, &original.owner);
         assert_eq!(restored.text, original.text);
         assert_eq!(restored.images[0].data, original.images[0].data);

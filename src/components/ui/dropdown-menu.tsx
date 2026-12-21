@@ -77,6 +77,9 @@ function MenuItemOverflowTooltip({
   children: TooltipPrimitive.Trigger.Props["render"]
 }) {
   const itemRef = React.useRef<HTMLElement | null>(null)
+  const setItemRef = React.useCallback((node: HTMLElement | null) => {
+    itemRef.current = node
+  }, [])
   const [tooltipText, setTooltipText] = React.useState<string | null>(null)
 
   return (
@@ -95,9 +98,7 @@ function MenuItemOverflowTooltip({
       }}
     >
       <TooltipPrimitive.Trigger
-        ref={(node: HTMLElement | null) => {
-          itemRef.current = node
-        }}
+        ref={setItemRef}
         render={children}
       />
       <TooltipContent
