@@ -118,12 +118,21 @@ describe('desktop notification policy', () => {
     useAiPanelStore.getState().setOpen(false, 'terminal');
     expect(isAgentSessionCurrentlyVisible('agent-1')).toBe(false);
 
-    useFocusStore.setState({ enabled: true, conversationSessionId: 'focus-agent-9' });
+    useFocusStore.setState({ enabled: true, terminalOpen: true, rightPaneTab: 'terminal', rightPaneMaximized: false, conversationSessionId: 'focus-agent-9' });
     useAiPanelStore.setState({
       activeSessionByScope: { workbench: null, terminal: null, focus: 'focus-agent-9' },
     });
     expect(isAgentSessionCurrentlyVisible('focus-agent-9')).toBe(true);
     expect(isAgentSessionCurrentlyVisible('agent-1')).toBe(false);
+    expect(isTerminalSessionCurrentlyVisible('term-1')).toBe(true);
+
+    // Viewing a companion file/changes tab hides the terminal from visibility checks.
+    useFocusStore.setState({ rightPaneTab: 'file' });
+    expect(isTerminalSessionCurrentlyVisible('term-1')).toBe(false);
+
+    // Maximizing the right pane hides the Focus agent panel from visibility checks.
+    useFocusStore.setState({ rightPaneMaximized: true });
+    expect(isAgentSessionCurrentlyVisible('focus-agent-9')).toBe(false);
 
     vi.restoreAllMocks();
   });
