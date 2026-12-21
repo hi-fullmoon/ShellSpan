@@ -465,6 +465,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
       )}
 
       <SettingsGroup
+        targetId="ai-providers"
         title={t('settings.ai.providers')}
         titleId="ai-model-providers-heading"
         action={(
@@ -584,6 +585,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
           </SettingRow>
         )}
         <SettingRow
+          targetId="ai-context-lines"
           label={t('settings.ai.contextLines')}
           description={t('settings.ai.contextHint')}
         >
@@ -607,6 +609,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
       {nativeRouteMode && (
         <SettingsGroup title={t('settings.ai.agent.title')}>
           <SettingRow
+            targetId="ai-agent-permission"
             controlId={permissionModeControlId}
             label={t('settings.ai.agent.defaultPermission')}
             description={t('settings.ai.agent.defaultPermissionDescription')}
@@ -649,6 +652,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
             </Select>
           </SettingRow>
           <SettingRow
+            targetId="ai-agent-busy-preference"
             controlId={busyPreferenceControlId}
             label={t('settings.ai.agent.busyPreference')}
             description={t('settings.ai.agent.busyPreferenceDescription')}
@@ -683,6 +687,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
             </Select>
           </SettingRow>
           <SettingRow
+            targetId="ai-agent-sandbox"
             controlId={sandboxControlId}
             label={t('settings.ai.agent.sandbox')}
             description={sandboxDescription}
@@ -826,6 +831,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
             </SettingRow>
           )}
           <SettingRow
+            targetId="ai-agent-vim-bridge"
             controlId={vimAutoAttachControlId}
             label={t('ai.settings.vimBridgeAutoAttach.title')}
             description={t('ai.settings.vimBridgeAutoAttach.description')}
@@ -843,6 +849,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
             />
           </SettingRow>
           <SettingRow
+            targetId="ai-agent-skills"
             label={t('settings.ai.skills.title')}
             description={t('settings.ai.skills.description')}
           >
@@ -863,6 +870,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
         titleId="ai-conversation-records-heading"
       >
         <SettingRow
+          targetId="ai-records-local-data"
           label={t('settings.ai.records.localData')}
           description={t('settings.ai.records.description')}
         >
@@ -876,6 +884,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({ embedded =
           </Button>
         </SettingRow>
         <SettingRow
+          targetId="ai-agent-local-data"
           label={t('settings.ai.agent.localData')}
           description={t('settings.ai.agent.localDataDescription')}
         >

@@ -10,6 +10,8 @@ import { useTerminalTaskNavigation } from '@/components/terminal/agent-terminal-
 import { latestTerminalBusyAttempt } from '@/lib/ai/terminal-busy-feedback';
 import { terminalExecutionRecovery } from '@/lib/ai/terminal-execution-recovery';
 import { canContinueOnReconnectedTerminal, isDirectReconnectedTerminal } from '@/lib/ai/reconnected-terminal';
+import { canContinueHistoricalConversation } from '@/lib/ai/historical-continuation';
+import { terminalLoginLabel, terminalLoginScopeKey } from '@/lib/ai/terminal-login-scope';
 import { useResolvedModel } from '@/lib/ai/provider-contract';
 import { useFocusStore } from '@/stores/focusStore';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
@@ -29,6 +31,7 @@ import {
 } from './remote-host-security-popover';
 import { useI18n } from '@/hooks/useI18n';
 import { useToast } from '@/hooks/useToast';
+import { useConnectSession } from '@/hooks/useConnectSession';
 import { useReconnectSession } from '@/hooks/useReconnectSession';
 import { invokePickLocalFolder, isTauriRuntime } from '@/lib/ipc/tauri';
 import { ensureManagedSandboxTerminal } from '@/lib/terminal/sandbox-terminal';
@@ -39,7 +42,7 @@ import { SandboxSyncDialog } from './sandbox-sync-dialog';
 import { FileCheckpointRollbackDialog, type FileCheckpointOpenRequest } from './file-checkpoint-rollback-dialog';
 import { AgentTerminalBusyNotice } from '../agent-terminal-busy-notice';
 import { AiComposerModelSelector } from './ai-composer-model-selector';
-import { AiWorkspaceRoot } from './ai-workspace-root';
+import { AiWorkspaceRoot, type AiHistoricalTerminalRecovery } from './ai-workspace-root';
 import { AiSessionRewindDialog } from './ai-session-rewind-dialog';
 import { AiImageDraftControls } from './ai-image-attachments';
 import { WorkbenchFolderMenu } from './workbench-folder-menu';
@@ -66,6 +69,7 @@ import {
 export interface AiSidebarBridge {
   readonly sessions: readonly AiSessionSummary[];
   readonly loading: boolean;
+  readonly sessionsLoaded?: boolean;
   readonly error: string | null;
   readonly activeSessionId: string | null;
   readonly archivingId: string | null;
@@ -155,6 +159,7 @@ export function AiWorkspaceController({
     onSidebarBridge({
       sessions: controller.sessions,
       loading: controller.sessionsLoading,
+      sessionsLoaded: controller.sessionsLoaded,
       error: controller.sessionsError,
       activeSessionId: controller.view?.summary.id ?? null,
       archivingId: controller.archivingSessionId,
@@ -172,6 +177,7 @@ export function AiWorkspaceController({
     onSidebarBridge,
     controller.sessions,
     controller.sessionsLoading,
+    controller.sessionsLoaded,
     controller.sessionsError,
     controller.view?.summary.id,
     controller.archivingSessionId,
@@ -207,14 +213,17 @@ export function AiWorkspaceController({
     ? state.modelsByRoute[sessionModel.routeId]?.find(model => model.modelId === sessionModel.modelId)
     : undefined);
   const activeModel = routeModel ?? (modelResolution.status === 'ready' ? modelResolution.model : undefined);
+  const { connect, openLocal } = useConnectSession();
   const reconnectSession = useReconnectSession();
   const focusTargetId = useFocusStore(state => state.targetSessionId);
   const focusTerminalOpen = useFocusStore(state => state.terminalOpen);
   const focusSidebarOpen = useFocusStore(state => state.sidebarOpen);
+  const terminalSessions = useTerminalStore((state) => state.sessions);
   const activeTerminalId = useTerminalStore((state) => focusMode ? focusTargetId : state.activeSessionId);
-  const activeTerminal = useTerminalStore((state) => state.sessions.find(
-    (candidate) => candidate.sessionId === activeTerminalId,
-  ));
+  const activeTerminal = useMemo(
+    () => terminalSessions.find((candidate) => candidate.sessionId === activeTerminalId),
+    [activeTerminalId, terminalSessions],
+  );
   const remoteProfileId = scope === 'terminal'
     && !controller.canToggleLocalSandbox
     && activeTerminal
@@ -516,6 +525,251 @@ export function AiWorkspaceController({
       controller.stop();
     }
     : undefined;
+  const [pendingHistoricalRecovery, setPendingHistoricalRecovery] = useState<{
+    readonly sessionId: string;
+    readonly summary: AiSessionSummary;
+    readonly scopeKey: string | null;
+    readonly kind: 'local' | 'remote';
+    readonly attemptId: string | null;
+    readonly settled: boolean;
+    readonly knownSessionIds: ReadonlySet<string>;
+  } | null>(null);
+  const pendingReopenHistoricalSummaryRef = useRef<{
+    readonly terminalId: string;
+    readonly summary: AiSessionSummary;
+  } | null>(null);
+
+  useEffect(() => {
+    const pending = pendingReopenHistoricalSummaryRef.current;
+    if (!pending || focusMode || activeTerminalId !== pending.terminalId) return;
+    pendingReopenHistoricalSummaryRef.current = null;
+    controller.openSession(pending.summary);
+  }, [activeTerminalId, controller.openSession, focusMode]);
+
+  useEffect(() => {
+    if (!pendingHistoricalRecovery) return;
+    if (focusMode && activeSessionId !== pendingHistoricalRecovery.sessionId) {
+      setPendingHistoricalRecovery(null);
+      return;
+    }
+    const candidate = (pendingHistoricalRecovery.attemptId
+      ? terminalSessions.find(
+          (item) => (
+            item.sessionId === pendingHistoricalRecovery.attemptId
+            || item.replacesSessionId === pendingHistoricalRecovery.attemptId
+          ) && !item.ptyInfo?.sandboxBinding,
+        )
+      : undefined)
+      ?? (pendingHistoricalRecovery.scopeKey
+        ? terminalSessions.find(
+            (item) => !pendingHistoricalRecovery.knownSessionIds.has(item.sessionId)
+              && !item.ptyInfo?.sandboxBinding
+              && terminalLoginScopeKey(item) === pendingHistoricalRecovery.scopeKey,
+          )
+        : undefined);
+    if (candidate) {
+      if (candidate.status === 'connected') {
+        const targetSummary = pendingHistoricalRecovery.summary;
+        setPendingHistoricalRecovery(null);
+        if (focusMode) {
+          useFocusStore.getState().alignTargetForSession(candidate.sessionId);
+        } else if (activeTerminalId === candidate.sessionId) {
+          controller.openSession(targetSummary);
+        } else {
+          pendingReopenHistoricalSummaryRef.current = {
+            terminalId: candidate.sessionId,
+            summary: targetSummary,
+          };
+          useTerminalStore.getState().setActiveSession(candidate.sessionId);
+        }
+        return;
+      }
+      if (candidate.status === 'error' || candidate.status === 'disconnected') {
+        setPendingHistoricalRecovery(null);
+      }
+      return;
+    }
+    if (pendingHistoricalRecovery.settled) {
+      setPendingHistoricalRecovery(null);
+    }
+  }, [activeSessionId, activeTerminalId, controller.openSession, focusMode, pendingHistoricalRecovery, terminalSessions]);
+
+  const isOfflineHistoricalReadOnly = Boolean(
+    scope === 'terminal'
+    && session
+    && !session.header.subagent
+    && controller.readOnlySession
+    && controller.historicalTargetUnavailable
+    && !controller.historicalContinuationAvailable
+    && !controller.continueOnReconnectedTerminal
+    && !terminalRecovery
+    && !controller.terminalConflict
+    && controller.agentUnavailableReason === t('ai.workspace.sessions.previousTerminalReadOnly'),
+  );
+  const historicalSessionTarget = session?.header.target;
+  const matchedLiveHistoricalTerminal = useMemo(() => {
+    if (!isOfflineHistoricalReadOnly || !session) return undefined;
+    return terminalSessions.find(
+      (candidate) => candidate.status === 'connected'
+        && !candidate.ptyInfo?.sandboxBinding
+        && canContinueHistoricalConversation(session, candidate),
+    );
+  }, [isOfflineHistoricalReadOnly, session, terminalSessions]);
+  const matchedHistoricalProfile = useMemo(() => {
+    if (!isOfflineHistoricalReadOnly || !historicalSessionTarget || historicalSessionTarget.kind !== 'remote') {
+      return undefined;
+    }
+    if (historicalSessionTarget.profileId) {
+      const byId = profiles.find((candidate) => candidate.id === historicalSessionTarget.profileId);
+      if (byId) return byId;
+    }
+    const targetScopeKey = terminalLoginScopeKey(historicalSessionTarget);
+    if (!targetScopeKey) return undefined;
+    return profiles.find((candidate) => terminalLoginScopeKey(candidate) === targetScopeKey);
+  }, [historicalSessionTarget, isOfflineHistoricalReadOnly, profiles]);
+
+  const historicalTerminalRecovery = useMemo<AiHistoricalTerminalRecovery | null>(() => {
+    if (!isOfflineHistoricalReadOnly || !session || !controller.view) return null;
+    const summary = controller.view.summary;
+    const sessionId = session.header.sessionId;
+    const isBusy = pendingHistoricalRecovery?.sessionId === sessionId;
+
+    if (matchedLiveHistoricalTerminal && !isBusy) {
+      const isLocalTarget = historicalSessionTarget?.kind === 'local';
+      const targetName = isLocalTarget
+        ? (matchedLiveHistoricalTerminal.title || t('ai.workspace.localTarget'))
+        : (terminalLoginLabel(matchedLiveHistoricalTerminal) ?? matchedLiveHistoricalTerminal.title);
+      return {
+        kind: 'switch',
+        title: t(
+          isLocalTarget
+            ? 'ai.workspace.sessions.recoveryTitleSwitchLocal'
+            : 'ai.workspace.sessions.recoveryTitleSwitchRemote',
+        ),
+        targetLabel: targetName,
+        description: t(
+          isLocalTarget
+            ? 'ai.workspace.sessions.recoveryDescriptionSwitchLocal'
+            : 'ai.workspace.sessions.recoveryDescriptionSwitchRemote',
+        ),
+        actionLabel: t('ai.workspace.sessions.actionSwitchTerminal'),
+        onAction: () => {
+          if (focusMode) {
+            useFocusStore.getState().alignTargetForSession(matchedLiveHistoricalTerminal.sessionId);
+          } else {
+            pendingReopenHistoricalSummaryRef.current = {
+              terminalId: matchedLiveHistoricalTerminal.sessionId,
+              summary,
+            };
+            useTerminalStore.getState().setActiveSession(matchedLiveHistoricalTerminal.sessionId);
+          }
+        },
+      };
+    }
+
+    if (historicalSessionTarget?.kind === 'local') {
+      const localName = historicalSessionTarget.label?.trim();
+      const scopeKey = terminalLoginScopeKey(historicalSessionTarget);
+      return {
+        kind: 'local',
+        title: t('ai.workspace.sessions.recoveryTitleLocalClosed'),
+        targetLabel: localName || undefined,
+        description: t('ai.workspace.sessions.recoveryDescriptionLocalClosed'),
+        actionLabel: t('ai.workspace.sessions.actionOpenLocalTerminal'),
+        busyLabel: t('ai.workspace.sessions.actionOpeningLocalTerminal'),
+        busy: isBusy,
+        onAction: () => {
+          if (isBusy) return;
+          const knownSessionIds = new Set(useTerminalStore.getState().sessions.map((item) => item.sessionId));
+          setPendingHistoricalRecovery({
+            sessionId,
+            summary,
+            scopeKey,
+            kind: 'local',
+            attemptId: null,
+            settled: false,
+            knownSessionIds,
+          });
+          void openLocal(undefined, {
+            onAttemptStarted: (attemptId) => {
+              setPendingHistoricalRecovery((current) => (
+                current && current.sessionId === sessionId ? { ...current, attemptId } : current
+              ));
+            },
+          }).finally(() => {
+            setPendingHistoricalRecovery((current) => (
+              current && current.sessionId === sessionId ? { ...current, settled: true } : current
+            ));
+          });
+        },
+      };
+    }
+
+    const remoteLabel = historicalSessionTarget
+      ? (terminalLoginLabel(historicalSessionTarget) ?? historicalSessionTarget.label ?? historicalSessionTarget.host)
+      : null;
+    if (matchedHistoricalProfile) {
+      const scopeKey = historicalSessionTarget ? terminalLoginScopeKey(historicalSessionTarget) : null;
+      return {
+        kind: 'remote',
+        title: t('ai.workspace.sessions.recoveryTitleRemoteDisconnected'),
+        targetLabel: remoteLabel || undefined,
+        description: t('ai.workspace.sessions.recoveryDescriptionRemoteReconnect'),
+        actionLabel: t('ai.workspace.sessions.actionReconnectTerminal'),
+        busyLabel: t('ai.workspace.sessions.actionReconnectingTerminal'),
+        busy: isBusy,
+        onAction: () => {
+          if (isBusy) return;
+          const knownSessionIds = new Set(useTerminalStore.getState().sessions.map((item) => item.sessionId));
+          setPendingHistoricalRecovery({
+            sessionId,
+            summary,
+            scopeKey,
+            kind: 'remote',
+            attemptId: null,
+            settled: false,
+            knownSessionIds,
+          });
+          void connect(matchedHistoricalProfile, {
+            onAttemptStarted: (attemptId) => {
+              setPendingHistoricalRecovery((current) => (
+                current && current.sessionId === sessionId ? { ...current, attemptId } : current
+              ));
+            },
+          }).finally(() => {
+            setPendingHistoricalRecovery((current) => (
+              current && current.sessionId === sessionId ? { ...current, settled: true } : current
+            ));
+          });
+        },
+      };
+    }
+
+    return {
+      kind: 'newConnection',
+      title: t('ai.workspace.sessions.recoveryTitleRemoteDisconnected'),
+      targetLabel: remoteLabel || undefined,
+      description: t('ai.workspace.sessions.recoveryDescriptionNewConnection'),
+      actionLabel: t('ai.workspace.sessions.actionNewConnection'),
+      onAction: () => {
+        document.dispatchEvent(new CustomEvent('shellspan:new-terminal-tab', {
+          detail: { mode: 'open' },
+        }));
+      },
+    };
+  }, [
+    connect,
+    controller.view,
+    focusMode,
+    historicalSessionTarget,
+    isOfflineHistoricalReadOnly,
+    matchedHistoricalProfile,
+    matchedLiveHistoricalTerminal,
+    openLocal,
+    pendingHistoricalRecovery?.sessionId,
+    session,
+    t,
+  ]);
   const imageDraftVisible = Boolean(
     controller.imageDraft.draft?.images.length || controller.imageDraft.pendingFiles.length,
   );
@@ -631,20 +885,28 @@ export function AiWorkspaceController({
     () => (onChangesBridge ? summarizeSessionFileChanges(controller.view?.nodes ?? []) : null),
     [controller.view?.nodes, onChangesBridge],
   );
+  const resolvedBridgeWorkspaceRoot = session?.header.target?.localRoot
+    ?? session?.header.target?.cwd
+    ?? workbenchSelectedRoot
+    ?? null;
   useEffect(() => {
     if (!onChangesBridge || !sessionFileChanges) return;
     onChangesBridge({
       sessionId: controller.view?.summary.id ?? null,
       sessionTitle: controller.view?.summary.title ?? null,
+      workspaceRoot: resolvedBridgeWorkspaceRoot,
+      listFileReferences: controller.listFileReferences,
       changes: sessionFileChanges,
       onOpenRollback: canRollbackCheckpoints ? handleOpenRollback : undefined,
     });
   }, [
     canRollbackCheckpoints,
+    controller.listFileReferences,
     controller.view?.summary.id,
     controller.view?.summary.title,
     handleOpenRollback,
     onChangesBridge,
+    resolvedBridgeWorkspaceRoot,
     sessionFileChanges,
   ]);
   const handleOpenFocusTurnChanges = useCallback((turnKey: string, filePath?: string) => {
@@ -750,6 +1012,7 @@ export function AiWorkspaceController({
     <>
     <AiWorkspaceRoot
       headerLeadingAction={headerLeadingAction}
+      hideHeaderModeIcon={focusMode}
       headerSessionActions={sandboxSyncAction}
       headerActions={headerActions}
       hideHistory={focusMode && focusSidebarOpen}
@@ -845,6 +1108,7 @@ export function AiWorkspaceController({
       terminalReconnecting={terminalReconnecting}
       readOnlySession={controller.readOnlySession}
       historicalTargetUnavailable={controller.historicalTargetUnavailable}
+      historicalTerminalRecovery={historicalTerminalRecovery}
       providerLabel={controller.providerLabel}
       modelLabel={controller.modelLabel}
       modelControl={(

@@ -143,6 +143,56 @@ describe('Workbench local workspace mode (M1)', () => {
     });
   });
 
+  it('aligns WorkbenchFolderMenu with compact system menu typography, inset dividers, icons, and active recent radio state', async () => {
+    const user = userEvent.setup();
+    const store = useWorkbenchWorkspaceStore.getState();
+    store.setSelectedRoot('/Users/dev/infra');
+    store.setSelectedRoot('/Users/dev/my-ops-repo');
+
+    render(
+      <TooltipProvider>
+        <WorkbenchFolderMenu
+          variant="header"
+          hasActiveSession={false}
+          onPickFolder={vi.fn(async () => null)}
+        />
+      </TooltipProvider>,
+    );
+
+    const trigger = document.querySelector('[data-slot="workbench-folder-trigger"]') as HTMLButtonElement;
+    await user.click(trigger);
+
+    const chooseItem = await screen.findByRole('menuitem', { name: t('ai.workbench.workspace.chooseLocalFolder') });
+    const unmountItem = screen.getByRole('menuitem', { name: t('ai.workbench.workspace.unmount') });
+    for (const item of [chooseItem, unmountItem]) {
+      expect(item).toHaveAttribute('data-size', 'sm');
+      expect(item).toHaveClass('text-xs', 'leading-4', 'px-2.5', 'py-1.5');
+      expect(item.querySelector('svg')).toBeInTheDocument();
+    }
+
+    const labels = document.querySelectorAll('[data-slot="dropdown-menu-label"]');
+    expect(labels).toHaveLength(2);
+    for (const label of labels) {
+      expect(label).toHaveClass('px-2.5', 'text-[11px]');
+    }
+
+    const separators = screen.getAllByRole('separator');
+    expect(separators).toHaveLength(2);
+    for (const separator of separators) {
+      expect(separator).toHaveAttribute('data-inset', 'true');
+    }
+
+    const radioItems = screen.getAllByRole('menuitemradio');
+    expect(radioItems).toHaveLength(2);
+    expect(radioItems[0]).toHaveAttribute('aria-checked', 'true');
+    expect(radioItems[0]).toHaveClass('text-xs', 'leading-4', 'pl-2.5', 'pr-8');
+    expect(radioItems[0].querySelector('svg')).toBeInTheDocument();
+    expect(radioItems[1]).toHaveAttribute('aria-checked', 'false');
+
+    await user.click(radioItems[1]);
+    expect(useWorkbenchWorkspaceStore.getState().selectedRoot).toBe('/Users/dev/infra');
+  });
+
   it('keeps Workbench right drawer strictly Ask-only with a quick entry into Focus workspace', async () => {
     const user = userEvent.setup();
     useWorkbenchWorkspaceStore.getState().setSelectedRoot('/Users/dev/my-ops-repo');

@@ -1,4 +1,4 @@
-import { Activity, lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { AiSidebarBridge } from '@/components/ai/workspace/ai-workspace-controller';
 import type { AiFocusChangesBridge } from './focus-changes-panel';
 import {
@@ -44,7 +44,16 @@ export function FocusAgent({
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
       <Suspense fallback={null}>
-        <Activity mode={activeLane === 'project' ? 'visible' : 'hidden'}>
+        <div
+          data-slot="focus-lane-project"
+          hidden={activeLane !== 'project'}
+          aria-hidden={activeLane !== 'project' || undefined}
+          inert={activeLane !== 'project'}
+          className={cn(
+            'flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+            activeLane !== 'project' && 'hidden',
+          )}
+        >
           <AiWorkspaceController
             scope="workbench"
             focusMode
@@ -52,8 +61,17 @@ export function FocusAgent({
             onSidebarBridge={onProjectBridge}
             onChangesBridge={onProjectChangesBridge}
           />
-        </Activity>
-        <Activity mode={activeLane === 'terminal' ? 'visible' : 'hidden'}>
+        </div>
+        <div
+          data-slot="focus-lane-terminal"
+          hidden={activeLane !== 'terminal'}
+          aria-hidden={activeLane !== 'terminal' || undefined}
+          inert={activeLane !== 'terminal'}
+          className={cn(
+            'flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+            activeLane !== 'terminal' && 'hidden',
+          )}
+        >
           <AiWorkspaceController
             scope="terminal"
             focusMode
@@ -61,7 +79,7 @@ export function FocusAgent({
             onSidebarBridge={onTerminalBridge}
             onChangesBridge={onTerminalChangesBridge}
           />
-        </Activity>
+        </div>
       </Suspense>
     </div>
   );

@@ -315,6 +315,7 @@ export const NotificationSettingsSection: React.FC = () => {
         ) : undefined}
       >
         <SettingRow
+          targetId="notifications-enabled"
           controlId="notifications-enabled"
           label={t('settings.notifications.enabled')}
           description={t('settings.notifications.enabledDescription')}
@@ -329,6 +330,7 @@ export const NotificationSettingsSection: React.FC = () => {
           </div>
         </SettingRow>
         <SettingRow
+          targetId="notifications-trigger-policy"
           label={t('settings.notifications.triggerPolicy')}
           description={t('settings.notifications.triggerPolicyDescription')}
         >
@@ -407,6 +409,7 @@ export const NotificationSettingsSection: React.FC = () => {
       >
         <SettingsGroup title={t('settings.notifications.groupAiAgent')}>
           <SettingRow
+            targetId="notifications-ai-approval"
             controlId="ai-notify-approval"
             label={t('settings.notifications.ai.approval')}
             description={t('settings.notifications.ai.approvalDescription')}
@@ -421,6 +424,7 @@ export const NotificationSettingsSection: React.FC = () => {
             </div>
           </SettingRow>
           <SettingRow
+            targetId="notifications-ai-question"
             controlId="ai-notify-question"
             label={t('settings.notifications.ai.question')}
             description={t('settings.notifications.ai.questionDescription')}
@@ -435,6 +439,7 @@ export const NotificationSettingsSection: React.FC = () => {
             </div>
           </SettingRow>
           <SettingRow
+            targetId="notifications-ai-sudo"
             controlId="ai-notify-sudo"
             label={t('settings.notifications.ai.sudo')}
             description={t('settings.notifications.ai.sudoDescription')}
@@ -449,6 +454,7 @@ export const NotificationSettingsSection: React.FC = () => {
             </div>
           </SettingRow>
           <SettingRow
+            targetId="notifications-ai-completed"
             controlId="ai-notify-completed"
             label={t('settings.notifications.ai.completed')}
             description={t('settings.notifications.ai.completedDescription')}
@@ -463,6 +469,7 @@ export const NotificationSettingsSection: React.FC = () => {
             </div>
           </SettingRow>
           <SettingRow
+            targetId="notifications-ai-failed"
             controlId="ai-notify-failed"
             label={t('settings.notifications.ai.failed')}
             description={t('settings.notifications.ai.failedDescription')}
@@ -480,6 +487,7 @@ export const NotificationSettingsSection: React.FC = () => {
 
         <SettingsGroup title={t('settings.notifications.groupWorkspace')}>
           <SettingRow
+            targetId="notifications-terminal-command"
             label={t('terminal.commandBlock.notifications')}
             description={t('terminal.commandBlock.notificationsDescription')}
           >
@@ -505,6 +513,7 @@ export const NotificationSettingsSection: React.FC = () => {
             </Select>
           </SettingRow>
           <SettingRow
+            targetId="notifications-sftp-completion"
             controlId="sftp-completion-notification"
             label={t('settings.sftp.completionNotification')}
             description={t('settings.sftp.completionNotificationDescription')}

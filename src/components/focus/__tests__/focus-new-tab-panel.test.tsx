@@ -1,0 +1,204 @@
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { initI18n, t } from '@/locales';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import {
+  FOCUS_CHANGES_TAB_ID,
+  FOCUS_LAUNCHER_TAB_ID,
+  useFocusStore,
+} from '@/stores/focusStore';
+import { useTerminalStore } from '@/stores/terminalStore';
+import type { AiSidebarBridge } from '@/components/ai/workspace/ai-workspace-controller';
+import { FocusNewTabPanel } from '../focus-new-tab-panel';
+
+beforeAll(async () => {
+  await initI18n('zh-CN');
+});
+
+afterEach(() => {
+  useFocusStore.setState({
+    enabled: false,
+    hasOpened: false,
+    activeLane: 'project',
+    terminalOpen: false,
+    terminalOpenByLane: { project: false, terminal: true },
+    rightPaneMaximized: false,
+    rightPaneTab: 'changes',
+    rightPaneTabByLane: { project: 'changes', terminal: 'terminal' },
+    companionTabs: [{ id: FOCUS_CHANGES_TAB_ID, kind: 'changes' }],
+    activeCompanionTabId: FOCUS_CHANGES_TAB_ID,
+    rightPaneTabOrder: [FOCUS_CHANGES_TAB_ID],
+    recentFilePaths: [],
+    changesTarget: null,
+  });
+  useTerminalStore.setState({
+    sessions: [],
+    activeSessionId: null,
+  });
+});
+
+function createSidebarBridge(overrides: Partial<AiSidebarBridge> = {}): AiSidebarBridge {
+  return {
+    sessions: [],
+    loading: false,
+    error: null,
+    activeSessionId: null,
+    archivingId: null,
+    deletingId: null,
+    renamingId: null,
+    renameError: null,
+    openSession: vi.fn(),
+    newSession: vi.fn(),
+    refreshSessions: vi.fn(),
+    archiveSession: vi.fn(),
+    deleteSession: vi.fn(),
+    renameSession: vi.fn(),
+    ...overrides,
+  };
+}
+
+describe('FocusNewTabPanel', () => {
+  it('supports quick actions for file picking, new terminal, and review changes', async () => {
+    useFocusStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'project',
+      terminalOpen: true,
+      rightPaneTab: 'launcher',
+      companionTabs: [
+        { id: FOCUS_CHANGES_TAB_ID, kind: 'changes' },
+        { id: FOCUS_LAUNCHER_TAB_ID, kind: 'launcher' },
+      ],
+      activeCompanionTabId: FOCUS_LAUNCHER_TAB_ID,
+      rightPaneTabOrder: [FOCUS_CHANGES_TAB_ID, FOCUS_LAUNCHER_TAB_ID],
+    });
+
+    const onPickLocalFiles = vi.fn(async () => ['/repo/src/lib.rs']);
+    const newTerminalSpy = vi.fn();
+    document.addEventListener('shellspan:new-terminal-tab', newTerminalSpy);
+
+    try {
+      render(
+        <TooltipProvider>
+          <FocusNewTabPanel onPickLocalFiles={onPickLocalFiles} />
+        </TooltipProvider>,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: t('focus.rightPane.addFilePreview') }));
+      await waitFor(() => {
+        expect(useFocusStore.getState().rightPaneTab).toBe('file');
+      });
+      // Opening a file from the launcher replaces the launcher tab cleanly.
+      expect(useFocusStore.getState().companionTabs.some((tab) => tab.id === FOCUS_LAUNCHER_TAB_ID)).toBe(false);
+      expect(useFocusStore.getState().recentFilePaths).toContain('/repo/src/lib.rs');
+
+      // Reopen launcher and request a new terminal.
+      useFocusStore.getState().openLauncherTab();
+      fireEvent.click(screen.getByRole('button', { name: t('focus.rightPane.addTerminal') }));
+      expect(newTerminalSpy).toHaveBeenCalledTimes(1);
+      expect(useFocusStore.getState().rightPaneTab).toBe('terminal');
+    } finally {
+      document.removeEventListener('shellspan:new-terminal-tab', newTerminalSpy);
+    }
+  });
+
+  it('searches workspace files with listFileReferences and opens the highlighted match on Enter', async () => {
+    useFocusStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'project',
+      terminalOpen: true,
+      rightPaneTab: 'launcher',
+      companionTabs: [{ id: FOCUS_LAUNCHER_TAB_ID, kind: 'launcher' }],
+      activeCompanionTabId: FOCUS_LAUNCHER_TAB_ID,
+      rightPaneTabOrder: [FOCUS_LAUNCHER_TAB_ID],
+    });
+
+    const listFileReferences = vi.fn(async () => ({
+      entries: [
+        { path: 'src/locales/zh-CN.ts', kind: 'file' as const },
+        { path: 'src/locales', kind: 'directory' as const },
+      ],
+      scope: null,
+      status: 'ready' as const,
+      code: null,
+      excluded: 0,
+    }));
+
+    render(
+      <TooltipProvider>
+        <FocusNewTabPanel
+          workspaceRoot="/repo/ShellSpan"
+          listFileReferences={listFileReferences}
+        />
+      </TooltipProvider>,
+    );
+
+    const searchInput = screen.getByRole('searchbox', { name: t('focus.launcher.searchLabel') });
+    fireEvent.change(searchInput, { target: { value: 'zh-CN' } });
+
+    await waitFor(() => {
+      expect(listFileReferences).toHaveBeenCalled();
+      expect(screen.getByText('zh-CN.ts')).toBeVisible();
+    });
+
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+    expect(useFocusStore.getState().rightPaneTab).toBe('file');
+    expect(useFocusStore.getState().activeCompanionTabId).toBe('file:/repo/ShellSpan/src/locales/zh-CN.ts');
+  });
+
+  it('aggregates running AI tasks and open terminal sessions under Background tasks', () => {
+    useTerminalStore.getState().addSession({
+      sessionId: 'term-1',
+      title: 'prod-web',
+      host: '10.0.0.8',
+      port: 22,
+      username: 'deploy',
+    });
+    useTerminalStore.getState().setStatus('term-1', { sessionId: 'term-1', status: 'connected' });
+    useFocusStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'project',
+      terminalOpen: true,
+      rightPaneTab: 'launcher',
+      companionTabs: [{ id: FOCUS_LAUNCHER_TAB_ID, kind: 'launcher' }],
+      activeCompanionTabId: FOCUS_LAUNCHER_TAB_ID,
+      rightPaneTabOrder: [FOCUS_LAUNCHER_TAB_ID, 'terminal:term-1'],
+    });
+
+    const openSession = vi.fn();
+    const projectBridge = createSidebarBridge({
+      sessions: [
+        {
+          id: 'ai-run-1',
+          title: 'Run frontend review checks',
+          status: 'running',
+          archived: false,
+          createdAt: '2026-12-21T10:00:00.000Z',
+          updatedAt: '2026-12-21T10:05:00.000Z',
+          targetId: 'workbench',
+          workspaceRoot: '/repo/ShellSpan',
+        } as never,
+      ],
+      openSession,
+    });
+
+    render(
+      <TooltipProvider>
+        <FocusNewTabPanel projectBridge={projectBridge} />
+      </TooltipProvider>,
+    );
+
+    expect(screen.getByText(t('focus.launcher.backgroundTasks'))).toBeVisible();
+    expect(screen.getByText('Run frontend review checks')).toBeVisible();
+    expect(screen.getByText('prod-web')).toBeVisible();
+
+    fireEvent.click(screen.getByText('Run frontend review checks'));
+    expect(openSession).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByText('prod-web'));
+    expect(useFocusStore.getState().rightPaneTab).toBe('terminal');
+    expect(useTerminalStore.getState().activeSessionId).toBe('term-1');
+  });
+});

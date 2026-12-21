@@ -1,107 +1,55 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronDownIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
   FileDiffIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { PanelEmptyState } from '@/components/ui/empty-state';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
 import { useFocusStore } from '@/stores/focusStore';
-import { cn } from '@/lib/utils';
 import {
   estimateReviewBodyHeight,
-  FileChangeIcon,
   REVIEW_BATCH_READY_PER_FRAME,
   shouldAutoExpandAllFiles,
-  splitFilePath,
   TurnReviewFileJumpMenu,
   TurnReviewFileSection,
   type SessionFileChangesData,
-  type TurnChangedFileEntry,
 } from '@/components/ai/workspace/ai-turn-changes-summary';
 import { AiTrashRecoveryNotice } from '@/components/ai/workspace/ai-tool-presentation';
+import type { ListFileReferences } from '@/types/agent-file-reference';
+import { joinWorkspacePath } from './focus-file-icon';
 
 export interface AiFocusChangesBridge {
   readonly sessionId: string | null;
   readonly sessionTitle: string | null;
+  readonly workspaceRoot?: string | null;
+  readonly listFileReferences?: ListFileReferences;
   readonly changes: SessionFileChangesData;
   readonly onOpenRollback?: (paths: readonly string[]) => void;
 }
 
 export interface FocusChangesPanelProps {
   readonly bridge: AiFocusChangesBridge | null;
+  readonly workspaceRoot?: string | null;
 }
 
 const SCOPE_ALL = 'all';
 const INDEX_JUMP_MENU_MIN_FILES = 5;
-const INDEX_AUTO_OPEN_MAX_FILES = 8;
 
-function FocusChangesIndexItem({
-  file,
-  active,
-  onSelect,
-}: {
-  readonly file: TurnChangedFileEntry;
-  readonly active: boolean;
-  readonly onSelect: (path: string) => void;
-}) {
-  const { t } = useI18n();
-  const { basename, directory } = useMemo(() => splitFilePath(file.path), [file.path]);
-  return (
-    <li className="min-w-0">
-      <button
-        type="button"
-        data-slot="focus-changes-index-item"
-        data-active={active || undefined}
-        className={cn(
-          'ai-turn-changes-file flex h-7 w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 text-left transition-colors',
-          active && 'bg-accent/70 text-foreground',
-        )}
-        aria-label={t('ai.workspace.turnChanges.openDiff', { path: file.path })}
-        onClick={() => onSelect(file.path)}
-      >
-        <span className="flex min-w-0 flex-1 items-center gap-1.5">
-          <span className={cn('flex items-center gap-1', directory ? 'max-w-[60%] shrink-0' : 'min-w-0')}>
-            <FileChangeIcon path={file.path} kind={file.kind} />
-            <span className="ai-turn-changes-basename min-w-0 truncate text-xs">{basename}</span>
-          </span>
-          {directory && (
-            <span className="ai-turn-changes-dir min-w-0 truncate text-[11px]">{directory}</span>
-          )}
-        </span>
-        <span className="flex shrink-0 items-center gap-1">
-          {file.kind === 'deleted' ? (
-            <span className="ai-turn-changes-deleted shrink-0 text-[11px]">
-              {t('ai.workspace.turnChanges.deleted')}
-            </span>
-          ) : file.added !== null && file.removed !== null ? (
-            <span className="ai-turn-changes-counts inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums">
-              <span data-diff-count="added">+{file.added}</span>
-              <span data-diff-count="removed">-{file.removed}</span>
-            </span>
-          ) : null}
-        </span>
-      </button>
-    </li>
-  );
-}
-
-export function FocusChangesPanel({ bridge }: FocusChangesPanelProps): React.ReactNode {
+export function FocusChangesPanel({ bridge, workspaceRoot = null }: FocusChangesPanelProps): React.ReactNode {
   const { t } = useI18n();
   const changesTarget = useFocusStore((state) => state.changesTarget);
+  const openFileTab = useFocusStore((state) => state.openFileTab);
   const sessionId = bridge?.sessionId ?? null;
+  const resolvedWorkspaceRoot = workspaceRoot ?? bridge?.workspaceRoot ?? null;
   const changes = bridge?.changes ?? { all: null, turns: [] };
   const onOpenRollback = bridge?.onOpenRollback;
 
   const [selectedScope, setSelectedScope] = useState<string>(SCOPE_ALL);
-  const [activeFilePath, setActiveFilePath] = useState<string | null>(null);
-  const [indexOpen, setIndexOpen] = useState(true);
 
   const prevSessionIdRef = useRef<string | null>(sessionId);
   const handledTargetNonceRef = useRef<number>(0);
@@ -117,7 +65,6 @@ export function FocusChangesPanel({ bridge }: FocusChangesPanelProps): React.Rea
       prevSessionIdRef.current = sessionId;
       measuredHeightsRef.current.clear();
       setSelectedScope(SCOPE_ALL);
-      setActiveFilePath(null);
     }
   }, [sessionId]);
 
@@ -199,7 +146,6 @@ export function FocusChangesPanel({ bridge }: FocusChangesPanelProps): React.Rea
         ? new Set(expandableFiles.map((file) => file.path))
         : new Set(nextExpanded),
     );
-    setIndexOpen(activeSummary.files.length <= INDEX_AUTO_OPEN_MAX_FILES);
   }, [summaryResetKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -207,7 +153,9 @@ export function FocusChangesPanel({ bridge }: FocusChangesPanelProps): React.Rea
     if (changesTarget.sessionId && sessionId && changesTarget.sessionId !== sessionId) return;
     handledTargetNonceRef.current = changesTarget.nonce;
 
-    const targetScope = changesTarget.turnKey && changes.turns.some((turn) => turn.turnKey === changesTarget.turnKey)
+    const targetScope = changes.turns.length > 1
+      && changesTarget.turnKey
+      && changes.turns.some((turn) => turn.turnKey === changesTarget.turnKey)
       ? changesTarget.turnKey
       : SCOPE_ALL;
     pendingFilePathRef.current = changesTarget.filePath;
@@ -216,7 +164,6 @@ export function FocusChangesPanel({ bridge }: FocusChangesPanelProps): React.Rea
 
     if (changesTarget.filePath) {
       const targetPath = changesTarget.filePath;
-      setActiveFilePath(targetPath);
       setExpandedPaths((prev) => {
         if (prev.has(targetPath)) return prev;
         const next = new Set(prev);
@@ -380,10 +327,9 @@ export function FocusChangesPanel({ bridge }: FocusChangesPanelProps): React.Rea
     } else if (typeof section.scrollIntoView === 'function') {
       section.scrollIntoView({ block: 'start' });
     }
-  }, [scrollTarget]);
+  }, [scrollTarget, summaryResetKey]);
 
   const handleJumpToFile = useCallback((path: string) => {
-    setActiveFilePath(path);
     const targetFile = activeSummary?.files.find((file) => file.path === path);
     if (targetFile && targetFile.kind !== 'deleted') {
       handleTogglePath(path, true);
@@ -410,6 +356,13 @@ export function FocusChangesPanel({ bridge }: FocusChangesPanelProps): React.Rea
     onOpenRollback?.([path]);
   }, [onOpenRollback]);
 
+  const handlePreviewFile = useCallback((path: string) => {
+    const resolved = joinWorkspacePath(resolvedWorkspaceRoot, path);
+    if (resolved) {
+      openFileTab(resolved);
+    }
+  }, [openFileTab, resolvedWorkspaceRoot]);
+
   if (!activeSummary) {
     return (
       <section
@@ -434,7 +387,7 @@ export function FocusChangesPanel({ bridge }: FocusChangesPanelProps): React.Rea
     >
       <div
         data-slot="focus-changes-toolbar"
-        className="flex min-h-10 shrink-0 items-center justify-between gap-2 border-b border-app-border/40 bg-card px-2.5 py-1"
+        className="flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-app-border/40 bg-card px-3 py-1"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {changes.turns.length > 1 ? (
@@ -444,7 +397,6 @@ export function FocusChangesPanel({ bridge }: FocusChangesPanelProps): React.Rea
               onValueChange={(value) => {
                 if (typeof value === 'string') {
                   setSelectedScope(value);
-                  setActiveFilePath(null);
                   if (viewportRef.current) viewportRef.current.scrollTop = 0;
                 }
               }}
@@ -454,7 +406,7 @@ export function FocusChangesPanel({ bridge }: FocusChangesPanelProps): React.Rea
                 variant="ghost"
                 data-slot="focus-changes-scope-select"
                 aria-label={t('focus.changes.scopeLabel')}
-                className="h-8 max-w-full min-w-0 px-2 text-xs font-medium"
+                className="h-6 max-w-full min-w-0 px-1.5 text-xs font-medium"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -467,14 +419,23 @@ export function FocusChangesPanel({ bridge }: FocusChangesPanelProps): React.Rea
               </SelectContent>
             </Select>
           ) : (
-            <span className="min-w-0 truncate px-1 text-xs font-medium text-foreground">
+            <span className="min-w-0 truncate text-xs font-medium text-foreground">
               {t('focus.changes.scopeAll', { count: activeSummary.files.length })}
+            </span>
+          )}
+          {activeSummary.totalAdded !== null && activeSummary.totalRemoved !== null && (
+            <span
+              className="ai-turn-changes-counts inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums"
+              data-focus-changes-header-totals=""
+            >
+              <span data-diff-count="added">+{activeSummary.totalAdded}</span>
+              <span data-diff-count="removed">-{activeSummary.totalRemoved}</span>
             </span>
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {activeSummary.files.length >= INDEX_JUMP_MENU_MIN_FILES && (
-            <TurnReviewFileJumpMenu files={activeSummary.files} onJumpToFile={handleJumpToFile} buttonSize="sm" />
+            <TurnReviewFileJumpMenu files={activeSummary.files} onJumpToFile={handleJumpToFile} buttonSize="xs" />
           )}
           {expandableFiles.length > 1 && (
             <Tooltip>
@@ -483,7 +444,7 @@ export function FocusChangesPanel({ bridge }: FocusChangesPanelProps): React.Rea
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon-sm"
+                    size="icon-xs"
                     aria-label={t(allExpanded ? 'ai.workspace.turnChanges.collapseAll' : 'ai.workspace.turnChanges.expandAll')}
                     data-testid="focus-changes-toggle-all"
                     onClick={handleToggleAll}
@@ -503,7 +464,7 @@ export function FocusChangesPanel({ bridge }: FocusChangesPanelProps): React.Rea
             <Button
               type="button"
               variant="outline"
-              size="sm"
+              size="xs"
               data-testid="focus-changes-rollback-trigger"
               aria-label={t('ai.workspace.turnChanges.rollbackAria')}
               onClick={() => onOpenRollback(activeSummary.files.map((file) => file.path))}
@@ -513,57 +474,6 @@ export function FocusChangesPanel({ bridge }: FocusChangesPanelProps): React.Rea
           )}
         </div>
       </div>
-
-      {activeSummary.files.length > 1 && (
-        <Collapsible open={indexOpen} onOpenChange={setIndexOpen} className="shrink-0 border-b border-app-border/40">
-          <CollapsibleTrigger
-            render={(
-              <button
-                type="button"
-                data-slot="focus-changes-index-toggle"
-                aria-expanded={indexOpen}
-                className="flex h-8 w-full min-w-0 items-center justify-between gap-2 bg-muted/30 px-3 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-              />
-            )}
-          >
-            <span className="flex min-w-0 items-center gap-1 font-medium">
-              <ChevronDownIcon
-                className={cn('size-3.5 shrink-0 transition-transform', !indexOpen && '-rotate-90')}
-                aria-hidden="true"
-              />
-              <span className="truncate">
-                {t('focus.changes.filesHeading', { count: activeSummary.files.length })}
-              </span>
-            </span>
-            {effectiveScope !== SCOPE_ALL && activeSummary.totalAdded !== null && activeSummary.totalRemoved !== null && (
-              <span className="ai-turn-changes-counts inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums">
-                <span data-diff-count="added">+{activeSummary.totalAdded}</span>
-                <span data-diff-count="removed">-{activeSummary.totalRemoved}</span>
-              </span>
-            )}
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <ScrollArea
-              className="flex max-h-36 min-h-0 w-full flex-col overflow-hidden"
-              viewportRender={<div className="max-h-36 min-h-0 flex-1" />}
-            >
-              <ul
-                data-slot="focus-changes-index-list"
-                className="m-0 flex min-w-0 list-none flex-col gap-0.5 p-1.5"
-              >
-                {activeSummary.files.map((file) => (
-                  <FocusChangesIndexItem
-                    key={file.path}
-                    file={file}
-                    active={activeFilePath === file.path}
-                    onSelect={handleJumpToFile}
-                  />
-                ))}
-              </ul>
-            </ScrollArea>
-          </CollapsibleContent>
-        </Collapsible>
-      )}
 
       <ScrollArea className="min-h-0 flex-1" viewportRef={viewportRef}>
         <div className="flex min-w-0 flex-col">
@@ -594,6 +504,11 @@ export function FocusChangesPanel({ bridge }: FocusChangesPanelProps): React.Rea
                 onTogglePath={handleTogglePath}
                 onMeasureBodyHeight={handleMeasureBodyHeight}
                 onRollbackFile={onOpenRollback ? handleRollbackFile : undefined}
+                onPreviewFile={
+                  file.kind !== 'deleted' && joinWorkspacePath(resolvedWorkspaceRoot, file.path)
+                    ? handlePreviewFile
+                    : undefined
+                }
               />
             );
           })}

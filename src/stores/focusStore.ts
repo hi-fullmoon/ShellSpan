@@ -8,6 +8,7 @@ import type { FocusSessionLane } from '@/lib/ai/session-ownership';
 const SPLIT_KEY = 'shellspan.focus.split';
 const SIDEBAR_OPEN_KEY = 'shellspan.focus.sidebarOpen';
 const SIDEBAR_WIDTH_KEY = 'shellspan.focus.sidebarWidth';
+const FILE_EXPLORER_WIDTH_KEY = 'shellspan.focus.fileExplorerWidth';
 const ACTIVE_LANE_KEY = 'shellspan.focus.activeLane';
 
 const DEFAULT_SIDEBAR_WIDTH = 256;
@@ -15,6 +16,10 @@ export const FOCUS_SIDEBAR_MIN_WIDTH = 200;
 export const FOCUS_SIDEBAR_MAX_WIDTH = 420;
 const MIN_SIDEBAR_WIDTH = FOCUS_SIDEBAR_MIN_WIDTH;
 const MAX_SIDEBAR_WIDTH = FOCUS_SIDEBAR_MAX_WIDTH;
+
+export const FOCUS_FILE_EXPLORER_DEFAULT_WIDTH = 224;
+export const FOCUS_FILE_EXPLORER_MIN_WIDTH = 160;
+export const FOCUS_FILE_EXPLORER_MAX_WIDTH = 420;
 
 function persistFocusValue(key: string, value: string): void {
   try {
@@ -54,6 +59,19 @@ function savedSidebarWidth(): number {
   }
 }
 
+function savedFileExplorerWidth(): number {
+  try {
+    const value = Number(readLocalState(FILE_EXPLORER_WIDTH_KEY));
+    return Number.isFinite(value)
+      && value >= FOCUS_FILE_EXPLORER_MIN_WIDTH
+      && value <= FOCUS_FILE_EXPLORER_MAX_WIDTH
+      ? value
+      : FOCUS_FILE_EXPLORER_DEFAULT_WIDTH;
+  } catch {
+    return FOCUS_FILE_EXPLORER_DEFAULT_WIDTH;
+  }
+}
+
 function savedActiveLane(): FocusSessionLane | null {
   try {
     const raw = readLocalState(ACTIVE_LANE_KEY);
@@ -63,7 +81,158 @@ function savedActiveLane(): FocusSessionLane | null {
   }
 }
 
-export type FocusRightPaneTab = 'terminal' | 'changes';
+export type FocusRightPaneTab = 'terminal' | 'changes' | 'file' | 'launcher';
+
+export const FOCUS_CHANGES_TAB_ID = 'changes';
+export const FOCUS_LAUNCHER_TAB_ID = 'launcher';
+const MAX_RECENT_FILE_PATHS = 8;
+
+export interface FocusCompanionChangesTab {
+  readonly id: typeof FOCUS_CHANGES_TAB_ID;
+  readonly kind: 'changes';
+}
+
+export interface FocusCompanionFileTab {
+  readonly id: string;
+  readonly kind: 'file';
+  readonly path: string;
+  readonly title: string;
+  readonly preview?: boolean;
+}
+
+export interface FocusCompanionLauncherTab {
+  readonly id: typeof FOCUS_LAUNCHER_TAB_ID;
+  readonly kind: 'launcher';
+}
+
+export type FocusCompanionTab =
+  | FocusCompanionChangesTab
+  | FocusCompanionFileTab
+  | FocusCompanionLauncherTab;
+
+export function focusFileTabId(path: string): string {
+  return `file:${path.trim()}`;
+}
+
+export function focusTerminalTabKey(sessionId: string): string {
+  return `terminal:${sessionId}`;
+}
+
+function extractFileTabTitle(path: string): string {
+  const trimmed = path.trim();
+  const segments = trimmed.split(/[/\\]+/).filter(Boolean);
+  return segments.length > 0 ? segments[segments.length - 1] : trimmed;
+}
+
+function ensureChangesTab(tabs: readonly FocusCompanionTab[]): readonly FocusCompanionTab[] {
+  if (tabs.some((tab) => tab.id === FOCUS_CHANGES_TAB_ID)) return tabs;
+  return [{ id: FOCUS_CHANGES_TAB_ID, kind: 'changes' }, ...tabs];
+}
+
+function ensureLauncherTab(tabs: readonly FocusCompanionTab[]): readonly FocusCompanionTab[] {
+  if (tabs.some((tab) => tab.id === FOCUS_LAUNCHER_TAB_ID)) return tabs;
+  return [...tabs, { id: FOCUS_LAUNCHER_TAB_ID, kind: 'launcher' }];
+}
+
+function stripLauncherTab(
+  tabs: readonly FocusCompanionTab[],
+  order: readonly string[],
+  replacementKey?: string,
+): { readonly companionTabs: readonly FocusCompanionTab[]; readonly rightPaneTabOrder: readonly string[] } {
+  const companionTabs = tabs.filter((tab) => tab.id !== FOCUS_LAUNCHER_TAB_ID);
+  if (replacementKey && order.includes(FOCUS_LAUNCHER_TAB_ID)) {
+    const nextOrder: string[] = [];
+    for (const key of order) {
+      if (key === FOCUS_LAUNCHER_TAB_ID) {
+        if (!nextOrder.includes(replacementKey)) nextOrder.push(replacementKey);
+      } else if (!nextOrder.includes(key)) {
+        nextOrder.push(key);
+      }
+    }
+    return { companionTabs, rightPaneTabOrder: nextOrder };
+  }
+  return {
+    companionTabs,
+    rightPaneTabOrder: order.filter((key) => key !== FOCUS_LAUNCHER_TAB_ID),
+  };
+}
+
+function recordRecentFilePath(paths: readonly string[], filePath: string): readonly string[] {
+  return [filePath, ...paths.filter((item) => item !== filePath)].slice(0, MAX_RECENT_FILE_PATHS);
+}
+
+function appendOrderKey(order: readonly string[], key: string): readonly string[] {
+  return order.includes(key) ? order : [...order, key];
+}
+
+function resolveOrderedRightPaneKeys(
+  order: readonly string[],
+  companionTabs: readonly FocusCompanionTab[],
+  terminalSessionIds: readonly string[],
+): string[] {
+  const validKeys = new Set<string>([
+    ...companionTabs.map((tab) => tab.id),
+    ...terminalSessionIds.map((sessionId) => focusTerminalTabKey(sessionId)),
+  ]);
+  const ordered: string[] = [];
+  for (const key of order) {
+    if (validKeys.has(key) && !ordered.includes(key)) {
+      ordered.push(key);
+    }
+  }
+  for (const tab of companionTabs) {
+    if (!ordered.includes(tab.id)) ordered.push(tab.id);
+  }
+  for (const sessionId of terminalSessionIds) {
+    const key = focusTerminalTabKey(sessionId);
+    if (!ordered.includes(key)) ordered.push(key);
+  }
+  return ordered;
+}
+
+function resolveLaneRightPaneTab(
+  lane: FocusSessionLane,
+  desired: FocusRightPaneTab,
+  companionTabs: readonly FocusCompanionTab[],
+  activeCompanionTabId: string | null,
+): { readonly rightPaneTab: FocusRightPaneTab; readonly activeCompanionTabId: string | null } {
+  if (desired === 'file') {
+    const activeFile = companionTabs.find((tab) => tab.kind === 'file' && tab.id === activeCompanionTabId)
+      ?? companionTabs.find((tab) => tab.kind === 'file');
+    if (activeFile) {
+      return { rightPaneTab: 'file', activeCompanionTabId: activeFile.id };
+    }
+    const fallback: FocusRightPaneTab = lane === 'project'
+      && companionTabs.some((tab) => tab.id === FOCUS_CHANGES_TAB_ID)
+      ? 'changes'
+      : 'terminal';
+    return { rightPaneTab: fallback, activeCompanionTabId: fallback === 'changes' ? FOCUS_CHANGES_TAB_ID : activeCompanionTabId };
+  }
+  if (desired === 'changes') {
+    if (companionTabs.some((tab) => tab.id === FOCUS_CHANGES_TAB_ID)) {
+      return { rightPaneTab: 'changes', activeCompanionTabId: FOCUS_CHANGES_TAB_ID };
+    }
+    const fallbackFile = companionTabs.find((tab) => tab.kind === 'file');
+    if (fallbackFile) {
+      return { rightPaneTab: 'file', activeCompanionTabId: fallbackFile.id };
+    }
+    return { rightPaneTab: 'terminal', activeCompanionTabId: null };
+  }
+  if (desired === 'launcher') {
+    if (companionTabs.some((tab) => tab.id === FOCUS_LAUNCHER_TAB_ID)) {
+      return { rightPaneTab: 'launcher', activeCompanionTabId: FOCUS_LAUNCHER_TAB_ID };
+    }
+    const fallback: FocusRightPaneTab = lane === 'project'
+      && companionTabs.some((tab) => tab.id === FOCUS_CHANGES_TAB_ID)
+      ? 'changes'
+      : 'terminal';
+    return {
+      rightPaneTab: fallback,
+      activeCompanionTabId: fallback === 'changes' ? FOCUS_CHANGES_TAB_ID : activeCompanionTabId,
+    };
+  }
+  return { rightPaneTab: 'terminal', activeCompanionTabId };
+}
 
 export interface FocusChangesTarget {
   readonly sessionId: string | null;
@@ -81,8 +250,15 @@ interface FocusState {
   sidebarWidth: number;
   terminalOpen: boolean;
   terminalOpenByLane: Record<FocusSessionLane, boolean>;
+  rightPaneMaximized: boolean;
+  fileExplorerOpen: boolean;
+  fileExplorerWidth: number;
   rightPaneTab: FocusRightPaneTab;
   rightPaneTabByLane: Record<FocusSessionLane, FocusRightPaneTab>;
+  companionTabs: readonly FocusCompanionTab[];
+  activeCompanionTabId: string | null;
+  rightPaneTabOrder: readonly string[];
+  recentFilePaths: readonly string[];
   changesTarget: FocusChangesTarget | null;
   targetSessionId: string | null;
   conversationSessionId: string | null;
@@ -97,7 +273,21 @@ interface FocusState {
   setSidebarWidth: (width: number) => void;
   setTerminalOpen: (open: boolean) => void;
   setRightPaneOpen: (open: boolean) => void;
+  setRightPaneMaximized: (maximized: boolean) => void;
+  toggleRightPaneMaximized: () => void;
+  setFileExplorerOpen: (open: boolean) => void;
+  toggleFileExplorer: () => void;
+  setFileExplorerWidth: (width: number) => void;
   setRightPaneTab: (tab: FocusRightPaneTab) => void;
+  openLauncherTab: () => void;
+  openFileTab: (path: string, title?: string, options?: { readonly preview?: boolean }) => void;
+  pinFileTab: (tabId: string) => void;
+  activateCompanionTab: (tabId: string) => void;
+  closeCompanionTab: (tabId: string) => void;
+  closeOtherCompanionTabs: (keepKey: string) => void;
+  closeCompanionTabsToRight: (anchorKey: string) => void;
+  closeAllFileTabs: () => void;
+  activateTerminalTab: (sessionId: string) => void;
   openChangesPane: (target?: {
     readonly sessionId?: string | null;
     readonly turnKey?: string | null;
@@ -121,8 +311,15 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
   sidebarWidth: savedSidebarWidth(),
   terminalOpen: (persistedLane ?? 'terminal') === 'terminal',
   terminalOpenByLane: { project: false, terminal: true },
+  rightPaneMaximized: false,
+  fileExplorerOpen: false,
+  fileExplorerWidth: savedFileExplorerWidth(),
   rightPaneTab: (persistedLane ?? 'terminal') === 'project' ? 'changes' : 'terminal',
   rightPaneTabByLane: { project: 'changes', terminal: 'terminal' },
+  companionTabs: [{ id: FOCUS_CHANGES_TAB_ID, kind: 'changes' }],
+  activeCompanionTabId: FOCUS_CHANGES_TAB_ID,
+  rightPaneTabOrder: [FOCUS_CHANGES_TAB_ID],
+  recentFilePaths: [],
   changesTarget: null,
   targetSessionId: null,
   conversationSessionId: null,
@@ -144,12 +341,24 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
         : currentSection === 'terminal' && (current || targetStillLive)
           ? 'terminal'
           : 'project';
+      const resolved = resolveLaneRightPaneTab(
+        nextLane,
+        state.rightPaneTabByLane[nextLane],
+        state.companionTabs,
+        state.activeCompanionTabId,
+      );
       return {
         enabled: true,
         hasOpened: true,
         activeLane: nextLane,
         terminalOpen: state.terminalOpenByLane[nextLane],
-        rightPaneTab: state.rightPaneTabByLane[nextLane],
+        rightPaneTab: resolved.rightPaneTab,
+        activeCompanionTabId: resolved.activeCompanionTabId,
+        rightPaneTabOrder: resolveOrderedRightPaneKeys(
+          state.rightPaneTabOrder,
+          state.companionTabs,
+          workspace.sessions.map((session) => session.sessionId),
+        ),
         targetSessionId: state.hasOpened && targetStillLive
           ? state.targetSessionId
           : current?.sessionId ?? null,
@@ -169,7 +378,13 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
     const current = get();
     const nextConversation = sessionId !== undefined ? sessionId : current.conversationSessionId;
     const nextTerminalOpen = current.terminalOpenByLane.project;
-    const nextRightPaneTab = current.rightPaneTabByLane.project;
+    const resolvedProject = resolveLaneRightPaneTab(
+      'project',
+      current.rightPaneTabByLane.project,
+      current.companionTabs,
+      current.activeCompanionTabId,
+    );
+    const nextRightPaneTab = resolvedProject.rightPaneTab;
     if (current.activeLane !== 'project' || !current.hasExplicitLane) {
       persistFocusValue(ACTIVE_LANE_KEY, 'project');
     }
@@ -180,17 +395,27 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
       || !current.hasExplicitLane
       || current.terminalOpen !== nextTerminalOpen
       || current.rightPaneTab !== nextRightPaneTab
+      || current.activeCompanionTabId !== resolvedProject.activeCompanionTabId
       || current.conversationSessionId !== nextConversation
     ) {
-      set((state) => ({
-        enabled: true,
-        hasOpened: true,
-        activeLane: 'project',
-        hasExplicitLane: true,
-        terminalOpen: state.terminalOpenByLane.project,
-        rightPaneTab: state.rightPaneTabByLane.project,
-        ...(sessionId !== undefined ? { conversationSessionId: sessionId } : {}),
-      }));
+      set((state) => {
+        const resolved = resolveLaneRightPaneTab(
+          'project',
+          state.rightPaneTabByLane.project,
+          state.companionTabs,
+          state.activeCompanionTabId,
+        );
+        return {
+          enabled: true,
+          hasOpened: true,
+          activeLane: 'project',
+          hasExplicitLane: true,
+          terminalOpen: state.terminalOpenByLane.project,
+          rightPaneTab: resolved.rightPaneTab,
+          activeCompanionTabId: resolved.activeCompanionTabId,
+          ...(sessionId !== undefined ? { conversationSessionId: sessionId } : {}),
+        };
+      });
     }
     if (useAppStore.getState().activeSection !== 'terminal') {
       useAppStore.getState().setActiveSection('terminal');
@@ -269,17 +494,26 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
 
   leave: () => {
     useTerminalStore.getState().switchWorkspace('terminal');
-    set({ enabled: false });
+    set({ enabled: false, rightPaneMaximized: false });
   },
 
   setActiveLane: (lane) => {
     persistFocusValue(ACTIVE_LANE_KEY, lane);
-    set((state) => ({
-      activeLane: lane,
-      hasExplicitLane: true,
-      terminalOpen: state.terminalOpenByLane[lane],
-      rightPaneTab: state.rightPaneTabByLane[lane],
-    }));
+    set((state) => {
+      const resolved = resolveLaneRightPaneTab(
+        lane,
+        state.rightPaneTabByLane[lane],
+        state.companionTabs,
+        state.activeCompanionTabId,
+      );
+      return {
+        activeLane: lane,
+        hasExplicitLane: true,
+        terminalOpen: state.terminalOpenByLane[lane],
+        rightPaneTab: resolved.rightPaneTab,
+        activeCompanionTabId: resolved.activeCompanionTabId,
+      };
+    });
   },
 
   setSidebarOpen: (sidebarOpen) => {
@@ -302,11 +536,15 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
 
   setTerminalOpen: (terminalOpen) => set((state) => ({
     terminalOpen,
+    rightPaneMaximized: terminalOpen ? state.rightPaneMaximized : false,
     terminalOpenByLane: {
       ...state.terminalOpenByLane,
       [state.activeLane]: terminalOpen,
     },
     ...(terminalOpen ? {
+      ...(state.rightPaneTab === 'launcher'
+        ? stripLauncherTab(state.companionTabs, state.rightPaneTabOrder)
+        : {}),
       rightPaneTab: 'terminal' as const,
       rightPaneTabByLane: {
         ...state.rightPaneTabByLane,
@@ -315,40 +553,540 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
     } : {}),
   })),
 
-  setRightPaneOpen: (open) => set((state) => ({
-    terminalOpen: open,
-    terminalOpenByLane: {
-      ...state.terminalOpenByLane,
-      [state.activeLane]: open,
-    },
+  setRightPaneOpen: (open) => set((state) => {
+    if (!open) {
+      return {
+        terminalOpen: false,
+        rightPaneMaximized: false,
+        terminalOpenByLane: {
+          ...state.terminalOpenByLane,
+          [state.activeLane]: false,
+        },
+      };
+    }
+    const terminalSessions = useTerminalStore.getState().sessions;
+    const hasOpenTabs = state.companionTabs.length > 0 || terminalSessions.length > 0;
+    if (!hasOpenTabs && state.activeLane === 'project') {
+      const companionTabs = ensureChangesTab(state.companionTabs);
+      return {
+        terminalOpen: true,
+        terminalOpenByLane: {
+          ...state.terminalOpenByLane,
+          [state.activeLane]: true,
+        },
+        companionTabs,
+        activeCompanionTabId: FOCUS_CHANGES_TAB_ID,
+        rightPaneTabOrder: appendOrderKey(state.rightPaneTabOrder, FOCUS_CHANGES_TAB_ID),
+        rightPaneTab: 'changes',
+        rightPaneTabByLane: {
+          ...state.rightPaneTabByLane,
+          [state.activeLane]: 'changes',
+        },
+      };
+    }
+    const resolved = resolveLaneRightPaneTab(
+      state.activeLane,
+      state.rightPaneTab,
+      state.companionTabs,
+      state.activeCompanionTabId,
+    );
+    return {
+      terminalOpen: true,
+      terminalOpenByLane: {
+        ...state.terminalOpenByLane,
+        [state.activeLane]: true,
+      },
+      rightPaneTab: resolved.rightPaneTab,
+      activeCompanionTabId: resolved.activeCompanionTabId,
+      rightPaneTabByLane: {
+        ...state.rightPaneTabByLane,
+        [state.activeLane]: resolved.rightPaneTab,
+      },
+    };
+  }),
+
+  setRightPaneMaximized: (rightPaneMaximized) => set((state) => ({
+    rightPaneMaximized: rightPaneMaximized && state.terminalOpen,
   })),
 
-  setRightPaneTab: (tab) => set((state) => ({
-    rightPaneTab: tab,
-    rightPaneTabByLane: {
-      ...state.rightPaneTabByLane,
-      [state.activeLane]: tab,
-    },
+  toggleRightPaneMaximized: () => set((state) => ({
+    rightPaneMaximized: state.terminalOpen ? !state.rightPaneMaximized : false,
   })),
 
-  openChangesPane: (target) => set((state) => ({
-    terminalOpen: true,
-    terminalOpenByLane: {
-      ...state.terminalOpenByLane,
-      [state.activeLane]: true,
-    },
-    rightPaneTab: 'changes',
-    rightPaneTabByLane: {
-      ...state.rightPaneTabByLane,
-      [state.activeLane]: 'changes',
-    },
-    changesTarget: {
-      sessionId: target?.sessionId !== undefined ? target.sessionId : state.conversationSessionId,
-      turnKey: target?.turnKey ?? null,
-      filePath: target?.filePath ?? null,
-      nonce: (state.changesTarget?.nonce ?? 0) + 1,
-    },
-  })),
+  setFileExplorerOpen: (open) => set({ fileExplorerOpen: open }),
+
+  toggleFileExplorer: () => set((state) => ({ fileExplorerOpen: !state.fileExplorerOpen })),
+
+  setFileExplorerWidth: (value) => {
+    if (!Number.isFinite(value)) return;
+    const fileExplorerWidth = Math.round(
+      Math.max(FOCUS_FILE_EXPLORER_MIN_WIDTH, Math.min(FOCUS_FILE_EXPLORER_MAX_WIDTH, value)),
+    );
+    persistFocusValue(FILE_EXPLORER_WIDTH_KEY, String(fileExplorerWidth));
+    set({ fileExplorerWidth });
+  },
+
+  setRightPaneTab: (tab) => set((state) => {
+    if (tab === 'launcher') {
+      const companionTabs = ensureLauncherTab(state.companionTabs);
+      return {
+        companionTabs,
+        activeCompanionTabId: FOCUS_LAUNCHER_TAB_ID,
+        rightPaneTabOrder: appendOrderKey(state.rightPaneTabOrder, FOCUS_LAUNCHER_TAB_ID),
+        rightPaneTab: 'launcher',
+        rightPaneTabByLane: {
+          ...state.rightPaneTabByLane,
+          [state.activeLane]: 'launcher',
+        },
+      };
+    }
+    if (tab === 'changes') {
+      const companionTabs = ensureChangesTab(state.companionTabs);
+      return {
+        companionTabs,
+        activeCompanionTabId: FOCUS_CHANGES_TAB_ID,
+        rightPaneTabOrder: appendOrderKey(state.rightPaneTabOrder, FOCUS_CHANGES_TAB_ID),
+        rightPaneTab: 'changes',
+        rightPaneTabByLane: {
+          ...state.rightPaneTabByLane,
+          [state.activeLane]: 'changes',
+        },
+      };
+    }
+    if (tab === 'file') {
+      const target = state.companionTabs.find((item) => item.kind === 'file' && item.id === state.activeCompanionTabId)
+        ?? state.companionTabs.find((item) => item.kind === 'file');
+      if (!target) return state;
+      return {
+        activeCompanionTabId: target.id,
+        rightPaneTab: 'file',
+        rightPaneTabByLane: {
+          ...state.rightPaneTabByLane,
+          [state.activeLane]: 'file',
+        },
+      };
+    }
+    return {
+      rightPaneTab: 'terminal',
+      rightPaneTabByLane: {
+        ...state.rightPaneTabByLane,
+        [state.activeLane]: 'terminal',
+      },
+    };
+  }),
+
+  openLauncherTab: () => set((state) => {
+    const companionTabs = ensureLauncherTab(state.companionTabs);
+    return {
+      terminalOpen: true,
+      terminalOpenByLane: {
+        ...state.terminalOpenByLane,
+        [state.activeLane]: true,
+      },
+      companionTabs,
+      activeCompanionTabId: FOCUS_LAUNCHER_TAB_ID,
+      rightPaneTabOrder: appendOrderKey(state.rightPaneTabOrder, FOCUS_LAUNCHER_TAB_ID),
+      rightPaneTab: 'launcher',
+      rightPaneTabByLane: {
+        ...state.rightPaneTabByLane,
+        [state.activeLane]: 'launcher',
+      },
+    };
+  }),
+
+  openFileTab: (path, title, options) => {
+    const trimmedPath = path.trim();
+    if (!trimmedPath) return;
+    const id = focusFileTabId(trimmedPath);
+    const resolvedTitle = title?.trim() || extractFileTabTitle(trimmedPath);
+    const isPreview = options?.preview === true;
+    set((state) => {
+      const withoutLauncherTabs = state.rightPaneTab === 'launcher'
+        ? state.companionTabs.filter((tab) => tab.id !== FOCUS_LAUNCHER_TAB_ID)
+        : state.companionTabs;
+      const existingIndex = withoutLauncherTabs.findIndex((tab) => tab.id === id);
+      const existingPreviewIndex = existingIndex < 0 && isPreview
+        ? withoutLauncherTabs.findIndex((tab) => tab.kind === 'file' && tab.preview === true)
+        : -1;
+      const shouldReplaceLauncherSlot = existingIndex < 0 && existingPreviewIndex < 0;
+      const stripped = state.rightPaneTab === 'launcher'
+        ? stripLauncherTab(
+            state.companionTabs,
+            state.rightPaneTabOrder,
+            shouldReplaceLauncherSlot ? id : undefined,
+          )
+        : { companionTabs: state.companionTabs, rightPaneTabOrder: state.rightPaneTabOrder };
+      let companionTabs: readonly FocusCompanionTab[];
+      let rightPaneTabOrder: readonly string[];
+
+      if (existingIndex >= 0) {
+        const existing = stripped.companionTabs[existingIndex];
+        if (!isPreview && existing.kind === 'file' && existing.preview) {
+          companionTabs = stripped.companionTabs.map((tab, idx) => (
+            idx === existingIndex ? { ...existing, preview: false } : tab
+          ));
+        } else {
+          companionTabs = stripped.companionTabs;
+        }
+        rightPaneTabOrder = appendOrderKey(stripped.rightPaneTabOrder, id);
+      } else if (isPreview) {
+        if (existingPreviewIndex >= 0) {
+          const replacedId = stripped.companionTabs[existingPreviewIndex].id;
+          const nextTab: FocusCompanionFileTab = {
+            id,
+            kind: 'file',
+            path: trimmedPath,
+            title: resolvedTitle,
+            preview: true,
+          };
+          companionTabs = stripped.companionTabs.map((tab, idx) => (
+            idx === existingPreviewIndex ? nextTab : tab
+          ));
+          rightPaneTabOrder = stripped.rightPaneTabOrder.includes(replacedId)
+            ? stripped.rightPaneTabOrder.map((key) => (key === replacedId ? id : key))
+            : appendOrderKey(stripped.rightPaneTabOrder, id);
+        } else {
+          companionTabs = [
+            ...stripped.companionTabs,
+            { id, kind: 'file', path: trimmedPath, title: resolvedTitle, preview: true },
+          ];
+          rightPaneTabOrder = appendOrderKey(stripped.rightPaneTabOrder, id);
+        }
+      } else {
+        companionTabs = [
+          ...stripped.companionTabs,
+          { id, kind: 'file', path: trimmedPath, title: resolvedTitle, preview: false },
+        ];
+        rightPaneTabOrder = appendOrderKey(stripped.rightPaneTabOrder, id);
+      }
+
+      return {
+        terminalOpen: true,
+        terminalOpenByLane: {
+          ...state.terminalOpenByLane,
+          [state.activeLane]: true,
+        },
+        companionTabs,
+        activeCompanionTabId: id,
+        rightPaneTabOrder,
+        recentFilePaths: recordRecentFilePath(state.recentFilePaths, trimmedPath),
+        rightPaneTab: 'file',
+        rightPaneTabByLane: {
+          ...state.rightPaneTabByLane,
+          [state.activeLane]: 'file',
+        },
+      };
+    });
+  },
+
+  pinFileTab: (tabId) => set((state) => {
+    const target = state.companionTabs.find((tab) => tab.id === tabId && tab.kind === 'file' && tab.preview);
+    if (!target) return state;
+    return {
+      companionTabs: state.companionTabs.map((tab) => (
+        tab.id === tabId && tab.kind === 'file' ? { ...tab, preview: false } : tab
+      )),
+    };
+  }),
+
+  activateCompanionTab: (tabId) => set((state) => {
+    const target = state.companionTabs.find((tab) => tab.id === tabId);
+    if (!target) return state;
+    return {
+      terminalOpen: true,
+      terminalOpenByLane: {
+        ...state.terminalOpenByLane,
+        [state.activeLane]: true,
+      },
+      activeCompanionTabId: target.id,
+      rightPaneTab: target.kind,
+      rightPaneTabByLane: {
+        ...state.rightPaneTabByLane,
+        [state.activeLane]: target.kind,
+      },
+    };
+  }),
+
+  closeCompanionTab: (tabId) => {
+    const state = get();
+    if (!state.companionTabs.some((tab) => tab.id === tabId)) return;
+    const terminalSessions = useTerminalStore.getState().sessions;
+    const orderedBefore = resolveOrderedRightPaneKeys(
+      state.rightPaneTabOrder,
+      state.companionTabs,
+      terminalSessions.map((session) => session.sessionId),
+    );
+    const closedVisualIndex = orderedBefore.indexOf(tabId);
+    const nextCompanionTabs = state.companionTabs.filter((tab) => tab.id !== tabId);
+    const nextOrder = state.rightPaneTabOrder.filter((key) => key !== tabId);
+    const wasActive = (state.rightPaneTab === 'changes' && tabId === FOCUS_CHANGES_TAB_ID)
+      || (state.rightPaneTab === 'launcher' && tabId === FOCUS_LAUNCHER_TAB_ID)
+      || (state.rightPaneTab === 'file' && state.activeCompanionTabId === tabId);
+
+    if (!wasActive) {
+      set({
+        companionTabs: nextCompanionTabs,
+        rightPaneTabOrder: nextOrder,
+        activeCompanionTabId: state.activeCompanionTabId === tabId
+          ? (nextCompanionTabs[0]?.id ?? null)
+          : state.activeCompanionTabId,
+      });
+      return;
+    }
+
+    const remainingKeys = orderedBefore.filter((key) => key !== tabId);
+    if (remainingKeys.length === 0) {
+      set((prev) => ({
+        companionTabs: nextCompanionTabs,
+        rightPaneTabOrder: nextOrder,
+        activeCompanionTabId: null,
+        terminalOpen: false,
+        rightPaneMaximized: false,
+        terminalOpenByLane: {
+          ...prev.terminalOpenByLane,
+          [prev.activeLane]: false,
+        },
+      }));
+      return;
+    }
+
+    const nextKey = remainingKeys[Math.min(Math.max(closedVisualIndex, 0), remainingKeys.length - 1)];
+    if (nextKey.startsWith('terminal:')) {
+      const nextSessionId = nextKey.slice('terminal:'.length);
+      useTerminalStore.getState().setActiveSession(nextSessionId);
+      set((prev) => ({
+        companionTabs: nextCompanionTabs,
+        rightPaneTabOrder: nextOrder,
+        activeCompanionTabId: nextCompanionTabs[0]?.id ?? null,
+        rightPaneTab: 'terminal',
+        rightPaneTabByLane: {
+          ...prev.rightPaneTabByLane,
+          [prev.activeLane]: 'terminal',
+        },
+      }));
+      return;
+    }
+
+    const nextCompanion = nextCompanionTabs.find((tab) => tab.id === nextKey) ?? nextCompanionTabs[0];
+    set((prev) => ({
+      companionTabs: nextCompanionTabs,
+      rightPaneTabOrder: nextOrder,
+      activeCompanionTabId: nextCompanion?.id ?? null,
+      rightPaneTab: nextCompanion?.kind ?? 'terminal',
+      rightPaneTabByLane: {
+        ...prev.rightPaneTabByLane,
+        [prev.activeLane]: nextCompanion?.kind ?? 'terminal',
+      },
+    }));
+  },
+
+  closeOtherCompanionTabs: (keepKey) => {
+    const state = get();
+    const toRemove = new Set(
+      state.companionTabs.filter((tab) => tab.id !== keepKey).map((tab) => tab.id),
+    );
+    if (toRemove.size === 0) return;
+    const nextCompanionTabs = state.companionTabs.filter((tab) => !toRemove.has(tab.id));
+    const nextOrder = state.rightPaneTabOrder.filter((key) => !toRemove.has(key));
+    if (keepKey.startsWith('terminal:')) {
+      const sessionId = keepKey.slice('terminal:'.length);
+      useTerminalStore.getState().setActiveSession(sessionId);
+      set((prev) => ({
+        companionTabs: nextCompanionTabs,
+        rightPaneTabOrder: nextOrder,
+        activeCompanionTabId: null,
+        rightPaneTab: 'terminal',
+        rightPaneTabByLane: {
+          ...prev.rightPaneTabByLane,
+          [prev.activeLane]: 'terminal',
+        },
+      }));
+      return;
+    }
+    const kept = nextCompanionTabs.find((tab) => tab.id === keepKey) ?? nextCompanionTabs[0];
+    set((prev) => ({
+      companionTabs: nextCompanionTabs,
+      rightPaneTabOrder: nextOrder,
+      activeCompanionTabId: kept?.id ?? null,
+      rightPaneTab: kept?.kind ?? 'terminal',
+      rightPaneTabByLane: {
+        ...prev.rightPaneTabByLane,
+        [prev.activeLane]: kept?.kind ?? 'terminal',
+      },
+    }));
+  },
+
+  closeCompanionTabsToRight: (anchorKey) => {
+    const state = get();
+    const terminalSessions = useTerminalStore.getState().sessions;
+    const ordered = resolveOrderedRightPaneKeys(
+      state.rightPaneTabOrder,
+      state.companionTabs,
+      terminalSessions.map((session) => session.sessionId),
+    );
+    const anchorIndex = ordered.indexOf(anchorKey);
+    if (anchorIndex < 0) return;
+    const companionIds = new Set(state.companionTabs.map((tab) => tab.id));
+    const toRemove = new Set(ordered.slice(anchorIndex + 1).filter((key) => companionIds.has(key)));
+    if (toRemove.size === 0) return;
+    const nextCompanionTabs = state.companionTabs.filter((tab) => !toRemove.has(tab.id));
+    const nextOrder = state.rightPaneTabOrder.filter((key) => !toRemove.has(key));
+    const activeWasRemoved = (state.rightPaneTab === 'changes' && toRemove.has(FOCUS_CHANGES_TAB_ID))
+      || (state.rightPaneTab === 'launcher' && toRemove.has(FOCUS_LAUNCHER_TAB_ID))
+      || (state.rightPaneTab === 'file' && state.activeCompanionTabId !== null && toRemove.has(state.activeCompanionTabId));
+    if (!activeWasRemoved) {
+      set({
+        companionTabs: nextCompanionTabs,
+        rightPaneTabOrder: nextOrder,
+      });
+      return;
+    }
+    if (anchorKey.startsWith('terminal:')) {
+      const sessionId = anchorKey.slice('terminal:'.length);
+      useTerminalStore.getState().setActiveSession(sessionId);
+      set((prev) => ({
+        companionTabs: nextCompanionTabs,
+        rightPaneTabOrder: nextOrder,
+        activeCompanionTabId: nextCompanionTabs[0]?.id ?? null,
+        rightPaneTab: 'terminal',
+        rightPaneTabByLane: {
+          ...prev.rightPaneTabByLane,
+          [prev.activeLane]: 'terminal',
+        },
+      }));
+      return;
+    }
+    const anchorCompanion = nextCompanionTabs.find((tab) => tab.id === anchorKey) ?? nextCompanionTabs[0];
+    set((prev) => ({
+      companionTabs: nextCompanionTabs,
+      rightPaneTabOrder: nextOrder,
+      activeCompanionTabId: anchorCompanion?.id ?? null,
+      rightPaneTab: anchorCompanion?.kind ?? 'terminal',
+      rightPaneTabByLane: {
+        ...prev.rightPaneTabByLane,
+        [prev.activeLane]: anchorCompanion?.kind ?? 'terminal',
+      },
+    }));
+  },
+
+  closeAllFileTabs: () => {
+    const state = get();
+    const toRemove = new Set(
+      state.companionTabs.filter((tab) => tab.kind === 'file').map((tab) => tab.id),
+    );
+    if (toRemove.size === 0) return;
+    const terminalSessions = useTerminalStore.getState().sessions;
+    const orderedBefore = resolveOrderedRightPaneKeys(
+      state.rightPaneTabOrder,
+      state.companionTabs,
+      terminalSessions.map((session) => session.sessionId),
+    );
+    const nextCompanionTabs = state.companionTabs.filter((tab) => !toRemove.has(tab.id));
+    const nextOrder = state.rightPaneTabOrder.filter((key) => !toRemove.has(key));
+    if (state.rightPaneTab !== 'file') {
+      set({
+        companionTabs: nextCompanionTabs,
+        rightPaneTabOrder: nextOrder,
+      });
+      return;
+    }
+    const remaining = orderedBefore.filter((key) => !toRemove.has(key));
+    if (remaining.length === 0) {
+      set((prev) => ({
+        companionTabs: nextCompanionTabs,
+        rightPaneTabOrder: nextOrder,
+        activeCompanionTabId: null,
+        terminalOpen: false,
+        rightPaneMaximized: false,
+        terminalOpenByLane: {
+          ...prev.terminalOpenByLane,
+          [prev.activeLane]: false,
+        },
+      }));
+      return;
+    }
+    const nextKey = remaining[0];
+    if (nextKey.startsWith('terminal:')) {
+      useTerminalStore.getState().setActiveSession(nextKey.slice('terminal:'.length));
+      set((prev) => ({
+        companionTabs: nextCompanionTabs,
+        rightPaneTabOrder: nextOrder,
+        activeCompanionTabId: nextCompanionTabs[0]?.id ?? null,
+        rightPaneTab: 'terminal',
+        rightPaneTabByLane: {
+          ...prev.rightPaneTabByLane,
+          [prev.activeLane]: 'terminal',
+        },
+      }));
+      return;
+    }
+    const nextCompanion = nextCompanionTabs.find((tab) => tab.id === nextKey) ?? nextCompanionTabs[0];
+    set((prev) => ({
+      companionTabs: nextCompanionTabs,
+      rightPaneTabOrder: nextOrder,
+      activeCompanionTabId: nextCompanion?.id ?? null,
+      rightPaneTab: nextCompanion?.kind ?? 'terminal',
+      rightPaneTabByLane: {
+        ...prev.rightPaneTabByLane,
+        [prev.activeLane]: nextCompanion?.kind ?? 'terminal',
+      },
+    }));
+  },
+
+  activateTerminalTab: (sessionId) => {
+    const terminal = useTerminalStore.getState();
+    if (terminal.activeSessionId !== sessionId) {
+      terminal.setActiveSession(sessionId);
+    }
+    const key = focusTerminalTabKey(sessionId);
+    set((state) => {
+      const stripped = state.rightPaneTab === 'launcher'
+        ? stripLauncherTab(state.companionTabs, state.rightPaneTabOrder)
+        : { companionTabs: state.companionTabs, rightPaneTabOrder: state.rightPaneTabOrder };
+      return {
+        terminalOpen: true,
+        terminalOpenByLane: {
+          ...state.terminalOpenByLane,
+          [state.activeLane]: true,
+        },
+        companionTabs: stripped.companionTabs,
+        rightPaneTabOrder: appendOrderKey(stripped.rightPaneTabOrder, key),
+        rightPaneTab: 'terminal',
+        rightPaneTabByLane: {
+          ...state.rightPaneTabByLane,
+          [state.activeLane]: 'terminal',
+        },
+      };
+    });
+  },
+
+  openChangesPane: (target) => set((state) => {
+    const stripped = state.rightPaneTab === 'launcher'
+      ? stripLauncherTab(state.companionTabs, state.rightPaneTabOrder, FOCUS_CHANGES_TAB_ID)
+      : { companionTabs: state.companionTabs, rightPaneTabOrder: state.rightPaneTabOrder };
+    const companionTabs = ensureChangesTab(stripped.companionTabs);
+    return {
+      terminalOpen: true,
+      terminalOpenByLane: {
+        ...state.terminalOpenByLane,
+        [state.activeLane]: true,
+      },
+      companionTabs,
+      activeCompanionTabId: FOCUS_CHANGES_TAB_ID,
+      rightPaneTabOrder: appendOrderKey(stripped.rightPaneTabOrder, FOCUS_CHANGES_TAB_ID),
+      rightPaneTab: 'changes',
+      rightPaneTabByLane: {
+        ...state.rightPaneTabByLane,
+        [state.activeLane]: 'changes',
+      },
+      changesTarget: {
+        sessionId: target?.sessionId !== undefined ? target.sessionId : state.conversationSessionId,
+        turnKey: target?.turnKey ?? null,
+        filePath: target?.filePath ?? null,
+        nonce: (state.changesTarget?.nonce ?? 0) + 1,
+      },
+    };
+  }),
 
   clearChangesTarget: () => set({ changesTarget: null }),
 
@@ -388,6 +1126,7 @@ onLocalStateHydrated(() => {
     split: savedSplit(),
     sidebarOpen: savedSidebarOpen(),
     sidebarWidth: savedSidebarWidth(),
+    fileExplorerWidth: savedFileExplorerWidth(),
     ...(lane ? {
       activeLane: lane,
       hasExplicitLane: true,
@@ -404,6 +1143,40 @@ onLocalStateHydrated(() => {
 useTerminalStore.subscribe((state, previous) => {
   if (state.sessions === previous.sessions) return;
   const focus = useFocusStore.getState();
+
+  // Keep Focus right-pane tab order synced with Focus workspace terminal sessions.
+  if (state.workspace === 'focus') {
+    const liveIds = new Set(state.sessions.map((session) => session.sessionId));
+    const replacementByOldId = new Map<string, string>();
+    for (const session of state.sessions) {
+      if (session.replacesSessionId) {
+        replacementByOldId.set(session.replacesSessionId, session.sessionId);
+      }
+    }
+    const nextOrder: string[] = [];
+    for (const key of focus.rightPaneTabOrder) {
+      if (!key.startsWith('terminal:')) {
+        if (!nextOrder.includes(key)) nextOrder.push(key);
+        continue;
+      }
+      const id = key.slice('terminal:'.length);
+      const resolvedId = liveIds.has(id) ? id : replacementByOldId.get(id);
+      if (resolvedId && liveIds.has(resolvedId)) {
+        const resolvedKey = focusTerminalTabKey(resolvedId);
+        if (!nextOrder.includes(resolvedKey)) nextOrder.push(resolvedKey);
+      }
+    }
+    for (const session of state.sessions) {
+      const key = focusTerminalTabKey(session.sessionId);
+      if (!nextOrder.includes(key)) nextOrder.push(key);
+    }
+    const orderChanged = nextOrder.length !== focus.rightPaneTabOrder.length
+      || nextOrder.some((key, index) => key !== focus.rightPaneTabOrder[index]);
+    if (orderChanged) {
+      useFocusStore.setState({ rightPaneTabOrder: nextOrder });
+    }
+  }
+
   const target = focus.targetSessionId;
   if (target && !state.sessions.some((session) => session.sessionId === target)) {
     const original = previous.sessions.find((session) => session.sessionId === target);

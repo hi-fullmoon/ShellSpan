@@ -67,6 +67,42 @@
     box-shadow 160ms ease;
 }
 
+.ai-historical-recovery-dock {
+  border: 0.5px solid var(--ai-border-soft);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--foreground) 3.5%, var(--ai-canvas));
+  color: var(--ai-text);
+}
+
+.ai-historical-recovery-icon {
+  border: 0.5px solid var(--ai-border-soft);
+  border-radius: 10px;
+  background: var(--ai-surface);
+  color: var(--ai-text-muted);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--foreground) 5%, transparent);
+}
+
+.ai-historical-recovery-icon[data-recovery-kind='switch'] {
+  color: var(--ai-text);
+}
+
+.ai-historical-recovery-dot {
+  border: 1.5px solid var(--ai-surface);
+  border-radius: 50%;
+  background: var(--ai-text-caption);
+}
+
+.ai-historical-recovery-dot[data-recovery-kind='switch'] {
+  background: var(--ai-success);
+}
+
+.ai-historical-recovery-target {
+  border: 0.5px solid var(--ai-border-soft);
+  border-radius: 6px;
+  background: var(--ai-surface);
+  color: var(--ai-text-secondary);
+}
+
 .ai-composer-input-anchor > [data-slot='input-group']:hover,
 .ai-composer-input-anchor > [data-slot='input-group']:has([data-slot='input-group-control']:focus-visible) {
   --ai-elevation-stroke-color: var(--ai-border);

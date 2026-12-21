@@ -289,7 +289,7 @@ async function verify() {
     closedTerminals.add(terminalIds[1]);
     flushSync(() => useTerminalStore.getState().removeSession(terminalIds[1]));
     assert(useFocusStore.getState().targetSessionId === terminalIds[1], 'Removing the target implicitly adopted another host');
-    await eventually(() => Boolean(host.textContent?.includes(t('ai.workspace.sessions.previousTerminalReadOnly'))), 'Closing the bound terminal must mark the opened session read-only');
+    await eventually(() => Boolean(host.querySelector('[data-slot="ai-historical-recovery-dock"]')), 'Closing the bound terminal must mark the opened session read-only');
     assert(!host.querySelector('[data-slot="focus-start-notice"]'), 'Read-only closed sessions must not duplicate the FocusNoTarget notice');
     assert(!host.textContent?.includes(t('agent.availability.needsTerminal')), 'Closing the target must not ask to open an already connected terminal');
     await invokeCloseSession(terminalIds[2]);

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
@@ -6,12 +7,15 @@ import userEvent from '@testing-library/user-event';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { FocusLayout } from '../focus-layout';
 import { FocusSidebar } from '../focus-sidebar';
+import { FocusAgent } from '../focus-workspace';
 import type { AiSidebarBridge } from '@/components/ai/workspace/ai-workspace-controller';
 import type { AiSessionSummary } from '@/lib/ai/session-adapter';
 import { initI18n, t } from '@/locales';
 import { useAppStore } from '@/stores/appStore';
 import { useFocusStore } from '@/stores/focusStore';
+import { useProfileStore } from '@/stores/profileStore';
 import { useTerminalStore } from '@/stores/terminalStore';
+import * as connectSessionModule from '@/hooks/useConnectSession';
 import { useWorkbenchWorkspaceStore } from '@/stores/workbenchWorkspaceStore';
 
 function makeBridge(overrides?: Partial<AiSidebarBridge>): AiSidebarBridge {
@@ -257,7 +261,10 @@ describe('FocusSidebar', () => {
 
     const aside = document.querySelector('[data-slot="focus-sidebar"]');
     expect(aside).toHaveClass('ai-panel-shell', 'bg-muted/35');
-    expect(document.querySelector('.ai-session-search')).not.toBeNull();
+    const searchGroup = document.querySelector('.ai-session-search');
+    expect(searchGroup).not.toBeNull();
+    expect(searchGroup).toHaveClass('focus-sidebar-search', 'h-7', 'rounded-lg', 'has-[>[data-align=inline-start]]:[&>input]:pl-1');
+    expect(searchGroup?.querySelector('input')).toHaveClass('text-xs');
     expect(document.querySelector('.ai-session-browser-scroll')).not.toBeNull();
 
     const waitingBadge = document.querySelector('[data-slot="focus-group-waiting-badge"]');
@@ -394,10 +401,11 @@ describe('FocusSidebar', () => {
     expect(projectGroup?.querySelector('button')?.className).not.toContain('active:cursor-grabbing');
     expect(projectGroup?.querySelector('[data-slot="focus-project-folder-icon"]')).toHaveAttribute('data-state', 'expanded');
     const folderRow = projectGroup?.querySelector('.focus-sidebar-folder-row');
-    expect(folderRow).toHaveClass('pr-1');
+    expect(folderRow).toHaveClass('h-7', 'pr-1');
     expect(projectGroup?.querySelector('button')).toHaveClass('h-full', 'pl-1.5');
     const sessionRow = projectGroup?.querySelector('[data-slot="focus-sidebar-session-row"]');
     expect(sessionRow).toHaveClass('pr-1');
+    expect(sessionRow?.querySelector('button')).toHaveClass('min-h-7');
     expect(sessionRow?.querySelector('.focus-sidebar-session-menu')).not.toHaveClass('mr-0.5');
     act(() => {
       useWorkbenchWorkspaceStore.getState().setProjectCollapsed('/Users/dev/for-you', true);
@@ -459,6 +467,64 @@ describe('FocusSidebar', () => {
 
       expect(terminalPane).toHaveAttribute('data-pane-transition', 'closing');
       expect(terminalPane.style.getPropertyValue('--focus-terminal-lock-width')).toBe('399px');
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
+        configurable: true,
+        value: originalGetAnimations,
+      });
+    }
+  });
+
+  it('snaps the right companion pane open or closed without slide animation when switching Focus lanes or sessions', () => {
+    useAppStore.setState({ activeSection: 'terminal' });
+    useTerminalStore.getState().addSession({
+      sessionId: 'term-snap',
+      title: 'zsh',
+      host: 'local',
+      port: 0,
+      username: 'user',
+    });
+    useTerminalStore.getState().setStatus('term-snap', { sessionId: 'term-snap', status: 'connected' });
+    useFocusStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'project',
+      conversationSessionId: 'proj-session-1',
+      terminalOpen: false,
+      terminalOpenByLane: { project: false, terminal: true },
+      split: 0.6,
+    });
+    const originalGetAnimations = HTMLElement.prototype.getAnimations;
+    Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
+      configurable: true,
+      value: () => [],
+    });
+
+    try {
+      render(
+        <TooltipProvider>
+          <FocusLayout>
+            <div data-testid="terminal-child" />
+          </FocusLayout>
+        </TooltipProvider>,
+      );
+
+      const terminalPane = document.querySelector<HTMLElement>('[data-slot="focus-terminal"]')!;
+      expect(terminalPane).toHaveClass('hidden');
+
+      act(() => {
+        useFocusStore.getState().enterForTerminal('term-snap', 'term-session-1');
+      });
+
+      expect(terminalPane).not.toHaveClass('hidden');
+      expect(terminalPane).not.toHaveAttribute('data-pane-transition');
+
+      act(() => {
+        useFocusStore.getState().enterForProject(undefined, 'proj-session-1');
+      });
+
+      expect(terminalPane).toHaveClass('hidden');
+      expect(terminalPane).not.toHaveAttribute('data-pane-transition');
     } finally {
       Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
         configurable: true,
@@ -833,6 +899,7 @@ describe('FocusSidebar', () => {
     );
     const activeGeneralGroup = document.querySelector('[data-slot="focus-general-group"]') as HTMLElement;
     expect(activeGeneralGroup).not.toBeNull();
+    expect(activeGeneralGroup.querySelector('[data-slot="focus-general-folder-icon"]')).toHaveAttribute('data-state', 'expanded');
     await user.click(within(activeGeneralGroup).getByRole('button', {
       name: t('focus.sidebar.generalActions', { name: t('focus.sidebar.general') }),
     }));
@@ -874,5 +941,394 @@ describe('FocusSidebar', () => {
 
     expect(useWorkbenchWorkspaceStore.getState().generalGroupName).toBeNull();
     expect(screen.getByText(t('focus.sidebar.general'))).toBeVisible();
+  });
+
+  it('backs Focus gutters with card surface and keeps resting dividers a single physical pixel on HiDPI displays', () => {
+    const focusCss = readFileSync('src/components/focus/focus.css', 'utf8');
+    const globalFocusCss = readFileSync('src/styles/focus.css', 'utf8');
+
+    expect(focusCss).toMatch(/\.focus-frame\[data-focus\]\s*>\s*\.focus-gutter\s*\{[^}]*background-color:\s*var\(--card\);/);
+    expect(focusCss).not.toMatch(/\.focus-frame\[data-focus\]\s*>\s*\.focus-gutter\s*\{[^}]*display:\s*flex;/);
+    expect(focusCss).toMatch(/\.focus-sidebar-gutter\s*\{[^}]*background-color:\s*var\(--card\);/);
+    expect(focusCss).toMatch(
+      /\.focus-sidebar-gutter\[data-right-maximized\]\s*\{[^}]*background-color:\s*color-mix\(in oklab,\s*var\(--muted\)\s*35%,\s*transparent\);/,
+    );
+    expect(focusCss).toMatch(
+      /\[data-theme='dark'\]\s*\.focus-sidebar-gutter\[data-right-maximized\]\s*\{[^}]*background-color:\s*color-mix\(in oklab,\s*var\(--muted\)\s*20%,\s*transparent\);/,
+    );
+    expect(focusCss).toContain('@media (forced-colors: none) and (min-resolution: 1.25dppx)');
+    expect(focusCss).toContain('--focus-divider-stop: calc(100% / 1.25);');
+    expect(focusCss).toContain('@media (forced-colors: none) and (min-resolution: 1.5dppx)');
+    expect(focusCss).toContain('--focus-divider-stop: calc(100% / 1.5);');
+    expect(focusCss).toContain('@media (forced-colors: none) and (min-resolution: 1.75dppx)');
+    expect(focusCss).toContain('--focus-divider-stop: calc(100% / 1.75);');
+    expect(focusCss).toContain('@media (forced-colors: none) and (min-resolution: 2dppx)');
+    expect(focusCss).toContain('--focus-divider-stop: 50%;');
+    expect(focusCss).toContain('@media (forced-colors: none) and (min-resolution: 3dppx)');
+    expect(focusCss).toContain('--focus-divider-stop: calc(100% / 3);');
+    expect(focusCss).toMatch(
+      /linear-gradient\(\s*to right,\s*var\(--app-resize-divider\)\s+0\s+var\(--focus-divider-stop\),\s*transparent\s+var\(--focus-divider-stop\)\s*\)/,
+    );
+    expect(focusCss).toMatch(
+      /linear-gradient\(\s*to left,\s*var\(--app-resize-divider\)\s+0\s+var\(--focus-divider-stop\),\s*transparent\s+var\(--focus-divider-stop\)\s*\)/,
+    );
+    expect(focusCss).toContain(".focus-sidebar-gutter > [data-slot='focus-sidebar-divider']:focus-visible");
+    expect(focusCss).toContain(".focus-gutter > [data-slot='focus-divider']:focus-visible");
+    expect(globalFocusCss).toContain("[data-slot='focus-sidebar-divider']:focus-visible");
+  });
+
+  it('holds the initial loading skeleton until both bridges finish loading even with persisted projects, then keeps content visible during manual refresh', () => {
+    useWorkbenchWorkspaceStore.getState().addProject('/Users/dev/untitled folder');
+    const ungroupedSession = makeSummary({
+      id: 'focus-project-general-init',
+      title: 'A Simple Greeting',
+    });
+    const projectSession = makeSummary({
+      id: 'focus-project-folder-init',
+      title: 'Initial project task',
+      workspaceRoot: '/Users/dev/untitled folder',
+    });
+
+    // Before lazy controllers mount (bridges still null), show skeleton instead of flashing a bare persisted folder.
+    const { rerender } = render(
+      <TooltipProvider>
+        <FocusSidebar projectBridge={null} terminalBridge={null} />
+      </TooltipProvider>,
+    );
+    expect(document.querySelector('[data-slot="focus-sidebar-loading"]')).not.toBeNull();
+    expect(screen.queryByText('untitled folder')).toBeNull();
+
+    // While controllers are mounted but initial session fetch has not settled, keep skeleton visible.
+    rerender(
+      <TooltipProvider>
+        <FocusSidebar
+          projectBridge={makeBridge({ loading: false, sessionsLoaded: false })}
+          terminalBridge={makeBridge({ loading: true, sessionsLoaded: false })}
+        />
+      </TooltipProvider>,
+    );
+    expect(document.querySelector('[data-slot="focus-sidebar-loading"]')).not.toBeNull();
+    expect(screen.queryByText('untitled folder')).toBeNull();
+
+    // Once both bridges settle, render all groups and sessions together.
+    rerender(
+      <TooltipProvider>
+        <FocusSidebar
+          projectBridge={makeBridge({
+            sessions: [ungroupedSession, projectSession],
+            loading: false,
+            sessionsLoaded: true,
+          })}
+          terminalBridge={makeBridge({
+            loading: false,
+            sessionsLoaded: true,
+          })}
+        />
+      </TooltipProvider>,
+    );
+    expect(document.querySelector('[data-slot="focus-sidebar-loading"]')).toBeNull();
+    expect(screen.getByText('A Simple Greeting')).toBeVisible();
+    expect(screen.getByText('untitled folder')).toBeVisible();
+    expect(screen.getByText('Initial project task')).toBeVisible();
+
+    // Subsequent refreshes must not flash back to the initial loading skeleton.
+    rerender(
+      <TooltipProvider>
+        <FocusSidebar
+          projectBridge={makeBridge({
+            sessions: [ungroupedSession, projectSession],
+            loading: true,
+            sessionsLoaded: true,
+          })}
+          terminalBridge={makeBridge({
+            loading: true,
+            sessionsLoaded: true,
+          })}
+        />
+      </TooltipProvider>,
+    );
+    expect(document.querySelector('[data-slot="focus-sidebar-loading"]')).toBeNull();
+    expect(screen.getByText('A Simple Greeting')).toBeVisible();
+    expect(screen.getByText('Initial project task')).toBeVisible();
+  });
+
+  it('hydrates both Focus lane sidebar bridges on initial load even while one lane is hidden', async () => {
+    useAppStore.setState({ activeSection: 'terminal' });
+    useFocusStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'terminal',
+      hasExplicitLane: true,
+      sidebarOpen: true,
+      terminalOpen: true,
+    });
+    const onProjectBridge = vi.fn();
+    const onTerminalBridge = vi.fn();
+
+    render(
+      <TooltipProvider>
+        <FocusAgent
+          onProjectBridge={onProjectBridge}
+          onTerminalBridge={onTerminalBridge}
+        />
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => {
+      expect(onProjectBridge).toHaveBeenCalled();
+      expect(onTerminalBridge).toHaveBeenCalled();
+    });
+
+    const projectLane = document.querySelector('[data-slot="focus-lane-project"]');
+    const terminalLane = document.querySelector('[data-slot="focus-lane-terminal"]');
+    expect(projectLane).toHaveAttribute('hidden');
+    expect(projectLane).toHaveAttribute('aria-hidden', 'true');
+    expect(projectLane).toHaveAttribute('inert');
+    expect(terminalLane).not.toHaveAttribute('hidden');
+  });
+
+  it('paginates large project session lists in steps, keeps active sessions surfaced, exposes hidden waiting count, and resets on collapse or show-less', async () => {
+    const user = userEvent.setup();
+    const sessions = Array.from({ length: 40 }, (_, index) => makeSummary({
+      id: `focus-project-many-${index + 1}`,
+      title: `Big Task #${index + 1}`,
+      workspaceRoot: '/Users/dev/h86',
+      status: index === 30 ? 'waiting' : 'idle',
+      updatedAt: new Date(Date.UTC(2026, 11, 21, 10, 0, 0) - index * 60_000).toISOString(),
+    }));
+    const projectBridge = makeBridge({
+      sessions,
+      activeSessionId: 'focus-project-many-25',
+    });
+
+    render(
+      <TooltipProvider>
+        <FocusSidebar projectBridge={projectBridge} terminalBridge={makeBridge()} />
+      </TooltipProvider>,
+    );
+
+    const projectGroup = document.querySelector('[data-project-path="/Users/dev/h86"]') as HTMLElement;
+    // Top 5 + active out-of-slice session (#25) are shown; remaining 34 are folded.
+    expect(within(projectGroup).getByText('Big Task #1')).toBeVisible();
+    expect(within(projectGroup).getByText('Big Task #5')).toBeVisible();
+    expect(within(projectGroup).getByText('Big Task #25')).toBeVisible();
+    expect(within(projectGroup).queryByText('Big Task #6')).toBeNull();
+    // Waiting session (#31) inside the folded tail surfaces its waiting badge on the overflow row.
+    const overflowRow = projectGroup.querySelector('[data-slot="focus-sidebar-group-overflow"]') as HTMLElement;
+    expect(overflowRow).toHaveClass('h-7');
+    expect(overflowRow.querySelector('[data-slot="focus-group-waiting-badge"]')).toHaveTextContent('1');
+
+    // First click loads the next batch (+15 => 20 base + active #25 = 21 shown, 19 remaining) and reveals Show less.
+    await user.click(within(projectGroup).getByRole('button', { name: t('focus.sidebar.showMoreSessions', { count: 34 }) }));
+    expect(within(projectGroup).getByText('Big Task #20')).toBeVisible();
+    expect(within(projectGroup).queryByText('Big Task #21')).toBeNull();
+    expect(within(projectGroup).getByRole('button', { name: t('focus.sidebar.showMoreSessions', { count: 19 }) })).toBeVisible();
+    expect(within(projectGroup).getByRole('button', { name: t('focus.sidebar.showLessSessions') })).toBeVisible();
+
+    // Clicking Show less folds cleanly back to the initial 5 (+ active #25).
+    await user.click(within(projectGroup).getByRole('button', { name: t('focus.sidebar.showLessSessions') }));
+    expect(within(projectGroup).queryByText('Big Task #20')).toBeNull();
+    expect(within(projectGroup).getByRole('button', { name: t('focus.sidebar.showMoreSessions', { count: 34 }) })).toBeVisible();
+
+    // Expanding once, then collapsing and re-expanding the folder resets the pagination back to 5.
+    await user.click(within(projectGroup).getByRole('button', { name: t('focus.sidebar.showMoreSessions', { count: 34 }) }));
+    expect(within(projectGroup).getByText('Big Task #20')).toBeVisible();
+    await user.click(within(projectGroup).getByRole('button', { name: 'h86' }));
+    expect(within(projectGroup).queryByText('Big Task #1')).toBeNull();
+    await user.click(within(projectGroup).getByRole('button', { name: 'h86' }));
+    expect(within(projectGroup).getByText('Big Task #5')).toBeVisible();
+    expect(within(projectGroup).queryByText('Big Task #20')).toBeNull();
+
+    // Recent flat view also paginates > 30 sessions cleanly.
+    await user.click(document.querySelector('[data-slot="focus-sidebar-filter"]')!);
+    await user.click(await screen.findByRole('menuitemradio', { name: t('focus.sidebar.viewMode.recent') }));
+    const recentList = document.querySelector('[data-slot="focus-sidebar-recent-list"]') as HTMLElement;
+    expect(within(recentList).getByText('Big Task #30')).toBeVisible();
+    expect(within(recentList).queryByText('Big Task #31')).toBeNull();
+    await user.click(within(recentList).getByRole('button', { name: t('focus.sidebar.showMoreSessions', { count: 10 }) }));
+    expect(within(recentList).getByText('Big Task #40')).toBeVisible();
+    await user.click(within(recentList).getByRole('button', { name: t('focus.sidebar.showLessSessions') }));
+    expect(within(recentList).queryByText('Big Task #31')).toBeNull();
+  });
+
+  it('offers quick reopen/reconnect actions on offline terminal groups and aligns Focus when connected', async () => {
+    const user = userEvent.setup();
+    const openLocal = vi.fn(async (_profile, options?: { onAttemptStarted?: (id: string) => void }) => {
+      options?.onAttemptStarted?.('attempt-sidebar-local');
+      act(() => {
+        useTerminalStore.setState({
+          activeSessionId: 'term-sidebar-local',
+          sessions: [{
+            sessionId: 'term-sidebar-local',
+            replacesSessionId: 'attempt-sidebar-local',
+            title: 'zsh',
+            host: 'local',
+            port: 0,
+            username: 'tester',
+            status: 'connected',
+          }],
+        });
+      });
+    });
+    const connect = vi.fn(async () => {});
+    const connectSpy = vi.spyOn(connectSessionModule, 'useConnectSession').mockReturnValue({ connect, openLocal });
+    const newTabListener = vi.fn();
+    document.addEventListener('shellspan:new-terminal-tab', newTabListener);
+
+    const savedProfile = {
+      id: 'p-sidebar-1',
+      name: 'prod-1',
+      host: '10.0.0.10',
+      port: 22,
+      username: 'ops',
+      authMethod: 'key' as const,
+      createdAt: 1700000000000,
+      updatedAt: 1700000000000,
+    };
+
+    try {
+      useProfileStore.setState({ profiles: [savedProfile] });
+      useFocusStore.setState({
+        enabled: true,
+        hasOpened: true,
+        activeLane: 'terminal',
+        hasExplicitLane: true,
+        targetSessionId: null,
+        conversationSessionId: 'offline-local-1',
+      });
+      const localOffline = makeSummary({
+        id: 'offline-local-1',
+        title: 'Task 1 Overview',
+        scopeKey: 'terminal-login:local',
+        targetId: 'terminal-old-local',
+        targetLabel: 'zsh',
+      });
+      const remoteSavedOffline = makeSummary({
+        id: 'offline-remote-saved',
+        title: 'Prod check',
+        scopeKey: 'terminal-login:["ops","10.0.0.10",22]',
+        targetId: 'terminal-old-saved',
+        targetLabel: 'prod-1',
+      });
+      const remoteUnknownOffline = makeSummary({
+        id: 'offline-remote-unknown',
+        title: 'Temp host check',
+        scopeKey: 'terminal-login:["root","10.0.0.99",22]',
+        targetId: 'terminal-old-unknown',
+        targetLabel: 'temp-99',
+      });
+
+      const { unmount } = render(
+        <TooltipProvider>
+          <FocusSidebar
+            projectBridge={makeBridge()}
+            terminalBridge={makeBridge({
+              sessions: [localOffline, remoteSavedOffline, remoteUnknownOffline],
+              activeSessionId: localOffline.id,
+            })}
+          />
+        </TooltipProvider>,
+      );
+
+      const reopenLocalBtn = screen.getByRole('button', { name: t('focus.sidebar.reopenLocalTerminal') });
+      expect(reopenLocalBtn).not.toHaveAttribute('title');
+      await user.click(reopenLocalBtn);
+      expect(openLocal).toHaveBeenCalledTimes(1);
+      await waitFor(() => {
+        expect(useFocusStore.getState().targetSessionId).toBe('term-sidebar-local');
+      });
+
+      const reconnectRemoteBtn = screen.getByRole('button', {
+        name: t('focus.sidebar.reconnectTerminal', { name: 'prod-1' }),
+      });
+      await user.click(reconnectRemoteBtn);
+      expect(connect).toHaveBeenCalledWith(savedProfile, expect.objectContaining({
+        onAttemptStarted: expect.any(Function),
+      }));
+
+      const connectUnknownBtn = screen.getByRole('button', { name: t('focus.sidebar.connectTerminal') });
+      await user.click(connectUnknownBtn);
+      expect(newTabListener).toHaveBeenCalledTimes(1);
+      unmount();
+    } finally {
+      document.removeEventListener('shellspan:new-terminal-tab', newTabListener);
+      connectSpy.mockRestore();
+      useProfileStore.setState({ profiles: [] });
+    }
+  });
+
+  it('places search inline in the h-10 header without a visible sidebar title and renders a Projects section header above ungrouped and project items', async () => {
+    const user = userEvent.setup();
+    useTerminalStore.setState({
+      sessions: [
+        {
+          sessionId: 'term-only-1',
+          title: 'prod-term',
+          host: '10.0.0.10',
+          port: 22,
+          username: 'ops',
+          status: 'connected',
+        } as never,
+      ],
+      activeSessionId: 'term-only-1',
+    });
+
+    const projectBridge = makeBridge({
+      sessions: [
+        makeSummary({ id: 'focus-general-1', title: 'General task' }),
+        makeSummary({ id: 'focus-proj-1', title: 'Repo task', workspaceRoot: '/Users/dev/ShellSpan' }),
+      ],
+    });
+    const terminalBridge = makeBridge();
+
+    render(
+      <TooltipProvider>
+        <FocusSidebar projectBridge={projectBridge} terminalBridge={terminalBridge} />
+      </TooltipProvider>,
+    );
+
+    const aside = document.querySelector('[data-slot="focus-sidebar"]') as HTMLElement;
+    expect(aside).toHaveAttribute('aria-label', t('focus.sidebar.title'));
+
+    const header = aside.querySelector('header') as HTMLElement;
+    expect(header).toHaveClass('h-10');
+    expect(within(header).queryByText(t('focus.sidebar.title'))).toBeNull();
+    const searchGroup = header.querySelector('.focus-sidebar-search') as HTMLElement;
+    expect(searchGroup).not.toBeNull();
+    expect(searchGroup).toHaveClass('h-7', 'min-w-0', 'flex-1');
+    expect(header.querySelector('[data-slot="focus-new-general-session"]')).toHaveClass('size-7');
+    expect(header.querySelector('[data-slot="focus-sidebar-filter"]')).toHaveClass('size-7');
+    expect(header.querySelector('[data-slot="focus-add-project"]')).toBeNull();
+
+    const projectsSection = document.querySelector('[data-slot="focus-projects-section"]') as HTMLElement;
+    expect(projectsSection).not.toBeNull();
+    const projectsHeading = within(projectsSection).getByText(t('focus.sidebar.projectsTitle'));
+    const addProjectBtn = projectsSection.querySelector('[data-slot="focus-add-project"]') as HTMLElement;
+    expect(addProjectBtn).not.toBeNull();
+    expect(addProjectBtn).toHaveAttribute('aria-label', t('focus.sidebar.addProject'));
+    expect(projectsHeading.parentElement).toHaveClass('flex', 'h-7', 'items-center', 'justify-between', 'pr-1', 'pl-1.5');
+    expect(projectsHeading.parentElement).toContainElement(addProjectBtn);
+
+    const generalGroup = projectsSection.querySelector('[data-slot="focus-general-group"]') as HTMLElement;
+    const projectGroup = projectsSection.querySelector('[data-slot="focus-project-group"]') as HTMLElement;
+    expect(generalGroup).not.toBeNull();
+    expect(projectGroup).not.toBeNull();
+    expect(
+      projectsHeading.compareDocumentPosition(generalGroup) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      generalGroup.compareDocumentPosition(projectGroup) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    const terminalsSection = document.querySelector('[data-slot="focus-terminals-section"]') as HTMLElement;
+    expect(terminalsSection).toHaveClass('border-t');
+    const terminalsHeading = within(terminalsSection).getByText(t('focus.sidebar.terminalsTitle'));
+    expect(terminalsHeading.parentElement).toHaveClass('flex', 'h-7', 'items-center', 'justify-between', 'pr-1', 'pl-1.5');
+
+    // When search only matches a terminal, Projects section hides and Terminals drops its top divider.
+    const search = screen.getByRole('searchbox', { name: t('focus.sidebar.searchPlaceholder') });
+    await user.type(search, 'prod-term');
+    expect(document.querySelector('[data-slot="focus-projects-section"]')).toBeNull();
+    expect(document.querySelector('[data-slot="focus-terminals-section"]')).not.toHaveClass('border-t');
   });
 });

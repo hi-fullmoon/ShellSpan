@@ -1,0 +1,596 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+import {
+  FileDiffIcon,
+  FileTextIcon,
+  LoaderCircleIcon,
+  PauseCircleIcon,
+  SearchIcon,
+  SquareTerminalIcon,
+  XIcon,
+} from 'lucide-react';
+import type { AiSidebarBridge } from '@/components/ai/workspace/ai-workspace-controller';
+import type { TurnFileChangesSummary } from '@/components/ai/workspace/ai-turn-changes-summary';
+import { Button } from '@/components/ui/button';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { sessionStatusDotClass } from '@/components/terminal/terminal-tab-bar';
+import { useI18n } from '@/hooks/useI18n';
+import { terminalLoginLabel } from '@/lib/ai/terminal-login-scope';
+import { invokePickLocalFiles, isTauriRuntime } from '@/lib/ipc/tauri';
+import type { AiSessionSummary } from '@/lib/ai/session-adapter';
+import { cn } from '@/lib/utils';
+import {
+  FOCUS_LAUNCHER_TAB_ID,
+  useFocusStore,
+} from '@/stores/focusStore';
+import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
+import type { FileCandidate, ListFileReferences } from '@/types/agent-file-reference';
+import {
+  FocusFileIcon,
+  joinWorkspacePath,
+  toWorkspaceRelativePath,
+} from './focus-file-icon';
+
+const SEARCH_DEBOUNCE_MS = 120;
+const MAX_WORKSPACE_RESULTS = 12;
+const MAX_MODIFIED_FILES = 5;
+const MAX_RECENT_FILES = 4;
+
+interface LauncherRow {
+  readonly id: string;
+  readonly group: 'action' | 'workspace' | 'modified' | 'recent' | 'task';
+  readonly label: string;
+  readonly subtitle?: string;
+  readonly badge?: ReactNode;
+  readonly icon: ReactNode;
+  readonly disabled?: boolean;
+  readonly onSelect: () => void;
+}
+
+export interface FocusNewTabPanelProps {
+  readonly changesSummary?: TurnFileChangesSummary | null;
+  readonly workspaceRoot?: string | null;
+  readonly listFileReferences?: ListFileReferences;
+  readonly projectBridge?: AiSidebarBridge | null;
+  readonly terminalBridge?: AiSidebarBridge | null;
+  /** Optional override for picking local files (primarily for tests). */
+  readonly onPickLocalFiles?: () => Promise<string[]>;
+}
+
+function isRunningOrWaiting(session: AiSessionSummary): boolean {
+  return !session.archived && (session.status === 'running' || session.status === 'waiting');
+}
+
+function extractFileName(path: string): string {
+  const segments = path.trim().split(/[/\\]+/).filter(Boolean);
+  return segments.length > 0 ? segments[segments.length - 1] : path;
+}
+
+export function FocusNewTabPanel({
+  changesSummary = null,
+  workspaceRoot = null,
+  listFileReferences,
+  projectBridge = null,
+  terminalBridge = null,
+  onPickLocalFiles,
+}: FocusNewTabPanelProps = {}): ReactNode {
+  const { t } = useI18n();
+  const openFileTab = useFocusStore((state) => state.openFileTab);
+  const openChangesPane = useFocusStore((state) => state.openChangesPane);
+  const activateTerminalTab = useFocusStore((state) => state.activateTerminalTab);
+  const closeCompanionTab = useFocusStore((state) => state.closeCompanionTab);
+  const setTerminalOpen = useFocusStore((state) => state.setTerminalOpen);
+  const setActiveLane = useFocusStore((state) => state.setActiveLane);
+  const recentFilePaths = useFocusStore((state) => state.recentFilePaths);
+  const sessions = useTerminalStore((state) => state.sessions);
+
+  const [query, setQuery] = useState('');
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [workspaceMatches, setWorkspaceMatches] = useState<readonly FileCandidate[]>([]);
+  const [searchingFiles, setSearchingFiles] = useState(false);
+
+  const inputRef = useRef<HTMLInputElement>(null);
+  const rowRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+
+  const trimmedQuery = query.trim();
+  const normalizedQuery = trimmedQuery.toLowerCase();
+  const canPickLocalFiles = Boolean(onPickLocalFiles) || isTauriRuntime();
+  const changedFileCount = changesSummary?.files.length ?? 0;
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    if (!trimmedQuery || !listFileReferences) {
+      setWorkspaceMatches([]);
+      setSearchingFiles(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setSearchingFiles(true);
+    const timer = window.setTimeout(() => {
+      void listFileReferences(trimmedQuery, controller.signal, workspaceRoot ?? undefined)
+        .then((result) => {
+          if (controller.signal.aborted) return;
+          setWorkspaceMatches(
+            result.entries
+              .filter((entry) => entry.kind === 'file')
+              .slice(0, MAX_WORKSPACE_RESULTS),
+          );
+          setSearchingFiles(false);
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return;
+          setWorkspaceMatches([]);
+          setSearchingFiles(false);
+        });
+    }, SEARCH_DEBOUNCE_MS);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [listFileReferences, trimmedQuery, workspaceRoot]);
+
+  const handlePickFiles = useCallback(async (): Promise<void> => {
+    if (!canPickLocalFiles) return;
+    try {
+      const picked = onPickLocalFiles
+        ? await onPickLocalFiles()
+        : await invokePickLocalFiles();
+      for (const filePath of picked) {
+        if (filePath.trim()) {
+          openFileTab(filePath);
+        }
+      }
+    } catch {
+      // Ignore user cancellation or unavailable native picker.
+    }
+  }, [canPickLocalFiles, onPickLocalFiles, openFileTab]);
+
+  const handleNewTerminal = useCallback((): void => {
+    setTerminalOpen(true);
+    document.dispatchEvent(new CustomEvent('shellspan:new-terminal-tab', {
+      detail: { mode: 'open' },
+    }));
+  }, [setTerminalOpen]);
+
+  const openSessionTask = useCallback((
+    lane: 'project' | 'terminal',
+    bridge: AiSidebarBridge,
+    summary: AiSessionSummary,
+  ) => {
+    setActiveLane(lane);
+    bridge.openSession(summary);
+  }, [setActiveLane]);
+
+  const activeAgentTasks = useMemo(() => {
+    const items: Array<{
+      readonly lane: 'project' | 'terminal';
+      readonly bridge: AiSidebarBridge;
+      readonly summary: AiSessionSummary;
+    }> = [];
+    const seen = new Set<string>();
+    const collect = (lane: 'project' | 'terminal', bridge: AiSidebarBridge | null): void => {
+      if (!bridge) return;
+      for (const summary of bridge.sessions) {
+        if (seen.has(summary.id) || !isRunningOrWaiting(summary)) continue;
+        seen.add(summary.id);
+        items.push({ lane, bridge, summary });
+      }
+    };
+    collect('project', projectBridge);
+    collect('terminal', terminalBridge);
+    return items;
+  }, [projectBridge, terminalBridge]);
+
+  const sections = useMemo(() => {
+    const matchesQuery = (...fields: Array<string | undefined>): boolean => {
+      if (!normalizedQuery) return true;
+      return fields.some((field) => field?.toLowerCase().includes(normalizedQuery));
+    };
+
+    const actionRows: LauncherRow[] = ([
+      {
+        id: 'action:changes',
+        group: 'action',
+        label: t('focus.rightPane.addChanges'),
+        icon: <FileDiffIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />,
+        badge: changedFileCount > 0 ? (
+          <span className="rounded-full bg-muted px-1.5 text-[11px] leading-4 font-medium tabular-nums text-muted-foreground">
+            {changedFileCount}
+          </span>
+        ) : undefined,
+        onSelect: () => openChangesPane(),
+      },
+      {
+        id: 'action:open-file',
+        group: 'action',
+        label: t('focus.rightPane.addFilePreview'),
+        icon: <FileTextIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />,
+        disabled: !canPickLocalFiles,
+        onSelect: () => {
+          void handlePickFiles();
+        },
+      },
+      {
+        id: 'action:new-terminal',
+        group: 'action',
+        label: t('focus.rightPane.addTerminal'),
+        icon: <SquareTerminalIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />,
+        onSelect: handleNewTerminal,
+      },
+    ] satisfies LauncherRow[]).filter((row) => matchesQuery(row.label));
+
+    const workspaceRows: LauncherRow[] = trimmedQuery
+      ? workspaceMatches.flatMap((candidate) => {
+          const fullPath = joinWorkspacePath(workspaceRoot, candidate.path);
+          if (!fullPath) return [];
+          const fileName = extractFileName(candidate.path);
+          const relPath = toWorkspaceRelativePath(fullPath, workspaceRoot);
+          return [{
+            id: `workspace:${fullPath}`,
+            group: 'workspace' as const,
+            label: fileName,
+            subtitle: relPath !== fileName ? relPath : undefined,
+            icon: <FocusFileIcon path={fullPath} />,
+            onSelect: () => openFileTab(fullPath, fileName),
+          }];
+        })
+      : [];
+
+    const seenFilePaths = new Set(workspaceRows.map((row) => row.id.slice('workspace:'.length)));
+
+    const modifiedRows: LauncherRow[] = (changesSummary?.files ?? [])
+      .filter((file) => file.kind !== 'deleted')
+      .flatMap((file) => {
+        const fullPath = joinWorkspacePath(workspaceRoot, file.path);
+        if (!fullPath || seenFilePaths.has(fullPath)) return [];
+        const fileName = extractFileName(file.path);
+        const relPath = toWorkspaceRelativePath(fullPath, workspaceRoot);
+        if (!matchesQuery(fileName, relPath, file.path)) return [];
+        seenFilePaths.add(fullPath);
+        return [{
+          id: `modified:${fullPath}`,
+          group: 'modified' as const,
+          label: fileName,
+          subtitle: relPath !== fileName ? relPath : undefined,
+          icon: <FocusFileIcon path={fullPath} />,
+          badge: file.added !== null && file.removed !== null ? (
+            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums">
+              <span className="text-emerald-600 dark:text-emerald-400">+{file.added}</span>
+              <span className="text-rose-600 dark:text-rose-400">-{file.removed}</span>
+            </span>
+          ) : undefined,
+          onSelect: () => openFileTab(fullPath, fileName),
+        }];
+      })
+      .slice(0, MAX_MODIFIED_FILES);
+
+    const recentRows: LauncherRow[] = recentFilePaths
+      .flatMap((filePath) => {
+        if (seenFilePaths.has(filePath)) return [];
+        const fileName = extractFileName(filePath);
+        const relPath = toWorkspaceRelativePath(filePath, workspaceRoot);
+        if (!matchesQuery(fileName, relPath, filePath)) return [];
+        seenFilePaths.add(filePath);
+        return [{
+          id: `recent:${filePath}`,
+          group: 'recent' as const,
+          label: fileName,
+          subtitle: relPath !== fileName ? relPath : undefined,
+          icon: <FocusFileIcon path={filePath} />,
+          onSelect: () => openFileTab(filePath, fileName),
+        }];
+      })
+      .slice(0, MAX_RECENT_FILES);
+
+    const terminalTaskRows: LauncherRow[] = sessions.flatMap((session: TerminalSession) => {
+      const identity = session.port === 0
+        ? t('ai.workspace.localTarget')
+        : terminalLoginLabel(session) ?? session.host;
+      if (!matchesQuery(session.title, identity, session.host)) return [];
+      return [{
+        id: `terminal:${session.sessionId}`,
+        group: 'task' as const,
+        label: session.title,
+        subtitle: identity !== session.title ? identity : undefined,
+        icon: (
+          <span className="relative inline-flex shrink-0 items-center">
+            <SquareTerminalIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+            <span
+              aria-hidden="true"
+              className={cn(
+                'absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-1 ring-card',
+                sessionStatusDotClass(session.status),
+              )}
+            />
+          </span>
+        ),
+        onSelect: () => activateTerminalTab(session.sessionId),
+      }];
+    });
+
+    const agentTaskRows: LauncherRow[] = activeAgentTasks.flatMap(({ lane, bridge, summary }) => {
+      const title = summary.title.trim() || summary.id;
+      if (!matchesQuery(title, summary.workspaceRoot ?? undefined)) return [];
+      const isWaiting = summary.status === 'waiting';
+      return [{
+        id: `agent:${summary.id}`,
+        group: 'task' as const,
+        label: title,
+        icon: isWaiting
+          ? <PauseCircleIcon aria-hidden="true" className="size-4 shrink-0 text-amber-500" />
+          : <LoaderCircleIcon aria-hidden="true" className="size-4 shrink-0 animate-spin text-muted-foreground" />,
+        badge: (
+          <span className="rounded-full bg-muted px-1.5 text-[11px] leading-4 text-muted-foreground">
+            {t(isWaiting ? 'focus.launcher.taskWaiting' : 'focus.launcher.taskRunning')}
+          </span>
+        ),
+        onSelect: () => openSessionTask(lane, bridge, summary),
+      }];
+    });
+
+    const backgroundRows = [...agentTaskRows, ...terminalTaskRows];
+
+    return {
+      actionRows,
+      workspaceRows,
+      modifiedRows,
+      recentRows,
+      backgroundRows,
+    };
+  }, [
+    activateTerminalTab,
+    activeAgentTasks,
+    canPickLocalFiles,
+    changedFileCount,
+    changesSummary?.files,
+    handleNewTerminal,
+    handlePickFiles,
+    normalizedQuery,
+    openChangesPane,
+    openFileTab,
+    openSessionTask,
+    recentFilePaths,
+    sessions,
+    t,
+    trimmedQuery,
+    workspaceMatches,
+    workspaceRoot,
+  ]);
+
+  const flatRows = useMemo<readonly LauncherRow[]>(
+    () => [
+      ...sections.workspaceRows,
+      ...sections.actionRows,
+      ...sections.modifiedRows,
+      ...sections.recentRows,
+      ...sections.backgroundRows,
+    ],
+    [sections],
+  );
+
+  const clampedActiveIndex = flatRows.length > 0
+    ? Math.min(activeIndex, flatRows.length - 1)
+    : -1;
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [normalizedQuery]);
+
+  const handleInputKeyDown = useCallback((event: KeyboardEvent<HTMLInputElement>): void => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (query) {
+        setQuery('');
+      } else {
+        closeCompanionTab(FOCUS_LAUNCHER_TAB_ID);
+      }
+      return;
+    }
+    if (flatRows.length === 0) return;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      const next = (clampedActiveIndex + 1) % flatRows.length;
+      setActiveIndex(next);
+      rowRefs.current.get(flatRows[next].id)?.scrollIntoView?.({ block: 'nearest' });
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      const next = (clampedActiveIndex - 1 + flatRows.length) % flatRows.length;
+      setActiveIndex(next);
+      rowRefs.current.get(flatRows[next].id)?.scrollIntoView?.({ block: 'nearest' });
+    } else if (event.key === 'Enter') {
+      const target = clampedActiveIndex >= 0 ? flatRows[clampedActiveIndex] : flatRows[0];
+      if (target && !target.disabled) {
+        event.preventDefault();
+        target.onSelect();
+      }
+    }
+  }, [clampedActiveIndex, closeCompanionTab, flatRows, query]);
+
+  const rowIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    flatRows.forEach((row, idx) => map.set(row.id, idx));
+    return map;
+  }, [flatRows]);
+
+  const renderRows = (rows: readonly LauncherRow[]): ReactNode => (
+    <div className="flex flex-col gap-0.5">
+      {rows.map((row) => {
+        const index = rowIndexMap.get(row.id) ?? -1;
+        const isHighlighted = index === clampedActiveIndex;
+        return (
+          <button
+            key={row.id}
+            ref={(node) => {
+              if (node) rowRefs.current.set(row.id, node);
+              else rowRefs.current.delete(row.id);
+            }}
+            type="button"
+            disabled={row.disabled}
+            data-slot="focus-launcher-item"
+            data-launcher-id={row.id}
+            data-highlighted={isHighlighted || undefined}
+            onMouseEnter={() => {
+              if (index >= 0) setActiveIndex(index);
+            }}
+            onClick={() => {
+              if (!row.disabled) row.onSelect();
+            }}
+            className={cn(
+              'flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 text-left text-[13px] transition-colors outline-none',
+              isHighlighted
+                ? 'bg-muted/85 text-foreground'
+                : 'text-foreground/90 hover:bg-muted/60',
+              row.disabled && 'cursor-not-allowed opacity-45',
+            )}
+          >
+            <span className="flex min-w-0 flex-1 items-center gap-1">
+              {row.icon}
+              <span className="min-w-0 truncate font-medium">{row.label}</span>
+              {row.subtitle && (
+                <span className="ml-1 min-w-0 truncate text-xs text-muted-foreground">
+                  {row.subtitle}
+                </span>
+              )}
+            </span>
+            {row.badge && <span className="shrink-0">{row.badge}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <section
+      data-slot="focus-new-tab-panel"
+      aria-label={t('focus.launcher.ariaLabel')}
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card"
+    >
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="mx-auto flex w-full max-w-[540px] flex-col gap-5 px-5 py-7">
+          <InputGroup
+            variant="transparent"
+            className="focus-launcher-search h-9 rounded-lg has-[>[data-align=inline-start]]:[&>input]:pl-1"
+          >
+            <InputGroupAddon
+              align="inline-start"
+              className="py-0 pr-0 pl-2.5 text-muted-foreground/80 transition-colors group-focus-within/input-group:text-muted-foreground"
+            >
+              {searchingFiles ? (
+                <LoaderCircleIcon aria-hidden="true" className="size-4 animate-spin" />
+              ) : (
+                <SearchIcon aria-hidden="true" className="size-4" />
+              )}
+            </InputGroupAddon>
+            <InputGroupInput
+              ref={inputRef}
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={handleInputKeyDown}
+              placeholder={t('focus.launcher.searchPlaceholder')}
+              aria-label={t('focus.launcher.searchLabel')}
+              className="focus-sidebar-search-input h-full min-w-0 py-0 pr-2.5 pl-1 text-[13px] placeholder:text-muted-foreground/65"
+            />
+            {query && (
+              <InputGroupAddon align="inline-end" className="py-0 pr-1.5 pl-0">
+                <Tooltip>
+                  <TooltipTrigger
+                    render={(
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={t('focus.launcher.clearSearch')}
+                        onClick={() => {
+                          setQuery('');
+                          inputRef.current?.focus();
+                        }}
+                      />
+                    )}
+                  >
+                    <XIcon aria-hidden="true" />
+                  </TooltipTrigger>
+                  <TooltipContent>{t('focus.launcher.clearSearch')}</TooltipContent>
+                </Tooltip>
+              </InputGroupAddon>
+            )}
+          </InputGroup>
+
+          {sections.workspaceRows.length > 0 && (
+            <div data-slot="focus-launcher-workspace-files" className="flex flex-col gap-1.5">
+              <div className="flex items-center gap-1.5 px-2.5 text-xs font-medium text-muted-foreground">
+                <span>{t('focus.launcher.workspaceFiles')}</span>
+                <span className="rounded-full bg-muted px-1.5 text-[11px] leading-4 tabular-nums">
+                  {sections.workspaceRows.length}
+                </span>
+              </div>
+              {renderRows(sections.workspaceRows)}
+            </div>
+          )}
+
+          {sections.actionRows.length > 0 && (
+            <div data-slot="focus-launcher-actions" className="flex flex-col gap-1">
+              {renderRows(sections.actionRows)}
+            </div>
+          )}
+
+          {sections.modifiedRows.length > 0 && (
+            <div data-slot="focus-launcher-modified-files" className="flex flex-col gap-1.5">
+              <div className="flex items-center gap-1.5 px-2.5 text-xs font-medium text-muted-foreground">
+                <span>{t('focus.launcher.modifiedFiles')}</span>
+                <span className="rounded-full bg-muted px-1.5 text-[11px] leading-4 tabular-nums">
+                  {sections.modifiedRows.length}
+                </span>
+              </div>
+              {renderRows(sections.modifiedRows)}
+            </div>
+          )}
+
+          {sections.recentRows.length > 0 && (
+            <div data-slot="focus-launcher-recent-files" className="flex flex-col gap-1.5">
+              <div className="flex items-center gap-1.5 px-2.5 text-xs font-medium text-muted-foreground">
+                <span>{t('focus.launcher.recentFiles')}</span>
+                <span className="rounded-full bg-muted px-1.5 text-[11px] leading-4 tabular-nums">
+                  {sections.recentRows.length}
+                </span>
+              </div>
+              {renderRows(sections.recentRows)}
+            </div>
+          )}
+
+          {sections.backgroundRows.length > 0 && (
+            <div data-slot="focus-launcher-background-tasks" className="flex flex-col gap-1.5">
+              <div className="flex items-center gap-1.5 px-2.5 text-xs font-medium text-muted-foreground">
+                <span>{t('focus.launcher.backgroundTasks')}</span>
+                <span className="rounded-full bg-muted px-1.5 text-[11px] leading-4 tabular-nums">
+                  {sections.backgroundRows.length}
+                </span>
+              </div>
+              {renderRows(sections.backgroundRows)}
+            </div>
+          )}
+
+          {flatRows.length === 0 && !searchingFiles && (
+            <p className="px-2.5 py-6 text-center text-xs text-muted-foreground">
+              {t('focus.launcher.emptyResults')}
+            </p>
+          )}
+        </div>
+      </ScrollArea>
+    </section>
+  );
+}

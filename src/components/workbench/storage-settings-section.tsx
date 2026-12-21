@@ -22,6 +22,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { AiSessionRecordsDialog } from '@/components/ai/ai-session-records-dialog';
 import { SettingRow, SettingsGroup } from './settings-layout';
 import type { LocaleKey } from '@/locales';
+import type { SettingsTarget } from '@/types';
 
 const CACHE_CATEGORIES: readonly StorageCleanupCategory[] = [
   'remoteOpenCache',
@@ -34,32 +35,38 @@ const CACHE_CATEGORIES: readonly StorageCleanupCategory[] = [
 const CATEGORY_COPY: Record<
   Exclude<StorageCleanupCategory, 'databaseMaintenance'>,
   {
+    readonly targetId: SettingsTarget;
     readonly titleKey: LocaleKey;
     readonly descriptionKey: LocaleKey;
     readonly actionKey: LocaleKey;
   }
 > = {
   remoteOpenCache: {
+    targetId: 'storage-remote-open-cache',
     titleKey: 'settings.storage.category.remoteOpenCache.title',
     descriptionKey: 'settings.storage.category.remoteOpenCache.description',
     actionKey: 'settings.storage.action.clean',
   },
   tempFiles: {
+    targetId: 'storage-temp-files',
     titleKey: 'settings.storage.category.tempFiles.title',
     descriptionKey: 'settings.storage.category.tempFiles.description',
     actionKey: 'settings.storage.action.clean',
   },
   logs: {
+    targetId: 'storage-logs',
     titleKey: 'settings.storage.category.logs.title',
     descriptionKey: 'settings.storage.category.logs.description',
     actionKey: 'settings.storage.action.clearLogs',
   },
   agentRuntimeCache: {
+    targetId: 'storage-agent-runtime-cache',
     titleKey: 'settings.storage.category.agentRuntimeCache.title',
     descriptionKey: 'settings.storage.category.agentRuntimeCache.description',
     actionKey: 'settings.storage.action.clean',
   },
   sandboxWorkspaces: {
+    targetId: 'storage-sandbox-workspaces',
     titleKey: 'settings.storage.category.sandboxWorkspaces.title',
     descriptionKey: 'settings.storage.category.sandboxWorkspaces.description',
     actionKey: 'settings.storage.action.clean',
@@ -363,6 +370,7 @@ export const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({ 
         )}
       >
         <SettingRow
+          targetId="storage-overview"
           label={t('settings.storage.summaryLabel')}
           description={
             loading && overview === null
@@ -439,6 +447,7 @@ export const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({ 
           return (
             <SettingRow
               key={category}
+              targetId={copy.targetId}
               label={t(copy.titleKey)}
               description={t(copy.descriptionKey)}
             >
@@ -470,6 +479,7 @@ export const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({ 
         titleId="storage-history-group-heading"
       >
         <SettingRow
+          targetId="storage-ai-sessions"
           label={t('settings.storage.aiSessions.title')}
           description={t('settings.storage.aiSessions.description')}
         >
@@ -493,6 +503,7 @@ export const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({ 
           </div>
         </SettingRow>
         <SettingRow
+          targetId="storage-workspace-state"
           label={t('settings.storage.workspaceState.title')}
           description={t('settings.storage.workspaceState.description')}
         >
@@ -513,6 +524,7 @@ export const StorageSettingsSection: React.FC<StorageSettingsSectionProps> = ({ 
           </Button>
         </SettingRow>
         <SettingRow
+          targetId="storage-database-maintenance"
           label={t('settings.storage.databaseMaintenance.title')}
           description={t('settings.storage.databaseMaintenance.description')}
         >

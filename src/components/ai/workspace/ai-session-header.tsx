@@ -29,6 +29,7 @@ export interface AiSessionHeaderSubagentNav {
 
 export interface AiSessionHeaderProps {
   readonly leadingAction?: React.ReactNode;
+  readonly hideModeIcon?: boolean;
   readonly title: string;
   readonly context: string;
   readonly contextControl?: React.ReactNode;
@@ -52,6 +53,7 @@ export interface AiSessionHeaderProps {
 
 export function AiSessionHeader({
   leadingAction,
+  hideModeIcon = false,
   title,
   context,
   contextControl,
@@ -133,10 +135,12 @@ export function AiSessionHeader({
       ) : (
         <div className="ai-session-title-cluster flex min-w-0 flex-1 items-center gap-2">
           {leadingAction}
-          <span className="ai-session-mode-icon relative grid size-7 shrink-0 place-items-center rounded-[9px] bg-primary/10 text-primary [&>svg]:size-[15px]" aria-hidden="true">
-            {mode === 'ask' ? <MessageCircleQuestionIcon /> : <ShellSpanGlyph />}
-            <span className="ai-session-status-dot absolute -right-0.5 -bottom-0.5 size-[7px] shrink-0" data-state={status} />
-          </span>
+          {!hideModeIcon && (
+            <span className="ai-session-mode-icon relative grid size-7 shrink-0 place-items-center rounded-[9px] bg-primary/10 text-primary [&>svg]:size-[15px]" aria-hidden="true">
+              {mode === 'ask' ? <MessageCircleQuestionIcon /> : <ShellSpanGlyph />}
+              <span className="ai-session-status-dot absolute -right-0.5 -bottom-0.5 size-[7px] shrink-0" data-state={status} />
+            </span>
+          )}
           <span className="ai-session-heading flex min-w-0 flex-1 flex-col">
             <span className="flex min-w-0 items-center gap-1">
               <h2 className="ai-session-title min-w-0 truncate text-sm font-medium leading-5 text-foreground">{title}</h2>

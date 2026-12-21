@@ -209,6 +209,7 @@ export interface AiSessionController {
   readonly navigation: AiWorkspaceNavigationState;
   readonly sessions: readonly AiSessionSummary[];
   readonly sessionsLoading: boolean;
+  readonly sessionsLoaded: boolean;
   readonly sessionsError: string | null;
   readonly archivingSessionId: string | null;
   readonly deletingSessionId: string | null;
@@ -574,7 +575,8 @@ export function useAiSessionController({
     }
     syncManagedSandboxTerminalTitles(entries);
   }, [sessions, view?.summary.id, view?.summary.title]);
-  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionsLoading, setSessionsLoading] = useState(focusMode);
+  const [sessionsLoaded, setSessionsLoaded] = useState(false);
   const [sessionsError, setSessionsError] = useState<string | null>(null);
   const [archivingSessionId, setArchivingSessionId] = useState<string | null>(null);
   const archivePendingRef = useRef(false);
@@ -1590,10 +1592,12 @@ export function useAiSessionController({
     resetComposer(restoredSummary ?? undefined, !pendingCrossOpen, restoredSessionId, savedDraftBeforeReset);
     appliedRestore.current = automaticRestore.current;
     sessionListRequestRef.current++;
+    const willRefreshHistory = focusMode || (!pendingCrossOpen && visit?.navigation.route.kind === 'sessions');
     setSessions(visit?.sessions ?? []);
-    setSessionsLoading(false);
+    setSessionsLoading(willRefreshHistory);
+    if (!visit) setSessionsLoaded(false);
     setSessionsError(null);
-    refreshRestoredHistory.current = focusMode || (!pendingCrossOpen && visit?.navigation.route.kind === 'sessions');
+    refreshRestoredHistory.current = willRefreshHistory;
     appliedSubmissionContext.current = submissionContextRef.current;
     appliedWorkspaceRef.current = workspaceScopeKey;
     if (pendingCrossOpen || composerRef.current.draft || composerRef.current.pendingSubmissions.length || composerRef.current.failedDrafts.length) claimWorkspace();
@@ -2098,6 +2102,7 @@ export function useAiSessionController({
     } finally {
       if (canPublish()) {
         setSessionsLoading(false);
+        setSessionsLoaded(true);
       }
     }
   }, [adapter, focusMode, historyScopeKey, scope]);
@@ -3311,6 +3316,7 @@ export function useAiSessionController({
     navigation: { ...navigation, scrollAnchorBySession: scrollAnchorsRef.current },
     sessions,
     sessionsLoading,
+    sessionsLoaded,
     sessionsError,
     archivingSessionId,
     deletingSessionId,

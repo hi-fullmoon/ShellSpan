@@ -109,6 +109,7 @@ export function PetdexMessageSettings({
       )}
     >
       <SettingRow
+        targetId="experimental-petdex-messages"
         controlId="petdex-messages-enabled"
         label={t('settings.experimental.petdex.messages.enabled')}
         descriptionId="petdex-message-description"
@@ -124,6 +125,7 @@ export function PetdexMessageSettings({
         />
       </SettingRow>
       <SettingRow
+        targetId="experimental-petdex-message-details"
         controlId="petdex-message-details-enabled"
         label={t('settings.experimental.petdex.messages.details')}
         descriptionId="petdex-message-risk"

@@ -62,6 +62,7 @@ interface TerminalTabBarProps {
   sessions?: TerminalSession[];
   activeSessionId?: string | null;
   forceVisible?: boolean;
+  hiddenInFocus?: boolean;
   activeGroup?: boolean;
   paneZoom?: TerminalPaneZoomState;
   onNewTabClick?: () => void;
@@ -434,6 +435,7 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
   sessions: controlledSessions,
   activeSessionId: controlledActiveSessionId,
   forceVisible = false,
+  hiddenInFocus = false,
   activeGroup = true,
   paneZoom,
   onNewTabClick,
@@ -800,6 +802,16 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
     excludedSelector: '[data-session-tab], [role="tablist"], [data-slot="scroll-area-scrollbar"], button',
     onDoubleClick: onNewTabClick,
   });
+
+  if (hiddenInFocus) {
+    return (
+      <TerminalTabCloseDialog
+        closingSession={closingSession}
+        onCancel={() => setClosingSessionId(null)}
+        onConfirm={confirmCloseSession}
+      />
+    );
+  }
 
   return (
     <div

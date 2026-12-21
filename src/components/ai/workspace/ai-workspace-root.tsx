@@ -1,5 +1,5 @@
 import { Activity, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CircleAlertIcon, InfoIcon, MessageCircleQuestionIcon, TriangleAlertIcon } from 'lucide-react';
+import { CircleAlertIcon, InfoIcon, MessageCircleQuestionIcon, TerminalIcon, TriangleAlertIcon, UnplugIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { ShellSpanGlyph } from '@/components/brand/shellspan-mark';
 import { Spinner } from '@/components/ui/spinner';
@@ -18,6 +18,7 @@ import type { AiConversationNode } from '@/lib/ai/conversation-node';
 import { taskBudgetArtifactTitleKey } from '@/lib/ai/task-token-budget';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import type { AiComposerState } from '@/lib/ai/composer-machine';
 import type { AiInboxItem, AiSessionView } from '@/lib/ai/session-adapter';
 import type { AiSessionSummary } from '@/lib/ai/session-adapter';
@@ -203,8 +204,22 @@ function historicalOutput<Node extends AiConversationNode>(node: Node): Node {
   return node;
 }
 
+export type AiHistoricalTerminalRecoveryKind = 'local' | 'remote' | 'switch' | 'newConnection';
+
+export interface AiHistoricalTerminalRecovery {
+  readonly kind?: AiHistoricalTerminalRecoveryKind;
+  readonly title?: string;
+  readonly targetLabel?: string;
+  readonly description: string;
+  readonly actionLabel: string;
+  readonly busyLabel?: string;
+  readonly busy?: boolean;
+  readonly onAction: () => void;
+}
+
 export interface AiWorkspaceRootProps {
   readonly headerLeadingAction?: React.ReactNode;
+  readonly hideHeaderModeIcon?: boolean;
   readonly headerSessionActions?: React.ReactNode;
   readonly headerActions?: React.ReactNode;
   readonly headerBadge?: React.ReactNode;
@@ -284,6 +299,7 @@ export interface AiWorkspaceRootProps {
   readonly terminalReconnecting?: boolean;
   readonly readOnlySession?: boolean;
   readonly historicalTargetUnavailable?: boolean;
+  readonly historicalTerminalRecovery?: AiHistoricalTerminalRecovery | null;
   readonly onDraftChange?: (value: string) => void;
   readonly onSubmit?: (input: AiWorkspaceSubmitInput) => void | Promise<void>;
   readonly onSubmitGesture?: (gesture: 'keyboard' | 'primary', accelerated: boolean) => void;
@@ -340,6 +356,7 @@ export interface AiWorkspaceRootProps {
 export function AiWorkspaceRoot({
   mode,
   headerLeadingAction,
+  hideHeaderModeIcon = false,
   headerSessionActions,
   headerActions,
   headerBadge,
@@ -413,6 +430,7 @@ export function AiWorkspaceRoot({
   terminalReconnecting = false,
   readOnlySession = false,
   historicalTargetUnavailable = false,
+  historicalTerminalRecovery = null,
   onDraftChange,
   onSubmit,
   onSubmitGesture,
@@ -521,12 +539,36 @@ export function AiWorkspaceRoot({
     || ['completed', 'cancelled', 'failed'].includes(status)));
   const subagentInputMode = !subagent ? 'default'
     : subagent.continuable && !subagentReadOnly ? 'supplement' : 'hidden';
+  const terminalRecovery = surfaceMode === 'agent' && !readOnlySession && !historicalTargetUnavailable
+    ? terminalExecutionRecovery(view) : null;
+  const showHistoricalRecoveryDock = Boolean(
+    historicalTerminalRecovery
+    && !subagent
+    && !terminalRecovery
+    && !terminalConflict
+    && !onContinueOnReconnectedTerminal
+    && readOnlySession
+    && historicalTargetUnavailable
+    && !historicalContinuationAvailable,
+  );
+  const composerInputMode = showHistoricalRecoveryDock ? 'hidden' : subagentInputMode;
+  const focusComposerAfterRecoveryRef = useRef(false);
+  useEffect(() => {
+    focusComposerAfterRecoveryRef.current = false;
+  }, [selectedSessionId]);
+  useEffect(() => {
+    if (!focusComposerAfterRecoveryRef.current || showHistoricalRecoveryDock || composerInputMode === 'hidden') return;
+    focusComposerAfterRecoveryRef.current = false;
+    const frame = requestAnimationFrame(() => {
+      composerEditorRef.current?.element?.focus({ preventScroll: true });
+      composerEditorRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [composerInputMode, showHistoricalRecoveryDock]);
   const canResolveApproval = (surfaceMode === 'agent' || Boolean(view?.pendingApproval))
     && view && !historicalTargetUnavailable
     && !view.snapshot.value.ended && !view.snapshot.value.archived && !view.summary.archived
     && (!readOnlySession || subagent?.continuable === false);
-  const terminalRecovery = surfaceMode === 'agent' && !readOnlySession && !historicalTargetUnavailable
-    ? terminalExecutionRecovery(view) : null;
   const sessionTarget = view?.snapshot.value.header.target;
   const boundRemoteTerminalSessionId = !readOnlySession
     && !historicalTargetUnavailable
@@ -1186,6 +1228,7 @@ export function AiWorkspaceRoot({
       <Activity mode={route.kind === 'artifactDetails' ? 'hidden' : 'visible'}>
       <AiSessionHeader
         leadingAction={headerLeadingAction}
+        hideModeIcon={hideHeaderModeIcon}
         sessionActions={headerSessionActions}
         extraActions={headerActions}
         activeTasksSwitcher={activeTasksSwitcher}
@@ -1305,7 +1348,88 @@ export function AiWorkspaceRoot({
         </div>
 
         <AiComposerSeat
-          inputMode={subagentInputMode}
+          inputMode={composerInputMode}
+          readOnlyDock={showHistoricalRecoveryDock && historicalTerminalRecovery ? (
+            <div
+              id={availabilityHintId}
+              data-slot="ai-historical-recovery-dock"
+              data-recovery-kind={historicalTerminalRecovery.kind ?? 'local'}
+              role="status"
+              aria-label={t('agent.availability.title')}
+              className="ai-historical-recovery-dock @container/recovery-dock mb-1 min-w-0"
+            >
+              <div className="flex min-w-0 flex-col gap-3 px-3.5 py-3 @min-[27rem]/recovery-dock:flex-row @min-[27rem]/recovery-dock:items-center @min-[27rem]/recovery-dock:justify-between @min-[27rem]/recovery-dock:gap-4">
+                <div
+                  className={cn(
+                    'flex min-w-0 flex-1 gap-3',
+                    historicalTerminalRecovery.title ? 'items-start' : 'items-center',
+                  )}
+                >
+                  <span
+                    data-slot="ai-historical-recovery-icon"
+                    data-recovery-kind={historicalTerminalRecovery.kind ?? 'local'}
+                    className={cn(
+                      'ai-historical-recovery-icon relative grid size-9 shrink-0 place-items-center',
+                      historicalTerminalRecovery.title && 'mt-0.5',
+                    )}
+                    aria-hidden="true"
+                  >
+                    {historicalTerminalRecovery.kind === 'remote' || historicalTerminalRecovery.kind === 'newConnection'
+                      ? <UnplugIcon className="size-4" />
+                      : <TerminalIcon className="size-4" />}
+                    <span
+                      data-slot="ai-historical-recovery-dot"
+                      data-recovery-kind={historicalTerminalRecovery.kind ?? 'local'}
+                      className="ai-historical-recovery-dot absolute -right-0.5 -bottom-0.5 size-2 shrink-0"
+                    />
+                  </span>
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    {historicalTerminalRecovery.title && (
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <span
+                          data-slot="ai-historical-recovery-title"
+                          className="text-[13px] font-medium leading-[18px] text-foreground"
+                        >
+                          {historicalTerminalRecovery.title}
+                        </span>
+                        {historicalTerminalRecovery.targetLabel && (
+                          <span
+                            data-slot="ai-historical-recovery-target"
+                            className="ai-historical-recovery-target inline-flex max-w-full min-w-0 items-center truncate px-1.5 py-px font-mono text-[11px] leading-4"
+                          >
+                            {historicalTerminalRecovery.targetLabel}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    <p
+                      data-slot="ai-historical-recovery-description"
+                      className="m-0 min-w-0 break-words text-xs leading-[18px] text-muted-foreground"
+                    >
+                      {historicalTerminalRecovery.description}
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  className="w-full shrink-0 rounded-lg px-3 @min-[27rem]/recovery-dock:w-auto"
+                  disabled={historicalTerminalRecovery.busy}
+                  aria-busy={historicalTerminalRecovery.busy || undefined}
+                  onClick={() => {
+                    focusComposerAfterRecoveryRef.current = true;
+                    historicalTerminalRecovery.onAction();
+                  }}
+                >
+                  {historicalTerminalRecovery.busy && <Spinner aria-hidden="true" />}
+                  {historicalTerminalRecovery.busy
+                    ? (historicalTerminalRecovery.busyLabel ?? historicalTerminalRecovery.actionLabel)
+                    : historicalTerminalRecovery.actionLabel}
+                </Button>
+              </div>
+            </div>
+          ) : undefined}
           statusNotices={(
             <>
               <AiWorkspaceErrorNotices
@@ -1353,7 +1477,7 @@ export function AiWorkspaceRoot({
                   </Alert>
                 )}
                 <AiNoticeTransition key={subagent ? selectedSessionId : undefined}>
-                  {!subagent && !terminalRecovery && (agentUnavailableReason || onContinueOnReconnectedTerminal) ? (
+                  {!subagent && !terminalRecovery && !showHistoricalRecoveryDock && (agentUnavailableReason || onContinueOnReconnectedTerminal) ? (
                     <Alert id={availabilityHintId} variant={availabilityWarning ? 'warning' : 'info'} size="sm" role="status" aria-label={t('agent.availability.title')}>
                       {availabilityWarning ? <TriangleAlertIcon aria-hidden="true" /> : <InfoIcon aria-hidden="true" />}
                       <AlertDescription className="flex min-w-0 flex-wrap items-start gap-1 break-words">

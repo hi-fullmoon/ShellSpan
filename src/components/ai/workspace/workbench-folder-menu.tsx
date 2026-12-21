@@ -1,5 +1,12 @@
 import { useState } from 'react';
-import { ChevronDownIcon, LockIcon, ShieldCheckIcon } from 'lucide-react';
+import {
+  ChevronDownIcon,
+  FolderIcon,
+  FolderOpenIcon,
+  FolderXIcon,
+  LockIcon,
+  ShieldCheckIcon,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -7,6 +14,8 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -35,6 +44,10 @@ export interface WorkbenchFolderMenuProps {
   /** Optional override for picking a local folder (primarily for tests). */
   readonly onPickFolder?: () => Promise<string | null>;
 }
+
+const FOLDER_MENU_LABEL_CLASS = 'px-2.5 py-1 text-[11px]';
+const FOLDER_MENU_ITEM_CLASS = "[&_svg:not([class*='size-'])]:size-3.5";
+const FOLDER_MENU_RADIO_ITEM_CLASS = "items-start gap-1 py-1.5 pr-8 pl-2.5 text-xs leading-4 [&_svg:not([class*='size-'])]:size-3.5";
 
 /**
  * Integrated local workspace folder selector for the Workbench AI panel.
@@ -125,7 +138,7 @@ export function WorkbenchFolderMenu({
       disabled={disabled || picking}
       data-slot="workbench-folder-trigger"
       data-workspace-state={effectiveRoot ? 'mounted' : 'unmounted'}
-      className="ai-session-context -ml-1 inline-flex w-fit max-w-full items-center gap-1 rounded px-1 text-left text-[11px] leading-[15px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+      className="ai-session-context -ml-1 inline-flex w-fit max-w-full items-center gap-1 rounded px-1 text-left text-[11px] leading-[15px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 data-popup-open:bg-accent data-popup-open:text-foreground"
     >
       <span className="min-w-0 truncate">{headerLabel}</span>
       <ChevronDownIcon className="size-3 shrink-0 opacity-70" aria-hidden="true" />
@@ -169,13 +182,16 @@ export function WorkbenchFolderMenu({
         className="w-64 max-w-[calc(100vw-16px)]"
       >
         <DropdownMenuGroup>
-          <DropdownMenuLabel className="text-[11px]">
+          <DropdownMenuLabel className={FOLDER_MENU_LABEL_CLASS}>
             {t('ai.workbench.workspace.menuTitle')}
           </DropdownMenuLabel>
           <DropdownMenuItem
+            size="sm"
+            className={FOLDER_MENU_ITEM_CLASS}
             disabled={!folderPickerAvailable || picking}
             onClick={() => void handlePickFolder()}
           >
+            <FolderOpenIcon className="text-muted-foreground" aria-hidden="true" />
             {startNewOnSelect
               ? t('ai.workbench.workspace.mountAndNew')
               : t('ai.workbench.workspace.chooseLocalFolder')}
@@ -184,34 +200,50 @@ export function WorkbenchFolderMenu({
 
         {recentRoots.length > 0 && (
           <>
-            <DropdownMenuSeparator />
+            <DropdownMenuSeparator inset className="my-1" />
             <DropdownMenuGroup>
-              <DropdownMenuLabel className="text-[11px]">
+              <DropdownMenuLabel className={FOLDER_MENU_LABEL_CLASS}>
                 {t('ai.workbench.workspace.recentFolders')}
               </DropdownMenuLabel>
-              {recentRoots.map((path) => (
-                <DropdownMenuItem
-                  key={path}
-                  onClick={() => handleSelectRecent(path)}
-                  className="flex flex-col items-start gap-0.5 py-1.5"
-                >
-                  <span className="max-w-full truncate font-medium">
-                    {workbenchWorkspaceFolderName(path)}
-                  </span>
-                  <span className="max-w-full truncate text-[11px] text-muted-foreground">
-                    {path}
-                  </span>
-                </DropdownMenuItem>
-              ))}
+              <DropdownMenuRadioGroup
+                value={effectiveRoot ?? ''}
+                onValueChange={(value) => {
+                  if (value) handleSelectRecent(value);
+                }}
+              >
+                {recentRoots.map((path) => (
+                  <DropdownMenuRadioItem
+                    key={path}
+                    value={path}
+                    closeOnClick
+                    className={FOLDER_MENU_RADIO_ITEM_CLASS}
+                  >
+                    <FolderIcon className="mt-px text-muted-foreground" aria-hidden="true" />
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="max-w-full truncate font-medium">
+                        {workbenchWorkspaceFolderName(path)}
+                      </span>
+                      <span className="max-w-full truncate text-[11px] leading-3.5 text-muted-foreground">
+                        {path}
+                      </span>
+                    </span>
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
             </DropdownMenuGroup>
           </>
         )}
 
         {effectiveRoot && !hasActiveSession && (
           <>
-            <DropdownMenuSeparator />
+            <DropdownMenuSeparator inset className="my-1" />
             <DropdownMenuGroup>
-              <DropdownMenuItem onClick={() => setSelectedRoot(null)}>
+              <DropdownMenuItem
+                size="sm"
+                className={FOLDER_MENU_ITEM_CLASS}
+                onClick={() => setSelectedRoot(null)}
+              >
+                <FolderXIcon className="text-muted-foreground" aria-hidden="true" />
                 {t('ai.workbench.workspace.unmount')}
               </DropdownMenuItem>
             </DropdownMenuGroup>

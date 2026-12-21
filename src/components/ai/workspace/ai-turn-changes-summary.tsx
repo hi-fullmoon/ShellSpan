@@ -586,6 +586,7 @@ export const TurnReviewFileSection = memo(function TurnReviewFileSection({
   onTogglePath,
   onMeasureBodyHeight,
   onRollbackFile,
+  onPreviewFile,
 }: {
   readonly file: TurnChangedFileEntry;
   readonly expanded: boolean;
@@ -601,6 +602,7 @@ export const TurnReviewFileSection = memo(function TurnReviewFileSection({
     anchorScroll: boolean,
   ) => void;
   readonly onRollbackFile?: (path: string) => void;
+  readonly onPreviewFile?: (path: string) => void;
 }) {
   const { t } = useI18n();
   const { basename, directory } = useMemo(() => splitFilePath(file.path), [file.path]);
@@ -610,6 +612,27 @@ export const TurnReviewFileSection = memo(function TurnReviewFileSection({
   const handleOpenChange = useCallback((open: boolean) => {
     onTogglePath(file.path, open);
   }, [file.path, onTogglePath]);
+
+  const previewAction = onPreviewFile ? (
+    <Tooltip>
+      <TooltipTrigger
+        render={(
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            className="mr-1 shrink-0 text-muted-foreground hover:text-foreground"
+            data-testid="turn-changes-file-preview"
+            aria-label={t('focus.filePreview.openPreview')}
+            onClick={() => onPreviewFile(file.path)}
+          />
+        )}
+      >
+        <FileTextIcon aria-hidden="true" className="size-3.5" />
+      </TooltipTrigger>
+      <TooltipContent>{t('focus.filePreview.openPreview')}</TooltipContent>
+    </Tooltip>
+  ) : null;
 
   const rollbackAction = onRollbackFile ? (
     <Tooltip>
@@ -710,6 +733,7 @@ export const TurnReviewFileSection = memo(function TurnReviewFileSection({
               )}
             </span>
           </CollapsibleTrigger>
+          {previewAction}
           {rollbackAction}
         </div>
         <CollapsibleContent>
@@ -748,7 +772,7 @@ export function TurnReviewFileJumpMenu({
 }: {
   readonly files: readonly TurnChangedFileEntry[];
   readonly onJumpToFile: (path: string) => void;
-  readonly buttonSize?: 'header' | 'sm';
+  readonly buttonSize?: 'header' | 'sm' | 'xs';
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -801,7 +825,15 @@ export function TurnReviewFileJumpMenu({
         <TooltipTrigger
           render={(
             <PopoverTrigger
-              render={buttonSize === 'sm' ? (
+              render={buttonSize === 'xs' ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={t('ai.workspace.turnChanges.jumpToFile')}
+                  data-testid="turn-changes-jump-trigger"
+                />
+              ) : buttonSize === 'sm' ? (
                 <Button
                   type="button"
                   variant="ghost"
@@ -1393,68 +1425,17 @@ export function AiTurnChangesSummary({
     : t('ai.workspace.turnChanges.summary', { count: summary.files.length });
 
   const handleSelectFile = useCallback((file: TurnChangedFileEntry) => {
+    if (externalHandler && process) {
+      externalHandler.onOpenTurnChanges(process.key, file.path);
+      return;
+    }
     setPortalContainer(rootRef.current?.closest<HTMLElement>('.ai-panel-shell') ?? null);
     setSelectedFilePath(file.path);
-  }, []);
+  }, [externalHandler, process]);
 
   const handleCloseOverlay = useCallback(() => {
     setSelectedFilePath(null);
   }, []);
-
-  if (externalHandler && process) {
-    return (
-      <div
-        ref={rootRef}
-        className="ai-turn-changes mb-2 ml-1.5 min-w-0 max-w-full overflow-hidden"
-        data-ai-turn-changes=""
-        data-ai-turn-changes-compact="true"
-      >
-        <div className="ai-turn-changes-header flex min-w-0 items-center transition-colors">
-          <Button
-            type="button"
-            variant="plain"
-            size="sm"
-            className="ai-turn-changes-trigger flex h-9 min-w-0 flex-1 items-center justify-between gap-2 px-3.5 text-left"
-            data-testid="turn-changes-compact-trigger"
-            onClick={() => externalHandler.onOpenTurnChanges(process.key)}
-          >
-            <span className="flex min-w-0 flex-1 items-center gap-2">
-              <span className="ai-turn-changes-title min-w-0 truncate">{title}</span>
-              {summary.totalAdded !== null && summary.totalRemoved !== null && (
-                <span className="ai-turn-changes-counts inline-flex shrink-0 items-center gap-1 tabular-nums" data-ai-turn-changes-totals="">
-                  <span data-diff-count="added">+{summary.totalAdded}</span>
-                  <span data-diff-count="removed">-{summary.totalRemoved}</span>
-                </span>
-              )}
-            </span>
-            <span className="shrink-0 text-xs text-muted-foreground">
-              {t('ai.workspace.turnChanges.viewInPanel')}
-            </span>
-          </Button>
-          {onOpenRollback && (
-            <Tooltip>
-              <TooltipTrigger
-                render={(
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="mr-1.5 h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
-                    data-testid="turn-changes-rollback-trigger"
-                    aria-label={t('ai.workspace.turnChanges.rollbackAria')}
-                    onClick={() => onOpenRollback(summary.files.map((file) => file.path))}
-                  />
-                )}
-              >
-                <span>{t('ai.workspace.turnChanges.rollback')}</span>
-              </TooltipTrigger>
-              <TooltipContent>{t('ai.workspace.turnChanges.rollbackAria')}</TooltipContent>
-            </Tooltip>
-          )}
-        </div>
-      </div>
-    );
-  }
 
   return (
     <>
@@ -1486,6 +1467,21 @@ export function AiTurnChangesSummary({
               )}
               <ChevronDownIcon className={cn('ai-turn-changes-chevron size-3.5 shrink-0', open && 'rotate-180')} aria-hidden="true" />
             </CollapsibleTrigger>
+            {externalHandler && process && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className={cn(
+                  'h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground',
+                  !onOpenRollback && 'mr-1.5',
+                )}
+                data-testid="turn-changes-open-panel-trigger"
+                onClick={() => externalHandler.onOpenTurnChanges(process.key)}
+              >
+                {t('ai.workspace.turnChanges.viewInPanel')}
+              </Button>
+            )}
             {onOpenRollback && (
               <Tooltip>
                 <TooltipTrigger
@@ -1493,7 +1489,7 @@ export function AiTurnChangesSummary({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="xs"
+                      size="sm"
                       className="mr-1.5 h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
                       data-testid="turn-changes-rollback-trigger"
                       aria-label={t('ai.workspace.turnChanges.rollbackAria')}

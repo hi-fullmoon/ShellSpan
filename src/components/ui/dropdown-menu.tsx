@@ -71,6 +71,14 @@ function getTruncatedMenuText(element: HTMLElement | null): string | null {
   return texts.length > 0 ? texts.join("\n") : null
 }
 
+function getOverflowTooltipSide(element: HTMLElement | null): "left" | "right" {
+  const subContent = element?.closest<HTMLElement>('[data-slot="dropdown-menu-sub-content"]')
+  if (subContent?.dataset.side === "left") {
+    return "left"
+  }
+  return "right"
+}
+
 function MenuItemOverflowTooltip({
   children,
 }: {
@@ -81,6 +89,7 @@ function MenuItemOverflowTooltip({
     itemRef.current = node
   }, [])
   const [tooltipText, setTooltipText] = React.useState<string | null>(null)
+  const [tooltipSide, setTooltipSide] = React.useState<"left" | "right">("right")
 
   return (
     <Tooltip
@@ -94,6 +103,7 @@ function MenuItemOverflowTooltip({
           details.cancel()
           return
         }
+        setTooltipSide(getOverflowTooltipSide(itemRef.current))
         setTooltipText(nextText)
       }}
     >
@@ -102,7 +112,7 @@ function MenuItemOverflowTooltip({
         render={children}
       />
       <TooltipContent
-        side="left"
+        side={tooltipSide}
         sideOffset={8}
         className="pointer-events-none whitespace-pre-wrap"
       >

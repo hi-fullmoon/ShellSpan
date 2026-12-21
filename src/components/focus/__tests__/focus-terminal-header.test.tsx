@@ -1,9 +1,10 @@
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { initI18n, t } from '@/locales';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { useFocusStore } from '@/stores/focusStore';
+import { FOCUS_CHANGES_TAB_ID, useFocusStore } from '@/stores/focusStore';
 import { useTerminalStore } from '@/stores/terminalStore';
+import { TerminalTabBar } from '@/components/terminal/terminal-tab-bar';
 import { FocusTerminalHeader } from '../focus-terminal-header';
 
 beforeAll(async () => {
@@ -17,8 +18,13 @@ afterEach(() => {
     activeLane: 'terminal',
     terminalOpen: true,
     terminalOpenByLane: { project: false, terminal: true },
+    rightPaneMaximized: false,
     rightPaneTab: 'terminal',
     rightPaneTabByLane: { project: 'changes', terminal: 'terminal' },
+    companionTabs: [{ id: FOCUS_CHANGES_TAB_ID, kind: 'changes' }],
+    activeCompanionTabId: FOCUS_CHANGES_TAB_ID,
+    rightPaneTabOrder: [FOCUS_CHANGES_TAB_ID],
+    recentFilePaths: [],
     changesTarget: null,
     targetSessionId: null,
     conversationSessionId: null,
@@ -30,7 +36,7 @@ afterEach(() => {
 });
 
 describe('FocusTerminalHeader', () => {
-  it('shows the viewed terminal identity, status, and collapse control without Agent target chrome', () => {
+  it('renders open terminal sessions as flat tabs alongside companion tabs and wires collapse control', () => {
     useTerminalStore.getState().addSession({
       sessionId: 's1',
       title: 'prod-1',
@@ -38,38 +44,22 @@ describe('FocusTerminalHeader', () => {
       port: 22,
       username: 'root',
     });
-    useTerminalStore.getState().setStatus('s1', { sessionId: 's1', status: 'connected' });
-    useTerminalStore.getState().setActiveSession('s1');
-    useFocusStore.setState({
-      enabled: true,
-      hasOpened: true,
-      activeLane: 'project',
-      terminalOpen: true,
-      targetSessionId: null,
+    useTerminalStore.getState().addSession({
+      sessionId: 's2',
+      title: 'zsh',
+      host: 'local',
+      port: 0,
+      username: 'user',
     });
-
-    render(
-      <TooltipProvider>
-        <FocusTerminalHeader />
-      </TooltipProvider>,
-    );
-
-    expect(screen.getByRole('heading', { name: 'prod-1' })).toBeVisible();
-    expect(screen.getByText('root@10.0.0.1:22 · 已连接')).toBeVisible();
-    expect(screen.queryByText('Agent 目标')).toBeNull();
-    expect(screen.queryByText('非 Agent 目标')).toBeNull();
-    expect(screen.queryByRole('button', { name: '设为 Agent 目标' })).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: t('focus.collapseTerminal') }));
-    expect(useFocusStore.getState().terminalOpen).toBe(false);
-  });
-
-  it('shows fallback terminal title when no terminal tab is open', () => {
+    useTerminalStore.getState().setStatus('s1', { sessionId: 's1', status: 'connected' });
+    useTerminalStore.getState().setStatus('s2', { sessionId: 's2', status: 'connected' });
+    useTerminalStore.getState().setActiveSession('s1');
     useFocusStore.setState({
       enabled: true,
       hasOpened: true,
       activeLane: 'terminal',
       terminalOpen: true,
+      rightPaneTab: 'terminal',
       targetSessionId: null,
     });
 
@@ -79,11 +69,62 @@ describe('FocusTerminalHeader', () => {
       </TooltipProvider>,
     );
 
-    expect(screen.getByRole('heading', { name: t('section.terminal') })).toBeVisible();
-    expect(screen.getByText(t('terminal.empty'))).toBeVisible();
+    const prodTab = screen.getByRole('tab', { name: 'prod-1' });
+    const zshTab = screen.getByRole('tab', { name: 'zsh' });
+    const prodTabItem = prodTab.closest('[data-slot="focus-right-tab-item"]');
+    const zshTabItem = zshTab.closest('[data-slot="focus-right-tab-item"]');
+    const addButton = screen.getByRole('button', { name: t('focus.rightPane.addTab') });
+    expect(prodTab).toHaveAttribute('aria-selected', 'true');
+    expect(zshTab).toHaveAttribute('aria-selected', 'false');
+    expect(prodTabItem).toHaveClass('bg-app-tab-active', 'text-app-tab-accent');
+    expect(zshTabItem).toHaveClass('text-muted-foreground');
+    expect(zshTabItem).not.toHaveClass('bg-app-tab-active');
+    expect(addButton).toHaveClass('size-6', '[&_svg]:size-3', 'text-muted-foreground', 'hover:text-foreground');
+    expect(screen.queryByText('Agent 目标')).toBeNull();
+    expect(screen.queryByRole('button', { name: '设为 Agent 目标' })).toBeNull();
+
+    fireEvent.click(zshTab);
+    expect(useTerminalStore.getState().activeSessionId).toBe('s2');
+    expect(zshTab).toHaveAttribute('aria-selected', 'true');
+    expect(zshTabItem).toHaveClass('bg-app-tab-active', 'text-app-tab-accent');
+    expect(prodTabItem).not.toHaveClass('bg-app-tab-active');
+
+    const collapseButton = screen.getByRole('button', { name: t('focus.collapseTerminal') });
+    expect(collapseButton).toHaveClass('text-muted-foreground', 'hover:text-foreground');
+    fireEvent.click(collapseButton);
+    expect(useFocusStore.getState().terminalOpen).toBe(false);
   });
 
-  it('switches between Changes and Terminal tabs with click and keyboard, showing diff count and totals', () => {
+  it('shows fallback terminal tab when no terminal session is open in terminal view', () => {
+    useFocusStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'terminal',
+      terminalOpen: true,
+      rightPaneTab: 'terminal',
+      targetSessionId: null,
+    });
+
+    render(
+      <TooltipProvider>
+        <FocusTerminalHeader />
+      </TooltipProvider>,
+    );
+
+    const terminalTab = screen.getByRole('tab', { name: t('focus.rightPane.terminalTab') });
+    expect(terminalTab).toBeVisible();
+    expect(terminalTab).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('switches between Changes, File preview, and Terminal tabs with click and keyboard, and supports closing tabs', () => {
+    useTerminalStore.getState().addSession({
+      sessionId: 's1',
+      title: 'zsh',
+      host: 'local',
+      port: 0,
+      username: 'user',
+    });
+    useTerminalStore.getState().setActiveSession('s1');
     useFocusStore.setState({
       enabled: true,
       hasOpened: true,
@@ -91,6 +132,12 @@ describe('FocusTerminalHeader', () => {
       terminalOpen: true,
       rightPaneTab: 'changes',
       rightPaneTabByLane: { project: 'changes', terminal: 'terminal' },
+      companionTabs: [
+        { id: FOCUS_CHANGES_TAB_ID, kind: 'changes' },
+        { id: 'file:/repo/src/lib.rs', kind: 'file', path: '/repo/src/lib.rs', title: 'lib.rs' },
+      ],
+      activeCompanionTabId: FOCUS_CHANGES_TAB_ID,
+      rightPaneTabOrder: [FOCUS_CHANGES_TAB_ID, 'file:/repo/src/lib.rs', 'terminal:s1'],
     });
 
     const summary = {
@@ -125,19 +172,201 @@ describe('FocusTerminalHeader', () => {
     );
 
     const changesTab = screen.getByRole('tab', { name: /变更/ });
-    const terminalTab = screen.getByRole('tab', { name: /终端/ });
+    const fileTab = screen.getByRole('tab', { name: 'lib.rs' });
+    const terminalTab = screen.getByRole('tab', { name: 'zsh' });
+
     expect(changesTab).toHaveAttribute('aria-selected', 'true');
+    expect(fileTab).toHaveAttribute('aria-selected', 'false');
     expect(terminalTab).toHaveAttribute('aria-selected', 'false');
-    expect(screen.getByText('+32')).toBeVisible();
-    expect(screen.getByText('-3')).toBeVisible();
+    expect(screen.getByText('2')).toBeVisible();
     expect(screen.getByRole('button', { name: t('focus.collapseChanges') })).toBeVisible();
 
+    // Keyboard ArrowRight advances from Changes -> lib.rs -> zsh.
     fireEvent.keyDown(changesTab, { key: 'ArrowRight' });
+    expect(useFocusStore.getState().rightPaneTab).toBe('file');
+    expect(fileTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: t('focus.collapseRightPane') })).toBeVisible();
+
+    fireEvent.keyDown(fileTab, { key: 'ArrowRight' });
     expect(useFocusStore.getState().rightPaneTab).toBe('terminal');
     expect(terminalTab).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('button', { name: t('focus.collapseTerminal') })).toBeVisible();
 
-    fireEvent.click(changesTab);
+    // Close the file preview tab.
+    fireEvent.click(screen.getByRole('button', { name: t('focus.rightPane.closeTab', { title: 'lib.rs' }) }));
+    expect(screen.queryByRole('tab', { name: 'lib.rs' })).toBeNull();
+
+    // Closing a terminal tab dispatches shellspan:close-terminal-tab with sessionId.
+    const closeSpy = vi.fn();
+    document.addEventListener('shellspan:close-terminal-tab', closeSpy);
+    try {
+      fireEvent.click(screen.getByRole('button', { name: t('sessionTab.close', { title: 'zsh' }) }));
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+      expect((closeSpy.mock.calls[0][0] as CustomEvent<{ sessionId: string }>).detail.sessionId).toBe('s1');
+    } finally {
+      document.removeEventListener('shellspan:close-terminal-tab', closeSpy);
+    }
+  });
+
+  it('opens the new tab launcher from + and toggles maximize/restore from header controls', () => {
+    useFocusStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'project',
+      terminalOpen: true,
+      rightPaneMaximized: false,
+      rightPaneTab: 'changes',
+      companionTabs: [{ id: FOCUS_CHANGES_TAB_ID, kind: 'changes' }],
+      activeCompanionTabId: FOCUS_CHANGES_TAB_ID,
+      rightPaneTabOrder: [FOCUS_CHANGES_TAB_ID],
+    });
+
+    render(
+      <TooltipProvider>
+        <FocusTerminalHeader />
+      </TooltipProvider>,
+    );
+
+    // Clicking + opens and activates the New Tab launcher tab.
+    const addButton = screen.getByRole('button', { name: t('focus.rightPane.addTab') });
+    expect(addButton).toHaveClass('text-muted-foreground');
+    fireEvent.click(addButton);
+    expect(useFocusStore.getState().rightPaneTab).toBe('launcher');
+    expect(addButton).toHaveClass('bg-app-tab-active', 'text-app-tab-accent');
+    const launcherTab = screen.getByRole('tab', { name: t('focus.rightPane.launcherTab') });
+    expect(launcherTab).toHaveAttribute('aria-selected', 'true');
+
+    // Maximize button expands right pane and updates label/pressed state.
+    const maxButton = screen.getByRole('button', { name: t('focus.maximizeRightPane') });
+    expect(maxButton).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(maxButton);
+    expect(useFocusStore.getState().rightPaneMaximized).toBe(true);
+    const restoreButton = screen.getByRole('button', { name: t('focus.restoreRightPane') });
+    expect(restoreButton).toHaveAttribute('aria-pressed', 'true');
+
+    // Collapsing the right pane resets rightPaneMaximized.
+    fireEvent.click(screen.getByRole('button', { name: t('focus.collapseRightPane') }));
+    expect(useFocusStore.getState().terminalOpen).toBe(false);
+    expect(useFocusStore.getState().rightPaneMaximized).toBe(false);
+  });
+
+  it('hides TerminalTabBar chrome when hiddenInFocus is set while keeping close-tab confirmation active', async () => {
+    useTerminalStore.getState().addSession({
+      sessionId: 's1',
+      title: 'prod-1',
+      host: '10.0.0.1',
+      port: 22,
+      username: 'root',
+    });
+    useTerminalStore.getState().setActiveSession('s1');
+
+    render(
+      <TooltipProvider>
+        <TerminalTabBar hiddenInFocus />
+      </TooltipProvider>,
+    );
+
+    expect(document.querySelector('[data-terminal-tab-bar]')).toBeNull();
+    expect(screen.queryByRole('tablist')).toBeNull();
+
+    fireEvent(
+      document,
+      new CustomEvent('shellspan:close-terminal-tab', { detail: { sessionId: 's1' } }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(t('terminal.tab.closeConfirmTitle'))).toBeVisible();
+    });
+  });
+
+  it('italicizes preview file tabs, promotes them on double-click, and supports tab context menu actions', async () => {
+    useFocusStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'project',
+      terminalOpen: true,
+      rightPaneTab: 'file',
+      rightPaneTabByLane: { project: 'file', terminal: 'terminal' },
+      companionTabs: [
+        { id: FOCUS_CHANGES_TAB_ID, kind: 'changes' },
+        { id: 'file:/repo/a.ts', kind: 'file', path: '/repo/a.ts', title: 'a.ts', preview: false },
+        { id: 'file:/repo/b.ts', kind: 'file', path: '/repo/b.ts', title: 'b.ts', preview: true },
+        { id: 'file:/repo/c.ts', kind: 'file', path: '/repo/c.ts', title: 'c.ts', preview: false },
+      ],
+      activeCompanionTabId: 'file:/repo/b.ts',
+      rightPaneTabOrder: [FOCUS_CHANGES_TAB_ID, 'file:/repo/a.ts', 'file:/repo/b.ts', 'file:/repo/c.ts'],
+    });
+
+    render(
+      <TooltipProvider>
+        <FocusTerminalHeader />
+      </TooltipProvider>,
+    );
+
+    const previewTab = screen.getByRole('tab', { name: 'b.ts' });
+    expect(previewTab).toHaveAttribute('data-preview', 'true');
+    expect(previewTab.querySelector('span.italic')).not.toBeNull();
+
+    // Right-click menu exposes "Keep open", "Close to right", "Close others", and "Close all files".
+    fireEvent.contextMenu(previewTab);
+    const keepOpenItem = await screen.findByRole('menuitem', { name: t('focus.rightPane.menu.keepOpen') });
+    fireEvent.click(keepOpenItem);
+    expect(useFocusStore.getState().companionTabs.find((tab) => tab.id === 'file:/repo/b.ts')).toMatchObject({ preview: false });
+
+    // Close to the right from a.ts removes b.ts and c.ts while preserving changes and a.ts.
+    const aTab = screen.getByRole('tab', { name: 'a.ts' });
+    fireEvent.contextMenu(aTab);
+    fireEvent.click(await screen.findByRole('menuitem', { name: t('focus.rightPane.menu.closeToRight') }));
+    expect(useFocusStore.getState().companionTabs.map((tab) => tab.id)).toEqual([
+      FOCUS_CHANGES_TAB_ID,
+      'file:/repo/a.ts',
+    ]);
+
+    // Close all file tabs removes remaining file tab and falls back to Changes tab.
+    fireEvent.contextMenu(screen.getByRole('tab', { name: 'a.ts' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: t('focus.rightPane.menu.closeAllFiles') }));
+    expect(useFocusStore.getState().companionTabs.map((tab) => tab.id)).toEqual([FOCUS_CHANGES_TAB_ID]);
     expect(useFocusStore.getState().rightPaneTab).toBe('changes');
+  });
+
+  it('does not duplicate rightPaneTabOrder keys when replacing a preview tab while launcher is active', () => {
+    const store = useFocusStore.getState();
+    store.openFileTab('/repo/a.ts', 'a.ts', { preview: true });
+    store.openLauncherTab();
+    expect(useFocusStore.getState().rightPaneTab).toBe('launcher');
+
+    useFocusStore.getState().openFileTab('/repo/b.ts', 'b.ts', { preview: true });
+    const order = useFocusStore.getState().rightPaneTabOrder;
+    expect(order.filter((key) => key === 'file:/repo/b.ts')).toHaveLength(1);
+    expect(new Set(order).size).toBe(order.length);
+  });
+
+  it('reuses the preview tab DOM element in place when switching preview files', () => {
+    useFocusStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'project',
+      terminalOpen: true,
+      rightPaneTab: 'file',
+      rightPaneTabByLane: { project: 'file', terminal: 'terminal' },
+      companionTabs: [
+        { id: 'file:/repo/a.ts', kind: 'file', path: '/repo/a.ts', title: 'a.ts', preview: true },
+      ],
+      activeCompanionTabId: 'file:/repo/a.ts',
+      rightPaneTabOrder: ['file:/repo/a.ts'],
+    });
+
+    render(
+      <TooltipProvider>
+        <FocusTerminalHeader />
+      </TooltipProvider>,
+    );
+
+    const previewTabBefore = screen.getByRole('tab', { name: 'a.ts' });
+    act(() => {
+      useFocusStore.getState().openFileTab('/repo/b.ts', 'b.ts', { preview: true });
+    });
+    const previewTabAfter = screen.getByRole('tab', { name: 'b.ts' });
+    expect(previewTabAfter).toBe(previewTabBefore);
   });
 });

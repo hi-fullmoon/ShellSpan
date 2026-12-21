@@ -90,6 +90,7 @@ export interface AiComposerSeatProps extends ComposerHistoryProps {
   readonly executionSurfaceNotice?: React.ReactNode;
   readonly workspaceBar?: React.ReactNode;
   readonly statusNotices?: React.ReactNode;
+  readonly readOnlyDock?: React.ReactNode;
   readonly composerState?: AiComposerState;
   readonly inbox?: readonly AiInboxItem[];
   readonly taskSteps?: readonly AgentSessionPlanStep[];
@@ -174,6 +175,7 @@ export function AiComposerSeat({
   executionSurfaceNotice,
   workspaceBar,
   statusNotices,
+  readOnlyDock,
   composerState,
   inbox = [],
   taskSteps = [],
@@ -676,6 +678,7 @@ export function AiComposerSeat({
           onReorder={onReorderQueueLane}
         />}
       </div>
+      {!inputExpanded && readOnlyDock}
       {inputExpanded && (
         <div id={inputRegionId} ref={completionAnchor}
           className="ai-composer-input-anchor relative flex min-h-24 min-w-0 shrink flex-col">

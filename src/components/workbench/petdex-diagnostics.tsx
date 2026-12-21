@@ -52,7 +52,7 @@ export function PetdexDiagnostics({ snapshot, status, health }: {
   const messageStatusKey = `settings.experimental.petdex.messages.status.${messageUnavailable ? 'unavailable' : messageDiagnostic?.status ?? 'disabled'}` as const;
 
   return (
-    <section data-slot="petdex-diagnostics" className="flex min-w-0 flex-col">
+    <section data-settings-target="experimental-petdex-diagnostics" data-slot="petdex-diagnostics" className="flex min-w-0 flex-col">
       <Card size="sm" radius="compact" variant="outline" className="gap-0 py-0">
       <Collapsible open={open} onOpenChange={setOpen} className="flex min-w-0 flex-col">
         <CollapsibleTrigger

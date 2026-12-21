@@ -22,7 +22,8 @@
 
 [data-slot='resizable-handle']:focus-visible,
 [data-slot='split-pane-divider']:focus-visible,
-[data-slot='focus-divider']:focus-visible {
+[data-slot='focus-divider']:focus-visible,
+[data-slot='focus-sidebar-divider']:focus-visible {
   outline-offset: 0;
 }
 

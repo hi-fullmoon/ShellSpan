@@ -637,6 +637,7 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
     <div data-slot="network-diagnostics" className="flex min-w-0 flex-col gap-3">
       {/* 1. Local & Service Network Self-Check */}
       <SettingsGroup
+        targetId="network-self-check"
         title={t('settings.network.selfCheck.title')}
         action={(
           <div className="flex items-center gap-2">
@@ -754,6 +755,7 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
         )}
 
         <SettingRow
+          targetId="network-environment-egress-ip"
           label={t('settings.network.environment.egressIp')}
           description={t('settings.network.environment.egressIpDescription')}
         >
@@ -806,6 +808,7 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
         </SettingRow>
 
         <SettingRow
+          targetId="network-environment-proxy"
           label={t('settings.network.environment.proxy')}
           description={t('settings.network.environment.proxyDescription')}
         >
@@ -828,7 +831,10 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
           </div>
         </SettingRow>
 
-        <div className="flex min-w-0 flex-col gap-3 px-4 py-3">
+        <div
+          data-settings-target="network-environment-interfaces"
+          className="flex min-w-0 flex-col gap-3 px-4 py-3"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0 space-y-0.5">
               <div className="text-sm font-medium text-foreground">
@@ -892,6 +898,7 @@ export const NetworkDiagnosticsSection: React.FC<NetworkDiagnosticsSectionProps>
 
       {/* 3. Custom Target Diagnostics */}
       <SettingsGroup
+        targetId="network-probe"
         title={t('settings.network.probe.title')}
         action={(
           <Button

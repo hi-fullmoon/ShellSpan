@@ -21,14 +21,13 @@ import {
   EllipsisIcon,
   FolderIcon,
   FolderOpenIcon,
-  FolderPlusIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
   PlusIcon,
+  RotateCwIcon,
   SearchIcon,
   SlidersHorizontalIcon,
-  SparklesIcon,
   SquarePenIcon,
   SquareTerminalIcon,
   Trash2Icon,
@@ -73,6 +72,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { AiErrorNotice } from '@/components/ai/workspace/ai-error-notice';
 import { AiHeaderIconButton } from '@/components/ai/workspace/ai-header-icon-button';
 import type { AiSidebarBridge } from '@/components/ai/workspace/ai-workspace-controller';
+import { useConnectSession } from '@/hooks/useConnectSession';
 import { useI18n } from '@/hooks/useI18n';
 import { useToast } from '@/hooks/useToast';
 import type { AiSessionSummary } from '@/lib/ai/session-adapter';
@@ -82,6 +82,7 @@ import { invokePickLocalFolder, isTauriRuntime } from '@/lib/ipc/tauri';
 import { TrackpadSafePointerSensor } from '@/lib/trackpad-safe-pointer-sensor';
 import { cn } from '@/lib/utils';
 import { useFocusStore } from '@/stores/focusStore';
+import { useProfileStore } from '@/stores/profileStore';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import {
   normalizeWorkbenchRootPath,
@@ -94,6 +95,9 @@ import {
 type SessionStatusFilter = 'all' | 'active' | 'archived';
 
 const INITIAL_GROUP_SESSION_LIMIT = 5;
+const GROUP_SESSION_LOAD_STEP = 15;
+const INITIAL_RECENT_SESSION_LIMIT = 30;
+const RECENT_SESSION_LOAD_STEP = 30;
 const restrictToVerticalAxis: Modifier = ({ transform }) => ({ ...transform, x: 0 });
 const relativeTimeFormatterCache = new Map<string, Intl.RelativeTimeFormat>();
 
@@ -185,7 +189,7 @@ function readableTerminalScopeLabel(scopeKey: string, localLabel: string): strin
 const SIDEBAR_MENU_LABEL_CLASS = 'px-2 py-1 text-[11px]';
 const SIDEBAR_MENU_ITEM_CLASS = "px-2 py-1.5 text-xs leading-4 [&_svg:not([class*='size-'])]:size-3.5";
 const SIDEBAR_MENU_RADIO_ITEM_CLASS = "px-2 py-1.5 pr-8 text-xs leading-4 [&_svg:not([class*='size-'])]:size-3.5";
-const SIDEBAR_ROW_ICON_BTN_CLASS = 'inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground dark:hover:bg-foreground/15 data-popup-open:bg-foreground/10 data-popup-open:text-foreground dark:data-popup-open:bg-foreground/15';
+const SIDEBAR_ROW_ICON_BTN_CLASS = 'inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-50 dark:hover:bg-foreground/15 data-popup-open:bg-foreground/10 data-popup-open:text-foreground dark:data-popup-open:bg-foreground/15';
 
 type SessionSubtitleKind = 'general' | 'project' | 'terminal';
 
@@ -280,8 +284,7 @@ function SidebarSessionRow({
           </span>
           {subtitle && (
             <span className="inline-flex min-w-0 items-center gap-1 text-[10px] leading-3.5 text-muted-foreground">
-              {subtitleKind === 'general' && <SparklesIcon className="size-2.5 shrink-0" aria-hidden="true" />}
-              {subtitleKind === 'project' && <FolderIcon className="size-2.5 shrink-0" aria-hidden="true" />}
+              {(subtitleKind === 'general' || subtitleKind === 'project') && <FolderIcon className="size-2.5 shrink-0" aria-hidden="true" />}
               {subtitleKind === 'terminal' && <SquareTerminalIcon className="size-2.5 shrink-0" aria-hidden="true" />}
               <span className="min-w-0 truncate">{subtitle}</span>
             </span>
@@ -460,7 +463,7 @@ function SortableProjectGroup({
     >
       <div
         className={cn(
-          'focus-sidebar-folder-row flex h-8 min-w-0 items-center rounded-lg pr-1 transition-colors hover:bg-accent focus-within:bg-accent has-[[data-popup-open]]:bg-accent',
+          'focus-sidebar-folder-row flex h-7 min-w-0 items-center rounded-lg pr-1 transition-colors hover:bg-accent focus-within:bg-accent has-[[data-popup-open]]:bg-accent',
           isSelectedDraft
             ? 'bg-app-tab-active text-app-tab-accent'
             : hasHiddenActiveSession && 'bg-app-tab-active/60 text-app-tab-accent',
@@ -626,13 +629,23 @@ export function FocusSidebar({
   const [generalRenameOpen, setGeneralRenameOpen] = useState(false);
   const [generalRenameValue, setGeneralRenameValue] = useState('');
   const [collapsedTerminals, setCollapsedTerminals] = useState<Readonly<Record<string, boolean>>>({});
-  const [expandedLimits, setExpandedLimits] = useState<Readonly<Record<string, boolean>>>({});
+  const [expandedLimits, setExpandedLimits] = useState<Readonly<Record<string, number>>>({});
+  const [recentLimit, setRecentLimit] = useState(INITIAL_RECENT_SESSION_LIMIT);
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [pickingFolder, setPickingFolder] = useState(false);
 
   const [archiveTarget, setArchiveTarget] = useState<PendingSessionAction | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PendingSessionAction | null>(null);
   const [removeProjectTarget, setRemoveProjectTarget] = useState<{ readonly path: string; readonly name: string } | null>(null);
+  const { connect, openLocal } = useConnectSession();
+  const profiles = useProfileStore((state) => state.profiles);
+  const [pendingOfflineRecovery, setPendingOfflineRecovery] = useState<{
+    readonly groupKey: string;
+    readonly scopeKey: string;
+    readonly attemptId: string | null;
+    readonly settled: boolean;
+    readonly knownSessionIds: ReadonlySet<string>;
+  } | null>(null);
   const [renameTarget, setRenameTarget] = useState<PendingSessionAction | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [submittedTitle, setSubmittedTitle] = useState<string | null>(null);
@@ -835,6 +848,7 @@ export function FocusSidebar({
       return {
         kind: 'live' as const,
         key: `live:${terminal.sessionId}`,
+        scopeKey: terminalLoginScopeKey(terminal),
         terminalId: terminal.sessionId,
         label: terminal.title,
         detail,
@@ -859,6 +873,7 @@ export function FocusSidebar({
       return {
         kind: 'offline' as const,
         key: `offline:${entry.key}`,
+        scopeKey: entry.key,
         terminalId: null,
         label: entry.label,
         detail: readableDetail,
@@ -998,6 +1013,102 @@ export function FocusSidebar({
     terminalBridge?.openSession(summary);
   };
 
+  useEffect(() => {
+    if (!pendingOfflineRecovery) return;
+    const candidate = (pendingOfflineRecovery.attemptId
+      ? terminals.find(
+          (item) => (
+            item.sessionId === pendingOfflineRecovery.attemptId
+            || item.replacesSessionId === pendingOfflineRecovery.attemptId
+          ) && !item.ptyInfo?.sandboxBinding,
+        )
+      : undefined)
+      ?? terminals.find(
+        (item) => !pendingOfflineRecovery.knownSessionIds.has(item.sessionId)
+          && !item.ptyInfo?.sandboxBinding
+          && terminalLoginScopeKey(item) === pendingOfflineRecovery.scopeKey,
+      );
+    if (candidate) {
+      if (candidate.status === 'connected') {
+        const targetScopeKey = pendingOfflineRecovery.scopeKey;
+        setPendingOfflineRecovery(null);
+        const focus = useFocusStore.getState();
+        const activeSummary = activeTerminalSessionId
+          ? terminalSessions.find((item) => item.id === activeTerminalSessionId)
+          : undefined;
+        if (
+          focus.enabled
+          && focus.activeLane === 'terminal'
+          && (!focus.targetSessionId
+            || !terminals.some((item) => item.sessionId === focus.targetSessionId && item.status === 'connected')
+            || activeSummary?.scopeKey === targetScopeKey)
+        ) {
+          focus.alignTargetForSession(candidate.sessionId);
+        }
+        return;
+      }
+      if (candidate.status === 'error' || candidate.status === 'disconnected') {
+        setPendingOfflineRecovery(null);
+      }
+      return;
+    }
+    if (pendingOfflineRecovery.settled) {
+      setPendingOfflineRecovery(null);
+    }
+  }, [activeTerminalSessionId, pendingOfflineRecovery, terminalSessions, terminals]);
+
+  const handleRecoverOfflineTerminal = (groupKey: string, scopeKey: string): void => {
+    if (pendingOfflineRecovery?.groupKey === groupKey) return;
+    if (scopeKey === 'terminal-login:local') {
+      const knownSessionIds = new Set(useTerminalStore.getState().sessions.map((item) => item.sessionId));
+      setPendingOfflineRecovery({
+        groupKey,
+        scopeKey,
+        attemptId: null,
+        settled: false,
+        knownSessionIds,
+      });
+      void openLocal(undefined, {
+        onAttemptStarted: (attemptId) => {
+          setPendingOfflineRecovery((current) => (
+            current && current.groupKey === groupKey ? { ...current, attemptId } : current
+          ));
+        },
+      }).finally(() => {
+        setPendingOfflineRecovery((current) => (
+          current && current.groupKey === groupKey ? { ...current, settled: true } : current
+        ));
+      });
+      return;
+    }
+    const matchedProfile = profiles.find((candidate) => terminalLoginScopeKey(candidate) === scopeKey);
+    if (matchedProfile) {
+      const knownSessionIds = new Set(useTerminalStore.getState().sessions.map((item) => item.sessionId));
+      setPendingOfflineRecovery({
+        groupKey,
+        scopeKey,
+        attemptId: null,
+        settled: false,
+        knownSessionIds,
+      });
+      void connect(matchedProfile, {
+        onAttemptStarted: (attemptId) => {
+          setPendingOfflineRecovery((current) => (
+            current && current.groupKey === groupKey ? { ...current, attemptId } : current
+          ));
+        },
+      }).finally(() => {
+        setPendingOfflineRecovery((current) => (
+          current && current.groupKey === groupKey ? { ...current, settled: true } : current
+        ));
+      });
+      return;
+    }
+    document.dispatchEvent(new CustomEvent('shellspan:new-terminal-tab', {
+      detail: { mode: 'open' },
+    }));
+  };
+
   const handleRefreshAll = (): void => {
     projectBridge?.refreshSessions();
     terminalBridge?.refreshSessions();
@@ -1026,33 +1137,38 @@ export function FocusSidebar({
 
   const isLoading = Boolean(projectBridge?.loading || terminalBridge?.loading);
   const sidebarError = projectBridge?.error || terminalBridge?.error || null;
-  const showInitialSkeleton = isLoading
-    && projectSessions.length === 0
-    && terminalSessions.length === 0
-    && projects.length === 0
-    && terminals.length === 0;
+  const projectReady = projectBridge !== null && (projectBridge.sessionsLoaded ?? !projectBridge.loading);
+  const terminalReady = terminalBridge !== null && (terminalBridge.sessionsLoaded ?? !terminalBridge.loading);
+  const showInitialSkeleton = !sidebarError && (!projectReady || !terminalReady);
   const hasActiveStatusFilter = statusFilter !== 'all';
   const activeFilterText = statusFilter === 'active'
     ? t('ai.workspace.sessions.filter.running')
     : statusFilter === 'archived'
       ? t('ai.workspace.sessions.filter.archived')
       : '';
+  const showProjectsSection = projectGroups.general.visible
+    || projectGroups.projects.length > 0
+    || (!normalizedQuery && !hasActiveStatusFilter);
   const hasAnyGroupedMatch = projectGroups.general.visible
     || projectGroups.projects.length > 0
     || terminalGroups.length > 0;
   const isGroupedFilteredEmpty = (normalizedQuery.length > 0 || hasActiveStatusFilter) && !hasAnyGroupedMatch;
+  const resetGroupLimit = (groupKey: string): void => {
+    setExpandedLimits((prev) => {
+      if (!(groupKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[groupKey];
+      return next;
+    });
+  };
+
   const hasHiddenActiveInGroup = (
-    groupKey: string,
     sessions: readonly AiSessionSummary[],
     activeSessionId: string | null,
     collapsed: boolean,
   ): boolean => {
-    if (!activeSessionId) return false;
-    const index = sessions.findIndex((summary) => summary.id === activeSessionId);
-    if (index < 0) return false;
-    if (collapsed) return true;
-    const expandedAll = Boolean(expandedLimits[groupKey]) || normalizedQuery.length > 0;
-    return !expandedAll && index >= INITIAL_GROUP_SESSION_LIMIT;
+    if (!collapsed || !activeSessionId) return false;
+    return sessions.some((summary) => summary.id === activeSessionId);
   };
 
   const renderGroupSessions = (
@@ -1062,9 +1178,24 @@ export function FocusSidebar({
     terminalId: string | null = null,
   ): React.ReactNode => {
     if (sessions.length === 0) return null;
-    const expandedAll = Boolean(expandedLimits[groupKey]) || normalizedQuery.length > 0;
-    const shown = expandedAll ? sessions : sessions.slice(0, INITIAL_GROUP_SESSION_LIMIT);
-    const hiddenCount = sessions.length - shown.length;
+    const visibleLimit = normalizedQuery.length > 0
+      ? sessions.length
+      : (expandedLimits[groupKey] ?? INITIAL_GROUP_SESSION_LIMIT);
+    const activeSessionId = lane === 'project' ? activeProjectSessionId : activeTerminalSessionId;
+    const baseShown = sessions.slice(0, visibleLimit);
+    const activeOutOfSlice = activeSessionId
+      && !baseShown.some((summary) => summary.id === activeSessionId)
+      ? sessions.find((summary) => summary.id === activeSessionId)
+      : undefined;
+    const shown = activeOutOfSlice ? [...baseShown, activeOutOfSlice] : baseShown;
+    const hiddenSessions = activeOutOfSlice
+      ? sessions.slice(visibleLimit).filter((summary) => summary.id !== activeOutOfSlice.id)
+      : sessions.slice(visibleLimit);
+    const hiddenCount = hiddenSessions.length;
+    const hiddenActivity = hiddenCount > 0 ? countActiveSessions(hiddenSessions) : { waiting: 0, running: 0 };
+    const canShowLess = normalizedQuery.length === 0
+      && visibleLimit > INITIAL_GROUP_SESSION_LIMIT
+      && sessions.length > INITIAL_GROUP_SESSION_LIMIT;
     const bridge = lane === 'terminal' ? terminalBridge : projectBridge;
 
     return (
@@ -1073,9 +1204,7 @@ export function FocusSidebar({
           <SidebarSessionRow
             key={`${lane}:${summary.id}`}
             summary={summary}
-            selected={lane === 'project'
-              ? summary.id === activeProjectSessionId
-              : summary.id === activeTerminalSessionId}
+            selected={summary.id === activeSessionId}
             busy={Boolean(
               bridge?.archivingId === summary.id
               || bridge?.deletingId === summary.id
@@ -1096,14 +1225,59 @@ export function FocusSidebar({
             onDelete={() => setDeleteTarget({ lane, summary })}
           />
         ))}
-        {hiddenCount > 0 && (
-          <button
-            type="button"
-            onClick={() => setExpandedLimits((prev) => ({ ...prev, [groupKey]: true }))}
-            className="ml-[34px] px-2 py-1 text-left text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+        {(hiddenCount > 0 || canShowLess) && (
+          <div
+            data-slot="focus-sidebar-group-overflow"
+            className="ml-4 flex h-7 min-w-0 items-center gap-1 pr-1"
           >
-            {t('focus.sidebar.showMoreSessions', { count: hiddenCount })}
-          </button>
+            {hiddenCount > 0 ? (
+              <>
+                <button
+                  type="button"
+                  data-slot="focus-sidebar-show-more"
+                  onClick={() => setExpandedLimits((prev) => ({
+                    ...prev,
+                    [groupKey]: Math.min(
+                      sessions.length,
+                      (prev[groupKey] ?? INITIAL_GROUP_SESSION_LIMIT) + GROUP_SESSION_LOAD_STEP,
+                    ),
+                  }))}
+                  className="flex h-full min-w-0 flex-1 items-center rounded-lg pr-2 pl-[26px] text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  <span className="min-w-0 truncate">
+                    {t('focus.sidebar.showMoreSessions', { count: hiddenCount })}
+                  </span>
+                </button>
+                <GroupActivityIndicator
+                  waiting={hiddenActivity.waiting}
+                  running={hiddenActivity.running}
+                  waitingLabel={t('focus.sidebar.waitingBadge', { count: hiddenActivity.waiting })}
+                  runningLabel={t('focus.sidebar.runningBadge', { count: hiddenActivity.running })}
+                />
+              </>
+            ) : (
+              <button
+                type="button"
+                data-slot="focus-sidebar-show-less"
+                onClick={() => resetGroupLimit(groupKey)}
+                className="flex h-full min-w-0 flex-1 items-center rounded-lg pr-2 pl-[26px] text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                <span className="min-w-0 truncate">
+                  {t('focus.sidebar.showLessSessions')}
+                </span>
+              </button>
+            )}
+            {hiddenCount > 0 && canShowLess && (
+              <button
+                type="button"
+                data-slot="focus-sidebar-show-less"
+                onClick={() => resetGroupLimit(groupKey)}
+                className="inline-flex h-6 shrink-0 items-center rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+              >
+                {t('focus.sidebar.showLessSessions')}
+              </button>
+            )}
+          </div>
         )}
       </div>
     );
@@ -1115,10 +1289,53 @@ export function FocusSidebar({
       aria-label={t('focus.sidebar.title')}
       className="ai-panel-shell flex h-full min-h-0 min-w-0 flex-col bg-muted/35 text-foreground"
     >
-      <header className="flex h-10 min-h-10 shrink-0 items-center justify-between gap-1 border-b border-app-border/50 px-2.5">
-        <span className="truncate text-xs font-medium text-muted-foreground">
-          {t('focus.sidebar.title')}
-        </span>
+      <header className="flex h-10 min-h-10 shrink-0 items-center gap-1 border-b border-app-border/50 px-2">
+        <InputGroup
+          variant="transparent"
+          className="ai-session-search focus-sidebar-search h-7 min-w-0 flex-1 rounded-lg has-[>[data-align=inline-start]]:[&>input]:pl-1"
+        >
+          <InputGroupAddon className="py-0 pr-0 pl-2">
+            <SearchIcon
+              className="size-3.5 text-muted-foreground/75 transition-colors group-focus-within/input-group:text-muted-foreground"
+              aria-hidden="true"
+            />
+          </InputGroupAddon>
+          <InputGroupInput
+            className="focus-sidebar-search-input h-full min-w-0 py-0 pr-2 pl-1 text-xs placeholder:text-muted-foreground/70"
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && query.length > 0) {
+                event.preventDefault();
+                setQuery('');
+              }
+            }}
+            aria-label={t('focus.sidebar.searchPlaceholder')}
+            placeholder={t('focus.sidebar.searchPlaceholder')}
+          />
+          {query.length > 0 && (
+            <InputGroupAddon align="inline-end" className="py-0 pr-1 pl-0">
+              <Tooltip>
+                <TooltipTrigger
+                  render={(
+                    <button
+                      type="button"
+                      data-slot="focus-sidebar-search-clear"
+                      aria-label={t('focus.sidebar.clearSearch')}
+                      onClick={() => setQuery('')}
+                      className="inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+                    />
+                  )}
+                >
+                  <XIcon className="size-3" />
+                </TooltipTrigger>
+                <TooltipContent>{t('focus.sidebar.clearSearch')}</TooltipContent>
+              </Tooltip>
+            </InputGroupAddon>
+          )}
+        </InputGroup>
+
         <div className="flex shrink-0 items-center gap-0.5">
           <Tooltip>
             <TooltipTrigger
@@ -1134,23 +1351,6 @@ export function FocusSidebar({
               <SquarePenIcon data-icon="inline-start" />
             </TooltipTrigger>
             <TooltipContent>{t('focus.sidebar.newGeneralSession')}</TooltipContent>
-          </Tooltip>
-
-          <Tooltip>
-            <TooltipTrigger
-              render={(
-                <AiHeaderIconButton
-                  type="button"
-                  data-slot="focus-add-project"
-                  disabled={!folderPickerAvailable || pickingFolder}
-                  aria-label={t('focus.sidebar.addProject')}
-                  onClick={() => void handleAddProject()}
-                />
-              )}
-            >
-              <FolderPlusIcon data-icon="inline-start" />
-            </TooltipTrigger>
-            <TooltipContent>{t('focus.sidebar.addProject')}</TooltipContent>
           </Tooltip>
 
           <DropdownMenu open={filterMenuOpen} onOpenChange={setFilterMenuOpen}>
@@ -1261,50 +1461,11 @@ export function FocusSidebar({
         </div>
       </header>
 
-      <div className="shrink-0 px-2 pt-2 pb-1.5">
-        <InputGroup className="ai-session-search h-[30px]">
-          <InputGroupAddon className="pl-2">
-            <SearchIcon className="size-3.5" aria-hidden="true" />
-          </InputGroupAddon>
-          <InputGroupInput
-            className="focus-sidebar-search-input h-7 min-w-0 pr-2 pl-1"
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape' && query.length > 0) {
-                event.preventDefault();
-                setQuery('');
-              }
-            }}
-            aria-label={t('focus.sidebar.searchPlaceholder')}
-            placeholder={t('focus.sidebar.searchPlaceholder')}
-          />
-          {query.length > 0 && (
-            <InputGroupAddon align="inline-end" className="pr-1">
-              <Tooltip>
-                <TooltipTrigger
-                  render={(
-                    <button
-                      type="button"
-                      data-slot="focus-sidebar-search-clear"
-                      aria-label={t('focus.sidebar.clearSearch')}
-                      onClick={() => setQuery('')}
-                      className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
-                    />
-                  )}
-                >
-                  <XIcon className="size-3" />
-                </TooltipTrigger>
-                <TooltipContent>{t('focus.sidebar.clearSearch')}</TooltipContent>
-              </Tooltip>
-            </InputGroupAddon>
-          )}
-        </InputGroup>
-        {hasActiveStatusFilter && (
+      {hasActiveStatusFilter && (
+        <div className="shrink-0 px-2 pt-1.5">
           <div
             data-slot="focus-sidebar-active-filter"
-            className="mt-1.5 flex items-center justify-between gap-1 rounded-md bg-primary/8 px-2 py-1 text-[11px] text-foreground"
+            className="flex items-center justify-between gap-1 rounded-md bg-primary/8 px-2 py-1 text-[11px] text-foreground"
           >
             <span className="truncate font-medium">
               {t('focus.sidebar.activeFilterLabel', { filter: activeFilterText })}
@@ -1317,20 +1478,20 @@ export function FocusSidebar({
               {t('focus.sidebar.clearFilter')}
             </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {sidebarError && (
         <AiErrorNotice
           title={t('ai.workspace.recovery.title')}
-          className="mx-2 mb-1.5 w-auto shrink-0"
+          className="mx-2 mt-1.5 w-auto shrink-0"
         >
           {sidebarError}
         </AiErrorNotice>
       )}
 
       <ScrollArea className="ai-session-browser-scroll min-h-0 min-w-0 flex-1">
-        <ScrollAreaContent className="flex min-h-full flex-col gap-1 px-2 pb-3" style={{ minWidth: 0 }}>
+        <ScrollAreaContent className="flex min-h-full flex-col gap-1 px-2 pt-2 pb-3" style={{ minWidth: 0 }}>
           {showInitialSkeleton ? (
             <FocusSidebarLoading label={t('common.loading')} />
           ) : viewMode === 'recent' ? (
@@ -1343,42 +1504,105 @@ export function FocusSidebar({
                       ? t('focus.sidebar.emptyFiltered')
                       : t('ai.workspace.sessions.emptyTitle')}
                 </p>
-              ) : recentFlatSessions.map(({ lane, subtitleKind, summary, subtitle }) => {
-                const bridge = lane === 'terminal' ? terminalBridge : projectBridge;
-                const matchedTerminal = lane === 'terminal'
-                  ? matchTerminalForSession(summary, terminals.filter((item) => item.status === 'connected'))
-                  : undefined;
+              ) : (() => {
+                const effectiveRecentLimit = normalizedQuery.length > 0
+                  ? recentFlatSessions.length
+                  : recentLimit;
+                const baseRecent = recentFlatSessions.slice(0, effectiveRecentLimit);
+                const activeRecentOutOfSlice = recentFlatSessions.slice(effectiveRecentLimit).find((item) => (
+                  item.lane === 'project'
+                    ? item.summary.id === activeProjectSessionId
+                    : item.summary.id === activeTerminalSessionId
+                ));
+                const shownRecent = activeRecentOutOfSlice ? [...baseRecent, activeRecentOutOfSlice] : baseRecent;
+                const hiddenRecentCount = recentFlatSessions.length - shownRecent.length;
+                const canShowLessRecent = normalizedQuery.length === 0
+                  && effectiveRecentLimit > INITIAL_RECENT_SESSION_LIMIT
+                  && recentFlatSessions.length > INITIAL_RECENT_SESSION_LIMIT;
                 return (
-                  <SidebarSessionRow
-                    key={`${lane}:${summary.id}`}
-                    summary={summary}
-                    subtitle={subtitle}
-                    subtitleKind={subtitleKind}
-                    indented={false}
-                    selected={lane === 'project'
-                      ? summary.id === activeProjectSessionId
-                      : summary.id === activeTerminalSessionId}
-                    busy={Boolean(
-                      bridge?.archivingId === summary.id
-                      || bridge?.deletingId === summary.id
-                      || bridge?.renamingId === summary.id,
+                  <>
+                    {shownRecent.map(({ lane, subtitleKind, summary, subtitle }) => {
+                      const bridge = lane === 'terminal' ? terminalBridge : projectBridge;
+                      const matchedTerminal = lane === 'terminal'
+                        ? matchTerminalForSession(summary, terminals.filter((item) => item.status === 'connected'))
+                        : undefined;
+                      return (
+                        <SidebarSessionRow
+                          key={`${lane}:${summary.id}`}
+                          summary={summary}
+                          subtitle={subtitle}
+                          subtitleKind={subtitleKind}
+                          indented={false}
+                          selected={lane === 'project'
+                            ? summary.id === activeProjectSessionId
+                            : summary.id === activeTerminalSessionId}
+                          busy={Boolean(
+                            bridge?.archivingId === summary.id
+                            || bridge?.deletingId === summary.id
+                            || bridge?.renamingId === summary.id,
+                          )}
+                          locale={locale}
+                          onOpen={() => (
+                            lane === 'project'
+                              ? handleOpenProjectSession(summary)
+                              : handleOpenTerminalSession(summary, matchedTerminal?.sessionId ?? null)
+                          )}
+                          onRename={() => {
+                            setRenameTarget({ lane, summary });
+                            setRenameValue(summary.title);
+                            setSubmittedTitle(null);
+                          }}
+                          onArchive={() => setArchiveTarget({ lane, summary })}
+                          onDelete={() => setDeleteTarget({ lane, summary })}
+                        />
+                      );
+                    })}
+                    {(hiddenRecentCount > 0 || canShowLessRecent) && (
+                      <div
+                        data-slot="focus-sidebar-recent-overflow"
+                        className="flex h-7 min-w-0 items-center gap-1 pr-1"
+                      >
+                        {hiddenRecentCount > 0 ? (
+                          <button
+                            type="button"
+                            data-slot="focus-sidebar-show-more"
+                            onClick={() => setRecentLimit((current) => Math.min(
+                              recentFlatSessions.length,
+                              current + RECENT_SESSION_LOAD_STEP,
+                            ))}
+                            className="flex h-full min-w-0 flex-1 items-center rounded-lg pr-2 pl-6 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                          >
+                            <span className="min-w-0 truncate">
+                              {t('focus.sidebar.showMoreSessions', { count: hiddenRecentCount })}
+                            </span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            data-slot="focus-sidebar-show-less"
+                            onClick={() => setRecentLimit(INITIAL_RECENT_SESSION_LIMIT)}
+                            className="flex h-full min-w-0 flex-1 items-center rounded-lg pr-2 pl-6 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                          >
+                            <span className="min-w-0 truncate">
+                              {t('focus.sidebar.showLessSessions')}
+                            </span>
+                          </button>
+                        )}
+                        {hiddenRecentCount > 0 && canShowLessRecent && (
+                          <button
+                            type="button"
+                            data-slot="focus-sidebar-show-less"
+                            onClick={() => setRecentLimit(INITIAL_RECENT_SESSION_LIMIT)}
+                            className="inline-flex h-6 shrink-0 items-center rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+                          >
+                            {t('focus.sidebar.showLessSessions')}
+                          </button>
+                        )}
+                      </div>
                     )}
-                    locale={locale}
-                    onOpen={() => (
-                      lane === 'project'
-                        ? handleOpenProjectSession(summary)
-                        : handleOpenTerminalSession(summary, matchedTerminal?.sessionId ?? null)
-                    )}
-                    onRename={() => {
-                      setRenameTarget({ lane, summary });
-                      setRenameValue(summary.title);
-                      setSubmittedTitle(null);
-                    }}
-                    onArchive={() => setArchiveTarget({ lane, summary })}
-                    onDelete={() => setDeleteTarget({ lane, summary })}
-                  />
+                  </>
                 );
-              })}
+              })()}
             </div>
           ) : isGroupedFilteredEmpty ? (
             <div
@@ -1401,127 +1625,154 @@ export function FocusSidebar({
             </div>
           ) : (
             <>
-              {/* General / Ungrouped sessions (shown on demand) */}
-              {projectGroups.general.visible && (() => {
-                const generalHasSessions = projectGroups.general.sessions.length > 0;
-                const effectiveGeneralCollapsed = (normalizedQuery.length > 0 || hasActiveStatusFilter)
-                  ? false
-                  : generalCollapsed;
-                const generalHiddenActive = hasHiddenActiveInGroup(
-                  'general',
-                  projectGroups.general.sessions,
-                  activeProjectSessionId,
-                  effectiveGeneralCollapsed,
-                );
-                const generalHighlighted = generalSelectedDraft || generalHiddenActive;
-                const generalIconTone = generalHighlighted ? 'text-app-tab-accent/80' : 'text-muted-foreground';
-                return (
-                  <div
-                    className="flex min-w-0 flex-col"
-                    data-slot="focus-general-group"
-                    data-has-active-session={generalHiddenActive || undefined}
-                  >
-                    <div
-                      className={cn(
-                        'focus-sidebar-folder-row flex h-8 min-w-0 items-center rounded-lg pr-1 transition-colors hover:bg-accent focus-within:bg-accent has-[[data-popup-open]]:bg-accent',
-                        generalSelectedDraft
-                          ? 'bg-app-tab-active text-app-tab-accent'
-                          : generalHiddenActive && 'bg-app-tab-active/60 text-app-tab-accent',
-                      )}
-                    >
-                      <button
-                        type="button"
-                        aria-expanded={generalHasSessions ? !effectiveGeneralCollapsed : undefined}
-                        onClick={() => {
-                          if (!generalHasSessions) {
-                            handleNewGeneralSession();
-                          } else {
-                            setGeneralCollapsed((current) => !current);
-                          }
-                        }}
-                        className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden pl-1.5 text-left text-[13px] font-medium"
-                      >
-                        {generalHasSessions ? (
-                          effectiveGeneralCollapsed
-                            ? <ChevronRightIcon className={cn('size-3.5 shrink-0', generalIconTone)} aria-hidden="true" />
-                            : <ChevronDownIcon className={cn('size-3.5 shrink-0', generalIconTone)} aria-hidden="true" />
-                        ) : (
-                          <span className="size-3.5 shrink-0" aria-hidden="true" />
-                        )}
-                        <SparklesIcon className={cn('size-3.5 shrink-0', generalIconTone)} aria-hidden="true" />
-                        <span className="min-w-0 flex-1 truncate">{generalGroupLabel}</span>
-                      </button>
-                      {effectiveGeneralCollapsed && (
-                        <GroupActivityIndicator
-                          waiting={projectGroups.general.waitingCount}
-                          running={projectGroups.general.runningCount}
-                          waitingLabel={t('focus.sidebar.waitingBadge', { count: projectGroups.general.waitingCount })}
-                          runningLabel={t('focus.sidebar.runningBadge', { count: projectGroups.general.runningCount })}
-                        />
-                      )}
-                      <div className="focus-sidebar-folder-actions flex shrink-0 items-center">
-                        <DropdownMenu>
-                          <Tooltip>
-                            <TooltipTrigger
-                              render={(
-                                <DropdownMenuTrigger
-                                  render={(
-                                    <button
-                                      type="button"
-                                      data-slot="focus-general-actions"
-                                      aria-label={t('focus.sidebar.generalActions', { name: generalGroupLabel })}
-                                      className={SIDEBAR_ROW_ICON_BTN_CLASS}
-                                    />
-                                  )}
-                                />
-                              )}
-                            >
-                              <EllipsisIcon className="size-3.5" />
-                            </TooltipTrigger>
-                            <TooltipContent>{t('focus.sidebar.generalActions', { name: generalGroupLabel })}</TooltipContent>
-                          </Tooltip>
-                          <DropdownMenuContent align="end" className="w-max max-w-(--available-width)">
-                            <DropdownMenuGroup>
-                              <DropdownMenuItem
-                                className={SIDEBAR_MENU_ITEM_CLASS}
-                                onClick={handleOpenGeneralRename}
-                              >
-                                <PencilIcon className="opacity-65" />
-                                {t('focus.sidebar.renameGeneral')}
-                              </DropdownMenuItem>
-                            </DropdownMenuGroup>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-
-                        <Tooltip>
-                          <TooltipTrigger
-                            render={(
-                              <button
-                                type="button"
-                                data-slot="focus-general-new-session"
-                                aria-label={t('focus.sidebar.newGeneralSession')}
-                                onClick={handleNewGeneralSession}
-                                className={SIDEBAR_ROW_ICON_BTN_CLASS}
-                              />
-                            )}
-                          >
-                            <PlusIcon className="size-3.5" />
-                          </TooltipTrigger>
-                          <TooltipContent>{t('focus.sidebar.newGeneralSession')}</TooltipContent>
-                        </Tooltip>
-                      </div>
-                    </div>
-                    {!effectiveGeneralCollapsed && renderGroupSessions('general', projectGroups.general.sessions, 'project')}
-                  </div>
-                );
-              })()}
-
-              {/* Local Projects */}
-              {(projectGroups.projects.length > 0 || (!normalizedQuery && !hasActiveStatusFilter)) && (
+              {/* Projects (General / Ungrouped + Local Projects) */}
+              {showProjectsSection && (
                 <div
-                  className="flex min-w-0 flex-col gap-1"
+                  className="flex min-w-0 flex-col gap-0.5"
                   data-slot="focus-projects-section"
                 >
+                  <div className="flex h-7 items-center justify-between pr-1 pl-1.5">
+                    <span className="truncate text-[11px] font-medium text-muted-foreground">
+                      {t('focus.sidebar.projectsTitle')}
+                    </span>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={(
+                          <button
+                            type="button"
+                            data-slot="focus-add-project"
+                            disabled={!folderPickerAvailable || pickingFolder}
+                            aria-label={t('focus.sidebar.addProject')}
+                            onClick={() => void handleAddProject()}
+                            className={SIDEBAR_ROW_ICON_BTN_CLASS}
+                          />
+                        )}
+                      >
+                        <PlusIcon className="size-3.5" />
+                      </TooltipTrigger>
+                      <TooltipContent>{t('focus.sidebar.addProject')}</TooltipContent>
+                    </Tooltip>
+                  </div>
+
+                  {/* General / Ungrouped sessions (shown on demand) */}
+                  {projectGroups.general.visible && (() => {
+                    const generalHasSessions = projectGroups.general.sessions.length > 0;
+                    const effectiveGeneralCollapsed = (normalizedQuery.length > 0 || hasActiveStatusFilter)
+                      ? false
+                      : generalCollapsed;
+                    const generalHiddenActive = hasHiddenActiveInGroup(
+                      projectGroups.general.sessions,
+                      activeProjectSessionId,
+                      effectiveGeneralCollapsed,
+                    );
+                    const generalVisuallyExpanded = generalHasSessions && !effectiveGeneralCollapsed;
+                    const generalHighlighted = generalSelectedDraft || generalHiddenActive;
+                    const generalIconTone = generalHighlighted ? 'text-app-tab-accent/80' : 'text-muted-foreground';
+                    return (
+                      <div
+                        className="flex min-w-0 flex-col"
+                        data-slot="focus-general-group"
+                        data-has-active-session={generalHiddenActive || undefined}
+                      >
+                        <div
+                          className={cn(
+                            'focus-sidebar-folder-row flex h-7 min-w-0 items-center rounded-lg pr-1 transition-colors hover:bg-accent focus-within:bg-accent has-[[data-popup-open]]:bg-accent',
+                            generalSelectedDraft
+                              ? 'bg-app-tab-active text-app-tab-accent'
+                              : generalHiddenActive && 'bg-app-tab-active/60 text-app-tab-accent',
+                          )}
+                        >
+                          <button
+                            type="button"
+                            aria-expanded={generalHasSessions ? !effectiveGeneralCollapsed : undefined}
+                            onClick={() => {
+                              if (!generalHasSessions) {
+                                handleNewGeneralSession();
+                              } else {
+                                if (!effectiveGeneralCollapsed) resetGroupLimit('general');
+                                setGeneralCollapsed((current) => !current);
+                              }
+                            }}
+                            className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden pl-1.5 text-left text-[13px] font-medium"
+                          >
+                            {generalHasSessions ? (
+                              effectiveGeneralCollapsed
+                                ? <ChevronRightIcon className={cn('size-3.5 shrink-0', generalIconTone)} aria-hidden="true" />
+                                : <ChevronDownIcon className={cn('size-3.5 shrink-0', generalIconTone)} aria-hidden="true" />
+                            ) : (
+                              <span className="size-3.5 shrink-0" aria-hidden="true" />
+                            )}
+                            {generalVisuallyExpanded
+                              ? <FolderOpenIcon data-slot="focus-general-folder-icon" data-state="expanded" className={cn('size-3.5 shrink-0', generalIconTone)} aria-hidden="true" />
+                              : <FolderIcon data-slot="focus-general-folder-icon" data-state="collapsed" className={cn('size-3.5 shrink-0', generalIconTone)} aria-hidden="true" />}
+                            <span className="min-w-0 flex-1 truncate">{generalGroupLabel}</span>
+                          </button>
+                          {effectiveGeneralCollapsed && (
+                            <GroupActivityIndicator
+                              waiting={projectGroups.general.waitingCount}
+                              running={projectGroups.general.runningCount}
+                              waitingLabel={t('focus.sidebar.waitingBadge', { count: projectGroups.general.waitingCount })}
+                              runningLabel={t('focus.sidebar.runningBadge', { count: projectGroups.general.runningCount })}
+                            />
+                          )}
+                          <div className="focus-sidebar-folder-actions flex shrink-0 items-center">
+                            <DropdownMenu>
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={(
+                                    <DropdownMenuTrigger
+                                      render={(
+                                        <button
+                                          type="button"
+                                          data-slot="focus-general-actions"
+                                          aria-label={t('focus.sidebar.generalActions', { name: generalGroupLabel })}
+                                          className={SIDEBAR_ROW_ICON_BTN_CLASS}
+                                        />
+                                      )}
+                                    />
+                                  )}
+                                >
+                                  <EllipsisIcon className="size-3.5" />
+                                </TooltipTrigger>
+                                <TooltipContent>{t('focus.sidebar.generalActions', { name: generalGroupLabel })}</TooltipContent>
+                              </Tooltip>
+                              <DropdownMenuContent align="end" className="w-max max-w-(--available-width)">
+                                <DropdownMenuGroup>
+                                  <DropdownMenuItem
+                                    className={SIDEBAR_MENU_ITEM_CLASS}
+                                    onClick={handleOpenGeneralRename}
+                                  >
+                                    <PencilIcon className="opacity-65" />
+                                    {t('focus.sidebar.renameGeneral')}
+                                  </DropdownMenuItem>
+                                </DropdownMenuGroup>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+
+                            <Tooltip>
+                              <TooltipTrigger
+                                render={(
+                                  <button
+                                    type="button"
+                                    data-slot="focus-general-new-session"
+                                    aria-label={t('focus.sidebar.newGeneralSession')}
+                                    onClick={handleNewGeneralSession}
+                                    className={SIDEBAR_ROW_ICON_BTN_CLASS}
+                                  />
+                                )}
+                              >
+                                <PlusIcon className="size-3.5" />
+                              </TooltipTrigger>
+                              <TooltipContent>{t('focus.sidebar.newGeneralSession')}</TooltipContent>
+                            </Tooltip>
+                          </div>
+                        </div>
+                        {!effectiveGeneralCollapsed && renderGroupSessions('general', projectGroups.general.sessions, 'project')}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Local Projects */}
                   {projectGroups.projects.length === 0 && !normalizedQuery && !hasActiveStatusFilter ? (
                     <div className="mt-1 flex flex-col items-start gap-2 rounded-lg border border-dashed border-app-border/70 px-2.5 py-2.5">
                       <p className="text-xs text-muted-foreground">
@@ -1537,7 +1788,7 @@ export function FocusSidebar({
                         {t('focus.sidebar.addProject')}
                       </Button>
                     </div>
-                  ) : (
+                  ) : projectGroups.projects.length > 0 ? (
                     <DndContext
                       sensors={projectSensors}
                       collisionDetection={closestCenter}
@@ -1550,7 +1801,6 @@ export function FocusSidebar({
                             && selectedRoot === group.path
                             && activeProjectSessionId === null;
                           const hasHiddenActive = hasHiddenActiveInGroup(
-                            `project:${group.path}`,
                             group.sessions,
                             activeProjectSessionId,
                             group.collapsed,
@@ -1575,6 +1825,7 @@ export function FocusSidebar({
                                   if (group.sessions.length === 0) {
                                     handleNewProjectSession(group.path);
                                   } else {
+                                    if (!group.collapsed) resetGroupLimit(`project:${group.path}`);
                                     toggleCollapseProject(group.path);
                                   }
                                 }}
@@ -1589,7 +1840,7 @@ export function FocusSidebar({
                         })}
                       </SortableContext>
                     </DndContext>
-                  )}
+                  ) : null}
                 </div>
               )}
 
@@ -1598,8 +1849,7 @@ export function FocusSidebar({
                 <div
                   className={cn(
                     'flex min-w-0 flex-col gap-0.5',
-                    (projectGroups.general.visible || projectGroups.projects.length > 0 || (!normalizedQuery && !hasActiveStatusFilter))
-                      && 'mt-2 border-t border-app-border/50 pt-2',
+                    showProjectsSection && 'mt-2 border-t border-app-border/50 pt-2',
                   )}
                   data-slot="focus-terminals-section"
                 >
@@ -1642,7 +1892,6 @@ export function FocusSidebar({
                       && focusTargetId === group.terminalId
                       && activeTerminalSessionId === null;
                     const hasHiddenActive = hasHiddenActiveInGroup(
-                      group.key,
                       group.sessions,
                       activeTerminalSessionId,
                       collapsed,
@@ -1665,7 +1914,7 @@ export function FocusSidebar({
                       >
                         <div
                           className={cn(
-                            'focus-sidebar-folder-row flex h-8 min-w-0 items-center rounded-lg pr-1 transition-colors hover:bg-accent focus-within:bg-accent',
+                            'focus-sidebar-folder-row flex h-7 min-w-0 items-center rounded-lg pr-1 transition-colors hover:bg-accent focus-within:bg-accent',
                             isCurrentTarget
                               ? 'bg-app-tab-active text-app-tab-accent'
                               : hasHiddenActive
@@ -1683,6 +1932,7 @@ export function FocusSidebar({
                                     if (!hasSessions && group.terminalId) {
                                       handleNewTerminalSession(group.terminalId);
                                     } else {
+                                      if (!collapsed) resetGroupLimit(group.key);
                                       setCollapsedTerminals((prev) => ({ ...prev, [group.key]: !collapsed }));
                                     }
                                   }}
@@ -1719,7 +1969,7 @@ export function FocusSidebar({
                             />
                           )}
 
-                          {group.terminalId && (
+                          {group.terminalId ? (
                             <div className="focus-sidebar-folder-actions flex shrink-0 items-center">
                               <Tooltip>
                                 <TooltipTrigger
@@ -1740,7 +1990,46 @@ export function FocusSidebar({
                                 </TooltipContent>
                               </Tooltip>
                             </div>
-                          )}
+                          ) : group.scopeKey ? (() => {
+                            const isLocalOffline = group.scopeKey === 'terminal-login:local';
+                            const hasSavedProfile = !isLocalOffline
+                              && profiles.some((candidate) => terminalLoginScopeKey(candidate) === group.scopeKey);
+                            const recovering = pendingOfflineRecovery?.groupKey === group.key;
+                            const recoverLabel = isLocalOffline
+                              ? t('focus.sidebar.reopenLocalTerminal')
+                              : hasSavedProfile
+                                ? t('focus.sidebar.reconnectTerminal', { name: group.label })
+                                : t('focus.sidebar.connectTerminal');
+                            return (
+                              <div
+                                className={cn(
+                                  'focus-sidebar-folder-actions flex shrink-0 items-center',
+                                  recovering && 'max-w-14 opacity-100',
+                                )}
+                              >
+                                <Tooltip>
+                                  <TooltipTrigger
+                                    render={(
+                                      <button
+                                        type="button"
+                                        data-slot="focus-terminal-reconnect"
+                                        disabled={recovering}
+                                        aria-busy={recovering || undefined}
+                                        aria-label={recoverLabel}
+                                        onClick={() => handleRecoverOfflineTerminal(group.key, group.scopeKey!)}
+                                        className={SIDEBAR_ROW_ICON_BTN_CLASS}
+                                      />
+                                    )}
+                                  >
+                                    {recovering
+                                      ? <Spinner className="size-3.5" aria-hidden="true" />
+                                      : <RotateCwIcon className="size-3.5" aria-hidden="true" />}
+                                  </TooltipTrigger>
+                                  <TooltipContent>{recoverLabel}</TooltipContent>
+                                </Tooltip>
+                              </div>
+                            );
+                          })() : null}
                         </div>
 
                         {!collapsed && renderGroupSessions(group.key, group.sessions, 'terminal', group.terminalId)}

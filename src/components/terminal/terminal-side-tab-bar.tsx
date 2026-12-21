@@ -129,6 +129,7 @@ export interface TerminalSideTabGroup {
 }
 
 export interface TerminalSideTabBarProps {
+  hiddenInFocus?: boolean;
   sessions: TerminalSession[];
   activeSessionId: string | null;
   groups: TerminalSideTabGroup[] | null;
@@ -723,6 +724,7 @@ function displayedPaneSessions(
 }
 
 export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
+  hiddenInFocus = false,
   sessions,
   activeSessionId,
   groups,
@@ -1184,12 +1186,14 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
     />
   );
 
-  const shouldHide = !groups
+  const shouldHide = hiddenInFocus || (
+    !groups
     && !focusEnabled
     && sessions.length === 1
     && sandboxSessions.length === 0
     && terminalHideSingleTabBar
-    && !sessions[0]?.pendingConnection;
+    && !sessions[0]?.pendingConnection
+  );
   if (shouldHide) return confirmDialog;
 
   const activeTab = sessions.find((session) => session.sessionId === activeSessionId);

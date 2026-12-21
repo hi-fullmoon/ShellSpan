@@ -20,7 +20,9 @@ import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { useAppStore } from '@/stores/appStore';
 import { useFocusStore } from '@/stores/focusStore';
 import { useLlmRoutesStore } from '@/stores/llmRoutesStore';
+import { useProfileStore } from '@/stores/profileStore';
 import { useTerminalStore } from '@/stores/terminalStore';
+import * as connectSessionModule from '@/hooks/useConnectSession';
 import { agentTerminalLeaseState } from '@/components/terminal/agent-terminal-lease-state';
 import { appendTerminalOutput, clearTerminalOutput } from '@/lib/terminal/terminal-output-buffer';
 import type { ResolvedModel } from '@/lib/ai/provider-contract';
@@ -3123,9 +3125,13 @@ describe('Queue mutation controller', () => {
     render(<AiWorkspaceController scope="terminal" adapter={agent} />);
 
     await waitFor(() => {
-      expect(screen.getByRole('status', { name: t('agent.availability.title') }))
-        .toHaveTextContent(t('ai.workspace.sessions.previousTerminalReadOnly'));
+      const dock = screen.getByRole('status', { name: t('agent.availability.title') });
+      expect(dock).toHaveTextContent(t('ai.workspace.sessions.recoveryTitleRemoteDisconnected'));
+      expect(dock).toHaveTextContent('other@other.example.test:22');
+      expect(dock).toHaveTextContent(t('ai.workspace.sessions.recoveryDescriptionNewConnection'));
     });
+    expect(screen.getByRole('button', { name: t('ai.workspace.sessions.actionNewConnection') })).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-workspace-composer')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: t('ai.workspace.status.reconnect') })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: t('ai.workspace.status.openSettings') })).not.toBeInTheDocument();
   });
@@ -4025,6 +4031,226 @@ describe('Queue mutation controller', () => {
     } finally {
       readSpy.mockRestore();
       commitSpy.mockRestore();
+    }
+  });
+
+  it('recovers an offline local historical session in Focus mode by opening a local terminal and aligning the target', async () => {
+    const user = userEvent.setup();
+    const openLocal = vi.fn(async (_profile, options?: { onAttemptStarted?: (id: string) => void }) => {
+      options?.onAttemptStarted?.('attempt-local-1');
+      act(() => {
+        useTerminalStore.setState({
+          activeSessionId: 'term-local-new',
+          sessions: [{
+            sessionId: 'term-local-new',
+            replacesSessionId: 'attempt-local-1',
+            title: 'zsh',
+            host: 'local',
+            port: 0,
+            username: 'tester',
+            status: 'connected',
+          }],
+        });
+      });
+    });
+    const connect = vi.fn(async () => {});
+    const connectSpy = vi.spyOn(connectSessionModule, 'useConnectSession').mockReturnValue({ connect, openLocal });
+    let unmountSurface: (() => void) | undefined;
+
+    try {
+      useTerminalStore.setState({ sessions: [], activeSessionId: null });
+      useFocusStore.setState({
+        enabled: true,
+        hasOpened: true,
+        activeLane: 'terminal',
+        hasExplicitLane: true,
+        targetSessionId: null,
+        conversationSessionId: 'focus-agent-local-old',
+      });
+      const base = runningAgentView('focus-agent-local-old', 'term-local-old');
+      const localHistory: AiSessionView = {
+        ...base,
+        status: 'idle',
+        summary: {
+          ...base.summary,
+          status: 'idle',
+          scopeKey: 'terminal-login:local',
+          targetLabel: 'zsh',
+        },
+        snapshot: {
+          kind: 'agent',
+          value: {
+            ...base.snapshot.value,
+            status: 'idle',
+            ended: true,
+            header: {
+              ...base.snapshot.value.header,
+              executionSurface: 'boundTerminal',
+              target: {
+                kind: 'local',
+                targetId: 'terminal-term-local-old',
+                sessionId: 'term-local-old',
+                label: 'zsh',
+              },
+            },
+          },
+        },
+      };
+      const agent = adapter({
+        list: vi.fn(async () => ({ sessions: [localHistory.summary] })),
+        open: vi.fn(async () => localHistory),
+      });
+      let sidebarBridge: { openSession: (summary: AiSessionView['summary']) => void } | undefined;
+
+      const rendered = render(
+        <AiWorkspaceController
+          scope="terminal"
+          focusMode
+          active
+          adapter={agent}
+          onSidebarBridge={(bridge) => { sidebarBridge = bridge; }}
+        />,
+      );
+      unmountSurface = rendered.unmount;
+      await waitFor(() => expect(sidebarBridge).toBeDefined());
+      act(() => sidebarBridge!.openSession(localHistory.summary));
+
+      const dock = await screen.findByRole('status', { name: t('agent.availability.title') });
+      expect(dock).toHaveTextContent(t('ai.workspace.sessions.recoveryTitleLocalClosed'));
+      expect(dock).toHaveTextContent('zsh');
+      expect(dock).toHaveTextContent(t('ai.workspace.sessions.recoveryDescriptionLocalClosed'));
+      expect(screen.queryByTestId('ai-workspace-composer')).toBeNull();
+
+      await user.click(screen.getByRole('button', { name: t('ai.workspace.sessions.actionOpenLocalTerminal') }));
+      expect(openLocal).toHaveBeenCalledTimes(1);
+
+      await waitFor(() => {
+        expect(useFocusStore.getState().targetSessionId).toBe('term-local-new');
+        expect(screen.getByTestId('ai-workspace-composer')).toBeVisible();
+      });
+      expect(screen.queryByRole('button', { name: t('ai.workspace.sessions.actionOpenLocalTerminal') })).toBeNull();
+    } finally {
+      unmountSurface?.();
+      connectSpy.mockRestore();
+    }
+  });
+
+  it('reconnects a saved remote profile or switches to an already-open matching terminal from the recovery dock', async () => {
+    const user = userEvent.setup();
+    const openLocal = vi.fn(async () => {});
+    const connect = vi.fn(async () => {});
+    const connectSpy = vi.spyOn(connectSessionModule, 'useConnectSession').mockReturnValue({ connect, openLocal });
+    const savedProfile = {
+      id: 'p-prod',
+      name: 'prod-box',
+      host: 'prod.example.test',
+      port: 22,
+      username: 'ops',
+      authMethod: 'key' as const,
+      createdAt: 1700000000000,
+      updatedAt: 1700000000000,
+    };
+    let unmountSurface: (() => void) | undefined;
+
+    try {
+      useProfileStore.setState({ profiles: [savedProfile] });
+      useTerminalStore.setState({ sessions: [], activeSessionId: null });
+      useFocusStore.setState({
+        enabled: true,
+        hasOpened: true,
+        activeLane: 'terminal',
+        hasExplicitLane: true,
+        targetSessionId: null,
+        conversationSessionId: 'focus-agent-remote-old',
+      });
+      const base = runningAgentView('focus-agent-remote-old', 'term-remote-old');
+      const remoteHistory: AiSessionView = {
+        ...base,
+        status: 'idle',
+        summary: {
+          ...base.summary,
+          status: 'idle',
+          scopeKey: 'terminal-login:["ops","prod.example.test",22]',
+          targetLabel: 'prod-box',
+        },
+        snapshot: {
+          kind: 'agent',
+          value: {
+            ...base.snapshot.value,
+            status: 'idle',
+            ended: true,
+            header: {
+              ...base.snapshot.value.header,
+              executionSurface: 'boundTerminal',
+              target: {
+                kind: 'remote',
+                targetId: 'terminal-term-remote-old',
+                sessionId: 'term-remote-old',
+                profileId: 'p-prod',
+                label: 'prod-box',
+                host: 'prod.example.test',
+                port: 22,
+                username: 'ops',
+              },
+            },
+          },
+        },
+      };
+      const agent = adapter({
+        list: vi.fn(async () => ({ sessions: [remoteHistory.summary] })),
+        open: vi.fn(async () => remoteHistory),
+      });
+      let sidebarBridge: { openSession: (summary: AiSessionView['summary']) => void } | undefined;
+
+      const rendered = render(
+        <AiWorkspaceController
+          scope="terminal"
+          focusMode
+          active
+          adapter={agent}
+          onSidebarBridge={(bridge) => { sidebarBridge = bridge; }}
+        />,
+      );
+      unmountSurface = rendered.unmount;
+      await waitFor(() => expect(sidebarBridge).toBeDefined());
+      act(() => sidebarBridge!.openSession(remoteHistory.summary));
+
+      const reconnectButton = await screen.findByRole('button', {
+        name: t('ai.workspace.sessions.actionReconnectTerminal'),
+      });
+      await user.click(reconnectButton);
+      expect(connect).toHaveBeenCalledWith(savedProfile, expect.objectContaining({
+        onAttemptStarted: expect.any(Function),
+      }));
+
+      // When a matching live terminal already exists, the dock offers switching directly.
+      act(() => {
+        useTerminalStore.setState({
+          activeSessionId: 'term-remote-live',
+          sessions: [{
+            sessionId: 'term-remote-live',
+            title: 'prod-box',
+            host: 'prod.example.test',
+            port: 22,
+            username: 'ops',
+            profileId: 'p-prod',
+            status: 'connected',
+          }],
+        });
+      });
+
+      const switchButton = await screen.findByRole('button', {
+        name: t('ai.workspace.sessions.actionSwitchTerminal'),
+      });
+      await user.click(switchButton);
+      await waitFor(() => {
+        expect(useFocusStore.getState().targetSessionId).toBe('term-remote-live');
+        expect(screen.getByTestId('ai-workspace-composer')).toBeVisible();
+      });
+    } finally {
+      unmountSurface?.();
+      connectSpy.mockRestore();
+      useProfileStore.setState({ profiles: [] });
     }
   });
 });

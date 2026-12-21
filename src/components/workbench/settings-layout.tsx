@@ -2,6 +2,7 @@ import React from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Separator } from '@/components/ui/separator';
+import type { SettingsTarget } from '@/types';
 import { cn } from '@/lib/utils';
 
 interface SettingRowProps {
@@ -12,6 +13,7 @@ interface SettingRowProps {
   descriptionId?: string;
   label: React.ReactNode;
   labelId?: string;
+  targetId?: SettingsTarget;
 }
 
 export const SettingRow: React.FC<SettingRowProps> = ({
@@ -22,8 +24,10 @@ export const SettingRow: React.FC<SettingRowProps> = ({
   descriptionId,
   label,
   labelId,
+  targetId,
 }) => (
   <Field
+    data-settings-target={targetId}
     className={cn(
       'min-h-14 gap-2 px-4 py-3 @min-[32rem]:flex-row @min-[32rem]:items-center @min-[32rem]:justify-between @min-[32rem]:gap-5',
       className,
@@ -55,6 +59,7 @@ interface SettingsGroupProps {
   children: React.ReactNode;
   description?: React.ReactNode;
   descriptionId?: string;
+  targetId?: SettingsTarget;
   title?: React.ReactNode;
   titleId?: string;
 }
@@ -64,6 +69,7 @@ export const SettingsGroup: React.FC<SettingsGroupProps> = ({
   children,
   description,
   descriptionId,
+  targetId,
   title,
   titleId,
 }) => {
@@ -74,6 +80,7 @@ export const SettingsGroup: React.FC<SettingsGroupProps> = ({
   return (
     <section
       aria-labelledby={titleId}
+      data-settings-target={targetId}
       data-slot="settings-group"
       className="flex min-w-0 flex-col gap-2"
     >

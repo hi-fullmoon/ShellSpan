@@ -5,6 +5,7 @@ import {
   MonitorIcon,
   MoonIcon,
   RotateCcwIcon,
+  SearchIcon,
   SunIcon,
   XIcon,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ import { Card } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Kbd, KbdGroup } from '@/components/ui/kbd';
 import { Input } from '@/components/ui/input';
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
@@ -31,6 +33,7 @@ import type {
   AppSection,
   Locale,
   SettingsSection,
+  SettingsTarget,
   SftpConflictPolicy,
   ShortcutAction,
   TerminalBellStyle,
@@ -39,8 +42,10 @@ import type {
   TerminalTabPosition,
   ThemeMode,
 } from '@/types';
-import { invokePickLocalFolder } from '@/lib/ipc/tauri';
-import type { LocaleKey } from '@/locales';
+import { invokePickLocalFolder, isTauriRuntime } from '@/lib/ipc/tauri';
+import { preloadAllLocales, type LocaleKey } from '@/locales';
+import { searchSettings, type SettingsSearchResult } from '@/lib/settings/settings-search';
+import { cn } from '@/lib/utils';
 import { AiSettingsSection } from '@/components/ai/ai-settings-section';
 import { clearTerminalWorkspace } from '@/lib/terminal/terminal-workspace-persistence';
 import { clearSftpWorkspace } from '@/lib/sftp/sftp-workspace-persistence';
@@ -51,6 +56,7 @@ import { openFeedback } from '@/lib/feedback';
 import type { PetdexCategories, PetdexDiagnostic, PetdexHealth } from '@/types';
 import { INITIAL_PETDEX_DIAGNOSTIC_VIEW, petdexDiagnosticStatus, reducePetdexDiagnosticView, PETDEX_STATUS_LABEL_KEYS, PETDEX_PREVIEW_LABEL_KEYS } from '@/lib/petdex/diagnostic';
 import { SettingRow, SettingsGroup } from './settings-layout';
+import { SettingsSearchResults } from './settings-search-results';
 import { NotificationSettingsSection } from './notification-settings-section';
 import { NetworkDiagnosticsSection } from './network-diagnostics-section';
 import { StorageSettingsSection } from './storage-settings-section';
@@ -159,10 +165,10 @@ interface SettingGroupLabelProps {
 
 const SettingGroupLabel: React.FC<SettingGroupLabelProps> = () => null;
 
-const IntegrationGroup: React.FC<{ title: string; description?: string; descriptionId?: string; children: React.ReactNode }> = ({ title, description, descriptionId, children }) => {
+const IntegrationGroup: React.FC<{ title: string; description?: string; descriptionId?: string; targetId?: SettingsTarget; children: React.ReactNode }> = ({ title, description, descriptionId, targetId, children }) => {
   const titleId = React.useId();
   return (
-    <section aria-labelledby={titleId} data-slot="integration-group" className="flex min-w-0 flex-col gap-2">
+    <section aria-labelledby={titleId} data-settings-target={targetId} data-slot="integration-group" className="flex min-w-0 flex-col gap-2">
       <div className="flex min-w-0 flex-col gap-1 px-1">
         <div data-slot="settings-group-header" className="flex min-h-8 min-w-0 items-center">
           <h3 id={titleId} className="min-w-0 text-sm font-medium break-words text-foreground">{title}</h3>
@@ -406,10 +412,34 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const petdexManualBusyRef = useRef(false);
   const activeSection = useAppStore((state) => state.activeSettingsSection);
   const setActiveSection = useAppStore((state) => state.setActiveSettingsSection);
+  const openSettings = useAppStore((state) => state.openSettings);
   const pendingSettingsTarget = useAppStore((state) => state.pendingSettingsTarget);
   const consumeSettingsTarget = useAppStore((state) => state.consumeSettingsTarget);
   const activeSectionMeta = SETTINGS_SECTIONS.find((section) => section.id === activeSection) ?? SETTINGS_SECTIONS[0];
   const settingsViewportRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const prevPendingTargetRef = useRef<SettingsTarget | null>(pendingSettingsTarget);
+  const highlightedTargetRef = useRef<{ element: HTMLElement; timer: number } | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeResultIndex, setActiveResultIndex] = useState(0);
+  const [bilingualCatalogVersion, setBilingualCatalogVersion] = useState(0);
+  const isSearching = searchQuery.trim().length > 0;
+  const mergedShortcuts = useMemo(
+    () => ({ ...DEFAULT_SHORTCUTS, ...shortcuts }),
+    [shortcuts],
+  );
+  const searchOutput = useMemo(
+    () => {
+      void bilingualCatalogVersion;
+      return searchSettings(searchQuery, {
+        t,
+        platform: terminalPlatform,
+        shortcuts: mergedShortcuts,
+        nativeRuntime: isTauriRuntime(),
+      });
+    },
+    [searchQuery, t, terminalPlatform, mergedShortcuts, bilingualCatalogVersion],
+  );
   const petdexMountedRef = useRef(true);
   const petdexOperationRevisionRef = useRef(0);
   const petdexLiveStatusRevisionRef = useRef(0);
@@ -473,22 +503,100 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!open || !pendingSettingsTarget) return;
+    if (!open) {
+      setSearchQuery('');
+      setActiveResultIndex(0);
+      if (highlightedTargetRef.current) {
+        window.clearTimeout(highlightedTargetRef.current.timer);
+        highlightedTargetRef.current.element.removeAttribute('data-settings-highlighted');
+        highlightedTargetRef.current = null;
+      }
+      return;
+    }
+    let cancelled = false;
+    void preloadAllLocales().then(() => {
+      if (!cancelled) {
+        setBilingualCatalogVersion((version) => version + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || editingAction !== null) return;
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        event.stopPropagation();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [open, editingAction]);
+
+  useEffect(() => {
+    setActiveResultIndex(0);
+    if (isSearching && settingsViewportRef.current) {
+      settingsViewportRef.current.scrollTop = 0;
+    }
+  }, [searchQuery, isSearching]);
+
+  useEffect(() => {
+    const previousTarget = prevPendingTargetRef.current;
+    prevPendingTargetRef.current = pendingSettingsTarget;
+    if (pendingSettingsTarget && pendingSettingsTarget !== previousTarget) {
+      setSearchQuery('');
+    }
+  }, [pendingSettingsTarget]);
+
+  useEffect(() => () => {
+    if (highlightedTargetRef.current) {
+      window.clearTimeout(highlightedTargetRef.current.timer);
+      highlightedTargetRef.current.element.removeAttribute('data-settings-highlighted');
+      highlightedTargetRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open || !pendingSettingsTarget || isSearching) return;
     let frame = 0;
     let nestedFrame = 0;
+    const highlightTarget = (target: HTMLElement): void => {
+      if (highlightedTargetRef.current) {
+        window.clearTimeout(highlightedTargetRef.current.timer);
+        highlightedTargetRef.current.element.removeAttribute('data-settings-highlighted');
+      }
+      target.setAttribute('data-settings-highlighted', 'true');
+      const timer = window.setTimeout(() => {
+        target.removeAttribute('data-settings-highlighted');
+        if (highlightedTargetRef.current?.element === target) {
+          highlightedTargetRef.current = null;
+        }
+      }, 1600);
+      highlightedTargetRef.current = { element: target, timer };
+    };
     const scrollToTarget = (): boolean => {
       const target = settingsViewportRef.current?.querySelector<HTMLElement>(
         `[data-settings-target="${pendingSettingsTarget}"]`,
       );
       if (!target) return false;
       target.scrollIntoView?.({ block: 'center' });
+      highlightTarget(target);
       consumeSettingsTarget(pendingSettingsTarget);
       return true;
     };
     frame = window.requestAnimationFrame(() => {
       if (!scrollToTarget()) {
         nestedFrame = window.requestAnimationFrame(() => {
-          scrollToTarget();
+          if (!scrollToTarget()) {
+            consumeSettingsTarget(pendingSettingsTarget);
+          }
         });
       }
     });
@@ -496,9 +604,66 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       window.cancelAnimationFrame(frame);
       window.cancelAnimationFrame(nestedFrame);
     };
-  }, [open, activeSection, pendingSettingsTarget, consumeSettingsTarget]);
+  }, [open, activeSection, pendingSettingsTarget, isSearching, consumeSettingsTarget]);
+
+  const clearSearch = (): void => {
+    setSearchQuery('');
+    setActiveResultIndex(0);
+  };
+
+  const handleSelectSearchResult = (result: SettingsSearchResult): void => {
+    setSearchQuery('');
+    setActiveResultIndex(0);
+    openSettings(result.section, result.id);
+  };
+
+  const handleSidebarSectionClick = (sectionId: SettingsSection): void => {
+    if (!isSearching) return;
+    if (searchOutput.countsBySection[sectionId] > 0) {
+      const sectionGroup = settingsViewportRef.current?.querySelector<HTMLElement>(
+        `[data-search-section="${sectionId}"]`,
+      );
+      sectionGroup?.scrollIntoView?.({ block: 'start' });
+      const firstIndex = searchOutput.flatResults.findIndex((item) => item.section === sectionId);
+      if (firstIndex >= 0) setActiveResultIndex(firstIndex);
+      return;
+    }
+    setSearchQuery('');
+    setActiveResultIndex(0);
+    if (settingsViewportRef.current) settingsViewportRef.current.scrollTop = 0;
+    setActiveSection(sectionId);
+  };
+
+  const handleSearchInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (event.key === 'Escape') {
+      if (searchQuery.length > 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        clearSearch();
+      }
+      return;
+    }
+    if (!isSearching || searchOutput.flatResults.length === 0) return;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setActiveResultIndex((index) => (index + 1) % searchOutput.flatResults.length);
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setActiveResultIndex((index) => (index - 1 + searchOutput.flatResults.length) % searchOutput.flatResults.length);
+      return;
+    }
+    if (event.key === 'Enter') {
+      const selected = searchOutput.flatResults[activeResultIndex];
+      if (!selected) return;
+      event.preventDefault();
+      handleSelectSearchResult(selected);
+    }
+  };
 
   const handleSectionChange = (value: string): void => {
+    if (isSearching) return;
     if (value === activeSection) return;
     if (settingsViewportRef.current) settingsViewportRef.current.scrollTop = 0;
     setActiveSection(value as SettingsSection);
@@ -671,9 +836,19 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   };
 
   return (
-    <Dialog open={open} onOpenChange={(nextOpen) => onOpenChange(nextOpen)}>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen, eventDetails) => {
+        if (!nextOpen && eventDetails?.reason === 'escape-key' && isSearching && editingAction === null) {
+          eventDetails.cancel();
+          clearSearch();
+          return;
+        }
+        onOpenChange(nextOpen);
+      }}
+    >
       <DialogContent
-        className="flex h-[min(52rem,calc(100vh-2rem))] w-[min(76rem,calc(100vw-2rem))] max-w-none flex-col gap-0 overflow-hidden bg-background p-0 [&_[data-slot=card]]:border-[0.5px] [&_[data-slot=card]]:border-border/50 [&_[data-slot=separator]]:border-t-[0.5px] [&_[data-slot=separator]]:border-border/40 [&_[data-slot=dialog-close]]:size-8 [&_[data-slot=input]]:h-8 [&_[data-slot=input-group]]:h-8 [&_[data-slot=select-trigger]]:h-8 sm:rounded-2xl"
+        className="flex h-[min(52rem,calc(100vh-2rem))] w-[min(76rem,calc(100vw-2rem))] max-w-none flex-col gap-0 overflow-hidden bg-background p-0 [&_[data-slot=card]]:border-[0.5px] [&_[data-slot=card]]:border-border/50 [&_[data-slot=separator]]:border-t-[0.5px] [&_[data-slot=separator]]:border-border/40 [&_[data-slot=dialog-close]]:size-8 [&_[data-slot=input]]:h-8 [&_[data-slot=input-group]]:h-8 [&_[data-slot=select-trigger]]:h-8 [&_[data-settings-target]:not([data-slot=settings-group]):not([data-slot=integration-group]):not([data-slot=petdex-diagnostics])]:transition-colors [&_[data-settings-target]:not([data-slot=settings-group]):not([data-slot=integration-group]):not([data-slot=petdex-diagnostics])]:duration-500 [&_[data-settings-target]]:motion-reduce:transition-none [&_[data-settings-highlighted=true]:not([data-slot=settings-group]):not([data-slot=integration-group]):not([data-slot=petdex-diagnostics])]:bg-primary/10 [&_[data-settings-highlighted=true]:not([data-slot=settings-group]):not([data-slot=integration-group]):not([data-slot=petdex-diagnostics])]:ring-1 [&_[data-settings-highlighted=true]:not([data-slot=settings-group]):not([data-slot=integration-group]):not([data-slot=petdex-diagnostics])]:ring-inset [&_[data-settings-highlighted=true]:not([data-slot=settings-group]):not([data-slot=integration-group]):not([data-slot=petdex-diagnostics])]:ring-primary/35 [&_[data-settings-highlighted=true]>[data-slot=card]]:bg-primary/8 [&_[data-settings-highlighted=true]>[data-slot=card]]:ring-1 [&_[data-settings-highlighted=true]>[data-slot=card]]:ring-primary/40 sm:rounded-2xl"
       >
         <TooltipProvider>
           <DialogHeader className="flex h-12 shrink-0 flex-row items-center justify-between border-b-[0.5px] border-border/50 bg-card px-5 py-0 pr-12 text-left">
@@ -681,30 +856,87 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <DialogDescription className="sr-only">{t('settings.description')}</DialogDescription>
           </DialogHeader>
           <Tabs
-            value={activeSection}
+            value={isSearching ? (searchOutput.flatResults[activeResultIndex]?.section ?? '__search__') : activeSection}
             onValueChange={handleSectionChange}
             orientation="vertical"
             className="@container min-h-0 flex-1 flex-row gap-0 overflow-hidden"
           >
             <aside className="flex min-h-0 w-36 shrink-0 flex-col border-r-[0.5px] border-border/50 bg-muted/35 @min-[48rem]:w-52">
+              <div data-slot="settings-sidebar-search" className="shrink-0 px-2.5 pt-3 pb-1.5">
+                <InputGroup className="h-8 w-full bg-background/80 dark:bg-input/30">
+                  <InputGroupInput
+                    ref={searchInputRef}
+                    value={searchQuery}
+                    onChange={(event) => {
+                      const nextQuery = event.target.value;
+                      if (nextQuery.trim().length > 0 && pendingSettingsTarget) {
+                        consumeSettingsTarget(pendingSettingsTarget);
+                      }
+                      setSearchQuery(nextQuery);
+                    }}
+                    onKeyDown={handleSearchInputKeyDown}
+                    placeholder={t('settings.search.placeholder')}
+                    aria-label={t('settings.search.label')}
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="text-xs"
+                  />
+                  <InputGroupAddon align="inline-start">
+                    <SearchIcon aria-hidden="true" className="size-3.5" />
+                  </InputGroupAddon>
+                  {searchQuery.length > 0 && (
+                    <InputGroupAddon align="inline-end">
+                      <InputGroupButton
+                        size="icon-xs"
+                        onClick={() => {
+                          clearSearch();
+                          searchInputRef.current?.focus();
+                        }}
+                        aria-label={t('settings.search.clear')}
+                      >
+                        <XIcon />
+                      </InputGroupButton>
+                    </InputGroupAddon>
+                  )}
+                </InputGroup>
+              </div>
               <ScrollArea className="min-h-0 flex-1">
-                <div className="px-2.5 py-3">
+                <div className="px-2.5 pt-1.5 pb-3">
                   <TabsList
                     variant="sidebar"
                     aria-label={t('settings.sectionNavigation')}
                     aria-orientation="vertical"
                     className="h-auto w-full flex-col items-stretch justify-start rounded-none p-0"
                   >
-                    {SETTINGS_SECTIONS.map((section) => (
-                      <React.Fragment key={section.id}>
-                        {SETTINGS_SECTION_DIVIDERS.has(section.id) && (
-                          <Separator className="mx-2 my-1.5 data-horizontal:w-auto" />
-                        )}
-                        <TabsTrigger value={section.id} className="h-8 min-w-0 flex-none justify-start px-2.5">
-                          <span className="min-w-0 truncate">{t(section.titleKey)}</span>
-                        </TabsTrigger>
-                      </React.Fragment>
-                    ))}
+                    {SETTINGS_SECTIONS.map((section) => {
+                      const sectionMatches = isSearching ? searchOutput.countsBySection[section.id] : 0;
+                      return (
+                        <React.Fragment key={section.id}>
+                          {SETTINGS_SECTION_DIVIDERS.has(section.id) && (
+                            <Separator className="mx-2 my-1.5 data-horizontal:w-auto" />
+                          )}
+                          <TabsTrigger
+                            value={section.id}
+                            onClick={() => handleSidebarSectionClick(section.id)}
+                            className={cn(
+                              'h-8 min-w-0 flex-none justify-start px-2.5',
+                              isSearching && sectionMatches === 0 && 'opacity-45',
+                            )}
+                          >
+                            <span className="min-w-0 flex-1 truncate text-left">{t(section.titleKey)}</span>
+                            {isSearching && sectionMatches > 0 && (
+                              <span
+                                data-slot="settings-section-match-count"
+                                aria-label={t('settings.search.sectionCount', { count: sectionMatches })}
+                                className="ml-auto shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[11px] leading-none font-medium tabular-nums text-muted-foreground"
+                              >
+                                {sectionMatches}
+                              </span>
+                            )}
+                          </TabsTrigger>
+                        </React.Fragment>
+                      );
+                    })}
                   </TabsList>
                 </div>
               </ScrollArea>
@@ -713,6 +945,42 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
               <ScrollArea viewportRef={settingsViewportRef} className="min-h-0 flex-1">
                 <div data-slot="settings-content" className="@container mx-auto w-full max-w-4xl px-2 py-6 @min-[48rem]:px-5">
+              {isSearching ? (
+                <>
+                  <div data-slot="settings-section-header" className="mb-6 flex items-start justify-between gap-3 px-3">
+                    <div className="min-w-0 flex-1">
+                      <h2 className="text-base font-semibold tracking-tight text-foreground">{t('settings.search.resultsTitle')}</h2>
+                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                        {t('settings.search.resultsCount', { count: searchOutput.totalCount })}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="soft"
+                      size="sm"
+                      className="shrink-0"
+                      onClick={() => {
+                        clearSearch();
+                        searchInputRef.current?.focus();
+                      }}
+                    >
+                      {t('settings.search.clear')}
+                    </Button>
+                  </div>
+                  <SettingsSearchResults
+                    search={searchOutput}
+                    activeIndex={activeResultIndex}
+                    shortcuts={mergedShortcuts}
+                    onActiveIndexChange={setActiveResultIndex}
+                    onSelectResult={handleSelectSearchResult}
+                    onClearSearch={() => {
+                      clearSearch();
+                      searchInputRef.current?.focus();
+                    }}
+                  />
+                </>
+              ) : (
+                <>
               <div data-slot="settings-section-header" className="mb-6 flex items-start justify-between gap-3 px-3">
                 <div className="min-w-0 flex-1">
                   <h2 className="text-base font-semibold tracking-tight text-foreground">{t(activeSectionMeta.titleKey)}</h2>
@@ -734,7 +1002,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
             <TabsContent value="appearance" className="w-full px-3">
               <SettingsGrid>
-                <SettingRow label={t('settings.appearance.theme')} description={t('settings.appearance.themeDescription')}>
+                <SettingRow targetId="appearance-theme" label={t('settings.appearance.theme')} description={t('settings.appearance.themeDescription')}>
                   <ToggleGroup
                     aria-label={t('settings.appearance.theme')}
                     variant="surface"
@@ -768,7 +1036,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     ))}
                   </ToggleGroup>
                 </SettingRow>
-                <SettingRow label={t('settings.appearance.language')} description={t('settings.appearance.languageDescription')}>
+                <SettingRow targetId="appearance-language" label={t('settings.appearance.language')} description={t('settings.appearance.languageDescription')}>
                   <Select items={localeItems} value={locale} onValueChange={(value) => { if (value) setLocale(value as Locale); }}>
                     <SelectTrigger variant="ghost" size="sm" aria-label={t('settings.appearance.language')}>
                       <SelectValue />
@@ -818,6 +1086,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   )}
                 >
                   <SettingRow
+                    targetId="experimental-petdex-enabled"
                     controlId="petdex-enabled"
                     labelId="petdex-integration-label"
                     label={t('settings.experimental.petdex.title')}
@@ -870,6 +1139,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   className="flex min-w-0 flex-col gap-3"
                 >
                   <IntegrationGroup
+                    targetId="experimental-petdex-tasks"
                     title={t('settings.experimental.group.tasks')}
                     description={t('settings.experimental.petdex.categoriesDescription')}
                     descriptionId="petdex-categories-description"
@@ -909,7 +1179,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
             <TabsContent value="feedback" className="w-full px-3">
               <SettingsGroup>
-                <SettingRow label={t('settings.feedback.reportTitle')} descriptionId="feedback-description" description={t('settings.feedback.privacy')}>
+                <SettingRow targetId="feedback-report" label={t('settings.feedback.reportTitle')} descriptionId="feedback-description" description={t('settings.feedback.privacy')}>
                     <Button
                       type="button"
                       size="sm"
@@ -933,7 +1203,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <TabsContent value="general" className="w-full px-3">
               <SettingsGrid>
                 <SettingGroupLabel>{t('settings.general.appBehavior')}</SettingGroupLabel>
-                <SettingRow label={t('settings.general.startupSection')} description={t('settings.general.startupSectionDescription')}>
+                <SettingRow targetId="general-startup-section" label={t('settings.general.startupSection')} description={t('settings.general.startupSectionDescription')}>
                   <Select items={startupSectionItems} value={startupSection} onValueChange={(value) => { if (value) setStartupSection(value as AppSection); }}>
                     <SelectTrigger variant="ghost" size="sm" aria-label={t('settings.general.startupSection')}>
                       <SelectValue />
@@ -949,17 +1219,17 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     </SelectContent>
                   </Select>
                 </SettingRow>
-                <SettingRow label={t('settings.general.showFocusMode')} description={t('settings.general.showFocusModeDescription')}>
+                <SettingRow targetId="general-show-focus-mode" label={t('settings.general.showFocusMode')} description={t('settings.general.showFocusModeDescription')}>
                   <div className="flex justify-end">
                     <Switch aria-label={t('settings.general.showFocusMode')} checked={showFocusMode} onCheckedChange={setShowFocusMode} />
                   </div>
                 </SettingRow>
-                <SettingRow label={t('settings.general.confirmBeforeExit')} description={t('settings.general.confirmBeforeExitDescription')}>
+                <SettingRow targetId="general-confirm-before-exit" label={t('settings.general.confirmBeforeExit')} description={t('settings.general.confirmBeforeExitDescription')}>
                   <div className="flex justify-end">
                     <Switch aria-label={t('settings.general.confirmBeforeExit')} checked={confirmBeforeExit} onCheckedChange={setConfirmBeforeExit} />
                   </div>
                 </SettingRow>
-                <SettingRow label={t('settings.general.restoreWorkspace')} description={t('settings.general.restoreWorkspaceDescription')}>
+                <SettingRow targetId="general-restore-workspace" label={t('settings.general.restoreWorkspace')} description={t('settings.general.restoreWorkspaceDescription')}>
                   <div className="flex items-center justify-end gap-2">
                     <Button variant="soft" size="sm" onClick={handleClearWorkspace}>
                       {t('settings.general.clearWorkspace')}
@@ -969,7 +1239,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </SettingRow>
                 <SettingGroupLabel>{t('settings.general.softwareUpdate')}</SettingGroupLabel>
                 <UpdateSection />
-                <SettingRow label={t('settings.general.startupUpdateCheck')} description={t('settings.general.startupUpdateCheckDescription')}>
+                <SettingRow targetId="general-startup-update-check" label={t('settings.general.startupUpdateCheck')} description={t('settings.general.startupUpdateCheckDescription')}>
                   <div className="flex justify-end">
                     <Switch
                       aria-label={t('settings.general.startupUpdateCheck')}
@@ -984,7 +1254,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <TabsContent value="terminal" className="w-full px-3">
               <SettingsGrid>
                 <SettingGroupLabel>{t('settings.terminal.groupAppearance')}</SettingGroupLabel>
-                <SettingRow label={t('settings.terminal.fontFamily')} description={t('settings.terminal.fontFamilyDescription')}>
+                <SettingRow targetId="terminal-font-family" label={t('settings.terminal.fontFamily')} description={t('settings.terminal.fontFamilyDescription')}>
                   <Select items={terminalFontFamilies} value={terminalFontFamily} onValueChange={(value) => { if (value) setTerminalFontFamily(value); }}>
                     <SelectTrigger variant="ghost" size="sm" aria-label={t('settings.terminal.fontFamily')}>
                       <SelectValue />
@@ -1000,15 +1270,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     </SelectContent>
                   </Select>
                 </SettingRow>
-                <SettingRow label={t('settings.terminal.customFont')} description={t('settings.terminal.customFontDescription')}>
+                <SettingRow targetId="terminal-custom-font" label={t('settings.terminal.customFont')} description={t('settings.terminal.customFontDescription')}>
                   <Input aria-label={t('settings.terminal.customFont')} placeholder="JetBrains Mono"
                     className="h-8 rounded-lg text-xs @min-[32rem]:w-52" maxLength={128} value={terminalCustomFontFamily}
                     onChange={(event) => setTerminalCustomFontFamily(event.target.value)} />
                 </SettingRow>
-                <SettingRow label={t('settings.terminal.colorScheme')} description={t('settings.terminal.colorSchemeDescription')}>
+                <SettingRow targetId="terminal-color-scheme" label={t('settings.terminal.colorScheme')} description={t('settings.terminal.colorSchemeDescription')}>
                   <TerminalColorSchemeControl />
                 </SettingRow>
-                <SettingRow label={t('settings.terminal.minimumContrastRatio')} description={t('settings.terminal.minimumContrastRatioDescription')}>
+                <SettingRow targetId="terminal-minimum-contrast-ratio" label={t('settings.terminal.minimumContrastRatio')} description={t('settings.terminal.minimumContrastRatioDescription')}>
                   <Select
                     items={terminalMinimumContrastItems}
                     value={String(terminalMinimumContrastRatio)}
@@ -1030,7 +1300,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     </SelectContent>
                   </Select>
                 </SettingRow>
-                <SettingRow label={t('settings.terminal.fontSize')} description={t('settings.terminal.fontSizeDescription')}>
+                <SettingRow targetId="terminal-font-size" label={t('settings.terminal.fontSize')} description={t('settings.terminal.fontSizeDescription')}>
                   <Select items={terminalFontSizeItems} value={String(terminalFontSize)} onValueChange={(value) => { if (value) setTerminalFontSize(Number(value)); }}>
                     <SelectTrigger variant="ghost" size="sm" aria-label={t('settings.terminal.fontSize')}>
                       <SelectValue />
@@ -1046,7 +1316,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     </SelectContent>
                   </Select>
                 </SettingRow>
-                <SettingRow label={t('settings.terminal.lineHeight')} description={t('settings.terminal.lineHeightDescription')}>
+                <SettingRow targetId="terminal-line-height" label={t('settings.terminal.lineHeight')} description={t('settings.terminal.lineHeightDescription')}>
                   <Select items={lineHeightItems} value={String(terminalLineHeight)} onValueChange={(value) => { if (value) setTerminalLineHeight(Number(value)); }}>
                     <SelectTrigger variant="ghost" size="sm" aria-label={t('settings.terminal.lineHeight')}>
                       <SelectValue />
@@ -1062,7 +1332,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     </SelectContent>
                   </Select>
                 </SettingRow>
-                <SettingRow label={t('settings.terminal.letterSpacing')} description={t('settings.terminal.letterSpacingDescription')}>
+                <SettingRow targetId="terminal-letter-spacing" label={t('settings.terminal.letterSpacing')} description={t('settings.terminal.letterSpacingDescription')}>
                   <Select items={letterSpacingItems} value={String(terminalLetterSpacing)} onValueChange={(value) => { if (value) setTerminalLetterSpacing(Number(value)); }}>
                     <SelectTrigger variant="ghost" size="sm" aria-label={t('settings.terminal.letterSpacing')}>
                       <SelectValue />
@@ -1078,7 +1348,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     </SelectContent>
                   </Select>
                 </SettingRow>
-                <SettingRow label={t('settings.terminal.cursorStyle')} description={t('settings.terminal.cursorStyleDescription')}>
+                <SettingRow targetId="terminal-cursor-style" label={t('settings.terminal.cursorStyle')} description={t('settings.terminal.cursorStyleDescription')}>
                   <Select items={cursorStyleItems} value={terminalCursorStyle} onValueChange={(value) => { if (value) setTerminalCursorStyle(value as TerminalCursorStyle); }}>
                     <SelectTrigger variant="ghost" size="sm" aria-label={t('settings.terminal.cursorStyle')}>
                       <SelectValue />
@@ -1095,12 +1365,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   </Select>
                 </SettingRow>
                 <SettingGroupLabel>{t('settings.terminal.groupInteraction')}</SettingGroupLabel>
-                <SettingRow label={t('settings.terminal.cursorBlink')} description={t('settings.terminal.cursorBlinkDescription')}>
+                <SettingRow targetId="terminal-cursor-blink" label={t('settings.terminal.cursorBlink')} description={t('settings.terminal.cursorBlinkDescription')}>
                   <div className="flex justify-end">
                     <Switch aria-label={t('settings.terminal.cursorBlink')} checked={terminalCursorBlink} onCheckedChange={setTerminalCursorBlink} />
                   </div>
                 </SettingRow>
-                <SettingRow label={t('settings.terminal.copyOnSelect')} description={t('settings.terminal.copyOnSelectDescription')}>
+                <SettingRow targetId="terminal-copy-on-select" label={t('settings.terminal.copyOnSelect')} description={t('settings.terminal.copyOnSelectDescription')}>
                   <div className="flex justify-end">
                     <Switch
                       aria-label={t('settings.terminal.copyOnSelect')}
@@ -1109,28 +1379,29 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     />
                   </div>
                 </SettingRow>
-                {terminalPlatform === 'macos' && <SettingRow label={t('settings.terminal.macOptionIsMeta')} description={t('settings.terminal.macOptionIsMetaDescription')}>
+                {terminalPlatform === 'macos' && <SettingRow targetId="terminal-mac-option-is-meta" label={t('settings.terminal.macOptionIsMeta')} description={t('settings.terminal.macOptionIsMetaDescription')}>
                   <div className="flex justify-end">
                     <Switch aria-label={t('settings.terminal.macOptionIsMeta')} checked={terminalMacOptionIsMeta} onCheckedChange={setTerminalMacOptionIsMeta} />
                   </div>
                 </SettingRow>}
-                <SettingRow label={t('settings.terminal.altClickMovesCursor')} description={t('settings.terminal.altClickMovesCursorDescription')}>
+                <SettingRow targetId="terminal-alt-click-moves-cursor" label={t('settings.terminal.altClickMovesCursor')} description={t('settings.terminal.altClickMovesCursorDescription')}>
                   <div className="flex justify-end">
                     <Switch aria-label={t('settings.terminal.altClickMovesCursor')} checked={terminalAltClickMovesCursor} onCheckedChange={setTerminalAltClickMovesCursor} />
                   </div>
                 </SettingRow>
-                <SettingRow label={t('settings.terminal.webglRenderer')} description={t('settings.terminal.webglRendererDescription')}>
+                <SettingRow targetId="terminal-webgl-renderer" label={t('settings.terminal.webglRenderer')} description={t('settings.terminal.webglRendererDescription')}>
                   <div className="flex justify-end">
                     <Switch aria-label={t('settings.terminal.webglRenderer')} checked={terminalWebglRenderer} onCheckedChange={setTerminalWebglRenderer} />
                   </div>
                 </SettingRow>
-                <SettingRow label={t('settings.terminal.osc52')} description={t('settings.terminal.osc52Description')}>
+                <SettingRow targetId="terminal-osc52" label={t('settings.terminal.osc52')} description={t('settings.terminal.osc52Description')}>
                   <div className="flex justify-end">
                     <Switch aria-label={t('settings.terminal.osc52')} checked={terminalOsc52Policy === 'writeOnly'}
                       onCheckedChange={(enabled) => setTerminalOsc52Policy(enabled ? 'writeOnly' : 'disabled')} />
                   </div>
                 </SettingRow>
                 <SettingRow
+                  targetId="terminal-trim-trailing-whitespace"
                   label={t('settings.terminal.trimTrailingWhitespace')}
                   description={t('settings.terminal.trimTrailingWhitespaceDescription')}
                 >
@@ -1142,7 +1413,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     />
                   </div>
                 </SettingRow>
-                <SettingRow label={t('settings.terminal.urlDetection')} description={t('settings.terminal.urlDetectionDescription')}>
+                <SettingRow targetId="terminal-url-detection" label={t('settings.terminal.urlDetection')} description={t('settings.terminal.urlDetectionDescription')}>
                   <div className="flex justify-end">
                     <Switch
                       aria-label={t('settings.terminal.urlDetection')}
@@ -1151,7 +1422,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     />
                   </div>
                 </SettingRow>
-                <SettingRow label={t('settings.terminal.bellStyle')} description={t('settings.terminal.bellStyleDescription')}>
+                <SettingRow targetId="terminal-bell-style" label={t('settings.terminal.bellStyle')} description={t('settings.terminal.bellStyleDescription')}>
                   <Select items={bellStyleItems} value={terminalBellStyle} onValueChange={(value) => { if (value) setTerminalBellStyle(value as TerminalBellStyle); }}>
                     <SelectTrigger variant="ghost" size="sm" aria-label={t('settings.terminal.bellStyle')}>
                       <SelectValue />
@@ -1168,6 +1439,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   </Select>
                 </SettingRow>
                 <SettingRow
+                  targetId="terminal-scrollback"
                   label={t('settings.terminal.scrollback')}
                   description={t('settings.terminal.scrollbackDescription')}
                 >
@@ -1188,6 +1460,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </SettingRow>
                 <SettingGroupLabel>{t('settings.terminal.groupSafety')}</SettingGroupLabel>
                 <SettingRow
+                  targetId="terminal-multi-line-paste-warning"
                   label={t('settings.terminal.multiLinePasteWarning')}
                   description={t('settings.terminal.multiLinePasteWarningDescription')}
                 >
@@ -1199,7 +1472,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     />
                   </div>
                 </SettingRow>
-                <SettingRow label={t('settings.terminal.largePasteWarning')} description={t('settings.terminal.largePasteWarningDescription')}>
+                <SettingRow targetId="terminal-large-paste-warning" label={t('settings.terminal.largePasteWarning')} description={t('settings.terminal.largePasteWarningDescription')}>
                   <div className="flex justify-end">
                     <Switch
                       aria-label={t('settings.terminal.largePasteWarning')}
@@ -1212,7 +1485,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 <div className="min-w-0 px-4 py-3" data-terminal-title-settings data-settings-target="terminal-title-template">
                   <TerminalTitleSettings />
                 </div>
-                <SettingRow label={t('settings.terminal.autoReconnect')} description={t('settings.terminal.autoReconnectDescription')}>
+                <SettingRow targetId="terminal-auto-reconnect" label={t('settings.terminal.autoReconnect')} description={t('settings.terminal.autoReconnectDescription')}>
                   <div className="flex justify-end">
                     <Switch
                       aria-label={t('settings.terminal.autoReconnect')}
@@ -1221,7 +1494,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     />
                   </div>
                 </SettingRow>
-                <SettingRow label={t('settings.terminal.tabPosition')} description={t('settings.terminal.tabPositionDescription')}>
+                <SettingRow targetId="terminal-tab-position" label={t('settings.terminal.tabPosition')} description={t('settings.terminal.tabPositionDescription')}>
                   <Select
                     items={terminalTabPositionItems}
                     value={terminalTabPosition}
@@ -1243,7 +1516,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     </SelectContent>
                   </Select>
                 </SettingRow>
-                <SettingRow label={t('settings.terminal.hideSingleTabBar')} description={t('settings.terminal.hideSingleTabBarDescription')}>
+                <SettingRow targetId="terminal-hide-single-tab-bar" label={t('settings.terminal.hideSingleTabBar')} description={t('settings.terminal.hideSingleTabBarDescription')}>
                   <div className="flex justify-end">
                     <Switch
                       aria-label={t('settings.terminal.hideSingleTabBar')}
@@ -1257,12 +1530,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
             <TabsContent value="sftp" className="w-full px-3">
               <SettingsGrid>
-                <SettingRow label={t('settings.sftp.showHiddenFiles')} description={t('settings.sftp.showHiddenFilesDescription')}>
+                <SettingRow targetId="sftp-show-hidden-files" label={t('settings.sftp.showHiddenFiles')} description={t('settings.sftp.showHiddenFilesDescription')}>
                   <div className="flex justify-end">
                     <Switch aria-label={t('settings.sftp.showHiddenFiles')} checked={sftpShowHiddenFiles} onCheckedChange={setSftpShowHiddenFiles} />
                   </div>
                 </SettingRow>
-                <SettingRow label={t('settings.sftp.conflictPolicy')} description={t('settings.sftp.conflictPolicyDescription')}>
+                <SettingRow targetId="sftp-conflict-policy" label={t('settings.sftp.conflictPolicy')} description={t('settings.sftp.conflictPolicyDescription')}>
                   <Select items={sftpConflictPolicyItems} value={sftpConflictPolicy} onValueChange={(value) => { if (value) setSftpConflictPolicy(value as SftpConflictPolicy); }}>
                     <SelectTrigger variant="ghost" size="sm" aria-label={t('settings.sftp.conflictPolicy')}>
                       <SelectValue />
@@ -1278,7 +1551,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     </SelectContent>
                   </Select>
                 </SettingRow>
-                <SettingRow label={t('settings.sftp.retryCount')} description={t('settings.sftp.retryCountDescription')}>
+                <SettingRow targetId="sftp-retry-count" label={t('settings.sftp.retryCount')} description={t('settings.sftp.retryCountDescription')}>
                   <Select items={sftpRetryCountItems} value={String(sftpRetryCount)} onValueChange={(value) => { if (value) setSftpRetryCount(Number(value)); }}>
                     <SelectTrigger variant="ghost" size="sm" aria-label={t('settings.sftp.retryCount')}>
                       <SelectValue />
@@ -1294,7 +1567,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     </SelectContent>
                   </Select>
                 </SettingRow>
-                <SettingRow label={t('settings.sftp.downloadDirectory')} description={t('settings.sftp.downloadDirectoryDescription')}>
+                <SettingRow targetId="sftp-download-directory" label={t('settings.sftp.downloadDirectory')} description={t('settings.sftp.downloadDirectoryDescription')}>
                   <div className="flex gap-2">
                     <Tooltip>
                       <TooltipTrigger
@@ -1328,7 +1601,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     )}
                   </div>
                 </SettingRow>
-                <SettingRow label={t('settings.sftp.hideSingleTabBar')} description={t('settings.sftp.hideSingleTabBarDescription')}>
+                <SettingRow targetId="sftp-hide-single-tab-bar" label={t('settings.sftp.hideSingleTabBar')} description={t('settings.sftp.hideSingleTabBarDescription')}>
                   <div className="flex justify-end">
                     <Switch
                       aria-label={t('settings.sftp.hideSingleTabBar')}
@@ -1356,6 +1629,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               <div className="flex flex-col gap-3">
                 <SettingsGroup title={t('settings.shortcuts.groupHints')}>
                   <SettingRow
+                    targetId="shortcuts-hold-hints"
                     label={t('settings.shortcuts.holdHints')}
                     description={t('settings.shortcuts.holdHintsDescription')}
                   >
@@ -1374,7 +1648,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       const binding = shortcuts[action] ?? DEFAULT_SHORTCUTS[action];
                       const leaderBinding = shortcuts.terminalLeader ?? DEFAULT_SHORTCUTS.terminalLeader;
                       return (
-                        <div key={action} className="flex min-h-11 items-center justify-between gap-3 px-4 py-1.5">
+                        <div
+                          key={action}
+                          data-settings-target={`shortcut-${action}`}
+                          className="flex min-h-11 items-center justify-between gap-3 px-4 py-1.5"
+                        >
                           <span className="text-sm font-medium">{shortcutLabels[action]}</span>
                           <div className="flex items-center gap-1">
                             <Button
@@ -1430,6 +1708,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 ))}
               </div>
             </TabsContent>
+                </>
+              )}
                 </div>
               </ScrollArea>
             </section>

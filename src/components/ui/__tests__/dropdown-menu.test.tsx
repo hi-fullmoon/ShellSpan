@@ -156,6 +156,7 @@ describe('menu text alignment', () => {
     const tooltip = await screen.findByText(truncatedPath, { selector: '[data-slot="tooltip-content"]' });
     expect(tooltip).toHaveTextContent(truncatedPath);
     expect(tooltip).not.toHaveTextContent('⌘1');
+    expect(tooltip).toHaveAttribute('data-side', 'right');
     fireEvent.mouseLeave(truncatedItem);
 
     fireEvent.mouseEnter(contextItem);
@@ -164,5 +165,38 @@ describe('menu text alignment', () => {
       selector: '[data-slot="tooltip-content"]',
     });
     expect(contextTooltip).toHaveTextContent(contextPath);
+    expect(contextTooltip).toHaveAttribute('data-side', 'right');
+  });
+
+  it('keeps overflow tooltips on the left inside left-opening submenus', async () => {
+    const truncatedPath = '/Users/zhengbiwen/Desktop/untitled-folder-long-name';
+
+    render(
+      <TooltipProvider delay={0}>
+        <DropdownMenu defaultOpen>
+          <DropdownMenuTrigger>Menu</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuSub defaultOpen>
+              <DropdownMenuSubTrigger>Bookmarks</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent side="left">
+                <DropdownMenuItem size="sm">
+                  <span className="min-w-0 flex-1 truncate">{truncatedPath}</span>
+                </DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </TooltipProvider>,
+    );
+
+    const subItem = await screen.findByRole('menuitem', { name: truncatedPath });
+    const subLabel = screen.getByText(truncatedPath);
+    Object.defineProperty(subLabel, 'clientWidth', { configurable: true, value: 120 });
+    Object.defineProperty(subLabel, 'scrollWidth', { configurable: true, value: 260 });
+
+    fireEvent.mouseEnter(subItem);
+    fireEvent.mouseMove(subItem);
+    const tooltip = await screen.findByText(truncatedPath, { selector: '[data-slot="tooltip-content"]' });
+    expect(tooltip).toHaveAttribute('data-side', 'left');
   });
 });

@@ -4,6 +4,7 @@ import { usePlatform } from '@/hooks/usePlatform';
 import { useToast } from '@/hooks/useToast';
 import { useTerminalFileDrop } from '@/hooks/useTerminalFileDrop';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
+import { useFocusStore } from '@/stores/focusStore';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -153,6 +154,7 @@ const Terminal: React.FC = () => {
     [sessions],
   );
   const splitEnabled = split !== null;
+  const focusEnabled = useFocusStore((state) => state.enabled);
   const terminalVisible = activeSection === 'terminal';
   const configureBroadcast = sessions.filter((session) => session.status === 'connected' && !session.pendingConnection).length >= 2
     ? () => document.dispatchEvent(new Event('shellspan:configure-terminal-broadcast')) : undefined;
@@ -1288,6 +1290,7 @@ const Terminal: React.FC = () => {
       >
         {sessions.length > 0 && !split && !isSideTabBar && (
           <TerminalTabBar
+            hiddenInFocus={focusEnabled}
             onNewTabClick={() => setNewSessionDialogOpen(true)}
             onSwitchTab={() => setTabSwitcherOpen(true)}
             onConfigureBroadcast={configureBroadcast}
@@ -1302,6 +1305,7 @@ const Terminal: React.FC = () => {
         )}
         {sessions.length > 0 && isSideTabBar && (
           <TerminalSideTabBar
+            hiddenInFocus={focusEnabled && !split}
             sessions={sessions}
             activeSessionId={activeSessionId}
             groups={sideGroups}

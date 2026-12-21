@@ -87,4 +87,30 @@ export function t(key: LocaleKey, variables?: Record<string, string | number>): 
   return variables ? intl.get(key, variables).d(String(key)) : intl.get(key).d(String(key));
 }
 
+export function getLocaleMessage(locale: Locale, key: LocaleKey): string | undefined {
+  return loadedLocales[locale]?.[key];
+}
+
+let preloadAllLocalesPromise: Promise<void> | undefined;
+
+export function preloadAllLocales(): Promise<void> {
+  if (preloadAllLocalesPromise) return preloadAllLocalesPromise;
+  const locales = Object.keys(localeLoaders) as Locale[];
+  const pending = locales
+    .filter((locale) => !loadedLocales[locale])
+    .map((locale) =>
+      localeLoaders[locale]()
+        .then((mod) => {
+          loadedLocales[locale] = mod.default;
+        })
+        .catch(() => undefined),
+    );
+  if (pending.length === 0) {
+    preloadAllLocalesPromise = Promise.resolve();
+    return preloadAllLocalesPromise;
+  }
+  preloadAllLocalesPromise = Promise.all(pending).then(() => undefined);
+  return preloadAllLocalesPromise;
+}
+
 export { intl };

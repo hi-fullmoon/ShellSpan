@@ -1,9 +1,10 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { initI18n, t } from '@/locales';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { FOCUS_CHANGES_TAB_ID, useFocusStore } from '@/stores/focusStore';
+import { useTerminalStore } from '@/stores/terminalStore';
 import type { AiConversationNode, AiConversationNodeOf } from '@/lib/ai/conversation-node';
 import {
   AiTurnChangesExternalContext,
@@ -37,11 +38,20 @@ afterEach(() => {
     sidebarOpen: true,
     terminalOpen: false,
     terminalOpenByLane: { project: false, terminal: true },
+    rightPaneMaximized: false,
     rightPaneTab: 'changes',
     rightPaneTabByLane: { project: 'changes', terminal: 'terminal' },
+    companionTabs: [{ id: FOCUS_CHANGES_TAB_ID, kind: 'changes' }],
+    activeCompanionTabId: FOCUS_CHANGES_TAB_ID,
+    rightPaneTabOrder: [FOCUS_CHANGES_TAB_ID],
+    recentFilePaths: [],
     changesTarget: null,
     targetSessionId: null,
     conversationSessionId: null,
+  });
+  useTerminalStore.setState({
+    sessions: [],
+    activeSessionId: null,
   });
 });
 
@@ -180,12 +190,13 @@ describe('FocusChangesPanel & Focus mode diff integration', () => {
     const scopeTrigger = screen.getByRole('combobox', { name: t('focus.changes.scopeLabel') });
     expect(scopeTrigger).toHaveTextContent(t('focus.changes.scopeAll', { count: 3 }));
     expect(scopeTrigger).not.toHaveTextContent('all');
+    expect(document.querySelector('[data-slot="focus-changes-index-toggle"]')).toBeNull();
+    expect(document.querySelectorAll('[data-ai-turn-changes-review-file]')).toHaveLength(3);
 
-    const indexList = document.querySelector('[data-slot="focus-changes-index-list"]');
-    expect(indexList).not.toBeNull();
-    expect(within(indexList as HTMLElement).getAllByRole('button')).toHaveLength(3);
-
-    fireEvent.click(screen.getByTestId('focus-changes-rollback-trigger'));
+    const rollbackButton = screen.getByTestId('focus-changes-rollback-trigger');
+    expect(rollbackButton).toHaveClass('h-6');
+    expect(screen.getByTestId('focus-changes-toggle-all')).toHaveClass('size-6');
+    fireEvent.click(rollbackButton);
     expect(onOpenRollback).toHaveBeenCalledWith([
       'todo-api/package.json',
       'todo-api/src/app.js',
@@ -207,14 +218,13 @@ describe('FocusChangesPanel & Focus mode diff integration', () => {
     });
 
     expect(scopeTrigger).toHaveTextContent(t('focus.changes.scopeTurn', { index: 2, count: 2 }));
-    const activeIndexButton = document.querySelector('[data-slot="focus-changes-index-item"][data-active="true"]');
-    expect(activeIndexButton).not.toBeNull();
-    expect(activeIndexButton?.textContent).toContain('server.js');
+    expect(document.querySelectorAll('[data-ai-turn-changes-review-file]')).toHaveLength(2);
+    expect(document.querySelector('[data-ai-turn-changes-review-file="todo-api/server.js"]')).not.toBeNull();
     // Consuming the target clears it so switching tabs and returning never replays stale scope.
     expect(useFocusStore.getState().changesTarget).toBeNull();
   });
 
-  it('renders AiTurnChangesSummary as a compact single-line bar in Focus Mode and delegates click to the right pane', () => {
+  it('allows expanding the file list in Focus Mode and delegates file clicks and view button to the right pane without opening an overlay', () => {
     const turn = makeTurnProcess('turn-focus', [
       makeWriteTool('t1', 'todo-api/package.json', '{"name":"demo"}'),
       makeWriteTool('t2', 'todo-api/server.js', 'console.log(1);'),
@@ -232,19 +242,35 @@ describe('FocusChangesPanel & Focus mode diff integration', () => {
       </TooltipProvider>,
     );
 
-    const compactRoot = document.querySelector('[data-ai-turn-changes-compact="true"]');
-    expect(compactRoot).not.toBeNull();
+    // Collapsed by default; expanding reveals the changed files inline.
     expect(screen.queryByText('package.json')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /工具修改了 2 个文件/ }));
+    expect(screen.getByText('package.json')).toBeVisible();
+    expect(screen.getByText('server.js')).toBeVisible();
 
-    fireEvent.click(screen.getByTestId('turn-changes-compact-trigger'));
-    expect(onOpenTurnChanges).toHaveBeenCalledWith('turn-focus');
+    // Clicking a specific file delegates to the right sidebar with turnKey + filePath, without opening a covering dialog.
+    fireEvent.click(screen.getByRole('button', { name: t('ai.workspace.turnChanges.openDiff', { path: 'todo-api/server.js' }) }));
+    expect(onOpenTurnChanges).toHaveBeenCalledWith('turn-focus', 'todo-api/server.js');
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Header "查看变更" opens the right sidebar for the turn.
+    fireEvent.click(screen.getByTestId('turn-changes-open-panel-trigger'));
+    expect(onOpenTurnChanges).toHaveBeenLastCalledWith('turn-focus');
 
     fireEvent.click(screen.getByTestId('turn-changes-rollback-trigger'));
     expect(onOpenRollback).toHaveBeenCalledWith(['todo-api/package.json', 'todo-api/server.js']);
   });
 
-  it('keeps terminal children mounted in FocusLayout when switching between Changes and Terminal tabs', () => {
+  it('keeps terminal children mounted in FocusLayout when switching between Changes, File preview, and Terminal tabs', () => {
     useAppStore.setState({ activeSection: 'terminal' });
+    useTerminalStore.getState().addSession({
+      sessionId: 'term-1',
+      title: 'zsh',
+      host: 'local',
+      port: 0,
+      username: 'user',
+    });
+    useTerminalStore.getState().setActiveSession('term-1');
     useFocusStore.setState({
       enabled: true,
       hasOpened: true,
@@ -253,6 +279,9 @@ describe('FocusChangesPanel & Focus mode diff integration', () => {
       terminalOpenByLane: { project: true, terminal: true },
       rightPaneTab: 'changes',
       rightPaneTabByLane: { project: 'changes', terminal: 'terminal' },
+      companionTabs: [{ id: FOCUS_CHANGES_TAB_ID, kind: 'changes' }],
+      activeCompanionTabId: FOCUS_CHANGES_TAB_ID,
+      rightPaneTabOrder: [FOCUS_CHANGES_TAB_ID, 'terminal:term-1'],
     });
 
     render(
@@ -268,10 +297,50 @@ describe('FocusChangesPanel & Focus mode diff integration', () => {
     expect(terminalContent).toHaveClass('hidden');
     expect(document.querySelector('[data-slot="focus-changes-panel"]')).not.toBeNull();
 
-    fireEvent.click(screen.getByRole('tab', { name: /终端/ }));
+    fireEvent.click(screen.getByRole('tab', { name: 'zsh' }));
     expect(useFocusStore.getState().rightPaneTab).toBe('terminal');
     expect(terminalContent).not.toHaveClass('hidden');
     expect(document.querySelector('[data-slot="focus-changes-panel"]')).toBeNull();
     expect(screen.getByTestId('live-terminal-child')).toBeInTheDocument();
+
+    // Maximizing the right pane sets data-right-maximized and hides focus-agent + focus-gutter without unmounting terminals.
+    const focusGutter = document.querySelector('[data-slot="focus-gutter"]');
+    const sidebarGutter = document.querySelector('[data-slot="focus-sidebar-gutter"]');
+    expect(focusGutter).toHaveClass('flex');
+    expect(focusGutter).not.toHaveClass('hidden');
+    expect(sidebarGutter).not.toHaveAttribute('data-right-maximized');
+
+    fireEvent.click(screen.getByRole('button', { name: t('focus.maximizeRightPane') }));
+    expect(document.querySelector('[data-slot="focus-layout"]')).toHaveAttribute('data-right-maximized', 'true');
+    expect(document.querySelector('[data-slot="focus-agent"]')).toHaveClass('hidden');
+    expect(focusGutter).toHaveClass('hidden');
+    expect(focusGutter).not.toHaveClass('flex');
+    expect(focusGutter).toHaveAttribute('hidden');
+    expect(sidebarGutter).toHaveAttribute('data-right-maximized', 'true');
+    expect(screen.getByTestId('live-terminal-child')).toBeInTheDocument();
+  });
+
+  it('opens a full file preview tab directly from a modified file row in FocusChangesPanel', () => {
+    const turn = makeTurnProcess('turn-preview', [
+      makeWriteTool('t-1', 'src/app.ts', 'export const version = 1;'),
+    ]);
+    const changes = summarizeSessionFileChanges([turn]);
+
+    render(
+      <TooltipProvider>
+        <FocusChangesPanel
+          workspaceRoot="/repo/ShellSpan"
+          bridge={{
+            sessionId: 'session-1',
+            sessionTitle: 'Preview link',
+            changes,
+          }}
+        />
+      </TooltipProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId('turn-changes-file-preview'));
+    expect(useFocusStore.getState().rightPaneTab).toBe('file');
+    expect(useFocusStore.getState().activeCompanionTabId).toBe('file:/repo/ShellSpan/src/app.ts');
   });
 });

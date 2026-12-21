@@ -363,4 +363,19 @@ describe('AiSessionHeader', () => {
     expect(leadingGroup).toHaveClass('empty:hidden');
     expect(leadingGroup?.className).toContain('after:w-px');
   });
+
+  it('omits the decorative mode icon when hideModeIcon is enabled', () => {
+    const { container } = render(
+      <AiSessionHeader
+        leadingAction={<button type="button" aria-label="Toggle sidebar">T</button>}
+        hideModeIcon
+        title="Todo API"
+        context="Workspace · untitled folder"
+        status="idle"
+      />,
+    );
+
+    expect(container.querySelector('.ai-session-mode-icon')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Todo API' })).toBeVisible();
+  });
 });

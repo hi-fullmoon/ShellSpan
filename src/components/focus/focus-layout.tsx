@@ -1,15 +1,23 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { AiSidebarBridge } from '@/components/ai/workspace/ai-workspace-controller';
 import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
-import { useFocusStore } from '@/stores/focusStore';
+import { useFocusStore, type FocusCompanionFileTab } from '@/stores/focusStore';
 import { useAppStore } from '@/stores/appStore';
+import { useWorkbenchWorkspaceStore } from '@/stores/workbenchWorkspaceStore';
 import { cn } from '@/lib/utils';
 import { FocusAgent, FocusDivider, FocusSidebarDivider } from './focus-workspace';
 import { FocusChangesPanel, type AiFocusChangesBridge } from './focus-changes-panel';
+import { FocusNewTabPanel } from './focus-new-tab-panel';
 import { FocusSidebar } from './focus-sidebar';
 import { FocusTerminalHeader } from './focus-terminal-header';
 import './focus.css';
+
+const FocusFilePreviewPanel = lazy(() =>
+  import('./focus-file-preview-panel').then((module) => ({
+    default: module.FocusFilePreviewPanel,
+  })),
+);
 
 const PANE_OPEN_TRANSITION_MS = 200;
 const PANE_CLOSE_TRANSITION_MS = 180;
@@ -32,16 +40,17 @@ function useFocusPaneTransition(
   open: boolean,
   enabled: boolean,
   elementRef: React.RefObject<HTMLElement | null>,
+  instantKey?: string,
 ): FocusPaneTransitionPhase {
   const visible = enabled && open;
   const [phase, setPhase] = useState<FocusPaneTransitionPhase>(() => (visible ? 'open' : 'closed'));
-  const [prev, setPrev] = useState({ open, enabled });
+  const [prev, setPrev] = useState({ open, enabled, instantKey });
 
-  if (prev.open !== open || prev.enabled !== enabled) {
-    const enabledChanged = prev.enabled !== enabled;
-    setPrev({ open, enabled });
+  if (prev.open !== open || prev.enabled !== enabled || prev.instantKey !== instantKey) {
+    const skipAnimation = prev.enabled !== enabled || prev.instantKey !== instantKey;
+    setPrev({ open, enabled, instantKey });
 
-    if (enabledChanged) {
+    if (skipAnimation) {
       setPhase(visible ? 'open' : 'closed');
     } else if (open) {
       if (enabled && canAnimateFocusPane()) {
@@ -104,8 +113,22 @@ function useFocusPaneTransition(
 }
 
 export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
-  const { enabled, hasOpened, activeLane, terminalOpen, rightPaneTab, sidebarOpen, sidebarWidth, split } = useFocusStore();
+  const {
+    enabled,
+    hasOpened,
+    activeLane,
+    conversationSessionId,
+    terminalOpen,
+    rightPaneMaximized,
+    rightPaneTab,
+    companionTabs,
+    activeCompanionTabId,
+    sidebarOpen,
+    sidebarWidth,
+    split,
+  } = useFocusStore();
   const section = useAppStore((s) => s.activeSection);
+  const selectedRoot = useWorkbenchWorkspaceStore((s) => s.selectedRoot);
   const [projectBridge, setProjectBridge] = useState<AiSidebarBridge | null>(null);
   const [terminalBridge, setTerminalBridge] = useState<AiSidebarBridge | null>(null);
   const [projectChangesBridge, setProjectChangesBridge] = useState<AiFocusChangesBridge | null>(null);
@@ -118,7 +141,12 @@ export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
   const terminalRef = useRef<HTMLDivElement>(null);
 
   const sidebarPhase = useFocusPaneTransition(sidebarOpen, enabled && hasOpened, sidebarRef);
-  const terminalPhase = useFocusPaneTransition(terminalOpen, enabled, terminalRef);
+  const terminalPhase = useFocusPaneTransition(
+    terminalOpen,
+    enabled,
+    terminalRef,
+    `${activeLane}:${conversationSessionId ?? ''}`,
+  );
 
   const isSidebarTransitioning = sidebarPhase === 'opening-start'
     || sidebarPhase === 'opening'
@@ -174,7 +202,17 @@ export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
   }, []);
 
   const activeChangesBridge = activeLane === 'project' ? projectChangesBridge : terminalChangesBridge;
+  const workspaceRoot = activeChangesBridge?.workspaceRoot
+    ?? (activeLane === 'project' ? selectedRoot : null);
   const showingChangesTab = enabled && rightPaneTab === 'changes';
+  const showingLauncherTab = enabled && rightPaneTab === 'launcher';
+  const activeFileTab: FocusCompanionFileTab | null = enabled && rightPaneTab === 'file'
+    ? (companionTabs.find((tab): tab is FocusCompanionFileTab => tab.kind === 'file' && tab.id === activeCompanionTabId)
+      ?? companionTabs.find((tab): tab is FocusCompanionFileTab => tab.kind === 'file')
+      ?? null)
+    : null;
+  const hidingTerminalContent = showingChangesTab || showingLauncherTab || Boolean(activeFileTab);
+  const isRightMaximized = enabled && terminalOpen && rightPaneMaximized;
 
   useEffect(() => {
     if (section !== 'terminal') useFocusStore.getState().leave();
@@ -216,6 +254,8 @@ export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
             <div
               data-slot="focus-sidebar-gutter"
               data-pane-transition={isSidebarTransitioning ? sidebarPhase : undefined}
+              data-right-maximized={isRightMaximized || undefined}
+              hidden={sidebarHidden}
               className={cn('focus-sidebar-gutter flex min-h-0 shrink-0', sidebarHidden && 'hidden')}
             >
               <FocusSidebarDivider onResizingChange={setSidebarResizing} />
@@ -227,6 +267,7 @@ export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
           data-slot="focus-layout"
           data-focus={enabled || undefined}
           data-terminal-open={terminalOpen}
+          data-right-maximized={isRightMaximized || undefined}
           data-sidebar-open={sidebarOpen}
           data-resizing={resizing || undefined}
           className="focus-frame relative flex h-full min-h-0 min-w-0 flex-1"
@@ -237,9 +278,11 @@ export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
         >
           <div
             data-slot="focus-agent"
+            aria-hidden={isRightMaximized || undefined}
+            inert={isRightMaximized}
             className={cn(
               'ai-panel-shell flex min-h-0 min-w-0 flex-1 overflow-hidden bg-card font-sans text-sm leading-[22px] text-foreground',
-              !enabled && 'hidden',
+              (!enabled || isRightMaximized) && 'hidden',
             )}
           >
             <FocusAgent
@@ -250,8 +293,11 @@ export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
             />
           </div>
           <div
+            data-slot="focus-gutter"
             data-pane-transition={isTerminalTransitioning ? terminalPhase : undefined}
-            className={cn('focus-gutter min-h-0 shrink-0', gutterHidden && 'hidden')}
+            aria-hidden={(gutterHidden || isRightMaximized) || undefined}
+            hidden={gutterHidden || isRightMaximized}
+            className={cn('focus-gutter flex min-h-0 shrink-0', (gutterHidden || isRightMaximized) && 'hidden')}
           >
             <FocusDivider onResizingChange={setResizing} />
           </div>
@@ -263,6 +309,7 @@ export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
             inert={terminalHidden || terminalPhase === 'closing'}
             className={cn(
               'focus-terminal-pane flex min-h-0 min-w-0 flex-col overflow-hidden',
+              enabled && 'bg-muted/35 dark:bg-muted/20',
               !enabled && 'flex-1',
               terminalHidden && 'hidden',
             )}
@@ -272,18 +319,48 @@ export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
               className="focus-terminal-inner flex min-h-0 min-w-0 flex-1 flex-col"
             >
               <FocusTerminalHeader changesSummary={activeChangesBridge?.changes.all ?? null} />
-              {showingChangesTab && (
-                <FocusChangesPanel bridge={activeChangesBridge} />
-              )}
               <div
-                data-slot="focus-terminal-content"
-                aria-hidden={showingChangesTab || undefined}
+                data-slot="focus-right-surface"
                 className={cn(
-                  'flex min-h-0 min-w-0 flex-1 overflow-hidden',
-                  showingChangesTab && 'hidden',
+                  'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+                  enabled && 'mx-1.5 mb-1.5 rounded-xl border border-app-border/60 bg-card shadow-2xs',
                 )}
               >
-                {children}
+                {showingChangesTab && (
+                  <FocusChangesPanel
+                    bridge={activeChangesBridge}
+                    workspaceRoot={workspaceRoot}
+                  />
+                )}
+                {showingLauncherTab && (
+                  <FocusNewTabPanel
+                    changesSummary={activeChangesBridge?.changes.all ?? null}
+                    workspaceRoot={workspaceRoot}
+                    listFileReferences={activeChangesBridge?.listFileReferences}
+                    projectBridge={projectBridge}
+                    terminalBridge={terminalBridge}
+                  />
+                )}
+                {activeFileTab && (
+                  <Suspense fallback={null}>
+                    <FocusFilePreviewPanel
+                      path={activeFileTab.path}
+                      title={activeFileTab.title}
+                      workspaceRoot={workspaceRoot}
+                      changesSummary={activeChangesBridge?.changes.all ?? null}
+                    />
+                  </Suspense>
+                )}
+                <div
+                  data-slot="focus-terminal-content"
+                  aria-hidden={hidingTerminalContent || undefined}
+                  className={cn(
+                    'flex min-h-0 min-w-0 flex-1 overflow-hidden',
+                    hidingTerminalContent && 'hidden',
+                  )}
+                >
+                  {children}
+                </div>
               </div>
             </div>
           </div>

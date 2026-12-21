@@ -2144,4 +2144,120 @@ describe('AiWorkspaceRoot conversation structure', () => {
       rafSpy.mockRestore();
     }
   });
+
+  it('replaces the disabled composer with a compact recovery dock for offline historical sessions and focuses the composer once restored', async () => {
+    const user = userEvent.setup();
+    const onAction = vi.fn();
+    const view = agentView('idle');
+    const frames: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+    try {
+      const { container, rerender } = render(
+        <AiWorkspaceRoot
+          scope="terminal"
+          mode="agent"
+          view={view}
+          readOnlySession
+          historicalTargetUnavailable
+          historicalTerminalRecovery={{
+            kind: 'local',
+            title: 'Local terminal closed',
+            targetLabel: 'zsh',
+            description: 'Open a local terminal to continue this conversation.',
+            actionLabel: 'Reopen & continue',
+            busyLabel: 'Opening…',
+            busy: false,
+            onAction,
+          }}
+        />,
+      );
+
+      expect(screen.queryByTestId('ai-workspace-composer')).toBeNull();
+      expect(container.querySelector('[data-slot="ai-composer-disclaimer"]')).toBeNull();
+      const dock = container.querySelector<HTMLElement>('[data-slot="ai-historical-recovery-dock"]');
+      expect(dock).not.toBeNull();
+      expect(dock).toHaveAttribute('role', 'status');
+      expect(dock).toHaveAttribute('data-recovery-kind', 'local');
+      expect(dock?.querySelector('[data-slot="ai-historical-recovery-title"]')).toHaveTextContent('Local terminal closed');
+      expect(dock?.querySelector('[data-slot="ai-historical-recovery-target"]')).toHaveTextContent('zsh');
+      expect(dock?.querySelector('[data-slot="ai-historical-recovery-description"]')).toHaveTextContent('Open a local terminal to continue this conversation.');
+      expect(dock?.querySelector('[data-slot="ai-historical-recovery-icon"]')).not.toBeNull();
+
+      const button = within(dock!).getByRole('button', { name: 'Reopen & continue' });
+      expect(button).toHaveClass('h-8', 'text-xs');
+      expect(button.querySelector('svg')).toBeNull();
+
+      await user.click(button);
+      expect(onAction).toHaveBeenCalledTimes(1);
+
+      rerender(
+        <AiWorkspaceRoot
+          scope="terminal"
+          mode="agent"
+          view={view}
+          readOnlySession
+          historicalTargetUnavailable
+          historicalTerminalRecovery={{
+            kind: 'local',
+            title: 'Local terminal closed',
+            targetLabel: 'zsh',
+            description: 'Open a local terminal to continue this conversation.',
+            actionLabel: 'Reopen & continue',
+            busyLabel: 'Opening…',
+            busy: true,
+            onAction,
+          }}
+        />,
+      );
+      const busyButton = within(container.querySelector<HTMLElement>('[data-slot="ai-historical-recovery-dock"]')!)
+        .getByRole('button', { name: 'Opening…' });
+      expect(busyButton).toBeDisabled();
+      expect(busyButton).toHaveAttribute('aria-busy', 'true');
+      expect(busyButton.querySelector('[data-slot="spinner"]')).not.toBeNull();
+
+      rerender(
+        <AiWorkspaceRoot
+          scope="terminal"
+          mode="agent"
+          view={view}
+          readOnlySession
+          historicalTargetUnavailable
+          historicalTerminalRecovery={{
+            kind: 'switch',
+            title: 'Matching connection ready',
+            targetLabel: 'ops@prod-box',
+            description: 'The original terminal closed. Switch to this connection to continue.',
+            actionLabel: 'Switch & continue',
+            onAction,
+          }}
+        />,
+      );
+      const switchDock = container.querySelector<HTMLElement>('[data-slot="ai-historical-recovery-dock"]');
+      expect(switchDock).toHaveAttribute('data-recovery-kind', 'switch');
+      expect(switchDock?.querySelector('[data-slot="ai-historical-recovery-dot"]')).toHaveAttribute('data-recovery-kind', 'switch');
+      expect(switchDock?.querySelector('[data-slot="ai-historical-recovery-target"]')).toHaveTextContent('ops@prod-box');
+
+      rerender(
+        <AiWorkspaceRoot
+          scope="terminal"
+          mode="agent"
+          view={view}
+          readOnlySession
+          historicalTargetUnavailable
+          historicalContinuationAvailable
+          historicalTerminalRecovery={null}
+        />,
+      );
+      expect(container.querySelector('[data-slot="ai-historical-recovery-dock"]')).toBeNull();
+      const editor = screen.getByTestId('ai-workspace-composer');
+      expect(editor).toBeVisible();
+
+      await act(async () => {
+        frames.splice(0).forEach((cb) => cb(performance.now()));
+      });
+      expect(document.activeElement).toBe(editor);
+    } finally {
+      rafSpy.mockRestore();
+    }
+  });
 });

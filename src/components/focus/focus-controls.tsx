@@ -1,4 +1,6 @@
 import {
+  MaximizeIcon,
+  MinimizeIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
   PanelRightCloseIcon,
@@ -19,15 +21,31 @@ export function FocusControls({ variant = 'terminal' }: FocusControlsProps): Rea
     enabled,
     sidebarOpen,
     terminalOpen,
+    rightPaneMaximized,
     rightPaneTab,
     toggleSidebar,
     setRightPaneOpen,
+    toggleRightPaneMaximized,
   } = useFocusStore();
   if (!enabled) return null;
 
-  const isChangesTab = rightPaneTab === 'changes';
-  const expandLabel = t(isChangesTab ? 'focus.expandChanges' : 'focus.expandTerminal');
-  const collapseLabel = t(isChangesTab ? 'focus.collapseChanges' : 'focus.collapseTerminal');
+  const expandLabel = t(
+    rightPaneTab === 'changes'
+      ? 'focus.expandChanges'
+      : rightPaneTab === 'file' || rightPaneTab === 'launcher'
+        ? 'focus.expandRightPane'
+        : 'focus.expandTerminal',
+  );
+  const collapseLabel = t(
+    rightPaneTab === 'changes'
+      ? 'focus.collapseChanges'
+      : rightPaneTab === 'file' || rightPaneTab === 'launcher'
+        ? 'focus.collapseRightPane'
+        : 'focus.collapseTerminal',
+  );
+  const maximizeLabel = t(
+    rightPaneMaximized ? 'focus.restoreRightPane' : 'focus.maximizeRightPane',
+  );
 
   if (variant === 'sidebar') {
     return (
@@ -76,7 +94,26 @@ export function FocusControls({ variant = 'terminal' }: FocusControlsProps): Rea
   }
 
   return (
-    <div data-slot="focus-controls" className="flex min-w-0 items-center gap-1">
+    <div data-slot="focus-controls" className="flex min-w-0 items-center gap-0.5">
+      {terminalOpen && (
+        <Tooltip>
+          <TooltipTrigger
+            render={(
+              <AiHeaderIconButton
+                type="button"
+                data-slot="focus-right-pane-maximize"
+                aria-label={maximizeLabel}
+                aria-pressed={rightPaneMaximized}
+                className="text-muted-foreground hover:text-foreground [&_svg]:size-3.5"
+                onClick={toggleRightPaneMaximized}
+              />
+            )}
+          >
+            {rightPaneMaximized ? <MinimizeIcon /> : <MaximizeIcon />}
+          </TooltipTrigger>
+          <TooltipContent>{maximizeLabel}</TooltipContent>
+        </Tooltip>
+      )}
       <Tooltip>
         <TooltipTrigger
           render={(
@@ -84,6 +121,7 @@ export function FocusControls({ variant = 'terminal' }: FocusControlsProps): Rea
               type="button"
               aria-label={terminalOpen ? collapseLabel : expandLabel}
               aria-expanded={terminalOpen}
+              className="text-muted-foreground hover:text-foreground"
               onClick={() => setRightPaneOpen(!terminalOpen)}
             />
           )}

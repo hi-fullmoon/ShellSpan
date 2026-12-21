@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { SETTINGS_SEARCH_ENTRIES } from '@/lib/settings/settings-search';
 import { SettingsPanel } from '../settings-panel';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
@@ -887,5 +888,131 @@ describe('SettingsPanel', () => {
 
     expect(useAppStore.getState().terminalTabPosition).toBe('top');
     expect(trigger).toHaveTextContent('terminal.tab.position.top');
+  });
+
+  it('searches across settings, shows section match counts, and jumps with highlight on selection', async () => {
+    const user = userEvent.setup();
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    try {
+      render(<SettingsPanel open onOpenChange={vi.fn()} />);
+      await waitFor(() => {});
+
+      const sidebar = document.querySelector('aside');
+      expect(sidebar).not.toBeNull();
+      const searchInput = within(sidebar!).getByRole('textbox', { name: 'settings.search.label' });
+      await user.type(searchInput, 'osc52');
+
+      expect(screen.getByText('settings.search.resultsTitle')).toBeInTheDocument();
+      const terminalTab = screen.getByRole('tab', { name: /settings\.terminal\.title/ });
+      expect(within(terminalTab).getByText('1')).toBeInTheDocument();
+
+      const resultButton = screen.getByRole('button', { name: /settings\.terminal\.osc52/ });
+      await user.click(resultButton);
+
+      await waitFor(() => {
+        expect(useAppStore.getState().activeSettingsSection).toBe('terminal');
+        expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' });
+      });
+
+      const target = document.querySelector('[data-settings-target="terminal-osc52"]');
+      expect(target).not.toBeNull();
+      expect(target).toHaveAttribute('data-settings-highlighted', 'true');
+      expect(searchInput).toHaveValue('');
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
+
+  it('supports Cmd/Ctrl+F focus, arrow-key navigation, Enter jump, and Escape clearing before dialog close', async () => {
+    const onOpenChange = vi.fn();
+    const user = userEvent.setup();
+    render(<SettingsPanel open onOpenChange={onOpenChange} />);
+    await waitFor(() => {});
+
+    const searchInput = screen.getByRole('textbox', { name: 'settings.search.label' });
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
+    expect(searchInput).toHaveFocus();
+
+    await user.type(searchInput, 'webgl');
+    expect(screen.getByText('settings.search.resultsTitle')).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(searchInput).toHaveValue('');
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(screen.queryByText('settings.search.resultsTitle')).not.toBeInTheDocument();
+
+    await user.type(searchInput, 'paste');
+    const items = document.querySelectorAll<HTMLButtonElement>('[data-slot="settings-search-item"]');
+    expect(items.length).toBeGreaterThanOrEqual(2);
+    expect(items[0]).toHaveAttribute('data-active', 'true');
+
+    await user.keyboard('{ArrowDown}');
+    expect(items[1]).toHaveAttribute('data-active', 'true');
+
+    await user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(useAppStore.getState().activeSettingsSection).toBe('terminal');
+    });
+    expect(searchInput).toHaveValue('');
+  });
+
+  it('shows empty state on unmatched search and allows clearing back to the section', async () => {
+    const user = userEvent.setup();
+    render(<SettingsPanel open onOpenChange={vi.fn()} />);
+    await waitFor(() => {});
+
+    const searchInput = screen.getByRole('textbox', { name: 'settings.search.label' });
+    await user.type(searchInput, 'nonexistent-setting-xyz-123');
+
+    expect(screen.getByText('settings.search.emptyTitle')).toBeInTheDocument();
+    const emptyRegion = document.querySelector<HTMLElement>('[data-slot="settings-search-empty"]');
+    expect(emptyRegion).not.toBeNull();
+    await user.click(within(emptyRegion!).getByRole('button', { name: 'settings.search.clear' }));
+
+    expect(searchInput).toHaveValue('');
+    expect(screen.queryByText('settings.search.emptyTitle')).not.toBeInTheDocument();
+  });
+
+  it('exposes a rendered data-settings-target anchor for every reachable search index entry', async () => {
+    render(<SettingsPanel open onOpenChange={vi.fn()} />);
+    await waitFor(() => {});
+
+    const sections = new Map<string, string[]>();
+    for (const entry of SETTINGS_SEARCH_ENTRIES) {
+      if (entry.nativeOnly) continue;
+      if (entry.platform === 'macos') continue;
+      const list = sections.get(entry.section) ?? [];
+      list.push(entry.id);
+      sections.set(entry.section, list);
+    }
+
+    const sectionTitleKeys: Record<string, string> = {
+      general: 'settings.general.title',
+      appearance: 'settings.appearance.title',
+      notifications: 'settings.notifications.title',
+      terminal: 'settings.terminal.title',
+      sftp: 'settings.sftp.title',
+      ai: 'settings.ai.title',
+      network: 'settings.network.title',
+      storage: 'settings.storage.title',
+      shortcuts: 'settings.shortcuts.title',
+      experimental: 'settings.experimental.title',
+      feedback: 'settings.feedback.title',
+    };
+
+    for (const [section, targetIds] of sections.entries()) {
+      openSection(sectionTitleKeys[section]);
+      await waitFor(() => {
+        expect(useAppStore.getState().activeSettingsSection).toBe(section);
+      });
+      for (const id of targetIds) {
+        expect(
+          document.querySelector(`[data-settings-target="${id}"]`),
+          `Missing DOM target anchor for ${section}/${id}`,
+        ).not.toBeNull();
+      }
+    }
   });
 });

@@ -657,16 +657,33 @@ function useTextPreviewControls(
   };
 }
 
+export interface PlainTextPreviewToolbarContext {
+  readonly content: string;
+  readonly lineCount: number;
+  readonly languageLabel?: string;
+  readonly wrap: boolean;
+  readonly onToggleWrap: () => void;
+  readonly showLineNumbers: boolean;
+  readonly onToggleLineNumbers: () => void;
+  readonly showFind: boolean;
+  readonly onToggleFind: () => void;
+  readonly canFormatJson: boolean;
+  readonly formatJson: boolean;
+  readonly onToggleFormatJson: () => void;
+}
+
 export const PlainTextPreview: React.FC<{
   content: string;
   fileName?: string;
   active?: boolean;
   preferences?: TextPreviewPreferences;
+  renderToolbar?: (context: PlainTextPreviewToolbarContext) => React.ReactNode;
 }> = ({
   content,
   fileName,
   active = true,
   preferences,
+  renderToolbar,
 }) => {
   const isJsonFile = fileName?.trim().toLowerCase().endsWith('.json') ?? false;
   const formattedJson = useMemo(
@@ -684,26 +701,43 @@ export const PlainTextPreview: React.FC<{
   const languageLabel = useMemo(() => getSftpCodeLanguageLabel(fileName), [fileName]);
   const controls = useTextPreviewControls(effectiveContent, active, preferences);
 
+  const toolbarContext: PlainTextPreviewToolbarContext = {
+    content: effectiveContent,
+    lineCount,
+    languageLabel,
+    wrap: controls.wrap,
+    onToggleWrap: () => controls.setWrap((value) => !value),
+    showLineNumbers: controls.showLineNumbers,
+    onToggleLineNumbers: () => controls.setShowLineNumbers((value) => !value),
+    showFind: controls.showFind,
+    onToggleFind: () => {
+      if (controls.showFind) controls.closeFind();
+      else controls.setShowFind(true);
+    },
+    canFormatJson: formattedJson !== null,
+    formatJson: useFormattedJson,
+    onToggleFormatJson: () => setUseFormattedJson((value) => !value),
+  };
+
   return (
     <>
-      <SftpPreviewToolbar size="sm">
-        <TextPreviewSummary lineCount={lineCount} languageLabel={languageLabel} />
-        <TextPreviewActions
-          content={effectiveContent}
-          wrap={controls.wrap}
-          onToggleWrap={() => controls.setWrap((value) => !value)}
-          showLineNumbers={controls.showLineNumbers}
-          onToggleLineNumbers={() => controls.setShowLineNumbers((value) => !value)}
-          showFind={controls.showFind}
-          onToggleFind={() => {
-            if (controls.showFind) controls.closeFind();
-            else controls.setShowFind(true);
-          }}
-          canFormatJson={formattedJson !== null}
-          formatJson={useFormattedJson}
-          onToggleFormatJson={() => setUseFormattedJson((value) => !value)}
-        />
-      </SftpPreviewToolbar>
+      {renderToolbar ? renderToolbar(toolbarContext) : (
+        <SftpPreviewToolbar size="sm">
+          <TextPreviewSummary lineCount={lineCount} languageLabel={languageLabel} />
+          <TextPreviewActions
+            content={effectiveContent}
+            wrap={controls.wrap}
+            onToggleWrap={toolbarContext.onToggleWrap}
+            showLineNumbers={controls.showLineNumbers}
+            onToggleLineNumbers={toolbarContext.onToggleLineNumbers}
+            showFind={controls.showFind}
+            onToggleFind={toolbarContext.onToggleFind}
+            canFormatJson={toolbarContext.canFormatJson}
+            formatJson={toolbarContext.formatJson}
+            onToggleFormatJson={toolbarContext.onToggleFormatJson}
+          />
+        </SftpPreviewToolbar>
+      )}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {controls.showFind && (
           <TextPreviewFindBar
