@@ -391,6 +391,9 @@ pub(crate) fn agent_runtime_continue_on_target(
     mut request: CreateAgentSessionRequest,
     bypass_local_sandbox: Option<bool>,
 ) -> Result<AgentSessionSnapshot, String> {
+    if request.parent_session_id.is_some() || request.subagent.is_some() {
+        return Err("Create child Agent Sessions through the delegation command".into());
+    }
     configure_runtime(&app, &runtime)?;
     let created_sandbox =
         apply_connection_sandbox(&app, &mut request, bypass_local_sandbox.unwrap_or(false))?;
@@ -484,9 +487,7 @@ fn prepare_workbench_workspace_target(
     app: &AppHandle,
     request: &mut CreateAgentSessionRequest,
 ) -> Result<(), String> {
-    if is_workbench_ask_only_request(request) {
-        return Ok(());
-    }
+    let ask_only = is_workbench_ask_only_request(request);
     let Some(target) = request.target.as_mut() else {
         return Ok(());
     };
@@ -505,7 +506,7 @@ fn prepare_workbench_workspace_target(
                 .into(),
         );
     }
-    if is_workbench_ask_only_target(target) {
+    if ask_only || is_workbench_ask_only_target(target) {
         return Ok(());
     }
     let raw_root = target
@@ -649,6 +650,9 @@ pub(super) fn apply_connection_sandbox(
                 )?;
                 target.cwd = Some(workspace.clone());
                 target.local_root = Some(workspace.clone());
+                target.source_root = import_source
+                    .as_ref()
+                    .and_then(|path| path.to_str().map(str::to_owned));
                 created_local_sandbox = Some((
                     super::LocalSandboxKind::WindowsAppContainer,
                     workspace.clone(),
@@ -730,6 +734,9 @@ pub(super) fn apply_connection_sandbox(
                     super::native::mac_sandbox::create_workspace(&data_dir, &request.session_id)?;
                 target.cwd = Some(workspace.clone());
                 target.local_root = Some(workspace.clone());
+                target.source_root = import_source
+                    .as_ref()
+                    .and_then(|path| path.to_str().map(str::to_owned));
                 created_local_sandbox = Some((super::LocalSandboxKind::MacNono, workspace.clone()));
                 if let Some(source_root) = import_source {
                     let ws_path = std::path::Path::new(&workspace);
@@ -1211,10 +1218,13 @@ pub(crate) async fn agent_runtime_restore_file_checkpoint(
             &known_hosts_path,
         )?;
         if sandbox.as_ref().is_some_and(|b| {
-            b.state
-                .policy
-                .as_ref()
-                .is_some_and(|p| p.mode == crate::remote_sandbox::Mode::ClientReadOnly)
+            b.state.policy.as_ref().is_some_and(|p| {
+                matches!(
+                    p.mode,
+                    crate::remote_sandbox::Mode::ClientReadOnly
+                        | crate::remote_sandbox::Mode::ReadOnly
+                )
+            })
         }) {
             return Err(
                 "SANDBOX_READ_ONLY: read-only SSH sandbox does not permit file rollback".into(),
@@ -1264,10 +1274,13 @@ pub(crate) async fn agent_runtime_restore_file_checkpoints_batch(
             &known_hosts_path,
         )?;
         if sandbox.as_ref().is_some_and(|b| {
-            b.state
-                .policy
-                .as_ref()
-                .is_some_and(|p| p.mode == crate::remote_sandbox::Mode::ClientReadOnly)
+            b.state.policy.as_ref().is_some_and(|p| {
+                matches!(
+                    p.mode,
+                    crate::remote_sandbox::Mode::ClientReadOnly
+                        | crate::remote_sandbox::Mode::ReadOnly
+                )
+            })
         }) {
             return Err(
                 "SANDBOX_READ_ONLY: read-only SSH sandbox does not permit file rollback".into(),
@@ -1569,7 +1582,22 @@ pub(crate) fn agent_runtime_bind_project_root(
     input: AgentProjectRootInput,
 ) -> Result<AgentSessionSnapshot, String> {
     configure_runtime(&app, &runtime)?;
-    runtime.bind_project_root(&input.session_id, input.root)
+    let snapshot = runtime.session(&input.session_id)?;
+    let root = if snapshot
+        .header
+        .target
+        .as_ref()
+        .is_some_and(|target| target.kind == "local")
+    {
+        let home = app.path().home_dir().map_err(|error| {
+            format!("WORKBENCH_WORKSPACE_INVALID: failed to resolve home directory: {error}")
+        })?;
+        let data_dir = crate::shellspan_data_dir(&home);
+        validate_workbench_local_root(&input.root, &home, &data_dir)?
+    } else {
+        input.root
+    };
+    runtime.bind_project_root(&input.session_id, root)
 }
 
 #[derive(Debug, Deserialize)]
@@ -1589,6 +1617,18 @@ pub(crate) async fn agent_runtime_set_execution_surface(
     configure_runtime(&app, &runtime)?;
     let snapshot = runtime.session(&input.session_id)?;
     if input.surface == super::AgentExecutionSurface::BoundTerminal {
+        let Some(target) = &snapshot.header.target else {
+            return Err("BoundTerminal execution requires a real terminal target".into());
+        };
+        if target.target_id == super::prompt::WORKBENCH_ASK_TARGET_ID
+            || target.session_id == super::prompt::WORKBENCH_ASK_TARGET_ID
+            || target.session_id.starts_with("direct-")
+        {
+            return Err(
+                "WORKBENCH_WORKSPACE_DIRECT_REQUIRED: non-terminal sessions require Direct execution"
+                    .into(),
+            );
+        }
         #[cfg(all(
             feature = "native-input-acceptance",
             debug_assertions,
@@ -2056,6 +2096,7 @@ mod workbench_workspace_tests {
             cwd: cwd.map(str::to_owned),
             root_path: None,
             local_root: local_root.map(str::to_owned),
+            source_root: None,
             remote_sandbox_required: None,
             local_sandbox_required: None,
         }

@@ -480,7 +480,11 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
       if (!waitingForUserAction.has(agentSessionId)) updateManualInput(agentSessionId, true, false);
     } else {
       waitingForUserAction.add(agentSessionId);
-      bindTurnSurface(handoff, rootWorkspace(agentSessionId), false);
+      const resolvedRoot = rootSessionOwners.get(agentSessionId);
+      const resolvedWorkspace = workspaceOwners.get(agentSessionId)
+        ?? (resolvedRoot ? (workspaceOwners.get(resolvedRoot) ?? rootWorkspace(resolvedRoot)) : undefined)
+        ?? rootWorkspace(agentSessionId);
+      bindTurnSurface(handoff, resolvedWorkspace, false, resolvedRoot);
     }
     return true;
   };

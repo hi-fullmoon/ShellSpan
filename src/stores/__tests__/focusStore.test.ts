@@ -141,4 +141,40 @@ describe('focusStore invariants and visibility helpers', () => {
     expect(useFocusStore.getState().rightPaneTab).toBe('changes');
     expect(useFocusStore.getState().activeCompanionTabId).toBe(FOCUS_CHANGES_TAB_ID);
   });
+
+  it('skips sandbox-bound agent PTYs when entering Focus Mode and preserves terminal lane pane state on offline entry', () => {
+    useTerminalStore.getState().addSession({
+      sessionId: 'sandbox-pty-1',
+      title: 'Sandbox PTY',
+      host: 'local',
+      port: 0,
+      username: 'dev',
+      ptyInfo: {
+        transportKind: 'localPty',
+        sandboxBinding: {
+          agentSessionId: 'focus-project-1',
+          kind: 'macNono',
+          workspaceRoot: '/tmp/sandbox-workspace',
+          policyDigest: 'sha256:test',
+          networkMode: 'blocked',
+        },
+      },
+    });
+    useTerminalStore.getState().setStatus('sandbox-pty-1', { sessionId: 'sandbox-pty-1', status: 'connected' });
+    useTerminalStore.setState({ activeSessionId: 'sandbox-pty-1' });
+
+    useFocusStore.getState().enter();
+    expect(useFocusStore.getState().enabled).toBe(true);
+    expect(useFocusStore.getState().targetSessionId).toBeNull();
+
+    useFocusStore.setState({
+      activeLane: 'project',
+      terminalOpen: true,
+      terminalOpenByLane: { project: true, terminal: true },
+    });
+    useFocusStore.getState().enterForTerminal(null, 'focus-agent-offline');
+    expect(useFocusStore.getState().activeLane).toBe('terminal');
+    expect(useFocusStore.getState().terminalOpen).toBe(false);
+    expect(useFocusStore.getState().targetSessionId).toBeNull();
+  });
 });

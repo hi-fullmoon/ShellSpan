@@ -45,12 +45,12 @@ export function navigateToNotificationTarget(target: DesktopNotificationTarget):
     }
 
     case 'agentSession': {
-      const workspace = resolveSessionOwner(target.agentSessionId);
-      const focusLane = resolveFocusSessionLane(target.agentSessionId);
+      const ownerSessionId = target.rootSessionId ?? target.agentSessionId;
+      const workspace = resolveSessionOwner(ownerSessionId);
+      const focusLane = resolveFocusSessionLane(ownerSessionId);
       const app = useAppStore.getState();
       const focus = useFocusStore.getState();
       const aiPanel = useAiPanelStore.getState();
-      const terminal = useTerminalStore.getState();
 
       if (app.settingsDialogOpen) {
         app.setSettingsDialogOpen(false);
@@ -72,6 +72,7 @@ export function navigateToNotificationTarget(target: DesktopNotificationTarget):
         if (focus.enabled) {
           focus.leave();
         }
+        const terminal = useTerminalStore.getState();
         if (
           target.terminalSessionId
           && terminal.sessions.some((session) => session.sessionId === target.terminalSessionId)

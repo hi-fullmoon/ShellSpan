@@ -363,7 +363,7 @@ export const useWorkbenchWorkspaceStore = create<WorkbenchWorkspaceState>((set, 
       ? current.projects.map((entry) => (
           entry.path === normalized ? { ...entry, collapsed } : entry
         ))
-      : [...current.projects, { path: normalized, pinned: false, collapsed, addedAt: Date.now() }];
+      : [...current.projects, { path: normalized, pinned: false, collapsed, addedAt: 0 }];
     const persisted: PersistedWorkbenchWorkspaceV2 = {
       ...toPersisted(current),
       projects: nextProjects,

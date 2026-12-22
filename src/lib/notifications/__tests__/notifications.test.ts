@@ -314,7 +314,11 @@ describe('AgentNotificationMonitor', () => {
       kind: 'approval',
       sessionId: 'agent-child',
       sessionTitle: 'Parent task',
-      target: { type: 'agentSession', agentSessionId: 'agent-child' },
+      target: {
+        type: 'agentSession',
+        agentSessionId: 'agent-child',
+        rootSessionId: 'agent-parent',
+      },
     });
 
     expect(monitor.observeSessionEvent({
@@ -486,5 +490,27 @@ describe('navigateToNotificationTarget', () => {
     });
     expect(useAppStore.getState().settingsDialogOpen).toBe(false);
     expect(useAppStore.getState().activeSection).toBe('sftp');
+  });
+
+  it('routes Focus child subagent notifications into the parent Focus lane using rootSessionId', () => {
+    navigateToNotificationTarget({
+      type: 'agentSession',
+      agentSessionId: 'session-child-1',
+      rootSessionId: 'focus-project-7',
+    });
+    expect(useFocusStore.getState().enabled).toBe(true);
+    expect(useFocusStore.getState().activeLane).toBe('project');
+    expect(useFocusStore.getState().conversationSessionId).toBe('session-child-1');
+    expect(useAiPanelStore.getState().pendingOpenSessionId).toBe('session-child-1');
+
+    navigateToNotificationTarget({
+      type: 'agentSession',
+      agentSessionId: 'session-child-2',
+      rootSessionId: 'focus-agent-9',
+    });
+    expect(useFocusStore.getState().enabled).toBe(true);
+    expect(useFocusStore.getState().activeLane).toBe('terminal');
+    expect(useFocusStore.getState().conversationSessionId).toBe('session-child-2');
+    expect(useAiPanelStore.getState().pendingOpenSessionId).toBe('session-child-2');
   });
 });

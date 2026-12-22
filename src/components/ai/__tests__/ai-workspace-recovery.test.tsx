@@ -120,8 +120,8 @@ it('keeps a captured image submission provider while admission waits and setting
 });
 
 it('loads all history pages, including an empty filtered page', async () => {
-  const firstPage = Array.from({ length: 200 }, (_, i) => view(`old-${i}`).summary);
-  const newest = { ...view('newest').summary, updatedAt: '2026-09-05T00:00:00.000Z' };
+  const firstPage = Array.from({ length: 200 }, (_, i) => view(`ask-workbench-old-${i}`).summary);
+  const newest = { ...view('ask-workbench-newest').summary, updatedAt: '2026-09-05T00:00:00.000Z' };
   const agent = adapter({ list: vi.fn(async input => input.cursor === 'page-3'
     ? { sessions: [newest] }
     : input.cursor === 'page-2' ? { sessions: [], nextCursor: 'page-3' }
@@ -130,7 +130,7 @@ it('loads all history pages, including an empty filtered page', async () => {
   act(() => result.current.openSessions());
   await waitFor(() => expect(result.current.sessionsLoading).toBe(false));
   expect(result.current.sessions).toHaveLength(201);
-  expect(result.current.sessions[0].id).toBe('newest');
+  expect(result.current.sessions[0].id).toBe('ask-workbench-newest');
 });
 
 it('restores the latest conversation from the runtime ascending session list', async () => {

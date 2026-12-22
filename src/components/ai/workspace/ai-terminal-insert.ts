@@ -58,7 +58,9 @@ export function sendTerminalTextToAi(sessionId: string, text: string): void {
   const ownerKey = focusState.enabled
     ? (focusState.activeLane === 'project'
       ? 'focus-project'
-      : `focus:${focusState.targetSessionId ?? sessionId}`)
+      : focusState.targetSessionId
+        ? `focus:${focusState.targetSessionId}`
+        : 'focus-terminal')
     : `terminal:${sessionId}`;
   useAiDraftStore.getState().insertTerminalText(ownerKey, text);
   if (focusState.enabled) {

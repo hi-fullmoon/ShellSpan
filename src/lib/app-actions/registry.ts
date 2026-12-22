@@ -643,6 +643,13 @@ export function dispatchAppAction(
           useAppStore.getState().setActiveSection('workbench');
         }
         aiPanel.setOpen(true, aiSection);
+        aiPanel.requestOpenSession(sessionId);
+      } else {
+        focus.leave();
+        exitedFocusMode = true;
+        useAppStore.getState().setActiveSection('terminal');
+        aiPanel.setOpen(true, 'terminal');
+        aiPanel.requestOpenSession(sessionId);
       }
       requestAnimationFrame(() => {
         window.dispatchEvent(new CustomEvent(OPEN_AGENT_SESSION_EVENT, {
@@ -664,6 +671,8 @@ export function dispatchAppAction(
           useAppStore.getState().setActiveSection('workbench');
         }
         useAiPanelStore.getState().setOpen(true, aiSection);
+      } else if (focus.rightPaneMaximized) {
+        focus.setRightPaneMaximized(false);
       }
       const detail: PrefillAgentPromptEventDetail = { prompt, profileId: action.profileId };
       pendingPrefillPrompt = detail;

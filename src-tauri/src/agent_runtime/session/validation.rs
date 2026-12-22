@@ -1015,6 +1015,7 @@ pub(super) fn validate_session_target(target: &AgentSessionTarget) -> Result<(),
     validate_optional_text(target.cwd.as_deref(), "target cwd")?;
     validate_optional_text(target.root_path.as_deref(), "target root path")?;
     validate_optional_text(target.local_root.as_deref(), "target local root")?;
+    validate_optional_text(target.source_root.as_deref(), "target source root")?;
     if target.remote_sandbox_required.is_some() && target.kind != "remote" {
         return Err("Agent sandbox requirement is only valid for a remote target".into());
     }

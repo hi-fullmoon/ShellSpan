@@ -2893,7 +2893,7 @@ impl AgentToolPipeline {
             }
             _ => AgentSessionEffect::None,
         };
-        if entry.subagent.is_some() {
+        if entry.subagent.is_some() || target.requires_local_sandbox() {
             self.ensure_capability(entry, &call.name, effect, &target.target_id)?;
         }
         let title = match call.name.as_str() {
@@ -3299,7 +3299,7 @@ impl AgentToolPipeline {
         target_id: &str,
     ) -> Result<(), String> {
         self.ensure_execution_effect(&entry.session_id, effect)?;
-        let Some(scope) = &entry.capability_scope else {
+        let Some(scope) = entry.capability_scope() else {
             return Ok(());
         };
         if !scope.tool_names.iter().any(|name| name == tool_name)
@@ -5113,6 +5113,7 @@ mod ephemeral_terminal_result_tests {
                 cwd: Some("/workspace".into()),
                 root_path: None,
                 local_root: None,
+                source_root: None,
                 remote_sandbox_required: None,
                 local_sandbox_required: None,
             };

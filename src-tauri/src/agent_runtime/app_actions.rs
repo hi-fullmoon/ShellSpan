@@ -724,30 +724,66 @@ impl AppSessionCoordinator for TauriAppSessionCoordinator {
             } else {
                 None
             };
-            (
-                Some(AgentSessionTarget {
-                    kind: kind.into(),
-                    target_id: format!("terminal-{terminal_id}"),
-                    session_id: terminal_id.into(),
-                    label: Some(label.clone()),
-                    profile_id: resolved_profile_id,
-                    host: Some(found.host),
-                    port: Some(found.port),
-                    username: Some(found.username),
-                    cwd: None,
-                    root_path: None,
-                    local_root: if kind == "remote" {
-                        inherited_local_root.clone()
-                    } else {
-                        None
-                    },
-                    remote_sandbox_required: None,
-                    local_sandbox_required: None,
-                }),
-                AgentExecutionSurface::BoundTerminal,
-                None,
-                Some(label),
-            )
+            let target_obj = AgentSessionTarget {
+                kind: kind.into(),
+                target_id: format!("terminal-{terminal_id}"),
+                session_id: terminal_id.into(),
+                label: Some(label.clone()),
+                profile_id: resolved_profile_id,
+                host: if kind == "remote" {
+                    Some(found.host)
+                } else {
+                    None
+                },
+                port: if kind == "remote" {
+                    Some(found.port)
+                } else {
+                    None
+                },
+                username: if kind == "remote" {
+                    Some(found.username)
+                } else {
+                    None
+                },
+                cwd: None,
+                root_path: None,
+                local_root: if kind == "remote" {
+                    inherited_local_root.clone()
+                } else {
+                    None
+                },
+                source_root: None,
+                remote_sandbox_required: None,
+                local_sandbox_required: None,
+            };
+            let requires_direct = if kind == "remote" {
+                let db = self.app.state::<crate::db::Database>();
+                crate::known_hosts::known_hosts_path(&self.app)
+                    .ok()
+                    .and_then(|known_hosts| {
+                        super::native_adapter::target_native(&target_obj)
+                            .ok()
+                            .and_then(|native| {
+                                crate::remote_sandbox::binding_for_target(
+                                    &native,
+                                    &db,
+                                    &known_hosts,
+                                )
+                                .ok()
+                                .flatten()
+                            })
+                    })
+                    .is_some_and(|binding| binding.state.policy.is_some())
+            } else {
+                let db = self.app.state::<crate::db::Database>();
+                db.agent_sandbox_enabled().unwrap_or(false)
+            };
+            let surface = if requires_direct {
+                AgentExecutionSurface::Direct
+            } else {
+                AgentExecutionSurface::BoundTerminal
+            };
+            (Some(target_obj), surface, None, Some(label))
         } else if let Some(profile_id) = request.profile_id.as_deref() {
             let db = self.app.state::<crate::db::Database>();
             let row = db
@@ -769,6 +805,7 @@ impl AppSessionCoordinator for TauriAppSessionCoordinator {
                     cwd: None,
                     root_path: None,
                     local_root: inherited_local_root,
+                    source_root: None,
                     remote_sandbox_required: None,
                     local_sandbox_required: None,
                 }),
@@ -791,6 +828,7 @@ impl AppSessionCoordinator for TauriAppSessionCoordinator {
                     cwd: None,
                     root_path: None,
                     local_root: None,
+                    source_root: None,
                     remote_sandbox_required: None,
                     local_sandbox_required: None,
                 }),
@@ -804,7 +842,24 @@ impl AppSessionCoordinator for TauriAppSessionCoordinator {
             )
         };
 
-        let session_id = format!("session-{}", Uuid::new_v4());
+        let origin_is_focus = origin_session_id.starts_with("focus-")
+            || origin_session_id.starts_with("workbench-agent-");
+        let session_id = if target
+            .as_ref()
+            .is_some_and(|t| t.target_id == super::prompt::WORKBENCH_ASK_TARGET_ID)
+        {
+            format!("ask-workbench-{}", Uuid::new_v4())
+        } else if let Some(terminal_id) = request.terminal_session_id.as_deref() {
+            if origin_is_focus && execution_surface == AgentExecutionSurface::BoundTerminal {
+                format!("focus-agent-{terminal_id}-{}", Uuid::new_v4())
+            } else {
+                format!("agent-{terminal_id}-{}", Uuid::new_v4())
+            }
+        } else if let Some(profile_id) = request.profile_id.as_deref() {
+            format!("agent-direct-{profile_id}-{}", Uuid::new_v4())
+        } else {
+            format!("agent-{}", Uuid::new_v4())
+        };
         let task_id = format!("task-{}", Uuid::new_v4());
         let fallback_goal = request
             .title
@@ -897,6 +952,9 @@ impl AppSessionCoordinator for TauriAppSessionCoordinator {
         }
         if target.archived {
             return Err("APP_ACTION_INVALID_TARGET: target session is archived".into());
+        }
+        if target.ended {
+            return Err("APP_ACTION_INVALID_TARGET: target session has ended".into());
         }
         let selection = target.header.model_selection.clone().or_else(|| {
             runtime
@@ -2930,9 +2988,13 @@ fn read_orchestrated_session_result(
 
     let modified_files = sessions
         .read_events(target_session_id, |events| {
+            let mask = super::active_event_mask(events);
             let mut paths = Vec::new();
             let mut completed_calls = std::collections::HashSet::new();
-            for event in events {
+            for (index, event) in events.iter().enumerate() {
+                if !mask[index] {
+                    continue;
+                }
                 if let AgentSessionEventPayload::ToolResult {
                     call_id,
                     status: super::AgentToolResultStatus::Completed,
@@ -2942,7 +3004,10 @@ fn read_orchestrated_session_result(
                     completed_calls.insert(call_id.as_str());
                 }
             }
-            for event in events {
+            for (index, event) in events.iter().enumerate() {
+                if !mask[index] {
+                    continue;
+                }
                 if let AgentSessionEventPayload::ToolCall { call } = &event.payload {
                     if !completed_calls.contains(call.call_id.as_str()) {
                         continue;
@@ -4102,6 +4167,7 @@ mod tests {
                     cwd: None,
                     root_path: None,
                     local_root: None,
+                    source_root: None,
                     remote_sandbox_required: None,
                     local_sandbox_required: None,
                 }),
@@ -4372,6 +4438,7 @@ mod tests {
             cwd: Some(project.to_str().unwrap().into()),
             root_path: None,
             local_root: Some(project.to_str().unwrap().into()),
+            source_root: None,
             remote_sandbox_required: None,
             local_sandbox_required: None,
         };

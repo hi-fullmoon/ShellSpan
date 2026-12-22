@@ -439,6 +439,7 @@ fn linux_ssh_bubblewrap_acceptance() {
         cwd: None,
         root_path: Some(WORKSPACE.into()),
         local_root: Some(temp.path().to_str().unwrap().into()),
+        source_root: None,
         remote_sandbox_required: Some(true),
         local_sandbox_required: None,
     };

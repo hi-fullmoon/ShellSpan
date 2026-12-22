@@ -52,6 +52,7 @@
             cwd: Some("/workspace".into()),
             root_path: None,
             local_root: None,
+            source_root: None,
             remote_sandbox_required: None,
             local_sandbox_required: None,
         }
@@ -70,6 +71,7 @@
             cwd: None,
             root_path: None,
             local_root: None,
+            source_root: None,
             remote_sandbox_required: None,
             local_sandbox_required: None,
         }
@@ -1093,6 +1095,7 @@
             root_path: Some("/root".into()),
             local_root: None,
             local_sandbox_required: None,
+            source_root: None,
             remote_sandbox_required: None,
             label: Some("root@10.0.0.1".into()),
         };
@@ -1222,6 +1225,7 @@
             root_path: None,
             local_root: None,
             local_sandbox_required: None,
+            source_root: None,
             remote_sandbox_required: None,
         };
         let local_native = target_native(&local_target).unwrap();

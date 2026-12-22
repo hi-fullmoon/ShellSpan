@@ -1059,6 +1059,7 @@ pub(super) fn assemble_step_input(
         &snapshot.header,
         model_tools_for(
             entry,
+            snapshot.header.target.as_ref(),
             tools.terminal_interactive_tools_enabled(snapshot.header.target.as_ref()),
             tools.vim_bridge_available(snapshot.header.target.as_ref()),
         ),
@@ -1344,6 +1345,7 @@ fn ensure_model_context(
 
 fn model_tools_for(
     entry: &AgentEntry,
+    target: Option<&super::AgentSessionTarget>,
     interactive_terminal_enabled: bool,
     vim_bridge_available: bool,
 ) -> Vec<super::ModelToolDefinition> {
@@ -1351,17 +1353,21 @@ fn model_tools_for(
     if vim_bridge_available {
         tools.extend(super::model_tools::vim_model_tools());
     }
-    let Some(scope) = &entry.capability_scope else {
+    let Some(scope) = entry.capability_scope() else {
         return tools;
     };
+    let local_sandboxed = target.is_some_and(super::AgentSessionTarget::requires_local_sandbox);
     tools
         .into_iter()
         // Human input has its own live-root admission boundary, independent of
         // historical native capability scopes retained by a resumed root.
+        // Local-sandboxed roots must remain strictly bounded by LOCAL_SANDBOX_ALLOWED_TOOLS
+        // and cannot invoke app_* orchestration tools that escape sandbox isolation.
         .filter(|tool| {
             (super::user_questions::is_question_tool(&tool.name)
                 || (super::app_actions::is_app_control_tool(&tool.name)
-                    && entry.subagent.is_none())
+                    && entry.subagent.is_none()
+                    && !local_sandboxed)
                 || (super::skill_proposals::is_proposal_tool(&tool.name)
                     && entry.subagent.is_none()
                     && scope

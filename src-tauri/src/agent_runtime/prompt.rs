@@ -170,7 +170,15 @@ fn workbench_prompt_mode(
     if !is_workbench_target(header) {
         return WorkbenchPromptMode::None;
     }
-    let has_root = target_root(header.target.as_ref().expect("checked workbench target")).is_some();
+    let target = header.target.as_ref().expect("checked workbench target");
+    let has_root = if target.requires_local_sandbox() {
+        target
+            .source_root
+            .as_deref()
+            .is_some_and(|value| !value.trim().is_empty())
+    } else {
+        target_root(target).is_some()
+    };
     if !has_root
         && tools
             .iter()
@@ -2187,6 +2195,7 @@ mod tests {
                 cwd: Some("/workspace".into()),
                 root_path: Some("/workspace".into()),
                 local_root: Some("/workspace".into()),
+                source_root: None,
                 remote_sandbox_required: None,
                 local_sandbox_required: None,
             }),
@@ -3382,6 +3391,7 @@ mod tests {
             cwd: None,
             root_path: None,
             local_root: None,
+            source_root: None,
             remote_sandbox_required: None,
             local_sandbox_required: None,
         });
@@ -3525,6 +3535,7 @@ mod tests {
             cwd: Some("/tmp/my-ops-repo".into()),
             root_path: None,
             local_root: Some("/tmp/my-ops-repo".into()),
+            source_root: None,
             remote_sandbox_required: None,
             local_sandbox_required: None,
         });
@@ -3575,6 +3586,7 @@ mod tests {
             cwd: None,
             root_path: None,
             local_root: None,
+            source_root: None,
             remote_sandbox_required: None,
             local_sandbox_required: None,
         });
@@ -4274,5 +4286,37 @@ mod tests {
                 .description
                 .contains("Bound commands are visibly typed into the user's terminal"));
         }
+    }
+
+    #[test]
+    fn workbench_prompt_mode_uses_source_root_when_local_sandbox_is_active() {
+        let mut header = header();
+        header.target = Some(AgentSessionTarget {
+            kind: "local".into(),
+            target_id: WORKBENCH_ASK_TARGET_ID.into(),
+            session_id: WORKBENCH_ASK_TARGET_ID.into(),
+            label: Some("General".into()),
+            profile_id: None,
+            host: None,
+            port: None,
+            username: None,
+            cwd: Some("/tmp/sandbox-workspace".into()),
+            root_path: None,
+            local_root: Some("/tmp/sandbox-workspace".into()),
+            source_root: None,
+            remote_sandbox_required: None,
+            local_sandbox_required: Some(super::super::LocalSandboxKind::MacNono),
+        });
+        let tools = crate::agent_runtime::default_model_tools();
+        assert_eq!(
+            workbench_prompt_mode(&header, &tools),
+            WorkbenchPromptMode::General
+        );
+
+        header.target.as_mut().unwrap().source_root = Some("/Users/dev/my-project".into());
+        assert_eq!(
+            workbench_prompt_mode(&header, &tools),
+            WorkbenchPromptMode::Workspace
+        );
     }
 }

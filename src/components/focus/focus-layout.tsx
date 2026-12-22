@@ -202,10 +202,17 @@ export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
   }, []);
 
   const activeChangesBridge = activeLane === 'project' ? projectChangesBridge : terminalChangesBridge;
-  const workspaceRoot = activeChangesBridge?.workspaceRoot
-    ?? (activeLane === 'project' ? selectedRoot : null);
+  const isRemoteBridgeTarget = Boolean(activeChangesBridge?.isRemoteTarget);
+  const workspaceRoot = isRemoteBridgeTarget
+    ? null
+    : (activeChangesBridge?.workspaceRoot
+      ?? (activeLane === 'project' ? selectedRoot : null));
+  const sidebarRendered = enabled && hasOpened;
+  const sidebarHidden = sidebarPhase === 'closed';
+  const terminalHidden = enabled && terminalPhase === 'closed';
+  const gutterHidden = !enabled || terminalPhase === 'closed';
   const showingChangesTab = enabled && rightPaneTab === 'changes';
-  const showingLauncherTab = enabled && rightPaneTab === 'launcher';
+  const showingLauncherTab = enabled && !terminalHidden && rightPaneTab === 'launcher';
   const activeFileTab: FocusCompanionFileTab | null = enabled && rightPaneTab === 'file'
     ? (companionTabs.find((tab): tab is FocusCompanionFileTab => tab.kind === 'file' && tab.id === activeCompanionTabId)
       ?? companionTabs.find((tab): tab is FocusCompanionFileTab => tab.kind === 'file')
@@ -215,13 +222,10 @@ export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
   const isRightMaximized = enabled && terminalOpen && rightPaneMaximized;
 
   useEffect(() => {
-    if (section !== 'terminal') useFocusStore.getState().leave();
+    if (section !== 'terminal' && useFocusStore.getState().enabled) {
+      useFocusStore.getState().leave();
+    }
   }, [section]);
-
-  const sidebarRendered = enabled && hasOpened;
-  const sidebarHidden = sidebarPhase === 'closed';
-  const terminalHidden = enabled && terminalPhase === 'closed';
-  const gutterHidden = !enabled || terminalPhase === 'closed';
 
   return (
     <div
@@ -278,8 +282,9 @@ export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
         >
           <div
             data-slot="focus-agent"
-            aria-hidden={isRightMaximized || undefined}
-            inert={isRightMaximized}
+            hidden={!enabled || isRightMaximized}
+            aria-hidden={(!enabled || isRightMaximized) || undefined}
+            inert={!enabled || isRightMaximized}
             className={cn(
               'ai-panel-shell flex min-h-0 min-w-0 flex-1 overflow-hidden bg-card font-sans text-sm leading-[22px] text-foreground',
               (!enabled || isRightMaximized) && 'hidden',
@@ -330,12 +335,14 @@ export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
                   <FocusChangesPanel
                     bridge={activeChangesBridge}
                     workspaceRoot={workspaceRoot}
+                    canPreviewFiles={!isRemoteBridgeTarget}
                   />
                 )}
                 {showingLauncherTab && (
                   <FocusNewTabPanel
                     changesSummary={activeChangesBridge?.changes.all ?? null}
                     workspaceRoot={workspaceRoot}
+                    canPreviewFiles={!isRemoteBridgeTarget}
                     listFileReferences={activeChangesBridge?.listFileReferences}
                     projectBridge={projectBridge}
                     terminalBridge={terminalBridge}

@@ -1640,6 +1640,10 @@ impl AgentRuntime {
                     | super::AgentSessionEventPayload::SessionEnded { .. }
                     | super::AgentSessionEventPayload::SessionResumed { .. }
                     | super::AgentSessionEventPayload::SessionTerminalReconnected { .. }
+                    | super::AgentSessionEventPayload::AgentStatus {
+                        status: super::AgentSessionStatus::Idle,
+                        ..
+                    }
             ) {
                 if matches!(
                     event.payload,
@@ -1652,7 +1656,12 @@ impl AgentRuntime {
                     event.payload,
                     super::AgentSessionEventPayload::SessionTerminalReconnected { .. }
                 ) {
-                    tools.clear_ephemeral_terminal_results(&event.session_id);
+                    if !matches!(
+                        event.payload,
+                        super::AgentSessionEventPayload::AgentStatus { .. }
+                    ) {
+                        tools.clear_ephemeral_terminal_results(&event.session_id);
+                    }
                     if let Err(error) = native_engine.release_terminal_turn(&event.session_id) {
                         log::warn!("Failed to release Agent terminal turn input guard: {error}");
                     }
@@ -1778,14 +1787,14 @@ impl AgentRuntime {
                 }
                 target.session_id = terminal_session_id.into();
                 target.target_id = format!("terminal-{terminal_session_id}");
-                if entry.is_none() {
+                let updated = if entry.is_none() {
                     self.sessions.reconnect_terminal_settling_orphaned_turn(
                         session_id,
                         previous_session_id,
                         target,
                         replacement,
                         default_permission_mode,
-                    )
+                    )?
                 } else {
                     self.sessions.reconnect_terminal(
                         session_id,
@@ -1793,8 +1802,12 @@ impl AgentRuntime {
                         target,
                         replacement,
                         default_permission_mode,
-                    )
+                    )?
+                };
+                if let Some(entry) = &entry {
+                    entry.set_capability_scope(updated.header.capability_scope.clone());
                 }
+                Ok(updated)
             },
         )
     }
@@ -2596,13 +2609,16 @@ impl AgentRuntime {
                 .target
                 .as_ref()
                 .ok_or("missing child terminal target")?;
+            let effective_terminal_id = self
+                .effective_bound_terminal_id(session_id, terminal)?
+                .unwrap_or_else(|| terminal.session_id.clone());
             let mut taken_over = self
                 .native_engine
-                .terminal_turn_was_taken_over(&terminal.session_id, session_id)?;
+                .terminal_turn_was_taken_over(&effective_terminal_id, session_id)?;
             for ancestor in &ancestors {
                 taken_over |= self
                     .native_engine
-                    .terminal_turn_was_taken_over(&terminal.session_id, ancestor)?;
+                    .terminal_turn_was_taken_over(&effective_terminal_id, ancestor)?;
             }
             if !taken_over {
                 return Err("human interruption requires a root Session".into());
@@ -2802,10 +2818,13 @@ impl AgentRuntime {
             );
         }
         if sandbox.as_ref().is_some_and(|b| {
-            b.state
-                .policy
-                .as_ref()
-                .is_some_and(|p| p.mode == crate::remote_sandbox::Mode::ClientReadOnly)
+            b.state.policy.as_ref().is_some_and(|p| {
+                matches!(
+                    p.mode,
+                    crate::remote_sandbox::Mode::ClientReadOnly
+                        | crate::remote_sandbox::Mode::ReadOnly
+                )
+            })
         }) {
             return Err(
                 "SANDBOX_READ_ONLY: read-only SSH sandbox does not permit file rollback".into(),

@@ -30,7 +30,15 @@ export function extractOrchestratedSessions(
   nodes: readonly AiConversationNode[],
 ): readonly OrchestratedSessionRef[] {
   const byId = new Map<string, OrchestratedSessionRef>();
+  const flatNodes: AiConversationNode[] = [];
   for (const node of nodes) {
+    if (node.kind === 'turnProcess') {
+      flatNodes.push(...node.children);
+    } else {
+      flatNodes.push(node);
+    }
+  }
+  for (const node of flatNodes) {
     if (node.kind !== 'tool' || node.name !== 'app_session') continue;
     const output = asRecord(node.output);
     if (!output) continue;
@@ -105,22 +113,13 @@ export function WorkbenchOrchestratedSessionsBar({
     if (!tracked.length || !isTauriRuntime()) return;
     let active = true;
     const unlisteners: (() => void)[] = [];
+    const receivedLiveEvent = new Set<string>();
 
     for (const item of tracked) {
-      void invokeGetAgentRuntimeSession({ sessionId: item.sessionId })
-        .then((snapshot) => {
-          if (!active) return;
-          setLiveStatuses((prev) => (
-            prev[item.sessionId] === snapshot.status
-              ? prev
-              : { ...prev, [item.sessionId]: snapshot.status }
-          ));
-        })
-        .catch(() => undefined);
-
       void subscribeAgentRuntimeSessionEvents(item.sessionId, (event) => {
         if (!active) return;
         if (event.type === 'agent/status' || event.type === 'session/ended') {
+          receivedLiveEvent.add(item.sessionId);
           const next = event.data.status;
           setLiveStatuses((prev) => (
             prev[item.sessionId] === next ? prev : { ...prev, [item.sessionId]: next }
@@ -130,6 +129,17 @@ export function WorkbenchOrchestratedSessionsBar({
         if (!active) dispose();
         else unlisteners.push(dispose);
       }).catch(() => undefined);
+
+      void invokeGetAgentRuntimeSession({ sessionId: item.sessionId })
+        .then((snapshot) => {
+          if (!active || receivedLiveEvent.has(item.sessionId)) return;
+          setLiveStatuses((prev) => (
+            prev[item.sessionId] === snapshot.status
+              ? prev
+              : { ...prev, [item.sessionId]: snapshot.status }
+          ));
+        })
+        .catch(() => undefined);
     }
 
     return () => {
@@ -196,7 +206,7 @@ export function WorkbenchOrchestratedSessionsBar({
             <span className="flex shrink-0 items-center gap-1.5">
               <Button
                 type="button"
-                variant="outline"
+                variant="soft"
                 size="sm"
                 className="shrink-0"
                 onClick={() => setInlineApprovalTarget(primary)}

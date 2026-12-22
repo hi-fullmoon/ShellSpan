@@ -73,8 +73,23 @@ impl AgentToolPipeline {
             return Ok(AgentToolDecisionSettlement::Resolved);
         }
 
-        // Recheck live native policy without running before_tool again or charging again.
+        // Recheck live permission mode and native policy without running before_tool again or charging again.
         self.native.abandon(&pending.preparation.token);
+        let live_snapshot = self.sessions.snapshot(&pending.request.session_id)?;
+        let live_permission = live_snapshot
+            .header
+            .permission_mode
+            .unwrap_or(pending.request.permission_mode);
+        if live_permission == crate::agent_runtime::AgentSessionPermissionMode::Plan {
+            self.fail_pending_revalidation(
+                entry,
+                &pending,
+                "Permission mode changed to Plan; no operation was dispatched.",
+            )
+            .await?;
+            return Ok(AgentToolDecisionSettlement::Resolved);
+        }
+        pending.request.permission_mode = live_permission;
         let refreshed = match self
             .prepare_native_with_approved_call(&pending.request, Some(&pending.preparation.call))
         {

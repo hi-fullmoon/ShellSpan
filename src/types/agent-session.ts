@@ -270,6 +270,7 @@ export interface AgentSessionTarget {
   readonly cwd?: string;
   readonly rootPath?: string;
   readonly localRoot?: string;
+  readonly sourceRoot?: string;
   readonly remoteSandboxRequired?: boolean;
   readonly localSandboxRequired?: LocalSandboxKind;
   readonly windowsSandboxRequired?: boolean;

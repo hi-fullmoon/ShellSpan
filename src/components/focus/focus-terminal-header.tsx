@@ -16,6 +16,7 @@ import {
 } from '@/stores/focusStore';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import { useI18n } from '@/hooks/useI18n';
+import { useLastValue } from '@/hooks/useLastValue';
 import { writeClipboardText } from '@/lib/clipboard';
 import { invokeRevealPath, invokeWriteLocalFile, isTauriRuntime } from '@/lib/ipc/tauri';
 import { terminalLoginLabel } from '@/lib/ai/terminal-login-scope';
@@ -103,6 +104,7 @@ export function FocusTerminalHeader({
     readonly allAffectedDocKeys: readonly string[];
     readonly executeClose: () => void;
   } | null>(null);
+  const lastPendingClose = useLastValue(pendingClose);
   const [savingBeforeClose, setSavingBeforeClose] = useState(false);
 
   const changedFileCount = changesSummary?.files.length ?? 0;
@@ -647,7 +649,7 @@ export function FocusTerminalHeader({
 
       <UnsavedChangesDialog
         open={pendingClose !== null}
-        fileNames={pendingClose?.dirtyTabs.map((tab) => tab.title) ?? []}
+        fileNames={lastPendingClose?.dirtyTabs.map((tab) => tab.title) ?? []}
         saving={savingBeforeClose}
         onSaveAndClose={() => void handleConfirmSaveAndClose()}
         onDiscard={handleConfirmDiscardAndClose}

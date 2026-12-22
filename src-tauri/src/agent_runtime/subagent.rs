@@ -1243,6 +1243,23 @@ impl SubAgentManager {
         if parent.ended || parent.status.is_terminal() {
             return Err("terminal parent Agent Session cannot spawn a child".into());
         }
+        if parent.header.permission_mode == Some(super::AgentSessionPermissionMode::Plan) {
+            return Err("Plan mode Agent Session cannot spawn subagents".into());
+        }
+        if parent.header.subagent.is_none() {
+            if let Some(scope) = &parent.header.capability_scope {
+                let spawn_tool = if continuable {
+                    "spawn_continuable_agent"
+                } else {
+                    "spawn_one_shot_agent"
+                };
+                if !scope.tool_names.iter().any(|name| name == spawn_tool) {
+                    return Err(format!(
+                        "capabilityDenied: {spawn_tool} exceeds the parent Agent's delegated scope"
+                    ));
+                }
+            }
+        }
         if target_ids.is_empty() {
             return Err("subagent target scope cannot be empty".into());
         }
@@ -3207,6 +3224,7 @@ mod retry_policy_tests {
                     cwd: Some(root.path().to_string_lossy().into_owned()),
                     root_path: None,
                     local_root: None,
+                    source_root: None,
                     remote_sandbox_required: None,
                     local_sandbox_required: None,
                 }),
@@ -3424,6 +3442,7 @@ mod retry_policy_tests {
                 cwd: Some(root.path().to_string_lossy().into_owned()),
                 root_path: None,
                 local_root: None,
+                source_root: None,
                 remote_sandbox_required: None,
                 local_sandbox_required: None,
             };

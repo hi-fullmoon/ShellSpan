@@ -75,6 +75,7 @@ import { AiHeaderIconButton } from '@/components/ai/workspace/ai-header-icon-but
 import type { AiSidebarBridge } from '@/components/ai/workspace/ai-workspace-controller';
 import { useConnectSession } from '@/hooks/useConnectSession';
 import { useI18n } from '@/hooks/useI18n';
+import { useLastValue } from '@/hooks/useLastValue';
 import { useToast } from '@/hooks/useToast';
 import type { AiSessionSummary } from '@/lib/ai/session-adapter';
 import { isTopLevelAiSession } from '@/lib/ai/session-list';
@@ -630,6 +631,9 @@ export function FocusSidebar({
   const [archiveTarget, setArchiveTarget] = useState<PendingSessionAction | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PendingSessionAction | null>(null);
   const [removeProjectTarget, setRemoveProjectTarget] = useState<{ readonly path: string; readonly name: string } | null>(null);
+  const lastArchiveTarget = useLastValue(archiveTarget);
+  const lastDeleteTarget = useLastValue(deleteTarget);
+  const lastRemoveProjectTarget = useLastValue(removeProjectTarget);
   const { connect, openLocal } = useConnectSession();
   const profiles = useProfileStore((state) => state.profiles);
   const [pendingOfflineRecovery, setPendingOfflineRecovery] = useState<{
@@ -793,7 +797,7 @@ export function FocusSidebar({
       readonly terminal: TerminalSession;
       readonly sessions: AiSessionSummary[];
     }>();
-    const connected = terminals.filter((item) => item.status === 'connected');
+    const connected = terminals.filter((item) => item.status === 'connected' && !item.ptyInfo?.sandboxBinding);
     for (const terminal of connected) {
       liveBySessionId.set(terminal.sessionId, { terminal, sessions: [] });
     }
@@ -917,10 +921,11 @@ export function FocusSidebar({
 
   const activeRenameBridge = renameTarget?.lane === 'terminal' ? terminalBridge : projectBridge;
   const activeRenamingId = activeRenameBridge?.renamingId ?? null;
-  const activeRenameError = activeRenameBridge?.renameError ?? null;
+  const activeRenameError = submittedTitle !== null ? (activeRenameBridge?.renameError ?? null) : null;
 
   useEffect(() => {
     if (!renameTarget || !submittedTitle || activeRenamingId !== null) return;
+    if (activeRenameError) return;
     const list = renameTarget.lane === 'terminal' ? terminalSessions : projectSessions;
     const committed = list.find((summary) => summary.id === renameTarget.summary.id);
     if (committed?.title === submittedTitle) {
@@ -929,7 +934,7 @@ export function FocusSidebar({
     } else if (committed && committed.revision !== renameTarget.summary.revision) {
       setRenameTarget({ ...renameTarget, summary: committed });
     }
-  }, [activeRenamingId, projectSessions, renameTarget, submittedTitle, terminalSessions]);
+  }, [activeRenameError, activeRenamingId, projectSessions, renameTarget, submittedTitle, terminalSessions]);
 
   const handleAddProject = async (): Promise<void> => {
     if (pickingFolder || !folderPickerAvailable) return;
@@ -1039,8 +1044,9 @@ export function FocusSidebar({
         if (
           focus.enabled
           && focus.activeLane === 'terminal'
+          && (!activeSummary || activeSummary.scopeKey === targetScopeKey)
           && (!focus.targetSessionId
-            || !terminals.some((item) => item.sessionId === focus.targetSessionId && item.status === 'connected')
+            || !terminals.some((item) => item.sessionId === focus.targetSessionId && item.status === 'connected' && !item.ptyInfo?.sandboxBinding)
             || activeSummary?.scopeKey === targetScopeKey)
         ) {
           focus.alignTargetForSession(candidate.sessionId);
@@ -1114,7 +1120,7 @@ export function FocusSidebar({
     terminalBridge?.refreshSessions();
   };
 
-  const canDragProjects = normalizedQuery.length === 0 && projectGroups.projects.length > 1;
+  const canDragProjects = normalizedQuery.length === 0 && statusFilter === 'all' && projectGroups.projects.length > 1;
   const projectSortableIds = useMemo(
     () => projectGroups.projects.map((group) => group.path),
     [projectGroups.projects],
@@ -1524,7 +1530,7 @@ export function FocusSidebar({
                     {shownRecent.map(({ lane, subtitleKind, summary, subtitle }) => {
                       const bridge = lane === 'terminal' ? terminalBridge : projectBridge;
                       const matchedTerminal = lane === 'terminal'
-                        ? matchTerminalForSession(summary, terminals.filter((item) => item.status === 'connected'))
+                        ? matchTerminalForSession(summary, terminals.filter((item) => item.status === 'connected' && !item.ptyInfo?.sandboxBinding))
                         : undefined;
                       return (
                         <SidebarSessionRow
@@ -1682,7 +1688,7 @@ export function FocusSidebar({
                             onClick={() => {
                               if (!generalHasSessions) {
                                 handleNewGeneralSession();
-                              } else {
+                              } else if (normalizedQuery.length === 0 && !hasActiveStatusFilter) {
                                 if (!effectiveGeneralCollapsed) resetGroupLimit('general');
                                 setGeneralCollapsed((current) => !current);
                               }
@@ -1824,7 +1830,7 @@ export function FocusSidebar({
                                 onToggleOrStart={() => {
                                   if (group.sessions.length === 0) {
                                     handleNewProjectSession(group.path);
-                                  } else {
+                                  } else if (normalizedQuery.length === 0 && !hasActiveStatusFilter) {
                                     if (!group.collapsed) resetGroupLimit(`project:${group.path}`);
                                     toggleCollapseProject(group.path);
                                   }
@@ -1893,6 +1899,7 @@ export function FocusSidebar({
                       collapsed,
                     );
                     const isOffline = group.kind === 'offline';
+                    const isRecovering = isOffline && pendingOfflineRecovery?.groupKey === group.key;
                     const iconTone = isOffline
                       ? 'text-muted-foreground/60'
                       : 'text-muted-foreground';
@@ -1903,6 +1910,7 @@ export function FocusSidebar({
                         data-slot="focus-terminal-group"
                         data-terminal-id={group.terminalId ?? undefined}
                         data-terminal-offline={isOffline || undefined}
+                        data-recovering={isRecovering || undefined}
                         data-has-active-session={hasHiddenActive || undefined}
                       >
                         <div
@@ -1920,7 +1928,7 @@ export function FocusSidebar({
                                   onClick={() => {
                                     if (!hasSessions && group.terminalId) {
                                       handleNewTerminalSession(group.terminalId);
-                                    } else {
+                                    } else if (normalizedQuery.length === 0 && !hasActiveStatusFilter) {
                                       if (!collapsed) resetGroupLimit(group.key);
                                       setCollapsedTerminals((prev) => ({ ...prev, [group.key]: !collapsed }));
                                     }
@@ -2037,7 +2045,7 @@ export function FocusSidebar({
         open={removeProjectTarget !== null}
         onOpenChange={(open) => { if (!open) setRemoveProjectTarget(null); }}
         title={t('focus.sidebar.removeProjectConfirmTitle')}
-        description={t('focus.sidebar.removeProjectConfirmDescription', { name: removeProjectTarget?.name ?? '' })}
+        description={t('focus.sidebar.removeProjectConfirmDescription', { name: lastRemoveProjectTarget?.name ?? '' })}
         confirmLabel={t('focus.sidebar.removeProject')}
         media={<FolderIcon />}
         onConfirm={() => {
@@ -2053,7 +2061,7 @@ export function FocusSidebar({
         open={archiveTarget !== null}
         onOpenChange={(open) => { if (!open) setArchiveTarget(null); }}
         title={t('ai.workspace.sessions.archiveConfirmTitle')}
-        description={t('ai.workspace.sessions.archiveConfirmDescription', { title: archiveTarget?.summary.title ?? '' })}
+        description={t('ai.workspace.sessions.archiveConfirmDescription', { title: lastArchiveTarget?.summary.title ?? '' })}
         confirmLabel={t('ai.workspace.sessions.archive')}
         media={<ArchiveIcon />}
         onConfirm={() => {
@@ -2070,7 +2078,7 @@ export function FocusSidebar({
         open={deleteTarget !== null}
         onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}
         title={t('ai.workspace.sessions.deleteConfirmTitle')}
-        description={t('ai.workspace.sessions.deleteConfirmDescription', { title: deleteTarget?.summary.title ?? '' })}
+        description={t('ai.workspace.sessions.deleteConfirmDescription', { title: lastDeleteTarget?.summary.title ?? '' })}
         confirmLabel={t('ai.workspace.sessions.delete')}
         confirmVariant="destructive"
         media={<Trash2Icon />}
@@ -2120,6 +2128,11 @@ export function FocusSidebar({
                   if (event.key === 'Enter' && renameTarget && renameValue.trim() && activeRenamingId === null) {
                     event.preventDefault();
                     const title = renameValue.trim();
+                    if (title === renameTarget.summary.title) {
+                      setRenameTarget(null);
+                      setSubmittedTitle(null);
+                      return;
+                    }
                     setSubmittedTitle(title);
                     activeRenameBridge?.renameSession(renameTarget.summary, title);
                   }
@@ -2138,6 +2151,11 @@ export function FocusSidebar({
               onClick={() => {
                 if (!renameTarget) return;
                 const title = renameValue.trim();
+                if (title === renameTarget.summary.title) {
+                  setRenameTarget(null);
+                  setSubmittedTitle(null);
+                  return;
+                }
                 setSubmittedTitle(title);
                 activeRenameBridge?.renameSession(renameTarget.summary, title);
               }}

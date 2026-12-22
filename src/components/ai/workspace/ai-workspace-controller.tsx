@@ -225,7 +225,15 @@ export function AiWorkspaceController({
   const focusTerminalOpen = useFocusStore(state => state.terminalOpen);
   const focusSidebarOpen = useFocusStore(state => state.sidebarOpen);
   const terminalSessions = useTerminalStore((state) => state.sessions);
-  const activeTerminalId = useTerminalStore((state) => focusMode ? focusTargetId : state.activeSessionId);
+  const activeTerminalId = useTerminalStore((state) => (
+    scope !== 'terminal'
+      ? null
+      : focusMode
+        ? focusTargetId
+        : state.workspace === 'terminal'
+          ? state.activeSessionId
+          : (state.workspaceViews.terminal?.activeSessionId ?? null)
+  ));
   const activeTerminal = useMemo(
     () => terminalSessions.find((candidate) => candidate.sessionId === activeTerminalId),
     [activeTerminalId, terminalSessions],
@@ -804,7 +812,7 @@ export function AiWorkspaceController({
   );
   const sessionFrozenWorkbenchRoot = projectFocusMode
     ? (session?.header.target?.localSandboxRequired
-      ? null
+      ? (session.header.target.sourceRoot ?? null)
       : (session?.header.target?.localRoot ?? session?.header.target?.cwd ?? null))
     : null;
   const effectiveWorkbenchRoot = projectFocusMode
@@ -891,16 +899,22 @@ export function AiWorkspaceController({
     () => (onChangesBridge ? summarizeSessionFileChanges(controller.view?.nodes ?? []) : null),
     [controller.view?.nodes, onChangesBridge],
   );
-  const resolvedBridgeWorkspaceRoot = session?.header.target?.localRoot
-    ?? session?.header.target?.cwd
-    ?? workbenchSelectedRoot
-    ?? null;
+  const isRemoteBridgeTarget = session?.header.target?.kind === 'remote';
+  const resolvedBridgeWorkspaceRoot = isRemoteBridgeTarget
+    ? null
+    : (session?.header.target?.localSandboxRequired
+      ? (session.header.target.sourceRoot ?? session.header.target.localRoot ?? session.header.target.cwd ?? null)
+      : (session?.header.target?.localRoot
+        ?? session?.header.target?.cwd
+        ?? workbenchSelectedRoot
+        ?? null));
   useEffect(() => {
     if (!onChangesBridge || !sessionFileChanges) return;
     onChangesBridge({
       sessionId: controller.view?.summary.id ?? null,
       sessionTitle: controller.view?.summary.title ?? null,
       workspaceRoot: resolvedBridgeWorkspaceRoot,
+      isRemoteTarget: isRemoteBridgeTarget,
       listFileReferences: controller.listFileReferences,
       changes: sessionFileChanges,
       onOpenRollback: canRollbackCheckpoints ? handleOpenRollback : undefined,
@@ -911,6 +925,7 @@ export function AiWorkspaceController({
     controller.view?.summary.id,
     controller.view?.summary.title,
     handleOpenRollback,
+    isRemoteBridgeTarget,
     onChangesBridge,
     resolvedBridgeWorkspaceRoot,
     sessionFileChanges,

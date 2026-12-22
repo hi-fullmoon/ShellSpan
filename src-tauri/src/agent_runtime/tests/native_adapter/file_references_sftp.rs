@@ -68,6 +68,7 @@ fn file_reference_isolated_ssh_production_listing() {
         cwd: None,
         root_path: Some(root.clone()),
         local_root: Some(dir.path().to_str().unwrap().into()),
+        source_root: None,
         remote_sandbox_required: None,
         local_sandbox_required: None,
     };

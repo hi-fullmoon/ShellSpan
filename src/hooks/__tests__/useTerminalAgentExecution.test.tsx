@@ -209,4 +209,45 @@ describe('useTerminalAgentExecution', () => {
     expect(result.current.creationSurface).toBe('direct');
     expect(result.current.executionSurface).toBe('direct');
   });
+
+  it('retains local sandbox readiness for Focus Project localWorkspace even when only remote terminals exist', async () => {
+    invokeLocalSandboxStatus.mockResolvedValue({
+      supported: true,
+      supportsVisiblePty: true,
+      kind: 'macNono',
+    });
+    useAiSettingsStore.setState({ agentSandboxEnabled: true });
+
+    const remoteSession: TerminalSession = {
+      sessionId: 'ssh-only-1',
+      title: 'Remote',
+      host: '10.0.0.10',
+      port: 22,
+      username: 'root',
+      status: 'connected',
+    };
+    useTerminalStore.setState({ sessions: [remoteSession], activeSessionId: remoteSession.sessionId });
+
+    const { result } = renderHook(() => useTerminalAgentExecution(undefined, { localWorkspace: true }));
+
+    await waitFor(() => {
+      expect(result.current.sandboxChecking).toBe(false);
+      expect(result.current.localSandbox).toBe(true);
+      expect(result.current.localSandboxKind).toBe('macNono');
+    });
+
+    // Mutating terminal store with another remote session must not wipe the local workspace probe.
+    act(() => {
+      useTerminalStore.setState({
+        sessions: [
+          remoteSession,
+          { ...remoteSession, sessionId: 'ssh-only-2', title: 'Remote 2' },
+        ],
+      });
+    });
+
+    expect(result.current.sandboxChecking).toBe(false);
+    expect(result.current.localSandbox).toBe(true);
+    expect(result.current.localSandboxKind).toBe('macNono');
+  });
 });

@@ -32,6 +32,17 @@ describe('session ownership (disjoint three-entry AI partition)', () => {
     expect(belongsToWorkspaceSurface(focusProject, 'workbench', false)).toBe(false);
     expect(belongsToWorkspaceSurface(legacyWorkbenchAgent, 'workbench', false)).toBe(false);
     expect(belongsToWorkspaceSurface(focusTerminal, 'workbench', false)).toBe(false);
+    expect(belongsToWorkspaceSurface(terminal, 'workbench', false)).toBe(false);
+
+    // Unprefixed legacy/orchestrated session-* IDs must route by targetId without leaking into Workbench Ask
+    const unprefixedWorkbench = { id: 'session-wb-1', targetId: 'workbench-ai' };
+    const unprefixedRemote = { id: 'session-remote-1', targetId: 'profile-prod-1' };
+    expect(resolveSessionOwner(unprefixedWorkbench)).toBe('workbench');
+    expect(belongsToWorkspaceSurface(unprefixedWorkbench, 'workbench', false)).toBe(true);
+    expect(belongsToWorkspaceSurface(unprefixedWorkbench, 'terminal', false)).toBe(false);
+    expect(resolveSessionOwner(unprefixedRemote)).toBe('terminal');
+    expect(belongsToWorkspaceSurface(unprefixedRemote, 'workbench', false)).toBe(false);
+    expect(belongsToWorkspaceSurface(unprefixedRemote, 'terminal', false)).toBe(true);
 
     // Focus Project lane (scope='workbench', focusMode=true)
     expect(belongsToWorkspaceSurface(ask, 'workbench', true)).toBe(false);

@@ -210,7 +210,7 @@
   overflow: hidden;
   transition: max-width 140ms ease-out, opacity 120ms ease-out;
 }
-:is([data-slot='focus-general-group'], [data-slot='focus-project-group'], [data-slot='focus-terminal-group']):is(:hover, :has(:focus-visible), :has([data-popup-open])) > .focus-sidebar-folder-row > .focus-sidebar-folder-actions {
+:is([data-slot='focus-general-group'], [data-slot='focus-project-group'], [data-slot='focus-terminal-group']):is(:hover, :has(:focus-visible), :has([data-popup-open]), [data-recovering]) > .focus-sidebar-folder-row > .focus-sidebar-folder-actions {
   max-width: 56px;
   opacity: 1;
 }

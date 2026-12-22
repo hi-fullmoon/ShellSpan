@@ -244,8 +244,9 @@ function sessionSubagentSummary(
 function sessionWorkspaceRoot(
   target: AgentSessionSnapshot['header']['target'],
 ): string | undefined {
-  if (target?.localSandboxRequired) return undefined;
-  const raw = target?.localRoot ?? target?.cwd;
+  const raw = target?.localSandboxRequired
+    ? target.sourceRoot
+    : (target?.localRoot ?? target?.cwd);
   if (!raw) return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;

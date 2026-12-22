@@ -70,6 +70,8 @@ const ALLOWED_SETTINGS_SECTIONS: &[&str] = &[
 pub(crate) enum DesktopNotificationTarget {
     AgentSession {
         agent_session_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        root_session_id: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         terminal_session_id: Option<String>,
     },
@@ -164,15 +166,21 @@ fn validate_target(
         None | Some(DesktopNotificationTarget::None) => Ok(DesktopNotificationTarget::None),
         Some(DesktopNotificationTarget::AgentSession {
             agent_session_id,
+            root_session_id,
             terminal_session_id,
         }) => {
             let agent_session_id = validate_identifier(&agent_session_id, "agentSessionId")?;
+            let root_session_id = match root_session_id {
+                Some(id) => Some(validate_identifier(&id, "rootSessionId")?),
+                None => None,
+            };
             let terminal_session_id = match terminal_session_id {
                 Some(id) => Some(validate_identifier(&id, "terminalSessionId")?),
                 None => None,
             };
             Ok(DesktopNotificationTarget::AgentSession {
                 agent_session_id,
+                root_session_id,
                 terminal_session_id,
             })
         }
@@ -687,6 +695,7 @@ mod tests {
             body: "Authorization: Bearer sk-1234567890abcdef1234567890".into(),
             target: Some(DesktopNotificationTarget::AgentSession {
                 agent_session_id: "agent-123".into(),
+                root_session_id: None,
                 terminal_session_id: Some("term-1".into()),
             }),
             urgency: Some("critical".into()),
@@ -700,6 +709,7 @@ mod tests {
             validated.target,
             DesktopNotificationTarget::AgentSession {
                 agent_session_id: "agent-123".into(),
+                root_session_id: None,
                 terminal_session_id: Some("term-1".into()),
             }
         );
@@ -728,6 +738,7 @@ mod tests {
             body: "ok".into(),
             target: Some(DesktopNotificationTarget::AgentSession {
                 agent_session_id: "../escape".into(),
+                root_session_id: None,
                 terminal_session_id: None,
             }),
             urgency: None,

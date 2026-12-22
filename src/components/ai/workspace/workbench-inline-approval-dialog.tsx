@@ -176,7 +176,7 @@ export function WorkbenchInlineApprovalDialog({
   }, [approval, decision, onOpenChange, rejectTool, t]);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} disablePointerDismissal onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[80vh] w-[540px] max-w-[calc(100vw-2rem)] flex-col gap-4 overflow-hidden">
         <DialogHeader className="shrink-0">
           <DialogTitle>{t('ai.workbench.orchestration.inlineApprovalTitle')}</DialogTitle>

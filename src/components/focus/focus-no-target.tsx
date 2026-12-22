@@ -12,7 +12,7 @@ export function FocusNoTarget(): React.ReactNode {
   const targetSessionId = useFocusStore((state) => state.targetSessionId);
   const target = useTerminalStore((state) => state.sessions.find((s) => s.sessionId === targetSessionId));
   const hasOtherConnected = useTerminalStore((state) => state.sessions.some(
-    (s) => s.sessionId !== targetSessionId && s.status === 'connected',
+    (s) => s.sessionId !== targetSessionId && s.status === 'connected' && !s.ptyInfo?.sandboxBinding,
   ));
   const targetConnecting = Boolean(targetSessionId && target?.status === 'connecting');
   const targetDisconnected = Boolean(targetSessionId && (target?.status === 'disconnected' || target?.status === 'error'));

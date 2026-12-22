@@ -1599,8 +1599,8 @@ describe('AiWorkspaceController', () => {
   });
 
   it('retains the selected history session identity while its transcript is loading', async () => {
-    const first = runningAgentView();
-    const second = runningAgentView('agent-session-2');
+    const first = runningAgentView('ask-workbench-1', 'workbench-ai');
+    const second = runningAgentView('ask-workbench-2', 'workbench-ai');
     let finishOpen!: (next: AiSessionView) => void;
     const agent = adapter({
       open: vi.fn().mockResolvedValueOnce(first).mockImplementationOnce(() => new Promise<AiSessionView>((resolve) => {
@@ -1773,7 +1773,7 @@ describe('AiWorkspaceController', () => {
       list: vi.fn()
         .mockResolvedValueOnce({ sessions: [] })
         .mockRejectedValueOnce(new Error('Agent history unavailable'))
-        .mockResolvedValueOnce({ sessions: [runningAgentView().summary] }),
+        .mockResolvedValueOnce({ sessions: [runningAgentView('ask-workbench-1', 'workbench-ai').summary] }),
     });
     render(<AiWorkspaceController scope="workbench" adapter={agent} />);
 
@@ -1839,7 +1839,7 @@ describe('AiWorkspaceController', () => {
 
   it('opens Ask history without stopping the Runtime and offers a separate new conversation', async () => {
     const user = userEvent.setup();
-    const view = runningAgentView();
+    const view = runningAgentView('ask-workbench-1', 'workbench-ai');
     const unsubscribe = vi.fn();
     const agent = adapter({
       list: vi.fn(async () => ({ sessions: [view.summary] })),
@@ -1854,7 +1854,7 @@ describe('AiWorkspaceController', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Conversation history' }));
     expect(await screen.findByText('Run checks')).toBeVisible();
     await user.click(screen.getByText('Run checks'));
-    await waitFor(() => expect(agent.open).toHaveBeenCalledWith('agent-session-1'));
+    await waitFor(() => expect(agent.open).toHaveBeenCalledWith('ask-workbench-1'));
     expect(agent.stop).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Conversation history' }));

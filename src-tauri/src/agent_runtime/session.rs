@@ -3949,13 +3949,21 @@ fn terminal_reconnect_settled(record: &AgentSessionRecord) -> Result<bool, Strin
 
 type InterruptedTurnSettlement = (Option<String>, Option<String>, AgentSessionEventPayload);
 
+fn has_non_sandbox_capability_scope(header: &AgentSessionHeader) -> bool {
+    header.capability_scope.is_some()
+        && !header
+            .target
+            .as_ref()
+            .is_some_and(AgentSessionTarget::requires_local_sandbox)
+}
+
 fn orphaned_interrupted_turn_settlement_payloads(
     record: &AgentSessionRecord,
 ) -> Result<Vec<InterruptedTurnSettlement>, String> {
     if record.archived
         || record.ended
         || record.header.subagent.is_some()
-        || record.header.capability_scope.is_some()
+        || has_non_sandbox_capability_scope(&record.header)
     {
         return Ok(Vec::new());
     }
@@ -4598,7 +4606,7 @@ fn validate_event_transition(
         expected.target_id = target.target_id.clone();
         if record.archived
             || record.header.subagent.is_some()
-            || record.header.capability_scope.is_some()
+            || has_non_sandbox_capability_scope(&record.header)
             || old.session_id != *previous_session_id
             || old.session_id == target.session_id
             || old.target_id == target.target_id
@@ -4680,7 +4688,7 @@ fn validate_event_transition(
     if record.ended
         && !record.archived
         && record.header.subagent.is_none()
-        && record.header.capability_scope.is_none()
+        && !has_non_sandbox_capability_scope(&record.header)
         && matches!(
             record.status,
             AgentSessionStatus::Cancelled | AgentSessionStatus::Failed
@@ -4787,6 +4795,28 @@ fn validate_event_transition(
                 .target
                 .as_ref()
                 .ok_or("Unavailable: missing target")?;
+            if target.target_id == super::prompt::WORKBENCH_ASK_TARGET_ID
+                && record
+                    .header
+                    .capability_scope
+                    .as_ref()
+                    .is_some_and(|scope| {
+                        scope
+                            .effects
+                            .iter()
+                            .all(|effect| *effect == super::AgentSessionEffect::None)
+                    })
+            {
+                return Err(
+                    "Denied: Workbench Ask sessions cannot bind a local project directory".into(),
+                );
+            }
+            if target.remote_sandbox_required == Some(true) {
+                return Err(
+                    "Denied: sandboxed remote sessions cannot override their workspace directory"
+                        .into(),
+                );
+            }
             let existing = match target.kind.as_str() {
                 "local" => &target.cwd,
                 "remote" => &target.root_path,
@@ -4808,9 +4838,25 @@ fn validate_event_transition(
             }
             Ok(())
         }
-        AgentSessionEventPayload::SessionExecutionSurfaceChanged { .. } => {
+        AgentSessionEventPayload::SessionExecutionSurfaceChanged { surface } => {
             if record.header.subagent.is_some() || record.status != AgentSessionStatus::Idle {
                 return Err("execution surface change requires an idle root Session".into());
+            }
+            if *surface == super::AgentExecutionSurface::BoundTerminal {
+                let target = record
+                    .header
+                    .target
+                    .as_ref()
+                    .ok_or("BoundTerminal execution requires a real terminal target")?;
+                if target.target_id == super::prompt::WORKBENCH_ASK_TARGET_ID
+                    || target.session_id == super::prompt::WORKBENCH_ASK_TARGET_ID
+                    || target.session_id.starts_with("direct-")
+                {
+                    return Err(
+                        "WORKBENCH_WORKSPACE_DIRECT_REQUIRED: non-terminal sessions require Direct execution"
+                            .into(),
+                    );
+                }
             }
             Ok(())
         }
@@ -5570,10 +5616,24 @@ fn apply_event(record: &mut AgentSessionRecord, event: &AgentSessionEvent) -> Re
             record.header.execution_surface = *surface;
         }
         AgentSessionEventPayload::SessionTerminalReconnected {
+            previous_session_id,
             target,
             permission_mode,
             ..
         } => {
+            if target.requires_local_sandbox() {
+                if let Some(scope) = record.header.capability_scope.as_mut() {
+                    let old_target_id = format!("terminal-{previous_session_id}");
+                    for id in &mut scope.target_ids {
+                        if *id == old_target_id {
+                            *id = target.target_id.clone();
+                        }
+                    }
+                    if !scope.target_ids.contains(&target.target_id) {
+                        scope.target_ids.push(target.target_id.clone());
+                    }
+                }
+            }
             record.header.target = Some(target.clone());
             record.header.permission_mode =
                 Some(permission_mode.unwrap_or(AgentSessionPermissionMode::RequestApproval));
@@ -5582,6 +5642,9 @@ fn apply_event(record: &mut AgentSessionRecord, event: &AgentSessionEvent) -> Re
             if let Some(target) = record.header.target.as_mut() {
                 if target.kind == "local" {
                     target.cwd = Some(root.clone());
+                    if target.target_id == super::prompt::WORKBENCH_ASK_TARGET_ID {
+                        target.local_root = Some(root.clone());
+                    }
                 } else {
                     target.root_path = Some(root.clone());
                 }

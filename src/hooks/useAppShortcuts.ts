@@ -120,10 +120,12 @@ export function useAppShortcuts(): void {
           }
           break;
         case 'toggleFocusMode': {
-          if (!useAppStore.getState().showFocusMode) break;
           const focusState = useFocusStore.getState();
-          if (focusState.enabled) focusState.leave();
-          else focusState.enter();
+          if (focusState.enabled) {
+            focusState.leave();
+          } else if (useAppStore.getState().showFocusMode) {
+            focusState.enter();
+          }
           break;
         }
         case 'newTerminalTab':

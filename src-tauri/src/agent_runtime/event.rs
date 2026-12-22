@@ -323,6 +323,8 @@ pub(crate) struct AgentSessionTarget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) local_root: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) source_root: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) remote_sandbox_required: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) local_sandbox_required: Option<LocalSandboxKind>,
@@ -367,6 +369,8 @@ struct AgentSessionTargetWire {
     #[serde(default)]
     local_root: Option<String>,
     #[serde(default)]
+    source_root: Option<String>,
+    #[serde(default)]
     remote_sandbox_required: Option<bool>,
     #[serde(default)]
     local_sandbox_required: Option<LocalSandboxKind>,
@@ -392,6 +396,7 @@ impl From<AgentSessionTargetWire> for AgentSessionTarget {
             cwd: wire.cwd,
             root_path: wire.root_path,
             local_root: wire.local_root,
+            source_root: wire.source_root,
             remote_sandbox_required: wire.remote_sandbox_required,
             local_sandbox_required,
         }

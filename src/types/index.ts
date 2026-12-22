@@ -103,7 +103,12 @@ export type NotificationTriggerPolicy = 'whenUnfocusedOrHidden' | 'whenWindowUnf
 export type DesktopNotificationPermission = 'granted' | 'denied' | 'prompt' | 'unknown';
 export type DesktopNotificationUrgency = 'normal' | 'critical';
 export type DesktopNotificationTarget =
-  | { readonly type: 'agentSession'; readonly agentSessionId: string; readonly terminalSessionId?: string }
+  | {
+      readonly type: 'agentSession';
+      readonly agentSessionId: string;
+      readonly rootSessionId?: string;
+      readonly terminalSessionId?: string;
+    }
   | { readonly type: 'terminalSession'; readonly terminalSessionId: string }
   | { readonly type: 'section'; readonly section: AppSection }
   | { readonly type: 'settings'; readonly settingsSection: SettingsSection }

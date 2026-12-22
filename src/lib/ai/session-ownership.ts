@@ -5,6 +5,7 @@ export type FocusSessionLane = 'project' | 'terminal';
 
 export type SessionOwnershipCandidate = Pick<AiSessionSummary, 'id' | 'parentSessionId'> & {
   readonly workspaceRoot?: string;
+  readonly targetId?: string;
 };
 
 export const FOCUS_PROJECT_SESSION_PREFIX = 'focus-project-';
@@ -94,6 +95,7 @@ export function resolveSessionOwner(
   const known = resolveKnownIdOwner(root.id);
   if (known) return known;
   if (root.workspaceRoot) return 'focus';
+  if (root.targetId === 'workbench-ai') return 'workbench';
   return 'terminal';
 }
 
@@ -141,14 +143,21 @@ export function belongsToWorkspaceSurface(
   if (scope === 'terminal') {
     return isFocusTerminalSessionId(root.id) === focusMode
       && !isFocusProjectSessionId(root.id)
-      && !isWorkbenchAskSessionId(root.id);
+      && !isWorkbenchAskSessionId(root.id)
+      && !root.workspaceRoot
+      && root.targetId !== 'workbench-ai';
   }
 
   // scope === 'workbench'
-  if (isFocusTerminalSessionId(root.id)) return false;
+  if (isFocusTerminalSessionId(root.id) || isTerminalAgentSessionId(root.id)) return false;
   const isFocusProject = isFocusProjectSessionId(root.id) || Boolean(root.workspaceRoot);
   if (focusMode) {
     return isFocusProject;
   }
-  return !isFocusProject;
+  if (isWorkbenchAskSessionId(root.id)) return true;
+  if (isFocusProject) return false;
+  if (root.targetId !== undefined) {
+    return root.targetId === 'workbench-ai';
+  }
+  return !root.id.startsWith('session-');
 }

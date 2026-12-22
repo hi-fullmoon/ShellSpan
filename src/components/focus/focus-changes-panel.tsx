@@ -28,6 +28,7 @@ export interface AiFocusChangesBridge {
   readonly sessionId: string | null;
   readonly sessionTitle: string | null;
   readonly workspaceRoot?: string | null;
+  readonly isRemoteTarget?: boolean;
   readonly listFileReferences?: ListFileReferences;
   readonly changes: SessionFileChangesData;
   readonly onOpenRollback?: (paths: readonly string[]) => void;
@@ -36,12 +37,17 @@ export interface AiFocusChangesBridge {
 export interface FocusChangesPanelProps {
   readonly bridge: AiFocusChangesBridge | null;
   readonly workspaceRoot?: string | null;
+  readonly canPreviewFiles?: boolean;
 }
 
 const SCOPE_ALL = 'all';
 const INDEX_JUMP_MENU_MIN_FILES = 5;
 
-export function FocusChangesPanel({ bridge, workspaceRoot = null }: FocusChangesPanelProps): React.ReactNode {
+export function FocusChangesPanel({
+  bridge,
+  workspaceRoot = null,
+  canPreviewFiles = true,
+}: FocusChangesPanelProps): React.ReactNode {
   const { t } = useI18n();
   const changesTarget = useFocusStore((state) => state.changesTarget);
   const openFileTab = useFocusStore((state) => state.openFileTab);
@@ -111,10 +117,14 @@ export function FocusChangesPanel({ bridge, workspaceRoot = null }: FocusChanges
   const lazyVirtualize = !autoExpandAll;
   const hasIntersectionObserver = typeof IntersectionObserver !== 'undefined';
 
+  const scopeResetKey = `${sessionId ?? ''}:${effectiveScope}`;
   const summaryResetKey = useMemo(
     () => `${sessionId ?? ''}:${effectiveScope}:${activeSummary?.files.map((file) => file.path).join('\0') ?? ''}`,
     [activeSummary, effectiveScope, sessionId],
   );
+  const lastScopeResetKeyRef = useRef<string | null>(null);
+  const knownPathsRef = useRef<ReadonlySet<string>>(new Set());
+  const savedScrollTopRef = useRef(0);
 
   const [expandedPaths, setExpandedPaths] = useState<ReadonlySet<string>>(() => new Set());
   const [readyPaths, setReadyPaths] = useState<ReadonlySet<string>>(() => new Set());
@@ -122,17 +132,77 @@ export function FocusChangesPanel({ bridge, workspaceRoot = null }: FocusChanges
   const [scrollTarget, setScrollTarget] = useState<{ readonly path: string; readonly nonce: number } | null>(null);
 
   useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const onScroll = (): void => {
+      if (viewport.clientHeight > 0) {
+        savedScrollTopRef.current = viewport.scrollTop;
+      }
+    };
+    viewport.addEventListener('scroll', onScroll, { passive: true });
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      let wasHidden = viewport.clientHeight === 0;
+      observer = new ResizeObserver(() => {
+        const isHidden = viewport.clientHeight === 0;
+        if (wasHidden && !isHidden && savedScrollTopRef.current > 0) {
+          viewport.scrollTop = savedScrollTopRef.current;
+        }
+        wasHidden = isHidden;
+      });
+      observer.observe(viewport);
+    }
+    return () => {
+      viewport.removeEventListener('scroll', onScroll);
+      observer?.disconnect();
+    };
+  }, [activeSummary !== null]);
+
+  useEffect(() => {
     if (!activeSummary) {
+      lastScopeResetKeyRef.current = null;
+      knownPathsRef.current = new Set();
       setExpandedPaths(new Set());
       setReadyPaths(new Set());
       setNearViewportPaths(new Set());
       return;
     }
+    const scopeChanged = lastScopeResetKeyRef.current !== scopeResetKey;
+    lastScopeResetKeyRef.current = scopeResetKey;
     const pendingPath = pendingFilePathRef.current;
     pendingFilePathRef.current = null;
     const targetPath = pendingPath && activeSummary.files.some((file) => file.path === pendingPath)
       ? pendingPath
       : null;
+    if (!scopeChanged && !targetPath) {
+      // Live file updates in the same session/scope: preserve user's manual expand/collapse state.
+      const validPaths = new Set(expandableFiles.map((file) => file.path));
+      const prevKnown = knownPathsRef.current;
+      knownPathsRef.current = validPaths;
+      setExpandedPaths((prev) => {
+        const next = new Set([...prev].filter((path) => validPaths.has(path)));
+        if (autoExpandAll) {
+          for (const file of expandableFiles) {
+            if (!prevKnown.has(file.path)) next.add(file.path);
+          }
+        }
+        return next;
+      });
+      setReadyPaths((prev) => {
+        const next = new Set([...prev].filter((path) => validPaths.has(path)));
+        if (autoExpandAll) {
+          for (const file of expandableFiles) {
+            if (!prevKnown.has(file.path)) next.add(file.path);
+          }
+        }
+        return next;
+      });
+      if (autoExpandAll || !hasIntersectionObserver) {
+        setNearViewportPaths(new Set(expandableFiles.map((file) => file.path)));
+      }
+      return;
+    }
+    knownPathsRef.current = new Set(expandableFiles.map((file) => file.path));
     const nextExpanded = autoExpandAll
       ? expandableFiles.map((file) => file.path)
       : targetPath
@@ -151,7 +221,7 @@ export function FocusChangesPanel({ bridge, workspaceRoot = null }: FocusChanges
 
   useEffect(() => {
     if (!changesTarget || changesTarget.nonce === handledTargetNonceRef.current) return;
-    if (changesTarget.sessionId && sessionId && changesTarget.sessionId !== sessionId) return;
+    if (changesTarget.sessionId && (!sessionId || changesTarget.sessionId !== sessionId)) return;
     handledTargetNonceRef.current = changesTarget.nonce;
 
     const targetScope = changes.turns.length > 1
@@ -159,35 +229,45 @@ export function FocusChangesPanel({ bridge, workspaceRoot = null }: FocusChanges
       && changes.turns.some((turn) => turn.turnKey === changesTarget.turnKey)
       ? changesTarget.turnKey
       : SCOPE_ALL;
-    pendingFilePathRef.current = changesTarget.filePath;
+    const scopeWillChange = targetScope !== effectiveScope;
+    if (scopeWillChange) {
+      pendingFilePathRef.current = changesTarget.filePath;
+    }
     setSelectedScope(targetScope);
     useFocusStore.getState().clearChangesTarget();
 
     if (changesTarget.filePath) {
       const targetPath = changesTarget.filePath;
-      setExpandedPaths((prev) => {
-        if (prev.has(targetPath)) return prev;
-        const next = new Set(prev);
-        next.add(targetPath);
-        return next;
-      });
-      setReadyPaths((prev) => {
-        if (prev.has(targetPath)) return prev;
-        const next = new Set(prev);
-        next.add(targetPath);
-        return next;
-      });
-      setNearViewportPaths((prev) => {
-        if (prev.has(targetPath)) return prev;
-        const next = new Set(prev);
-        next.add(targetPath);
-        return next;
-      });
+      if (!scopeWillChange && !autoExpandAll) {
+        setExpandedPaths(new Set([targetPath]));
+        setReadyPaths(new Set([targetPath]));
+        setNearViewportPaths(new Set([targetPath]));
+      } else {
+        setExpandedPaths((prev) => {
+          if (prev.has(targetPath)) return prev;
+          const next = new Set(prev);
+          next.add(targetPath);
+          return next;
+        });
+        setReadyPaths((prev) => {
+          if (prev.has(targetPath)) return prev;
+          const next = new Set(prev);
+          next.add(targetPath);
+          return next;
+        });
+        setNearViewportPaths((prev) => {
+          if (prev.has(targetPath)) return prev;
+          const next = new Set(prev);
+          next.add(targetPath);
+          return next;
+        });
+      }
       setScrollTarget((prev) => ({ path: targetPath, nonce: (prev?.nonce ?? 0) + 1 }));
     } else if (viewportRef.current) {
+      setScrollTarget(null);
       viewportRef.current.scrollTop = 0;
     }
-  }, [changes.turns, changesTarget, sessionId]);
+  }, [autoExpandAll, changes.turns, changesTarget, effectiveScope, sessionId]);
 
   const registerSection = useCallback((path: string, element: HTMLElement | null) => {
     const prev = sectionElementsRef.current.get(path);
@@ -323,11 +403,14 @@ export function FocusChangesPanel({ bridge, workspaceRoot = null }: FocusChanges
     const section = sectionElementsRef.current.get(scrollTarget.path);
     const viewport = viewportRef.current;
     if (!section) return;
+    if (viewport && viewport.clientHeight === 0 && typeof section.scrollIntoView !== 'function') return;
     if (viewport && typeof section.offsetTop === 'number' && section.offsetTop >= 0) {
       viewport.scrollTop = section.offsetTop;
+      savedScrollTopRef.current = section.offsetTop;
     } else if (typeof section.scrollIntoView === 'function') {
       section.scrollIntoView({ block: 'start' });
     }
+    setScrollTarget(null);
   }, [scrollTarget, summaryResetKey]);
 
   const handleJumpToFile = useCallback((path: string) => {
@@ -397,7 +480,9 @@ export function FocusChangesPanel({ bridge, workspaceRoot = null }: FocusChanges
               value={effectiveScope}
               onValueChange={(value) => {
                 if (typeof value === 'string') {
+                  setScrollTarget(null);
                   setSelectedScope(value);
+                  savedScrollTopRef.current = 0;
                   if (viewportRef.current) viewportRef.current.scrollTop = 0;
                 }
               }}
@@ -515,7 +600,7 @@ export function FocusChangesPanel({ bridge, workspaceRoot = null }: FocusChanges
                 onMeasureBodyHeight={handleMeasureBodyHeight}
                 onRollbackFile={onOpenRollback ? handleRollbackFile : undefined}
                 onPreviewFile={
-                  file.kind !== 'deleted' && joinWorkspacePath(resolvedWorkspaceRoot, file.path)
+                  canPreviewFiles && !bridge?.isRemoteTarget && file.kind !== 'deleted' && joinWorkspacePath(resolvedWorkspaceRoot, file.path)
                     ? handlePreviewFile
                     : undefined
                 }

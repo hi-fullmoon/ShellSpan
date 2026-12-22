@@ -3647,6 +3647,7 @@ mod host_memory_tests {
             root_path: None,
             local_root: None,
             local_sandbox_required: None,
+            source_root: None,
             remote_sandbox_required: None,
         };
         let memory = format_host_memory_for_target(&db, &matching).unwrap();
@@ -3720,6 +3721,7 @@ mod file_reference_precache_tests {
             root_path: Some("/root".into()),
             local_root: None,
             local_sandbox_required: None,
+            source_root: None,
             remote_sandbox_required: None,
         };
         let scope = SkillScope {

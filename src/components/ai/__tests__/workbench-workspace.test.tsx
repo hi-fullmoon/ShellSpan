@@ -340,6 +340,28 @@ describe('Workbench local workspace mode (M1)', () => {
       { sessionId: 'term-1', title: 'Check prod-1 nginx', initialStatus: 'waiting' },
     ]);
 
+    // Projected agent timelines group tool nodes inside turnProcess.children.
+    const groupedNode: AiConversationNodeOf<'turnProcess'> = {
+      key: 'process:turn-1',
+      kind: 'turnProcess',
+      sourceKind: 'agent',
+      sessionId: 'workbench-1',
+      turnId: 't1',
+      stepId: null,
+      firstSeq: 9,
+      lastSeq: 10,
+      status: 'completed',
+      answerGeneration: 'gen-1',
+      hasStartBoundary: true,
+      hasEndBoundary: true,
+      childKeys: [waitToolNode.key],
+      children: [waitToolNode],
+      timestamp: '2026-12-20T00:00:00Z',
+    };
+    expect(extractOrchestratedSessions([groupedNode])).toEqual([
+      { sessionId: 'term-1', title: 'Check prod-1 nginx', initialStatus: 'waiting' },
+    ]);
+
     render(
       <TooltipProvider>
         <WorkbenchOrchestratedSessionsBar nodes={[waitToolNode]} />

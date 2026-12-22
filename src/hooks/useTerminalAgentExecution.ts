@@ -30,6 +30,7 @@ const IDLE_LOCAL_STATUS: LocalStatusState = { status: null, checking: false, gen
 const useLocalSandboxStatusStore = create<LocalStatusState>()(() => IDLE_LOCAL_STATUS);
 const localSandboxKey = 'local';
 const profileSandboxKey = (profileId: string): string => `profile:${profileId}`;
+let activeLocalWorkspaceCount = 0;
 
 function checkLocalSandboxStatus(): void {
   const current = useLocalSandboxStatusStore.getState();
@@ -73,7 +74,7 @@ function checkProfileSandbox(profileId: string, refresh = false): void {
 // the workspace has a terminal using that profile.
 const unsubscribeTerminals = useTerminalStore.subscribe(({ sessions }, previous) => {
   if (sessions === previous.sessions) return;
-  const hasLocal = sessions.some(isLocal);
+  const hasLocal = activeLocalWorkspaceCount > 0 || sessions.some(isLocal);
   const localState = useLocalSandboxStatusStore.getState();
   if (!hasLocal && (localState.status !== null || localState.checking)) {
     useLocalSandboxStatusStore.setState({
@@ -88,6 +89,7 @@ const unsubscribeTerminals = useTerminalStore.subscribe(({ sessions }, previous)
     ...(isLocal(session) ? [localSandboxKey] : []),
     ...(session.profileId ? [profileSandboxKey(session.profileId)] : []),
   ]));
+  if (activeLocalWorkspaceCount > 0) liveKeys.add(localSandboxKey);
   if (entries.some(([key]) => !liveKeys.has(key))) {
     useSandboxChecks.setState({ checks: Object.fromEntries(entries.filter(([key]) => liveKeys.has(key))) });
   }
@@ -127,13 +129,23 @@ export function useTerminalAgentExecution(
     local && platform === 'macos' ? state : IDLE_LOCAL_STATUS
   ));
   const profileCheck = useSandboxChecks(state => profileId ? state.checks[profileSandboxKey(profileId)] : undefined);
+  const localWorkspace = options?.localWorkspace === true;
+  useEffect(() => {
+    if (!native || !localWorkspace) return;
+    activeLocalWorkspaceCount += 1;
+    return () => {
+      activeLocalWorkspaceCount = Math.max(0, activeLocalWorkspaceCount - 1);
+    };
+  }, [localWorkspace, native]);
+  const missingLocalCheck = localWorkspace && local && !localCheck;
+  const missingMacStatus = localWorkspace && local && platform === 'macos' && !localStatusState.checking && localStatusState.status === null;
   useEffect(() => {
     if (local) {
       checkSandbox(localSandboxKey, isLocalAgentSandboxPreview);
       if (platform === 'macos') checkLocalSandboxStatus();
     }
     if (profileId) checkProfileSandbox(profileId);
-  }, [local, platform, profileId]);
+  }, [local, missingLocalCheck, missingMacStatus, platform, profileId]);
 
   const localSandboxPreview = localCheck?.configured === true;
   const localSandboxOptOut = !localSandboxPreview && options?.localSandboxOptOut === true;

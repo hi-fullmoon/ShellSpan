@@ -27,6 +27,7 @@ import { useI18n } from '@/hooks/useI18n';
 import { terminalLoginLabel, terminalLoginScopeKey } from '@/lib/ai/terminal-login-scope';
 import { invokePickLocalFiles, isTauriRuntime } from '@/lib/ipc/tauri';
 import type { AiSessionSummary } from '@/lib/ai/session-adapter';
+import { isTopLevelAiSession } from '@/lib/ai/session-list';
 import { cn } from '@/lib/utils';
 import {
   FOCUS_LAUNCHER_TAB_ID,
@@ -59,6 +60,7 @@ interface LauncherRow {
 export interface FocusNewTabPanelProps {
   readonly changesSummary?: TurnFileChangesSummary | null;
   readonly workspaceRoot?: string | null;
+  readonly canPreviewFiles?: boolean;
   readonly listFileReferences?: ListFileReferences;
   readonly projectBridge?: AiSidebarBridge | null;
   readonly terminalBridge?: AiSidebarBridge | null;
@@ -78,6 +80,7 @@ function extractFileName(path: string): string {
 export function FocusNewTabPanel({
   changesSummary = null,
   workspaceRoot = null,
+  canPreviewFiles = true,
   listFileReferences,
   projectBridge = null,
   terminalBridge = null,
@@ -99,6 +102,7 @@ export function FocusNewTabPanel({
 
   const inputRef = useRef<HTMLInputElement>(null);
   const rowRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
 
   const trimmedQuery = query.trim();
   const normalizedQuery = trimmedQuery.toLowerCase();
@@ -172,7 +176,7 @@ export function FocusNewTabPanel({
   ) => {
     const focus = useFocusStore.getState();
     if (lane === 'terminal') {
-      const connected = useTerminalStore.getState().sessions.filter((item) => item.status === 'connected');
+      const connected = useTerminalStore.getState().sessions.filter((item) => item.status === 'connected' && !item.ptyInfo?.sandboxBinding);
       const directId = summary.targetId?.startsWith('terminal-')
         ? summary.targetId.slice('terminal-'.length)
         : null;
@@ -180,7 +184,7 @@ export function FocusNewTabPanel({
         ?? connected.find((item) => terminalLoginScopeKey(item) === summary.scopeKey);
       focus.enterForTerminal(matched?.sessionId ?? null, summary.id);
     } else {
-      focus.enterForProject(undefined, summary.id);
+      focus.enterForProject(summary.workspaceRoot, summary.id);
     }
     focus.closeCompanionTab(FOCUS_LAUNCHER_TAB_ID);
     bridge.openSession(summary);
@@ -196,7 +200,7 @@ export function FocusNewTabPanel({
     const collect = (lane: 'project' | 'terminal', bridge: AiSidebarBridge | null): void => {
       if (!bridge) return;
       for (const summary of bridge.sessions) {
-        if (seen.has(summary.id) || !isRunningOrWaiting(summary)) continue;
+        if (seen.has(summary.id) || !isTopLevelAiSession(summary, bridge.sessions) || !isRunningOrWaiting(summary)) continue;
         seen.add(summary.id);
         items.push({ lane, bridge, summary });
       }
@@ -244,7 +248,7 @@ export function FocusNewTabPanel({
       },
     ] satisfies LauncherRow[]).filter((row) => matchesQuery(row.label));
 
-    const workspaceRows: LauncherRow[] = trimmedQuery
+    const workspaceRows: LauncherRow[] = canPreviewFiles && trimmedQuery
       ? workspaceMatches.flatMap((candidate) => {
           const fullPath = joinWorkspacePath(workspaceRoot, candidate.path);
           if (!fullPath) return [];
@@ -263,7 +267,8 @@ export function FocusNewTabPanel({
 
     const seenFilePaths = new Set(workspaceRows.map((row) => row.id.slice('workspace:'.length)));
 
-    const modifiedRows: LauncherRow[] = (changesSummary?.files ?? [])
+    const modifiedRows: LauncherRow[] = canPreviewFiles
+      ? (changesSummary?.files ?? [])
       .filter((file) => file.kind !== 'deleted')
       .flatMap((file) => {
         const fullPath = joinWorkspacePath(workspaceRoot, file.path);
@@ -287,7 +292,8 @@ export function FocusNewTabPanel({
           onSelect: () => openFileTab(fullPath, fileName),
         }];
       })
-      .slice(0, MAX_MODIFIED_FILES);
+      .slice(0, MAX_MODIFIED_FILES)
+      : [];
 
     const recentRows: LauncherRow[] = recentFilePaths
       .flatMap((filePath) => {
@@ -456,7 +462,10 @@ export function FocusNewTabPanel({
             data-slot="focus-launcher-item"
             data-launcher-id={row.id}
             data-highlighted={isHighlighted || undefined}
-            onMouseEnter={() => {
+            onMouseMove={(event) => {
+              const prev = lastPointerRef.current;
+              if (prev && prev.x === event.clientX && prev.y === event.clientY) return;
+              lastPointerRef.current = { x: event.clientX, y: event.clientY };
               if (index >= 0) setActiveIndex(index);
             }}
             onClick={() => {
@@ -466,7 +475,7 @@ export function FocusNewTabPanel({
               'flex h-7 w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2 text-left text-xs transition-colors outline-none',
               isHighlighted
                 ? 'bg-accent text-foreground'
-                : 'text-foreground/90 hover:bg-accent/60',
+                : 'text-foreground/90',
               row.disabled && 'cursor-not-allowed opacity-45',
             )}
           >

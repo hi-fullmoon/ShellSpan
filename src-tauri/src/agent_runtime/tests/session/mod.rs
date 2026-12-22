@@ -630,6 +630,7 @@ fn focus_target_switch_preserves_history_and_freezes_new_authority() {
         username: Some("dev".into()),
         cwd: None,
         local_root: None,
+        source_root: None,
         remote_sandbox_required: None,
         local_sandbox_required: None,
         root_path: None,
@@ -1287,6 +1288,7 @@ fn target() -> AgentSessionTarget {
         cwd: Some("/tmp".into()),
         root_path: None,
         local_root: Some("/tmp".into()),
+        source_root: None,
         remote_sandbox_required: None,
         local_sandbox_required: None,
     }
@@ -3138,4 +3140,161 @@ fn startup_quarantines_log_symlinks_without_following_them() {
         page.recovery_notices[0].action,
         AgentSessionRecoveryAction::CorruptLogQuarantined
     );
+}
+
+#[test]
+fn rejects_bound_terminal_surface_on_workbench_and_direct_targets_and_guards_project_root_bind() {
+    let (_root, store) = configured();
+    let ask_req = CreateAgentSessionRequest {
+        session_id: "ask-workbench-guard".into(),
+        task_id: "task-ask".into(),
+        goal: "Answer a question".into(),
+        parent_session_id: None,
+        continued_from_session_id: None,
+        target: Some(AgentSessionTarget {
+            kind: "local".into(),
+            target_id: super::super::prompt::WORKBENCH_ASK_TARGET_ID.into(),
+            session_id: super::super::prompt::WORKBENCH_ASK_TARGET_ID.into(),
+            label: Some("Workbench".into()),
+            profile_id: None,
+            host: None,
+            port: None,
+            username: None,
+            cwd: None,
+            root_path: None,
+            local_root: None,
+            source_root: None,
+            remote_sandbox_required: None,
+            local_sandbox_required: None,
+        }),
+        permission_mode: Some(AgentSessionPermissionMode::RequestApproval),
+        execution_surface: AgentExecutionSurface::Direct,
+        success_criteria: Vec::new(),
+        capability_scope: Some(super::super::AgentCapabilityScope {
+            tool_names: vec!["ask_user_question".into()],
+            effects: vec![super::super::AgentSessionEffect::None],
+            target_ids: vec![super::super::prompt::WORKBENCH_ASK_TARGET_ID.into()],
+        }),
+        subagent: None,
+    };
+    store.create(ask_req).unwrap();
+
+    // Ask-only Workbench sessions cannot switch to BoundTerminal or bind a project root.
+    assert!(store
+        .append(
+            "ask-workbench-guard",
+            None,
+            None,
+            AgentSessionEventPayload::SessionExecutionSurfaceChanged {
+                surface: AgentExecutionSurface::BoundTerminal,
+            },
+        )
+        .is_err());
+    assert!(store
+        .append(
+            "ask-workbench-guard",
+            None,
+            None,
+            AgentSessionEventPayload::SessionProjectRootBound {
+                root: "/tmp/project".into(),
+            },
+        )
+        .is_err());
+
+    // Focus General (workbench-ai without ask-only capability_scope) rejects BoundTerminal
+    // and updates both cwd and local_root when binding a project root.
+    let general_req = CreateAgentSessionRequest {
+        session_id: "focus-project-guard".into(),
+        task_id: "task-general".into(),
+        goal: "Inspect local repo".into(),
+        parent_session_id: None,
+        continued_from_session_id: None,
+        target: Some(AgentSessionTarget {
+            kind: "local".into(),
+            target_id: super::super::prompt::WORKBENCH_ASK_TARGET_ID.into(),
+            session_id: super::super::prompt::WORKBENCH_ASK_TARGET_ID.into(),
+            label: Some("General".into()),
+            profile_id: None,
+            host: None,
+            port: None,
+            username: None,
+            cwd: None,
+            root_path: None,
+            local_root: None,
+            source_root: None,
+            remote_sandbox_required: None,
+            local_sandbox_required: None,
+        }),
+        permission_mode: Some(AgentSessionPermissionMode::ScopedAutopilot),
+        execution_surface: AgentExecutionSurface::Direct,
+        success_criteria: Vec::new(),
+        capability_scope: None,
+        subagent: None,
+    };
+    store.create(general_req).unwrap();
+    assert!(store
+        .append(
+            "focus-project-guard",
+            None,
+            None,
+            AgentSessionEventPayload::SessionExecutionSurfaceChanged {
+                surface: AgentExecutionSurface::BoundTerminal,
+            },
+        )
+        .is_err());
+    store
+        .append(
+            "focus-project-guard",
+            None,
+            None,
+            AgentSessionEventPayload::SessionProjectRootBound {
+                root: "/tmp/project".into(),
+            },
+        )
+        .unwrap();
+    let bound = store.snapshot("focus-project-guard").unwrap();
+    let target = bound.header.target.expect("target");
+    assert_eq!(target.cwd.as_deref(), Some("/tmp/project"));
+    assert_eq!(target.local_root.as_deref(), Some("/tmp/project"));
+
+    // Direct profile sessions (direct-*) without a bound PTY reject BoundTerminal.
+    let direct_req = CreateAgentSessionRequest {
+        session_id: "agent-direct-guard".into(),
+        task_id: "task-direct".into(),
+        goal: "Inspect remote".into(),
+        parent_session_id: None,
+        continued_from_session_id: None,
+        target: Some(AgentSessionTarget {
+            kind: "remote".into(),
+            target_id: "profile-p1".into(),
+            session_id: "direct-p1".into(),
+            label: Some("prod-1".into()),
+            profile_id: Some("p1".into()),
+            host: Some("10.0.0.1".into()),
+            port: Some(22),
+            username: Some("root".into()),
+            cwd: None,
+            root_path: None,
+            local_root: None,
+            source_root: None,
+            remote_sandbox_required: None,
+            local_sandbox_required: None,
+        }),
+        permission_mode: Some(AgentSessionPermissionMode::ScopedAutopilot),
+        execution_surface: AgentExecutionSurface::Direct,
+        success_criteria: Vec::new(),
+        capability_scope: None,
+        subagent: None,
+    };
+    store.create(direct_req).unwrap();
+    assert!(store
+        .append(
+            "agent-direct-guard",
+            None,
+            None,
+            AgentSessionEventPayload::SessionExecutionSurfaceChanged {
+                surface: AgentExecutionSurface::BoundTerminal,
+            },
+        )
+        .is_err());
 }

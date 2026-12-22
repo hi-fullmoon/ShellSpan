@@ -29,19 +29,20 @@ export const useTerminalTaskNavigation = create<{
 }));
 
 export function terminalTaskWorkspace(lease: AgentTerminalLeaseView): 'terminal' | 'focus' {
-  return lease.workspace ?? (isFocusTerminalSessionId(lease.agentSessionId) ? 'focus' : 'terminal');
+  return lease.workspace ?? (isFocusTerminalSessionId(lease.rootAgentSessionId ?? lease.agentSessionId) ? 'focus' : 'terminal');
 }
 
 export function openTerminalTask(lease: AgentTerminalLeaseView): boolean {
   const workspace = terminalTaskWorkspace(lease);
+  const rootSessionId = lease.rootAgentSessionId ?? lease.agentSessionId;
   if (workspace === 'focus') {
-    useFocusStore.getState().enterForTerminal(lease.sessionId, lease.agentSessionId);
+    useFocusStore.getState().enterForTerminal(lease.sessionId, rootSessionId);
   } else {
     useFocusStore.getState().leave();
+    useTerminalStore.getState().setActiveSession(lease.sessionId);
+    useAppStore.getState().setActiveSection('terminal');
+    useAiPanelStore.getState().setOpen(true, 'terminal');
   }
-  useTerminalStore.getState().setActiveSession(lease.sessionId);
-  useAppStore.getState().setActiveSection('terminal');
-  useAiPanelStore.getState().setOpen(true, 'terminal');
   useTerminalTaskNavigation.getState().setRequest({
     workspace, agentSessionId: lease.agentSessionId, terminalSessionId: lease.sessionId,
   });

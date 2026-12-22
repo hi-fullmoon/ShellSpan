@@ -94,6 +94,7 @@ export class AgentNotificationMonitor {
     return {
       type: 'agentSession',
       agentSessionId: directSession ? sessionId : rootSessionId,
+      ...(directSession && rootSessionId !== sessionId ? { rootSessionId } : {}),
       ...(terminalSessionId ? { terminalSessionId } : {}),
     };
   }

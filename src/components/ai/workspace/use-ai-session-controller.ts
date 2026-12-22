@@ -29,6 +29,12 @@ import { childBudgetExhausted } from '@/lib/ai/subagent-continuation';
 import { sessionProviderConfig } from '@/lib/ai/session-settings';
 import { initialSessionIntent } from '@/lib/ai/session-intent';
 import { belongsToAiWorkspace, isTopLevelAiSession, listAllAiSessions } from '@/lib/ai/session-list';
+import {
+  isFocusProjectSessionId,
+  isFocusTerminalSessionId,
+  isTerminalAgentSessionId,
+  isWorkbenchAskSessionId,
+} from '@/lib/ai/session-ownership';
 import type { AiProviderConfig } from '@/types/ai';
 import { requireVision } from '@/lib/ai/vision-contract';
 import { loadResolvedModel, requestOutputTokenBudget } from '@/lib/ai/provider-contract';
@@ -454,7 +460,20 @@ export function useAiSessionController({
       : null,
   ).current;
   const focusRestored = useRef(false);
-  const activeTerminal = useTerminalStore((state) => state.sessions.find(item => item.sessionId === (terminalFocusMode ? focusTargetId : state.activeSessionId)));
+  const activeTerminalId = useTerminalStore((state) => (
+    scope !== 'terminal'
+      ? null
+      : terminalFocusMode
+        ? focusTargetId
+        : state.workspace === 'terminal'
+          ? state.activeSessionId
+          : (state.workspaceViews.terminal?.activeSessionId ?? null)
+  ));
+  const activeTerminal = useTerminalStore((state) => (
+    activeTerminalId
+      ? state.sessions.find((item) => item.sessionId === activeTerminalId)
+      : undefined
+  ));
   const workbenchSelectedRoot = useWorkbenchWorkspaceStore((state) => (
     projectFocusMode ? state.selectedRoot : null
   ));
@@ -474,7 +493,6 @@ export function useAiSessionController({
     localSandboxSupportsVisiblePty,
     profileSandbox: sandboxConfigured, profileSandboxResolved, sandboxChecking, sandboxEnabled: agentSandboxEnabled,
   } = terminalExecution;
-  const activeTerminalId = useTerminalStore((state) => terminalFocusMode ? focusTargetId : state.activeSessionId);
   const retainedTerminalConversationId = scope === 'terminal' && !terminalFocusMode ? terminalExecution.conversationId : undefined;
   const browserProviders = useAiSettingsStore((state) => state.providers);
   const routeSnapshot = useLlmRoutesStore((state) => state.snapshot);
@@ -950,7 +968,7 @@ export function useAiSessionController({
     epoch: { key: string };
     promise: Promise<string | null>;
   } | null>(null);
-  const predecessorTerminalKey = scope === 'terminal' && !focusMode && activeTerminal
+  const predecessorTerminalKey = scope === 'terminal' && activeTerminal
     && (activeTerminal.replacesSessionId || activeTerminal.replacedSessionIds?.length)
     ? JSON.stringify([
         activeTerminal.sessionId,
@@ -1932,12 +1950,12 @@ export function useAiSessionController({
     });
   }, [activeTerminal, adapter, dispatch, focusMode, t]);
   useEffect(() => {
-    if (terminalReconnectBusy || !canContinueReconnectedView || !visibleView || !activeTerminal) return;
+    if (!active || terminalReconnectBusy || !canContinueReconnectedView || !visibleView || !activeTerminal) return;
     const key = JSON.stringify([visibleView.summary.id, activeTerminal.sessionId]);
     if (terminalReconnectAttempt.current === key) return;
     terminalReconnectAttempt.current = key;
     reconnectAgentTerminal();
-  }, [activeTerminal, canContinueReconnectedView, reconnectAgentTerminal, terminalReconnectBusy, visibleView]);
+  }, [active, activeTerminal, canContinueReconnectedView, reconnectAgentTerminal, terminalReconnectBusy, visibleView]);
   useLayoutEffect(() => {
     if (!focusMode || !active) return;
     useFocusStore.getState().setConversation(openedSessionId);
@@ -2172,6 +2190,13 @@ export function useAiSessionController({
     };
     void listenToAgentRuntimeSession(({ payload }) => {
       if (disposed) return;
+      const hasKnownPrefix = isFocusProjectSessionId(payload.sessionId)
+        || isFocusTerminalSessionId(payload.sessionId)
+        || isWorkbenchAskSessionId(payload.sessionId)
+        || isTerminalAgentSessionId(payload.sessionId);
+      if (hasKnownPrefix && !belongsToAiWorkspace({ id: payload.sessionId }, scope, focusMode)) {
+        return;
+      }
       if (
         payload.type === 'agent/status'
         || payload.type === 'session/ended'
@@ -2445,7 +2470,11 @@ export function useAiSessionController({
       if (!sessionId) return;
       adapter.evict?.(sessionId);
       forgetSessionVisits(sessionId);
+      useSessionSandboxDomainsStore.getState().clearSessionDomains(sessionId);
       setSessions((current) => current.filter((session) => session.id !== sessionId));
+      if (focusMode && useFocusStore.getState().conversationSessionId === sessionId) {
+        useFocusStore.getState().setConversation(null);
+      }
       if (viewRef.current?.summary.id === sessionId || openedSessionId === sessionId) newSession();
     };
     window.addEventListener('shellspan:ai-session-deleted', onSessionDeleted);
@@ -2453,53 +2482,68 @@ export function useAiSessionController({
   }, [adapter, forgetSessionVisits, newSession, openedSessionId]);
 
   const pendingOpenSessionId = useAiPanelStore((state) => state.pendingOpenSessionId);
+  const inFlightOpenIdsRef = useRef(new Set<string>());
+  const lastHandledPendingOpenRef = useRef<string | null>(null);
+  const lastAppliedPrefillRef = useRef<string | null>(null);
+  const openSessionById = useCallback((sessionId: string, aliveRef: { current: boolean }): void => {
+    if (!sessionId || inFlightOpenIdsRef.current.has(sessionId)) return;
+    const hasKnownPrefix = isFocusProjectSessionId(sessionId)
+      || isFocusTerminalSessionId(sessionId)
+      || isWorkbenchAskSessionId(sessionId)
+      || isTerminalAgentSessionId(sessionId);
+    if (hasKnownPrefix && !belongsToAiWorkspace({ id: sessionId }, scope, focusMode)) {
+      return;
+    }
+    if (viewRef.current?.summary.id === sessionId) {
+      useAiPanelStore.getState().consumePendingOpenSession(sessionId);
+      return;
+    }
+    const cached = sessionsRef.current.find((session) => session.id === sessionId);
+    if (cached) {
+      if (!belongsToAiWorkspace(cached, scope, focusMode, sessionsRef.current)) return;
+      useAiPanelStore.getState().consumePendingOpenSession(sessionId);
+      openSession(cached);
+      return;
+    }
+    if (!hasKnownPrefix && !active) return;
+    inFlightOpenIdsRef.current.add(sessionId);
+    void adapter.open(sessionId).then((loaded) => {
+      if (!aliveRef.current) return;
+      const summary = loaded.summary;
+      const nextSessions = sessionsRef.current.some((item) => item.id === summary.id)
+        ? sessionsRef.current
+        : [summary, ...sessionsRef.current];
+      if (!belongsToAiWorkspace(summary, scope, focusMode, nextSessions)) return;
+      useAiPanelStore.getState().consumePendingOpenSession(sessionId);
+      setSessions(nextSessions);
+      openSession(summary);
+    }).catch(() => {
+      if (hasKnownPrefix || active) {
+        useAiPanelStore.getState().consumePendingOpenSession(sessionId);
+      }
+    }).finally(() => {
+      inFlightOpenIdsRef.current.delete(sessionId);
+    });
+  }, [active, adapter, focusMode, openSession, scope]);
 
   useEffect(() => {
-    let alive = true;
-    let handledPendingId: string | null = null;
-    const inFlightOpenIds = new Set<string>();
-    const openById = (sessionId: string): void => {
-      if (!sessionId || inFlightOpenIds.has(sessionId)) return;
-      if (viewRef.current?.summary.id === sessionId) {
-        useAiPanelStore.getState().consumePendingOpenSession(sessionId);
-        return;
-      }
-      const cached = sessionsRef.current.find((session) => session.id === sessionId);
-      if (cached) {
-        if (!belongsToAiWorkspace(cached, scope, focusMode, sessionsRef.current)) return;
-        useAiPanelStore.getState().consumePendingOpenSession(sessionId);
-        openSession(cached);
-        return;
-      }
-      inFlightOpenIds.add(sessionId);
-      void adapter.open(sessionId).then((loaded) => {
-        if (!alive) return;
-        const summary = loaded.summary;
-        const nextSessions = sessionsRef.current.some((item) => item.id === summary.id)
-          ? sessionsRef.current
-          : [summary, ...sessionsRef.current];
-        if (!belongsToAiWorkspace(summary, scope, focusMode, nextSessions)) return;
-        useAiPanelStore.getState().consumePendingOpenSession(sessionId);
-        setSessions(nextSessions);
-        openSession(summary);
-      }).catch(() => {
-        useAiPanelStore.getState().consumePendingOpenSession(sessionId);
-      }).finally(() => {
-        inFlightOpenIds.delete(sessionId);
-      });
-    };
-    if (pendingOpenSessionId) {
-      handledPendingId = pendingOpenSessionId;
-      openById(pendingOpenSessionId);
-    }
+    if (!pendingOpenSessionId) return;
+    const aliveRef = { current: true };
+    lastHandledPendingOpenRef.current = pendingOpenSessionId;
+    openSessionById(pendingOpenSessionId, aliveRef);
+    return () => { aliveRef.current = false; };
+  }, [openSessionById, pendingOpenSessionId]);
+
+  useEffect(() => {
+    const aliveRef = { current: true };
     const onOpenAgentSession = (event: Event): void => {
       const sessionId = (event as CustomEvent<OpenAgentSessionEventDetail>).detail?.sessionId;
       if (!sessionId) return;
-      if (sessionId === handledPendingId) {
-        handledPendingId = null;
+      if (sessionId === lastHandledPendingOpenRef.current) {
+        lastHandledPendingOpenRef.current = null;
         return;
       }
-      openById(sessionId);
+      openSessionById(sessionId, aliveRef);
     };
     window.addEventListener(OPEN_AGENT_SESSION_EVENT, onOpenAgentSession);
     const applyPrefillPrompt = (rawPrompt: string | undefined): void => {
@@ -2511,21 +2555,29 @@ export function useAiSessionController({
     if (active) {
       const pendingPrompt = consumePendingPrefillPrompt();
       if (pendingPrompt) {
+        lastAppliedPrefillRef.current = pendingPrompt.prompt.trim();
         applyPrefillPrompt(pendingPrompt.prompt);
       }
     }
     const onPrefillPrompt = (event: Event): void => {
       if (!active) return;
-      consumePendingPrefillPrompt();
-      applyPrefillPrompt((event as CustomEvent<PrefillAgentPromptEventDetail>).detail?.prompt);
+      const pending = consumePendingPrefillPrompt();
+      const rawPrompt = pending?.prompt ?? (event as CustomEvent<PrefillAgentPromptEventDetail>).detail?.prompt;
+      const trimmed = rawPrompt?.trim();
+      if (!pending && trimmed && lastAppliedPrefillRef.current === trimmed) {
+        lastAppliedPrefillRef.current = null;
+        return;
+      }
+      lastAppliedPrefillRef.current = null;
+      applyPrefillPrompt(rawPrompt);
     };
     window.addEventListener(PREFILL_AGENT_PROMPT_EVENT, onPrefillPrompt);
     return () => {
-      alive = false;
+      aliveRef.current = false;
       window.removeEventListener(OPEN_AGENT_SESSION_EVENT, onOpenAgentSession);
       window.removeEventListener(PREFILL_AGENT_PROMPT_EVENT, onPrefillPrompt);
     };
-  }, [active, adapter, claimWorkspace, dispatch, focusMode, openSession, pendingOpenSessionId, scope]);
+  }, [active, claimWorkspace, dispatch, openSessionById]);
 
   const archiveSession = useCallback((summary: AiSessionSummary): void => {
     if (archivePendingRef.current || summary.archived) return;
@@ -2854,12 +2906,13 @@ export function useAiSessionController({
     let owner: string | undefined;
     if (projectFocusMode) {
       if (terminalInsertions['focus-project']) owner = 'focus-project';
-    } else if (scope === 'terminal' && activeTerminalId) {
+    } else if (scope === 'terminal') {
       const prefix = focusMode ? 'focus' : 'terminal';
-      const candidateIds = focusMode ? [activeTerminalId] : [activeTerminalId, ...predecessorTerminalIds];
-      owner = candidateIds
-        .map((id) => `${prefix}:${id}`)
-        .find((key) => Boolean(terminalInsertions[key]));
+      const candidateKeys = [
+        ...(activeTerminalId ? [activeTerminalId, ...predecessorTerminalIds].map((id) => `${prefix}:${id}`) : []),
+        ...(focusMode ? ['focus-terminal'] : []),
+      ];
+      owner = candidateKeys.find((key) => Boolean(terminalInsertions[key]));
     }
     if (!owner) return;
     const text = useAiDraftStore.getState().takeTerminalText(owner);

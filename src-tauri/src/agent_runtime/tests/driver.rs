@@ -813,3 +813,41 @@
             .all(|chunk| !chunk.is_empty() && chunk.len() <= MAX_AGENT_STREAM_DELTA_BYTES));
         assert_eq!(chunks.concat(), input);
     }
+
+    #[test]
+    fn model_tools_for_does_not_expose_app_control_tools_in_local_sandboxed_root_sessions() {
+        let mut sandbox_target = super::super::AgentSessionTarget {
+            kind: "local".into(),
+            target_id: "workbench-ai".into(),
+            session_id: "workbench-ai".into(),
+            label: Some("Project".into()),
+            profile_id: None,
+            host: None,
+            port: None,
+            username: None,
+            cwd: Some("/tmp/sandbox".into()),
+            root_path: None,
+            local_root: Some("/tmp/sandbox".into()),
+            source_root: Some("/Users/dev/repo".into()),
+            remote_sandbox_required: None,
+            local_sandbox_required: Some(super::super::LocalSandboxKind::MacNono),
+        };
+        let scope = super::super::AgentCapabilityScope {
+            tool_names: vec!["read_file".into(), "run_terminal_command".into()],
+            effects: vec![super::super::AgentSessionEffect::ReadOnly],
+            target_ids: vec!["workbench-ai".into()],
+        };
+
+        let entry = super::super::registry::AgentEntry::new_for_test(
+            "focus-project-sandbox".into(),
+            Some(scope),
+            None,
+        );
+
+        let sandboxed = model_tools_for(&entry, Some(&sandbox_target), false, false);
+        assert!(sandboxed.iter().all(|tool| !tool.name.starts_with("app_")));
+
+        sandbox_target.local_sandbox_required = None;
+        let unsandboxed = model_tools_for(&entry, Some(&sandbox_target), false, false);
+        assert!(unsandboxed.iter().any(|tool| tool.name.starts_with("app_")));
+    }

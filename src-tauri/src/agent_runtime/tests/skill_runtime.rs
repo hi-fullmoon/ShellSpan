@@ -18,6 +18,7 @@
             ),
             root_path: None,
             local_root: None,
+            source_root: None,
             remote_sandbox_required: None,
             local_sandbox_required: None,
         }

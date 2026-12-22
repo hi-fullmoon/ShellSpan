@@ -41,7 +41,7 @@ pub(crate) struct AgentEntry {
     pub(crate) request_series_id: String,
     pub(crate) model: Mutex<Option<AgentModelSelection>>,
     pub(crate) model_registry: Mutex<Option<super::ModelRegistry>>,
-    pub(crate) capability_scope: Option<AgentCapabilityScope>,
+    capability_scope: Mutex<Option<AgentCapabilityScope>>,
     pub(crate) subagent: Option<AgentSubagentSession>,
     owner: Mutex<Option<std::sync::Weak<AgentEntry>>>,
     cancellation: CancellationToken,
@@ -88,6 +88,21 @@ impl AgentEntry {
         )
     }
 
+    #[cfg(test)]
+    pub(crate) fn new_for_test(
+        session_id: String,
+        capability_scope: Option<AgentCapabilityScope>,
+        subagent: Option<AgentSubagentSession>,
+    ) -> Self {
+        Self::new_with_model(
+            session_id,
+            None,
+            capability_scope,
+            subagent,
+            AgentLifecyclePhase::Idle,
+        )
+    }
+
     fn new_with_model(
         session_id: String,
         model: Option<AgentModelSelection>,
@@ -100,7 +115,7 @@ impl AgentEntry {
             request_series_id: format!("series-{}", uuid::Uuid::new_v4().simple()),
             model: Mutex::new(model),
             model_registry: Mutex::new(None),
-            capability_scope,
+            capability_scope: Mutex::new(capability_scope),
             subagent,
             owner: Mutex::new(None),
             cancellation: CancellationToken::new(),
@@ -122,6 +137,19 @@ impl AgentEntry {
 
     pub(crate) fn cancellation(&self) -> CancellationToken {
         self.cancellation.clone()
+    }
+
+    pub(crate) fn capability_scope(&self) -> Option<AgentCapabilityScope> {
+        self.capability_scope
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+    }
+
+    pub(crate) fn set_capability_scope(&self, scope: Option<AgentCapabilityScope>) {
+        if let Ok(mut guard) = self.capability_scope.lock() {
+            *guard = scope;
+        }
     }
 
     pub(crate) fn retry_wake(&self) -> Arc<Notify> {

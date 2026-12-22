@@ -577,11 +577,10 @@ export function syncAiPanelToSandboxSession(session: TerminalSession | null | un
   const agentSessionId = session?.ptyInfo?.sandboxBinding?.agentSessionId;
   if (!agentSessionId) return;
   const focusEnabled = useFocusStore.getState().enabled;
+  if (focusEnabled) return;
   const panelState = useAiPanelStore.getState();
-  const panelVisible = focusEnabled || panelState.panelOpenBySection.terminal;
-  if (!panelVisible) return;
-  const currentScope = focusEnabled ? 'focus' : 'terminal';
-  if (panelState.activeSessionByScope[currentScope] === agentSessionId) return;
+  if (!panelState.panelOpenBySection.terminal) return;
+  if (panelState.activeSessionByScope.terminal === agentSessionId) return;
   panelState.requestOpenSession(agentSessionId);
 }
 

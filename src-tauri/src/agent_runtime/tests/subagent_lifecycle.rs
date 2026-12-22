@@ -126,6 +126,7 @@ fn setup_with_services(
         cwd: Some(root.path().to_string_lossy().into_owned()),
         root_path: None,
         local_root: None,
+        source_root: None,
         remote_sandbox_required: None,
         local_sandbox_required: None,
     };

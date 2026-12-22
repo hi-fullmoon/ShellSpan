@@ -341,12 +341,18 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
     const terminal = useTerminalStore.getState();
     terminal.switchWorkspace('focus');
     const workspace = useTerminalStore.getState();
-    const current = workspace.sessions.find((s) => s.sessionId === workspace.activeSessionId && s.status === 'connected');
+    const current = workspace.sessions.find(
+      (s) => s.sessionId === workspace.activeSessionId
+        && s.status === 'connected'
+        && !s.ptyInfo?.sandboxBinding,
+    );
     const currentSection = useAppStore.getState().activeSection;
     set((state) => {
       const targetStillLive = Boolean(
         state.targetSessionId
-        && workspace.sessions.some((s) => s.sessionId === state.targetSessionId),
+        && workspace.sessions.some(
+          (s) => s.sessionId === state.targetSessionId && !s.ptyInfo?.sandboxBinding,
+        ),
       );
       const nextLane: FocusSessionLane = state.hasExplicitLane
         ? state.activeLane
@@ -447,7 +453,11 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
     const requested = typeof terminalSessionId === 'string' && terminalSessionId.length > 0
       ? workspace.sessions.find((s) => s.sessionId === terminalSessionId)
       : undefined;
-    const currentTerminal = workspace.sessions.find((s) => s.sessionId === workspace.activeSessionId && s.status === 'connected');
+    const currentTerminal = workspace.sessions.find(
+      (s) => s.sessionId === workspace.activeSessionId
+        && s.status === 'connected'
+        && !s.ptyInfo?.sandboxBinding,
+    );
     if (requested && workspace.activeSessionId !== requested.sessionId) {
       workspace.setActiveSession(requested.sessionId);
     }
@@ -458,13 +468,15 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
     set((state) => {
       const targetStillLive = Boolean(
         state.targetSessionId
-        && workspace.sessions.some((s) => s.sessionId === state.targetSessionId),
+        && workspace.sessions.some(
+          (s) => s.sessionId === state.targetSessionId && !s.ptyInfo?.sandboxBinding,
+        ),
       );
       const nextTarget = explicitOffline
         ? null
         : requested?.sessionId
           ?? (state.hasOpened && targetStillLive ? state.targetSessionId : currentTerminal?.sessionId ?? null);
-      const nextTerminalOpen = explicitOffline ? state.terminalOpen : true;
+      const nextTerminalOpen = explicitOffline ? false : true;
       const nextTerminalOpenByLane = explicitOffline
         ? state.terminalOpenByLane
         : { ...state.terminalOpenByLane, terminal: true };

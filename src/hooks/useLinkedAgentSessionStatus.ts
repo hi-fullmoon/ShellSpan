@@ -19,19 +19,16 @@ export function useLinkedAgentSessionStatus(
   useEffect(() => {
     if (!sessionId || !isTauriRuntime()) return;
     let active = true;
+    let receivedLiveEvent = false;
     let unlisten: (() => void) | undefined;
-
-    void invokeGetAgentRuntimeSession({ sessionId })
-      .then((snapshot) => {
-        if (active) setStatus(snapshot.status);
-      })
-      .catch(() => undefined);
 
     void subscribeAgentRuntimeSessionEvents(sessionId, (event) => {
       if (!active) return;
       if (event.type === 'agent/status') {
+        receivedLiveEvent = true;
         setStatus(event.data.status);
       } else if (event.type === 'session/ended') {
+        receivedLiveEvent = true;
         setStatus(event.data.status);
       }
     }).then((dispose) => {
@@ -41,6 +38,12 @@ export function useLinkedAgentSessionStatus(
         unlisten = dispose;
       }
     }).catch(() => undefined);
+
+    void invokeGetAgentRuntimeSession({ sessionId })
+      .then((snapshot) => {
+        if (active && !receivedLiveEvent) setStatus(snapshot.status);
+      })
+      .catch(() => undefined);
 
     return () => {
       active = false;
