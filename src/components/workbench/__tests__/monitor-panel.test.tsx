@@ -204,4 +204,54 @@ describe('MonitorPanel health layers', () => {
     expect(screen.getAllByText('workbench.monitor.notRetryable')).toHaveLength(3);
     expect(screen.getAllByText('workbench.monitor.retryable')).toHaveLength(1);
   });
+
+  it('renders a two-card structural skeleton matching the loaded grid while initial data is loading', () => {
+    useMonitorStore.setState({
+      snapshot: undefined,
+      loading: true,
+      paused: false,
+      error: undefined,
+      refresh: vi.fn().mockResolvedValue(undefined),
+    });
+
+    const { container } = render(<MonitorPanel />);
+
+    const skeletonGrid = container.querySelector('[data-slot="monitor-local-skeleton"]');
+    expect(skeletonGrid).toBeInTheDocument();
+    expect(skeletonGrid).toHaveAttribute('role', 'status');
+    expect(skeletonGrid).toHaveAttribute('aria-busy', 'true');
+    expect(skeletonGrid).toHaveClass('grid', 'items-stretch', '@min-[72rem]:grid-cols-12');
+    expect(container.querySelector('[data-slot="panel-loading-state"]')).toBeNull();
+
+    const processCard = screen.getByText('workbench.monitor.appProcess').closest('[data-slot="card"]');
+    const systemCard = screen.getByText('workbench.monitor.system').closest('[data-slot="card"]');
+    expect(processCard).toHaveClass('@min-[72rem]:col-span-7');
+    expect(systemCard).toHaveClass('@min-[72rem]:col-span-5');
+    expect(processCard).toHaveAttribute('data-radius', 'compact');
+    expect(systemCard).toHaveAttribute('data-radius', 'compact');
+    expect(skeletonGrid?.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThanOrEqual(16);
+    expect(screen.queryByText('workbench.monitor.noData')).not.toBeInTheDocument();
+  });
+
+  it('avoids flashing empty state before the first active poll resolves', () => {
+    useMonitorStore.setState({
+      snapshot: undefined,
+      loading: false,
+      paused: false,
+      error: undefined,
+      refresh: vi.fn().mockResolvedValue(undefined),
+    });
+
+    const { container } = render(<MonitorPanel />);
+
+    expect(container.querySelector('[data-slot="monitor-local-skeleton"]')).toBeInTheDocument();
+    expect(screen.queryByText('workbench.monitor.noData')).not.toBeInTheDocument();
+  });
+
+  it('keeps the paused empty state when monitoring is paused with no snapshot', () => {
+    render(<MonitorPanel />);
+
+    expect(screen.getByText('workbench.monitor.noData')).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="monitor-local-skeleton"]')).toBeNull();
+  });
 });

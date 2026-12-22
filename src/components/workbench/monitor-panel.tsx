@@ -33,11 +33,11 @@ import {
 } from '@/components/ui/card';
 import {
   PanelEmptyState,
-  PanelLoadingState,
   Spinner,
 } from '@/components/ui/empty-state';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
   Tooltip,
   TooltipContent,
@@ -359,6 +359,198 @@ const SftpPaneList: React.FC<{ panes: SftpRemotePane[] }> = ({ panes }) => {
   );
 };
 
+const METRIC_SKELETON_CLASS = 'bg-foreground/[0.08]';
+
+const TREND_SKELETON_PATHS = {
+  memory: {
+    area: 'M 0 32 L 0 22 C 36 21, 58 17, 94 18 C 132 19, 156 12, 196 14 C 236 16, 266 10, 300 11 L 300 32 Z',
+    line: 'M 0 22 C 36 21, 58 17, 94 18 C 132 19, 156 12, 196 14 C 236 16, 266 10, 300 11',
+  },
+  cpu: {
+    area: 'M 0 32 L 0 24 C 32 23, 56 15, 92 17 C 128 19, 158 22, 198 15 C 234 9, 268 18, 300 14 L 300 32 Z',
+    line: 'M 0 24 C 32 23, 56 15, 92 17 C 128 19, 158 22, 198 15 C 234 9, 268 18, 300 14',
+  },
+} as const;
+
+const ProcessTrendSkeleton: React.FC<{
+  icon: React.ElementType;
+  label: string;
+  detail: string;
+  variant: keyof typeof TREND_SKELETON_PATHS;
+}> = ({ icon: Icon, label, detail, variant }) => {
+  const paths = TREND_SKELETON_PATHS[variant];
+  return (
+    <div className="flex min-h-28 min-w-0 flex-col gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-3 py-2.5">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-1 text-xs font-medium text-muted-foreground">
+          <Icon aria-hidden className="size-3.5 shrink-0" />
+          <span className="truncate">{label}</span>
+        </div>
+        <div className="flex h-7 shrink-0 items-center">
+          <Skeleton aria-hidden="true" className={cn('h-5 w-16', METRIC_SKELETON_CLASS)} />
+        </div>
+      </div>
+      <span className="truncate text-xs text-muted-foreground">{detail}</span>
+      <div
+        aria-hidden="true"
+        className="mt-auto h-8 w-full overflow-hidden rounded-sm text-foreground/15 animate-pulse motion-reduce:animate-none"
+      >
+        <svg viewBox="0 0 300 32" preserveAspectRatio="none" className="block size-full">
+          <path d={paths.area} fill="currentColor" opacity={0.45} />
+          <path
+            d={paths.line}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.5}
+            vectorEffect="non-scaling-stroke"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </div>
+    </div>
+  );
+};
+
+const RuntimeStatSkeleton: React.FC<{ label: string; valueWidthClass: string }> = ({
+  label,
+  valueWidthClass,
+}) => (
+  <div className="flex min-w-0 flex-col gap-1">
+    <dt className="text-[11px] text-muted-foreground">{label}</dt>
+    <dd className="flex h-5 items-center">
+      <Skeleton aria-hidden="true" className={cn('h-3.5', valueWidthClass, METRIC_SKELETON_CLASS)} />
+    </dd>
+  </div>
+);
+
+const ResourceRowSkeleton: React.FC<{
+  icon: React.ElementType;
+  label: string;
+  detailWidthClass: string;
+}> = ({ icon: Icon, label, detailWidthClass }) => (
+  <div className="flex flex-col gap-2 rounded-lg border border-border/70 bg-muted/30 p-3">
+    <div className="flex min-w-0 items-center justify-between gap-2">
+      <div className="flex min-w-0 items-center gap-1 text-sm font-medium text-foreground">
+        <Icon aria-hidden className="size-4 shrink-0" />
+        <span className="shrink-0">{label}</span>
+      </div>
+      <div className="flex h-5 shrink-0 items-center">
+        <Skeleton aria-hidden="true" className={cn('h-3.5 w-9', METRIC_SKELETON_CLASS)} />
+      </div>
+    </div>
+    <Skeleton aria-hidden="true" className={cn('h-1.5 w-full rounded-full', METRIC_SKELETON_CLASS)} />
+    <div className="flex h-4 min-w-0 items-center">
+      <Skeleton aria-hidden="true" className={cn('h-3', detailWidthClass, METRIC_SKELETON_CLASS)} />
+    </div>
+  </div>
+);
+
+const LocalMonitorSkeleton: React.FC = () => {
+  const { t } = useI18n();
+
+  return (
+    <div
+      data-slot="monitor-local-skeleton"
+      role="status"
+      aria-busy="true"
+      aria-label={t('workbench.monitor.noDataDescription')}
+      className="grid items-stretch gap-3 @min-[72rem]:grid-cols-12"
+    >
+      <Card
+        aria-labelledby="monitor-process-heading"
+        size="sm"
+        radius="compact"
+        className="h-full @min-[72rem]:col-span-7"
+      >
+        <CardHeader>
+          <CardTitle id="monitor-process-heading">
+            {t('workbench.monitor.appProcess')}
+          </CardTitle>
+          <CardDescription>
+            {t('workbench.monitor.appProcessDescription')}
+          </CardDescription>
+          <CardAction className="flex items-center gap-1.5">
+            <Skeleton aria-hidden="true" className={cn('h-5 w-14', METRIC_SKELETON_CLASS)} />
+            <Skeleton aria-hidden="true" className={cn('h-5 w-16', METRIC_SKELETON_CLASS)} />
+          </CardAction>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-2.5">
+          <div className="grid gap-3 @min-[38rem]:grid-cols-2">
+            <ProcessTrendSkeleton
+              icon={MemoryStickIcon}
+              label={t('workbench.monitor.rss')}
+              detail={t('workbench.monitor.memoryTrend')}
+              variant="memory"
+            />
+            <ProcessTrendSkeleton
+              icon={CpuIcon}
+              label={t('workbench.monitor.cpu')}
+              detail={t('workbench.monitor.cpuTrend')}
+              variant="cpu"
+            />
+          </div>
+          <dl className="grid grid-cols-2 gap-3 rounded-lg bg-muted/35 px-3 py-2.5 @min-[38rem]:grid-cols-3">
+            <RuntimeStatSkeleton
+              label={t('workbench.monitor.memoryShare')}
+              valueWidthClass="w-11"
+            />
+            <RuntimeStatSkeleton
+              label={t('workbench.monitor.threads')}
+              valueWidthClass="w-8"
+            />
+            <RuntimeStatSkeleton
+              label={t('workbench.monitor.uptime')}
+              valueWidthClass="w-16"
+            />
+          </dl>
+        </CardContent>
+      </Card>
+
+      <Card
+        aria-labelledby="monitor-system-heading"
+        size="sm"
+        radius="compact"
+        className="h-full @min-[72rem]:col-span-5"
+      >
+        <CardHeader>
+          <CardTitle id="monitor-system-heading">
+            {t('workbench.monitor.system')}
+          </CardTitle>
+          <CardDescription>{t('workbench.monitor.systemDescription')}</CardDescription>
+          <CardAction>
+            <Skeleton aria-hidden="true" className={cn('h-5 w-24', METRIC_SKELETON_CLASS)} />
+          </CardAction>
+        </CardHeader>
+        <CardContent>
+          <div className="grid gap-3 @min-[42rem]:grid-cols-2">
+            <ResourceRowSkeleton
+              icon={MemoryStickIcon}
+              label={t('workbench.monitor.memory')}
+              detailWidthClass="w-28"
+            />
+            <ResourceRowSkeleton
+              icon={CpuIcon}
+              label={t('workbench.monitor.cpu')}
+              detailWidthClass="w-20"
+            />
+            <ResourceRowSkeleton
+              icon={Layers3Icon}
+              label={t('workbench.monitor.swap')}
+              detailWidthClass="w-24"
+            />
+            <ResourceRowSkeleton
+              icon={HardDriveIcon}
+              label={t('workbench.monitor.disk')}
+              detailWidthClass="w-28"
+            />
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+};
+
 export const MonitorPanel: React.FC = () => {
   const { t } = useI18n();
   const {
@@ -436,6 +628,8 @@ export const MonitorPanel: React.FC = () => {
   const systemCpuPercent = snapshot && Number.isFinite(snapshot.system.cpuPercent)
     ? Math.min(100, Math.max(0, snapshot.system.cpuPercent))
     : 0;
+  const showInitialLoading = !snapshot
+    && (loading || (!paused && !error && activeSection === 'workbench'));
   const headerDescription = lastUpdatedAt !== undefined ? (
     <>
       {t('workbench.monitor.updatedAt')}{' '}
@@ -487,7 +681,7 @@ export const MonitorPanel: React.FC = () => {
                 {t('workbench.monitor.localTitle')}
               </h2>
 
-              {error && !snapshot && (
+              {error && !snapshot && !loading && (
                 <Alert variant="destructive">
                   <CircleAlertIcon />
                   <AlertTitle>{t('workbench.monitor.loadFailed')}</AlertTitle>
@@ -503,9 +697,9 @@ export const MonitorPanel: React.FC = () => {
                 </Alert>
               )}
 
-              {loading && !snapshot && <PanelLoadingState className="min-h-32" />}
+              {showInitialLoading && <LocalMonitorSkeleton />}
 
-              {!snapshot && !loading && !error && (
+              {!snapshot && !showInitialLoading && !error && (
                 <PanelEmptyState
                   className="min-h-32"
                   icon={<ActivityIcon className="size-5" />}
