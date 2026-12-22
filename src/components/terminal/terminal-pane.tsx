@@ -24,9 +24,11 @@ import { TerminalResizeIndicator } from './terminal-resize-indicator';
 import { TerminalPastePreview } from './terminal-paste-preview';
 import { clearTerminalScreen, TerminalContentMenu } from './terminal-content-menu';
 import { TerminalCommandBlockOverlay } from './terminal-command-block-overlay';
-import { openTerminalTask, terminalTaskWorkspace } from './agent-terminal-task-navigation';
+import { openTerminalTask, terminalTaskWorkspace, useTerminalTaskNavigation } from './agent-terminal-task-navigation';
 import { useAgentQuestionStore } from '@/stores/agentQuestionStore';
+import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
+import { isFocusAgentVisible, useFocusStore } from '@/stores/focusStore';
 import { sendTerminalTextToAi } from '@/components/ai/workspace/ai-terminal-insert';
 import {
   EMPTY_SANDBOX_DOMAINS,
@@ -143,6 +145,19 @@ const AgentTerminalStatusBar: React.FC<{
   const { t } = useI18n();
   const { error: showError } = useToast();
   const ownerWorkspace = terminalTaskWorkspace(lease);
+  const activeSection = useAppStore((state) => state.activeSection);
+  const focusEnabled = useFocusStore((state) => state.enabled);
+  const focusActiveLane = useFocusStore((state) => state.activeLane);
+  const focusAgentVisible = useFocusStore(isFocusAgentVisible);
+  const terminalAiPanelOpen = useAiPanelStore((state) => state.panelOpenBySection.terminal);
+  const displayedSessionId = useTerminalTaskNavigation(
+    (state) => state.displayedSessionByWorkspace[ownerWorkspace],
+  );
+  const viewingOwnerTask = displayedSessionId !== null
+    && (displayedSessionId === lease.agentSessionId || displayedSessionId === lease.rootAgentSessionId)
+    && (ownerWorkspace === 'focus'
+      ? activeSection === 'terminal' && focusAgentVisible && focusActiveLane === 'terminal'
+      : activeSection === 'terminal' && !focusEnabled && terminalAiPanelOpen);
   const handoffControl = useAgentQuestionStore((state) => (
     lease.waitingForUserAction ? state.handoffControls[lease.agentSessionId] : undefined
   ));
@@ -374,7 +389,7 @@ const AgentTerminalStatusBar: React.FC<{
               {t(handoffControl.pending ? 'ai.workspace.question.submitting' : 'ai.workspace.question.actionComplete')}
             </Button>
           </div>
-        ) : (
+        ) : !viewingOwnerTask ? (
           <div className="flex shrink-0 items-center gap-1">
             <Button
               type="button"
@@ -386,7 +401,7 @@ const AgentTerminalStatusBar: React.FC<{
               {t('terminal.agentLease.openTask')}
             </Button>
           </div>
-        )}
+        ) : null}
         <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
           {[activityLabel, modeLabel, workspaceLabel, inputLabel, interactionHint].filter(Boolean).join(' · ')}
         </span>
@@ -428,15 +443,17 @@ const AgentTerminalStatusBar: React.FC<{
           className="flex shrink-0 cursor-default items-center gap-1"
           onPointerDown={(event) => event.stopPropagation()}
         >
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className="agent-terminal-open-task max-w-full truncate @max-[280px]/terminal-lease:hidden"
-            onClick={() => openTerminalTask(lease)}
-          >
-            {t('terminal.agentLease.openTask')}
-          </Button>
+          {!viewingOwnerTask && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="agent-terminal-open-task max-w-full truncate @max-[280px]/terminal-lease:hidden"
+              onClick={() => openTerminalTask(lease)}
+            >
+              {t('terminal.agentLease.openTask')}
+            </Button>
+          )}
           <Button
             type="button"
             variant="secondary"

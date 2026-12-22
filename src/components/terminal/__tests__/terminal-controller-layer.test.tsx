@@ -528,7 +528,7 @@ describe('TerminalControllerLayer', () => {
     await expect(controller.writeUserInput('accepted after turn')).resolves.toBe(true);
   });
 
-  it('locks the bound terminal from turn start before the first command', async () => {
+  it('keeps the bound terminal unlocked on turn start until the first command acquires a lease', async () => {
     const controller = seedController();
     act(() => {
       addSession('s1');
@@ -544,14 +544,23 @@ describe('TerminalControllerLayer', () => {
     const coordinator = createAgentTerminalLeaseCoordinator();
 
     coordinator.handleSession(turnEvent('turn/start'));
-    await vi.waitFor(() => expect(agentTerminalLeaseState.get('s1')).toMatchObject({
-      terminalOwned: false,
-      operationId: 'turn:turn-1',
-    }));
-    await expect(controller.writeUserInput('blocked before first command')).resolves.toBe(false);
+    await vi.waitFor(() => expect(invokeGetAgentRuntimeSession).toHaveBeenCalledWith({ sessionId: 'agent-1' }));
+    // Pure chat turns do not lock the terminal or show the lease overlay before a command runs.
+    expect(agentTerminalLeaseState.get('s1')).toBeUndefined();
+    await expect(controller.writeUserInput('allowed before first command')).resolves.toBe(true);
 
+    // Once a visible command acquires the lease, input is locked and stays locked between commands until turn/end.
     await coordinator.handle(leaseEvent('operation-1').payload);
+    expect(agentTerminalLeaseState.get('s1')).toMatchObject({
+      terminalOwned: true,
+      operationId: 'operation-1',
+    });
+    await expect(controller.writeUserInput('blocked during command')).resolves.toBe(false);
     await coordinator.handle(leaseEvent('operation-1', 'released', { reason: 'failed' }).payload);
+    expect(agentTerminalLeaseState.get('s1')).toMatchObject({
+      terminalOwned: false,
+      operationId: 'operation-1',
+    });
     await expect(controller.writeUserInput('blocked between commands')).resolves.toBe(false);
     coordinator.handleSession(turnEvent('turn/end'));
     await expect(controller.writeUserInput('accepted after turn')).resolves.toBe(true);
@@ -582,13 +591,10 @@ describe('TerminalControllerLayer', () => {
     const coordinator = createAgentTerminalLeaseCoordinator();
 
     coordinator.handleSession(turnEvent('turn/start'));
-    await vi.waitFor(() => expect(agentTerminalLeaseState.get('sandbox-pty')).toMatchObject({
-      terminalOwned: false,
-      operationId: 'turn:turn-1',
-    }));
+    await vi.waitFor(() => expect(invokeGetAgentRuntimeSession).toHaveBeenCalledWith({ sessionId: 'agent-1' }));
     expect(agentTerminalLeaseState.get('source-local')).toBeUndefined();
+    expect(agentTerminalLeaseState.get('sandbox-pty')).toBeUndefined();
     await expect(sourceController.writeUserInput('source stays usable')).resolves.toBe(true);
-    await expect(sandboxController.writeUserInput('sandbox locked for the turn')).resolves.toBe(false);
 
     await coordinator.handle(leaseEvent('operation-1', 'acquired', { sessionId: 'sandbox-pty' }).payload);
     expect(invokeAgentTerminalLeaseReady).toHaveBeenCalledWith(expect.objectContaining({
@@ -596,9 +602,13 @@ describe('TerminalControllerLayer', () => {
       operationId: 'operation-1',
       terminalConnected: true,
     }));
+    expect(agentTerminalLeaseState.get('source-local')).toBeUndefined();
     expect(agentTerminalLeaseState.get('sandbox-pty')).toMatchObject({ operationId: 'operation-1' });
+    await expect(sourceController.writeUserInput('source stays usable during command')).resolves.toBe(true);
+    await expect(sandboxController.writeUserInput('sandbox locked for the command')).resolves.toBe(false);
 
     coordinator.handleSession(turnEvent('turn/end'));
+    await expect(sandboxController.writeUserInput('sandbox unlocked after turn')).resolves.toBe(true);
     coordinator.dispose();
   });
 
@@ -626,7 +636,9 @@ describe('TerminalControllerLayer', () => {
     } as AgentSessionSnapshot);
     const coordinator = createAgentTerminalLeaseCoordinator();
     coordinator.handleSession(turnEvent('turn/start'));
-    await vi.waitFor(() => expect(agentTerminalLeaseState.get('sandbox-pty')).toBeDefined());
+    await vi.waitFor(() => expect(invokeGetAgentRuntimeSession).toHaveBeenCalledWith({ sessionId: 'agent-1' }));
+    await coordinator.handle(leaseEvent('operation-1', 'acquired', { sessionId: 'sandbox-pty' }).payload);
+    expect(agentTerminalLeaseState.get('sandbox-pty')).toBeDefined();
 
     act(() => {
       addSandbox('sandbox-pty-2');
@@ -682,7 +694,7 @@ describe('TerminalControllerLayer', () => {
     coordinator.dispose();
   });
 
-  it('keeps the frozen source terminal locked and rejects a lease for another terminal', async () => {
+  it('rejects a lease for another terminal outside the frozen source target while keeping source unlocked until its own command runs', async () => {
     const sourceController = seedController('source-ssh');
     const agentController = seedController('agent-ssh');
     vi.mocked(invokeGetAgentRuntimeSession).mockResolvedValue({
@@ -695,21 +707,15 @@ describe('TerminalControllerLayer', () => {
     const coordinator = createAgentTerminalLeaseCoordinator();
 
     coordinator.handleSession(turnEvent('turn/start'));
-    await vi.waitFor(() => expect(agentTerminalLeaseState.get('source-ssh')).toMatchObject({
-      terminalOwned: false,
-      operationId: 'turn:turn-1',
-    }));
-    await expect(sourceController.writeUserInput('blocked before Agent PTY')).resolves.toBe(false);
+    await vi.waitFor(() => expect(invokeGetAgentRuntimeSession).toHaveBeenCalledWith({ sessionId: 'agent-1' }));
+    expect(agentTerminalLeaseState.get('source-ssh')).toBeUndefined();
+    await expect(sourceController.writeUserInput('usable before first command')).resolves.toBe(true);
 
     await coordinator.handle(leaseEvent('operation-1', 'acquired', {
       sessionId: 'agent-ssh',
     }).payload);
-    expect(agentTerminalLeaseState.get('source-ssh')).toMatchObject({
-      terminalOwned: false,
-      operationId: 'turn:turn-1',
-    });
+    expect(agentTerminalLeaseState.get('source-ssh')).toBeUndefined();
     expect(agentTerminalLeaseState.get('agent-ssh')).toBeUndefined();
-    await expect(sourceController.writeUserInput('still blocked on frozen source')).resolves.toBe(false);
     await expect(agentController.writeUserInput('never locked on rejected target')).resolves.toBe(true);
     expect(invokeAgentTerminalLeaseReady).toHaveBeenCalledWith(expect.objectContaining({
       sessionId: 'agent-ssh',
@@ -717,6 +723,15 @@ describe('TerminalControllerLayer', () => {
       terminalConnected: false,
       outputListenerReady: false,
     }));
+
+    await coordinator.handle(leaseEvent('operation-2', 'acquired', {
+      sessionId: 'source-ssh',
+    }).payload);
+    expect(agentTerminalLeaseState.get('source-ssh')).toMatchObject({
+      terminalOwned: true,
+      operationId: 'operation-2',
+    });
+    await expect(sourceController.writeUserInput('blocked on frozen source command')).resolves.toBe(false);
 
     coordinator.handleSession(turnEvent('turn/end'));
     expect(agentTerminalLeaseState.get('source-ssh')).toBeUndefined();
@@ -1283,9 +1298,9 @@ describe('TerminalControllerLayer', () => {
       timeUnixMs: 1000,
     });
     await vi.waitFor(() => {
-      expect(agentTerminalLeaseState.get('s1')?.agentSessionId).toBe('agent-parent');
+      expect(invokeGetAgentRuntimeSession).toHaveBeenCalledWith({ sessionId: 'agent-parent' });
     });
-    expect(agentTerminalLeaseState.get('s1')?.rootAgentSessionId).toBe('agent-parent');
+    expect(agentTerminalLeaseState.get('s1')).toBeUndefined();
 
     // Child acquires the command lease even before its own turn/start finishes resolving.
     await coordinator.handle(leaseEvent('op-child', 'acquired', {
@@ -1346,10 +1361,11 @@ describe('TerminalControllerLayer', () => {
     const coordinator = createAgentTerminalLeaseCoordinator();
     try {
       coordinator.handleSession({ ...turnEvent('turn/start', 'turn-1'), sessionId: 'agent-1', timeUnixMs: 1000 });
-      await vi.waitFor(() => expect(agentTerminalLeaseState.get('s1')?.agentSessionId).toBe('agent-1'));
-      expect(suppressSpy).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(invokeGetAgentRuntimeSession).toHaveBeenCalledWith({ sessionId: 'agent-1' }));
+      expect(agentTerminalLeaseState.get('s1')).toBeUndefined();
+      expect(suppressSpy).not.toHaveBeenCalled();
 
-      // Enter waitingForUserAction -> input unlocked (no suppression installed).
+      // Enter waitingForUserAction directly from a turn without a prior command -> banner activates without locking input.
       coordinator.handleSession({
         ...turnEvent('turn/start', 'turn-1'),
         type: 'agent/status',
@@ -1357,16 +1373,16 @@ describe('TerminalControllerLayer', () => {
         data: { reason: 'waitingForUserAction' },
       } as unknown as AgentSessionEvent);
       expect(agentTerminalLeaseState.get('s1')?.waitingForUserAction).toBe(true);
+      expect(suppressSpy).not.toHaveBeenCalled();
 
-      // Next lease acquired directly must re-install suppression (not inherit a no-op)
-      // and must pass the foregroundHandoffActive predicate.
+      // Next lease acquired directly must install suppression and pass the foregroundHandoffActive predicate.
       await coordinator.handle(leaseEvent('op-next', 'acquired', {
         sessionId: 's1',
         agentSessionId: 'agent-1',
         taskId: 'task-1',
       }).payload);
-      expect(suppressSpy).toHaveBeenCalledTimes(2);
-      const shouldBlock = suppressSpy.mock.calls[1][1];
+      expect(suppressSpy).toHaveBeenCalledTimes(1);
+      const shouldBlock = suppressSpy.mock.calls[0][1];
       expect(typeof shouldBlock).toBe('function');
       expect(shouldBlock?.()).toBe(true);
       useTerminalStore.setState((state) => ({
@@ -1452,7 +1468,18 @@ describe('TerminalControllerLayer', () => {
     const coordinator = createAgentTerminalLeaseCoordinator();
     try {
       coordinator.handleSession({ ...turnEvent('turn/start', 'turn-parent'), sessionId: 'agent-parent', timeUnixMs: 1000 });
-      await vi.waitFor(() => expect(agentTerminalLeaseState.get('s1')?.agentSessionId).toBe('agent-parent'));
+      await vi.waitFor(() => expect(invokeGetAgentRuntimeSession).toHaveBeenCalledWith({ sessionId: 'agent-parent' }));
+      await coordinator.handle(leaseEvent('op-parent', 'acquired', {
+        sessionId: 's1',
+        agentSessionId: 'agent-parent',
+        taskId: 'task-parent',
+      }).payload);
+      await coordinator.handle(leaseEvent('op-parent', 'released', {
+        sessionId: 's1',
+        agentSessionId: 'agent-parent',
+        taskId: 'task-parent',
+      }).payload);
+      expect(agentTerminalLeaseState.get('s1')?.agentSessionId).toBe('agent-parent');
 
       await coordinator.handle(leaseEvent('op-child', 'acquired', {
         sessionId: 's1',

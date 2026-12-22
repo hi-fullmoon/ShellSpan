@@ -811,21 +811,18 @@ export function useAiSessionController({
   const sandboxDirectOnly = localSandboxDirectOnly ? 'local' : sandboxConfigured || sandboxRequired ? 'remote' : undefined;
   const sandboxSessionChanged = sameSandboxTarget && profileSandboxResolved && currentAgentTarget?.remoteSandboxRequired !== undefined
     && currentAgentTarget.remoteSandboxRequired !== sandboxConfigured;
-  const sandboxNeedsDirect = !terminalFocusMode && (sandboxConfigured || localSandboxDirectOnly) && sameSandboxTarget
+  const sandboxNeedsDirect = (sandboxConfigured || localSandboxDirectOnly) && sameSandboxTarget
     && view?.snapshot.value.header.executionSurface === 'boundTerminal';
-  const visibleExecutionRequired = terminalFocusMode && Boolean(view && view.snapshot.value.header.executionSurface !== 'boundTerminal');
   const sandboxUnavailable: { readonly reason: string; readonly action: AiAvailabilityAction } | null =
     localSandbox && !agentSandboxEnabled
       ? { reason: t('ai.error.sandboxDisabled'), action: 'openSettings' }
-    : terminalFocusMode && sandboxDirectOnly
-      ? { reason: t(localSandbox ? 'focus.localSandboxRequiresDirect' : 'focus.sandboxRequiresDirect'), action: 'none' }
     : sandboxSessionChanged
       ? { reason: t('ai.error.sandboxSessionPolicyChanged'), action: 'none' }
     : sandboxNeedsDirect
       ? { reason: t(localSandbox ? 'ai.error.localSandboxDirectRequired' : 'ai.error.sandboxDirectRequired'), action: 'none' }
     : null;
   const sandboxUnavailableReason = sandboxUnavailable?.reason ?? null;
-  const canStartAgent = !terminalSessionRestoring && !visibleExecutionRequired && (scope === 'workbench'
+  const canStartAgent = !terminalSessionRestoring && (scope === 'workbench'
     || activeTerminal?.status === 'connected');
   const realTerminalState: RealTerminalPresentationState = activeTerminal?.status === 'connected' && activeTerminal.integrationState === 'ready'
     ? activeTerminal.promptReady ? 'ready' : 'busy'
@@ -836,14 +833,12 @@ export function useAiSessionController({
   const windowsPowerShell7Fallback = activeTerminal?.status === 'connected'
     ? terminalExecution.windowsPowerShell7Fallback
     : null;
-  const terminalCreationSurface = terminalFocusMode ? 'boundTerminal' : terminalExecution.creationSurface;
-  const needsDirectFallback = !terminalFocusMode && (glibcMismatch !== null || windowsPowerShell7Fallback !== null)
+  const terminalCreationSurface = terminalExecution.creationSurface;
+  const needsDirectFallback = (glibcMismatch !== null || windowsPowerShell7Fallback !== null)
     && view?.snapshot.value.header.executionSurface === 'boundTerminal'
     && view.snapshot.value.header.target?.sessionId === activeTerminal?.sessionId
     && !view.snapshot.value.header.subagent;
-  const focusCommandsUnavailable = terminalFocusMode && activeTerminal?.status === 'connected'
-    && realTerminalState === 'unavailable' && !view?.snapshot.value.header.subagent;
-  const canSubmitAgent = canStartAgent && !sandboxChecking && !sandboxUnavailableReason && !focusCommandsUnavailable && !needsDirectFallback
+  const canSubmitAgent = canStartAgent && !sandboxChecking && !sandboxUnavailableReason && !needsDirectFallback
     && view?.storageFaultAtSeq === undefined;
   const terminalUnavailableReason = scope === 'terminal' && !canStartAgent && !focusMode
     && activeTerminal?.status !== 'connecting'
@@ -1866,7 +1861,6 @@ export function useAiSessionController({
     : null;
   const canOfferDirectContinuation = Boolean(
     boundTerminalReconnectUnavailableRaw
-    && !focusMode
     && provider
     && !sandboxChecking
     && visibleView?.snapshot.kind === 'agent'
@@ -1890,8 +1884,7 @@ export function useAiSessionController({
     && (directContinuationOptedIn || (!directTerminalReconnect && !canVerifyCurrentTerminal && !boundTerminalReconnectBlocked))
     && visibleView?.snapshot.kind === 'agent'
     && Boolean(provider)
-    && canContinueHistoricalConversation(visibleView.snapshot.value, activeTerminal)
-    && (!focusMode || (!sandboxDirectOnly && !sandboxChecking && visibleView.snapshot.value.header.executionSurface === 'boundTerminal'));
+    && canContinueHistoricalConversation(visibleView.snapshot.value, activeTerminal);
   const continueReconnectedInDirect = useCallback((): void => {
     if (!directContinuationScopeKey || !canOfferDirectContinuation) return;
     dispatch({ type: 'error.dismissed' });
@@ -1976,8 +1969,11 @@ export function useAiSessionController({
     }
   }, [scope, focusMode, workspaceChanging, activeTerminalId, activeConversationId, visibleSessionId, sessionSurface]);
   const historicalSurface = activeConversationId ? undefined : sessionSurface;
-  const selectedExecutionSurface = terminalFocusMode ? 'boundTerminal' : canContinueHistoricalView ? terminalCreationSurface
-    : historicalSurface ?? terminalExecution.executionSurface;
+  const selectedExecutionSurface = canContinueHistoricalView
+    ? terminalCreationSurface
+    : terminalFocusMode
+      ? (sessionSurface ?? terminalCreationSurface)
+      : (historicalSurface ?? terminalExecution.executionSurface);
   const ownTerminalSessionId = visibleView?.summary.id ?? composer.sessionId;
   const terminalOwnedByCurrentSession = Boolean(
     terminalOccupancy
@@ -2016,8 +2012,6 @@ export function useAiSessionController({
       ? sandboxUnavailable
     : terminalConflict
       ? { reason: t('terminal.occupancy.submitBlocked'), action: 'none', tone: 'warning' }
-    : visibleExecutionRequired
-      ? { reason: t('focus.visibleRequired'), action: 'none' }
     : oneShotSubagent
       ? { reason: t('ai.workspace.subagents.oneShotReadOnly'), action: 'none' }
     : subagentBudgetExhausted
@@ -2290,7 +2284,7 @@ export function useAiSessionController({
     resetComposer();
     const optOutKey = scope === 'workbench'
       ? WORKBENCH_AI_TARGET_ID
-      : (!focusMode ? activeTerminalId : null);
+      : activeTerminalId;
     if (scope === 'terminal' && !focusMode && activeTerminalId) {
       useAgentPermissionStore.getState().setConversationSurface(activeTerminalId);
     }
@@ -2324,8 +2318,7 @@ export function useAiSessionController({
       || imageDraft.busy || (hasImages && imageDraft.locked)
       || terminalNow?.sessionId !== activeTerminal?.sessionId || !provider
       || current?.snapshot.kind !== 'agent'
-      || !canContinueHistoricalConversation(current.snapshot.value, terminalNow)
-      || (focusMode && current.snapshot.value.header.executionSurface !== 'boundTerminal')) return;
+      || !canContinueHistoricalConversation(current.snapshot.value, terminalNow)) return;
     let imageProvider: AiProviderConfig | undefined;
     if (hasImages) {
       try {
@@ -3277,8 +3270,7 @@ export function useAiSessionController({
     sandboxDirectOnly,
     localSandbox,
     sandboxVisiblePty,
-    canToggleLocalSandbox: ((scope === 'terminal' && !focusMode)
-      || projectFocusMode)
+    canToggleLocalSandbox: (scope === 'terminal' || projectFocusMode)
       && !visibleView
       && !openedSessionId
       && executionCanToggleLocalSandbox,
@@ -3315,17 +3307,17 @@ export function useAiSessionController({
       });
     },
     selectExecutionSurface: (surface: AgentExecutionSurface, options?: { readonly persistDefault?: boolean }) => {
-      if (scope !== 'terminal' || focusMode || !activeTerminalId || (surface === 'boundTerminal' && sandboxDirectOnly)) return;
+      if (scope !== 'terminal' || !activeTerminalId || (surface === 'boundTerminal' && sandboxDirectOnly)) return;
       if (!canContinueHistoricalView && viewRef.current) {
         if (viewRef.current.summary.id !== activeConversationId) return;
         void changeSettings(async (sessionId) => {
           if (!adapter.setExecutionSurface) throw new Error('Execution surface selection is unavailable');
           await adapter.setExecutionSurface(sessionId, surface);
           const permissions = useAgentPermissionStore.getState();
-          if (permissions.conversationSurfaces[activeTerminalId]?.agentSessionId === sessionId) {
+          if (!focusMode && permissions.conversationSurfaces[activeTerminalId]?.agentSessionId === sessionId) {
             permissions.setConversationSurface(activeTerminalId, { agentSessionId: sessionId, surface });
-            if (viewRef.current?.summary.id === sessionId) permissions.setExecutionSurface(activeTerminalId, surface, options);
           }
+          if (viewRef.current?.summary.id === sessionId) permissions.setExecutionSurface(activeTerminalId, surface, options);
           if (
             surface === 'boundTerminal'
             && viewRef.current?.snapshot.value.header.target?.localSandboxRequired === 'macNono'
@@ -3342,7 +3334,7 @@ export function useAiSessionController({
       claimWorkspace();
       const permissions = useAgentPermissionStore.getState();
       permissions.setExecutionSurface(activeTerminalId, surface, options);
-      if (canContinueHistoricalView) permissions.setConversationSurface(activeTerminalId);
+      if (!focusMode && canContinueHistoricalView) permissions.setConversationSurface(activeTerminalId);
     },
     providerLabel: routeSnapshot?.routes.find((route) => route.id === (
       (canContinueHistoricalView ? undefined : visibleView?.snapshot.value.header.modelSelection?.routeId) ?? provider?.id
@@ -3391,7 +3383,7 @@ export function useAiSessionController({
     renameError,
     setDraft: (value) => { claimWorkspace(); dispatch({ type: 'draft.changed', value }); },
     submit: (gesture, accelerated = false, options) => {
-      if (terminalSessionRestoring || sandboxChecking || sandboxUnavailableReason || focusCommandsUnavailable || needsDirectFallback
+      if (terminalSessionRestoring || sandboxChecking || sandboxUnavailableReason || needsDirectFallback
         || viewRef.current?.storageFaultAtSeq !== undefined) return false;
       const rawDraftAtSubmit = composerRef.current.draft;
       const effectiveDraft = options?.draftOverride ?? rawDraftAtSubmit;
@@ -3540,7 +3532,7 @@ export function useAiSessionController({
         toast.info(t('ai.error.compactRequiresIdleSession'), { id: `ai-compact-busy:${viewRef.current.summary.id}` });
         return;
       }
-      if (terminalSessionRestoring || sandboxChecking || sandboxUnavailableReason || focusCommandsUnavailable || needsDirectFallback
+      if (terminalSessionRestoring || sandboxChecking || sandboxUnavailableReason || needsDirectFallback
         || viewRef.current?.storageFaultAtSeq !== undefined) return;
       const child = viewRef.current?.snapshot.value.header.subagent;
       if (child && readOnlySession) return;
@@ -3590,7 +3582,7 @@ export function useAiSessionController({
     retryFailedDraft: (failedDraftId) => {
       const failed = composerRef.current.failedDrafts.find(item => item.id === failedDraftId);
       if (!failed?.error.retryable) return;
-      if (sandboxChecking || sandboxUnavailableReason || focusCommandsUnavailable) {
+      if (sandboxChecking || sandboxUnavailableReason) {
         if (failed.error.deliveryUnknown) void retrySync();
         return;
       }
@@ -3629,8 +3621,7 @@ export function useAiSessionController({
       dispatch({ type: 'failedDraft.discarded', failedDraftId: failed.id });
     },
     failedDraftRetryBlockedReason: subagentBudgetExhausted ? t('ai.error.childRecoveryBudgetExhausted')
-      : sandboxUnavailableReason ?? (sandboxChecking ? t('connection.sandbox.loading')
-        : focusCommandsUnavailable ? t('focus.terminalCommandsUnavailable') : null),
+      : sandboxUnavailableReason ?? (sandboxChecking ? t('connection.sandbox.loading') : null),
     dismissError: () => dispatch({ type: 'error.dismissed' }),
     retryingModel: retryingModelSession === view?.summary.id,
     wakingRetry: wakingRetrySession === view?.summary.id,

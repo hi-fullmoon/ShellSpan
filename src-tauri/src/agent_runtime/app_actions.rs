@@ -850,7 +850,7 @@ impl AppSessionCoordinator for TauriAppSessionCoordinator {
         {
             format!("ask-workbench-{}", Uuid::new_v4())
         } else if let Some(terminal_id) = request.terminal_session_id.as_deref() {
-            if origin_is_focus && execution_surface == AgentExecutionSurface::BoundTerminal {
+            if origin_is_focus {
                 format!("focus-agent-{terminal_id}-{}", Uuid::new_v4())
             } else {
                 format!("agent-{terminal_id}-{}", Uuid::new_v4())

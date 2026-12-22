@@ -2126,41 +2126,115 @@ describe('AiWorkspaceController', () => {
     );
   });
 
-  it('blocks Focus submissions while visible commands are unavailable and preserves the draft', async () => {
+  it('defaults Focus terminal sessions to Direct, allows switching to Visible command, and falls back smoothly when unavailable', async () => {
     connectedTerminal();
     const previousFocus = useFocusStore.getState();
     const previousDrafts = useAiDraftStore.getState().drafts;
     useFocusStore.setState({ targetSessionId: 'terminal-1', conversationSessionId: null });
-    const { unmount } = render(<AiWorkspaceController scope="terminal" focusMode />);
+    const agent = adapter({
+      submit: vi.fn(async (_sessionId, input) => ({
+        sessionId: 'focus-agent-direct',
+        clientOperationId: input.clientOperationId,
+        mode: input.mode,
+      })),
+    });
+    const { unmount } = render(<AiWorkspaceController scope="terminal" focusMode adapter={agent} />);
     const editor = screen.getByRole('textbox');
     const send = screen.getByRole('button', { name: t('ai.send') });
     const draft = 'Show the current directory';
     const integration = { sessionId: 'terminal-1', terminalSessionId: 'broker-terminal-1', terminalGeneration: 1 };
+    const user = userEvent.setup();
 
     try {
-      await userEvent.setup().type(editor, draft);
+      // Focus terminal sessions default to Direct and expose the execution surface selector.
+      const surfaceTrigger = screen.getByRole('button', { name: 'Command execution: Direct' });
+      expect(surfaceTrigger).toHaveAttribute('data-terminal-surface-state', 'direct');
+      await user.type(editor, draft);
       expect(send).toBeEnabled();
 
+      // Unavailable terminal integration does not block Direct submissions in Focus.
       act(() => useTerminalStore.getState().setIntegrationState({
         ...integration, integrationStateRevision: 1, state: 'unavailable', promptReady: false,
       }));
-      expect(screen.getByText(t('focus.terminalCommandsUnavailable'))).toBeVisible();
-      expect(send).toBeDisabled();
-      fireEvent.click(send);
-      fireEvent.keyDown(editor, { key: 'Enter' });
-      expect(editor).toHaveTextContent(draft);
-      expect(screen.queryByRole('article', { name: t('ai.message.user') })).not.toBeInTheDocument();
+      expect(send).toBeEnabled();
+      expect(screen.queryByText(t('focus.terminalCommandsUnavailable'))).not.toBeInTheDocument();
 
+      // Restore ready integration, switch explicitly to Visible command, then mark unavailable:
+      // an unsent draft automatically falls back to Direct instead of blocking Focus.
       act(() => useTerminalStore.getState().setIntegrationState({
         ...integration, integrationStateRevision: 2, state: 'ready', promptReady: true,
       }));
-      expect(screen.queryByText(t('focus.terminalCommandsUnavailable'))).not.toBeInTheDocument();
+      await user.click(surfaceTrigger);
+      await user.click(await screen.findByRole('menuitemradio', { name: 'Visible command' }));
+      expect(screen.getByRole('button', { name: 'Command execution: Visible command' }))
+        .toHaveAttribute('data-terminal-surface-state', 'ready');
+
+      act(() => useTerminalStore.getState().setIntegrationState({
+        ...integration, integrationStateRevision: 3, state: 'unavailable', promptReady: false,
+      }));
+      expect(screen.getByRole('button', { name: 'Command execution: Direct' }))
+        .toHaveAttribute('data-terminal-surface-state', 'direct');
       expect(send).toBeEnabled();
       expect(editor).toHaveTextContent(draft);
     } finally {
       unmount();
       useFocusStore.setState(previousFocus);
       useAiDraftStore.setState({ drafts: previousDrafts });
+    }
+  });
+
+  it('offers Switch to Direct for an active boundTerminal Focus session when terminal integration becomes unavailable', async () => {
+    connectedTerminal();
+    const previousFocus = useFocusStore.getState();
+    const base = runningAgentView('focus-agent-bound', 'terminal-1');
+    const boundIdle: AiSessionView = {
+      ...base,
+      status: 'idle',
+      summary: { ...base.summary, status: 'idle' },
+      snapshot: {
+        kind: 'agent',
+        value: {
+          ...base.snapshot.value,
+          status: 'idle',
+          header: { ...base.snapshot.value.header, executionSurface: 'boundTerminal' },
+        },
+      },
+    };
+    const setExecutionSurface = vi.fn(async () => {});
+    const agent = adapter({
+      list: vi.fn(async () => ({ sessions: [boundIdle.summary] })),
+      open: vi.fn(async () => boundIdle),
+      setExecutionSurface,
+    });
+    useFocusStore.setState({
+      enabled: true,
+      activeLane: 'terminal',
+      targetSessionId: 'terminal-1',
+      conversationSessionId: 'focus-agent-bound',
+    });
+    const { unmount } = render(<AiWorkspaceController scope="terminal" focusMode active adapter={agent} />);
+    const user = userEvent.setup();
+
+    try {
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Command execution: Visible command' })).toBeVisible();
+      });
+      act(() => useTerminalStore.getState().setIntegrationState({
+        sessionId: 'terminal-1',
+        terminalSessionId: 'broker-terminal-1',
+        terminalGeneration: 1,
+        integrationStateRevision: 1,
+        state: 'unavailable',
+        promptReady: false,
+      }));
+      expect(screen.getByText(t('agent.executionSurface.v1.unavailableDescription'))).toBeVisible();
+      await user.click(screen.getByRole('button', { name: t('agent.executionSurface.v1.switchDirect') }));
+      await waitFor(() => {
+        expect(setExecutionSurface).toHaveBeenCalledWith('focus-agent-bound', 'direct');
+      });
+    } finally {
+      unmount();
+      useFocusStore.setState(previousFocus);
     }
   });
 

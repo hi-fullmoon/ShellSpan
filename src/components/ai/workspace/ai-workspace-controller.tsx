@@ -337,8 +337,7 @@ export function AiWorkspaceController({
     pendingReconnectTerminalId && pendingReconnectTerminalId === activeTerminalId,
   );
   const canStopAndSwitchDirect = Boolean(
-    !focusMode
-    && scope === 'terminal'
+    scope === 'terminal'
     && activeTerminalId
     && activeSessionId
     && controller.composer.sessionId
@@ -361,7 +360,6 @@ export function AiWorkspaceController({
       pendingSwitchDirect.terminalId !== activeTerminalId
       || pendingSwitchDirect.sessionId !== activeSessionId
       || activeTerminalStatus !== 'connected'
-      || focusMode
       || controller.selectedExecutionSurface !== 'boundTerminal'
       || terminalNeedsRecovery
       || controller.composer.phase === 'error'
@@ -378,7 +376,6 @@ export function AiWorkspaceController({
     activeTerminalId,
     activeSessionId,
     activeTerminalStatus,
-    focusMode,
     controller.selectedExecutionSurface,
     controller.settingsBusy,
     controller.composer.phase,
@@ -988,7 +985,6 @@ export function AiWorkspaceController({
         )
       : undefined;
   const canOpenSandboxTerminal = scope === 'terminal'
-    && !focusMode
     && controller.sandboxVisiblePty
     && session?.header.target?.localSandboxRequired === 'macNono'
     && !controller.readOnlySession
@@ -1170,7 +1166,7 @@ export function AiWorkspaceController({
               />
           )
           : undefined}
-      executionSurfaceControl={!focusMode && scope === 'terminal' && activeTerminalId
+      executionSurfaceControl={scope === 'terminal' && activeTerminalId
         ? (
             <AgentExecutionSurfaceSelector
               surface={controller.selectedExecutionSurface}
@@ -1251,7 +1247,6 @@ export function AiWorkspaceController({
             integrationReason={activeTerminalIntegrationReason}
             glibcMismatch={controller.glibcMismatch}
             windowsPowerShell7Fallback={controller.windowsPowerShell7Fallback}
-            focusMode={focusMode}
             blockedAttempt={blockedAttempt}
             switchDirectLockedByUncertain={!configuringContinuation && !agentTurnActive && uncertainNativeEffects}
             reconnectDisabled={reconnectActionDisabled}
@@ -1262,7 +1257,7 @@ export function AiWorkspaceController({
             onReconnectTerminal={handleReconnectTerminal}
             onStopAndReconnect={handleStopAndReconnect}
             onStopAndSwitchDirect={handleStopAndSwitchDirect}
-            onSwitchDirect={focusMode || controller.selectedExecutionSurface === 'direct' || switchDirectBlockedByGate
+            onSwitchDirect={controller.selectedExecutionSurface === 'direct' || switchDirectBlockedByGate
               ? undefined : () => controller.selectExecutionSurface('direct', { persistDefault: false })} />
         : undefined}
       </>}

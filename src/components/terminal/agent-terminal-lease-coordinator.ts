@@ -103,6 +103,14 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
     removeLifecycle: () => void;
   }>();
   const turnSurfaces = new Map<string, { sessionId: string; operationId: string; turnId?: string }>();
+  const frozenTurnTargets = new Map<string, {
+    readonly sessionId: string;
+    readonly taskId: string;
+    readonly turnId: string;
+    readonly acquiredAtUnixMs: number;
+    readonly workspace?: TerminalWorkspace;
+    readonly rootAgentSessionId: string;
+  }>();
   const suspendedTurnViews = new Map<string, AgentTerminalLeaseView>();
   const currentTurns = new Map<string, string>();
   const closedTransports = new Set<string>();
@@ -238,6 +246,7 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
 
   const clearTurn = (agentSessionId: string): void => {
     waitingForUserAction.delete(agentSessionId);
+    frozenTurnTargets.delete(agentSessionId);
     workspaceOwners.delete(agentSessionId);
     rootSessionOwners.delete(agentSessionId);
     const pendingStop = pendingTurnStops.get(agentSessionId);
@@ -312,7 +321,21 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
     if (waiting) waitingForUserAction.add(agentSessionId);
     else waitingForUserAction.delete(agentSessionId);
     const surface = turnSurfaces.get(agentSessionId);
-    if (!surface) return;
+    if (!surface) {
+      if (waiting) {
+        const frozen = frozenTurnTargets.get(agentSessionId);
+        if (frozen) {
+          bindTurnSurface({
+            sessionId: frozen.sessionId,
+            agentSessionId,
+            taskId: frozen.taskId,
+            turnId: frozen.turnId,
+            acquiredAtUnixMs: frozen.acquiredAtUnixMs,
+          }, frozen.workspace, focus, frozen.rootAgentSessionId);
+        }
+      }
+      return;
+    }
     const { sessionId } = surface;
     const controller = terminalRegistry.get(sessionId);
     if (waiting) {
@@ -471,10 +494,12 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
     const { agentSessionId, sessionId, turnId, throughSeq } = handoff;
     const previousTurn = currentTurns.get(agentSessionId);
     const previousSurface = turnSurfaces.get(agentSessionId);
+    const previousTarget = frozenTurnTargets.get(agentSessionId);
     if (disposed || fencedTurns.has(agentSessionId) || activeLeases.has(sessionId)
       || (lastTurnEventSeq.get(agentSessionId) ?? -1) > throughSeq
       || (previousTurn && previousTurn !== turnId)
-      || (previousSurface && previousSurface.sessionId !== sessionId)) return false;
+      || (previousSurface && previousSurface.sessionId !== sessionId)
+      || (previousTarget && previousTarget.sessionId !== sessionId)) return false;
     currentTurns.set(agentSessionId, turnId);
     if (previousSurface) {
       if (!waitingForUserAction.has(agentSessionId)) updateManualInput(agentSessionId, true, false);
@@ -541,6 +566,9 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
       useTerminalStore.getState().setClosed(event.sessionId, event);
       for (const [owner, surface] of turnSurfaces) {
         if (surface.sessionId === event.sessionId) clearTurn(owner);
+      }
+      for (const [owner, target] of frozenTurnTargets) {
+        if (target.sessionId === event.sessionId) clearTurn(owner);
       }
     },
 
@@ -627,12 +655,14 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
       }
 
       const frozenSurface = turnSurfaces.get(lease.agentSessionId);
+      const frozenTarget = frozenTurnTargets.get(lease.agentSessionId);
+      const expectedSessionId = frozenSurface?.sessionId ?? frozenTarget?.sessionId;
       // The backend only routes a sandbox Agent to its own managed PTY. A restart
       // replaces that PTY mid-turn, so the frozen surface follows the lease.
       const leaseInOwnSandbox = isManagedSandboxTerminalOf(lease.sessionId, lease.agentSessionId);
       if (
         currentTurns.has(lease.agentSessionId)
-        && (!frozenSurface || frozenSurface.sessionId !== lease.sessionId)
+        && (!expectedSessionId || expectedSessionId !== lease.sessionId)
         && !leaseInOwnSandbox
       ) {
         try {
@@ -684,16 +714,27 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
         && !!previousView && currentTurns.has(previousView.agentSessionId)
         && turnSurfaces.get(previousView.agentSessionId)?.operationId === previousView.operationId
         && delegatedInput?.sessionId === lease.sessionId && delegatedInput.controller === controller;
-      const delegatedRoot = previousView && previousView.agentSessionId !== lease.agentSessionId
+      let delegatedRoot = previousView && previousView.agentSessionId !== lease.agentSessionId
         && currentTurns.has(previousView.agentSessionId)
         && turnSurfaces.get(previousView.agentSessionId)?.operationId === previousView.operationId
         ? (previousView.rootAgentSessionId ?? previousView.agentSessionId)
         : undefined;
+      if (!delegatedRoot) {
+        for (const [owner, target] of frozenTurnTargets) {
+          if (owner !== lease.agentSessionId && target.sessionId === lease.sessionId && currentTurns.has(owner)) {
+            delegatedRoot = target.rootAgentSessionId;
+            break;
+          }
+        }
+      }
       suspendedTurnViews.delete(lease.agentSessionId);
       if (delegatedRoot && previousView) {
         suspendedTurnViews.set(previousView.agentSessionId, previousView);
       }
-      const rootAgentSessionId = rootSessionOwners.get(lease.agentSessionId) ?? delegatedRoot ?? lease.agentSessionId;
+      const rootAgentSessionId = rootSessionOwners.get(lease.agentSessionId)
+        ?? frozenTarget?.rootAgentSessionId
+        ?? delegatedRoot
+        ?? lease.agentSessionId;
       const pendingTurnStop = pendingTurnStops.has(lease.agentSessionId);
       const turnStartedAtUnixMs = previousView?.agentSessionId === lease.agentSessionId
         ? previousView.acquiredAtUnixMs
@@ -722,7 +763,7 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
       };
       activeLeases.set(lease.sessionId, active);
       turnSurfaces.set(lease.agentSessionId, {
-        sessionId: leaseInOwnSandbox ? lease.sessionId : (frozenSurface?.sessionId ?? lease.sessionId),
+        sessionId: leaseInOwnSandbox ? lease.sessionId : (expectedSessionId ?? lease.sessionId),
         operationId: lease.operationId,
         ...(currentTurns.get(lease.agentSessionId)
           ? { turnId: currentTurns.get(lease.agentSessionId) }
@@ -739,7 +780,10 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
       agentTerminalLeaseState.set({
         ...acquiredLease,
         rootAgentSessionId,
-        workspace: workspaceOwners.get(lease.agentSessionId) ?? rootWorkspace(rootAgentSessionId) ?? previousView?.workspace,
+        workspace: workspaceOwners.get(lease.agentSessionId)
+          ?? frozenTarget?.workspace
+          ?? rootWorkspace(rootAgentSessionId)
+          ?? previousView?.workspace,
         acquiredAtUnixMs: turnStartedAtUnixMs,
         terminalOwned: true,
         inputBlocked: false,
@@ -906,6 +950,7 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
             if (disposed || currentTurns.get(event.sessionId) !== turnId) return;
             parentId = parent.header.parentSessionId;
           }
+          if (workspace) workspaceOwners.set(event.sessionId, workspace);
           rootSessionOwners.set(event.sessionId, rootAgentSessionId);
           // macOS sandbox sessions run visible commands in their managed sandbox PTY,
           // never in the source terminal recorded on the target.
@@ -913,6 +958,14 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
             ? findManagedSandboxTerminal(event.sessionId)?.sessionId
             : snapshot.header.target?.sessionId;
           if (sessionId) {
+            frozenTurnTargets.set(event.sessionId, {
+              sessionId,
+              taskId: snapshot.header.taskId,
+              turnId,
+              acquiredAtUnixMs: event.timeUnixMs,
+              workspace,
+              rootAgentSessionId,
+            });
             const current = agentTerminalLeaseState.get(sessionId);
             if (current?.agentSessionId === event.sessionId && current.rootAgentSessionId !== rootAgentSessionId) {
               agentTerminalLeaseState.update(sessionId, current.operationId, (view) => ({
@@ -921,10 +974,12 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
                 workspace: workspace ?? view.workspace,
               }));
             }
-            bindTurnSurface({
-              sessionId, agentSessionId: event.sessionId, taskId: snapshot.header.taskId,
-              turnId, acquiredAtUnixMs: event.timeUnixMs,
-            }, workspace, true, rootAgentSessionId);
+            if (restoredManualResponse || waitingForUserAction.has(event.sessionId)) {
+              bindTurnSurface({
+                sessionId, agentSessionId: event.sessionId, taskId: snapshot.header.taskId,
+                turnId, acquiredAtUnixMs: event.timeUnixMs,
+              }, workspace, true, rootAgentSessionId);
+            }
           }
         }).catch((error) => {
           logger.warn(`Failed to bind Agent turn terminal ${event.sessionId}`, error);
@@ -945,7 +1000,9 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
       }
       if (event.type === 'turn/end') {
         const surface = turnSurfaces.get(event.sessionId);
-        if (!surface || !surface.turnId || surface.turnId === event.turnId) {
+        const frozen = frozenTurnTargets.get(event.sessionId);
+        const trackedTurnId = surface?.turnId ?? frozen?.turnId;
+        if (!trackedTurnId || trackedTurnId === event.turnId) {
           const pendingStop = pendingTurnStops.get(event.sessionId);
           clearTurn(event.sessionId);
           pendingStop?.focusTerminal();
@@ -979,6 +1036,7 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
       }
       retainedInputs.clear();
       turnSurfaces.clear();
+      frozenTurnTargets.clear();
       suspendedTurnViews.clear();
       currentTurns.clear();
       closedTransports.clear();

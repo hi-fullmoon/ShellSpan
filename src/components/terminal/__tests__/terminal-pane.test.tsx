@@ -11,9 +11,12 @@ import { terminalRegistry, type TerminalController } from '@/components/terminal
 import { useTerminalStore, type TerminalSession as TerminalSessionState } from '@/stores/terminalStore';
 import { useTerminalBroadcastStore } from '@/stores/terminalBroadcastStore';
 import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
+import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
+import { useFocusStore } from '@/stores/focusStore';
 import { agentTerminalLeaseState } from '../agent-terminal-lease-state';
+import { useTerminalTaskNavigation } from '../agent-terminal-task-navigation';
 import terminalCss from '../../../styles/terminal.css?raw';
 
 const toastMocks = vi.hoisted(() => ({ error: vi.fn() }));
@@ -563,6 +566,44 @@ describe('TerminalPane', () => {
     expect(bar).toHaveTextContent('terminal.agentLease.visibleCommandUnavailable');
     expect(bar).not.toHaveTextContent('terminal.agentLease.visibleCommandLabel');
     expect(screen.getByTestId('agent-terminal-lease-identity')).toHaveClass('text-app-warning');
+  });
+
+  it('hides Open task in the lease bar when the owner conversation is already visible on screen', () => {
+    const previousSection = useAppStore.getState().activeSection;
+    const previousFocus = useFocusStore.getState();
+    const previousDisplayed = useTerminalTaskNavigation.getState().displayedSessionByWorkspace;
+    const previousAiPanel = useAiPanelStore.getState().panelOpenBySection;
+    try {
+      useAppStore.getState().setActiveSection('terminal');
+      useFocusStore.setState({ enabled: true, activeLane: 'terminal', terminalOpen: true, rightPaneMaximized: false });
+      useTerminalTaskNavigation.getState().setDisplayedSession('focus', 'focus-agent-1');
+      setAgentLease({
+        agentSessionId: 'focus-agent-1',
+        rootAgentSessionId: 'focus-agent-1',
+        workspace: 'focus',
+      });
+      const { unmount } = render(<TerminalPane activeSession={makeSession()} />);
+      expect(screen.queryByRole('button', { name: 'terminal.agentLease.openTask' })).not.toBeInTheDocument();
+
+      // Maximizing the right terminal pane hides the left conversation, so Open task reappears.
+      act(() => {
+        useFocusStore.setState({ rightPaneMaximized: true });
+      });
+      expect(screen.getByRole('button', { name: 'terminal.agentLease.openTask' })).toBeInTheDocument();
+
+      // Switching to another Focus conversation also restores Open task.
+      act(() => {
+        useFocusStore.setState({ rightPaneMaximized: false });
+        useTerminalTaskNavigation.getState().setDisplayedSession('focus', 'focus-agent-other');
+      });
+      expect(screen.getByRole('button', { name: 'terminal.agentLease.openTask' })).toBeInTheDocument();
+      unmount();
+    } finally {
+      useAppStore.getState().setActiveSection(previousSection);
+      useFocusStore.setState(previousFocus);
+      useTerminalTaskNavigation.setState({ displayedSessionByWorkspace: previousDisplayed });
+      useAiPanelStore.setState({ panelOpenBySection: previousAiPanel });
+    }
   });
 
   it('reports takeover failure once through a toast without replacing the lease hint', () => {
