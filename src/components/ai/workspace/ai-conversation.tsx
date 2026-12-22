@@ -408,7 +408,7 @@ export const AiConversation = memo(function AiConversation({
     <AiTurnFileBaselinesContext.Provider value={turnFileBaselines}>
       <MessageScroller
       className="min-h-0 flex-1"
-      contentClassName="ai-conversation-content mx-auto min-w-0 w-[min(calc(100%-var(--ai-shell-clearance)-var(--ai-transcript-extra-inset)-var(--ai-shell-clearance)-var(--ai-transcript-extra-inset)),var(--ai-chat-content-max-width))] gap-0 px-0 pt-5 pb-7"
+      contentClassName="ai-conversation-content mx-auto min-w-0 w-[min(calc(100%-var(--ai-shell-clearance)-var(--ai-transcript-extra-inset)-var(--ai-shell-clearance)-var(--ai-transcript-extra-inset)),var(--ai-chat-content-max-width))] gap-0 px-0 pt-0 pb-7"
       followKey={activeFollowKey}
       turnAnchorKey={activeAnchorKey}
       generating={generating}

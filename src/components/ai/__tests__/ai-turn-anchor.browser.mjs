@@ -82,10 +82,9 @@ try {
           const viewport = document.querySelector('[data-message-scroller-viewport]');
           const anchor = document.querySelector('[data-scroll-anchor="true"]');
           if (!viewport || !anchor) return false;
-          const inset = Number.parseFloat(getComputedStyle(anchor.parentElement).paddingBlockStart) || 0;
           return document.querySelector('[contenteditable]').textContent === ''
             && viewport.parentElement.dataset.scrollMode === 'anchored'
-            && Math.abs(anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top - inset) < 2;
+            && Math.abs(anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top) < 2;
         });
         assert.equal(await page.locator('[data-scroll-anchor="true"]').count(), 1,
           'Submitting a question must top-align it');
@@ -118,9 +117,8 @@ try {
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             const viewport = document.querySelector('[data-message-scroller-viewport]');
             const anchor = document.querySelector('[data-scroll-anchor="true"]');
-            const inset = anchor ? (Number.parseFloat(getComputedStyle(anchor.parentElement).paddingBlockStart) || 0) : 0;
             const stayedAtTop = Boolean(anchor && viewport
-              && Math.abs(anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top - inset) < 2);
+              && Math.abs(anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top) < 2);
             return { sameBubble, sameAnimation, sameOpacity, settledOpacity: getComputedStyle(bubble).opacity,
               active: bubble.getAnimations().length, stayedAtTop };
           });

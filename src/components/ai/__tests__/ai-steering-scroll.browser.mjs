@@ -99,9 +99,8 @@ try {
             await page.waitForFunction(() => {
               const viewport = document.querySelector('[data-message-scroller-viewport]');
               const anchor = document.querySelector('[data-message-id="user:new-turn-step"]');
-              const content = anchor.parentElement;
-              const inset = Number.parseFloat(getComputedStyle(content).paddingBlockStart) || 0;
-              return Math.abs(anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top - inset) < 2;
+              if (!viewport || !anchor) return false;
+              return Math.abs(anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top) < 2;
             });
             if (motion === 'reduce') await page.screenshot({
               path: `/tmp/shellspan-steering-scroll-${engine.name()}-${width}-${following ? 'following' : 'reading'}.png`,

@@ -31,7 +31,11 @@
 
 .ai-conversation-row-slot {
   --ai-conversation-row-gap: 16px;
-  --ai-conversation-row-inset: 0px;
+  --ai-conversation-row-inset: 20px;
+}
+
+.ai-conversation-content > [data-slot='message-scroller-item']:first-child:not(.ai-conversation-row-slot) {
+  padding-top: 20px;
 }
 
 .ai-conversation-content > :where(.ai-conversation-row-slot:not(:has(> .ai-conversation-row > .ai-conversation-row-panel[hidden])):not(:has(.ai-transcript-flow-item:only-child:empty)))

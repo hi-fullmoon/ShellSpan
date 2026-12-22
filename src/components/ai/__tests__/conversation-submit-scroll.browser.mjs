@@ -58,8 +58,12 @@ try {
         assert.ok(await page.evaluate(() => {
           const viewport = document.querySelector('[data-message-scroller-viewport]');
           const anchor = document.querySelector('[data-scroll-anchor="true"]');
-          return Math.abs(anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 20) < 2;
-        }), 'Submission must place the new question at the top');
+          const bubble = anchor?.querySelector('.ai-message-bubble-user');
+          if (!viewport || !anchor || !bubble) return false;
+          const viewportTop = viewport.getBoundingClientRect().top;
+          return Math.abs(anchor.getBoundingClientRect().top - viewportTop) < 2
+            && Math.abs(bubble.getBoundingClientRect().top - viewportTop - 16) < 2;
+        }), 'Submission must place the new question at the top without showing the previous turn');
         await page.waitForTimeout(500);
         assert.equal(await page.locator('[data-slot="message-scroller-button"]').getAttribute('data-active'), 'false',
           'The real conversation must hide the jump button after reaching the bottom');
