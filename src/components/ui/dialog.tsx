@@ -269,10 +269,10 @@ function PromptDialog({
           />
         </div>
         <DialogFooter>
-          <Button variant="secondary" onClick={onClose}>
+          <Button size="sm" variant="secondary" onClick={onClose}>
             {cancelText}
           </Button>
-          <Button variant="default" onClick={handleConfirm}>
+          <Button size="sm" variant="default" onClick={handleConfirm}>
             {confirmText}
           </Button>
         </DialogFooter>

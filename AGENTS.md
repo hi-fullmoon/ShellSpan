@@ -27,6 +27,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 pnpm check:rust:includes
 pnpm check:ai-styles
+pnpm check:ui-conventions
 pnpm check:llm:catalog
 ```
 
@@ -43,23 +44,26 @@ pnpm check:llm:catalog
 
 ### UI、布局与反馈
 
-- 所有 Modal 弹框（包括部署中心）必须沿用系统共享 Dialog / AlertDialog 的视觉规范。底部操作区不添加分隔线，不通过 Footer 的 `border-t`、正文末尾的 `border-b` 或额外 `Separator` 实现底部分隔；正文与操作区使用间距区分。固定底部操作区继续保留 `shrink-0` 和正文独立滚动结构，新增或修改弹框时检查与系统现有弹框的一致性。
-- 优先使用 `src/components/ui/` 中已有的 shadcn 组件、尺寸和变体，不为单个页面硬编码颜色、边框、圆角或控件高度。工作台中的紧凑卡片优先使用 `size="sm"`、`radius="compact"`；需要清晰边界时使用 `variant="outline"`。
-- 弹框、工具栏、卡片与工作台操作区中的常规操作按钮（含 `DialogFooter`、`AlertDialogFooter` 的取消/确认按钮）必须显式传入 `size="sm"`（`h-8`、`text-xs`），避免漏传 `size` 回退到 `Button` 默认大号尺寸（`h-9`、`text-sm`）；仅在明确需要强调的主入口/落地页主操作或整行列表项按钮（使用 `h-auto` / 明确高度）时例外。
-- 带文字的按钮默认不添加装饰性图标，直接以简洁明确的文字表达操作（避免弹框、提示条或操作栏中图标过多及同排按钮风格不统一）。仅在纯图标按钮（须配合 `aria-label` 和 Tooltip）、提交/加载态 `Spinner`、下拉触发箭头，或用户明确要求添加图标时使用图标。
-- 工作台中同级 Card 的横向和纵向间距统一使用 `gap-3`（12px）；Card 内部字段、按钮或指标可按组件语义使用更小或更大的间距，但不得用内部间距替代卡片容器间距。
-- 同行图标与其对应文字的间距统一为 4px，适用于按钮、菜单、标签、提示条、Toast、状态行和文件列表等。优先使用 `gap-1`，网格布局使用 `gap-x-1`；各尺寸和变体保持一致，清理图标自带的横向 margin，避免与 gap 叠加。优先在共享组件中统一，并检查调用处的间距覆盖；控件组、卡片和上下排列的空态布局仍按各自布局规范设置间距。修改后使用实际渲染检查图标与文字边界之间的距离，并覆盖宽、窄容器。
+- **同级面扫描与变更克制（防漂移）**：修复样式、尺寸、对齐、截断、图标、分割线、滚动条、弹窗防误触或文案一致性问题时，动手前先用 `rg` 扫描同目录与同构兄弟面（顶栏/侧栏/`Cmd+K`、Workbench/Terminal/Focus、兄弟弹框），避免修一处漏一片。仅要求优化交互或布局时，不擅自新增步骤条、状态圆点、顶部主栏按钮、1px 内外描边、分组副标题或装饰卡片（低频入口收入既有 `...` 菜单）；样式审查时不得静默收窄既有 hover 作用域、过渡行为或确认链路。
+- 所有 Modal 弹框（包括部署中心）必须沿用系统共享 Dialog / AlertDialog 的视觉规范。底部操作区不添加分隔线，不通过 Footer 的 `border-t`、正文末尾的 `border-b` 或额外 `Separator` 实现底部分隔；正文与操作区使用间距区分，相邻槽位通过 `:has(+ ...)` 或父级 `gap` 控制为单份间距（以输入框结尾的容器保留 ≥4px 内边距防裁切 3px 聚焦环）。固定底部操作区保留 `shrink-0` 和正文独立滚动结构；阻塞决策、表单编辑、`showCloseButton={false}` 或异步 `busy` 态弹框必须传 `disablePointerDismissal`；嵌套弹框保持 `bg-clip-padding` 与 `Backdrop forceRender`；首焦控件带 `Tooltip` 的只读弹框显式指定 `initialFocus`。
+- 优先使用 `src/components/ui/` 中已有的 shadcn 组件、尺寸和变体，不为单个页面硬编码颜色、边框、圆角或控件高度。工作台紧凑卡片优先使用 `size="sm"`、`radius="compact"`；需要清晰边界时使用 `variant="outline"`。严格遵循控件语义：多项开关用 `Checkbox`（不用实心主按钮或分段 `Toggle` 冒充）；分段切换用 `ToggleGroup variant="surface" spacing={0.5}`；空选项保留 `<Select disabled>`（不用虚线 `<div>`）；空态用居中 `border-dashed bg-muted/30`（不用 `<Alert>`）；浅色告警容器内操作用着色 `soft`/`ghost`（不用白底 `outline`）；破坏性触发器与确认弹框语义同色（禁止外红内橙）。微调已有表面明度时沿原色系 `color-mix`，不替换异色相 token；`bg-card` 悬浮态基于 `var(--card)` 不透明混色，避免半透明透出更深底色。
+- 弹框、工具栏、卡片与工作台操作区中的常规操作按钮（含 `DialogFooter`、`AlertDialogFooter` 的取消/确认按钮）必须显式传入 `size="sm"`（`h-8`、`text-xs`），避免漏传 `size` 回退到 `Button` 默认大号尺寸（`h-9`、`text-sm`）；仅明确需要强调的主入口/落地页主操作或整行列表项按钮（使用 `h-auto` / 明确高度）例外。`h-8`/`h-9` 紧凑工具栏及页签栏图标按钮统一用 `size="icon-xs"`（24px，保留 ≥4px 上下留白并匹配 `h-6` 面包屑）；紧凑菜单项显式传 `size="sm"` 并默认使用 `<DropdownMenuSeparator inset />`；单行提示条显式传 `Alert size="sm"` 且内嵌操作不撑高 `30px` 行高。禁止在共享 `Button size="xs"|"sm"` 上二次覆写私有 height/padding。
+- 带文字的按钮默认不添加装饰性图标，直接以简洁明确的文字表达操作（避免弹框、提示条或操作栏中图标过多及同排按钮风格不统一）。仅在纯图标按钮（须配合 `aria-label` 和 Tooltip）、提交/加载态 `Spinner`、下拉触发箭头，或用户明确要求添加图标时使用图标。同一菜单分组内图标全有或全无（禁止 `CopyMenuItem` 与无图标项混排，禁止用 `inset` 冒充图标槽）；非 AI 功能禁止使用 `SparklesIcon`，极简桌面 chrome 避免卡通 `BotIcon`；严禁凭空手写伪造品牌 SVG，调用品牌图标须显式统一尺寸类并核对 `getBBox()` 光学占比；软色图标按钮（`text-app-text-soft`）配合 `variant="ghost"` 时显式加 `hover:text-app-text-soft` 防悬浮变纯黑。
+- 工作台中同级 Card 的横向和纵向间距统一使用 `gap-3`（12px）；Card 内部字段、按钮或指标可按组件语义使用更小或更大的间距，但不得用内部间距替代卡片容器间距。相邻水平栏（顶栏/侧栏标题、SFTP 标题栏/路径栏）保持同高、同边框粗细、同左右内边距；平铺 1px 分栏内不混入悬浮圆角卡片；2 列 `SettingRow` 仅用于单行值或紧凑控件，不塞入变长列表。
+- 同行图标与其对应文字的间距统一为 4px，适用于按钮、菜单、标签、提示条、Toast、状态行和文件列表等。优先使用 `gap-1`，网格布局使用 `gap-x-1`；各尺寸和变体保持一致，清理图标自带的横向 margin，避免与 gap 叠加。无边框 `14px` 图标行需扣除透明热区计算光学间距（优先 `size-6` + `gap-1`）。优先在共享组件中统一，并检查调用处的间距覆盖；修改后使用实际渲染检查宽、窄容器表现。
 - 同一操作行中的 Input、Select 和 Button 必须视觉等高。不要假设不同组件的同名 `size` 天然一致；检查共享组件定义和实际渲染尺寸。若差异属于全局设计系统问题，修正共享 primitive 并增加组件测试。
 - 工作台页面顶部统一使用 `WorkbenchPageHeader` 的默认内边距和高度结构，不做页面级 padding 覆盖。窄容器中的 Header 操作区应尽量保持单行；搜索框需使用 `min-w-0 flex-1` 允许收缩，并在宽容器断点恢复固定宽度，避免页面切换时因按钮换行产生高度跳动。
 - Select 的 `value` 只用于状态与提交，用户界面必须显示可读 label，不能直接暴露数据库 ID、内部枚举或 `all`、`none` 等原始值。Base UI Select 应向根组件传入同源的 `{ value, label }` `items` 映射，触发器和选项列表共用该映射；所有 label 遵循 i18n。
 - 长弹框必须形成完整的高度收缩链：`DialogContent` 使用明确或有上限的视口内高度，固定 Header/Footer 使用 `shrink-0`，中间容器使用 `min-h-0 flex-1`，仅正文 `ScrollArea` 滚动。只设置 `max-height` 不足以保证 flex/grid 子项收缩，也不得让操作栏滚出视口。
-- 滚动条应属于全宽滚动层并保持可见；内容内边距放在滚动层内部。不要用会把滚动条推入 `overflow-hidden` 裁剪区的负边距。需要滚动条贴边时，应让滚动层延伸到未裁剪的父级边缘，同时在内容容器补回内边距，并验证窄屏行为。
-- 主从双栏和工作台面板必须从页面容器到 grid、Card、ScrollArea 连续设置 `min-h-0`/`flex-1`。工作台可能被 AI 面板动态压窄，布局断点必须基于 `WorkbenchPage` 的 container query（`@min-*`），不能仅使用视口级 `sm`/`lg`；宽容器中侧栏卡片占满可用高度、两侧各自滚动，窄容器中切回自然纵向布局。
+- 滚动条应属于全宽滚动层并保持可见；内容内边距放在滚动层内部，不用负边距把滚动条推入 `overflow-hidden` 裁剪区。列表/Diff 避让滚动条一律用 `group-data-[has-overflow-y]/scroll-area:pr-4`（或 `[data-has-overflow-y]`），禁止静态写死 `pr-4` 或用原生 `overflow-auto` 抢占单侧宽度；同一容器纵横两轴不得混用 `ScrollArea` 与原生滚动条；主文档/长列表滚轴使用 `size="default"`（长文件保证 ≥36px 滑块），禁止用 `size="thin"`。
+- 主从双栏和工作台面板必须从页面容器到 grid、Card、ScrollArea 连续设置 `min-h-0`/`flex-1`。工作台可能被 AI 面板动态压窄，布局断点必须基于 `WorkbenchPage` 的 container query（`@min-*`），不能仅使用视口级 `sm`/`lg`；键值卡片用整卡命名 `@container` 切换排版，禁止逐行 `flex-wrap`。禁止对内容收缩型 Flex 父级（如 `ml-auto flex`）内的子项设百分比 `max-w-[N%]`；图标按钮挂载的 `DropdownMenuContent` 必须覆写宽度（如 `w-max min-w-44`）避免被锁死在 `128px` 折行；单行文案不做 JS 硬截断，交给 CSS `min-w-0 flex-1 truncate`；面包屑保护末尾文件名（`shrink-0` 或复用 `PathBreadcrumb`）；多行预览用 `line-clamp-*` 不用定高 `overflow-hidden`。
 - Card 的主要操作优先放入标题右侧的 `CardAction`。仅当操作语义确实属于底部确认区时使用 `CardFooter`；无状态、无结果的空 `CardContent` 不应产生大块留白。次要且低频的信息（如历史记录）若持续挤占主流程空间，优先放入 Dialog/Drawer。
-- 一次性成功或失败（保存、刷新、构建请求、上传请求、列表加载等）使用 Toast，并在展示后清理错误状态、防止 Strict Mode 或重复渲染造成重复通知。需要持续查看或会阻塞流程的状态（恢复门禁、审批状态、构建/预检/上传/执行结果）保留在对应上下文的 Alert；确认操作使用 Dialog。不要同时用 Toast 和 Alert 重复呈现同一错误。
-- 左对齐的正文说明、弹框描述（`DialogDescription` / `AlertDialogDescription`）与提示条（`AlertDescription`）必须使用自然换行，不得使用 `text-balance`、`text-pretty` 或 `text-wrap: balance/pretty`（WebKit 在中英混排下会整段缩宽，造成右侧大片留白）；引入或更新 shadcn 组件模板时需同步检查并清理。
-- 禁止使用原生 HTML `title` 属性实现悬浮提示（包括按钮、截断文本、路径和图标等）；需要悬浮提示时统一使用共享 `Tooltip` 组件，无障碍名称使用 `aria-label`，避免系统原生提示框与设计体系不一致。
-- UI 修复必须增加就近回归测试，至少覆盖可读 label、控件尺寸、滚动/高度结构、CardAction 位置、Toast 去重或响应式结构中的相关项；布局类问题还应在代表性窗口尺寸下进行一次实际渲染检查。
+- 一次性成功或失败使用 Toast，并在展示后清理错误状态、防止 Strict Mode 或重复渲染造成重复通知；需要持续查看或阻塞流程的状态保留在对应上下文的 Alert；确认操作使用 Dialog；不重复用 Toast 和 Alert 呈现同一错误。坚持反馈诚实：禁止引导用户点击已禁用按钮或为同一阻塞原因叠放两条矛盾横幅；`executed === false` 的工具拒绝态禁止画合成 Diff 与变更行数；带跳转箭头（`↗`）的操作必须幂等聚焦已有目标；刷新图标仅手动触发时旋转且 `finally` 复位；有效目录输错路径保留原列表并 Toast 报错；后端错误码与工具结果须经类型化 i18n 与完整工具注册表结构化投影。
+- 左对齐的正文说明、弹框描述（`DialogDescription` / `AlertDialogDescription`）与提示条（`AlertDescription`）必须使用自然换行，不得使用 `text-balance`、`text-pretty` 或 `text-wrap: balance/pretty`（WebKit 在中英混排下会整段缩宽）；正文长路径换行优先 `wrap-anywhere` 而非 `break-all`。引入或更新 shadcn 组件模板时同步清理。
+- 禁止使用原生 HTML `title` 属性实现悬浮提示（包括按钮、截断文本、路径和图标等）；需要悬浮提示时统一使用共享 `Tooltip` 组件，无障碍名称使用 `aria-label`。
+- **CSS 层叠、Portal 作用域与 `data-slot` 保护**：组件自定义 CSS 中涉及 `display` 的选择器放进 `@layer components`（或加 `:not(.hidden)`），避免压过 Tailwind `.hidden`；禁止在 `InputGroup`、`Input`、`Textarea`、`Checkbox`、`Switch`、`ScrollArea` 等共享原语上覆写 `data-slot`（用自定义 `data-*` 属性替代）；组合 `TooltipTrigger` 与 `PopoverTrigger` 时子元素放外层 `<TooltipTrigger>` 且不与 `openOnHover` `Popover` 叠套；状态选择器修改输入框边框/背景须加 `:not(:focus-within)`，无边框 `<Input className="border-0">` 显式处理聚焦态；`CollapsibleContent` 直接子元素只用 padding 不用 `my-*`；脱离 `.ai-panel-shell` 的 Portal/侧栏复用 `.ai-*` 前确认变量作用域，承载可读文本/代码/Diff 的弹框与浮层显式启用 `.ai-selectable-content`（或 `select-text`）。
+- **WebKit、xterm.js、React 19 与防闪烁**：`display: none` 保活滚动容器须缓存并在 `ResizeObserver` 恢复 `scrollTop`，切页 `pointerdown` 同步关闭其内 `Popover`；双击转 `autoFocus + select()` 拦截后续 `e.detail >= 3` 三击；键盘导航列表的 `onMouseMove` 校验 `(clientX, clientY)` 变化且项用单一 `activeIndex` 高亮；xterm 备用屏内边距放 `.terminal.xterm` 内、所有主题显式声明达标 `cursorAccent` 与可读 ANSI 7、禁止在 `display: none` 下调用 `terminal.open()`。禁止把易变子项 `id` 作为 `key` 挂在含持久文件树/侧栏的父容器上；活跃/非活跃 Tab 保持相同 `font-weight`；`useVirtualizer` 配合动态测量时传 `useFlushSync: false` 并在 `useEffect` 调 `measure()`；重置状态的 `useEffect` 仅依赖身份键。快本地 IPC 按钮延迟 `150ms` 切加载态并保持稳定宽度（`StableBusyLabel`，Grid 叠加用 `place-items-center` + `flex`）；带退场动画的弹框解耦 `open` 与内容快照，静态 `opacity-*` 不与透明度 `@keyframes` 同节点；侧栏折展锁内部宽度、切会话跳过渡；预览切换保留旧内容淡化 + 内联 `Spinner`；根挂载门控检查已初始化而非目标值相等；异步确认加 `pending` 防连点；条件 `return null` 的受控 `Popover` 归零前重置 `open`。
+- UI 修复必须增加就近回归测试，至少覆盖可读 label、控件尺寸、滚动/高度结构、CardAction 位置、Toast 去重或响应式结构中的相关项；布局、滚动、弹框与浮层改动须基于生产态完整包裹容器（真实 Portal / 外层壳类），在宽/窄容器与无滚动/溢出双态下做实际渲染验收。
 
 ### Tauri 与 Rust
 

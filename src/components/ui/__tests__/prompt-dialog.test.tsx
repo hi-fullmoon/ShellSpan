@@ -23,6 +23,12 @@ describe('PromptDialog & CompactPromptDialog backdrop dismissal', () => {
       />,
     );
 
+    const footerButtons = Array.from(document.body.querySelectorAll('[data-slot="dialog-footer"] button'));
+    expect(footerButtons).toHaveLength(2);
+    for (const button of footerButtons) {
+      expect(button.className).toContain('h-8');
+    }
+
     const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
     expect(overlay).not.toBeNull();
     fireEvent.pointerDown(overlay!);
@@ -48,6 +54,12 @@ describe('PromptDialog & CompactPromptDialog backdrop dismissal', () => {
         defaultValue="draft"
       />,
     );
+
+    const footerButtons = Array.from(document.body.querySelectorAll('[data-slot="dialog-footer"] button'));
+    expect(footerButtons).toHaveLength(2);
+    for (const button of footerButtons) {
+      expect(button.className).toContain('h-8');
+    }
 
     const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
     expect(overlay).not.toBeNull();
