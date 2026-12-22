@@ -25,6 +25,7 @@ interface PersistedWorkbenchWorkspaceV2 {
   readonly selectedRoot: string | null;
   readonly projects: readonly WorkspaceProjectEntry[];
   readonly hiddenAutoRoots: readonly string[];
+  readonly pinnedSessionIds: readonly string[];
   readonly viewMode: WorkspaceSidebarViewMode;
   readonly sortBy: WorkspaceProjectSortBy;
   readonly generalGroupName: string | null;
@@ -57,6 +58,7 @@ function emptyPersistedState(): PersistedWorkbenchWorkspaceV2 {
     selectedRoot: null,
     projects: [],
     hiddenAutoRoots: [],
+    pinnedSessionIds: [],
     viewMode: 'grouped',
     sortBy: 'recent',
     generalGroupName: null,
@@ -105,6 +107,20 @@ function normalizePathList(rawList: unknown): readonly string[] {
   return result;
 }
 
+function normalizeSessionIdList(rawList: unknown): readonly string[] {
+  if (!Array.isArray(rawList)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of rawList) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+  }
+  return result;
+}
+
 function loadPersistedState(): PersistedWorkbenchWorkspaceV2 {
   if (typeof window === 'undefined') {
     return emptyPersistedState();
@@ -118,6 +134,7 @@ function loadPersistedState(): PersistedWorkbenchWorkspaceV2 {
         : null;
       const projects = normalizeProjects(parsed.projects);
       const hiddenAutoRoots = normalizePathList(parsed.hiddenAutoRoots);
+      const pinnedSessionIds = normalizeSessionIdList(parsed.pinnedSessionIds);
       const viewMode: WorkspaceSidebarViewMode = parsed.viewMode === 'recent' ? 'recent' : 'grouped';
       const sortBy: WorkspaceProjectSortBy = parsed.sortBy === 'name'
         ? 'name'
@@ -125,7 +142,7 @@ function loadPersistedState(): PersistedWorkbenchWorkspaceV2 {
           ? 'manual'
           : 'recent';
       const generalGroupName = normalizeGeneralGroupName(parsed.generalGroupName);
-      return { selectedRoot, projects, hiddenAutoRoots, viewMode, sortBy, generalGroupName };
+      return { selectedRoot, projects, hiddenAutoRoots, pinnedSessionIds, viewMode, sortBy, generalGroupName };
     } catch {
       return emptyPersistedState();
     }
@@ -158,6 +175,7 @@ function loadPersistedState(): PersistedWorkbenchWorkspaceV2 {
       selectedRoot,
       projects: migratedProjects,
       hiddenAutoRoots: [],
+      pinnedSessionIds: [],
       viewMode: 'grouped',
       sortBy: 'recent',
       generalGroupName: null,
@@ -177,6 +195,7 @@ function toPersisted(state: WorkbenchWorkspaceState): PersistedWorkbenchWorkspac
     selectedRoot: state.selectedRoot,
     projects: state.projects,
     hiddenAutoRoots: state.hiddenAutoRoots,
+    pinnedSessionIds: state.pinnedSessionIds,
     viewMode: state.viewMode,
     sortBy: state.sortBy,
     generalGroupName: state.generalGroupName,
@@ -199,6 +218,7 @@ export interface WorkbenchWorkspaceState {
   readonly recentRoots: readonly string[];
   readonly projects: readonly WorkspaceProjectEntry[];
   readonly hiddenAutoRoots: readonly string[];
+  readonly pinnedSessionIds: readonly string[];
   readonly viewMode: WorkspaceSidebarViewMode;
   readonly sortBy: WorkspaceProjectSortBy;
   readonly generalGroupName: string | null;
@@ -210,6 +230,8 @@ export interface WorkbenchWorkspaceState {
   readonly removeProject: (path: string) => void;
   readonly removeRecentRoot: (path: string) => void;
   readonly togglePinProject: (path: string) => void;
+  readonly togglePinSession: (sessionId: string) => void;
+  readonly unpinSession: (sessionId: string) => void;
   readonly toggleCollapseProject: (path: string) => void;
   readonly setProjectCollapsed: (path: string, collapsed: boolean) => void;
   readonly setViewMode: (mode: WorkspaceSidebarViewMode) => void;
@@ -225,6 +247,7 @@ export const useWorkbenchWorkspaceStore = create<WorkbenchWorkspaceState>((set, 
   recentRoots: deriveRecentRoots(initial.projects),
   projects: initial.projects,
   hiddenAutoRoots: initial.hiddenAutoRoots,
+  pinnedSessionIds: initial.pinnedSessionIds,
   viewMode: initial.viewMode,
   sortBy: initial.sortBy,
   generalGroupName: initial.generalGroupName,
@@ -343,6 +366,36 @@ export const useWorkbenchWorkspaceStore = create<WorkbenchWorkspaceState>((set, 
       ...persisted,
       recentRoots: deriveRecentRoots(nextProjects),
     });
+  },
+
+  togglePinSession: (rawId) => {
+    const sessionId = rawId.trim();
+    if (!sessionId) return;
+    const current = get();
+    const exists = current.pinnedSessionIds.includes(sessionId);
+    const nextPinned = exists
+      ? current.pinnedSessionIds.filter((id) => id !== sessionId)
+      : [sessionId, ...current.pinnedSessionIds];
+    const persisted: PersistedWorkbenchWorkspaceV2 = {
+      ...toPersisted(current),
+      pinnedSessionIds: nextPinned,
+    };
+    persistState(persisted);
+    set({ pinnedSessionIds: nextPinned });
+  },
+
+  unpinSession: (rawId) => {
+    const sessionId = rawId.trim();
+    if (!sessionId) return;
+    const current = get();
+    if (!current.pinnedSessionIds.includes(sessionId)) return;
+    const nextPinned = current.pinnedSessionIds.filter((id) => id !== sessionId);
+    const persisted: PersistedWorkbenchWorkspaceV2 = {
+      ...toPersisted(current),
+      pinnedSessionIds: nextPinned,
+    };
+    persistState(persisted);
+    set({ pinnedSessionIds: nextPinned });
   },
 
   toggleCollapseProject: (raw) => {

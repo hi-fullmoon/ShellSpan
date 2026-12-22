@@ -356,10 +356,12 @@ describe('FocusFilePreviewPanel', () => {
       expect(activeFile).not.toBeNull();
       expect(activeFile?.textContent).toContain('smoke.js');
       expect(activeFile).toHaveClass('bg-app-tab-active', 'text-app-tab-accent');
-      expect(activeFile?.firstElementChild).toHaveClass('w-5');
+      expect(activeFile?.querySelector('[data-slot="focus-explorer-icon"]')).toHaveClass('w-5');
     });
-    expect(explorer.firstElementChild).toHaveClass('border-b', 'pl-3', 'pr-1.5');
-    expect(explorer.querySelector('[data-slot="focus-explorer-root"]')).toHaveClass('px-1.5');
+    const rootHeader = explorer.querySelector<HTMLElement>('[data-slot="focus-explorer-root"]');
+    expect(explorer.firstElementChild).toBe(rootHeader);
+    expect(rootHeader).toHaveClass('pl-3', 'pr-1.5');
+    expect(rootHeader).not.toHaveClass('border-b');
 
     fireEvent.click(explorer.querySelector<HTMLButtonElement>('[data-path="/Users/dev/Desktop/untitled folder/README.md"]')!);
     expect(useFocusStore.getState().rightPaneTab).toBe('file');
@@ -676,6 +678,8 @@ describe('FocusFilePreviewPanel', () => {
 
     const previewTab = screen.getByRole('tab', { name: t('sftp.preview.view.preview') });
     const sourceTab = screen.getByRole('tab', { name: t('sftp.preview.view.source') });
+    expect(document.querySelectorAll('[data-slot="focus-file-preview-toolbar"]')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-slot="sftp-preview-toolbar"]')).toHaveLength(0);
     expect(previewTab.parentElement).toHaveClass('h-6', 'group-data-horizontal/tabs:h-6', 'bg-muted/80', 'p-0.5');
     expect(previewTab).toHaveClass('h-5', 'px-2', 'text-xs', 'data-active:bg-card');
     expect(sourceTab).toHaveClass('h-5', 'px-2', 'text-xs', 'data-active:bg-card');
@@ -684,6 +688,7 @@ describe('FocusFilePreviewPanel', () => {
     await waitFor(() => {
       expect(document.querySelector('[data-slot="code-editor"]')).toBeInTheDocument();
     });
+    expect(screen.getByRole('button', { name: t('sftp.preview.findInFile') })).toBeVisible();
 
     const docKey = buildLocalDocumentKey('/repo/README.md');
     act(() => {
@@ -755,5 +760,140 @@ describe('FocusFilePreviewPanel', () => {
     const openExternalButton = screen.getByRole('button', { name: t('focus.filePreview.openExternal') });
     expect(openExternalButton).toHaveAttribute('data-variant', 'soft');
     expect(openExternalButton).toHaveClass('text-foreground', 'rounded-lg', 'bg-foreground/[0.06]');
+  });
+
+  it('surfaces an explicit toolbar Save button only while dirty and saves cleanly', async () => {
+    invokeReadLocalFileForEditMock.mockResolvedValueOnce(editableFile({
+      path: '/repo/config.ts',
+      name: 'config.ts',
+      content: 'export const v = 1;\n',
+      sha256: 'sha-1',
+    }));
+
+    render(
+      <TooltipProvider>
+        <FocusFilePreviewPanel path="/repo/config.ts" title="config.ts" workspaceRoot="/repo" />
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/export const v = 1/)).toBeVisible();
+    });
+
+    expect(document.querySelector('[data-slot="focus-file-preview-toolbar-save"]')).toBeNull();
+
+    const docKey = buildLocalDocumentKey('/repo/config.ts');
+    act(() => {
+      useCodeEditorDocumentStore.getState().updateDraft(docKey, 'export const v = 2;\n');
+    });
+
+    const toolbarSave = await waitFor(() => {
+      const el = document.querySelector<HTMLButtonElement>('[data-slot="focus-file-preview-toolbar-save"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(toolbarSave).toHaveAttribute('data-variant', 'soft');
+
+    invokeWriteLocalFileMock.mockResolvedValueOnce({
+      status: 'saved',
+      path: '/repo/config.ts',
+      size: 20,
+      sha256: 'sha-2',
+      modifiedMs: 2_000,
+    });
+
+    fireEvent.click(toolbarSave);
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="focus-file-preview-toolbar-save"]')).toBeNull();
+      expect(useCodeEditorDocumentStore.getState().documents[docKey]?.dirty).toBe(false);
+    });
+  });
+
+  it('spins reload only on manual reload and keeps previous content dimmed while switching files', async () => {
+    let resolveInitial!: (value: ReadEditableFileResponse) => void;
+    let resolveManualReload!: (value: ReadEditableFileResponse) => void;
+    let resolveSwitch!: (value: ReadEditableFileResponse) => void;
+
+    invokeReadLocalFileForEditMock
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveInitial = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveManualReload = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSwitch = resolve; }));
+
+    const { rerender } = render(
+      <TooltipProvider>
+        <FocusFilePreviewPanel path="/repo/first.ts" title="first.ts" workspaceRoot="/repo" />
+      </TooltipProvider>,
+    );
+
+    const reloadButton = screen.getByRole('button', { name: t('focus.filePreview.reload') });
+    expect(reloadButton.querySelector('svg')).not.toHaveClass('animate-spin');
+
+    act(() => {
+      resolveInitial(editableFile({ path: '/repo/first.ts', name: 'first.ts', content: 'export const initialToken = 1;' }));
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/initialToken/)).toBeVisible();
+    });
+
+    // Manual reload spins the icon and resets once resolved.
+    fireEvent.click(reloadButton);
+    expect(reloadButton.querySelector('svg')).toHaveClass('animate-spin');
+    act(() => {
+      resolveManualReload(editableFile({
+        path: '/repo/first.ts',
+        name: 'first.ts',
+        content: 'export const reloadedToken = 2;',
+        sha256: 'hash-reloaded',
+      }));
+    });
+    await waitFor(() => {
+      expect(reloadButton.querySelector('svg')).not.toHaveClass('animate-spin');
+      expect(screen.getByText(/reloadedToken/)).toBeVisible();
+    });
+
+    // Switching files keeps previous content dimmed instead of clearing to a full-pane spinner.
+    rerender(
+      <TooltipProvider>
+        <FocusFilePreviewPanel path="/repo/second.ts" title="second.ts" workspaceRoot="/repo" />
+      </TooltipProvider>,
+    );
+    expect(screen.getByText(/reloadedToken/)).toBeVisible();
+    expect(document.querySelector('[data-switching="true"]')).toHaveClass('opacity-60');
+    expect(reloadButton.querySelector('svg')).not.toHaveClass('animate-spin');
+
+    act(() => {
+      resolveSwitch(editableFile({ path: '/repo/second.ts', name: 'second.ts', content: 'export const secondToken = 3;' }));
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/secondToken/)).toBeVisible();
+      expect(document.querySelector('[data-switching="true"]')).toBeNull();
+    });
+  });
+
+  it('unifies CSV preview/source switching in the single top toolbar without stacking a second toolbar', async () => {
+    invokeReadLocalFileForEditMock.mockResolvedValueOnce(editableFile({
+      path: '/repo/metrics.csv',
+      name: 'metrics.csv',
+      content: 'name,count\nalpha,10\nbeta,20\n',
+    }));
+
+    render(
+      <TooltipProvider>
+        <FocusFilePreviewPanel path="/repo/metrics.csv" title="metrics.csv" workspaceRoot="/repo" />
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('alpha')).toBeVisible();
+    });
+    expect(document.querySelectorAll('[data-slot="focus-file-preview-toolbar"]')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-slot="sftp-preview-toolbar"]')).toHaveLength(0);
+    expect(document.querySelector('[data-slot="sftp-preview-table"]')).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: t('sftp.preview.view.source') }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: t('sftp.preview.findInFile') })).toBeVisible();
+    });
   });
 });

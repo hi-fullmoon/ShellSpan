@@ -168,4 +168,59 @@ describe('FocusFileExplorer', () => {
     fireEvent.doubleClick(fileButton);
     expect(onSelectFile).toHaveBeenLastCalledWith('/big/file-1.ts', 'file-1.ts', { preview: false });
   });
+
+  it('renders a single fixed root header, fold chevrons on directories, and spins refresh only on manual click', async () => {
+    let resolveInitial!: (value: { path: string; entries: Array<{ path: string; name: string; kind: 'directory' | 'file' }> }) => void;
+    let resolveManual!: (value: { path: string; entries: Array<{ path: string; name: string; kind: 'directory' | 'file' }> }) => void;
+
+    invokeListLocalDirectoryMock
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveInitial = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveManual = resolve; }));
+
+    const { container } = render(
+      <TooltipProvider>
+        <FocusFileExplorer
+          rootPath="/repo"
+          activeFilePath="/repo/README.md"
+          onSelectFile={vi.fn()}
+        />
+      </TooltipProvider>,
+    );
+
+    const refreshButton = container.querySelector<HTMLButtonElement>('[data-slot="focus-explorer-refresh"]')!;
+    expect(refreshButton.querySelector('svg')).not.toHaveClass('animate-spin');
+
+    resolveInitial({
+      path: '/repo',
+      entries: [
+        { path: '/repo/src', name: 'src', kind: 'directory' },
+        { path: '/repo/README.md', name: 'README.md', kind: 'file' },
+      ],
+    });
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-path="/repo/src"]')).not.toBeNull();
+    });
+
+    expect(container.querySelectorAll('[data-slot="focus-explorer-root"]')).toHaveLength(1);
+    const dirRow = container.querySelector<HTMLElement>('[data-path="/repo/src"]')!;
+    const fileRow = container.querySelector<HTMLElement>('[data-path="/repo/README.md"]')!;
+    expect(dirRow.querySelector('[data-slot="focus-explorer-chevron"]')).not.toBeNull();
+    expect(fileRow.querySelector('[data-slot="focus-explorer-chevron"]')).toBeNull();
+
+    fireEvent.click(refreshButton);
+    expect(refreshButton.querySelector('svg')).toHaveClass('animate-spin');
+
+    resolveManual({
+      path: '/repo',
+      entries: [
+        { path: '/repo/src', name: 'src', kind: 'directory' },
+        { path: '/repo/README.md', name: 'README.md', kind: 'file' },
+      ],
+    });
+
+    await waitFor(() => {
+      expect(refreshButton.querySelector('svg')).not.toHaveClass('animate-spin');
+    });
+  });
 });

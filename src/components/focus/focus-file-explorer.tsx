@@ -1,6 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import {
+  ChevronDownIcon,
+  ChevronRightIcon,
   FolderIcon,
   FolderOpenIcon,
   RotateCwIcon,
@@ -56,8 +58,8 @@ const ENTRY_ROW_HEIGHT_PX = 28;
 const EMPTY_ROW_HEIGHT_PX = 24;
 const ERROR_ROW_ESTIMATE_PX = 28;
 const ROW_GAP_PX = 2;
-// Top padding (pt-1.5 = 6px) + root row (h-7 = 28px) + flex gap (gap-0.5 = 2px).
-const ROOT_HEADER_SCROLL_MARGIN_PX = 36;
+// Top padding (pt-1.5 = 6px) inside ScrollAreaContent; root header is fixed above ScrollArea.
+const ROOT_HEADER_SCROLL_MARGIN_PX = 6;
 const VIRTUAL_OVERSCAN = 12;
 
 function normalizeAndSortEntries(entries: readonly LocalFileEntry[]): readonly ExplorerEntry[] {
@@ -167,7 +169,7 @@ const FocusExplorerEntryRow = memo(function FocusExplorerEntryRow({
   onToggleDirectory,
   onSelectFile,
 }: FocusExplorerEntryRowProps): ReactNode {
-  const paddingLeft = depth * 12 + 6;
+  const paddingLeft = (depth - 1) * 12 + 6;
   return (
     <button
       ref={buttonRef}
@@ -196,7 +198,14 @@ const FocusExplorerEntryRow = memo(function FocusExplorerEntryRow({
         }
       }}
     >
-      <span className="inline-flex h-4 w-5 shrink-0 items-center justify-center">
+      {isDir ? (
+        isExpanded
+          ? <ChevronDownIcon data-slot="focus-explorer-chevron" aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+          : <ChevronRightIcon data-slot="focus-explorer-chevron" aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+      ) : (
+        <span className="size-3.5 shrink-0" aria-hidden="true" />
+      )}
+      <span data-slot="focus-explorer-icon" className="inline-flex h-4 w-5 shrink-0 items-center justify-center">
         {isDir ? (
           isExpanded
             ? <FolderOpenIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
@@ -223,6 +232,7 @@ export function FocusFileExplorer({
   const [dirErrors, setDirErrors] = useState<Readonly<Record<string, string>>>({});
   const [expandedDirs, setExpandedDirs] = useState<ReadonlySet<string>>(() => new Set());
   const [focusedRowKey, setFocusedRowKey] = useState<string | null>(null);
+  const [manualRefreshing, setManualRefreshing] = useState(false);
 
   const normalizedRoot = useMemo(() => normalizeFocusSlashes(rootPath), [rootPath]);
   const normalizedActive = useMemo(() => normalizeFocusSlashes(activeFilePath), [activeFilePath]);
@@ -329,7 +339,8 @@ export function FocusFileExplorer({
   const handleRefresh = useCallback(() => {
     inFlightRef.current.clear();
     loadedDirsRef.current.clear();
-    void loadDirectory(rootPath, { isRoot: true, force: true });
+    setManualRefreshing(true);
+    const tasks: Promise<void>[] = [loadDirectory(rootPath, { isRoot: true, force: true })];
     const dirsToReload = new Map<string, string>();
     for (const dir of computeAncestorDirectories(rootPath, activeFilePath)) {
       dirsToReload.set(normalizeFocusSlashes(dir), dir);
@@ -340,8 +351,13 @@ export function FocusFileExplorer({
       }
     }
     for (const dir of dirsToReload.values()) {
-      void loadDirectory(dir, { force: true });
+      tasks.push(loadDirectory(dir, { force: true }));
     }
+    void Promise.allSettled(tasks).finally(() => {
+      if (mountedRef.current) {
+        setManualRefreshing(false);
+      }
+    });
   }, [activeFilePath, loadDirectory, rootPath]);
 
   const handleToggleDirectory = useCallback((entry: LocalFileEntry) => {
@@ -457,7 +473,7 @@ export function FocusFileExplorer({
     if (row.kind === 'error') {
       return (
         <div
-          style={{ paddingLeft: `${row.depth * 12 + 6}px` }}
+          style={{ paddingLeft: `${(row.depth - 1) * 12 + 24}px` }}
           className="py-1 pr-2 text-[11px] break-words text-destructive/80"
         >
           {row.message}
@@ -467,7 +483,7 @@ export function FocusFileExplorer({
     if (row.kind === 'empty') {
       return (
         <div
-          style={{ paddingLeft: `${row.depth * 12 + 6}px` }}
+          style={{ paddingLeft: `${(row.depth - 1) * 12 + 24}px` }}
           className="flex h-6 items-center pr-2 text-[11px] text-muted-foreground/75"
         >
           {t('focus.fileExplorer.emptyDir')}
@@ -498,12 +514,25 @@ export function FocusFileExplorer({
     <aside
       data-slot="focus-file-explorer"
       aria-label={t('focus.fileExplorer.title')}
-      className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-card"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card"
     >
-      <div className="flex h-8 shrink-0 items-center justify-between gap-1 border-b border-app-border/40 pr-1.5 pl-3">
-        <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">
-          {t('focus.fileExplorer.workspace')}
-        </span>
+      <div
+        data-slot="focus-explorer-root"
+        className="flex h-8 shrink-0 items-center justify-between gap-1 pr-1.5 pl-3"
+      >
+        <Tooltip>
+          <TooltipTrigger
+            render={(
+              <div className="flex min-w-0 flex-1 items-center gap-1 text-xs font-medium text-foreground" />
+            )}
+          >
+            <FolderOpenIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 truncate">{rootLabel}</span>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" align="start" className="max-w-72 break-all">
+            {rootPath}
+          </TooltipContent>
+        </Tooltip>
         <Tooltip>
           <TooltipTrigger
             render={(
@@ -511,15 +540,15 @@ export function FocusFileExplorer({
                 type="button"
                 variant="ghost"
                 size="icon-xs"
-                className="size-6 text-muted-foreground hover:text-foreground [&_svg]:size-3.5"
+                className="text-muted-foreground hover:text-foreground [&_svg]:size-3.5"
                 data-slot="focus-explorer-refresh"
                 aria-label={t('focus.fileExplorer.refresh')}
-                disabled={rootLoading}
+                disabled={manualRefreshing}
                 onClick={handleRefresh}
               />
             )}
           >
-            <RotateCwIcon aria-hidden="true" className={rootLoading ? 'animate-spin' : undefined} />
+            <RotateCwIcon aria-hidden="true" className={manualRefreshing ? 'animate-spin' : undefined} />
           </TooltipTrigger>
           <TooltipContent>{t('focus.fileExplorer.refresh')}</TooltipContent>
         </Tooltip>
@@ -535,16 +564,6 @@ export function FocusFileExplorer({
             }
           }}
         >
-          <div
-            data-slot="focus-explorer-root"
-            className="flex h-7 min-w-0 items-center gap-1 px-1.5 text-xs font-medium text-foreground"
-          >
-            <span className="inline-flex h-4 w-5 shrink-0 items-center justify-center">
-              <FolderOpenIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-            </span>
-            <span className="min-w-0 truncate">{rootLabel}</span>
-          </div>
-
           {rootLoading && !rootEntries ? (
             <div className="flex items-center justify-center py-6">
               <Spinner className="size-4 text-muted-foreground" />

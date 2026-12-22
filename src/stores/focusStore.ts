@@ -835,12 +835,18 @@ export const useFocusStore = create<FocusState>()((set, get) => ({
   activateCompanionTab: (tabId) => set((state) => {
     const target = state.companionTabs.find((tab) => tab.id === tabId);
     if (!target) return state;
+    const shouldStripLauncher = state.rightPaneTab === 'launcher' && target.id !== FOCUS_LAUNCHER_TAB_ID;
+    const stripped = shouldStripLauncher
+      ? stripLauncherTab(state.companionTabs, state.rightPaneTabOrder)
+      : { companionTabs: state.companionTabs, rightPaneTabOrder: state.rightPaneTabOrder };
     return {
       terminalOpen: true,
       terminalOpenByLane: {
         ...state.terminalOpenByLane,
         [state.activeLane]: true,
       },
+      companionTabs: stripped.companionTabs,
+      rightPaneTabOrder: stripped.rightPaneTabOrder,
       activeCompanionTabId: target.id,
       rightPaneTab: target.kind,
       rightPaneTabByLane: {

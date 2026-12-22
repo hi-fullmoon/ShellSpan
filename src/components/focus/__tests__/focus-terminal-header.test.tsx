@@ -467,4 +467,59 @@ describe('FocusTerminalHeader', () => {
       useCodeEditorDocumentStore.getState().resetAll();
     }
   });
+
+  it('shows overflow fade masks and an overflow tab switcher when tabs exceed header width, and cleans up launcher when switching tabs', async () => {
+    useFocusStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'project',
+      terminalOpen: true,
+      rightPaneTab: 'changes',
+      rightPaneTabByLane: { project: 'changes', terminal: 'terminal' },
+      companionTabs: [
+        { id: FOCUS_CHANGES_TAB_ID, kind: 'changes' },
+        { id: 'file:/repo/alpha.ts', kind: 'file', path: '/repo/alpha.ts', title: 'alpha.ts' },
+        { id: 'file:/repo/beta.ts', kind: 'file', path: '/repo/beta.ts', title: 'beta.ts' },
+      ],
+      activeCompanionTabId: FOCUS_CHANGES_TAB_ID,
+      rightPaneTabOrder: [FOCUS_CHANGES_TAB_ID, 'file:/repo/alpha.ts', 'file:/repo/beta.ts'],
+    });
+
+    render(
+      <TooltipProvider>
+        <FocusTerminalHeader />
+      </TooltipProvider>,
+    );
+
+    // Both active and inactive closable tabs reserve the close-button slot so hover never overlaps labels or badges.
+    const changesTab = screen.getByRole('tab', { name: t('focus.rightPane.changesTab') });
+    const alphaTab = screen.getByRole('tab', { name: 'alpha.ts' });
+    expect(changesTab).toHaveClass('pl-2.5', 'pr-6');
+    expect(alphaTab).toHaveClass('pl-2.5', 'pr-6');
+
+    // Opening launcher and then clicking Changes cleans up the transient launcher tab.
+    fireEvent.click(screen.getByRole('button', { name: t('focus.rightPane.addTab') }));
+    expect(useFocusStore.getState().rightPaneTab).toBe('launcher');
+    fireEvent.click(screen.getByRole('tab', { name: t('focus.rightPane.changesTab') }));
+    expect(useFocusStore.getState().rightPaneTab).toBe('changes');
+    expect(useFocusStore.getState().companionTabs.some((tab) => tab.kind === 'launcher')).toBe(false);
+
+    // Simulate horizontal tab overflow to reveal fade masks and the overflow menu button.
+    const tablist = document.querySelector<HTMLElement>('[data-slot="focus-right-tabs"]')!;
+    const tabsWrap = document.querySelector<HTMLElement>('[data-slot="focus-right-tabs-wrap"]')!;
+    Object.defineProperty(tablist, 'scrollWidth', { configurable: true, value: 480 });
+    Object.defineProperty(tablist, 'clientWidth', { configurable: true, value: 200 });
+    tablist.scrollLeft = 0;
+    fireEvent.scroll(tablist);
+
+    expect(tabsWrap).not.toHaveAttribute('data-fade-left');
+    expect(tabsWrap).toHaveAttribute('data-fade-right', 'true');
+    const overflowButton = screen.getByRole('button', { name: t('focus.rightPane.allTabs') });
+    expect(overflowButton).toBeVisible();
+
+    fireEvent.click(overflowButton);
+    const betaOption = await screen.findByRole('menuitemradio', { name: 'beta.ts' });
+    fireEvent.click(betaOption);
+    expect(useFocusStore.getState().activeCompanionTabId).toBe('file:/repo/beta.ts');
+  });
 });

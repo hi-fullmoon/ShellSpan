@@ -353,5 +353,6 @@ describe('FocusChangesPanel & Focus mode diff integration', () => {
     fireEvent.click(screen.getByTestId('turn-changes-file-preview'));
     expect(useFocusStore.getState().rightPaneTab).toBe('file');
     expect(useFocusStore.getState().activeCompanionTabId).toBe('file:/repo/ShellSpan/src/app.ts');
+    expect(document.querySelector('[data-slot="focus-changes-list"]')).toHaveClass('group-data-[has-overflow-y]/scroll-area:pr-4');
   });
 });

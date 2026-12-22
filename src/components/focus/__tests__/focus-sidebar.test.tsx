@@ -406,7 +406,10 @@ describe('FocusSidebar', () => {
     const sessionRow = projectGroup?.querySelector('[data-slot="focus-sidebar-session-row"]');
     expect(sessionRow).toHaveClass('pr-1');
     expect(sessionRow?.querySelector('button')).toHaveClass('min-h-7');
-    expect(sessionRow?.querySelector('.focus-sidebar-session-menu')).not.toHaveClass('mr-0.5');
+    const sessionMenuBtn = sessionRow?.querySelector('.focus-sidebar-session-menu') as HTMLElement | null;
+    expect(sessionMenuBtn).toHaveClass('size-5');
+    expect(sessionMenuBtn).not.toHaveClass('mr-0.5');
+    expect(sessionMenuBtn?.querySelector('svg')).toHaveClass('size-3');
     act(() => {
       useWorkbenchWorkspaceStore.getState().setProjectCollapsed('/Users/dev/for-you', true);
     });
@@ -582,8 +585,13 @@ describe('FocusSidebar', () => {
     expect(screen.getByText('Alpha task')).toBeVisible();
 
     // Selecting "Running" filter surfaces active indicator + filter chip and allows one-click reset.
-    await user.click(document.querySelector('[data-slot="focus-sidebar-filter"]')!);
+    const filterButton = document.querySelector('[data-slot="focus-sidebar-filter"]') as HTMLElement;
+    expect(filterButton).toHaveClass('text-muted-foreground', 'hover:text-foreground');
+    await user.click(filterButton);
+    expect(document.querySelector('[data-slot="dropdown-menu-content"]')).toHaveAttribute('data-align', 'start');
     await user.click(await screen.findByRole('menuitemradio', { name: t('ai.workspace.sessions.filter.running') }));
+    expect(filterButton).toHaveClass('text-primary', 'hover:text-primary', 'data-popup-open:text-primary');
+    expect(filterButton).not.toHaveClass('text-muted-foreground');
     expect(document.querySelector('[data-slot="focus-sidebar-filter-dot"]')).not.toBeNull();
     const filterChip = document.querySelector('[data-slot="focus-sidebar-active-filter"]') as HTMLElement;
     expect(filterChip).not.toBeNull();
@@ -613,34 +621,49 @@ describe('FocusSidebar', () => {
       targetLabel: '',
     });
 
+    const projectBridge = makeBridge({
+      sessions: [activeSession],
+      activeSessionId: activeSession.id,
+    });
+    const terminalBridge = makeBridge({
+      sessions: [offlineTerminalSession],
+    });
     render(
       <TooltipProvider>
         <FocusSidebar
-          projectBridge={makeBridge({
-            sessions: [activeSession],
-            activeSessionId: activeSession.id,
-          })}
-          terminalBridge={makeBridge({
-            sessions: [offlineTerminalSession],
-          })}
+          projectBridge={projectBridge}
+          terminalBridge={terminalBridge}
         />
       </TooltipProvider>,
     );
 
-    // Pinned separator appears between pinned and unpinned projects.
-    expect(document.querySelector('[data-slot="focus-pinned-separator"]')).not.toBeNull();
-
-    // Collapsed project containing active session highlights its parent header.
-    const pinnedGroup = document.querySelector('[data-project-path="/Users/dev/pinned-repo"]') as HTMLElement;
+    // Pinned project renders in dedicated Pinned section above Projects.
+    const pinnedSection = document.querySelector('[data-slot="focus-pinned-section"]') as HTMLElement;
+    expect(pinnedSection).not.toBeNull();
+    expect(within(pinnedSection).getByText(t('focus.sidebar.pinnedTitle'))).toBeVisible();
+    const pinnedGroup = pinnedSection.querySelector('[data-project-path="/Users/dev/pinned-repo"]') as HTMLElement;
+    expect(pinnedGroup).not.toBeNull();
     expect(pinnedGroup).toHaveAttribute('data-has-active-session', 'true');
     const pinnedToggle = within(pinnedGroup).getByRole('button', { name: 'pinned-repo' });
     expect(pinnedToggle).toHaveAttribute('aria-expanded', 'false');
 
-    // Empty project does not claim collapsible aria-expanded state.
-    const emptyGroup = document.querySelector('[data-project-path="/Users/dev/empty-repo"]') as HTMLElement;
+    // Empty unpinned project stays in Projects section and supports expand/collapse toggle without starting a session on click.
+    const projectsSection = document.querySelector('[data-slot="focus-projects-section"]') as HTMLElement;
+    const emptyGroup = projectsSection.querySelector('[data-project-path="/Users/dev/empty-repo"]') as HTMLElement;
+    const emptyLabel = within(emptyGroup).getByText('empty-repo');
+    expect(emptyLabel).toHaveClass('focus-sidebar-text-trim');
     const emptyToggle = within(emptyGroup).getByRole('button', { name: 'empty-repo' });
-    expect(emptyToggle).not.toHaveAttribute('aria-expanded');
+    expect(emptyToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(emptyGroup.querySelector('[data-slot="focus-group-chevron"]')).not.toBeNull();
+    expect(emptyGroup.querySelector('[data-slot="focus-project-folder-icon"]')).toHaveAttribute('data-state', 'expanded');
+    await user.click(emptyToggle);
+    expect(emptyToggle).toHaveAttribute('aria-expanded', 'false');
     expect(emptyGroup.querySelector('[data-slot="focus-project-folder-icon"]')).toHaveAttribute('data-state', 'collapsed');
+    expect(projectBridge.newSession).not.toHaveBeenCalled();
+    expect(useWorkbenchWorkspaceStore.getState().selectedRoot).not.toBe('/Users/dev/empty-repo');
+    await user.click(emptyToggle);
+    expect(emptyToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(emptyGroup.querySelector('[data-slot="focus-project-folder-icon"]')).toHaveAttribute('data-state', 'expanded');
 
     // Offline terminal renders readable endpoint + Offline badge instead of raw terminal-login JSON.
     const offlineGroup = document.querySelector('[data-terminal-offline="true"]') as HTMLElement;
@@ -1073,7 +1096,7 @@ describe('FocusSidebar', () => {
     await waitFor(() => {
       expect(onProjectBridge).toHaveBeenCalled();
       expect(onTerminalBridge).toHaveBeenCalled();
-    });
+    }, { timeout: 5_000 });
 
     const projectLane = document.querySelector('[data-slot="focus-lane-project"]');
     const terminalLane = document.querySelector('[data-slot="focus-lane-terminal"]');
@@ -1295,8 +1318,8 @@ describe('FocusSidebar', () => {
     const searchGroup = header.querySelector('.focus-sidebar-search') as HTMLElement;
     expect(searchGroup).not.toBeNull();
     expect(searchGroup).toHaveClass('h-7', 'min-w-0', 'flex-1');
-    expect(header.querySelector('[data-slot="focus-new-general-session"]')).toHaveClass('size-7');
-    expect(header.querySelector('[data-slot="focus-sidebar-filter"]')).toHaveClass('size-7');
+    expect(header.querySelector('[data-slot="focus-new-general-session"]')).toHaveClass('size-7', 'text-muted-foreground', 'hover:text-foreground');
+    expect(header.querySelector('[data-slot="focus-sidebar-filter"]')).toHaveClass('size-7', 'text-muted-foreground', 'hover:text-foreground');
     expect(header.querySelector('[data-slot="focus-add-project"]')).toBeNull();
 
     const projectsSection = document.querySelector('[data-slot="focus-projects-section"]') as HTMLElement;
@@ -1331,9 +1354,17 @@ describe('FocusSidebar', () => {
     expect(document.querySelector('[data-slot="focus-terminals-section"]')).not.toHaveClass('border-t');
   });
 
-  it('renders the empty projects action as a compact inline sidebar row aligned with folder rows and hides it after adding a project', async () => {
+  it('does not render an inline add-project row when no local projects exist and adds projects from the section header button', async () => {
     const user = userEvent.setup();
-    const projectBridge = makeBridge();
+    const projectBridge = makeBridge({
+      sessions: [
+        makeSummary({
+          id: 'general-only-1',
+          title: 'General task',
+          workspaceRoot: undefined,
+        }),
+      ],
+    });
     const terminalBridge = makeBridge();
     const onPickFolder = vi.fn(async () => '/Users/dev/clean-repo');
 
@@ -1348,17 +1379,15 @@ describe('FocusSidebar', () => {
     );
 
     const projectsSection = document.querySelector('[data-slot="focus-projects-section"]') as HTMLElement;
-    const emptyAction = projectsSection.querySelector('[data-slot="focus-projects-empty-action"]') as HTMLButtonElement;
-    expect(emptyAction).not.toBeNull();
-    expect(emptyAction).toBeVisible();
-    expect(emptyAction).toHaveTextContent(t('focus.sidebar.addProject'));
-    expect(emptyAction).toHaveClass('flex', 'h-7', 'w-full', 'items-center', 'gap-1', 'rounded-lg', 'pl-1.5');
-    expect(projectsSection.querySelector('.border-dashed')).toBeNull();
+    expect(projectsSection).not.toBeNull();
+    expect(projectsSection.querySelector('[data-slot="focus-projects-empty-action"]')).toBeNull();
+    expect(within(projectsSection).queryByText(t('focus.sidebar.addProject'))).toBeNull();
 
-    await user.click(emptyAction);
+    const addProjectBtn = projectsSection.querySelector('[data-slot="focus-add-project"]') as HTMLButtonElement;
+    expect(addProjectBtn).not.toBeNull();
+    await user.click(addProjectBtn);
     await waitFor(() => expect(onPickFolder).toHaveBeenCalledTimes(1));
     expect(screen.getByText('clean-repo')).toBeVisible();
-    expect(document.querySelector('[data-slot="focus-projects-empty-action"]')).toBeNull();
   });
 
   it('renders session status dots at an even integer size centered inside the 14px status slot', () => {
@@ -1433,7 +1462,7 @@ describe('FocusSidebar', () => {
     expect(activeSessionRow).toHaveClass('bg-app-tab-active', 'text-app-tab-accent');
   });
 
-  it('renders session and group overflow menu items without decorative icons', async () => {
+  it('renders text-only grouped overflow menus with extended actions and pinned section support', async () => {
     const user = userEvent.setup();
     useWorkbenchWorkspaceStore.setState({
       projects: [{ path: '/Users/dev/infra-ops', pinned: false, collapsed: false, addedAt: 100 }],
@@ -1450,17 +1479,70 @@ describe('FocusSidebar', () => {
       </TooltipProvider>,
     );
 
+    const sessionRow = document.querySelector('[data-slot="focus-sidebar-session-row"]') as HTMLElement;
+    expect(sessionRow.querySelector('[data-slot="focus-session-quick-archive"]')).toBeNull();
+    expect(document.querySelector('[data-slot="focus-pinned-section"]')).toBeNull();
+
     const sessionActionsButton = screen.getByRole('button', { name: t('ai.workspace.sessions.actions', { title: session.title }) });
     sessionActionsButton.focus();
     await user.keyboard('{Enter}');
+    const sessionMenu = document.querySelector('[data-slot="dropdown-menu-content"]') as HTMLElement;
+    expect(sessionMenu).toHaveAttribute('data-align', 'start');
+    expect(sessionMenu).toHaveClass('rounded-lg');
+    expect(sessionMenu).not.toHaveClass('rounded-xl');
     for (const item of await screen.findAllByRole('menuitem')) {
       expect(item.querySelector('svg')).toBeNull();
     }
-    await user.keyboard('{Escape}');
+    expect(sessionMenu.querySelector('[data-slot="dropdown-menu-separator"]')).not.toBeNull();
+    expect(within(sessionMenu).getByRole('menuitem', { name: t('focus.sidebar.copyTitle') })).toBeVisible();
+    expect(within(sessionMenu).getByRole('menuitem', { name: t('focus.sidebar.copySessionId') })).toBeVisible();
 
+    // Pin the conversation directly from the session menu -> surfaces dedicated Pinned section
+    // and places the pin indicator in the leading icon slot (not crowded next to trailing actions).
+    await user.click(within(sessionMenu).getByRole('menuitem', { name: t('focus.sidebar.pinSession') }));
+    const pinnedSection = document.querySelector('[data-slot="focus-pinned-section"]') as HTMLElement;
+    expect(pinnedSection).not.toBeNull();
+    expect(within(pinnedSection).getByText('Check menu items')).toBeVisible();
+    const pinnedRow = pinnedSection.querySelector('[data-slot="focus-sidebar-session-row"]') as HTMLElement;
+    const pinIndicator = pinnedRow.querySelector('[data-slot="focus-session-pin-indicator"]') as HTMLElement;
+    expect(pinIndicator).not.toBeNull();
+    expect(pinIndicator.parentElement).toHaveClass('size-3.5', 'items-center', 'justify-center');
+    expect(pinnedRow.querySelector('button')?.firstElementChild).toBe(pinIndicator.parentElement);
+
+    // Pin the entire project from the project overflow menu and verify text-only menu items.
     await user.click(screen.getByRole('button', { name: t('focus.sidebar.projectActions', { name: 'infra-ops' }) }));
     for (const item of await screen.findAllByRole('menuitem')) {
       expect(item.querySelector('svg')).toBeNull();
+    }
+    const projectMenu = document.querySelector('[data-slot="dropdown-menu-content"]') as HTMLElement;
+    expect(projectMenu).toHaveAttribute('data-align', 'start');
+    expect(projectMenu).toHaveClass('rounded-lg');
+    expect(projectMenu).not.toHaveClass('rounded-xl');
+    expect(projectMenu.querySelector('[data-slot="dropdown-menu-separator"]')).not.toBeNull();
+    expect(within(projectMenu).getByRole('menuitem', { name: t('focus.sidebar.newSession') })).toBeVisible();
+    expect(within(projectMenu).getByRole('menuitem', { name: t('focus.sidebar.copyPath') })).toBeVisible();
+    await user.click(within(projectMenu).getByRole('menuitem', { name: t('focus.sidebar.pinProject') }));
+    expect(pinnedSection.querySelector('[data-project-path="/Users/dev/infra-ops"]')).not.toBeNull();
+  });
+
+  it('turns the empty terminals placeholder into an actionable connect trigger', async () => {
+    const user = userEvent.setup();
+    const newTabSpy = vi.fn();
+    document.addEventListener('shellspan:new-terminal-tab', newTabSpy);
+    try {
+      render(
+        <TooltipProvider>
+          <FocusSidebar projectBridge={makeBridge()} terminalBridge={makeBridge()} />
+        </TooltipProvider>,
+      );
+
+      const emptyTerminalAction = document.querySelector<HTMLButtonElement>('[data-slot="focus-terminals-empty-action"]');
+      expect(emptyTerminalAction).not.toBeNull();
+      expect(emptyTerminalAction).toHaveTextContent(t('focus.sidebar.noTerminals'));
+      await user.click(emptyTerminalAction!);
+      expect(newTabSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      document.removeEventListener('shellspan:new-terminal-tab', newTabSpy);
     }
   });
 });

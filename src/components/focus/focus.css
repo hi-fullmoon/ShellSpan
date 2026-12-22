@@ -19,11 +19,13 @@
 .focus-frame[data-focus] > [data-slot='focus-terminal'] {
   flex: 0 0 auto;
   width: calc((1 - var(--focus-split, 0.6)) * 100% - 1px);
+  min-width: min(260px, max(0px, calc(100% - 321px)));
   max-width: max(0px, calc(100% - 321px));
 }
 .focus-frame[data-focus][data-right-maximized] > [data-slot='focus-terminal'] {
   flex: 1 1 0%;
   width: 100%;
+  min-width: 0;
   max-width: 100%;
 }
 .focus-terminal-inner {
@@ -168,10 +170,12 @@
 
 .focus-frame[data-focus] > [data-slot='focus-terminal'][data-pane-transition='opening-start'] {
   width: 0;
+  min-width: 0;
   opacity: 0;
   transition: none;
 }
 .focus-frame[data-focus] > [data-slot='focus-terminal'][data-pane-transition='opening'] {
+  min-width: 0;
   opacity: 1;
   transition-property: width, opacity;
   transition-duration: 200ms, 150ms;
@@ -180,6 +184,7 @@
 }
 .focus-frame[data-focus] > [data-slot='focus-terminal'][data-pane-transition='closing'] {
   width: 0;
+  min-width: 0;
   opacity: 0;
   pointer-events: none;
   transition-property: width, opacity;
@@ -212,12 +217,12 @@
   transition: max-width 140ms ease-out, margin-left 140ms ease-out, opacity 120ms ease-out;
 }
 :is([data-slot='focus-general-group'], [data-slot='focus-project-group'], [data-slot='focus-terminal-group']):is(:hover, :has(:focus-visible), :has([data-popup-open]), [data-recovering]) > .focus-sidebar-folder-row > .focus-sidebar-folder-actions {
-  max-width: 60px;
+  max-width: 48px;
   margin-left: 4px;
   opacity: 1;
 }
 
-.focus-sidebar-session-menu {
+.focus-sidebar-session-actions {
   max-width: 0;
   margin-left: 0;
   opacity: 0;
@@ -225,11 +230,11 @@
   pointer-events: none;
   transition: max-width 140ms ease-out, margin-left 140ms ease-out, opacity 120ms ease-out;
 }
-.focus-sidebar-session-row:hover .focus-sidebar-session-menu,
-.focus-sidebar-session-row:focus-within .focus-sidebar-session-menu,
-.focus-sidebar-session-row:has([data-popup-open]) .focus-sidebar-session-menu,
-.focus-sidebar-session-row[data-menu-busy] .focus-sidebar-session-menu {
-  max-width: 28px;
+.focus-sidebar-session-row:hover .focus-sidebar-session-actions,
+.focus-sidebar-session-row:focus-within .focus-sidebar-session-actions,
+.focus-sidebar-session-row:has([data-popup-open]) .focus-sidebar-session-actions,
+.focus-sidebar-session-row[data-menu-busy] .focus-sidebar-session-actions {
+  max-width: 24px;
   margin-left: 4px;
   opacity: 1;
   pointer-events: auto;
@@ -305,7 +310,8 @@
 
 /* Trim Latin descender/ascent slack so CJK and mixed labels center optically with icons and badges. */
 @supports (text-box-trim: trim-both) {
-  .focus-launcher-text-trim {
+  .focus-launcher-text-trim,
+  .focus-sidebar-text-trim {
     text-box-trim: trim-both;
     text-box-edge: cap alphabetic;
     padding-block: 3px;
@@ -320,20 +326,20 @@
 }
 
 /* Focus right-pane scoped alignment & surface harmony without mutating shared AI/SFTP/Terminal primitives */
-.focus-changes-panel [data-testid='turn-changes-jump-trigger'] {
+.focus-changes-panel [data-turn-changes-action='jump'] {
   color: var(--muted-foreground);
 }
-.focus-changes-panel [data-testid='turn-changes-jump-trigger']:hover {
+.focus-changes-panel [data-turn-changes-action='jump']:hover {
   color: var(--foreground);
 }
-.focus-changes-panel [data-testid='turn-changes-jump-trigger'] svg {
+.focus-changes-panel [data-turn-changes-action='jump'] svg {
   width: 0.875rem;
   height: 0.875rem;
 }
 .focus-changes-panel .ai-turn-changes-review-row:not([data-static]) {
   gap: 0.25rem;
 }
-.focus-changes-panel .ai-turn-changes-review-row:has([data-testid='turn-changes-file-preview'], [data-testid='turn-changes-file-rollback']) {
+.focus-changes-panel .ai-turn-changes-review-row:has([data-turn-changes-action='preview'], [data-turn-changes-action='rollback']) {
   padding-right: 0.75rem;
 }
 .focus-changes-panel .ai-turn-changes-review-row[data-static] {
@@ -342,26 +348,26 @@
 .focus-changes-panel .ai-turn-changes-review-trigger {
   padding-inline: 0.75rem;
 }
-.focus-changes-panel .ai-turn-changes-review-row:has([data-testid='turn-changes-file-preview'], [data-testid='turn-changes-file-rollback']) .ai-turn-changes-review-trigger {
+.focus-changes-panel .ai-turn-changes-review-row:has([data-turn-changes-action='preview'], [data-turn-changes-action='rollback']) .ai-turn-changes-review-trigger {
   padding-right: 0.25rem;
 }
-.focus-changes-panel [data-testid='turn-changes-file-preview'],
-.focus-changes-panel [data-testid='turn-changes-file-rollback'] {
+.focus-changes-panel [data-turn-changes-action='preview'],
+.focus-changes-panel [data-turn-changes-action='rollback'] {
   margin-right: 0;
 }
 
-/* Rich previews embedded inside the Focus right-pane card stay flat and match card chrome */
-[data-slot='focus-file-preview-path-wrap'][data-fade-left='true']:not([data-fade-right='true']) {
-  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 100%);
-  mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 100%);
+/* Overflow fade masks for scrollable right-pane tab strip and file breadcrumb */
+:is([data-slot='focus-file-preview-path-wrap'], [data-slot='focus-right-tabs-wrap'])[data-fade-left='true']:not([data-fade-right='true']) {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 20px, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 20px, #000 100%);
 }
-[data-slot='focus-file-preview-path-wrap'][data-fade-right='true']:not([data-fade-left='true']) {
-  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
-  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
+:is([data-slot='focus-file-preview-path-wrap'], [data-slot='focus-right-tabs-wrap'])[data-fade-right='true']:not([data-fade-left='true']) {
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
 }
-[data-slot='focus-file-preview-path-wrap'][data-fade-left='true'][data-fade-right='true'] {
-  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
-  mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
+:is([data-slot='focus-file-preview-path-wrap'], [data-slot='focus-right-tabs-wrap'])[data-fade-left='true'][data-fade-right='true'] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 20px, #000 calc(100% - 20px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 20px, #000 calc(100% - 20px), transparent 100%);
 }
 [data-slot='focus-file-preview-panel'] [data-slot='sftp-preview-toolbar'] {
   background-color: var(--card);
@@ -422,6 +428,7 @@
   }
   .focus-frame[data-focus] > [data-slot='focus-terminal'] {
     width: 100%;
+    min-width: 0;
     max-width: 100%;
     height: 40%;
     border-top: 1px solid var(--app-resize-divider);
@@ -462,7 +469,7 @@
   .focus-frame[data-focus] > [data-slot='focus-terminal'][data-pane-transition],
   .focus-frame[data-focus] > .focus-gutter[data-pane-transition],
   .focus-sidebar-folder-actions,
-  .focus-sidebar-session-menu,
+  .focus-sidebar-session-actions,
   .ai-session-search.focus-sidebar-search,
   .focus-launcher-search {
     transition: none;

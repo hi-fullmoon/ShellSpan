@@ -571,7 +571,10 @@ export function FocusChangesPanel({
       </div>
 
       <ScrollArea className="min-h-0 flex-1" viewportRef={viewportRef}>
-        <div className="flex min-w-0 flex-col">
+        <div
+          data-slot="focus-changes-list"
+          className="flex min-w-0 flex-col group-data-[has-overflow-y]/scroll-area:pr-4"
+        >
           {hasDeletedFiles && (
             <div
               className="border-b border-app-border/40 px-3 py-2"

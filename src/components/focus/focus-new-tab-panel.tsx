@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  ArrowUpRightIcon,
   FileDiffIcon,
   FileTextIcon,
   LoaderCircleIcon,
@@ -52,7 +53,7 @@ interface LauncherRow {
   readonly label: string;
   readonly subtitle?: string;
   readonly badge?: ReactNode;
-  readonly icon: ReactNode;
+  readonly icon: ReactNode | ((highlighted: boolean) => ReactNode);
   readonly disabled?: boolean;
   readonly onSelect: () => void;
 }
@@ -323,13 +324,14 @@ export function FocusNewTabPanel({
         group: 'task' as const,
         label: session.title,
         subtitle: identity !== session.title ? identity : undefined,
-        icon: (
+        icon: (highlighted: boolean) => (
           <span className="relative inline-flex shrink-0 items-center">
             <SquareTerminalIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
             <span
               aria-hidden="true"
               className={cn(
-                'absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-1 ring-card',
+                'absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-1',
+                highlighted ? 'ring-accent' : 'ring-card',
                 sessionStatusDotClass(session.status),
               )}
             />
@@ -351,10 +353,17 @@ export function FocusNewTabPanel({
           ? <PauseCircleIcon aria-hidden="true" className="size-3.5 shrink-0 text-amber-500" />
           : <LoaderCircleIcon aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-muted-foreground" />,
         badge: (
-          <span className="inline-flex h-4 items-center justify-center rounded-full bg-foreground/[0.06] px-1.5 text-[11px] leading-none text-muted-foreground dark:bg-foreground/[0.09]">
-            <span className="focus-launcher-text-trim">
-              {t(isWaiting ? 'focus.launcher.taskWaiting' : 'focus.launcher.taskRunning')}
+          <span className="inline-flex shrink-0 items-center gap-1">
+            <span className="inline-flex h-4 items-center justify-center rounded-full bg-foreground/[0.06] px-1.5 text-[11px] leading-none text-muted-foreground dark:bg-foreground/[0.09]">
+              <span className="focus-launcher-text-trim">
+                {t(isWaiting ? 'focus.launcher.taskWaiting' : 'focus.launcher.taskRunning')}
+              </span>
             </span>
+            <ArrowUpRightIcon
+              aria-hidden="true"
+              data-slot="focus-launcher-cross-pane"
+              className="size-3 shrink-0 text-muted-foreground/70"
+            />
           </span>
         ),
         onSelect: () => openSessionTask(lane, bridge, summary),
@@ -481,7 +490,7 @@ export function FocusNewTabPanel({
           >
             <span className="flex min-w-0 flex-1 items-center gap-1">
               <span className="inline-flex h-4 min-w-4 w-5 shrink-0 items-center justify-center">
-                {row.icon}
+                {typeof row.icon === 'function' ? row.icon(isHighlighted) : row.icon}
               </span>
               <span
                 className={cn(
@@ -532,7 +541,11 @@ export function FocusNewTabPanel({
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={handleInputKeyDown}
-              placeholder={t('focus.launcher.searchPlaceholder')}
+              placeholder={t(
+                canPreviewFiles && Boolean(listFileReferences)
+                  ? 'focus.launcher.searchPlaceholder'
+                  : 'focus.launcher.searchPlaceholderNoWorkspace',
+              )}
               aria-label={t('focus.launcher.searchLabel')}
               className="focus-sidebar-search-input h-full min-w-0 py-0 pr-2 pl-1 text-xs placeholder:text-muted-foreground/65"
             />

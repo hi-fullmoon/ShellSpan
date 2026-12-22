@@ -106,7 +106,7 @@ export function FocusControls({ variant = 'terminal', className }: FocusControls
                 data-slot="focus-right-pane-maximize"
                 aria-label={maximizeLabel}
                 aria-pressed={rightPaneMaximized}
-                className="text-muted-foreground hover:text-foreground [&_svg]:size-3.5"
+                className="[&_svg]:size-3.5"
                 onClick={toggleRightPaneMaximized}
               />
             )}
@@ -123,7 +123,6 @@ export function FocusControls({ variant = 'terminal', className }: FocusControls
               type="button"
               aria-label={terminalOpen ? collapseLabel : expandLabel}
               aria-expanded={terminalOpen}
-              className="text-muted-foreground hover:text-foreground"
               onClick={() => setRightPaneOpen(!terminalOpen)}
             />
           )}

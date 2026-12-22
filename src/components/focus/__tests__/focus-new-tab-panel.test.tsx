@@ -193,7 +193,9 @@ describe('FocusNewTabPanel', () => {
     expect(screen.getByText(t('focus.launcher.backgroundTasks'))).toBeVisible();
     expect(document.querySelector('[data-slot="focus-launcher-background-tasks"]')).toHaveClass('border-t', 'pt-3');
     expect(screen.getByText('Run frontend review checks')).toBeVisible();
+    expect(document.querySelector('[data-slot="focus-launcher-cross-pane"]')).not.toBeNull();
     expect(screen.getByText('prod-web')).toBeVisible();
+    expect(screen.getByPlaceholderText(t('focus.launcher.searchPlaceholderNoWorkspace'))).toBeVisible();
 
     fireEvent.click(screen.getByText('Run frontend review checks'));
     expect(openSession).toHaveBeenCalledTimes(1);

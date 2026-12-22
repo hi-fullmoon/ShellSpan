@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type WheelEvent } from 'react';
 import {
+  ChevronDownIcon,
   FileDiffIcon,
   PlusIcon,
   SearchIcon,
@@ -17,6 +18,7 @@ import {
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import { useI18n } from '@/hooks/useI18n';
 import { useLastValue } from '@/hooks/useLastValue';
+import { useReconnectSession } from '@/hooks/useReconnectSession';
 import { writeClipboardText } from '@/lib/clipboard';
 import { invokeRevealPath, invokeWriteLocalFile, isTauriRuntime } from '@/lib/ipc/tauri';
 import { terminalLoginLabel } from '@/lib/ai/terminal-login-scope';
@@ -34,6 +36,14 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { SandboxTabIcon, useSandboxTabPresentation } from '@/components/terminal/tab-bar-shared';
 import { sessionStatusDotClass } from '@/components/terminal/terminal-tab-bar';
@@ -41,7 +51,13 @@ import { cn } from '@/lib/utils';
 import { FocusControls } from './focus-controls';
 import { FocusFileIcon } from './focus-file-icon';
 
-function TerminalTabIcon({ session }: { readonly session: TerminalSession }): ReactNode {
+function TerminalTabIcon({
+  session,
+  active = false,
+}: {
+  readonly session: TerminalSession;
+  readonly active?: boolean;
+}): ReactNode {
   const sandbox = useSandboxTabPresentation(session);
   if (sandbox.isSandbox) {
     return <SandboxTabIcon visualState={sandbox.visualState} className="size-3.5" />;
@@ -52,7 +68,8 @@ function TerminalTabIcon({ session }: { readonly session: TerminalSession }): Re
       <span
         aria-hidden="true"
         className={cn(
-          'absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-1 ring-card',
+          'absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-1',
+          active ? 'ring-app-tab-active' : 'ring-card',
           sessionStatusDotClass(session.status),
         )}
       />
@@ -75,6 +92,7 @@ export function FocusTerminalHeader({
   changesSummary = null,
 }: FocusTerminalHeaderProps = {}): ReactNode {
   const { t } = useI18n();
+  const reconnectSession = useReconnectSession();
   const enabled = useFocusStore((state) => state.enabled);
   const rightPaneMaximized = useFocusStore((state) => state.rightPaneMaximized);
   const rightPaneTab = useFocusStore((state) => state.rightPaneTab);
@@ -99,6 +117,11 @@ export function FocusTerminalHeader({
   const scrollRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const [openContextMenuKey, setOpenContextMenuKey] = useState<string | null>(null);
+  const [overflowMenuOpen, setOverflowMenuOpen] = useState(false);
+  const [tabOverflow, setTabOverflow] = useState<{ readonly left: boolean; readonly right: boolean }>({
+    left: false,
+    right: false,
+  });
   const [pendingClose, setPendingClose] = useState<{
     readonly dirtyTabs: readonly FocusCompanionFileTab[];
     readonly allAffectedDocKeys: readonly string[];
@@ -180,6 +203,19 @@ export function FocusTerminalHeader({
     [tabs],
   );
 
+  const syncTabOverflow = useCallback((): void => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
+    const nextLeft = container.scrollLeft > 1;
+    const nextRight = maxScroll - container.scrollLeft > 1;
+    setTabOverflow((prev) => (
+      prev.left === nextLeft && prev.right === nextRight
+        ? prev
+        : { left: nextLeft, right: nextRight }
+    ));
+  }, []);
+
   const scrollActiveTabIntoView = useCallback((): void => {
     if (!activeTabKey) return;
     const container = scrollRef.current;
@@ -193,21 +229,24 @@ export function FocusTerminalHeader({
     } else if (tabRect.right > containerRect.right) {
       container.scrollLeft += tabRect.right - containerRect.right + 4;
     }
-  }, [activeTabKey]);
+    syncTabOverflow();
+  }, [activeTabKey, syncTabOverflow]);
 
   useEffect(() => {
     scrollActiveTabIntoView();
-  }, [scrollActiveTabIntoView]);
+    syncTabOverflow();
+  }, [scrollActiveTabIntoView, syncTabOverflow, tabs.length]);
 
   useEffect(() => {
     const container = scrollRef.current;
     if (!container || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       scrollActiveTabIntoView();
+      syncTabOverflow();
     });
     observer.observe(container);
     return () => observer.disconnect();
-  }, [scrollActiveTabIntoView]);
+  }, [scrollActiveTabIntoView, syncTabOverflow]);
 
   const selectRenderedTab = useCallback((item: RenderedRightPaneTab, focus = false): void => {
     if (item.kind === 'changes' || item.kind === 'file' || item.kind === 'launcher') {
@@ -244,8 +283,9 @@ export function FocusTerminalHeader({
     if (!container || container.scrollWidth <= container.clientWidth) return;
     if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
       container.scrollLeft += event.deltaY;
+      syncTabOverflow();
     }
-  }, []);
+  }, [syncTabOverflow]);
 
   const requestCloseWithDirtyGuard = useCallback((
     affectedFileTabs: readonly FocusCompanionFileTab[],
@@ -355,6 +395,8 @@ export function FocusTerminalHeader({
 
   if (!enabled) return null;
 
+  const hasTabOverflow = tabOverflow.left || tabOverflow.right;
+
   return (
     <header
       data-slot="focus-terminal-header"
@@ -369,12 +411,19 @@ export function FocusTerminalHeader({
           />
         )}
         <div
+          data-slot="focus-right-tabs-wrap"
+          data-fade-left={tabOverflow.left ? 'true' : undefined}
+          data-fade-right={tabOverflow.right ? 'true' : undefined}
+          className="relative min-w-0 flex-initial overflow-hidden"
+        >
+        <div
           ref={scrollRef}
           role="tablist"
           aria-label={t('focus.rightPane.tabsLabel')}
           data-slot="focus-right-tabs"
+          onScroll={syncTabOverflow}
           onWheel={handleWheel}
-          className="flex min-w-0 flex-initial items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {tabs.map((item, index) => {
             const closable = item.kind !== 'terminal-empty';
@@ -430,7 +479,7 @@ export function FocusTerminalHeader({
               closeLabel = t('focus.rightPane.closeTab', { title: item.tab.title });
             } else if (item.kind === 'terminal') {
               slotName = 'focus-right-tab-terminal';
-              icon = <TerminalTabIcon session={item.session} />;
+              icon = <TerminalTabIcon session={item.session} active={item.active} />;
               label = item.session.title;
               const identity = item.session.port === 0
                 ? t('ai.workspace.localTarget')
@@ -494,7 +543,7 @@ export function FocusTerminalHeader({
                     )}
                   >
                     {icon}
-                    <span className={cn('min-w-0 truncate', isPreviewFile && 'italic')}>{label}</span>
+                    <span className={cn('min-w-0 truncate', isPreviewFile && 'pr-0.5 italic')}>{label}</span>
                     {badge}
                   </TooltipTrigger>
                   <TooltipContent>{tooltipText}</TooltipContent>
@@ -560,6 +609,20 @@ export function FocusTerminalHeader({
                       <ContextMenuSeparator />
                     </>
                   )}
+                  {item.kind === 'terminal' && (item.session.status === 'disconnected' || item.session.status === 'error') && (
+                    <>
+                      <ContextMenuItem
+                        className="whitespace-nowrap"
+                        disabled={Boolean(item.session.reconnecting)}
+                        onClick={() => {
+                          void reconnectSession(item.session.sessionId);
+                        }}
+                      >
+                        {t('ai.workspace.status.reconnect')}
+                      </ContextMenuItem>
+                      <ContextMenuSeparator />
+                    </>
+                  )}
                   <ContextMenuItem
                     className="whitespace-nowrap"
                     onClick={() => handleCloseRenderedTab(item)}
@@ -618,6 +681,74 @@ export function FocusTerminalHeader({
             );
           })}
         </div>
+        </div>
+
+        {hasTabOverflow && (
+          <DropdownMenu open={overflowMenuOpen} onOpenChange={setOverflowMenuOpen}>
+            <Tooltip disabled={overflowMenuOpen}>
+              <TooltipTrigger
+                render={(
+                  <DropdownMenuTrigger
+                    render={(
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        data-slot="focus-right-tabs-overflow"
+                        aria-label={t('focus.rightPane.allTabs')}
+                        className="shrink-0 text-muted-foreground hover:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
+                      />
+                    )}
+                  />
+                )}
+              >
+                <ChevronDownIcon aria-hidden="true" />
+              </TooltipTrigger>
+              <TooltipContent>{t('focus.rightPane.allTabs')}</TooltipContent>
+            </Tooltip>
+            <DropdownMenuContent align="end" sideOffset={6} className="w-max min-w-44 max-w-64">
+              <DropdownMenuGroup>
+                <DropdownMenuRadioGroup
+                  value={activeTabKey ?? ''}
+                  onValueChange={(value) => {
+                    const target = tabs.find((candidate) => candidate.key === value);
+                    if (target) selectRenderedTab(target);
+                  }}
+                >
+                  {tabs.map((item) => {
+                    const itemLabel = item.kind === 'changes'
+                      ? t('focus.rightPane.changesTab')
+                      : item.kind === 'launcher'
+                        ? t('focus.rightPane.launcherTab')
+                        : item.kind === 'file'
+                          ? item.tab.title
+                          : item.kind === 'terminal'
+                            ? item.session.title
+                            : t('focus.rightPane.terminalTab');
+                    const itemDirty = item.kind === 'file'
+                      && Boolean(editorDocuments[buildLocalDocumentKey(item.tab.path)]?.dirty);
+                    return (
+                      <DropdownMenuRadioItem
+                        key={item.key}
+                        value={item.key}
+                        closeOnClick
+                        className="py-1.5 pr-8 pl-2 text-xs leading-4"
+                      >
+                        <span className="min-w-0 truncate">{itemLabel}</span>
+                        {itemDirty && (
+                          <span
+                            aria-label={t('editor.unsavedIndicator')}
+                            className="ml-1 size-1.5 shrink-0 rounded-full bg-primary"
+                          />
+                        )}
+                      </DropdownMenuRadioItem>
+                    );
+                  })}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
 
         <Tooltip>
           <TooltipTrigger
