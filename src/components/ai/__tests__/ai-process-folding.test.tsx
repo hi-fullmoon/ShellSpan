@@ -8,6 +8,7 @@ import { conversationFoldRecording } from '@/tests/fixtures/conversation-fold-ru
 import { childFailureEvents } from '@/tests/fixtures/child-recovery-recording';
 import { inboxTimelineEvidence } from '@/tests/fixtures/agent-inbox-timeline';
 import { taskTokenBudgetEvidence } from '@/tests/fixtures/task-token-budget';
+import { sessionEvent } from '@/tests/fixtures/agent-session';
 import { initI18n } from '@/locales';
 import { useAppStore } from '@/stores/appStore';
 import type { AgentSessionEvent } from '@/types/agent-session';
@@ -224,4 +225,49 @@ it('computes eased single-boundary linear() timings in open and close directions
   } finally {
     mounted.cleanup();
   }
+});
+
+it('folds recovered output-limit partial text inside process and keeps the completed answer clean', async () => {
+  const events: AgentSessionEvent[] = [
+    sessionEvent(0, { turnId: 'turn-limit', type: 'turn/start' }),
+    sessionEvent(1, { turnId: 'turn-limit', stepId: 'step-1', type: 'step/start' }),
+    sessionEvent(2, { turnId: 'turn-limit', stepId: 'step-1', type: 'assistant/chunk',
+      data: { requestId: 'req-1', textDelta: 'Intermediate draft before limit' } }),
+    sessionEvent(3, { turnId: 'turn-limit', stepId: 'step-1', type: 'assistant/message',
+      data: { messageId: 'msg-1', content: [{ type: 'text', text: 'Intermediate draft before limit' }],
+        usage: {}, stopReason: 'length', interrupted: true } }),
+    sessionEvent(4, { turnId: 'turn-limit', stepId: 'step-1', type: 'step/end',
+      data: { reason: 'outputLimitContinuation' } }),
+    sessionEvent(5, { turnId: 'turn-limit', stepId: 'step-2', type: 'step/start' }),
+    sessionEvent(6, { turnId: 'turn-limit', stepId: 'step-2', type: 'assistant/chunk',
+      data: { requestId: 'req-2', textDelta: 'Final verified answer' } }),
+    sessionEvent(7, { turnId: 'turn-limit', stepId: 'step-2', type: 'assistant/message',
+      data: { messageId: 'msg-2', content: [{ type: 'text', text: 'Final verified answer' }],
+        usage: {}, stopReason: 'stop', interrupted: false } }),
+    sessionEvent(8, { turnId: 'turn-limit', type: 'turn/end', data: { reason: 'completed' } }),
+  ];
+
+  const { container } = render(conversation(events, 'completed'));
+  const trigger = container.querySelector<HTMLButtonElement>('.ai-turn-process-trigger')!;
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+  const finalAnswer = screen.getByText('Final verified answer');
+  expect(finalAnswer).toBeVisible();
+  expect(finalAnswer.closest('[data-ai-process-owner]')).toBeNull();
+  const topLevelAnswers = [...container.querySelectorAll<HTMLElement>('[data-ai-node-kind="assistantMessage"]')]
+    .filter(node => !node.closest('[data-ai-process-owner]'));
+  expect(topLevelAnswers).toHaveLength(1);
+  expect(topLevelAnswers[0].querySelector('.ai-assistant-stopped')).toBeNull();
+
+  const partial = screen.getByText('Intermediate draft before limit');
+  expect(partial.closest('[data-ai-process-owner]')).toBeInTheDocument();
+  expect(partial).not.toBeVisible();
+
+  fireEvent.click(trigger);
+  await waitFor(() => expect(partial).toBeVisible());
+  const rows = processRows(container, trigger);
+  const partialRow = partial.closest<HTMLElement>('[data-ai-process-owner]')!;
+  const retryRow = screen.getByText('Continuing in smaller steps (1/2)').closest<HTMLElement>('[data-ai-process-owner]')!;
+  expect(rows.indexOf(partialRow)).toBeGreaterThanOrEqual(0);
+  expect(rows.indexOf(partialRow)).toBeLessThan(rows.indexOf(retryRow));
 });

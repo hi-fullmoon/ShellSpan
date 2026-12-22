@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { projectAgentChatNodes } from '../conversation-projection';
+import { createAgentChatProjector, projectAgentChatNodes } from '../conversation-projection';
 import type { AiConversationNode } from '../conversation-node';
 import { sessionEvent } from '@/tests/fixtures/agent-session';
 import { agentSessionBaselineScenarios } from '@/tests/fixtures/agent-session-baseline';
@@ -75,7 +75,7 @@ describe('conversation terminal output state', () => {
     },
   );
 
-  it('keeps failed text visible and gives a retry in the same step its own answer', () => {
+  it('keeps unrecovered failed text at top level and moves superseded attempts into process on retry', () => {
     const failed = [
       ...streamingEvents,
       sessionEvent(streamingEvents.length, {
@@ -91,12 +91,22 @@ describe('conversation terminal output state', () => {
         },
       }),
     ];
-    const nodes = flatten(projectAgentChatNodes(failed));
+    const failedTopLevel = projectAgentChatNodes(failed);
+    const nodes = flatten(failedTopLevel);
 
     expect(nodes.some((node) => node.kind === 'reasoning')).toBe(false);
-    const partial = nodes.find(node => node.kind === 'assistantMessage');
+    const partial = failedTopLevel.find(node => node.kind === 'assistantMessage');
     expect(partial).toMatchObject({ state: 'failed', partialReason: 'requestFailed',
       blocks: [{ type: 'text', text: 'Partial response' }] });
+    const retrying = projectAgentChatNodes([...failed,
+      sessionEvent(failed.length, { ...scope, type: 'request/retry', data: {
+        requestId: 'request-02', previousRequestId: 'request-01', attempt: 2, reason: 'transport',
+      } }),
+    ]);
+    expect(retrying.filter(node => node.kind === 'assistantMessage')).toEqual([]);
+    const retryingProcess = retrying.find(node => node.kind === 'turnProcess');
+    expect(retryingProcess?.kind === 'turnProcess' ? retryingProcess.children.map(child => child.kind) : [])
+      .toEqual(['assistantMessage', 'retry']);
     const retried = projectAgentChatNodes([...failed,
       sessionEvent(failed.length, { ...scope, type: 'assistant/chunk',
         data: { requestId: 'request-02', textDelta: 'Retry response' } }),
@@ -106,17 +116,20 @@ describe('conversation terminal output state', () => {
       sessionEvent(failed.length + 2, { ...scope, type: 'turn/end', data: { reason: 'completed' } }),
     ]);
     expect(retried.filter(node => node.kind === 'assistantMessage')).toEqual([
-      partial,
       expect.objectContaining({ requestId: 'request-02', state: 'completed', hasTurnTail: true,
         blocks: [{ type: 'text', text: 'Retry response' }] }),
     ]);
+    expect(retried.find(node => node.kind === 'turnProcess')).toMatchObject({
+      hasFinalAnswer: true,
+      children: expect.arrayContaining([partial]),
+    });
     expect(retried.find(node => node.kind === 'turnTail')).toMatchObject({ summaryText: 'Retry response' });
   });
 
-  it('keeps the saved prefix visible through output limit continuation without copying it as final', () => {
+  it('moves output-limit prefix into process once continuation begins without copying it as final', () => {
     const next = { ...scope, stepId: 'step-02' };
     const seq = streamingEvents.length;
-    const events = [...streamingEvents,
+    const beforeContinuation = [...streamingEvents,
       sessionEvent(seq, { ...scope, type: 'request/failure', data: {
         requestId: 'request-01', attempt: 1, maxAttempts: 1, cumulativeDelayMs: 0,
         interrupted: true, failure: { kind: 'terminal', code: 'OUTPUT_LIMIT', message: 'Length limit' },
@@ -125,20 +138,144 @@ describe('conversation terminal output state', () => {
         messageId: 'limited-message', content: [{ type: 'text', text: 'Partial response' }],
         usage: {}, stopReason: 'length', interrupted: true,
       } }),
+    ];
+    const before = projectAgentChatNodes(streamingEvents).find(node => node.kind === 'assistantMessage');
+    expect(projectAgentChatNodes(beforeContinuation).filter(node => node.kind === 'assistantMessage')).toEqual([
+      expect.objectContaining({ key: before?.key, state: 'interrupted', partialReason: 'outputLimit' }),
+    ]);
+
+    const afterContinuation = [
+      ...beforeContinuation,
       sessionEvent(seq + 2, { ...scope, type: 'step/end', data: { reason: 'outputLimitContinuation' } }),
+    ];
+    const continuationNodes = projectAgentChatNodes(afterContinuation);
+    expect(continuationNodes.filter(node => node.kind === 'assistantMessage')).toEqual([]);
+    const continuationProcess = continuationNodes.find(node => node.kind === 'turnProcess');
+    expect(continuationProcess?.kind === 'turnProcess' ? continuationProcess.children.map(child => child.kind) : [])
+      .toEqual(['assistantMessage', 'retry']);
+
+    const events = [
+      ...afterContinuation,
       sessionEvent(seq + 3, { ...next, type: 'step/start' }),
       sessionEvent(seq + 4, { ...next, type: 'assistant/chunk',
         data: { requestId: 'request-02', textDelta: 'Continued response' } }),
     ];
-    const before = projectAgentChatNodes(streamingEvents).find(node => node.kind === 'assistantMessage');
-    expect(projectAgentChatNodes(events).filter(node => node.kind === 'assistantMessage')).toEqual([
-      expect.objectContaining({ key: before?.key, state: 'interrupted', partialReason: 'outputLimit' }),
+    const projected = projectAgentChatNodes(events);
+    expect(projected.filter(node => node.kind === 'assistantMessage')).toEqual([
       expect.objectContaining({ state: 'streaming', requestId: 'request-02' }),
     ]);
+    expect(projected.find(node => node.kind === 'turnProcess')).toMatchObject({
+      children: expect.arrayContaining([
+        expect.objectContaining({ key: before?.key, state: 'interrupted', partialReason: 'outputLimit' }),
+        expect.objectContaining({ kind: 'retry', reason: 'outputLimitContinuation', attempt: 1 }),
+      ]),
+    });
     const stopped = projectAgentChatNodes([...events,
       sessionEvent(seq + 5, { ...next, type: 'turn/end', data: { reason: 'cancelled' } }),
     ]);
+    expect(stopped.filter(node => node.kind === 'assistantMessage')).toEqual([
+      expect.objectContaining({ state: 'cancelled', requestId: 'request-02', partialReason: 'interrupted' }),
+    ]);
     expect(stopped.find(node => node.kind === 'turnTail')).toMatchObject({ summaryText: undefined });
+  });
+
+  it('keeps recovered multi-step output-limit partials in chronological process order when a final answer completes', () => {
+    const events: AgentSessionEvent[] = [
+      sessionEvent(0, { turnId: 'turn-recover', type: 'turn/start' }),
+      sessionEvent(1, { turnId: 'turn-recover', stepId: 'step-1', type: 'step/start' }),
+      sessionEvent(2, { turnId: 'turn-recover', stepId: 'step-1', type: 'assistant/chunk',
+        data: { requestId: 'req-1', textDelta: 'First draft before limit' } }),
+      sessionEvent(3, { turnId: 'turn-recover', stepId: 'step-1', type: 'assistant/message',
+        data: { messageId: 'msg-1', content: [{ type: 'text', text: 'First draft before limit' }],
+          usage: {}, stopReason: 'length', interrupted: true } }),
+      sessionEvent(4, { turnId: 'turn-recover', stepId: 'step-1', type: 'step/end',
+        data: { reason: 'outputLimitContinuation' } }),
+      sessionEvent(5, { turnId: 'turn-recover', stepId: 'step-2', type: 'step/start' }),
+      sessionEvent(6, { turnId: 'turn-recover', stepId: 'step-2', type: 'assistant/chunk',
+        data: { requestId: 'req-2', textDelta: 'Second draft before limit' } }),
+      sessionEvent(7, { turnId: 'turn-recover', stepId: 'step-2', type: 'assistant/message',
+        data: { messageId: 'msg-2', content: [{ type: 'text', text: 'Second draft before limit' }],
+          usage: {}, stopReason: 'length', interrupted: true } }),
+      sessionEvent(8, { turnId: 'turn-recover', stepId: 'step-2', type: 'step/end',
+        data: { reason: 'outputLimitContinuation' } }),
+      sessionEvent(9, { turnId: 'turn-recover', stepId: 'step-3', type: 'step/start' }),
+      sessionEvent(10, { turnId: 'turn-recover', stepId: 'step-3', type: 'assistant/chunk',
+        data: { requestId: 'req-3', textDelta: 'Final verified answer' } }),
+      sessionEvent(11, { turnId: 'turn-recover', stepId: 'step-3', type: 'assistant/message',
+        data: { messageId: 'msg-3', content: [{ type: 'text', text: 'Final verified answer' }],
+          usage: {}, stopReason: 'stop', interrupted: false } }),
+      sessionEvent(12, { turnId: 'turn-recover', type: 'turn/end', data: { reason: 'completed' } }),
+    ];
+
+    const project = createAgentChatProjector();
+    for (let length = 1; length <= events.length; length += 1) {
+      const prefix = events.slice(0, length);
+      expect(project(prefix)).toEqual(projectAgentChatNodes(prefix));
+    }
+
+    const nodes = projectAgentChatNodes(events);
+    expect(nodes.filter(node => node.kind === 'assistantMessage')).toEqual([
+      expect.objectContaining({
+        stepId: 'step-3',
+        state: 'completed',
+        hasTurnTail: true,
+        blocks: [{ type: 'text', text: 'Final verified answer' }],
+      }),
+    ]);
+    const process = nodes.find(node => node.kind === 'turnProcess');
+    expect(process).toMatchObject({ status: 'completed', hasFinalAnswer: true });
+    expect(process?.kind === 'turnProcess' ? process.children.map(child => (
+      child.kind === 'assistantMessage' ? `${child.kind}:${child.stepId}:${child.partialReason}`
+        : child.kind === 'retry' ? `${child.kind}:${child.attempt}` : child.kind
+    )) : []).toEqual([
+      'assistantMessage:step-1:outputLimit',
+      'retry:1',
+      'assistantMessage:step-2:outputLimit',
+      'retry:2',
+    ]);
+    expect(nodes.find(node => node.kind === 'turnTail')).toMatchObject({ summaryText: 'Final verified answer' });
+  });
+
+  it('keeps the final unrecovered output-limit partial at top level after continuations are exhausted', () => {
+    const events: AgentSessionEvent[] = [
+      sessionEvent(0, { turnId: 'turn-exhausted', type: 'turn/start' }),
+      sessionEvent(1, { turnId: 'turn-exhausted', stepId: 'step-1', type: 'step/start' }),
+      sessionEvent(2, { turnId: 'turn-exhausted', stepId: 'step-1', type: 'assistant/message',
+        data: { messageId: 'msg-1', content: [{ type: 'text', text: 'Attempt 1 partial' }],
+          usage: {}, stopReason: 'length', interrupted: true } }),
+      sessionEvent(3, { turnId: 'turn-exhausted', stepId: 'step-1', type: 'step/end',
+        data: { reason: 'outputLimitContinuation' } }),
+      sessionEvent(4, { turnId: 'turn-exhausted', stepId: 'step-2', type: 'step/start' }),
+      sessionEvent(5, { turnId: 'turn-exhausted', stepId: 'step-2', type: 'assistant/message',
+        data: { messageId: 'msg-2', content: [{ type: 'text', text: 'Attempt 2 partial' }],
+          usage: {}, stopReason: 'length', interrupted: true } }),
+      sessionEvent(6, { turnId: 'turn-exhausted', stepId: 'step-2', type: 'step/end',
+        data: { reason: 'outputLimitContinuation' } }),
+      sessionEvent(7, { turnId: 'turn-exhausted', stepId: 'step-3', type: 'step/start' }),
+      sessionEvent(8, { turnId: 'turn-exhausted', stepId: 'step-3', type: 'assistant/message',
+        data: { messageId: 'msg-3', content: [{ type: 'text', text: 'Attempt 3 partial' }],
+          usage: {}, stopReason: 'length', interrupted: true } }),
+      sessionEvent(9, { turnId: 'turn-exhausted', stepId: 'step-3', type: 'step/end',
+        data: { reason: 'outputLimit' } }),
+      sessionEvent(10, { turnId: 'turn-exhausted', type: 'turn/end',
+        data: { reason: 'outputLimit: AI provider repeatedly reached its output token limit' } }),
+    ];
+
+    const nodes = projectAgentChatNodes(events);
+    expect(nodes.filter(node => node.kind === 'assistantMessage')).toEqual([
+      expect.objectContaining({
+        stepId: 'step-3',
+        state: 'interrupted',
+        partialReason: 'outputLimit',
+        blocks: [{ type: 'text', text: 'Attempt 3 partial' }],
+      }),
+    ]);
+    const process = nodes.find(node => node.kind === 'turnProcess');
+    expect(process).toMatchObject({ status: 'failed', hasFinalAnswer: false });
+    expect(process?.kind === 'turnProcess'
+      ? process.children.filter(child => child.kind === 'assistantMessage').map(child => child.stepId)
+      : []).toEqual(['step-1', 'step-2']);
+    expect(nodes.find(node => node.kind === 'turnTail')).toMatchObject({ summaryText: undefined });
   });
 
   it('settles only the ending step and preserves the next step as streaming', () => {

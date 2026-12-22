@@ -17,16 +17,19 @@ const events: AgentSessionEvent[] = [
 ];
 
 describe('failed request projections', () => {
-  it('preserves failed text separately from the next streaming answer', () => {
+  it('moves failed text into process once the retry streams a clean answer', () => {
     expect(JSON.stringify(projectAgentChatNodes(events.slice(0, 2)))).toContain('discard text');
     const failed = projectAgentChatNodes(events.slice(0, 3)).find(node => node.kind === 'assistantMessage');
     expect(failed).toMatchObject({ state: 'failed', blocks: [{ type: 'text', text: 'discard text' }] });
     for (const end of [6, 7]) {
       const nodes = projectAgentChatNodes(events.slice(0, end));
       expect(nodes.filter(node => node.kind === 'assistantMessage')).toEqual([
-        failed, expect.objectContaining({ requestId: 'success',
+        expect.objectContaining({ requestId: 'success',
           blocks: expect.arrayContaining([{ type: 'text', text: 'clean text' }]) }),
       ]);
+      expect(nodes.find(node => node.kind === 'turnProcess')).toMatchObject({
+        children: expect.arrayContaining([failed, expect.objectContaining({ kind: 'retry', requestId: 'success' })]),
+      });
       expect(JSON.stringify(nodes)).not.toContain('discard reasoning');
     }
   });

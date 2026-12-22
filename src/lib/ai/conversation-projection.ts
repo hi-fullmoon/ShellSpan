@@ -1512,16 +1512,35 @@ function createChatProjection() {
       const latestStepId = steps[steps.length - 1] ?? null;
       const candidate = assistants[assistants.length - 1];
       const latestRequestId = latestStepId ? activeRequestByStep.get(latestStepId) : undefined;
-      const closing = candidate
-        && candidate.partialReason === undefined
+      const isCandidateLatest = Boolean(
+        candidate
         && candidate.stepId === latestStepId
-        && (!latestRequestId || candidate.requestId === latestRequestId)
+        && (!latestRequestId || candidate.requestId === latestRequestId),
+      );
+      const closing = candidate
+        && isCandidateLatest
+        && candidate.partialReason === undefined
         && !requestsWithToolCalls.has(candidate.requestId ?? '')
         && textContent(candidate.blocks).trim() !== ''
         && !hasToolCall(candidate.blocks)
         ? candidate : undefined;
-      const outputs = assistants.filter(assistant => assistant.key === closing?.key
-        || (assistant.partialReason !== undefined && textContent(assistant.blocks).trim() !== ''));
+      const hasRecoveryForCandidate = Boolean(
+        candidate
+        && candidate.partialReason !== undefined
+        && [...turn.children.values()].some((child) => child.kind === 'retry' && (
+          (child.reason === 'outputLimitContinuation'
+            && child.stepId !== null
+            && child.stepId === candidate.stepId)
+          || (child.previousRequestId !== null && child.previousRequestId === candidate.requestId)
+        )),
+      );
+      const trailingPartial = candidate
+        && isCandidateLatest
+        && candidate.partialReason !== undefined
+        && !hasRecoveryForCandidate
+        && textContent(candidate.blocks).trim() !== ''
+        ? candidate : undefined;
+      const outputs = closing ? [closing] : trailingPartial ? [trailingPartial] : [];
       const outputKeys = new Set(outputs.map(assistant => assistant.key));
       const questionCallIds = new Set(
         [...turn.children.values()].flatMap((child) =>

@@ -1027,6 +1027,7 @@ export function AiWorkspaceRoot({
           : null;
       }
       if (node.kind === 'turnProcess') {
+        if (node.status === 'completed') return null;
         for (let childIndex = node.children.length - 1; childIndex >= 0; childIndex -= 1) {
           const child = node.children[childIndex];
           if (child.kind === 'assistantMessage') {
