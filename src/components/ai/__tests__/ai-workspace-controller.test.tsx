@@ -2144,7 +2144,7 @@ describe('AiWorkspaceController', () => {
       act(() => useTerminalStore.getState().setIntegrationState({
         ...integration, integrationStateRevision: 1, state: 'unavailable', promptReady: false,
       }));
-      expect(screen.getByText(/^You can’t send messages in Focus right now/)).toBeVisible();
+      expect(screen.getByText(t('focus.terminalCommandsUnavailable'))).toBeVisible();
       expect(send).toBeDisabled();
       fireEvent.click(send);
       fireEvent.keyDown(editor, { key: 'Enter' });

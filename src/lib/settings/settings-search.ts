@@ -81,7 +81,7 @@ const SHORTCUT_ACTION_ENTRIES: readonly {
   { action: 'openShortcuts', groupTitleKey: 'settings.shortcuts.groupApp', titleKey: 'settings.shortcuts.openShortcuts', aliases: ['shortcuts', 'keybindings', 'hotkeys', '快捷键'] },
   { action: 'openCommandPalette', groupTitleKey: 'settings.shortcuts.groupApp', titleKey: 'settings.shortcuts.openCommandPalette', aliases: ['command palette', 'quick open', '命令面板'] },
   { action: 'toggleAiPanel', groupTitleKey: 'settings.shortcuts.groupApp', titleKey: 'settings.shortcuts.toggleAiPanel', aliases: ['ai', 'assistant', 'sidebar', 'AI 面板'] },
-  { action: 'toggleFocusMode', groupTitleKey: 'settings.shortcuts.groupApp', titleKey: 'settings.shortcuts.toggleFocusMode', aliases: ['focus', 'zen', '专注模式'] },
+  { action: 'toggleFocusMode', groupTitleKey: 'settings.shortcuts.groupApp', titleKey: 'settings.shortcuts.toggleFocusMode', aliases: ['agent', 'agent workspace', 'Agent 工作区', 'focus', 'zen', '专注模式'] },
 
   { action: 'newTerminalTab', groupTitleKey: 'settings.shortcuts.groupTerminal', titleKey: 'settings.shortcuts.newTerminalTab', aliases: ['new tab', '新建终端'] },
   { action: 'closeTerminalTab', groupTitleKey: 'settings.shortcuts.groupTerminal', titleKey: 'settings.shortcuts.closeTerminalTab', aliases: ['close tab', '关闭终端'] },
@@ -139,7 +139,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     groupTitleKey: 'settings.general.appBehavior',
     titleKey: 'settings.general.showFocusMode',
     descriptionKey: 'settings.general.showFocusModeDescription',
-    aliases: ['focus', 'zen', 'mode', '专注模式', '沉浸'],
+    aliases: ['agent', 'agent workspace', 'Agent 工作区', 'focus', 'zen', 'mode', '专注模式', '沉浸'],
   },
   {
     id: 'general-confirm-before-exit',

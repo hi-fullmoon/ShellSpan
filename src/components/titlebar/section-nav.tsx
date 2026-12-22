@@ -1,5 +1,5 @@
 import React from 'react';
-import { FocusIcon, FolderIcon, LayoutDashboardIcon, SquareTerminalIcon, type LucideIcon } from 'lucide-react';
+import { FolderIcon, LayoutDashboardIcon, SparklesIcon, SquareTerminalIcon, type LucideIcon } from 'lucide-react';
 import { useFocusStore } from '@/stores/focusStore';
 import { cn } from '@/lib/utils';
 import { useAppStore } from '@/stores/appStore';
@@ -55,7 +55,7 @@ const NavItem: React.FC<NavItemProps> = ({ section, label, icon: Icon }) => {
         className={cn(
           'text-center after:invisible after:block after:h-0 after:overflow-hidden after:font-medium after:content-[attr(data-label)]',
           // The normal line box centers the visible glyphs on macOS and Windows.
-          trimLabel && (locale === 'zh-CN' && section !== 'sftp'
+          trimLabel && (locale === 'zh-CN' && section !== 'sftp' && section !== 'focus'
             ? 'relative -top-px [text-box:trim-both_text_alphabetic]'
             : '[text-box:trim-both_cap_alphabetic]'),
         )}
@@ -75,7 +75,7 @@ export const SectionNav: React.FC = () => {
       <NavItem section="workbench" label={t('section.workbench')} icon={LayoutDashboardIcon} />
       <NavItem section="terminal" label={t('section.terminal')} icon={SquareTerminalIcon} />
       <NavItem section="sftp" label={t('section.sftp')} icon={FolderIcon} />
-      {showFocusMode && <NavItem section="focus" label={t('section.focus')} icon={FocusIcon} />}
+      {showFocusMode && <NavItem section="focus" label={t('section.focus')} icon={SparklesIcon} />}
     </nav>
   );
 };

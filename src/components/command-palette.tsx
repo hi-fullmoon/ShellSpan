@@ -273,7 +273,7 @@ export function buildCommandPaletteItems({
       id: 'ai-toggle-focus',
       group: 'navigation',
       label: label(focusEnabled ? 'commandPalette.action.exitFocusMode' : 'commandPalette.action.enterFocusMode'),
-      keywords: 'ai agent focus mode fullscreen workspace 聚焦 模式 专注',
+      keywords: 'ai agent workspace focus mode fullscreen 工作区 聚焦 模式 专注',
       icon: SparklesIcon,
       run: () => {
         if (toggleFocusMode) {
