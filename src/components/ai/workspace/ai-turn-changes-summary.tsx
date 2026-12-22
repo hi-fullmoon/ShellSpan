@@ -623,6 +623,7 @@ export const TurnReviewFileSection = memo(function TurnReviewFileSection({
             variant="ghost"
             size="icon-xs"
             className="mr-1 shrink-0 text-muted-foreground hover:text-foreground"
+            data-turn-changes-action="preview"
             data-testid="turn-changes-file-preview"
             aria-label={t('focus.filePreview.openPreview')}
             onClick={() => onPreviewFile(file.path)}
@@ -644,6 +645,7 @@ export const TurnReviewFileSection = memo(function TurnReviewFileSection({
             variant="ghost"
             size="icon-xs"
             className="mr-1 shrink-0 text-muted-foreground hover:text-foreground"
+            data-turn-changes-action="rollback"
             data-testid="turn-changes-file-rollback"
             aria-label={t('ai.workspace.turnChanges.rollbackFileAria', { path: file.path })}
             onClick={() => onRollbackFile(file.path)}
@@ -832,6 +834,7 @@ export function TurnReviewFileJumpMenu({
                   variant="ghost"
                   size="icon-xs"
                   aria-label={t('ai.workspace.turnChanges.jumpToFile')}
+                  data-turn-changes-action="jump"
                   data-testid="turn-changes-jump-trigger"
                 />
               ) : buttonSize === 'sm' ? (
@@ -840,12 +843,14 @@ export function TurnReviewFileJumpMenu({
                   variant="ghost"
                   size="icon-sm"
                   aria-label={t('ai.workspace.turnChanges.jumpToFile')}
+                  data-turn-changes-action="jump"
                   data-testid="turn-changes-jump-trigger"
                 />
               ) : (
                 <AiHeaderIconButton
                   type="button"
                   aria-label={t('ai.workspace.turnChanges.jumpToFile')}
+                  data-turn-changes-action="jump"
                   data-testid="turn-changes-jump-trigger"
                 />
               )}
