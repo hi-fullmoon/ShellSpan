@@ -6,17 +6,22 @@ use crate::directory_request_registry::{
     ensure_directory_request_current, with_connection_lock_if_current,
 };
 use crate::identity_cache::RemoteIdentityCache;
+use crate::local_fs::{
+    analyze_editable_utf8_bytes, compute_sha256_hex, encode_editable_text_bytes,
+    EDIT_REMOTE_FILE_SIZE_LIMIT,
+};
 use crate::models::{
     CopyRemotePathRequest, CopyRemoteToRemoteRequest, CreateRemoteEntryKind,
     CreateRemoteEntryRequest, DeleteProgressTracker, DeleteRemotePathRequest,
-    DownloadProgressTracker, DownloadRemotePathsRequest, DownloadScanStats, OpenRemoteFileRequest,
-    ReadRemoteFileRequest, ReadRemoteFileResponse, RemoteConnectionRequest,
-    RemoteCopyProgressTracker, RemoteCopyScanStats, RemoteDirectoryListing, RemoteDirectoryRequest,
-    RemoteEntryOwners, RemoteEntryOwnersRequest, RemoteFileEntry, RemoteFileKind, RemoteFsError,
-    RenameRemotePathRequest, TransferBatchResult, TransferEventEmitter, TransferItemResult,
-    TransferItemStatus, TransferProgressPhase, UpdateRemotePermissionsRequest,
-    UploadConflictPolicy, UploadLocalPathsRequest, UploadProgressTracker, UploadScanStats,
-    REMOTE_FILE_READ_CANCELLED_MESSAGE,
+    DownloadProgressTracker, DownloadRemotePathsRequest, DownloadScanStats, FileEditReadOnlyReason,
+    OpenRemoteFileRequest, ReadEditableFileResponse, ReadRemoteFileRequest, ReadRemoteFileResponse,
+    RemoteConnectionRequest, RemoteCopyProgressTracker, RemoteCopyScanStats,
+    RemoteDirectoryListing, RemoteDirectoryRequest, RemoteEntryOwners, RemoteEntryOwnersRequest,
+    RemoteFileEntry, RemoteFileKind, RemoteFsError, RenameRemotePathRequest, TextLineEnding,
+    TransferBatchResult, TransferEventEmitter, TransferItemResult, TransferItemStatus,
+    TransferProgressPhase, UpdateRemotePermissionsRequest, UploadConflictPolicy,
+    UploadLocalPathsRequest, UploadProgressTracker, UploadScanStats, WriteFileResponse,
+    WriteRemoteFileRequest, REMOTE_FILE_READ_CANCELLED_MESSAGE,
 };
 use crate::portable_local_path;
 use crate::posix_join;
@@ -3946,6 +3951,318 @@ fn read_remote_file_inner(
         is_text,
         content_encoding,
         truncated,
+    })
+}
+
+pub(crate) fn read_remote_file_for_edit_blocking(
+    request: ReadRemoteFileRequest,
+    _pool: Option<&SftpPool>,
+    known_hosts: Option<&Path>,
+    cancel_flag: Arc<AtomicBool>,
+) -> Result<ReadEditableFileResponse, RemoteFsError> {
+    read_remote_file_for_edit_inner(request, known_hosts, &cancel_flag)
+}
+
+fn read_remote_file_for_edit_inner(
+    request: ReadRemoteFileRequest,
+    known_hosts: Option<&Path>,
+    cancel_flag: &AtomicBool,
+) -> Result<ReadEditableFileResponse, RemoteFsError> {
+    ensure_remote_file_read_not_cancelled(cancel_flag)?;
+    let connected =
+        connect_sftp_with_abort(&request.connection, None, known_hosts, Some(cancel_flag))?;
+    ensure_remote_file_read_not_cancelled(cancel_flag)?;
+    let connected = connected
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let remote_path = Path::new(&request.path);
+
+    ensure_remote_file_read_not_cancelled(cancel_flag)?;
+    let target_stat = connected
+        .sftp
+        .stat(remote_path)
+        .map_err(|error| RemoteFsError::Other {
+            message: format!("failed to inspect remote file: {error}"),
+        })?;
+    ensure_remote_file_read_not_cancelled(cancel_flag)?;
+
+    match kind_from_permissions(target_stat.perm) {
+        RemoteFileKind::Directory => {
+            return Err(RemoteFsError::Other {
+                message: "cannot edit a directory".to_string(),
+            });
+        }
+        RemoteFileKind::File => {}
+        _ => {
+            return Err(RemoteFsError::Other {
+                message: "cannot edit a special remote file".to_string(),
+            });
+        }
+    }
+
+    let file_name = remote_path
+        .file_name()
+        .map(|value| value.to_string_lossy().to_string())
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "remote-file".to_string());
+    let size = target_stat.size.unwrap_or(0);
+    let modified_ms = target_stat
+        .mtime
+        .map(|seconds| seconds.saturating_mul(1000));
+
+    let exceeds_edit_limit = size > EDIT_REMOTE_FILE_SIZE_LIMIT;
+    let read_limit = if exceeds_edit_limit {
+        PREVIEW_TEXT_PREFIX_SIZE_LIMIT
+    } else {
+        EDIT_REMOTE_FILE_SIZE_LIMIT
+    };
+
+    ensure_remote_file_read_not_cancelled(cancel_flag)?;
+    let mut remote_file =
+        connected
+            .sftp
+            .open(remote_path)
+            .map_err(|error| RemoteFsError::Other {
+                message: format!("failed to open remote file: {error}"),
+            })?;
+    let mut buffer = Vec::with_capacity((size.min(read_limit) + 1) as usize);
+    copy_remote_file_read_with_cancellation(
+        &mut remote_file,
+        &mut buffer,
+        Some(read_limit + 1),
+        cancel_flag,
+    )
+    .map_err(|error| {
+        map_remote_file_read_io_error(error, cancel_flag, "failed to read remote file")
+    })?;
+    ensure_remote_file_read_not_cancelled(cancel_flag)?;
+
+    if exceeds_edit_limit || buffer.len() as u64 > EDIT_REMOTE_FILE_SIZE_LIMIT {
+        if buffer.len() as u64 > PREVIEW_TEXT_PREFIX_SIZE_LIMIT {
+            buffer.truncate(PREVIEW_TEXT_PREFIX_SIZE_LIMIT as usize);
+        }
+        let decoded_text = decode_file_preview_text(&file_name, &buffer, true);
+        let (content, is_text, content_encoding) = match decoded_text {
+            Some(text) => (text, true, "utf8".to_string()),
+            None => (
+                base64::engine::general_purpose::STANDARD.encode(&buffer),
+                false,
+                "base64".to_string(),
+            ),
+        };
+        return Ok(ReadEditableFileResponse {
+            path: request.path,
+            name: file_name,
+            content,
+            size: size.max(EDIT_REMOTE_FILE_SIZE_LIMIT + 1),
+            is_text,
+            content_encoding,
+            truncated: true,
+            editable: false,
+            large_file_mode: true,
+            read_only_reason: Some(FileEditReadOnlyReason::TooLarge),
+            line_ending: TextLineEnding::Lf,
+            has_bom: false,
+            sha256: None,
+            modified_ms,
+        });
+    }
+
+    match analyze_editable_utf8_bytes(&buffer) {
+        Ok(analyzed) => Ok(ReadEditableFileResponse {
+            path: request.path,
+            name: file_name,
+            content: analyzed.content,
+            size: buffer.len() as u64,
+            is_text: true,
+            content_encoding: "utf8".to_string(),
+            truncated: false,
+            editable: true,
+            large_file_mode: analyzed.large_file_mode,
+            read_only_reason: None,
+            line_ending: analyzed.line_ending,
+            has_bom: analyzed.has_bom,
+            sha256: Some(analyzed.sha256),
+            modified_ms,
+        }),
+        Err(reason) => {
+            let preview_slice = if buffer.len() as u64 > PREVIEW_TEXT_PREFIX_SIZE_LIMIT {
+                &buffer[..PREVIEW_TEXT_PREFIX_SIZE_LIMIT as usize]
+            } else {
+                &buffer[..]
+            };
+            let truncated = buffer.len() as u64 > PREVIEW_TEXT_PREFIX_SIZE_LIMIT;
+            let decoded_text = decode_file_preview_text(&file_name, preview_slice, truncated);
+            let (content, is_text, content_encoding) = match decoded_text {
+                Some(text) => (text, true, "utf8".to_string()),
+                None => (
+                    base64::engine::general_purpose::STANDARD.encode(preview_slice),
+                    false,
+                    "base64".to_string(),
+                ),
+            };
+            Ok(ReadEditableFileResponse {
+                path: request.path,
+                name: file_name,
+                content,
+                size: buffer.len() as u64,
+                is_text,
+                content_encoding,
+                truncated,
+                editable: false,
+                large_file_mode: false,
+                read_only_reason: Some(reason),
+                line_ending: TextLineEnding::Lf,
+                has_bom: false,
+                sha256: None,
+                modified_ms,
+            })
+        }
+    }
+}
+
+pub(crate) fn write_remote_file_blocking(
+    request: WriteRemoteFileRequest,
+    pool: Option<&SftpPool>,
+    known_hosts: Option<&Path>,
+    cancel_flag: Arc<AtomicBool>,
+) -> Result<WriteFileResponse, RemoteFsError> {
+    let connection = request.connection.clone();
+    let result = write_remote_file_inner(request, pool, known_hosts, &cancel_flag);
+    if let Err(ref error) = result {
+        if let Some(pool) = pool {
+            if is_connection_error(error) {
+                pool.invalidate(&connection);
+            }
+        }
+    }
+    result
+}
+
+fn write_remote_file_inner(
+    request: WriteRemoteFileRequest,
+    pool: Option<&SftpPool>,
+    known_hosts: Option<&Path>,
+    cancel_flag: &AtomicBool,
+) -> Result<WriteFileResponse, RemoteFsError> {
+    if request.path.trim().is_empty() {
+        return Err(RemoteFsError::Other {
+            message: "remote file path cannot be empty".to_string(),
+        });
+    }
+    ensure_remote_file_read_not_cancelled(cancel_flag)?;
+    let connected =
+        connect_sftp_with_abort(&request.connection, pool, known_hosts, Some(cancel_flag))?;
+    ensure_remote_file_read_not_cancelled(cancel_flag)?;
+    let connected = connected
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let remote_path = Path::new(&request.path);
+
+    let existing_stat = match connected.sftp.stat(remote_path) {
+        Ok(stat) => match kind_from_permissions(stat.perm) {
+            RemoteFileKind::Directory => {
+                return Err(RemoteFsError::Other {
+                    message: "cannot write to a remote directory".to_string(),
+                });
+            }
+            RemoteFileKind::File => Some(stat),
+            _ => {
+                return Err(RemoteFsError::Other {
+                    message: "cannot write to a special remote file".to_string(),
+                });
+            }
+        },
+        Err(_) => None,
+    };
+
+    if !request.force {
+        if let Some(expected_sha256) = request.expected_sha256.as_deref() {
+            if let Some(stat) = existing_stat.as_ref() {
+                ensure_remote_file_read_not_cancelled(cancel_flag)?;
+                let mut existing_file =
+                    connected
+                        .sftp
+                        .open(remote_path)
+                        .map_err(|error| RemoteFsError::Other {
+                            message: format!(
+                                "failed to open remote file for conflict check: {error}"
+                            ),
+                        })?;
+                let mut existing_bytes = Vec::new();
+                copy_remote_file_read_with_cancellation(
+                    &mut existing_file,
+                    &mut existing_bytes,
+                    Some(EDIT_REMOTE_FILE_SIZE_LIMIT + 1),
+                    cancel_flag,
+                )
+                .map_err(|error| {
+                    map_remote_file_read_io_error(
+                        error,
+                        cancel_flag,
+                        "failed to read remote file for conflict check",
+                    )
+                })?;
+                let current_sha256 = compute_sha256_hex(&existing_bytes);
+                if current_sha256 != expected_sha256 {
+                    return Ok(WriteFileResponse {
+                        status: "conflict".to_string(),
+                        path: request.path,
+                        size: existing_bytes.len() as u64,
+                        sha256: current_sha256,
+                        modified_ms: stat.mtime.map(|seconds| seconds.saturating_mul(1000)),
+                    });
+                }
+            }
+        }
+    }
+
+    let encoded =
+        encode_editable_text_bytes(&request.content, request.line_ending, request.has_bom);
+    let new_sha256 = compute_sha256_hex(&encoded);
+
+    ensure_remote_file_read_not_cancelled(cancel_flag)?;
+    let mode = existing_stat
+        .as_ref()
+        .and_then(|stat| stat.perm)
+        .map(|perm| (perm & 0o7777) as i32)
+        .unwrap_or(0o644);
+    let mut remote_file = connected
+        .sftp
+        .open_mode(
+            remote_path,
+            OpenFlags::WRITE | OpenFlags::TRUNCATE | OpenFlags::CREATE,
+            mode,
+            OpenType::File,
+        )
+        .map_err(|error| RemoteFsError::Other {
+            message: format!("failed to open remote file for writing: {error}"),
+        })?;
+
+    for chunk in encoded.chunks(64 * 1024) {
+        ensure_remote_file_read_not_cancelled(cancel_flag)?;
+        remote_file.write_all(chunk).map_err(|error| {
+            map_remote_file_read_io_error(error, cancel_flag, "failed to write remote file")
+        })?;
+    }
+    remote_file.flush().map_err(|error| {
+        map_remote_file_read_io_error(error, cancel_flag, "failed to flush remote file")
+    })?;
+    drop(remote_file);
+
+    let updated_modified_ms = connected
+        .sftp
+        .stat(remote_path)
+        .ok()
+        .and_then(|stat| stat.mtime)
+        .map(|seconds| seconds.saturating_mul(1000));
+
+    Ok(WriteFileResponse {
+        status: "saved".to_string(),
+        path: request.path,
+        size: encoded.len() as u64,
+        sha256: new_sha256,
+        modified_ms: updated_modified_ms,
     })
 }
 

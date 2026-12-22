@@ -5,6 +5,10 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { FOCUS_CHANGES_TAB_ID, useFocusStore } from '@/stores/focusStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { TerminalTabBar } from '@/components/terminal/terminal-tab-bar';
+import {
+  buildLocalDocumentKey,
+  useCodeEditorDocumentStore,
+} from '@/stores/codeEditorDocumentStore';
 import { FocusTerminalHeader } from '../focus-terminal-header';
 
 beforeAll(async () => {
@@ -72,16 +76,18 @@ describe('FocusTerminalHeader', () => {
     const prodTab = screen.getByRole('tab', { name: 'prod-1' });
     const zshTab = screen.getByRole('tab', { name: 'zsh' });
     const header = document.querySelector('[data-slot="focus-terminal-header"]');
-    expect(header).toHaveClass('px-1');
+    expect(header).toHaveClass('px-2', 'border-b', 'border-app-border/50', 'bg-card');
     const prodTabItem = prodTab.closest('[data-slot="focus-right-tab-item"]');
     const zshTabItem = zshTab.closest('[data-slot="focus-right-tab-item"]');
     const addButton = screen.getByRole('button', { name: t('focus.rightPane.addTab') });
     expect(prodTab).toHaveAttribute('aria-selected', 'true');
     expect(zshTab).toHaveAttribute('aria-selected', 'false');
+    expect(prodTab).toHaveClass('pl-2.5', 'pr-6');
     expect(prodTabItem).toHaveClass('bg-app-tab-active', 'text-app-tab-accent');
     expect(zshTabItem).toHaveClass('text-muted-foreground');
     expect(zshTabItem).not.toHaveClass('bg-app-tab-active');
-    expect(addButton).toHaveClass('size-6', '[&_svg]:size-3', 'text-muted-foreground', 'hover:text-foreground');
+    expect(addButton).toHaveClass('size-7', '[&_svg]:size-3.5', 'text-muted-foreground', 'hover:text-foreground');
+    expect(document.querySelector('[data-slot="focus-controls"]')).toHaveClass('gap-1');
     expect(screen.queryByText('Agent 目标')).toBeNull();
     expect(screen.queryByRole('button', { name: '设为 Agent 目标' })).toBeNull();
 
@@ -399,5 +405,64 @@ describe('FocusTerminalHeader', () => {
     // Even if rightPaneTab momentarily has no matching active tab, the first tab remains reachable via Tab.
     const firstTab = screen.getByRole('tab', { name: t('focus.rightPane.changesTab') });
     expect(firstTab).toHaveAttribute('tabindex', '0');
+  });
+
+  it('shows dirty dot on modified file tabs and confirms before closing dirty tabs', async () => {
+    useFocusStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'project',
+      terminalOpen: true,
+      rightPaneTab: 'file',
+      rightPaneTabByLane: { project: 'file', terminal: 'terminal' },
+      companionTabs: [
+        { id: FOCUS_CHANGES_TAB_ID, kind: 'changes' },
+        { id: 'file:/repo/dirty.ts', kind: 'file', path: '/repo/dirty.ts', title: 'dirty.ts' },
+      ],
+      activeCompanionTabId: 'file:/repo/dirty.ts',
+      rightPaneTabOrder: [FOCUS_CHANGES_TAB_ID, 'file:/repo/dirty.ts'],
+    });
+
+    const docKey = buildLocalDocumentKey('/repo/dirty.ts');
+    useCodeEditorDocumentStore.getState().openOrSyncDocument(docKey, {
+      path: '/repo/dirty.ts',
+      name: 'dirty.ts',
+      content: 'const a = 1;',
+      size: 12,
+      isText: true,
+      contentEncoding: 'utf8',
+      truncated: false,
+      editable: true,
+      largeFileMode: false,
+      readOnlyReason: null,
+      lineEnding: 'lf',
+      hasBom: false,
+      sha256: 'hash-1',
+      modifiedMs: 1000,
+    });
+    useCodeEditorDocumentStore.getState().updateDraft(docKey, 'const a = 2;');
+
+    try {
+      render(
+        <TooltipProvider>
+          <FocusTerminalHeader />
+        </TooltipProvider>,
+      );
+
+      expect(document.querySelector('[data-slot="focus-right-tab-dirty"]')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: t('focus.rightPane.closeTab', { title: 'dirty.ts' }) }));
+      await screen.findByText(t('editor.unsavedDialog.title'));
+
+      // Tab stays open until user confirms.
+      expect(useFocusStore.getState().companionTabs.some((tab) => tab.id === 'file:/repo/dirty.ts')).toBe(true);
+
+      // Discard closes the tab and cleans up the document store.
+      fireEvent.click(screen.getByRole('button', { name: t('editor.unsavedDialog.discard') }));
+      expect(useFocusStore.getState().companionTabs.some((tab) => tab.id === 'file:/repo/dirty.ts')).toBe(false);
+      expect(useCodeEditorDocumentStore.getState().documents[docKey]).toBeUndefined();
+    } finally {
+      useCodeEditorDocumentStore.getState().resetAll();
+    }
   });
 });

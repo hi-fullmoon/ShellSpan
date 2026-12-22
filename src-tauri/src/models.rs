@@ -419,6 +419,95 @@ pub(crate) struct ReadRemoteFileResponse {
     pub(crate) truncated: bool,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum TextLineEnding {
+    Lf,
+    Crlf,
+}
+
+fn default_line_ending_lf() -> TextLineEnding {
+    TextLineEnding::Lf
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum FileEditReadOnlyReason {
+    TooLarge,
+    Binary,
+    NonUtf8,
+    PermissionDenied,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ReadEditableFileResponse {
+    pub(crate) path: String,
+    pub(crate) name: String,
+    pub(crate) content: String,
+    pub(crate) size: u64,
+    pub(crate) is_text: bool,
+    pub(crate) content_encoding: String,
+    pub(crate) truncated: bool,
+    pub(crate) editable: bool,
+    pub(crate) large_file_mode: bool,
+    pub(crate) read_only_reason: Option<FileEditReadOnlyReason>,
+    pub(crate) line_ending: TextLineEnding,
+    pub(crate) has_bom: bool,
+    pub(crate) sha256: Option<String>,
+    pub(crate) modified_ms: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WriteLocalFileRequest {
+    pub(crate) path: String,
+    pub(crate) content: String,
+    pub(crate) expected_sha256: Option<String>,
+    #[serde(default)]
+    pub(crate) force: bool,
+    #[serde(default = "default_line_ending_lf")]
+    pub(crate) line_ending: TextLineEnding,
+    #[serde(default)]
+    pub(crate) has_bom: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WriteRemoteFileRequest {
+    #[serde(flatten)]
+    pub(crate) connection: RemoteConnectionRequest,
+    pub(crate) path: String,
+    pub(crate) content: String,
+    pub(crate) expected_sha256: Option<String>,
+    #[serde(default)]
+    pub(crate) force: bool,
+    #[serde(default = "default_line_ending_lf")]
+    pub(crate) line_ending: TextLineEnding,
+    #[serde(default)]
+    pub(crate) has_bom: bool,
+    pub(crate) operation_id: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WriteFileResponse {
+    pub(crate) status: String,
+    pub(crate) path: String,
+    pub(crate) size: u64,
+    pub(crate) sha256: String,
+    pub(crate) modified_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LocalFileStatResponse {
+    pub(crate) exists: bool,
+    pub(crate) size: Option<u64>,
+    pub(crate) modified_ms: Option<u64>,
+    pub(crate) sha256: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DownloadRemotePathsRequest {

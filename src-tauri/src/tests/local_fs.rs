@@ -717,3 +717,148 @@
         )
         .is_err());
     }
+
+    #[test]
+    fn read_and_write_local_file_preserves_bom_crlf_and_detects_conflicts() {
+        let temp = TempDir::new().unwrap();
+        let file = temp.path().join("config.ini");
+        let initial_bytes = b"\xef\xbb\xbfa=1\r\nb=2\r\n";
+        fs::write(&file, initial_bytes).unwrap();
+
+        let path_str = file.to_string_lossy().to_string();
+        let read = read_local_file_for_edit_blocking(path_str.clone()).unwrap();
+        assert!(read.editable);
+        assert!(!read.large_file_mode);
+        assert!(read.has_bom);
+        assert_eq!(read.line_ending, TextLineEnding::Crlf);
+        assert_eq!(read.content, "a=1\nb=2\n");
+        let original_hash = read.sha256.clone().unwrap();
+
+        // Simulate external modification before save.
+        fs::write(&file, b"\xef\xbb\xbfa=external\r\nb=2\r\n").unwrap();
+        let conflict = write_local_file_blocking(WriteLocalFileRequest {
+            path: path_str.clone(),
+            content: "a=mine\nb=2\n".to_string(),
+            expected_sha256: Some(original_hash.clone()),
+            force: false,
+            line_ending: read.line_ending,
+            has_bom: read.has_bom,
+        })
+        .unwrap();
+        assert_eq!(conflict.status, "conflict");
+        assert_ne!(conflict.sha256, original_hash);
+        assert_eq!(
+            fs::read(&file).unwrap(),
+            b"\xef\xbb\xbfa=external\r\nb=2\r\n"
+        );
+
+        // Saving with the current hash succeeds and preserves BOM + CRLF.
+        let saved = write_local_file_blocking(WriteLocalFileRequest {
+            path: path_str.clone(),
+            content: "a=mine\nb=3\n".to_string(),
+            expected_sha256: Some(conflict.sha256),
+            force: false,
+            line_ending: TextLineEnding::Crlf,
+            has_bom: true,
+        })
+        .unwrap();
+        assert_eq!(saved.status, "saved");
+        assert_eq!(fs::read(&file).unwrap(), b"\xef\xbb\xbfa=mine\r\nb=3\r\n");
+
+        let stat = stat_local_file_blocking(path_str, true).unwrap();
+        assert!(stat.exists);
+        assert_eq!(stat.sha256.as_deref(), Some(saved.sha256.as_str()));
+    }
+
+    #[test]
+    fn read_local_file_for_edit_enforces_large_file_and_encoding_tiers() {
+        let temp = TempDir::new().unwrap();
+
+        // Long single line (> 10,000 chars) enables large_file_mode while staying editable.
+        let minified = temp.path().join("bundle.min.js");
+        fs::write(&minified, "a".repeat(EDIT_LONG_LINE_CHAR_THRESHOLD + 50)).unwrap();
+        let minified_res =
+            read_local_file_for_edit_blocking(minified.to_string_lossy().to_string()).unwrap();
+        assert!(minified_res.editable);
+        assert!(minified_res.large_file_mode);
+        assert_eq!(minified_res.read_only_reason, None);
+
+        // File between 2 MiB and 10 MiB enables large_file_mode while staying editable.
+        let medium = temp.path().join("medium.log");
+        let line = "0123456789abcdef\n";
+        let repeats = (EDIT_FULL_FEATURE_SIZE_LIMIT as usize / line.len()) + 100;
+        fs::write(&medium, line.repeat(repeats)).unwrap();
+        let medium_res =
+            read_local_file_for_edit_blocking(medium.to_string_lossy().to_string()).unwrap();
+        assert!(medium_res.editable);
+        assert!(medium_res.large_file_mode);
+        assert!(!medium_res.truncated);
+
+        // File > 10 MiB falls back to read-only truncated preview.
+        let huge = temp.path().join("huge.log");
+        let huge_repeats = (EDIT_LOCAL_FILE_SIZE_LIMIT as usize / line.len()) + 200;
+        fs::write(&huge, line.repeat(huge_repeats)).unwrap();
+        let huge_res =
+            read_local_file_for_edit_blocking(huge.to_string_lossy().to_string()).unwrap();
+        assert!(!huge_res.editable);
+        assert!(huge_res.truncated);
+        assert_eq!(
+            huge_res.read_only_reason,
+            Some(FileEditReadOnlyReason::TooLarge)
+        );
+
+        // UTF-16 file is non-UTF-8 and stays read-only.
+        let utf16 = temp.path().join("utf16.txt");
+        fs::write(&utf16, [0xff, 0xfe, b'h', 0x00, b'i', 0x00]).unwrap();
+        let utf16_res =
+            read_local_file_for_edit_blocking(utf16.to_string_lossy().to_string()).unwrap();
+        assert!(!utf16_res.editable);
+        assert_eq!(
+            utf16_res.read_only_reason,
+            Some(FileEditReadOnlyReason::NonUtf8)
+        );
+
+        // Binary file with NUL bytes stays read-only.
+        let bin = temp.path().join("data.bin");
+        fs::write(&bin, [0x00, 0x01, 0x02, 0x03]).unwrap();
+        let bin_res = read_local_file_for_edit_blocking(bin.to_string_lossy().to_string()).unwrap();
+        assert!(!bin_res.editable);
+        assert_eq!(
+            bin_res.read_only_reason,
+            Some(FileEditReadOnlyReason::Binary)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_local_file_follows_symlink_and_preserves_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().unwrap();
+        let real_file = temp.path().join("script.sh");
+        let link_file = temp.path().join("script-link.sh");
+        fs::write(&real_file, "#!/bin/sh\necho old\n").unwrap();
+        fs::set_permissions(&real_file, fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink(&real_file, &link_file).unwrap();
+
+        let saved = write_local_file_blocking(WriteLocalFileRequest {
+            path: link_file.to_string_lossy().to_string(),
+            content: "#!/bin/sh\necho new\n".to_string(),
+            expected_sha256: None,
+            force: true,
+            line_ending: TextLineEnding::Lf,
+            has_bom: false,
+        })
+        .unwrap();
+        assert_eq!(saved.status, "saved");
+        assert!(fs::symlink_metadata(&link_file)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(
+            fs::read_to_string(&real_file).unwrap(),
+            "#!/bin/sh\necho new\n"
+        );
+        let mode = fs::metadata(&real_file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755);
+    }

@@ -1057,4 +1057,60 @@ describe('SftpPreviewDialog', () => {
       if (originalPlatform) Object.defineProperty(navigator, 'platform', originalPlatform);
     }
   });
+
+  it('supports entering edit mode with CodeEditor, saving remote edits, and handling conflicts when editActions is provided', async () => {
+    const readForEdit = vi.fn().mockResolvedValue({
+      path: '/srv/nginx.conf',
+      name: 'nginx.conf',
+      content: 'worker_processes 1;\n',
+      size: 20,
+      isText: true,
+      contentEncoding: 'utf8',
+      truncated: false,
+      editable: true,
+      largeFileMode: false,
+      readOnlyReason: null,
+      lineEnding: 'lf',
+      hasBom: false,
+      sha256: 'remote-hash-1',
+      modifiedMs: 1_000,
+    });
+    const saveFile = vi.fn().mockResolvedValue({
+      status: 'saved',
+      path: '/srv/nginx.conf',
+      size: 20,
+      sha256: 'remote-hash-2',
+      modifiedMs: 2_000,
+    });
+    const onSaved = vi.fn();
+
+    render(
+      <SftpPreviewDialog
+        open
+        content={response({
+          path: '/srv/nginx.conf',
+          name: 'nginx.conf',
+          content: 'worker_processes 1;\n',
+          size: 20,
+        })}
+        onClose={vi.fn()}
+        editActions={{
+          isRemote: true,
+          maxEditBytes: 5 * 1024 * 1024,
+          readForEdit,
+          saveFile,
+          onSaved,
+        }}
+      />,
+    );
+
+    const editButton = screen.getByRole('button', { name: 'editor.edit' });
+    fireEvent.click(editButton);
+
+    await waitFor(() => {
+      expect(readForEdit).toHaveBeenCalledWith('/srv/nginx.conf');
+      expect(document.querySelector('[data-slot="code-editor"]')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: 'editor.save' })).toBeDisabled();
+  });
 });

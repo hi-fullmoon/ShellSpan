@@ -13,10 +13,12 @@ import {
   invokeListRemoteDirectory,
   invokeOpenRemoteFile,
   invokePreviewRemoteFile,
+  invokeReadRemoteFileForEdit,
   invokeRenameRemotePath,
   invokeResolveRemoteEntryOwners,
   invokeUpdateRemotePermissions,
   invokeUploadLocalPaths,
+  invokeWriteRemoteFile,
   parseRemoteFsError,
 } from '@/lib/ipc/tauri';
 import {
@@ -52,12 +54,15 @@ import {
 import type { SftpSide } from '@/stores/sftpStore';
 import type { DirectoryLoadOptions, DirectoryLoadResult } from '@/hooks/useLocalDirectory';
 import type {
+  ReadEditableFileResponse,
   ReadRemoteFileResponse,
   RemoteDirectoryListing,
   RemoteFileEntry,
   SaveFileDestination,
+  TextLineEnding,
   TransferBatchResult,
   UploadConflictPolicy,
+  WriteFileResponse,
 } from '@/types';
 
 const logger = createLogger('sftp');
@@ -156,6 +161,15 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
   downloadRemotePaths: (remotePaths: string[], destinationDirectory: string, operationId?: string, conflictPolicies?: UploadConflictPolicy[], saveDestination?: SaveFileDestination) => Promise<void>;
   openRemoteFile: (path: string, applicationId?: string) => Promise<void>;
   previewRemoteFile: (path: string) => Promise<ReadRemoteFileResponse>;
+  readRemoteFileForEdit: (path: string) => Promise<ReadEditableFileResponse>;
+  writeRemoteFile: (params: {
+    path: string;
+    content: string;
+    expectedSha256?: string | null;
+    force?: boolean;
+    lineEnding?: TextLineEnding;
+    hasBom?: boolean;
+  }) => Promise<WriteFileResponse>;
   cancelRemoteFileOpen: () => void;
   cancelRemoteFilePreview: () => void;
   invalidatePaneListingCache: () => void;
@@ -902,6 +916,55 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
     [cancelRemoteFilePreview, connection.id, remoteConnection],
   );
 
+  const readRemoteFileForEdit = useCallback(
+    async (path: string): Promise<ReadEditableFileResponse> => {
+      cancelRemoteFilePreview();
+      const operationId = createOperationId(connection.id, 'edit-read');
+      previewRemoteFileOperationRef.current = operationId;
+      try {
+        return await invokeReadRemoteFileForEdit({
+          ...remoteConnection,
+          path,
+          operationId,
+        });
+      } finally {
+        locallyCancelledRemoteFileReadsRef.current.delete(operationId);
+        if (previewRemoteFileOperationRef.current === operationId) {
+          previewRemoteFileOperationRef.current = undefined;
+        }
+      }
+    },
+    [cancelRemoteFilePreview, connection.id, remoteConnection],
+  );
+
+  const writeRemoteFile = useCallback(
+    async (params: {
+      path: string;
+      content: string;
+      expectedSha256?: string | null;
+      force?: boolean;
+      lineEnding?: TextLineEnding;
+      hasBom?: boolean;
+    }): Promise<WriteFileResponse> => {
+      const operationId = createOperationId(connection.id, 'edit-write');
+      const response = await invokeWriteRemoteFile({
+        ...remoteConnection,
+        path: params.path,
+        content: params.content,
+        expectedSha256: params.expectedSha256,
+        force: params.force,
+        lineEnding: params.lineEnding,
+        hasBom: params.hasBom,
+        operationId,
+      });
+      if (response.status === 'saved') {
+        invalidatePaneListingCache();
+      }
+      return response;
+    },
+    [connection.id, invalidatePaneListingCache, remoteConnection],
+  );
+
   return {
     loadRemoteDirectory,
     createRemoteEntry,
@@ -913,6 +976,8 @@ export function useSftpConnection(connection: SftpConnection, side: SftpSide = '
     downloadRemotePaths,
     openRemoteFile,
     previewRemoteFile,
+    readRemoteFileForEdit,
+    writeRemoteFile,
     cancelRemoteFileOpen,
     cancelRemoteFilePreview,
     invalidatePaneListingCache,

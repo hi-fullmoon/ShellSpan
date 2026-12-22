@@ -1254,6 +1254,7 @@ export const SftpContent: React.FC<SftpContentProps> = ({
           onClose={localActions.closePreview}
           onRetry={localActions.onRetryPreview}
           fileActions={localActions.previewFileActions}
+          editActions={localActions.previewEditActions}
           navigation={localActions.previewNavigation}
         />
 
@@ -1265,6 +1266,7 @@ export const SftpContent: React.FC<SftpContentProps> = ({
           onClose={remoteActions.closePreview}
           onRetry={remoteActions.onRetryPreview}
           fileActions={remoteActions.previewFileActions}
+          editActions={remoteActions.previewEditActions}
           navigation={remoteActions.previewNavigation}
         />
 

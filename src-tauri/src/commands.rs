@@ -10,14 +10,16 @@ use crate::models::{
     CopyRemoteToRemoteRequest, CreateRemoteEntryKind, CreateRemoteEntryRequest, CreateSessionError,
     DeleteRemotePathRequest, DownloadRemotePathsRequest, HostKeyCheckRequest, HostKeyCheckResult,
     JumpHostConfig, KeyCredentialSummary, KnownHostEntry, LocalDirectoryListing, LocalFileEntry,
-    LocalTerminalProfile, LogFileInfo, ManagedSession, OpenRemoteFileRequest,
-    PortForwardStartRequest, PreflightCancellationRegistry, ProfileRow, ReadRemoteFileRequest,
-    ReadRemoteFileResponse, RemoteConnectionRequest, RemoteDirectoryListing,
-    RemoteDirectoryRequest, RemoteEntryOwners, RemoteEntryOwnersRequest, RemoteFileKind,
-    RemoteFileReadCancellationRegistry, RemoteFsError, RenameRemotePathRequest, SessionCommand,
-    SessionCommandSender, SessionCreateRequest, SessionIdentity, SessionStatus, SessionSummary,
-    SessionTerminalKind, SftpBookmarkRow, TransferBatchResult, TrustHostRequest,
-    UpdateRemotePermissionsRequest, UploadLocalPathsRequest, REMOTE_FILE_READ_CANCELLED_MESSAGE,
+    LocalFileStatResponse, LocalTerminalProfile, LogFileInfo, ManagedSession,
+    OpenRemoteFileRequest, PortForwardStartRequest, PreflightCancellationRegistry, ProfileRow,
+    ReadEditableFileResponse, ReadRemoteFileRequest, ReadRemoteFileResponse,
+    RemoteConnectionRequest, RemoteDirectoryListing, RemoteDirectoryRequest, RemoteEntryOwners,
+    RemoteEntryOwnersRequest, RemoteFileKind, RemoteFileReadCancellationRegistry, RemoteFsError,
+    RenameRemotePathRequest, SessionCommand, SessionCommandSender, SessionCreateRequest,
+    SessionIdentity, SessionStatus, SessionSummary, SessionTerminalKind, SftpBookmarkRow,
+    TransferBatchResult, TrustHostRequest, UpdateRemotePermissionsRequest, UploadLocalPathsRequest,
+    WriteFileResponse, WriteLocalFileRequest, WriteRemoteFileRequest,
+    REMOTE_FILE_READ_CANCELLED_MESSAGE,
 };
 use crate::sftp_orphans::{schedule_orphan_cleanup, SftpOrphanContext, SftpOrphanRegistry};
 use crate::sftp_pool::{SftpPool, SftpTransferLimiter};
@@ -3708,6 +3710,185 @@ pub(crate) async fn preview_local_file(path: String) -> Result<ReadRemoteFileRes
         }
         Err(error) => {
             error!("Preview local file failed: {error}");
+        }
+    }
+    result
+}
+
+#[tauri::command]
+pub(crate) async fn read_local_file_for_edit(
+    path: String,
+) -> Result<ReadEditableFileResponse, String> {
+    info!("Reading local file for edit path={path}");
+    let result =
+        tauri::async_runtime::spawn_blocking(move || read_local_file_for_edit_blocking(path))
+            .await
+            .map_err(|error| format!("failed to join local file edit read task: {error}"))?;
+    if let Err(error) = &result {
+        error!("Read local file for edit failed: {error}");
+    }
+    result
+}
+
+#[tauri::command]
+pub(crate) async fn write_local_file(
+    request: WriteLocalFileRequest,
+) -> Result<WriteFileResponse, String> {
+    info!(
+        "Writing local file path={} force={}",
+        request.path, request.force
+    );
+    let result = tauri::async_runtime::spawn_blocking(move || write_local_file_blocking(request))
+        .await
+        .map_err(|error| format!("failed to join local file write task: {error}"))?;
+    match &result {
+        Ok(response) => {
+            info!(
+                "Wrote local file path={} status={} size={}",
+                response.path, response.status, response.size
+            );
+        }
+        Err(error) => {
+            error!("Write local file failed: {error}");
+        }
+    }
+    result
+}
+
+#[tauri::command]
+pub(crate) async fn stat_local_file(
+    path: String,
+    include_hash: Option<bool>,
+) -> Result<LocalFileStatResponse, String> {
+    let include_hash = include_hash.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || stat_local_file_blocking(path, include_hash))
+        .await
+        .map_err(|error| format!("failed to join local file stat task: {error}"))?
+}
+
+#[tauri::command]
+pub(crate) async fn read_remote_file_for_edit(
+    app: AppHandle,
+    credentials: State<'_, crate::keychain::CredentialManager>,
+    mut request: ReadRemoteFileRequest,
+    pool: State<'_, SftpPool>,
+    remote_file_reads: State<'_, RemoteFileReadCancellationRegistry>,
+    transfer_limiter: State<'_, SftpTransferLimiter>,
+) -> Result<ReadEditableFileResponse, RemoteFsError> {
+    let operation_id = request.operation_id.clone();
+    info!(
+        "Reading remote file for edit operation_id={} path={} {}",
+        operation_id,
+        request.path,
+        summarize_remote_connection_request(&request.connection)
+    );
+    let credentials = credentials.inner().clone();
+    let pool = pool.inner().clone();
+    let known_hosts = remote_known_hosts_path(&app)?;
+    let cancel_flag = remote_file_reads
+        .register(operation_id.clone())
+        .map_err(|message| RemoteFsError::Other { message })?;
+    let host_key = SftpTransferLimiter::host_bucket_key(&request.connection);
+    let permit = match transfer_limiter
+        .acquire_interactive(
+            &host_key,
+            Some(&cancel_flag),
+            REMOTE_FILE_READ_CANCELLED_MESSAGE,
+        )
+        .await
+    {
+        Ok(permit) => permit,
+        Err(message) => {
+            let _ = remote_file_reads.remove(&operation_id, &cancel_flag);
+            return Err(RemoteFsError::Other { message });
+        }
+    };
+    let task_cancel_flag = cancel_flag.clone();
+    let task_result = tauri::async_runtime::spawn_blocking(move || {
+        let _permit = permit;
+        resolve_keychain_key_for_remote(&credentials, &mut request.connection)
+            .map_err(|message| RemoteFsError::Other { message })?;
+        read_remote_file_for_edit_blocking(
+            request,
+            Some(&pool),
+            Some(&known_hosts),
+            task_cancel_flag,
+        )
+    })
+    .await;
+    let _ = remote_file_reads.remove(&operation_id, &cancel_flag);
+    let result = task_result.unwrap_or_else(|error| {
+        Err(RemoteFsError::Other {
+            message: format!("failed to join remote edit read task: {error}"),
+        })
+    });
+    if let Err(error) = &result {
+        error!("Read remote file for edit failed operation_id={operation_id}: {error:?}");
+    }
+    result
+}
+
+#[tauri::command]
+pub(crate) async fn write_remote_file(
+    app: AppHandle,
+    credentials: State<'_, crate::keychain::CredentialManager>,
+    mut request: WriteRemoteFileRequest,
+    pool: State<'_, SftpPool>,
+    remote_file_reads: State<'_, RemoteFileReadCancellationRegistry>,
+    transfer_limiter: State<'_, SftpTransferLimiter>,
+) -> Result<WriteFileResponse, RemoteFsError> {
+    let operation_id = request.operation_id.clone();
+    info!(
+        "Writing remote file operation_id={} path={} force={} {}",
+        operation_id,
+        request.path,
+        request.force,
+        summarize_remote_connection_request(&request.connection)
+    );
+    let credentials = credentials.inner().clone();
+    let pool = pool.inner().clone();
+    let known_hosts = remote_known_hosts_path(&app)?;
+    let cancel_flag = remote_file_reads
+        .register(operation_id.clone())
+        .map_err(|message| RemoteFsError::Other { message })?;
+    let host_key = SftpTransferLimiter::host_bucket_key(&request.connection);
+    let permit = match transfer_limiter
+        .acquire_interactive(
+            &host_key,
+            Some(&cancel_flag),
+            REMOTE_FILE_READ_CANCELLED_MESSAGE,
+        )
+        .await
+    {
+        Ok(permit) => permit,
+        Err(message) => {
+            let _ = remote_file_reads.remove(&operation_id, &cancel_flag);
+            return Err(RemoteFsError::Other { message });
+        }
+    };
+    let task_cancel_flag = cancel_flag.clone();
+    let task_result = tauri::async_runtime::spawn_blocking(move || {
+        let _permit = permit;
+        resolve_keychain_key_for_remote(&credentials, &mut request.connection)
+            .map_err(|message| RemoteFsError::Other { message })?;
+        write_remote_file_blocking(request, Some(&pool), Some(&known_hosts), task_cancel_flag)
+    })
+    .await;
+    let _ = remote_file_reads.remove(&operation_id, &cancel_flag);
+    let result = task_result.unwrap_or_else(|error| {
+        Err(RemoteFsError::Other {
+            message: format!("failed to join remote file write task: {error}"),
+        })
+    });
+    match &result {
+        Ok(response) => {
+            info!(
+                "Wrote remote file operation_id={} path={} status={} size={}",
+                operation_id, response.path, response.status, response.size
+            );
+        }
+        Err(error) => {
+            error!("Write remote file failed operation_id={operation_id}: {error:?}");
         }
     }
     result

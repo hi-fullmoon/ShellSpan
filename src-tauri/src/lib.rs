@@ -80,14 +80,16 @@ pub(crate) use connection::{
 pub(crate) use identity_cache::RemoteIdentityCache;
 pub(crate) use local_fs::{
     copy_local_paths_blocking, create_local_entry_blocking, paste_local_paths_blocking,
-    read_local_file_blocking, rename_local_path_blocking, trash_local_paths_blocking,
+    read_local_file_blocking, read_local_file_for_edit_blocking, rename_local_path_blocking,
+    stat_local_file_blocking, trash_local_paths_blocking, write_local_file_blocking,
 };
 pub(crate) use path_utils::{portable_local_path, posix_join, shellspan_data_dir};
 pub(crate) use remote_fs::{
     create_remote_entry_blocking, delete_remote_path_blocking, download_remote_paths_blocking,
     list_remote_directory_blocking, open_remote_file_blocking, read_remote_file_blocking,
-    rename_remote_path_blocking, resolve_remote_entry_owners_blocking,
-    update_remote_permissions_blocking, warm_remote_connection_blocking,
+    read_remote_file_for_edit_blocking, rename_remote_path_blocking,
+    resolve_remote_entry_owners_blocking, update_remote_permissions_blocking,
+    warm_remote_connection_blocking, write_remote_file_blocking,
 };
 pub(crate) use session::{
     classify_closed_reason, is_transport_disconnect_message, run_ssh_session, session_wake_pair,
@@ -752,8 +754,13 @@ pub fn run() {
             commands::pick_profile_avatar,
             commands::open_remote_file,
             commands::preview_local_file,
+            commands::read_local_file_for_edit,
+            commands::write_local_file,
+            commands::stat_local_file,
             ai_attachment::read_ai_attachment,
             commands::preview_remote_file,
+            commands::read_remote_file_for_edit,
+            commands::write_remote_file,
             commands::cancel_remote_file_read,
             commands::update_remote_permissions,
             commands::check_host_key,

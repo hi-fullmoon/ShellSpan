@@ -107,6 +107,11 @@ import type {
   SaveFileDestination,
   ReadRemoteFileRequest,
   ReadRemoteFileResponse,
+  ReadEditableFileResponse,
+  WriteLocalFileRequest,
+  WriteRemoteFileRequest,
+  WriteFileResponse,
+  LocalFileStatResponse,
   UpdateRemotePermissionsRequest,
   DownloadRemotePathsRequest,
   UploadLocalPathsRequest,
@@ -1072,6 +1077,37 @@ export async function invokePreviewLocalFile(
   path: string,
 ): Promise<ReadRemoteFileResponse> {
   return invokeLogged('preview_local_file', { path });
+}
+
+export async function invokeReadLocalFileForEdit(
+  path: string,
+): Promise<ReadEditableFileResponse> {
+  return invokeLogged('read_local_file_for_edit', { path });
+}
+
+export async function invokeWriteLocalFile(
+  request: WriteLocalFileRequest,
+): Promise<WriteFileResponse> {
+  return invoke('write_local_file', { request });
+}
+
+export async function invokeStatLocalFile(
+  path: string,
+  includeHash = false,
+): Promise<LocalFileStatResponse> {
+  return invoke('stat_local_file', { path, includeHash });
+}
+
+export async function invokeReadRemoteFileForEdit(
+  request: ReadRemoteFileRequest,
+): Promise<ReadEditableFileResponse> {
+  return invokeLogged('read_remote_file_for_edit', { request });
+}
+
+export async function invokeWriteRemoteFile(
+  request: WriteRemoteFileRequest,
+): Promise<WriteFileResponse> {
+  return invoke('write_remote_file', { request });
 }
 
 /** Attachment bytes must never be included in IPC diagnostic logs. */

@@ -846,20 +846,43 @@ export const PlainTextPreview: React.FC<{
   );
 };
 
+export interface PreviewTabsSourceRenderContext {
+  readonly content: string;
+  readonly wrap: boolean;
+  readonly showLineNumbers: boolean;
+  readonly active: boolean;
+  readonly findOpen: boolean;
+  readonly onFindOpenChange: (open: boolean) => void;
+}
+
 const PreviewTabs: React.FC<{
   preview: React.ReactNode;
   source: string;
   sourceFileName?: string;
   summary?: React.ReactNode;
   previewActions?: React.ReactNode;
+  sourceExtraActions?: React.ReactNode;
+  renderSource?: (context: PreviewTabsSourceRenderContext) => React.ReactNode;
   active?: boolean;
   preferences?: TextPreviewPreferences;
-}> = ({ preview, source, sourceFileName, summary, previewActions, active = true, preferences }) => {
+}> = ({
+  preview,
+  source,
+  sourceFileName,
+  summary,
+  previewActions,
+  sourceExtraActions,
+  renderSource,
+  active = true,
+  preferences,
+}) => {
   const { t } = useI18n();
   const [showSource, setShowSource] = useState(false);
+  const [customFindOpen, setCustomFindOpen] = useState(false);
   const lineCount = useMemo(() => countTextLines(source), [source]);
   const languageLabel = useMemo(() => getSftpCodeLanguageLabel(sourceFileName), [sourceFileName]);
-  const controls = useTextPreviewControls(source, showSource && active, preferences);
+  const controls = useTextPreviewControls(source, showSource && active && !renderSource, preferences);
+  const effectiveFindOpen = renderSource ? customFindOpen : controls.showFind;
 
   return (
     <Tabs
@@ -867,6 +890,7 @@ const PreviewTabs: React.FC<{
       onValueChange={(value) => {
         setShowSource(value === 'source');
         controls.closeFind();
+        setCustomFindOpen(false);
       }}
       className="min-h-0 flex-1 gap-0"
     >
@@ -878,16 +902,22 @@ const PreviewTabs: React.FC<{
         {showSource ? (
           <div className="flex min-w-0 items-center gap-2">
             <TextPreviewSummary lineCount={lineCount} languageLabel={languageLabel} />
+            {sourceExtraActions}
             <TextPreviewActions
               content={source}
               wrap={controls.wrap}
               onToggleWrap={() => controls.setWrap((value) => !value)}
               showLineNumbers={controls.showLineNumbers}
               onToggleLineNumbers={() => controls.setShowLineNumbers((value) => !value)}
-              showFind={controls.showFind}
+              showFind={effectiveFindOpen}
               onToggleFind={() => {
-                if (controls.showFind) controls.closeFind();
-                else controls.setShowFind(true);
+                if (renderSource) {
+                  setCustomFindOpen((value) => !value);
+                } else if (controls.showFind) {
+                  controls.closeFind();
+                } else {
+                  controls.setShowFind(true);
+                }
               }}
             />
           </div>
@@ -900,31 +930,44 @@ const PreviewTabs: React.FC<{
       </SftpPreviewToolbar>
       <TabsContent value="preview" className="min-h-0 flex flex-1 flex-col">{preview}</TabsContent>
       <TabsContent value="source" className="relative min-h-0 flex flex-1 flex-col">
-        {controls.showFind && (
-          <TextPreviewFindBar
-            query={controls.findQuery}
-            caseSensitive={controls.caseSensitive}
-            matchCount={controls.matchCount}
-            activeMatchIndex={controls.activeMatchIndex}
-            inputRef={controls.findInputRef}
-            onQueryChange={controls.setFindQuery}
-            onToggleCaseSensitive={controls.toggleCaseSensitive}
-            onPrevious={controls.goPreviousMatch}
-            onNext={controls.goNextMatch}
-            onClose={controls.closeFind}
-          />
+        {renderSource ? (
+          renderSource({
+            content: source,
+            wrap: controls.wrap,
+            showLineNumbers: controls.showLineNumbers,
+            active: showSource && active,
+            findOpen: customFindOpen,
+            onFindOpenChange: setCustomFindOpen,
+          })
+        ) : (
+          <>
+            {controls.showFind && (
+              <TextPreviewFindBar
+                query={controls.findQuery}
+                caseSensitive={controls.caseSensitive}
+                matchCount={controls.matchCount}
+                activeMatchIndex={controls.activeMatchIndex}
+                inputRef={controls.findInputRef}
+                onQueryChange={controls.setFindQuery}
+                onToggleCaseSensitive={controls.toggleCaseSensitive}
+                onPrevious={controls.goPreviousMatch}
+                onNext={controls.goNextMatch}
+                onClose={controls.closeFind}
+              />
+            )}
+            <TextPreviewBody
+              content={source}
+              lineCount={lineCount}
+              fileName={sourceFileName}
+              wrap={controls.wrap}
+              showLineNumbers={controls.showLineNumbers}
+              showFind={controls.showFind}
+              findQuery={controls.showFind ? controls.findQuery : ''}
+              caseSensitive={controls.caseSensitive}
+              activeMatchIndex={controls.activeMatchIndex}
+            />
+          </>
         )}
-        <TextPreviewBody
-          content={source}
-          lineCount={lineCount}
-          fileName={sourceFileName}
-          wrap={controls.wrap}
-          showLineNumbers={controls.showLineNumbers}
-          showFind={controls.showFind}
-          findQuery={controls.showFind ? controls.findQuery : ''}
-          caseSensitive={controls.caseSensitive}
-          activeMatchIndex={controls.activeMatchIndex}
-        />
       </TabsContent>
     </Tabs>
   );
@@ -984,11 +1027,15 @@ export const MarkdownPreview: React.FC<{
   fileName?: string;
   active?: boolean;
   preferences?: TextPreviewPreferences;
+  sourceExtraActions?: React.ReactNode;
+  renderSource?: (context: PreviewTabsSourceRenderContext) => React.ReactNode;
 }> = ({
   content,
   fileName,
   active = true,
   preferences,
+  sourceExtraActions,
+  renderSource,
 }) => {
   const { t } = useI18n();
   const rendered = (
@@ -1026,6 +1073,8 @@ export const MarkdownPreview: React.FC<{
       source={content}
       sourceFileName={fileName}
       previewActions={<CopyButton key={content} text={content} label={t('sftp.preview.copyContent')} iconOnly size="icon-xs" className="[&_svg]:size-3.5" />}
+      sourceExtraActions={sourceExtraActions}
+      renderSource={renderSource}
       active={active}
       preferences={preferences}
     />

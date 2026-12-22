@@ -10,11 +10,13 @@ import {
   invokePickLocalFiles,
   invokePickLocalFolder,
   invokePickPreviewSaveDestination,
+  invokeReadLocalFileForEdit,
   invokeRenameLocalPath,
   invokeRevealPath,
   invokeSaveLocalPreviewFile,
   invokeTrashLocalPaths,
   invokePasteLocalPaths,
+  invokeWriteLocalFile,
 } from '@/lib/ipc/tauri';
 import { useLocalDirectory } from '@/hooks/useLocalDirectory';
 import { parentPortablePath, parentPosixPath } from '@/lib/path-utils';
@@ -37,7 +39,16 @@ import {
 import { createLogger } from '@/lib/logger';
 import { getLocalizedErrorMessage, getToastErrorMessage } from '@/lib/error';
 import type { FileEntry } from '@/components/sftp/utils';
-import type { FileOpenApplication, ReadRemoteFileResponse, RemoteFileEntry, RemoteFileKind, UploadConflictPolicy } from '@/types';
+import type {
+  FileOpenApplication,
+  ReadEditableFileResponse,
+  ReadRemoteFileResponse,
+  RemoteFileEntry,
+  RemoteFileKind,
+  TextLineEnding,
+  UploadConflictPolicy,
+  WriteFileResponse,
+} from '@/types';
 import { useAppStore } from '@/stores/appStore';
 import { isTransferTargetCurrent } from '@/lib/sftp/transfer-target';
 import { copyRemoteTransferBatch } from '@/lib/sftp/transfer-resume';
@@ -80,6 +91,21 @@ export interface SftpPreviewFileActions {
   saveAs: (target: SftpPreviewTarget) => Promise<void>;
 }
 
+export interface SftpPreviewEditActions {
+  isRemote: boolean;
+  maxEditBytes: number;
+  readForEdit: (path: string) => Promise<ReadEditableFileResponse>;
+  saveFile: (params: {
+    path: string;
+    content: string;
+    expectedSha256?: string | null;
+    force?: boolean;
+    lineEnding?: TextLineEnding;
+    hasBom?: boolean;
+  }) => Promise<WriteFileResponse>;
+  onSaved?: (path: string, content: string, response: WriteFileResponse) => void;
+}
+
 export interface SftpPreviewNavigation {
   index: number;
   total: number;
@@ -104,6 +130,7 @@ export interface UseSftpPaneActionsResult {
   previewContent?: ReadRemoteFileResponse;
   previewError?: string;
   previewFileActions?: SftpPreviewFileActions;
+  previewEditActions?: SftpPreviewEditActions;
   previewNavigation?: SftpPreviewNavigation;
   onRetryPreview?: () => Promise<void>;
   onVisibleFilesChange?: (files: FileEntry[]) => void;
@@ -183,6 +210,8 @@ export function useSftpPaneActions(
     downloadRemotePaths,
     openRemoteFile,
     previewRemoteFile,
+    readRemoteFileForEdit,
+    writeRemoteFile,
     cancelRemoteFileOpen,
     cancelRemoteFilePreview,
   } = useSftpConnection(connection, side);
@@ -1122,6 +1151,33 @@ export function useSftpPaneActions(
     });
   }, [connection.id, pane.batchMode, pane.selectedPaths, setPaneState, side]);
 
+  const previewEditActions = useMemo<SftpPreviewEditActions>(() => ({
+    isRemote: !isLocal,
+    maxEditBytes: isLocal ? 10 * 1024 * 1024 : 5 * 1024 * 1024,
+    readForEdit: (targetPath) => (
+      isLocal ? invokeReadLocalFileForEdit(targetPath) : readRemoteFileForEdit(targetPath)
+    ),
+    saveFile: (params) => (
+      isLocal ? invokeWriteLocalFile(params) : writeRemoteFile(params)
+    ),
+    onSaved: (targetPath, savedContent, response) => {
+      setPreviewContent((current) => {
+        if (!current || current.path !== targetPath) return current;
+        const updated: ReadRemoteFileResponse = {
+          ...current,
+          content: savedContent,
+          size: response.size,
+          truncated: false,
+        };
+        cachePreviewContent(
+          { path: targetPath, name: current.name, kind: 'file', size: response.size },
+          updated,
+        );
+        return updated;
+      });
+    },
+  }), [cachePreviewContent, isLocal, readRemoteFileForEdit, writeRemoteFile]);
+
   return {
     createMode,
     renameTarget,
@@ -1131,6 +1187,7 @@ export function useSftpPaneActions(
     previewContent,
     previewError,
     previewFileActions,
+    previewEditActions,
     previewNavigation,
     onRetryPreview,
     onVisibleFilesChange,

@@ -1,7 +1,11 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { initI18n, t } from '@/locales';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import {
+  buildLocalDocumentKey,
+  useCodeEditorDocumentStore,
+} from '@/stores/codeEditorDocumentStore';
 import {
   FOCUS_CHANGES_TAB_ID,
   FOCUS_FILE_EXPLORER_DEFAULT_WIDTH,
@@ -9,28 +13,58 @@ import {
   FOCUS_FILE_EXPLORER_MIN_WIDTH,
   useFocusStore,
 } from '@/stores/focusStore';
+import type { ReadEditableFileResponse } from '@/types';
 import { FocusFilePreviewPanel } from '../focus-file-preview-panel';
 
-const invokePreviewLocalFileMock = vi.fn();
+const invokeReadLocalFileForEditMock = vi.fn();
+const invokeWriteLocalFileMock = vi.fn();
+const invokeStatLocalFileMock = vi.fn();
 const invokeListLocalDirectoryMock = vi.fn();
 
 vi.mock('@/lib/ipc/tauri', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/lib/ipc/tauri')>();
   return {
     ...original,
-    invokePreviewLocalFile: (...args: unknown[]) => invokePreviewLocalFileMock(...args),
+    invokeReadLocalFileForEdit: (...args: unknown[]) => invokeReadLocalFileForEditMock(...args),
+    invokeWriteLocalFile: (...args: unknown[]) => invokeWriteLocalFileMock(...args),
+    invokeStatLocalFile: (...args: unknown[]) => invokeStatLocalFileMock(...args),
     invokeListLocalDirectory: (...args: unknown[]) => invokeListLocalDirectoryMock(...args),
     isTauriRuntime: () => false,
   };
 });
+
+function editableFile(
+  overrides: Partial<ReadEditableFileResponse> = {},
+): ReadEditableFileResponse {
+  return {
+    path: '/Users/dev/ShellSpan/src/locales/zh-CN.ts',
+    name: 'zh-CN.ts',
+    size: 42,
+    content: 'export const ok = true;',
+    isText: true,
+    contentEncoding: 'utf8',
+    truncated: false,
+    editable: true,
+    largeFileMode: false,
+    readOnlyReason: null,
+    lineEnding: 'lf',
+    hasBom: false,
+    sha256: 'hash-initial',
+    modifiedMs: 1_000,
+    ...overrides,
+  };
+}
 
 beforeAll(async () => {
   await initI18n('zh-CN');
 });
 
 afterEach(() => {
-  invokePreviewLocalFileMock.mockReset();
+  invokeReadLocalFileForEditMock.mockReset();
+  invokeWriteLocalFileMock.mockReset();
+  invokeStatLocalFileMock.mockReset();
   invokeListLocalDirectoryMock.mockReset();
+  useCodeEditorDocumentStore.getState().resetAll();
   useFocusStore.setState({
     enabled: false,
     hasOpened: false,
@@ -48,16 +82,8 @@ afterEach(() => {
 });
 
 describe('FocusFilePreviewPanel', () => {
-  it('renders a single unified breadcrumb toolbar without duplicating SftpPreviewToolbar and supports reload and Changes jump', async () => {
-    invokePreviewLocalFileMock.mockResolvedValueOnce({
-      path: '/Users/dev/ShellSpan/src/locales/zh-CN.ts',
-      name: 'zh-CN.ts',
-      size: 42,
-      content: 'export const ok = true;',
-      isText: true,
-      contentEncoding: 'utf8',
-      truncated: false,
-    });
+  it('renders a single unified breadcrumb toolbar with CodeEditor and supports reload and Changes jump', async () => {
+    invokeReadLocalFileForEditMock.mockResolvedValueOnce(editableFile());
 
     const summary = {
       files: [
@@ -93,15 +119,17 @@ describe('FocusFilePreviewPanel', () => {
     // Only one unified toolbar should render (no stacked SftpPreviewToolbar underneath).
     expect(document.querySelectorAll('[data-slot="focus-file-preview-toolbar"]')).toHaveLength(1);
     expect(document.querySelectorAll('[data-slot="sftp-preview-toolbar"]')).toHaveLength(0);
+    expect(document.querySelector('[data-slot="code-editor"]')).toHaveAttribute('data-readonly', 'false');
 
     // Workspace-relative breadcrumb segments render cleanly with full path accessible.
     const breadcrumb = document.querySelector('[data-slot="focus-file-preview-path"]');
     expect(breadcrumb).toHaveAttribute('aria-label', '/Users/dev/ShellSpan/src/locales/zh-CN.ts');
-    expect(screen.getByText('ShellSpan')).toBeVisible();
+    expect(screen.getByText('ShellSpan')).toHaveClass('@max-[400px]/preview:hidden', 'shrink-[4]');
     expect(screen.getByText('locales')).toBeVisible();
     expect(screen.getByText('zh-CN.ts')).toBeVisible();
+    expect(screen.getByText('zh-CN.ts').parentElement).toHaveClass('min-w-[min(8rem,100%)]');
     expect(screen.getByText('TS')).toBeVisible();
-    expect(invokePreviewLocalFileMock).toHaveBeenCalledWith('/Users/dev/ShellSpan/src/locales/zh-CN.ts');
+    expect(invokeReadLocalFileForEditMock).toHaveBeenCalledWith('/Users/dev/ShellSpan/src/locales/zh-CN.ts');
 
     // View Changes icon jumps to the Changes tab targeting this modified file.
     fireEvent.click(screen.getByRole('button', { name: t('focus.filePreview.viewChanges') }));
@@ -109,25 +137,23 @@ describe('FocusFilePreviewPanel', () => {
     expect(useFocusStore.getState().changesTarget?.filePath).toBe('src/locales/zh-CN.ts');
 
     // Reload refreshes content.
-    invokePreviewLocalFileMock.mockResolvedValueOnce({
-      path: '/Users/dev/ShellSpan/src/locales/zh-CN.ts',
-      name: 'zh-CN.ts',
-      size: 46,
-      content: 'export const ok = 100;',
-      isText: true,
-      contentEncoding: 'utf8',
-      truncated: false,
-    });
+    invokeReadLocalFileForEditMock.mockResolvedValueOnce(
+      editableFile({
+        size: 46,
+        content: 'export const ok = 100;',
+        sha256: 'hash-reloaded',
+      }),
+    );
 
     fireEvent.click(screen.getByRole('button', { name: t('focus.filePreview.reload') }));
     await waitFor(() => {
       expect(screen.getByText(/100/)).toBeVisible();
     });
-    expect(invokePreviewLocalFileMock).toHaveBeenCalledTimes(2);
+    expect(invokeReadLocalFileForEditMock).toHaveBeenCalledTimes(2);
   });
 
   it('shows error state with retry action when loading fails', async () => {
-    invokePreviewLocalFileMock.mockRejectedValueOnce(new Error('Permission denied'));
+    invokeReadLocalFileForEditMock.mockRejectedValueOnce(new Error('Permission denied'));
 
     render(
       <TooltipProvider>
@@ -140,15 +166,14 @@ describe('FocusFilePreviewPanel', () => {
     });
     expect(screen.getByText('Permission denied')).toBeVisible();
 
-    invokePreviewLocalFileMock.mockResolvedValueOnce({
-      path: '/repo/secret.txt',
-      name: 'secret.txt',
-      size: 5,
-      content: 'fixed',
-      isText: true,
-      contentEncoding: 'utf8',
-      truncated: false,
-    });
+    invokeReadLocalFileForEditMock.mockResolvedValueOnce(
+      editableFile({
+        path: '/repo/secret.txt',
+        name: 'secret.txt',
+        size: 5,
+        content: 'fixed',
+      }),
+    );
 
     fireEvent.click(screen.getByRole('button', { name: t('focus.filePreview.retry') }));
     await waitFor(() => {
@@ -157,15 +182,14 @@ describe('FocusFilePreviewPanel', () => {
   });
 
   it('renders a compact grouped toolbar and system-styled more-actions menu with inset separators and view toggles', async () => {
-    invokePreviewLocalFileMock.mockResolvedValueOnce({
-      path: '/Users/dev/ShellSpan/src/smoke.js',
-      name: 'smoke.js',
-      size: 4200,
-      content: 'const ok = true;\nexport default ok;',
-      isText: true,
-      contentEncoding: 'utf8',
-      truncated: false,
-    });
+    invokeReadLocalFileForEditMock.mockResolvedValueOnce(
+      editableFile({
+        path: '/Users/dev/ShellSpan/src/smoke.js',
+        name: 'smoke.js',
+        size: 4200,
+        content: 'const ok = true;\nexport default ok;',
+      }),
+    );
 
     render(
       <TooltipProvider>
@@ -182,8 +206,11 @@ describe('FocusFilePreviewPanel', () => {
     });
 
     const toolbar = document.querySelector<HTMLElement>('[data-slot="focus-file-preview-toolbar"]')!;
+    expect(toolbar).toHaveClass('h-9', 'min-h-9', 'px-3');
+    expect(toolbar.querySelector('[data-slot="focus-file-preview-actions"]')).toHaveClass('gap-1');
     const toolbarButtons = Array.from(toolbar.querySelectorAll<HTMLButtonElement>('button'));
     expect(toolbarButtons).toHaveLength(4);
+    expect(toolbar.querySelector('[data-slot="focus-file-preview-save"]')).toBeNull();
     expect(toolbarButtons[toolbarButtons.length - 2]).toHaveAttribute('data-slot', 'focus-file-preview-more');
     expect(toolbarButtons[toolbarButtons.length - 1]).toHaveAttribute('data-slot', 'focus-file-preview-explorer-toggle');
     expect(toolbar.querySelector('[data-slot="focus-file-preview-actions-divider"]')).not.toBeNull();
@@ -202,9 +229,16 @@ describe('FocusFilePreviewPanel', () => {
     expect(menuContent.querySelector('[data-slot="dropdown-menu-label"]')).toBeNull();
 
     const menuItems = Array.from(menuContent.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]'));
-    expect(menuItems.length).toBeGreaterThanOrEqual(4);
+    expect(menuItems.length).toBeGreaterThanOrEqual(5);
+    expect(menuItems[0]).toHaveAttribute('data-slot', 'focus-file-preview-save');
+    expect(menuItems[0]).toHaveAttribute('aria-disabled', 'true');
+    expect(menuItems[0].querySelector('[data-slot="dropdown-menu-shortcut"]')?.textContent).toMatch(/⌘S|Ctrl\+S/);
     for (const item of menuItems) {
       expect(item).toHaveClass('text-xs', 'whitespace-nowrap');
+      const nonIndicatorSvgs = Array.from(item.querySelectorAll('svg')).filter(
+        (svg) => !svg.closest('[data-slot="dropdown-menu-checkbox-item-indicator"]'),
+      );
+      expect(nonIndicatorSvgs).toHaveLength(0);
     }
 
     const wrapItem = screen.getByRole('menuitemcheckbox', { name: t('focus.filePreview.wrapLines') });
@@ -213,7 +247,6 @@ describe('FocusFilePreviewPanel', () => {
     expect(wrapItem).toHaveAttribute('aria-checked', 'false');
     expect(lineNumbersItem).toHaveAttribute('aria-checked', 'true');
 
-    // Toggling word wrap updates state without dismissing the menu.
     fireEvent.click(wrapItem);
     await waitFor(() => {
       expect(wrapItem).toHaveAttribute('aria-checked', 'true');
@@ -230,15 +263,14 @@ describe('FocusFilePreviewPanel', () => {
   });
 
   it('omits leading ellipsis in deep breadcrumbs and toggles the workspace file explorer tree', async () => {
-    invokePreviewLocalFileMock.mockResolvedValueOnce({
-      path: '/Users/dev/Desktop/untitled folder/todo-api/test/smoke.js',
-      name: 'smoke.js',
-      size: 1200,
-      content: "'use strict';\nconsole.log('ok');",
-      isText: true,
-      contentEncoding: 'utf8',
-      truncated: false,
-    });
+    invokeReadLocalFileForEditMock.mockResolvedValueOnce(
+      editableFile({
+        path: '/Users/dev/Desktop/untitled folder/todo-api/test/smoke.js',
+        name: 'smoke.js',
+        size: 1200,
+        content: "'use strict';\nconsole.log('ok');",
+      }),
+    );
     invokeListLocalDirectoryMock.mockImplementation(async (dirPath: string) => {
       if (dirPath === '/Users/dev/Desktop/untitled folder') {
         return {
@@ -283,11 +315,9 @@ describe('FocusFilePreviewPanel', () => {
       expect(screen.getByText(/use strict/)).toBeVisible();
     });
 
-    // No leading ellipsis in breadcrumb.
     const breadcrumb = document.querySelector('[data-slot="focus-file-preview-path"]')!;
     expect(breadcrumb.textContent).not.toContain('…');
 
-    // Toggle file explorer open.
     fireEvent.click(screen.getByRole('button', { name: t('focus.fileExplorer.show') }));
 
     const explorer = await waitFor(() => {
@@ -296,14 +326,16 @@ describe('FocusFilePreviewPanel', () => {
       return el!;
     });
 
-    // Ancestor folders auto-expand and the active file is highlighted.
     await waitFor(() => {
       const activeFile = explorer.querySelector<HTMLElement>('[data-slot="focus-explorer-file"][data-active="true"]');
       expect(activeFile).not.toBeNull();
       expect(activeFile?.textContent).toContain('smoke.js');
+      expect(activeFile).toHaveClass('bg-app-tab-active', 'text-app-tab-accent');
+      expect(activeFile?.firstElementChild).toHaveClass('w-5');
     });
+    expect(explorer.firstElementChild).toHaveClass('border-b', 'pl-3', 'pr-1.5');
+    expect(explorer.querySelector('[data-slot="focus-explorer-root"]')).toHaveClass('px-1.5');
 
-    // Single-clicking files in explorer reuses a single VS Code-style preview tab instead of piling up tabs.
     fireEvent.click(explorer.querySelector<HTMLButtonElement>('[data-path="/Users/dev/Desktop/untitled folder/README.md"]')!);
     expect(useFocusStore.getState().rightPaneTab).toBe('file');
     expect(useFocusStore.getState().fileExplorerOpen).toBe(true);
@@ -312,14 +344,12 @@ describe('FocusFilePreviewPanel', () => {
     expect(fileTabs[0].title).toBe('README.md');
     expect(fileTabs[0].preview).toBe(true);
 
-    // Single-clicking another file replaces the preview tab in-place.
     fireEvent.click(explorer.querySelector<HTMLButtonElement>('[data-path="/Users/dev/Desktop/untitled folder/todo-api/package.json"]')!);
     fileTabs = useFocusStore.getState().companionTabs.filter((tab) => tab.kind === 'file');
     expect(fileTabs).toHaveLength(1);
     expect(fileTabs[0].title).toBe('package.json');
     expect(fileTabs[0].preview).toBe(true);
 
-    // Double-clicking promotes the tab to permanent, so subsequent single-clicks open a fresh preview tab.
     fireEvent.doubleClick(explorer.querySelector<HTMLButtonElement>('[data-path="/Users/dev/Desktop/untitled folder/todo-api/package.json"]')!);
     fileTabs = useFocusStore.getState().companionTabs.filter((tab) => tab.kind === 'file');
     expect(fileTabs).toHaveLength(1);
@@ -333,7 +363,6 @@ describe('FocusFilePreviewPanel', () => {
       ['README.md', true],
     ]);
 
-    // Resizable divider clamps width within [MIN, MAX] and resets on double-click.
     const divider = screen.getByRole('separator', { name: t('focus.fileExplorer.resize') });
     fireEvent.keyDown(divider, { key: 'Home' });
     expect(useFocusStore.getState().fileExplorerWidth).toBe(FOCUS_FILE_EXPLORER_MAX_WIDTH);
@@ -346,14 +375,11 @@ describe('FocusFilePreviewPanel', () => {
   it('preserves expanded folders without reloading the explorer when switching active files, and refreshes expanded folders in place', async () => {
     useFocusStore.setState({ fileExplorerOpen: true });
 
-    invokePreviewLocalFileMock.mockImplementation(async (filePath: string) => ({
+    invokeReadLocalFileForEditMock.mockImplementation(async (filePath: string) => editableFile({
       path: filePath,
       name: filePath.split('/').pop() ?? filePath,
       size: 16,
       content: `// ${filePath}`,
-      isText: true,
-      contentEncoding: 'utf8',
-      truncated: false,
     }));
     invokeListLocalDirectoryMock.mockImplementation(async (dirPath: string) => {
       if (dirPath === '/repo') {
@@ -400,7 +426,6 @@ describe('FocusFilePreviewPanel', () => {
 
     const callsBeforeSwitch = invokeListLocalDirectoryMock.mock.calls.length;
 
-    // Switching active file to README.md keeps src expanded and does not re-fetch cached directories.
     rerender(
       <TooltipProvider>
         <FocusFilePreviewPanel
@@ -418,7 +443,6 @@ describe('FocusFilePreviewPanel', () => {
     expect(explorer.querySelector('[data-path="/repo/src/store.js"]')).not.toBeNull();
     expect(invokeListLocalDirectoryMock).toHaveBeenCalledTimes(callsBeforeSwitch);
 
-    // Refresh reloads both root and manually expanded directories in place.
     fireEvent.click(screen.getByRole('button', { name: t('focus.fileExplorer.refresh') }));
     await waitFor(() => {
       const refreshedPaths = invokeListLocalDirectoryMock.mock.calls.slice(callsBeforeSwitch).map((call) => call[0]);
@@ -430,16 +454,13 @@ describe('FocusFilePreviewPanel', () => {
 
   it('keeps text toolbar buttons and previous content stable during fast file switches without flashing a spinner', async () => {
     let resolveSecondFile!: (value: unknown) => void;
-    invokePreviewLocalFileMock
-      .mockResolvedValueOnce({
+    invokeReadLocalFileForEditMock
+      .mockResolvedValueOnce(editableFile({
         path: '/repo/package.json',
         name: 'package.json',
         size: 20,
         content: '{"name":"first"}',
-        isText: true,
-        contentEncoding: 'utf8',
-        truncated: false,
-      })
+      }))
       .mockImplementationOnce(() => new Promise((resolve) => {
         resolveSecondFile = resolve;
       }));
@@ -469,100 +490,210 @@ describe('FocusFilePreviewPanel', () => {
       </TooltipProvider>,
     );
 
-    // While the next file is still resolving (<150ms), toolbar controls remain mounted without flashing disabled/empty.
     expect(screen.getByRole('button', { name: t('sftp.preview.findInFile') })).toBeVisible();
     expect(screen.getByRole('button', { name: t('focus.filePreview.reload') })).not.toBeDisabled();
 
-    resolveSecondFile({
+    resolveSecondFile(editableFile({
       path: '/repo/server.js',
       name: 'server.js',
       size: 24,
       content: 'console.log("second");',
-      isText: true,
-      contentEncoding: 'utf8',
-      truncated: false,
-    });
+    }));
 
     await waitFor(() => {
       expect(screen.getByText(/second/)).toBeVisible();
     });
   });
 
-  it('virtualizes large text files and keeps line-number toggling and find working smoothly', async () => {
-    const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
-    const origOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
-    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
-      configurable: true,
-      get(this: HTMLElement) {
-        return this.dataset?.slot === 'scroll-area-viewport' ? 480 : 24;
-      },
+  it('supports editing, saving, and surfacing external conflict alerts with reload and overwrite actions', async () => {
+    invokeReadLocalFileForEditMock.mockResolvedValueOnce(editableFile({
+      path: '/repo/app.ts',
+      name: 'app.ts',
+      content: 'const version = 1;\n',
+      sha256: 'hash-v1',
+    }));
+
+    render(
+      <TooltipProvider>
+        <FocusFilePreviewPanel
+          path="/repo/app.ts"
+          title="app.ts"
+          workspaceRoot="/repo"
+        />
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/const version = 1;/)).toBeVisible();
     });
-    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
-      configurable: true,
-      get(this: HTMLElement) {
-        return this.dataset?.slot === 'scroll-area-viewport' ? 800 : 400;
-      },
+
+    const moreButton = screen.getByRole('button', { name: t('focus.filePreview.moreActions') });
+    fireEvent.click(moreButton);
+    const initialSaveItem = await screen.findByRole('menuitem', { name: t('editor.save') });
+    expect(initialSaveItem).toHaveAttribute('aria-disabled', 'true');
+
+    // Update draft in store as editor change does and test conflict flow on save.
+    const docKey = buildLocalDocumentKey('/repo/app.ts');
+    act(() => {
+      useCodeEditorDocumentStore.getState().updateDraft(docKey, 'const version = 2;\n');
     });
 
-    try {
-      const lines = Array.from({ length: 600 }, (_, idx) => (
-        idx === 520 ? `const needleLine = "手术麻醉系统_${idx + 1}";` : `const row_${idx + 1} = ${idx + 1};`
-      ));
-      invokePreviewLocalFileMock.mockResolvedValueOnce({
-        path: '/repo/large.html',
-        name: 'large.html',
-        size: 18_000,
-        content: lines.join('\n'),
-        isText: true,
-        contentEncoding: 'utf8',
-        truncated: false,
-      });
+    await waitFor(() => {
+      expect(screen.getByRole('menuitem', { name: t('editor.save') })).not.toHaveAttribute('aria-disabled', 'true');
+    });
 
-      render(
-        <TooltipProvider>
-          <FocusFilePreviewPanel
-            path="/repo/large.html"
-            title="large.html"
-            workspaceRoot="/repo"
-          />
-        </TooltipProvider>,
-      );
+    invokeWriteLocalFileMock.mockResolvedValueOnce({
+      status: 'conflict',
+      path: '/repo/app.ts',
+      size: 22,
+      sha256: 'hash-external',
+      modifiedMs: 2_000,
+    });
 
-      const lineNumbersContainer = await waitFor(() => {
-        const el = document.querySelector<HTMLElement>('[data-slot="sftp-preview-line-numbers"]');
-        expect(el).not.toBeNull();
-        return el!;
-      });
+    fireEvent.click(screen.getByRole('menuitem', { name: t('editor.save') }));
 
-      expect(lineNumbersContainer).toHaveAttribute('data-virtualized', 'true');
-      await waitFor(() => {
-        const renderedRows = document.querySelectorAll('[data-slot="sftp-preview-line-number"]');
-        expect(renderedRows.length).toBeGreaterThan(0);
-        expect(renderedRows.length).toBeLessThan(120);
-      });
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="code-editor-conflict-alert"]')).toBeInTheDocument();
+    });
+    expect(screen.getByText(t('editor.conflict.title'))).toBeVisible();
 
-      // Open in-file find and search for a token on line 521.
-      const viewport = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
-      Object.defineProperty(viewport, 'scrollHeight', { configurable: true, value: 600 * 24 + 40 });
-      Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 480 });
-      viewport.scrollTo = ((options?: ScrollToOptions | number, y?: number) => {
-        const nextTop = typeof options === 'number' ? (y ?? 0) : (options?.top ?? 0);
-        viewport.scrollTop = nextTop;
-        fireEvent.scroll(viewport);
-      }) as typeof viewport.scrollTo;
+    // Overwrite forces save and clears conflict + dirty state.
+    invokeWriteLocalFileMock.mockResolvedValueOnce({
+      status: 'saved',
+      path: '/repo/app.ts',
+      size: 19,
+      sha256: 'hash-v2',
+      modifiedMs: 3_000,
+    });
 
-      fireEvent.click(screen.getByRole('button', { name: t('sftp.preview.findInFile') }));
-      const findInput = screen.getByPlaceholderText(t('sftp.preview.findPlaceholder'));
-      fireEvent.change(findInput, { target: { value: 'needleLine' } });
+    fireEvent.click(screen.getByRole('button', { name: t('editor.conflict.overwrite') }));
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="code-editor-conflict-alert"]')).toBeNull();
+      expect(useCodeEditorDocumentStore.getState().documents[docKey]?.dirty).toBe(false);
+    });
+    expect(invokeWriteLocalFileMock).toHaveBeenLastCalledWith({
+      path: '/repo/app.ts',
+      content: 'const version = 2;\n',
+      expectedSha256: null,
+      force: true,
+      lineEnding: 'lf',
+      hasBom: false,
+    });
+  });
+
+  it('shows large-file mode banner and read-only banner based on backend edit metadata', async () => {
+    invokeReadLocalFileForEditMock.mockResolvedValueOnce(editableFile({
+      path: '/repo/bundle.min.js',
+      name: 'bundle.min.js',
+      content: 'console.log(1);',
+      editable: true,
+      largeFileMode: true,
+    }));
+
+    const { rerender } = render(
+      <TooltipProvider>
+        <FocusFilePreviewPanel path="/repo/bundle.min.js" title="bundle.min.js" workspaceRoot="/repo" />
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="code-editor-large-file-banner"]')).toBeInTheDocument();
+    });
+    expect(document.querySelector('[data-slot="code-editor"]')).toHaveAttribute('data-large-file', 'true');
+
+    invokeReadLocalFileForEditMock.mockResolvedValueOnce(editableFile({
+      path: '/repo/huge.log',
+      name: 'huge.log',
+      content: 'prefix line',
+      editable: false,
+      truncated: true,
+      largeFileMode: true,
+      readOnlyReason: 'too_large',
+      sha256: null,
+    }));
+
+    rerender(
+      <TooltipProvider>
+        <FocusFilePreviewPanel path="/repo/huge.log" title="huge.log" workspaceRoot="/repo" />
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="code-editor-readonly-banner"]')).toBeInTheDocument();
+    });
+    expect(document.querySelector('[data-slot="code-editor"]')).toHaveAttribute('data-readonly', 'true');
+    expect(screen.queryByRole('button', { name: t('editor.save') })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: t('focus.filePreview.moreActions') }));
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="dropdown-menu-content"]')).not.toBeNull();
+    });
+    expect(screen.queryByRole('menuitem', { name: t('editor.save') })).not.toBeInTheDocument();
+  });
+
+  it('opens CodeEditor inside Markdown source tab and reflects live edits in preview', async () => {
+    invokeReadLocalFileForEditMock.mockResolvedValueOnce(editableFile({
+      path: '/repo/README.md',
+      name: 'README.md',
+      content: '# Initial Heading\n\nBody text.',
+    }));
+
+    render(
+      <TooltipProvider>
+        <FocusFilePreviewPanel path="/repo/README.md" title="README.md" workspaceRoot="/repo" />
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Initial Heading' })).toBeVisible();
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: t('sftp.preview.view.source') }));
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="code-editor"]')).toBeInTheDocument();
+    });
+
+    const docKey = buildLocalDocumentKey('/repo/README.md');
+    act(() => {
+      useCodeEditorDocumentStore.getState().updateDraft(docKey, '# Updated Heading\n\nBody text.');
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: t('sftp.preview.view.preview') }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Updated Heading' })).toBeVisible();
+    });
+  });
+
+  it('supports in-file search in CodeEditor for large text files', async () => {
+    const lines = Array.from({ length: 600 }, (_, idx) => (
+      idx === 520 ? `const needleLine = "手术麻醉系统_${idx + 1}";` : `const row_${idx + 1} = ${idx + 1};`
+    ));
+    invokeReadLocalFileForEditMock.mockResolvedValueOnce(editableFile({
+      path: '/repo/large.html',
+      name: 'large.html',
+      size: 18_000,
+      content: lines.join('\n'),
+    }));
+
+    render(
+      <TooltipProvider>
+        <FocusFilePreviewPanel
+          path="/repo/large.html"
+          title="large.html"
+          workspaceRoot="/repo"
+        />
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="code-editor"]')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: t('sftp.preview.findInFile') }));
+    const findInput = await screen.findByPlaceholderText(t('sftp.preview.findPlaceholder'));
+    fireEvent.change(findInput, { target: { value: 'needleLine' } });
+    await waitFor(() => {
       expect(screen.getByText('1/1')).toBeVisible();
-      await waitFor(() => {
-        expect(viewport.scrollTop).toBeGreaterThan(10_000);
-        const activeMark = document.querySelector<HTMLElement>('[data-preview-match="active"]');
-        expect(activeMark?.textContent).toBe('needleLine');
-      });
-    } finally {
-      if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
-      if (origOffsetWidth) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', origOffsetWidth);
-    }
+    });
   });
 });

@@ -17,8 +17,13 @@ import {
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import { useI18n } from '@/hooks/useI18n';
 import { writeClipboardText } from '@/lib/clipboard';
-import { invokeRevealPath, isTauriRuntime } from '@/lib/ipc/tauri';
+import { invokeRevealPath, invokeWriteLocalFile, isTauriRuntime } from '@/lib/ipc/tauri';
 import { terminalLoginLabel } from '@/lib/ai/terminal-login-scope';
+import { UnsavedChangesDialog } from '@/components/code-editor/unsaved-changes-dialog';
+import {
+  buildLocalDocumentKey,
+  useCodeEditorDocumentStore,
+} from '@/stores/codeEditorDocumentStore';
 import type { TurnFileChangesSummary } from '@/components/ai/workspace/ai-turn-changes-summary';
 import { Button } from '@/components/ui/button';
 import {
@@ -88,10 +93,17 @@ export function FocusTerminalHeader({
 
   const sessions = useTerminalStore((state) => state.sessions);
   const activeSessionId = useTerminalStore((state) => state.activeSessionId);
+  const editorDocuments = useCodeEditorDocumentStore((state) => state.documents);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const [openContextMenuKey, setOpenContextMenuKey] = useState<string | null>(null);
+  const [pendingClose, setPendingClose] = useState<{
+    readonly dirtyTabs: readonly FocusCompanionFileTab[];
+    readonly allAffectedDocKeys: readonly string[];
+    readonly executeClose: () => void;
+  } | null>(null);
+  const [savingBeforeClose, setSavingBeforeClose] = useState(false);
 
   const changedFileCount = changesSummary?.files.length ?? 0;
 
@@ -166,7 +178,7 @@ export function FocusTerminalHeader({
     [tabs],
   );
 
-  useEffect(() => {
+  const scrollActiveTabIntoView = useCallback((): void => {
     if (!activeTabKey) return;
     const container = scrollRef.current;
     const tabEl = tabRefs.current.get(activeTabKey);
@@ -180,6 +192,20 @@ export function FocusTerminalHeader({
       container.scrollLeft += tabRect.right - containerRect.right + 4;
     }
   }, [activeTabKey]);
+
+  useEffect(() => {
+    scrollActiveTabIntoView();
+  }, [scrollActiveTabIntoView]);
+
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      scrollActiveTabIntoView();
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [scrollActiveTabIntoView]);
 
   const selectRenderedTab = useCallback((item: RenderedRightPaneTab, focus = false): void => {
     if (item.kind === 'changes' || item.kind === 'file' || item.kind === 'launcher') {
@@ -219,8 +245,29 @@ export function FocusTerminalHeader({
     }
   }, []);
 
+  const requestCloseWithDirtyGuard = useCallback((
+    affectedFileTabs: readonly FocusCompanionFileTab[],
+    executeClose: () => void,
+  ): void => {
+    const documents = useCodeEditorDocumentStore.getState().documents;
+    const allAffectedDocKeys = affectedFileTabs.map((tab) => buildLocalDocumentKey(tab.path));
+    const dirtyTabs = affectedFileTabs.filter(
+      (tab) => Boolean(documents[buildLocalDocumentKey(tab.path)]?.dirty),
+    );
+    if (dirtyTabs.length === 0) {
+      executeClose();
+      useCodeEditorDocumentStore.getState().closeDocuments(allAffectedDocKeys);
+      return;
+    }
+    setPendingClose({ dirtyTabs, allAffectedDocKeys, executeClose });
+  }, []);
+
   const handleCloseRenderedTab = useCallback((item: RenderedRightPaneTab): void => {
-    if (item.kind === 'changes' || item.kind === 'file' || item.kind === 'launcher') {
+    if (item.kind === 'file') {
+      requestCloseWithDirtyGuard([item.tab], () => closeCompanionTab(item.key));
+      return;
+    }
+    if (item.kind === 'changes' || item.kind === 'launcher') {
       closeCompanionTab(item.key);
       return;
     }
@@ -229,7 +276,80 @@ export function FocusTerminalHeader({
         detail: { sessionId: item.session.sessionId },
       }));
     }
-  }, [closeCompanionTab]);
+  }, [closeCompanionTab, requestCloseWithDirtyGuard]);
+
+  const handleCloseOtherTabs = useCallback((keepKey: string): void => {
+    const affected = companionTabs.filter(
+      (tab): tab is FocusCompanionFileTab => tab.kind === 'file' && tab.id !== keepKey,
+    );
+    requestCloseWithDirtyGuard(affected, () => closeOtherCompanionTabs(keepKey));
+  }, [closeOtherCompanionTabs, companionTabs, requestCloseWithDirtyGuard]);
+
+  const handleCloseTabsToRight = useCallback((anchorKey: string): void => {
+    const anchorIndex = tabs.findIndex((item) => item.key === anchorKey);
+    const affected = anchorIndex >= 0
+      ? tabs
+          .slice(anchorIndex + 1)
+          .filter((item): item is Extract<RenderedRightPaneTab, { kind: 'file' }> => item.kind === 'file')
+          .map((item) => item.tab)
+      : [];
+    requestCloseWithDirtyGuard(affected, () => closeCompanionTabsToRight(anchorKey));
+  }, [closeCompanionTabsToRight, requestCloseWithDirtyGuard, tabs]);
+
+  const handleCloseAllFileTabs = useCallback((): void => {
+    const affected = companionTabs.filter(
+      (tab): tab is FocusCompanionFileTab => tab.kind === 'file',
+    );
+    requestCloseWithDirtyGuard(affected, closeAllFileTabs);
+  }, [closeAllFileTabs, companionTabs, requestCloseWithDirtyGuard]);
+
+  const handleConfirmSaveAndClose = useCallback(async () => {
+    if (!pendingClose || savingBeforeClose) return;
+    setSavingBeforeClose(true);
+    try {
+      const store = useCodeEditorDocumentStore.getState();
+      for (const tab of pendingClose.dirtyTabs) {
+        const docKey = buildLocalDocumentKey(tab.path);
+        const doc = store.documents[docKey];
+        if (!doc || !doc.dirty) continue;
+        const response = await invokeWriteLocalFile({
+          path: tab.path,
+          content: doc.draftContent,
+          expectedSha256: doc.baseSha256,
+          force: false,
+          lineEnding: doc.lineEnding,
+          hasBom: doc.hasBom,
+        });
+        if (response.status === 'conflict') {
+          useCodeEditorDocumentStore.getState().setExternalConflict(docKey, {
+            currentSha256: response.sha256,
+            currentModifiedMs: response.modifiedMs,
+          });
+          activateCompanionTab(tab.id);
+          setPendingClose(null);
+          return;
+        }
+        useCodeEditorDocumentStore.getState().markSaved(docKey, doc.draftContent, response);
+      }
+      const { executeClose, allAffectedDocKeys } = pendingClose;
+      setPendingClose(null);
+      executeClose();
+      useCodeEditorDocumentStore.getState().closeDocuments(allAffectedDocKeys);
+    } catch (reason: unknown) {
+      const message = reason instanceof Error ? reason.message : String(reason);
+      toast.error(t('editor.saveFailed', { error: message }));
+    } finally {
+      setSavingBeforeClose(false);
+    }
+  }, [activateCompanionTab, pendingClose, savingBeforeClose, t]);
+
+  const handleConfirmDiscardAndClose = useCallback(() => {
+    if (!pendingClose) return;
+    const { executeClose, allAffectedDocKeys } = pendingClose;
+    setPendingClose(null);
+    executeClose();
+    useCodeEditorDocumentStore.getState().closeDocuments(allAffectedDocKeys);
+  }, [pendingClose]);
 
   if (!enabled) return null;
 
@@ -237,7 +357,7 @@ export function FocusTerminalHeader({
     <header
       data-slot="focus-terminal-header"
       data-right-tab={rightPaneTab}
-      className="flex h-10 min-h-10 min-w-0 shrink-0 items-center gap-1 bg-transparent px-1"
+      className="flex h-10 min-h-10 min-w-0 shrink-0 items-center gap-1 border-b border-app-border/50 bg-card px-2"
     >
       <div className="flex min-w-0 flex-1 items-center gap-1">
         {rightPaneMaximized && (
@@ -252,11 +372,13 @@ export function FocusTerminalHeader({
           aria-label={t('focus.rightPane.tabsLabel')}
           data-slot="focus-right-tabs"
           onWheel={handleWheel}
-          className="flex min-w-0 flex-initial items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="flex min-w-0 flex-initial items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {tabs.map((item, index) => {
             const closable = item.kind !== 'terminal-empty';
             const isPreviewFile = item.kind === 'file' && item.tab.preview === true;
+            const isDirtyFile = item.kind === 'file'
+              && Boolean(editorDocuments[buildLocalDocumentKey(item.tab.path)]?.dirty);
             const hasOtherCompanionTabs = companionTabs.some((tab) => tab.id !== item.key);
             const hasCompanionTabsToRight = tabs
               .slice(index + 1)
@@ -278,13 +400,13 @@ export function FocusTerminalHeader({
                   <span
                     data-slot="focus-changes-count"
                     className={cn(
-                      'rounded-full px-1.5 text-[11px] leading-4 font-medium tabular-nums',
+                      'inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1.5 text-[11px] leading-none font-medium tabular-nums',
                       item.active
                         ? 'bg-background/80 text-foreground'
                         : 'bg-foreground/8 text-muted-foreground',
                     )}
                   >
-                    {changedFileCount}
+                    <span className="focus-launcher-text-trim">{changedFileCount}</span>
                   </span>
                 );
               }
@@ -326,6 +448,7 @@ export function FocusTerminalHeader({
                 data-tab-kind={item.kind}
                 data-active={item.active || undefined}
                 data-preview={isPreviewFile || undefined}
+                data-dirty={isDirtyFile || undefined}
                 className={cn(
                   'group/tab relative flex h-7 max-w-[180px] min-w-0 shrink-0 items-center rounded-lg',
                   item.active
@@ -351,8 +474,8 @@ export function FocusTerminalHeader({
                         data-terminal-session-id={item.kind === 'terminal' ? item.session.sessionId : undefined}
                         data-file-path={item.kind === 'file' ? item.tab.path : undefined}
                         className={cn(
-                          'flex h-full min-w-0 flex-1 items-center gap-1 rounded-lg pl-2 text-xs font-medium whitespace-nowrap outline-none focus-visible:ring-1 focus-visible:ring-ring',
-                          closable ? 'pr-5' : 'pr-2',
+                          'flex h-full min-w-0 flex-1 items-center gap-1 rounded-lg pl-2.5 text-xs font-medium whitespace-nowrap outline-none focus-visible:ring-1 focus-visible:ring-ring',
+                          closable ? 'pr-6' : 'pr-2.5',
                         )}
                         onClick={() => selectRenderedTab(item)}
                         onDoubleClick={() => {
@@ -375,24 +498,35 @@ export function FocusTerminalHeader({
                   <TooltipContent>{tooltipText}</TooltipContent>
                 </Tooltip>
                 {closable && (
-                  <button
-                    type="button"
-                    data-slot="focus-right-tab-close"
-                    aria-label={closeLabel}
-                    tabIndex={-1}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      handleCloseRenderedTab(item);
-                    }}
-                    className={cn(
-                      'absolute top-1/2 right-1 flex size-4 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground transition-opacity hover:bg-foreground/10 hover:text-foreground',
-                      item.active
-                        ? 'opacity-65 hover:opacity-100'
-                        : 'opacity-0 group-focus-within/tab:opacity-100 group-hover/tab:opacity-100',
+                  <>
+                    {isDirtyFile && (
+                      <span
+                        data-slot="focus-right-tab-dirty"
+                        aria-label={t('editor.unsavedIndicator')}
+                        className="pointer-events-none absolute top-1/2 right-2 size-1.5 -translate-y-1/2 rounded-full bg-primary transition-opacity group-focus-within/tab:opacity-0 group-hover/tab:opacity-0"
+                      />
                     )}
-                  >
-                    <XIcon aria-hidden="true" className="size-3" />
-                  </button>
+                    <button
+                      type="button"
+                      data-slot="focus-right-tab-close"
+                      aria-label={closeLabel}
+                      tabIndex={-1}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handleCloseRenderedTab(item);
+                      }}
+                      className={cn(
+                        'absolute top-1/2 right-1 flex size-4 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground transition-opacity hover:bg-foreground/10 hover:text-foreground',
+                        isDirtyFile
+                          ? 'opacity-0 group-focus-within/tab:opacity-100 group-hover/tab:opacity-100'
+                          : item.active
+                            ? 'opacity-65 hover:opacity-100'
+                            : 'opacity-0 group-focus-within/tab:opacity-100 group-hover/tab:opacity-100',
+                      )}
+                    >
+                      <XIcon aria-hidden="true" className="size-3" />
+                    </button>
+                  </>
                 )}
               </div>
             );
@@ -433,21 +567,21 @@ export function FocusTerminalHeader({
                   <ContextMenuItem
                     className="whitespace-nowrap"
                     disabled={!hasOtherCompanionTabs}
-                    onClick={() => closeOtherCompanionTabs(item.key)}
+                    onClick={() => handleCloseOtherTabs(item.key)}
                   >
                     {t('focus.rightPane.menu.closeOthers')}
                   </ContextMenuItem>
                   <ContextMenuItem
                     className="whitespace-nowrap"
                     disabled={!hasCompanionTabsToRight}
-                    onClick={() => closeCompanionTabsToRight(item.key)}
+                    onClick={() => handleCloseTabsToRight(item.key)}
                   >
                     {t('focus.rightPane.menu.closeToRight')}
                   </ContextMenuItem>
                   {hasAnyFileTabs && (
                     <ContextMenuItem
                       className="whitespace-nowrap"
-                      onClick={closeAllFileTabs}
+                      onClick={handleCloseAllFileTabs}
                     >
                       {t('focus.rightPane.menu.closeAllFiles')}
                     </ContextMenuItem>
@@ -494,7 +628,7 @@ export function FocusTerminalHeader({
                 aria-label={t('focus.rightPane.addTab')}
                 aria-pressed={rightPaneTab === 'launcher'}
                 className={cn(
-                  'shrink-0',
+                  'size-7 shrink-0 [&_svg]:size-3.5',
                   rightPaneTab === 'launcher'
                     ? 'bg-app-tab-active text-app-tab-accent hover:bg-app-tab-active hover:text-app-tab-accent'
                     : 'text-muted-foreground hover:text-foreground',
@@ -510,6 +644,15 @@ export function FocusTerminalHeader({
       </div>
 
       <FocusControls />
+
+      <UnsavedChangesDialog
+        open={pendingClose !== null}
+        fileNames={pendingClose?.dirtyTabs.map((tab) => tab.title) ?? []}
+        saving={savingBeforeClose}
+        onSaveAndClose={() => void handleConfirmSaveAndClose()}
+        onDiscard={handleConfirmDiscardAndClose}
+        onCancel={() => setPendingClose(null)}
+      />
     </header>
   );
 }

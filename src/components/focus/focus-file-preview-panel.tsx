@@ -1,23 +1,22 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import type { EditorState } from '@codemirror/state';
 import {
   AlertCircleIcon,
-  BracesIcon,
+  AlertTriangleIcon,
   ChevronRightIcon,
-  CopyIcon,
   EllipsisIcon,
-  ExternalLinkIcon,
   FileDiffIcon,
   FileIcon,
-  FileTextIcon,
-  FolderOpenIcon,
   FolderTreeIcon,
-  ListOrderedIcon,
+  InfoIcon,
   RotateCwIcon,
   SearchIcon,
-  WrapTextIcon,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { TurnFileChangesSummary } from '@/components/ai/workspace/ai-turn-changes-summary';
+import type { CodeEditorHandle } from '@/components/code-editor/code-editor';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -26,6 +25,7 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { PanelEmptyState, Spinner } from '@/components/ui/empty-state';
@@ -37,20 +37,29 @@ import { usePlatform } from '@/hooks/usePlatform';
 import { writeClipboardText } from '@/lib/clipboard';
 import {
   invokeOpenPath,
-  invokePreviewLocalFile,
+  invokeReadLocalFileForEdit,
   invokeRevealPath,
+  invokeStatLocalFile,
+  invokeWriteLocalFile,
   isTauriRuntime,
 } from '@/lib/ipc/tauri';
+import { getSftpCodeLanguageLabel } from '@/lib/sftp/sftp-code-highlight';
 import { createPreviewDataUrl, getSftpPreviewDescriptor } from '@/lib/sftp/sftp-preview';
+import { countTextLines, formatPrettyJson } from '@/lib/sftp/sftp-preview-text';
 import { formatSize } from '@/lib/sftp/sftp-utils';
 import { cn } from '@/lib/utils';
+import {
+  buildLocalDocumentKey,
+  useCodeEditorDocumentStore,
+} from '@/stores/codeEditorDocumentStore';
 import {
   FOCUS_FILE_EXPLORER_DEFAULT_WIDTH,
   FOCUS_FILE_EXPLORER_MAX_WIDTH,
   FOCUS_FILE_EXPLORER_MIN_WIDTH,
+  focusFileTabId,
   useFocusStore,
 } from '@/stores/focusStore';
-import type { ReadRemoteFileResponse } from '@/types';
+import type { FileEditReadOnlyReason, ReadEditableFileResponse } from '@/types';
 import {
   SftpPreviewNotice,
   SftpPreviewScrollArea,
@@ -60,9 +69,7 @@ import {
   ArchivePreview,
   MarkdownPreview,
   OfficeDocumentPreview,
-  PlainTextPreview,
   StructuredDataPreview,
-  type PlainTextPreviewToolbarContext,
   type TextPreviewPreferences,
 } from '@/components/sftp/sftp-rich-preview';
 import {
@@ -79,9 +86,15 @@ const SftpPdfPreview = lazy(() =>
   })),
 );
 
+const CodeEditor = lazy(() =>
+  import('@/components/code-editor/code-editor').then((module) => ({
+    default: module.CodeEditor,
+  })),
+);
+
 const MIN_PREVIEW_CONTENT_WIDTH = 220;
 const TOOLBAR_ICON_BUTTON_CLASS = 'text-muted-foreground hover:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground [&_svg]:size-3.5';
-const PREVIEW_MENU_ITEM_CLASS = "px-2 py-1.5 text-xs leading-4 whitespace-nowrap [&_svg:not([class*='size-'])]:size-3.5";
+const PREVIEW_MENU_ITEM_CLASS = 'px-2 py-1.5 text-xs leading-4 whitespace-nowrap';
 const PREVIEW_MENU_CHECKBOX_ITEM_CLASS = "w-full py-1.5 pr-8 pl-2 text-xs leading-4 whitespace-nowrap [&_svg:not([class*='size-'])]:size-3.5";
 
 function FocusFileExplorerDivider(): ReactNode {
@@ -177,6 +190,18 @@ function FocusFileExplorerDivider(): ReactNode {
   );
 }
 
+type ReadOnlyReasonMessageKey =
+  | 'editor.readOnly.tooLarge'
+  | 'editor.readOnly.nonUtf8'
+  | 'editor.readOnly.permissionDenied';
+
+function readOnlyReasonMessageKey(reason: FileEditReadOnlyReason | null): ReadOnlyReasonMessageKey | null {
+  if (reason === 'too_large') return 'editor.readOnly.tooLarge';
+  if (reason === 'non_utf8') return 'editor.readOnly.nonUtf8';
+  if (reason === 'permission_denied') return 'editor.readOnly.permissionDenied';
+  return null;
+}
+
 export interface FocusFilePreviewPanelProps {
   readonly path: string;
   readonly title: string;
@@ -194,31 +219,50 @@ export function FocusFilePreviewPanel({
   const platform = usePlatform();
   const openChangesPane = useFocusStore((state) => state.openChangesPane);
   const openFileTab = useFocusStore((state) => state.openFileTab);
+  const pinFileTab = useFocusStore((state) => state.pinFileTab);
   const fileExplorerOpen = useFocusStore((state) => state.fileExplorerOpen);
   const fileExplorerWidth = useFocusStore((state) => state.fileExplorerWidth);
   const toggleFileExplorer = useFocusStore((state) => state.toggleFileExplorer);
-  const [loaded, setLoaded] = useState<{ readonly path: string; readonly content: ReadRemoteFileResponse } | null>(null);
+
+  const targetDocumentKey = useMemo(() => buildLocalDocumentKey(path), [path]);
+
+  const [loaded, setLoaded] = useState<{
+    readonly path: string;
+    readonly content: ReadEditableFileResponse;
+  } | null>(null);
+  const activeDocumentPath = loaded?.path ?? path;
+  const documentKey = useMemo(() => buildLocalDocumentKey(activeDocumentPath), [activeDocumentPath]);
+  const docRecord = useCodeEditorDocumentStore((state) => state.documents[documentKey]);
+  const isSwitchingFile = Boolean(loaded && loaded.path !== path);
   const [error, setError] = useState<string | null>(null);
   const [showLoading, setShowLoading] = useState(true);
-  const [reloadNonce, setReloadNonce] = useState(0);
+  const [reloadRequest, setReloadRequest] = useState<{ readonly nonce: number; readonly force: boolean }>({
+    nonce: 0,
+    force: false,
+  });
   const [wrap, setWrap] = useState(false);
   const [showLineNumbers, setShowLineNumbers] = useState(true);
+  const [findOpen, setFindOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+
+  const editorRef = useRef<CodeEditorHandle>(null);
   const loadedRef = useRef(loaded);
   loadedRef.current = loaded;
-  const lastReloadNonceRef = useRef(reloadNonce);
+  const lastReloadNonceRef = useRef(reloadRequest.nonce);
   const canOpenExternally = isTauriRuntime();
   const findShortcut = platform === 'macos' ? '⌘F' : 'Ctrl+F';
+  const saveShortcut = platform === 'macos' ? '⌘S' : 'Ctrl+S';
   const content = loaded?.content ?? null;
 
   useEffect(() => {
     setMoreMenuOpen(false);
+    setFindOpen(false);
   }, [path]);
 
   useEffect(() => {
     let cancelled = false;
-    const isExplicitReload = reloadNonce !== lastReloadNonceRef.current;
-    lastReloadNonceRef.current = reloadNonce;
+    const isExplicitReload = reloadRequest.nonce !== lastReloadNonceRef.current;
+    lastReloadNonceRef.current = reloadRequest.nonce;
     const hasLoadedContent = loadedRef.current !== null;
     const shouldDelayIndicator = hasLoadedContent && !isExplicitReload;
 
@@ -233,10 +277,15 @@ export function FocusFilePreviewPanel({
       setShowLoading(true);
     }
 
-    void invokePreviewLocalFile(path)
+    void invokeReadLocalFileForEdit(path)
       .then((response) => {
         if (cancelled) return;
         if (timer) clearTimeout(timer);
+        if (response.contentEncoding === 'utf8') {
+          useCodeEditorDocumentStore
+            .getState()
+            .openOrSyncDocument(targetDocumentKey, response, { forceReplace: reloadRequest.force });
+        }
         setLoaded({ path, content: response });
         setShowLoading(false);
       })
@@ -252,11 +301,74 @@ export function FocusFilePreviewPanel({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [path, reloadNonce]);
+  }, [path, reloadRequest.force, reloadRequest.nonce, targetDocumentKey]);
 
   const handleReload = useCallback(() => {
-    setReloadNonce((nonce) => nonce + 1);
+    setReloadRequest((current) => ({ nonce: current.nonce + 1, force: false }));
   }, []);
+
+  const handleForceReload = useCallback(() => {
+    setReloadRequest((current) => ({ nonce: current.nonce + 1, force: true }));
+  }, []);
+
+  const handleSave = useCallback(async (force = false) => {
+    const store = useCodeEditorDocumentStore.getState();
+    const doc = store.documents[documentKey];
+    if (!doc || !doc.editable || doc.saving) return;
+    if (!doc.dirty && !force && !doc.externalConflict) return;
+
+    const contentToSave = doc.draftContent;
+    store.setSaving(documentKey, true);
+    try {
+      const response = await invokeWriteLocalFile({
+        path,
+        content: contentToSave,
+        expectedSha256: force ? null : doc.baseSha256,
+        force,
+        lineEnding: doc.lineEnding,
+        hasBom: doc.hasBom,
+      });
+      if (response.status === 'conflict') {
+        useCodeEditorDocumentStore.getState().setExternalConflict(documentKey, {
+          currentSha256: response.sha256,
+          currentModifiedMs: response.modifiedMs,
+        });
+        return;
+      }
+      useCodeEditorDocumentStore.getState().markSaved(documentKey, contentToSave, response);
+      setLoaded((current) => {
+        if (!current || current.path !== path) return current;
+        return {
+          ...current,
+          content: {
+            ...current.content,
+            content: contentToSave,
+            size: response.size,
+            sha256: response.sha256,
+            modifiedMs: response.modifiedMs,
+          },
+        };
+      });
+      toast.success(t('editor.saved'));
+    } catch (reason: unknown) {
+      useCodeEditorDocumentStore.getState().setSaving(documentKey, false);
+      const message = reason instanceof Error ? reason.message : String(reason);
+      toast.error(t('editor.saveFailed', { error: message }));
+    }
+  }, [documentKey, path, t]);
+
+  const handleEditorChange = useCallback((nextValue: string, editorState: EditorState) => {
+    const store = useCodeEditorDocumentStore.getState();
+    store.updateDraft(documentKey, nextValue, editorState);
+    const updated = useCodeEditorDocumentStore.getState().documents[documentKey];
+    if (updated?.dirty) {
+      const tabId = focusFileTabId(path);
+      const tab = useFocusStore.getState().companionTabs.find((item) => item.id === tabId);
+      if (tab?.kind === 'file' && tab.preview) {
+        pinFileTab(tabId);
+      }
+    }
+  }, [documentKey, path, pinFileTab]);
 
   const handleOpenExternal = useCallback(() => {
     if (!canOpenExternally) return;
@@ -290,6 +402,75 @@ export function FocusFilePreviewPanel({
     }
     return null;
   }, [changesSummary, path, workspaceRoot]);
+
+  // Detect external modifications (AI tool writes or window refocus).
+  const checkExternalChange = useCallback(async () => {
+    const doc = useCodeEditorDocumentStore.getState().documents[documentKey];
+    if (!doc || !doc.baseSha256 || doc.saving) return;
+    try {
+      const stat = await invokeStatLocalFile(path, true);
+      if (!stat.exists || !stat.sha256) return;
+      if (stat.sha256 === doc.baseSha256) return;
+      if (!doc.dirty) {
+        setReloadRequest((current) => ({ nonce: current.nonce + 1, force: true }));
+      } else {
+        useCodeEditorDocumentStore.getState().setExternalConflict(documentKey, {
+          currentSha256: stat.sha256,
+          currentModifiedMs: stat.modifiedMs,
+        });
+      }
+    } catch {
+      // Ignore transient stat failures in non-Tauri or mocked environments.
+    }
+  }, [documentKey, path]);
+
+  useEffect(() => {
+    if (!canOpenExternally) return undefined;
+    const onFocus = (): void => {
+      void checkExternalChange();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [canOpenExternally, checkExternalChange]);
+
+  // Warn before window unload if any Focus editor document has unsaved edits.
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent): void => {
+      const docs = useCodeEditorDocumentStore.getState().documents;
+      const hasDirty = Object.values(docs).some((doc) => doc.dirty);
+      if (!hasDirty) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
+
+  // Support Mod+S from anywhere inside the preview panel (e.g. Markdown Preview tab).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented) return;
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+      if (event.key.toLowerCase() !== 's') return;
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest('[data-slot="focus-file-preview-panel"]')) return;
+      const doc = useCodeEditorDocumentStore.getState().documents[documentKey];
+      if (!doc?.editable) return;
+      event.preventDefault();
+      void handleSave(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [documentKey, handleSave]);
+
+  const prevChangesSummaryRef = useRef(changesSummary);
+  useEffect(() => {
+    if (prevChangesSummaryRef.current === changesSummary) return;
+    prevChangesSummaryRef.current = changesSummary;
+    if (matchedChangedFilePath) {
+      void checkExternalChange();
+    }
+  }, [changesSummary, checkExternalChange, matchedChangedFilePath]);
 
   const handleViewChanges = useCallback(() => {
     if (!matchedChangedFilePath) return;
@@ -349,15 +530,47 @@ export function FocusFilePreviewPanel({
     </Button>
   ) : undefined;
 
-  const renderUnifiedHeader = useCallback((textCtx?: PlainTextPreviewToolbarContext): ReactNode => {
+  const showBlockingLoader = showLoading && (!loaded || loaded.path !== path);
+  const isInlineText = !showBlockingLoader && !error && Boolean(content) && descriptor?.kind === 'text';
+  const isMarkdown = !showBlockingLoader && !error && Boolean(content) && descriptor?.kind === 'markdown';
+  const activeTextContent = docRecord?.draftContent ?? content?.content ?? '';
+  const isDirty = Boolean(docRecord?.dirty);
+  const isSaving = Boolean(docRecord?.saving);
+  const isEditableFile = Boolean(docRecord?.editable && (isInlineText || isMarkdown));
+  const languageLabel = useMemo(
+    () => (content ? getSftpCodeLanguageLabel(content.name) : undefined),
+    [content],
+  );
+  const lineCount = useMemo(
+    () => (isInlineText || isMarkdown ? countTextLines(activeTextContent) : 0),
+    [activeTextContent, isInlineText, isMarkdown],
+  );
+  const canFormatJson = useMemo(() => {
+    if (!isInlineText || !content || !docRecord?.editable) return false;
+    return content.name.toLowerCase().endsWith('.json')
+      && formatPrettyJson(activeTextContent) !== null;
+  }, [activeTextContent, content, docRecord?.editable, isInlineText]);
+
+  const handleFormatJson = useCallback(() => {
+    const formatted = formatPrettyJson(activeTextContent);
+    if (!formatted) return;
+    editorRef.current?.replaceAllContent(formatted);
+  }, [activeTextContent]);
+
+  const readOnlyBannerKey = !docRecord?.editable && (isInlineText || isMarkdown)
+    ? readOnlyReasonMessageKey(docRecord?.readOnlyReason ?? content?.readOnlyReason ?? null)
+    : null;
+
+  const renderUnifiedHeader = useCallback((): ReactNode => {
     const metadataParts: string[] = [];
-    if (textCtx?.languageLabel) metadataParts.push(textCtx.languageLabel);
-    if (textCtx) metadataParts.push(t('sftp.preview.lineCount', { count: textCtx.lineCount }));
-    if (content) metadataParts.push(formatSize(content.size));
+    if (languageLabel) metadataParts.push(languageLabel);
+    if (isInlineText || isMarkdown) metadataParts.push(t('sftp.preview.lineCount', { count: lineCount }));
+    if (content) metadataParts.push(formatSize(docRecord?.size ?? content.size));
+
     return (
       <div
         data-slot="focus-file-preview-toolbar"
-        className="col-span-full flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-app-border/40 bg-card px-3 py-1"
+        className="col-span-full flex h-9 min-h-9 shrink-0 items-center justify-between gap-2 border-b border-app-border/40 bg-card px-3 py-1"
       >
         <Tooltip>
           <TooltipTrigger
@@ -371,24 +584,29 @@ export function FocusFilePreviewPanel({
           >
             {breadcrumb.directories.map((segment, index) => (
               <Fragment key={`${segment}-${index}`}>
-                <span className="min-w-0 max-w-[120px] shrink truncate text-muted-foreground">
+                <span className="min-w-0 max-w-[120px] shrink-[4] truncate text-muted-foreground @max-[400px]/preview:hidden">
                   {segment}
                 </span>
                 <ChevronRightIcon
                   aria-hidden="true"
-                  className="size-3 shrink-0 text-muted-foreground/55"
+                  className="size-3 shrink-0 text-muted-foreground/55 @max-[400px]/preview:hidden"
                 />
               </Fragment>
             ))}
-            <span className="flex max-w-full min-w-0 shrink-0 items-center gap-1 font-medium text-foreground">
+            <span className="flex max-w-full min-w-[min(8rem,100%)] flex-initial items-center gap-1 font-medium text-foreground">
               <FocusFileIcon path={path} />
               <span className="min-w-0 truncate">{breadcrumb.fileName || title}</span>
+              {!docRecord?.editable && (isInlineText || isMarkdown) && content && (
+                <Badge variant="secondary" className="ml-1 shrink-0 px-1.5 py-0 text-[10px] leading-4">
+                  {t('editor.readOnlyBadge')}
+                </Badge>
+              )}
             </span>
           </TooltipTrigger>
           <TooltipContent>{path}</TooltipContent>
         </Tooltip>
 
-        <div data-slot="focus-file-preview-actions" className="flex shrink-0 items-center gap-0.5">
+        <div data-slot="focus-file-preview-actions" className="flex shrink-0 items-center gap-1">
           {matchedChangedFilePath && (
             <Tooltip>
               <TooltipTrigger
@@ -410,7 +628,7 @@ export function FocusFilePreviewPanel({
             </Tooltip>
           )}
 
-          {textCtx && (
+          {isInlineText && (
             <Tooltip>
               <TooltipTrigger
                 render={(
@@ -418,10 +636,10 @@ export function FocusFilePreviewPanel({
                     type="button"
                     variant="ghost"
                     size="icon-xs"
-                    className={cn(TOOLBAR_ICON_BUTTON_CLASS, textCtx.showFind && sftpPreviewToolbarToggleActiveClassName)}
+                    className={cn(TOOLBAR_ICON_BUTTON_CLASS, findOpen && sftpPreviewToolbarToggleActiveClassName)}
                     aria-label={t('sftp.preview.findInFile')}
-                    aria-pressed={textCtx.showFind}
-                    onClick={textCtx.onToggleFind}
+                    aria-pressed={findOpen}
+                    onClick={() => setFindOpen((value) => !value)}
                   />
                 )}
               >
@@ -477,37 +695,53 @@ export function FocusFilePreviewPanel({
               sideOffset={6}
               className="w-max min-w-44 max-w-64"
             >
-              {textCtx && (
+              {isEditableFile && (
+                <>
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem
+                      size="sm"
+                      data-slot="focus-file-preview-save"
+                      className={PREVIEW_MENU_ITEM_CLASS}
+                      disabled={isSaving || (!isDirty && !docRecord?.externalConflict)}
+                      onClick={() => void handleSave(false)}
+                    >
+                      {isSaving ? t('editor.saving') : t('editor.save')}
+                      <DropdownMenuShortcut aria-hidden="true" className="pl-4">
+                        {saveShortcut}
+                      </DropdownMenuShortcut>
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator inset className="my-1" />
+                </>
+              )}
+
+              {isInlineText && (
                 <>
                   <DropdownMenuGroup>
                     <DropdownMenuCheckboxItem
                       className={PREVIEW_MENU_CHECKBOX_ITEM_CLASS}
-                      checked={textCtx.wrap}
+                      checked={wrap}
                       closeOnClick={false}
-                      onCheckedChange={() => textCtx.onToggleWrap()}
+                      onCheckedChange={() => setWrap((value) => !value)}
                     >
-                      <WrapTextIcon aria-hidden="true" className="text-muted-foreground" />
                       {t('focus.filePreview.wrapLines')}
                     </DropdownMenuCheckboxItem>
                     <DropdownMenuCheckboxItem
                       className={PREVIEW_MENU_CHECKBOX_ITEM_CLASS}
-                      checked={textCtx.showLineNumbers}
+                      checked={showLineNumbers}
                       closeOnClick={false}
-                      onCheckedChange={() => textCtx.onToggleLineNumbers()}
+                      onCheckedChange={() => setShowLineNumbers((value) => !value)}
                     >
-                      <ListOrderedIcon aria-hidden="true" className="text-muted-foreground" />
                       {t('focus.filePreview.lineNumbers')}
                     </DropdownMenuCheckboxItem>
-                    {textCtx.canFormatJson && (
-                      <DropdownMenuCheckboxItem
-                        className={PREVIEW_MENU_CHECKBOX_ITEM_CLASS}
-                        checked={textCtx.formatJson}
-                        closeOnClick={false}
-                        onCheckedChange={() => textCtx.onToggleFormatJson()}
+                    {canFormatJson && (
+                      <DropdownMenuItem
+                        size="sm"
+                        className={PREVIEW_MENU_ITEM_CLASS}
+                        onClick={handleFormatJson}
                       >
-                        <BracesIcon aria-hidden="true" className="text-muted-foreground" />
                         {t('focus.filePreview.formatJson')}
-                      </DropdownMenuCheckboxItem>
+                      </DropdownMenuItem>
                     )}
                   </DropdownMenuGroup>
                   <DropdownMenuSeparator inset className="my-1" />
@@ -515,18 +749,16 @@ export function FocusFilePreviewPanel({
               )}
 
               <DropdownMenuGroup>
-                {textCtx && (
+                {(isInlineText || isMarkdown) && (
                   <DropdownMenuItem
                     size="sm"
                     className={PREVIEW_MENU_ITEM_CLASS}
-                    onClick={() => handleCopyContent(textCtx.content)}
+                    onClick={() => handleCopyContent(activeTextContent)}
                   >
-                    <FileTextIcon aria-hidden="true" className="text-muted-foreground" />
                     {t('focus.filePreview.copyContent')}
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuItem size="sm" className={PREVIEW_MENU_ITEM_CLASS} onClick={handleCopyPath}>
-                  <CopyIcon aria-hidden="true" className="text-muted-foreground" />
                   {t('focus.filePreview.copyPath')}
                 </DropdownMenuItem>
               </DropdownMenuGroup>
@@ -536,11 +768,9 @@ export function FocusFilePreviewPanel({
                   <DropdownMenuSeparator inset className="my-1" />
                   <DropdownMenuGroup>
                     <DropdownMenuItem size="sm" className={PREVIEW_MENU_ITEM_CLASS} onClick={handleReveal}>
-                      <FolderOpenIcon aria-hidden="true" className="text-muted-foreground" />
                       {t('focus.filePreview.reveal')}
                     </DropdownMenuItem>
                     <DropdownMenuItem size="sm" className={PREVIEW_MENU_ITEM_CLASS} onClick={handleOpenExternal}>
-                      <ExternalLinkIcon aria-hidden="true" className="text-muted-foreground" />
                       {t('focus.filePreview.openExternal')}
                     </DropdownMenuItem>
                   </DropdownMenuGroup>
@@ -566,7 +796,7 @@ export function FocusFilePreviewPanel({
               <span
                 aria-hidden="true"
                 data-slot="focus-file-preview-actions-divider"
-                className="mx-1 h-3.5 w-px shrink-0 bg-app-border/70"
+                className="mx-0.5 h-3.5 w-px shrink-0 bg-app-border/70"
               />
               <Tooltip>
                 <TooltipTrigger
@@ -595,30 +825,100 @@ export function FocusFilePreviewPanel({
       </div>
     );
   }, [
+    activeTextContent,
     breadcrumb.directories,
     breadcrumb.fileName,
+    canFormatJson,
     canOpenExternally,
     content,
+    docRecord?.editable,
+    docRecord?.externalConflict,
+    docRecord?.size,
     explorerRoot,
     fileExplorerOpen,
+    findOpen,
     findShortcut,
     handleCopyContent,
     handleCopyPath,
+    handleFormatJson,
     handleOpenExternal,
     handleReload,
     handleReveal,
+    handleSave,
     handleViewChanges,
+    isDirty,
+    isEditableFile,
+    isInlineText,
+    isMarkdown,
+    isSaving,
+    languageLabel,
+    lineCount,
     matchedChangedFilePath,
     moreMenuOpen,
     path,
+    saveShortcut,
+    showLineNumbers,
     showLoading,
     t,
     title,
     toggleFileExplorer,
+    wrap,
   ]);
 
-  const showBlockingLoader = showLoading && (!loaded || loaded.path !== path);
-  const isInlineText = !showBlockingLoader && !error && Boolean(content) && descriptor?.kind === 'text';
+  const editorStatusBanners = (
+    <>
+      {docRecord?.externalConflict && (
+        <div className="shrink-0 border-b border-app-border/40 bg-card px-3 py-2">
+          <Alert variant="warning" size="sm" data-slot="code-editor-conflict-alert">
+            <AlertTriangleIcon aria-hidden="true" />
+            <AlertTitle>{t('editor.conflict.title')}</AlertTitle>
+            <AlertDescription className="flex flex-col gap-2">
+              <span>{t('editor.conflict.description')}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" variant="outline" size="sm" onClick={handleForceReload}>
+                  {t('editor.conflict.reload')}
+                </Button>
+                {matchedChangedFilePath && (
+                  <Button type="button" variant="outline" size="sm" onClick={handleViewChanges}>
+                    {t('editor.conflict.viewChanges')}
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  disabled={isSaving}
+                  onClick={() => void handleSave(true)}
+                >
+                  {t('editor.conflict.overwrite')}
+                </Button>
+              </div>
+            </AlertDescription>
+          </Alert>
+        </div>
+      )}
+
+      {!docRecord?.externalConflict && docRecord?.editable && docRecord.largeFileMode && (isInlineText || isMarkdown) && (
+        <div
+          data-slot="code-editor-large-file-banner"
+          className="flex shrink-0 items-center gap-1 border-b border-app-border/40 bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
+        >
+          <InfoIcon className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0">{t('editor.largeFileNotice')}</span>
+        </div>
+      )}
+
+      {!docRecord?.externalConflict && readOnlyBannerKey && (
+        <div
+          data-slot="code-editor-readonly-banner"
+          className="flex shrink-0 items-center gap-1 border-b border-app-border/40 bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
+        >
+          <InfoIcon className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0">{t(readOnlyBannerKey)}</span>
+        </div>
+      )}
+    </>
+  );
 
   const previewBody = showBlockingLoader ? (
     <div className="flex min-h-0 flex-1 items-center justify-center p-6">
@@ -646,13 +946,70 @@ export function FocusFilePreviewPanel({
       description={t('sftp.preview.tooLargeDescription')}
       actions={noticeActions}
     />
+  ) : isInlineText ? (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {editorStatusBanners}
+      <Suspense
+        fallback={(
+          <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+            <Spinner className="size-5 text-muted-foreground" />
+          </div>
+        )}
+      >
+        <CodeEditor
+          ref={editorRef}
+          documentKey={documentKey}
+          value={activeTextContent}
+          revision={docRecord?.revision ?? 0}
+          fileName={content.name}
+          readOnly={isSwitchingFile || !docRecord?.editable}
+          largeFileMode={Boolean(docRecord?.largeFileMode)}
+          wrap={wrap}
+          showLineNumbers={showLineNumbers}
+          active={!isSwitchingFile}
+          findOpen={findOpen}
+          onFindOpenChange={setFindOpen}
+          onChange={handleEditorChange}
+          onSave={() => void handleSave(false)}
+        />
+      </Suspense>
+    </div>
   ) : descriptor.kind === 'markdown' ? (
-    <MarkdownPreview
-      content={content.content}
-      fileName={content.name}
-      active
-      preferences={textPreferences}
-    />
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {editorStatusBanners}
+      <MarkdownPreview
+        content={activeTextContent}
+        fileName={content.name}
+        active
+        preferences={textPreferences}
+        renderSource={(sourceCtx) => (
+          <Suspense
+            fallback={(
+              <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+                <Spinner className="size-5 text-muted-foreground" />
+              </div>
+            )}
+          >
+            <CodeEditor
+              ref={editorRef}
+              documentKey={documentKey}
+              value={sourceCtx.content}
+              revision={docRecord?.revision ?? 0}
+              fileName={content.name}
+              readOnly={isSwitchingFile || !docRecord?.editable}
+              largeFileMode={Boolean(docRecord?.largeFileMode)}
+              wrap={sourceCtx.wrap}
+              showLineNumbers={sourceCtx.showLineNumbers}
+              active={!isSwitchingFile && sourceCtx.active}
+              findOpen={sourceCtx.findOpen}
+              onFindOpenChange={sourceCtx.onFindOpenChange}
+              onChange={handleEditorChange}
+              onSave={() => void handleSave(false)}
+            />
+          </Suspense>
+        )}
+      />
+    </div>
   ) : descriptor.kind === 'data' ? (
     <StructuredDataPreview
       content={content.content}
@@ -734,23 +1091,10 @@ export function FocusFilePreviewPanel({
           : 'grid-cols-[minmax(0,1fr)]',
       )}
     >
-      {isInlineText && content && loaded ? (
-        <PlainTextPreview
-          key={loaded.path}
-          content={content.content}
-          fileName={content.name}
-          active
-          preferences={textPreferences}
-          renderToolbar={renderUnifiedHeader}
-        />
-      ) : (
-        <>
-          {renderUnifiedHeader()}
-          <div key={loaded?.path ?? 'empty'} className="flex min-h-0 min-w-0 flex-col overflow-hidden">
-            {previewBody}
-          </div>
-        </>
-      )}
+      {renderUnifiedHeader()}
+      <div key={loaded?.path ?? 'empty'} className="flex min-h-0 min-w-0 flex-col overflow-hidden">
+        {previewBody}
+      </div>
 
       {showExplorer && explorerRoot && (
         <>

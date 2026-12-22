@@ -1072,6 +1072,58 @@ export interface ReadRemoteFileResponse {
   truncated: boolean;
 }
 
+export type TextLineEnding = 'lf' | 'crlf';
+
+export type FileEditReadOnlyReason =
+  | 'too_large'
+  | 'binary'
+  | 'non_utf8'
+  | 'permission_denied';
+
+export interface ReadEditableFileResponse extends ReadRemoteFileResponse {
+  editable: boolean;
+  largeFileMode: boolean;
+  readOnlyReason: FileEditReadOnlyReason | null;
+  lineEnding: TextLineEnding;
+  hasBom: boolean;
+  sha256: string | null;
+  modifiedMs: number | null;
+}
+
+export interface WriteLocalFileRequest {
+  path: string;
+  content: string;
+  expectedSha256?: string | null;
+  force?: boolean;
+  lineEnding?: TextLineEnding;
+  hasBom?: boolean;
+}
+
+export interface WriteRemoteFileRequest extends RemoteConnectionRequest {
+  path: string;
+  content: string;
+  expectedSha256?: string | null;
+  force?: boolean;
+  lineEnding?: TextLineEnding;
+  hasBom?: boolean;
+  operationId: string;
+}
+
+export interface WriteFileResponse {
+  status: 'saved' | 'conflict';
+  path: string;
+  size: number;
+  sha256: string;
+  modifiedMs: number | null;
+}
+
+export interface LocalFileStatResponse {
+  exists: boolean;
+  size: number | null;
+  modifiedMs: number | null;
+  sha256: string | null;
+}
+
 export interface UpdateRemotePermissionsRequest
   extends RemoteConnectionRequest {
   path: string;
