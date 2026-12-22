@@ -81,7 +81,8 @@ describe('AiSkillProposalSeat', () => {
     const preview = card?.querySelector('[data-slot="ai-skill-proposal-preview"]');
     expect(preview?.querySelector('pre')?.className).not.toMatch(/max-h-/);
     expect(preview?.querySelector('code')).toHaveClass('line-clamp-4');
-    expect(preview?.querySelector('code')?.textContent).toBe('# Deploy Orders\n1. Check disk space\n2. Reload systemd');
+    expect(preview?.querySelector('code')?.textContent).toBe('# Deploy Orders\n\n1. Check disk space\n2. Reload systemd');
+    expect(card?.querySelector('[data-expand-target]')).toBeNull();
     // Text buttons in the card carry no decorative icons.
     const footer = card?.querySelector('[data-slot="card-footer"]');
     expect(footer?.querySelector('svg')).toBeNull();
@@ -283,5 +284,92 @@ describe('AiSkillProposalSeat', () => {
 
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('expands and collapses overflowing summary, description, and full instructions in place', async () => {
+    const user = userEvent.setup();
+    const longSummary = 'Summary line '.repeat(20).trim();
+    const longDescription = 'Description detail '.repeat(25).trim();
+    const longInstructions = [
+      '# Deploy H86',
+      '',
+      '## Boundaries',
+      'Only publish frontend static assets to /xh22sc/H86/web.',
+      'Do not touch backend binaries or restart services.',
+      'Run preflight checks, stage artifacts, verify checksums, and swap atomically.',
+      'Verify HTTP health check immediately after the atomic swap.',
+      'Keep timestamped rollback directory intact for fast recovery.',
+    ].join('\n');
+
+    const getComputedStyleSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => {
+      const slot = element.getAttribute('data-slot');
+      if (slot === 'ai-skill-proposal-summary' || slot === 'ai-skill-proposal-description') {
+        return { lineHeight: '20px' } as CSSStyleDeclaration;
+      }
+      if (element.tagName === 'CODE' && element.closest('[data-slot="ai-skill-proposal-preview"]')) {
+        return { lineHeight: '22px' } as CSSStyleDeclaration;
+      }
+      return { lineHeight: '' } as CSSStyleDeclaration;
+    });
+
+    const scrollHeightDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight');
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      const slot = this.getAttribute('data-slot');
+      if (slot === 'ai-skill-proposal-summary') return 80;
+      if (slot === 'ai-skill-proposal-description') return 100;
+      if (this.tagName === 'CODE' && this.closest('[data-slot="ai-skill-proposal-preview"]')) return 176;
+      return scrollHeightDescriptor?.get ? scrollHeightDescriptor.get.call(this) : 0;
+    });
+
+    const { container } = render(
+      <AiSkillProposalSeat
+        proposal={makeProposal({
+          summary: longSummary,
+          description: longDescription,
+          instructions: longInstructions,
+        })}
+        onResolve={vi.fn(async () => undefined)}
+      />,
+    );
+
+    const summaryEl = container.querySelector('[data-slot="ai-skill-proposal-summary"]')!;
+    const descriptionEl = container.querySelector('[data-slot="ai-skill-proposal-description"]')!;
+    const instructionsCode = container.querySelector('[data-slot="ai-skill-proposal-preview"] code')!;
+
+    expect(instructionsCode.textContent).toBe(longInstructions);
+
+    const summaryToggle = container.querySelector<HTMLButtonElement>('[data-expand-target="summary"]')!;
+    const descriptionToggle = container.querySelector<HTMLButtonElement>('[data-expand-target="description"]')!;
+    const instructionsToggle = container.querySelector<HTMLButtonElement>('[data-expand-target="instructions"]')!;
+
+    expect(summaryToggle).toHaveTextContent('Show more');
+    expect(descriptionToggle).toHaveTextContent('Show more');
+    expect(instructionsToggle).toHaveTextContent('Show more');
+    expect(summaryToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(summaryToggle).toHaveAttribute('aria-controls', summaryEl.id);
+    expect(descriptionToggle).toHaveAttribute('aria-controls', descriptionEl.id);
+    expect(instructionsToggle).toHaveAttribute('aria-controls', instructionsCode.id);
+
+    await user.click(summaryToggle);
+    expect(summaryEl).toHaveClass('block');
+    expect(summaryEl).not.toHaveClass('line-clamp-2');
+    expect(summaryToggle).toHaveTextContent('Show less');
+    expect(summaryToggle).toHaveAttribute('aria-expanded', 'true');
+
+    await user.click(descriptionToggle);
+    expect(descriptionEl).toHaveClass('block');
+    expect(descriptionEl).not.toHaveClass('line-clamp-3');
+    expect(descriptionToggle).toHaveTextContent('Show less');
+
+    await user.click(instructionsToggle);
+    expect(instructionsCode).toHaveClass('block');
+    expect(instructionsCode).not.toHaveClass('line-clamp-4');
+    expect(instructionsToggle).toHaveTextContent('Show less');
+
+    await user.click(summaryToggle);
+    expect(summaryEl).toHaveClass('line-clamp-2');
+    expect(summaryToggle).toHaveTextContent('Show more');
+
+    getComputedStyleSpy.mockRestore();
   });
 });

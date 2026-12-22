@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPatch } from 'diff';
 import {
   BookPlusIcon,
@@ -59,6 +59,142 @@ import {
 import { cn } from '@/lib/utils';
 
 const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+const CLAMP_CLASSES = {
+  2: 'line-clamp-2',
+  3: 'line-clamp-3',
+  4: 'line-clamp-4',
+} as const;
+
+type ClampLines = keyof typeof CLAMP_CLASSES;
+
+function useClampedOverflow(
+  ref: RefObject<HTMLElement | null>,
+  maxLines: ClampLines,
+  content: string,
+): boolean {
+  const [overflow, setOverflow] = useState(false);
+
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) {
+      setOverflow(false);
+      return;
+    }
+    let disposed = false;
+    const measure = () => {
+      const lineHeight = parseFloat(getComputedStyle(element).lineHeight);
+      if (Number.isFinite(lineHeight) && lineHeight > 0) {
+        setOverflow(element.scrollHeight > lineHeight * maxLines + 1);
+      } else {
+        setOverflow(element.scrollHeight > element.clientHeight + 1);
+      }
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    measure();
+    void document.fonts?.ready.then(() => {
+      if (!disposed) measure();
+    });
+    return () => {
+      disposed = true;
+      observer.disconnect();
+    };
+  }, [content, maxLines, ref]);
+
+  return overflow;
+}
+
+function ExpandableProposalText({
+  text,
+  maxLines,
+  slot,
+  expandTarget,
+}: {
+  readonly text: string;
+  readonly maxLines: 2 | 3;
+  readonly slot: string;
+  readonly expandTarget: 'summary' | 'description';
+}): React.ReactNode {
+  const { t } = useI18n();
+  const id = useId();
+  const ref = useRef<HTMLParagraphElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const overflow = useClampedOverflow(ref, maxLines, text);
+  const isExpanded = expanded && overflow;
+
+  return (
+    <div className="flex min-w-0 flex-col items-start">
+      <p
+        ref={ref}
+        id={id}
+        data-slot={slot}
+        className={cn(
+          'w-full min-w-0 break-words [overflow-wrap:anywhere] text-sm',
+          isExpanded ? 'block' : CLAMP_CLASSES[maxLines],
+        )}
+      >
+        {text}
+      </p>
+      {overflow && (
+        <Button
+          type="button"
+          variant="link"
+          size="xs"
+          data-expand-target={expandTarget}
+          className="mt-1 p-0 underline"
+          aria-expanded={isExpanded}
+          aria-controls={id}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {t(isExpanded ? 'ai.workspace.skillProposal.collapse' : 'ai.workspace.skillProposal.expand')}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function ExpandableProposalPreview({
+  instructions,
+}: {
+  readonly instructions: string;
+}): React.ReactNode {
+  const { t } = useI18n();
+  const id = useId();
+  const ref = useRef<HTMLElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const overflow = useClampedOverflow(ref, 4, instructions);
+  const isExpanded = expanded && overflow;
+
+  return (
+    <div className="flex min-w-0 flex-col items-start">
+      <div
+        className="ai-skill-proposal-preview w-full min-w-0 overflow-hidden"
+        data-slot="ai-skill-proposal-preview"
+      >
+        <pre className={cn(AI_CONTENT_CODE_CLASS, 'whitespace-pre-wrap [overflow-wrap:anywhere]')}>
+          <code ref={ref} id={id} className={isExpanded ? 'block' : CLAMP_CLASSES[4]}>
+            {instructions}
+          </code>
+        </pre>
+      </div>
+      {overflow && (
+        <Button
+          type="button"
+          variant="link"
+          size="xs"
+          data-expand-target="instructions"
+          className="mt-1 p-0 underline"
+          aria-expanded={isExpanded}
+          aria-controls={id}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {t(isExpanded ? 'ai.workspace.skillProposal.collapse' : 'ai.workspace.skillProposal.expand')}
+        </Button>
+      )}
+    </div>
+  );
+}
 
 export interface AiSkillProposalPanelProps {
   readonly proposalView: AgentSkillProposalView;
@@ -266,10 +402,7 @@ export function AiSkillProposalPanel({
     return parseUnifiedDiffModel('SKILL.md', patch);
   }, [inspection.existingContent, renderedAfter]);
 
-  const previewExcerpt = useMemo(() => {
-    const lines = instructions.trim().split('\n').filter((line) => line.trim()).slice(0, 4).join('\n');
-    return lines.length > 260 ? `${lines.slice(0, 260)}…` : lines;
-  }, [instructions]);
+  const trimmedInstructions = useMemo(() => instructions.trim(), [instructions]);
 
   const handleSave = async (): Promise<void> => {
     if (!onResolve || busyAction || busyActionRef.current || hasBlockingIssues) return;
@@ -396,26 +529,32 @@ export function AiSkillProposalPanel({
           <ScrollAreaContent style={{ minWidth: 0 }}>
             <CardContent className="flex min-w-0 flex-col gap-3 px-4 pb-2">
               {proposal.summary && (
-                <p className="line-clamp-2 break-words text-sm" data-slot="ai-skill-proposal-summary">{proposal.summary}</p>
+                <ExpandableProposalText
+                  text={proposal.summary}
+                  maxLines={2}
+                  slot="ai-skill-proposal-summary"
+                  expandTarget="summary"
+                />
               )}
 
               <div className="flex min-w-0 flex-col gap-1">
                 <p className="text-xs font-medium text-muted-foreground">
                   {t('ai.workspace.skillProposal.field.description')}
                 </p>
-                <p className="line-clamp-3 break-words text-sm" data-slot="ai-skill-proposal-description">{description}</p>
+                <ExpandableProposalText
+                  text={description}
+                  maxLines={3}
+                  slot="ai-skill-proposal-description"
+                  expandTarget="description"
+                />
               </div>
 
-              {previewExcerpt && (
+              {trimmedInstructions && (
                 <div className="flex min-w-0 flex-col gap-1">
                   <p className="text-xs font-medium text-muted-foreground">
                     {t('ai.workspace.skillProposal.field.instructions')}
                   </p>
-                  <div className="ai-skill-proposal-preview min-w-0 overflow-hidden" data-slot="ai-skill-proposal-preview">
-                    <pre className={cn(AI_CONTENT_CODE_CLASS, 'whitespace-pre-wrap [overflow-wrap:anywhere]')}>
-                      <code className="line-clamp-4">{previewExcerpt}</code>
-                    </pre>
-                  </div>
+                  <ExpandableProposalPreview instructions={trimmedInstructions} />
                 </div>
               )}
 

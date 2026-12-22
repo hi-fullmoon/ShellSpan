@@ -279,6 +279,8 @@ export default {
   'ai.workspace.skillProposal.scopeBadge.workspace': '当前项目',
   'ai.workspace.skillProposal.reviewEdit': '编辑 / 预览',
   'ai.workspace.skillProposal.reviewDiff': '查看 Diff / 编辑',
+  'ai.workspace.skillProposal.expand': '展开',
+  'ai.workspace.skillProposal.collapse': '收起',
   'ai.workspace.skillProposal.requestRevision': '让 Agent 修改',
   'ai.workspace.skillProposal.sendRevision': '发送修改意见',
   'ai.workspace.skillProposal.revisionLabel': '修改意见',

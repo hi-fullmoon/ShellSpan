@@ -279,6 +279,8 @@ export default {
   'ai.workspace.skillProposal.scopeBadge.workspace': 'Project',
   'ai.workspace.skillProposal.reviewEdit': 'Edit / Preview',
   'ai.workspace.skillProposal.reviewDiff': 'Review Diff / Edit',
+  'ai.workspace.skillProposal.expand': 'Show more',
+  'ai.workspace.skillProposal.collapse': 'Show less',
   'ai.workspace.skillProposal.requestRevision': 'Request changes',
   'ai.workspace.skillProposal.sendRevision': 'Send feedback',
   'ai.workspace.skillProposal.revisionLabel': 'Revision notes',
