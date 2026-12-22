@@ -56,7 +56,15 @@ describe('AiSessionHeader', () => {
       'Close AI assistant',
     ]);
     for (const button of buttons) {
-      expect(button).toHaveClass('size-7', 'rounded-md', '[&_svg]:size-4');
+      expect(button).toHaveClass(
+        'size-7',
+        'rounded-md',
+        'text-muted-foreground',
+        'hover:text-foreground',
+        'data-popup-open:bg-accent',
+        'data-popup-open:text-foreground',
+        '[&_svg]:size-4',
+      );
       expect(button).not.toHaveClass('rounded-full');
       expect(button).toHaveAccessibleName();
       await user.click(button);
@@ -116,7 +124,7 @@ describe('AiSessionHeader', () => {
       const headerButtons = within(header).getAllByRole('button');
       expect(headerButtons).toHaveLength(page === 'history' ? 3 : 2);
       for (const button of headerButtons) {
-        expect(button).toHaveClass('size-7', 'rounded-md', '[&_svg]:size-4');
+        expect(button).toHaveClass('size-7', 'rounded-md', 'text-muted-foreground', 'hover:text-foreground', '[&_svg]:size-4');
         expect(button).not.toHaveClass('rounded-full');
         expect(button).toHaveAccessibleName();
         await user.click(button);

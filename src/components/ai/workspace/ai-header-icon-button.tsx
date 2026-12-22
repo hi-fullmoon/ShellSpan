@@ -27,7 +27,7 @@ export function AiHeaderIconButton({
       variant="ghost"
       size="icon-xs"
       className={cn(
-        'size-7 shrink-0 [&_svg]:size-4',
+        'size-7 shrink-0 text-muted-foreground hover:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground [&_svg]:size-4',
         showBadge && 'relative',
         wideBadge && 'mr-1',
         className,
