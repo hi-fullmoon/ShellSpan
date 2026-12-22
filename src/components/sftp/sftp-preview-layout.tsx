@@ -73,6 +73,7 @@ export function SftpPreviewPage({ className, ...props }: ComponentProps<'article
 export function SftpPreviewTable({ className, ...props }: ComponentProps<typeof Table>) {
   return (
     <Table
+      data-slot="sftp-preview-table"
       containerClassName="overflow-visible"
       className={cn(
         'text-xs [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-10 [&_thead]:bg-app-bg [&_th]:h-8 [&_th]:px-3 [&_td]:px-3 [&_td]:py-1.5 [&_tr]:border-app-border/60',

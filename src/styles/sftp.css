@@ -1,9 +1,15 @@
 .sftp-source-code,
-.sftp-source-code * {
+.sftp-source-code *,
+[data-slot='sftp-preview-page'],
+[data-slot='sftp-preview-page'] *,
+[data-slot='sftp-preview-table'] th,
+[data-slot='sftp-preview-table'] td,
+[data-slot='sftp-preview-table'] td * {
   user-select: text;
   -webkit-user-select: text;
 }
 
+[data-slot='sftp-preview-page'] :is(button, button *),
 [data-slot='sftp-preview-line-number'] {
   user-select: none;
   -webkit-user-select: none;

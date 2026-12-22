@@ -603,7 +603,8 @@ describe('SftpPreviewDialog', () => {
     const nextButton = screen.getByRole('button', { name: 'sftp.preview.nextMatch' });
     expect(findBar).toHaveClass('absolute');
     expect(inputGroup).toHaveClass('h-6');
-    expect(searchInput).toHaveClass('h-6');
+    expect(inputGroup?.querySelector('svg')).toBeNull();
+    expect(searchInput).toHaveClass('h-6', 'px-2');
     expect(prevButton).toHaveClass('size-6');
     expect(nextButton).toHaveClass('size-6');
 

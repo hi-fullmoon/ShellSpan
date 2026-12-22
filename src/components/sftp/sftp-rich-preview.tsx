@@ -258,9 +258,6 @@ function TextPreviewFindBar({
       className="absolute top-2 right-3 z-20 flex max-w-[calc(100%-1.5rem)] items-center gap-1 rounded-lg border border-app-border bg-app-surface/95 p-1 shadow-md backdrop-blur-sm"
     >
       <InputGroup className="h-6 w-52 min-w-0 rounded-md bg-app-bg/70 dark:bg-input/30">
-        <InputGroupAddon align="inline-start" className="py-0 pr-0 pl-1.5 [&_svg:not([class*='size-'])]:size-3.5">
-          <SearchIcon aria-hidden="true" />
-        </InputGroupAddon>
         <InputGroupInput
           ref={inputRef}
           type="search"
@@ -279,7 +276,7 @@ function TextPreviewFindBar({
               else onNext();
             }
           }}
-          className="h-6 px-1.5 py-0 text-xs [&::-webkit-search-cancel-button]:hidden"
+          className="h-6 px-2 py-0 text-xs [&::-webkit-search-cancel-button]:hidden"
           autoFocus
         />
         {hasQuery && (
@@ -855,6 +852,8 @@ export interface PreviewTabsSourceRenderContext {
   readonly onFindOpenChange: (open: boolean) => void;
 }
 
+export type PreviewTabsViewMode = 'preview' | 'source';
+
 const PreviewTabs: React.FC<{
   preview: React.ReactNode;
   source: string;
@@ -865,6 +864,11 @@ const PreviewTabs: React.FC<{
   renderSource?: (context: PreviewTabsSourceRenderContext) => React.ReactNode;
   active?: boolean;
   preferences?: TextPreviewPreferences;
+  viewMode?: PreviewTabsViewMode;
+  onViewModeChange?: (mode: PreviewTabsViewMode) => void;
+  hideToolbar?: boolean;
+  findOpen?: boolean;
+  onFindOpenChange?: (open: boolean) => void;
 }> = ({
   preview,
   source,
@@ -875,69 +879,105 @@ const PreviewTabs: React.FC<{
   renderSource,
   active = true,
   preferences,
+  viewMode: controlledViewMode,
+  onViewModeChange,
+  hideToolbar = false,
+  findOpen: controlledFindOpen,
+  onFindOpenChange,
 }) => {
   const { t } = useI18n();
-  const [showSource, setShowSource] = useState(false);
-  const [customFindOpen, setCustomFindOpen] = useState(false);
+  const [internalViewMode, setInternalViewMode] = useState<PreviewTabsViewMode>('preview');
+  const activeViewMode = controlledViewMode ?? internalViewMode;
+  const showSource = activeViewMode === 'source';
+  const [internalCustomFindOpen, setInternalCustomFindOpen] = useState(false);
   const lineCount = useMemo(() => countTextLines(source), [source]);
   const languageLabel = useMemo(() => getSftpCodeLanguageLabel(sourceFileName), [sourceFileName]);
   const controls = useTextPreviewControls(source, showSource && active && !renderSource, preferences);
+  const customFindOpen = controlledFindOpen ?? internalCustomFindOpen;
+  const setCustomFindOpen = React.useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === 'function' ? next(customFindOpen) : next;
+    if (controlledFindOpen === undefined) {
+      setInternalCustomFindOpen(resolved);
+    }
+    onFindOpenChange?.(resolved);
+  }, [controlledFindOpen, customFindOpen, onFindOpenChange]);
+
+  useEffect(() => {
+    if (controlledFindOpen === undefined || renderSource) return;
+    if (controlledFindOpen && !controls.showFind) {
+      controls.setShowFind(true);
+    } else if (!controlledFindOpen && controls.showFind) {
+      controls.closeFind();
+    }
+  }, [controlledFindOpen, controls, renderSource]);
+
   const effectiveFindOpen = renderSource ? customFindOpen : controls.showFind;
+  const handleCloseBuiltInFind = React.useCallback(() => {
+    controls.closeFind();
+    onFindOpenChange?.(false);
+  }, [controls, onFindOpenChange]);
 
   return (
     <Tabs
-      defaultValue="preview"
+      value={activeViewMode}
       onValueChange={(value) => {
-        setShowSource(value === 'source');
+        const nextMode: PreviewTabsViewMode = value === 'source' ? 'source' : 'preview';
+        if (controlledViewMode === undefined) {
+          setInternalViewMode(nextMode);
+        }
+        onViewModeChange?.(nextMode);
         controls.closeFind();
         setCustomFindOpen(false);
       }}
       className="min-h-0 flex-1 gap-0"
     >
-      <SftpPreviewToolbar>
-        <TabsList className="h-6 shrink-0 gap-0.5 rounded-md bg-muted/80 p-0.5 group-data-horizontal/tabs:h-6 dark:bg-muted/50">
-          <TabsTrigger
-            value="preview"
-            className="h-5 rounded-[calc(var(--radius-md)-1px)] border-0 px-2 py-0 text-xs leading-none text-muted-foreground hover:text-foreground data-active:bg-card data-active:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:data-active:border-transparent dark:data-active:bg-app-button dark:group-data-[variant=default]/tabs-list:data-active:shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
-          >
-            {t('sftp.preview.view.preview')}
-          </TabsTrigger>
-          <TabsTrigger
-            value="source"
-            className="h-5 rounded-[calc(var(--radius-md)-1px)] border-0 px-2 py-0 text-xs leading-none text-muted-foreground hover:text-foreground data-active:bg-card data-active:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:data-active:border-transparent dark:data-active:bg-app-button dark:group-data-[variant=default]/tabs-list:data-active:shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
-          >
-            {t('sftp.preview.view.source')}
-          </TabsTrigger>
-        </TabsList>
-        {showSource ? (
-          <div className="flex min-w-0 items-center gap-2">
-            <TextPreviewSummary lineCount={lineCount} languageLabel={languageLabel} />
-            {sourceExtraActions}
-            <TextPreviewActions
-              content={source}
-              wrap={controls.wrap}
-              onToggleWrap={() => controls.setWrap((value) => !value)}
-              showLineNumbers={controls.showLineNumbers}
-              onToggleLineNumbers={() => controls.setShowLineNumbers((value) => !value)}
-              showFind={effectiveFindOpen}
-              onToggleFind={() => {
-                if (renderSource) {
-                  setCustomFindOpen((value) => !value);
-                } else if (controls.showFind) {
-                  controls.closeFind();
-                } else {
-                  controls.setShowFind(true);
-                }
-              }}
-            />
-          </div>
-        ) : (
-          <div className="flex min-w-0 items-center gap-2">
-            {summary && <span className="min-w-0 truncate">{summary}</span>}
-            {previewActions}
-          </div>
-        )}
-      </SftpPreviewToolbar>
+      {!hideToolbar && (
+        <SftpPreviewToolbar>
+          <TabsList className="h-6 shrink-0 gap-0.5 rounded-md bg-muted/80 p-0.5 group-data-horizontal/tabs:h-6 dark:bg-muted/50">
+            <TabsTrigger
+              value="preview"
+              className="h-5 rounded-[calc(var(--radius-md)-1px)] border-0 px-2 py-0 text-xs leading-none text-muted-foreground hover:text-foreground data-active:bg-card data-active:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:data-active:border-transparent dark:data-active:bg-app-button dark:group-data-[variant=default]/tabs-list:data-active:shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
+            >
+              {t('sftp.preview.view.preview')}
+            </TabsTrigger>
+            <TabsTrigger
+              value="source"
+              className="h-5 rounded-[calc(var(--radius-md)-1px)] border-0 px-2 py-0 text-xs leading-none text-muted-foreground hover:text-foreground data-active:bg-card data-active:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:data-active:border-transparent dark:data-active:bg-app-button dark:group-data-[variant=default]/tabs-list:data-active:shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
+            >
+              {t('sftp.preview.view.source')}
+            </TabsTrigger>
+          </TabsList>
+          {showSource ? (
+            <div className="flex min-w-0 items-center gap-2">
+              <TextPreviewSummary lineCount={lineCount} languageLabel={languageLabel} />
+              {sourceExtraActions}
+              <TextPreviewActions
+                content={source}
+                wrap={controls.wrap}
+                onToggleWrap={() => controls.setWrap((value) => !value)}
+                showLineNumbers={controls.showLineNumbers}
+                onToggleLineNumbers={() => controls.setShowLineNumbers((value) => !value)}
+                showFind={effectiveFindOpen}
+                onToggleFind={() => {
+                  if (renderSource) {
+                    setCustomFindOpen((value) => !value);
+                  } else if (controls.showFind) {
+                    handleCloseBuiltInFind();
+                  } else {
+                    controls.setShowFind(true);
+                    onFindOpenChange?.(true);
+                  }
+                }}
+              />
+            </div>
+          ) : (
+            <div className="flex min-w-0 items-center gap-2">
+              {summary && <span className="min-w-0 truncate">{summary}</span>}
+              {previewActions}
+            </div>
+          )}
+        </SftpPreviewToolbar>
+      )}
       <TabsContent value="preview" className="min-h-0 flex flex-1 flex-col">{preview}</TabsContent>
       <TabsContent value="source" className="relative min-h-0 flex flex-1 flex-col">
         {renderSource ? (
@@ -962,7 +1002,7 @@ const PreviewTabs: React.FC<{
                 onToggleCaseSensitive={controls.toggleCaseSensitive}
                 onPrevious={controls.goPreviousMatch}
                 onNext={controls.goNextMatch}
-                onClose={controls.closeFind}
+                onClose={handleCloseBuiltInFind}
               />
             )}
             <TextPreviewBody
@@ -1039,6 +1079,11 @@ export const MarkdownPreview: React.FC<{
   preferences?: TextPreviewPreferences;
   sourceExtraActions?: React.ReactNode;
   renderSource?: (context: PreviewTabsSourceRenderContext) => React.ReactNode;
+  viewMode?: PreviewTabsViewMode;
+  onViewModeChange?: (mode: PreviewTabsViewMode) => void;
+  hideToolbar?: boolean;
+  findOpen?: boolean;
+  onFindOpenChange?: (open: boolean) => void;
 }> = ({
   content,
   fileName,
@@ -1046,6 +1091,11 @@ export const MarkdownPreview: React.FC<{
   preferences,
   sourceExtraActions,
   renderSource,
+  viewMode,
+  onViewModeChange,
+  hideToolbar = false,
+  findOpen,
+  onFindOpenChange,
 }) => {
   const { t } = useI18n();
   const rendered = (
@@ -1094,6 +1144,11 @@ export const MarkdownPreview: React.FC<{
       renderSource={renderSource}
       active={active}
       preferences={preferences}
+      viewMode={viewMode}
+      onViewModeChange={onViewModeChange}
+      hideToolbar={hideToolbar}
+      findOpen={findOpen}
+      onFindOpenChange={onFindOpenChange}
     />
   );
 };
@@ -1152,12 +1207,22 @@ export const StructuredDataPreview: React.FC<{
   fileName?: string;
   active?: boolean;
   preferences?: TextPreviewPreferences;
+  viewMode?: PreviewTabsViewMode;
+  onViewModeChange?: (mode: PreviewTabsViewMode) => void;
+  hideToolbar?: boolean;
+  findOpen?: boolean;
+  onFindOpenChange?: (open: boolean) => void;
 }> = ({
   content,
   extension,
   fileName,
   active = true,
   preferences,
+  viewMode,
+  onViewModeChange,
+  hideToolbar = false,
+  findOpen,
+  onFindOpenChange,
 }) => {
   const { t } = useI18n();
   const data = useMemo(() => {
@@ -1174,6 +1239,11 @@ export const StructuredDataPreview: React.FC<{
       summary={t('sftp.preview.table.summary', { rows: data.rows.length, columns: data.columns.length })}
       active={active}
       preferences={preferences}
+      viewMode={viewMode}
+      onViewModeChange={onViewModeChange}
+      hideToolbar={hideToolbar}
+      findOpen={findOpen}
+      onFindOpenChange={onFindOpenChange}
     />
   );
 };
