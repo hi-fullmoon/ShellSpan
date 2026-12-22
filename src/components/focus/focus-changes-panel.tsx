@@ -3,6 +3,7 @@ import {
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
   FileDiffIcon,
+  Undo2Icon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { PanelEmptyState } from '@/components/ui/empty-state';
@@ -387,7 +388,7 @@ export function FocusChangesPanel({ bridge, workspaceRoot = null }: FocusChanges
     >
       <div
         data-slot="focus-changes-toolbar"
-        className="flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-app-border/40 bg-card px-3 py-1"
+        className="flex h-9 min-h-9 shrink-0 items-center justify-between gap-2 border-b border-app-border/40 bg-card px-3 py-1"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {changes.turns.length > 1 ? (
@@ -406,7 +407,7 @@ export function FocusChangesPanel({ bridge, workspaceRoot = null }: FocusChanges
                 variant="ghost"
                 data-slot="focus-changes-scope-select"
                 aria-label={t('focus.changes.scopeLabel')}
-                className="h-6 max-w-full min-w-0 px-1.5 text-xs font-medium"
+                className="-ml-1.5 h-6 max-w-full min-w-0 rounded-md px-1.5 text-xs font-medium data-[size=sm]:h-6 data-[size=sm]:rounded-md [&_svg]:size-3.5"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -445,6 +446,7 @@ export function FocusChangesPanel({ bridge, workspaceRoot = null }: FocusChanges
                     type="button"
                     variant="ghost"
                     size="icon-xs"
+                    className="text-muted-foreground hover:text-foreground [&_svg]:size-3.5"
                     aria-label={t(allExpanded ? 'ai.workspace.turnChanges.collapseAll' : 'ai.workspace.turnChanges.expandAll')}
                     data-testid="focus-changes-toggle-all"
                     onClick={handleToggleAll}
@@ -461,16 +463,24 @@ export function FocusChangesPanel({ bridge, workspaceRoot = null }: FocusChanges
             </Tooltip>
           )}
           {onOpenRollback && (
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              data-testid="focus-changes-rollback-trigger"
-              aria-label={t('ai.workspace.turnChanges.rollbackAria')}
-              onClick={() => onOpenRollback(activeSummary.files.map((file) => file.path))}
-            >
-              {t('ai.workspace.turnChanges.rollback')}
-            </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={(
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    className="text-muted-foreground hover:text-foreground [&_svg]:size-3.5"
+                    data-testid="focus-changes-rollback-trigger"
+                    aria-label={t('ai.workspace.turnChanges.rollbackAria')}
+                    onClick={() => onOpenRollback(activeSummary.files.map((file) => file.path))}
+                  />
+                )}
+              >
+                <Undo2Icon aria-hidden="true" />
+              </TooltipTrigger>
+              <TooltipContent>{t('ai.workspace.turnChanges.rollback')}</TooltipContent>
+            </Tooltip>
           )}
         </div>
       </div>
@@ -479,7 +489,7 @@ export function FocusChangesPanel({ bridge, workspaceRoot = null }: FocusChanges
         <div className="flex min-w-0 flex-col">
           {hasDeletedFiles && (
             <div
-              className="border-b border-app-border/40 px-3.5 py-2"
+              className="border-b border-app-border/40 px-3 py-2"
               data-ai-turn-changes-trash-notice=""
             >
               <AiTrashRecoveryNotice />

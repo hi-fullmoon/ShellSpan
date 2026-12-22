@@ -63,6 +63,12 @@ textarea,
   -webkit-user-select: none;
 }
 
+@property --app-native-scrollbar-thumb {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+
 /* Chromium gives the standards-based scrollbar properties precedence over
    the WebKit pseudo-elements. Keep them as a Firefox fallback so WebView2 can
    render the rounded, inset thumb and suppress native arrow buttons below. */
@@ -74,6 +80,17 @@ textarea,
 
   *:hover {
     scrollbar-color: var(--app-scrollbar-thumb-hover) transparent;
+  }
+
+  @media (hover: hover) {
+    * {
+      scrollbar-color: transparent transparent;
+    }
+
+    *:hover,
+    *:focus-visible {
+      scrollbar-color: var(--app-scrollbar-thumb) transparent;
+    }
   }
 }
 
@@ -114,10 +131,70 @@ textarea,
   background-clip: padding-box;
 }
 
+@media (hover: hover) {
+  * {
+    --app-native-scrollbar-thumb: transparent;
+  }
+
+  body :hover,
+  body :focus-visible {
+    --app-native-scrollbar-thumb: var(--app-scrollbar-thumb);
+  }
+
+  @layer base {
+    :where(.native-scrollbar-default, .overflow-auto, .overflow-y-auto, .overflow-x-auto, .ai-workspace-body, .ai-completion-popup) {
+      transition: --app-native-scrollbar-thumb 300ms ease-out 350ms;
+    }
+
+    body :where(.native-scrollbar-default, .overflow-auto, .overflow-y-auto, .overflow-x-auto, .ai-workspace-body, .ai-completion-popup):hover,
+    body :where(.native-scrollbar-default, .overflow-auto, .overflow-y-auto, .overflow-x-auto, .ai-workspace-body, .ai-completion-popup):focus-visible {
+      transition-duration: 200ms;
+      transition-delay: 0ms;
+    }
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--app-native-scrollbar-thumb);
+    background-clip: padding-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--app-scrollbar-thumb-hover);
+    background-clip: padding-box;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @layer base {
+    :where(.native-scrollbar-default, .overflow-auto, .overflow-y-auto, .overflow-x-auto, .ai-workspace-body, .ai-completion-popup) {
+      transition: none;
+    }
+  }
+}
+
 /* Match native overflow containers to the default shared ScrollArea track. */
 .native-scrollbar-default::-webkit-scrollbar {
   width: 10px;
   height: 10px;
+}
+
+/* CodeEditor renders its own ScrollArea-matched overlay scrollbars; always hide
+   native scrollbars statically so cached EditorStates or WKWebView never paint
+   a second native track underneath. */
+[data-slot='code-editor'] .cm-scroller {
+  scrollbar-width: none;
+}
+
+[data-slot='code-editor'] .cm-scroller::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+[data-slot='code-editor'] .cm-scroller::-webkit-scrollbar-thumb,
+[data-slot='code-editor'] .cm-scroller::-webkit-scrollbar-track {
+  display: none;
+  background: transparent;
 }
 
 /* While a tab drag is active, force the default cursor everywhere — whatever

@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import {
   FolderIcon,
   FolderOpenIcon,
   RotateCwIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { ScrollArea } from '@/components/ui/scroll-area';
+import { ScrollArea, ScrollAreaContent } from '@/components/ui/scroll-area';
 import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
@@ -20,13 +21,56 @@ export interface FocusFileExplorerProps {
   readonly onSelectFile: (path: string, name: string, options?: { readonly preview?: boolean }) => void;
 }
 
-function sortEntries(entries: readonly LocalFileEntry[]): LocalFileEntry[] {
-  return [...entries].sort((a, b) => {
+interface ExplorerEntry {
+  readonly key: string;
+  readonly entry: LocalFileEntry;
+}
+
+type ExplorerTreeRow =
+  | {
+      readonly kind: 'dir' | 'file';
+      readonly key: string;
+      readonly entry: LocalFileEntry;
+      readonly depth: number;
+    }
+  | {
+      readonly kind: 'empty';
+      readonly key: string;
+      readonly depth: number;
+    }
+  | {
+      readonly kind: 'error';
+      readonly key: string;
+      readonly depth: number;
+      readonly message: string;
+    };
+
+const ENTRY_NAME_COLLATOR = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: 'base',
+});
+
+// Small trees render directly without scroll-subscription overhead; larger trees virtualize.
+const VIRTUALIZE_AFTER = 60;
+const ENTRY_ROW_HEIGHT_PX = 28;
+const EMPTY_ROW_HEIGHT_PX = 24;
+const ERROR_ROW_ESTIMATE_PX = 28;
+const ROW_GAP_PX = 2;
+// Top padding (pt-1.5 = 6px) + root row (h-7 = 28px) + flex gap (gap-0.5 = 2px).
+const ROOT_HEADER_SCROLL_MARGIN_PX = 36;
+const VIRTUAL_OVERSCAN = 12;
+
+function normalizeAndSortEntries(entries: readonly LocalFileEntry[]): readonly ExplorerEntry[] {
+  const sorted = [...entries].sort((a, b) => {
     const aDir = a.kind === 'directory' ? 0 : 1;
     const bDir = b.kind === 'directory' ? 0 : 1;
     if (aDir !== bDir) return aDir - bDir;
-    return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+    return ENTRY_NAME_COLLATOR.compare(a.name, b.name);
   });
+  return sorted.map((entry) => ({
+    key: normalizeFocusSlashes(entry.path),
+    entry,
+  }));
 }
 
 function rootDisplayName(rootPath: string): string {
@@ -54,22 +98,137 @@ function computeAncestorDirectories(rootPath: string, filePath: string): string[
   return ancestors;
 }
 
+function flattenVisibleRows(
+  rootEntries: readonly ExplorerEntry[] | undefined,
+  expandedDirs: ReadonlySet<string>,
+  entriesByDir: Readonly<Record<string, readonly ExplorerEntry[]>>,
+  dirErrors: Readonly<Record<string, string>>,
+): ExplorerTreeRow[] {
+  if (!rootEntries || rootEntries.length === 0) return [];
+  const rows: ExplorerTreeRow[] = [];
+  const appendEntries = (entries: readonly ExplorerEntry[], depth: number): void => {
+    for (const item of entries) {
+      const { entry, key } = item;
+      const isDir = entry.kind === 'directory';
+      rows.push({
+        kind: isDir ? 'dir' : 'file',
+        key,
+        entry,
+        depth,
+      });
+      if (!isDir || !expandedDirs.has(key)) continue;
+      const dirError = dirErrors[key];
+      if (dirError) {
+        rows.push({
+          kind: 'error',
+          key: `error:${key}`,
+          depth: depth + 1,
+          message: dirError,
+        });
+        continue;
+      }
+      const children = entriesByDir[key];
+      if (!children) continue;
+      if (children.length === 0) {
+        rows.push({
+          kind: 'empty',
+          key: `empty:${key}`,
+          depth: depth + 1,
+        });
+      } else {
+        appendEntries(children, depth + 1);
+      }
+    }
+  };
+  appendEntries(rootEntries, 1);
+  return rows;
+}
+
+interface FocusExplorerEntryRowProps {
+  readonly entry: LocalFileEntry;
+  readonly depth: number;
+  readonly isDir: boolean;
+  readonly isExpanded: boolean;
+  readonly isLoading: boolean;
+  readonly isActive: boolean;
+  readonly buttonRef?: (element: HTMLButtonElement | null) => void;
+  readonly onToggleDirectory: (entry: LocalFileEntry) => void;
+  readonly onSelectFile: (path: string, name: string, options?: { readonly preview?: boolean }) => void;
+}
+
+const FocusExplorerEntryRow = memo(function FocusExplorerEntryRow({
+  entry,
+  depth,
+  isDir,
+  isExpanded,
+  isLoading,
+  isActive,
+  buttonRef,
+  onToggleDirectory,
+  onSelectFile,
+}: FocusExplorerEntryRowProps): ReactNode {
+  const paddingLeft = depth * 12 + 6;
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      data-slot={isDir ? 'focus-explorer-dir' : 'focus-explorer-file'}
+      data-path={entry.path}
+      data-active={isActive || undefined}
+      aria-expanded={isDir ? isExpanded : undefined}
+      style={{ paddingLeft: `${paddingLeft}px` }}
+      className={cn(
+        'flex h-7 w-full min-w-0 items-center gap-1 rounded-md pr-2 text-left text-xs transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring',
+        isActive
+          ? 'bg-app-tab-active font-medium text-app-tab-accent'
+          : 'text-foreground/85 hover:bg-accent/60 hover:text-foreground',
+      )}
+      onClick={() => {
+        if (isDir) {
+          onToggleDirectory(entry);
+        } else {
+          onSelectFile(entry.path, entry.name, { preview: true });
+        }
+      }}
+      onDoubleClick={() => {
+        if (!isDir) {
+          onSelectFile(entry.path, entry.name, { preview: false });
+        }
+      }}
+    >
+      <span className="inline-flex h-4 w-5 shrink-0 items-center justify-center">
+        {isDir ? (
+          isExpanded
+            ? <FolderOpenIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+            : <FolderIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+        ) : (
+          <FocusFileIcon path={entry.path} />
+        )}
+      </span>
+      <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+      {isLoading && <Spinner className="size-3 shrink-0 text-muted-foreground" />}
+    </button>
+  );
+});
+
 export function FocusFileExplorer({
   rootPath,
   activeFilePath,
   onSelectFile,
 }: FocusFileExplorerProps): ReactNode {
   const { t } = useI18n();
-  const [entriesByDir, setEntriesByDir] = useState<Readonly<Record<string, readonly LocalFileEntry[]>>>({});
+  const [entriesByDir, setEntriesByDir] = useState<Readonly<Record<string, readonly ExplorerEntry[]>>>({});
   const [loadingDirs, setLoadingDirs] = useState<ReadonlySet<string>>(() => new Set());
   const [rootError, setRootError] = useState<string | null>(null);
   const [dirErrors, setDirErrors] = useState<Readonly<Record<string, string>>>({});
   const [expandedDirs, setExpandedDirs] = useState<ReadonlySet<string>>(() => new Set());
+  const [focusedRowKey, setFocusedRowKey] = useState<string | null>(null);
 
   const normalizedRoot = useMemo(() => normalizeFocusSlashes(rootPath), [rootPath]);
   const normalizedActive = useMemo(() => normalizeFocusSlashes(activeFilePath), [activeFilePath]);
   const rootLabel = useMemo(() => rootDisplayName(rootPath), [rootPath]);
 
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const inFlightRef = useRef<Set<string>>(new Set());
   const loadedDirsRef = useRef<Set<string>>(new Set());
   const dirPathByKeyRef = useRef<Map<string, string>>(new Map());
@@ -79,6 +238,10 @@ export function FocusFileExplorer({
   const lastScrolledActiveRef = useRef<string | null>(null);
 
   expandedDirsRef.current = expandedDirs;
+
+  const setActiveItemNode = useCallback((element: HTMLButtonElement | null) => {
+    activeItemRef.current = element;
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -115,9 +278,9 @@ export function FocusFileExplorer({
     try {
       const listing = await invokeListLocalDirectory(dirPath);
       if (!mountedRef.current) return;
-      const sorted = sortEntries(Array.isArray(listing.entries) ? listing.entries : []);
+      const normalized = normalizeAndSortEntries(Array.isArray(listing.entries) ? listing.entries : []);
       loadedDirsRef.current.add(key);
-      setEntriesByDir((prev) => ({ ...prev, [key]: sorted }));
+      setEntriesByDir((prev) => ({ ...prev, [key]: normalized }));
     } catch (reason: unknown) {
       if (!mountedRef.current) return;
       const message = reason instanceof Error ? reason.message : String(reason);
@@ -163,12 +326,6 @@ export function FocusFileExplorer({
     }
   }, [activeFilePath, loadDirectory, rootPath]);
 
-  useEffect(() => {
-    if (!activeItemRef.current || lastScrolledActiveRef.current === normalizedActive) return;
-    lastScrolledActiveRef.current = normalizedActive;
-    activeItemRef.current.scrollIntoView?.({ block: 'nearest' });
-  }, [entriesByDir, normalizedActive]);
-
   const handleRefresh = useCallback(() => {
     inFlightRef.current.clear();
     loadedDirsRef.current.clear();
@@ -205,83 +362,137 @@ export function FocusFileExplorer({
   const rootEntries = entriesByDir[normalizedRoot];
   const rootLoading = loadingDirs.has(normalizedRoot);
 
-  const renderTree = (entries: readonly LocalFileEntry[], depth: number): ReactNode => (
-    <ul className="m-0 flex min-w-0 list-none flex-col gap-0.5 p-0">
-      {entries.map((entry) => {
-        const entryKey = normalizeFocusSlashes(entry.path);
-        const isDir = entry.kind === 'directory';
-        const isExpanded = isDir && expandedDirs.has(entryKey);
-        const isLoading = isDir && loadingDirs.has(entryKey);
-        const isActive = !isDir && entryKey === normalizedActive;
-        const children = isDir ? entriesByDir[entryKey] : undefined;
-        const dirError = isDir ? dirErrors[entryKey] : undefined;
-        const paddingLeft = depth * 12 + 8;
-
-        return (
-          <li key={entryKey} className="min-w-0">
-            <button
-              ref={isActive ? activeItemRef : undefined}
-              type="button"
-              data-slot={isDir ? 'focus-explorer-dir' : 'focus-explorer-file'}
-              data-path={entry.path}
-              data-active={isActive || undefined}
-              aria-expanded={isDir ? isExpanded : undefined}
-              style={{ paddingLeft: `${paddingLeft}px` }}
-              className={cn(
-                'flex h-7 w-full min-w-0 items-center gap-1 rounded-md pr-2 text-left text-xs transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring',
-                isActive
-                  ? 'bg-accent font-medium text-foreground'
-                  : 'text-foreground/85 hover:bg-accent/60 hover:text-foreground',
-              )}
-              onClick={() => {
-                if (isDir) {
-                  handleToggleDirectory(entry);
-                } else {
-                  onSelectFile(entry.path, entry.name, { preview: true });
-                }
-              }}
-              onDoubleClick={() => {
-                if (!isDir) {
-                  onSelectFile(entry.path, entry.name, { preview: false });
-                }
-              }}
-            >
-              {isDir ? (
-                isExpanded
-                  ? <FolderOpenIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-                  : <FolderIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-              ) : (
-                <FocusFileIcon path={entry.path} />
-              )}
-              <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-              {isLoading && <Spinner className="size-3 shrink-0 text-muted-foreground" />}
-            </button>
-            {isDir && isExpanded && (
-              dirError ? (
-                <div
-                  style={{ paddingLeft: `${(depth + 1) * 12 + 8}px` }}
-                  className="py-1 pr-2 text-[11px] break-words text-destructive/80"
-                >
-                  {dirError}
-                </div>
-              ) : children ? (
-                children.length > 0 ? (
-                  renderTree(children, depth + 1)
-                ) : (
-                  <div
-                    style={{ paddingLeft: `${(depth + 1) * 12 + 8}px` }}
-                    className="py-1 pr-2 text-[11px] text-muted-foreground/75"
-                  >
-                    {t('focus.fileExplorer.emptyDir')}
-                  </div>
-                )
-              ) : null
-            )}
-          </li>
-        );
-      })}
-    </ul>
+  const visibleRows = useMemo(
+    () => flattenVisibleRows(rootEntries, expandedDirs, entriesByDir, dirErrors),
+    [dirErrors, entriesByDir, expandedDirs, rootEntries],
   );
+
+  const isVirtualized = visibleRows.length > VIRTUALIZE_AFTER;
+
+  const activeRowIndex = useMemo(() => {
+    if (!normalizedActive) return -1;
+    return visibleRows.findIndex((row) => row.kind === 'file' && row.key === normalizedActive);
+  }, [normalizedActive, visibleRows]);
+
+  const focusedRowIndex = useMemo(() => {
+    if (!focusedRowKey || !isVirtualized) return -1;
+    return visibleRows.findIndex((row) => row.key === focusedRowKey);
+  }, [focusedRowKey, isVirtualized, visibleRows]);
+
+  const getItemKey = useCallback(
+    (index: number) => visibleRows[index]?.key ?? index,
+    [visibleRows],
+  );
+
+  const estimateSize = useCallback((index: number) => {
+    const row = visibleRows[index];
+    if (!row) return ENTRY_ROW_HEIGHT_PX;
+    if (row.kind === 'empty') return EMPTY_ROW_HEIGHT_PX;
+    if (row.kind === 'error') return ERROR_ROW_ESTIMATE_PX;
+    return ENTRY_ROW_HEIGHT_PX;
+  }, [visibleRows]);
+
+  const rangeExtractor = useCallback((range: Range) => {
+    const indexes = defaultRangeExtractor(range);
+    if (focusedRowIndex >= 0 && range.count > 0) {
+      const start = Math.max(0, focusedRowIndex - 1);
+      const end = Math.min(range.count - 1, focusedRowIndex + 1);
+      for (let index = start; index <= end; index += 1) {
+        indexes.push(index);
+      }
+      return [...new Set(indexes)].sort((left, right) => left - right);
+    }
+    return indexes;
+  }, [focusedRowIndex]);
+
+  const virtualizer = useVirtualizer({
+    count: isVirtualized ? visibleRows.length : 0,
+    getScrollElement: () => viewportRef.current,
+    getItemKey,
+    estimateSize,
+    gap: ROW_GAP_PX,
+    scrollMargin: ROOT_HEADER_SCROLL_MARGIN_PX,
+    overscan: VIRTUAL_OVERSCAN,
+    initialRect: { width: 240, height: 600 },
+    enabled: isVirtualized,
+    rangeExtractor,
+    useFlushSync: false,
+  });
+
+  const hasErrorRows = useMemo(
+    () => visibleRows.some((row) => row.kind === 'error'),
+    [visibleRows],
+  );
+
+  useEffect(() => {
+    if (isVirtualized) {
+      virtualizer.measure();
+    }
+  }, [hasErrorRows, isVirtualized, virtualizer]);
+
+  const totalVirtualHeight = isVirtualized ? virtualizer.getTotalSize() : 0;
+
+  // Re-sync Base UI ScrollArea thumb/overflow attributes on the next animation frame
+  // after expanding/collapsing directories so WKWebView never leaves stale scrollbar state.
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const frameId = requestAnimationFrame(() => {
+      viewport.dispatchEvent(new Event('scroll'));
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [totalVirtualHeight, visibleRows.length]);
+
+  useEffect(() => {
+    if (activeRowIndex < 0 || lastScrolledActiveRef.current === normalizedActive) return;
+    lastScrolledActiveRef.current = normalizedActive;
+    if (isVirtualized) {
+      virtualizer.scrollToIndex(activeRowIndex, { align: 'auto' });
+      return;
+    }
+    activeItemRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeRowIndex, isVirtualized, normalizedActive, virtualizer]);
+
+  const renderRowContent = (row: ExplorerTreeRow): ReactNode => {
+    if (row.kind === 'error') {
+      return (
+        <div
+          style={{ paddingLeft: `${row.depth * 12 + 6}px` }}
+          className="py-1 pr-2 text-[11px] break-words text-destructive/80"
+        >
+          {row.message}
+        </div>
+      );
+    }
+    if (row.kind === 'empty') {
+      return (
+        <div
+          style={{ paddingLeft: `${row.depth * 12 + 6}px` }}
+          className="flex h-6 items-center pr-2 text-[11px] text-muted-foreground/75"
+        >
+          {t('focus.fileExplorer.emptyDir')}
+        </div>
+      );
+    }
+    const isDir = row.kind === 'dir';
+    const isExpanded = isDir && expandedDirs.has(row.key);
+    const isLoading = isDir && loadingDirs.has(row.key);
+    const isActive = !isDir && row.key === normalizedActive;
+
+    return (
+      <FocusExplorerEntryRow
+        entry={row.entry}
+        depth={row.depth}
+        isDir={isDir}
+        isExpanded={isExpanded}
+        isLoading={isLoading}
+        isActive={isActive}
+        buttonRef={isActive && !isVirtualized ? setActiveItemNode : undefined}
+        onToggleDirectory={handleToggleDirectory}
+        onSelectFile={onSelectFile}
+      />
+    );
+  };
 
   return (
     <aside
@@ -289,7 +500,7 @@ export function FocusFileExplorer({
       aria-label={t('focus.fileExplorer.title')}
       className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-card"
     >
-      <div className="flex h-8 shrink-0 items-center justify-between gap-1 px-2.5">
+      <div className="flex h-8 shrink-0 items-center justify-between gap-1 border-b border-app-border/40 pr-1.5 pl-3">
         <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">
           {t('focus.fileExplorer.workspace')}
         </span>
@@ -314,13 +525,23 @@ export function FocusFileExplorer({
         </Tooltip>
       </div>
 
-      <ScrollArea className="min-h-0 flex-1">
-        <div className="flex min-w-0 flex-col gap-0.5 px-1.5 pb-3">
+      <ScrollArea className="min-h-0 flex-1" viewportRef={viewportRef}>
+        <ScrollAreaContent
+          className="flex min-w-0 flex-col gap-0.5 px-1.5 pt-1.5 pb-3 group-data-[has-overflow-y]/scroll-area:pr-3"
+          style={{ minWidth: 0 }}
+          onBlurCapture={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) {
+              setFocusedRowKey(null);
+            }
+          }}
+        >
           <div
             data-slot="focus-explorer-root"
-            className="flex h-7 min-w-0 items-center gap-1 px-2 text-xs font-medium text-foreground"
+            className="flex h-7 min-w-0 items-center gap-1 px-1.5 text-xs font-medium text-foreground"
           >
-            <FolderOpenIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="inline-flex h-4 w-5 shrink-0 items-center justify-center">
+              <FolderOpenIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+            </span>
             <span className="min-w-0 truncate">{rootLabel}</span>
           </div>
 
@@ -335,14 +556,46 @@ export function FocusFileExplorer({
                 {t('focus.filePreview.retry')}
               </Button>
             </div>
-          ) : rootEntries && rootEntries.length > 0 ? (
-            renderTree(rootEntries, 1)
+          ) : visibleRows.length > 0 ? (
+            isVirtualized ? (
+              <div
+                data-slot="focus-explorer-virtual-list"
+                className="relative w-full min-w-0"
+                style={{ height: `${totalVirtualHeight}px` }}
+              >
+                {virtualizer.getVirtualItems().map((virtualRow) => {
+                  const row = visibleRows[virtualRow.index];
+                  if (!row) return null;
+                  const topOffset = virtualRow.start - virtualizer.options.scrollMargin;
+                  return (
+                    <div
+                      key={virtualRow.key}
+                      ref={row.kind === 'error' ? virtualizer.measureElement : undefined}
+                      data-index={virtualRow.index}
+                      className="absolute top-0 left-0 w-full min-w-0 [contain:layout_style]"
+                      style={{ transform: `translateY(${topOffset}px)` }}
+                      onFocusCapture={() => setFocusedRowKey(row.key)}
+                    >
+                      {renderRowContent(row)}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <ul className="m-0 flex min-w-0 list-none flex-col gap-0.5 p-0">
+                {visibleRows.map((row) => (
+                  <li key={row.key} className="min-w-0 [contain:layout_style]">
+                    {renderRowContent(row)}
+                  </li>
+                ))}
+              </ul>
+            )
           ) : (
             <div className="px-2 py-3 text-xs text-muted-foreground">
               {t('focus.fileExplorer.emptyDir')}
             </div>
           )}
-        </div>
+        </ScrollAreaContent>
       </ScrollArea>
     </aside>
   );

@@ -54,19 +54,18 @@
   width: 1px;
   background-color: var(--card);
 }
-.focus-sidebar-gutter[data-right-maximized] {
-  background-color: color-mix(in oklab, var(--muted) 35%, transparent);
-}
-[data-theme='dark'] .focus-sidebar-gutter[data-right-maximized] {
-  background-color: color-mix(in oklab, var(--muted) 20%, transparent);
-}
 .focus-sidebar-gutter > [data-slot='focus-sidebar-divider'] {
   height: 100%;
 }
 
+[data-slot='focus-file-explorer-divider']:focus-visible {
+  outline-offset: 0;
+}
+
 @media (forced-colors: none) {
   .focus-sidebar-gutter > [data-slot='focus-sidebar-divider']:focus-visible,
-  .focus-gutter > [data-slot='focus-divider']:focus-visible {
+  .focus-gutter > [data-slot='focus-divider']:focus-visible,
+  [data-slot='focus-file-explorer-divider']:focus-visible {
     outline: none;
     background-color: var(--ring);
   }
@@ -76,7 +75,8 @@
    matching the SFTP split divider and terminal sidebar divider. */
 @media (forced-colors: none) and (min-resolution: 1.25dppx) {
   .focus-sidebar-gutter > [data-slot='focus-sidebar-divider']:not(:focus-visible),
-  .focus-gutter > [data-slot='focus-divider']:not(:focus-visible) {
+  .focus-gutter > [data-slot='focus-divider']:not(:focus-visible),
+  [data-slot='focus-file-explorer-divider']:not(:focus-visible) {
     --focus-divider-stop: calc(100% / 1.25);
     background-color: transparent;
   }
@@ -87,7 +87,8 @@
       transparent var(--focus-divider-stop)
     );
   }
-  .focus-gutter > [data-slot='focus-divider']:not(:focus-visible) {
+  .focus-gutter > [data-slot='focus-divider']:not(:focus-visible),
+  [data-slot='focus-file-explorer-divider']:not(:focus-visible) {
     background-image: linear-gradient(
       to left,
       var(--app-resize-divider) 0 var(--focus-divider-stop),
@@ -98,28 +99,32 @@
 
 @media (forced-colors: none) and (min-resolution: 1.5dppx) {
   .focus-sidebar-gutter > [data-slot='focus-sidebar-divider']:not(:focus-visible),
-  .focus-gutter > [data-slot='focus-divider']:not(:focus-visible) {
+  .focus-gutter > [data-slot='focus-divider']:not(:focus-visible),
+  [data-slot='focus-file-explorer-divider']:not(:focus-visible) {
     --focus-divider-stop: calc(100% / 1.5);
   }
 }
 
 @media (forced-colors: none) and (min-resolution: 1.75dppx) {
   .focus-sidebar-gutter > [data-slot='focus-sidebar-divider']:not(:focus-visible),
-  .focus-gutter > [data-slot='focus-divider']:not(:focus-visible) {
+  .focus-gutter > [data-slot='focus-divider']:not(:focus-visible),
+  [data-slot='focus-file-explorer-divider']:not(:focus-visible) {
     --focus-divider-stop: calc(100% / 1.75);
   }
 }
 
 @media (forced-colors: none) and (min-resolution: 2dppx) {
   .focus-sidebar-gutter > [data-slot='focus-sidebar-divider']:not(:focus-visible),
-  .focus-gutter > [data-slot='focus-divider']:not(:focus-visible) {
+  .focus-gutter > [data-slot='focus-divider']:not(:focus-visible),
+  [data-slot='focus-file-explorer-divider']:not(:focus-visible) {
     --focus-divider-stop: 50%;
   }
 }
 
 @media (forced-colors: none) and (min-resolution: 3dppx) {
   .focus-sidebar-gutter > [data-slot='focus-sidebar-divider']:not(:focus-visible),
-  .focus-gutter > [data-slot='focus-divider']:not(:focus-visible) {
+  .focus-gutter > [data-slot='focus-divider']:not(:focus-visible),
+  [data-slot='focus-file-explorer-divider']:not(:focus-visible) {
     --focus-divider-stop: calc(100% / 3);
   }
 }
@@ -308,6 +313,77 @@
 .focus-sidebar-search-input::-webkit-search-cancel-button {
   -webkit-appearance: none;
   appearance: none;
+}
+
+/* Focus right-pane scoped alignment & surface harmony without mutating shared AI/SFTP/Terminal primitives */
+.focus-changes-panel [data-testid='turn-changes-jump-trigger'] {
+  color: var(--muted-foreground);
+}
+.focus-changes-panel [data-testid='turn-changes-jump-trigger']:hover {
+  color: var(--foreground);
+}
+.focus-changes-panel [data-testid='turn-changes-jump-trigger'] svg {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+.focus-changes-panel .ai-turn-changes-review-row:not([data-static]) {
+  gap: 0.25rem;
+}
+.focus-changes-panel .ai-turn-changes-review-row:has([data-testid='turn-changes-file-preview'], [data-testid='turn-changes-file-rollback']) {
+  padding-right: 0.75rem;
+}
+.focus-changes-panel .ai-turn-changes-review-row[data-static] {
+  padding-inline: 0.75rem;
+}
+.focus-changes-panel .ai-turn-changes-review-trigger {
+  padding-inline: 0.75rem;
+}
+.focus-changes-panel .ai-turn-changes-review-row:has([data-testid='turn-changes-file-preview'], [data-testid='turn-changes-file-rollback']) .ai-turn-changes-review-trigger {
+  padding-right: 0.25rem;
+}
+.focus-changes-panel [data-testid='turn-changes-file-preview'],
+.focus-changes-panel [data-testid='turn-changes-file-rollback'] {
+  margin-right: 0;
+}
+
+/* Rich previews embedded inside the Focus right-pane card stay flat and match card chrome */
+[data-slot='focus-file-preview-path-wrap'][data-fade-left='true']:not([data-fade-right='true']) {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 100%);
+}
+[data-slot='focus-file-preview-path-wrap'][data-fade-right='true']:not([data-fade-left='true']) {
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
+}
+[data-slot='focus-file-preview-path-wrap'][data-fade-left='true'][data-fade-right='true'] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
+}
+[data-slot='focus-file-preview-panel'] [data-slot='sftp-preview-toolbar'] {
+  background-color: var(--card);
+}
+[data-slot='focus-file-preview-panel'] [data-slot='sftp-preview-toolbar'] > div:first-child {
+  height: 31px;
+  min-height: 31px;
+  padding-block: 0;
+}
+[data-slot='focus-file-preview-panel'] [data-slot='sftp-preview-toolbar'] > [data-slot='separator'] {
+  border-color: color-mix(in oklab, var(--app-border) 40%, transparent);
+}
+[data-slot='focus-file-preview-panel'] [data-slot='scroll-area-viewport'] > div:has(> [data-slot='sftp-preview-page']) {
+  padding: 0;
+}
+[data-slot='focus-file-preview-panel'] [data-slot='sftp-preview-page'] {
+  max-width: none;
+  border-radius: 0;
+  background-color: var(--card);
+  padding: 1rem 1.25rem;
+  box-shadow: none;
+}
+
+/* Match empty terminal surface to the Focus right-pane card background */
+.focus-frame[data-focus] [data-slot='focus-terminal-content'] > [data-terminal-workspace] {
+  background-color: var(--card);
 }
 
 @container focus-frame (width > 640px) {

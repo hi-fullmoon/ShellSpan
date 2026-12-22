@@ -9,6 +9,72 @@
   -webkit-user-select: none;
 }
 
+.sftp-markdown-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  color: var(--foreground);
+  font-size: 13px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.sftp-markdown-table th {
+  padding: 0.5rem 0.875rem;
+  border-bottom: 1px solid var(--app-border);
+  background-color: color-mix(in oklab, var(--muted) 55%, transparent);
+  color: var(--foreground);
+  font-weight: 600;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.sftp-markdown-table:not(:has(tbody tr)) th {
+  border-bottom: 0;
+}
+
+.sftp-markdown-table td {
+  padding: 0.625rem 0.875rem;
+  border-bottom: 1px solid color-mix(in oklab, var(--app-border) 60%, transparent);
+  vertical-align: top;
+}
+
+.sftp-markdown-table :is(th, td):not(:last-child) {
+  border-right: 1px solid color-mix(in oklab, var(--app-border) 45%, transparent);
+}
+
+.sftp-markdown-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.sftp-markdown-table tbody tr:nth-child(even) {
+  background-color: color-mix(in oklab, var(--muted) 25%, transparent);
+}
+
+.sftp-markdown-table tbody tr {
+  transition: background-color 120ms ease;
+}
+
+.sftp-markdown-table tbody tr:hover {
+  background-color: var(--accent);
+}
+
+.sftp-markdown-table :is(th, td) code {
+  padding: 0.125rem 0.375rem;
+  border-radius: 5px;
+  background-color: color-mix(in oklab, var(--foreground) 6%, transparent);
+  font-size: 0.875em;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+[data-theme='dark'] .sftp-markdown-table :is(th, td) code {
+  background-color: color-mix(in oklab, var(--foreground) 9%, transparent);
+}
+
 .sftp-preview-checkerboard {
   background-color: var(--app-surface);
   background-image:

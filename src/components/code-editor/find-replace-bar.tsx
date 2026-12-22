@@ -179,33 +179,37 @@ export const CodeEditorFindReplaceBar: React.FC<CodeEditorFindReplaceBarProps> =
   return (
     <div
       data-slot="code-editor-find-bar"
-      className="absolute top-2 right-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-col gap-1 rounded-lg border border-app-border bg-app-surface/95 p-1 shadow-md backdrop-blur-sm"
+      className={cn(
+        'absolute top-2 right-3 z-20 grid max-w-[calc(100%-1.5rem)] items-center gap-1 rounded-lg border border-app-border bg-app-surface/95 p-1 shadow-md backdrop-blur-sm',
+        readOnly
+          ? 'grid-cols-[minmax(0,1fr)_auto]'
+          : 'grid-cols-[auto_minmax(0,1fr)_auto]',
+      )}
     >
-      <div className="flex items-center gap-1">
-        {!readOnly && (
-          <Tooltip>
-            <TooltipTrigger
-              render={(
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  className="[&_svg]:size-3.5"
-                  aria-label={t('editor.find.toggleReplace')}
-                  aria-expanded={replaceVisible}
-                  onClick={onToggleReplace}
-                />
-              )}
-            >
-              {replaceVisible
-                ? <ChevronDownIcon aria-hidden="true" />
-                : <ChevronRightIcon aria-hidden="true" />}
-            </TooltipTrigger>
-            <TooltipContent>{t('editor.find.toggleReplace')}</TooltipContent>
-          </Tooltip>
-        )}
+      {!readOnly && (
+        <Tooltip>
+          <TooltipTrigger
+            render={(
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="[&_svg]:size-3.5"
+                aria-label={t('editor.find.toggleReplace')}
+                aria-expanded={replaceVisible}
+                onClick={onToggleReplace}
+              />
+            )}
+          >
+            {replaceVisible
+              ? <ChevronDownIcon aria-hidden="true" />
+              : <ChevronRightIcon aria-hidden="true" />}
+          </TooltipTrigger>
+          <TooltipContent>{t('editor.find.toggleReplace')}</TooltipContent>
+        </Tooltip>
+      )}
 
-        <InputGroup className="h-6 w-52 min-w-0 rounded-md bg-app-bg/70 dark:bg-input/30">
+      <InputGroup className="h-6 w-52 max-w-full min-w-0 rounded-md bg-app-bg/70 dark:bg-input/30">
           <InputGroupAddon align="inline-start" className="py-0 pr-0 pl-1.5 [&_svg:not([class*='size-'])]:size-3.5">
             <SearchIcon aria-hidden="true" />
           </InputGroupAddon>
@@ -342,12 +346,11 @@ export const CodeEditorFindReplaceBar: React.FC<CodeEditorFindReplaceBarProps> =
             </TooltipTrigger>
             <TooltipContent>{`${t('common.close')} (Esc)`}</TooltipContent>
           </Tooltip>
-        </div>
       </div>
 
       {replaceVisible && (
-        <div className="flex items-center gap-1 pl-6">
-          <InputGroup className="h-6 w-52 min-w-0 rounded-md bg-app-bg/70 dark:bg-input/30">
+        <>
+          <InputGroup className="col-start-2 h-6 w-52 max-w-full min-w-0 rounded-md bg-app-bg/70 dark:bg-input/30">
             <InputGroupInput
               type="text"
               value={replace}
@@ -368,7 +371,7 @@ export const CodeEditorFindReplaceBar: React.FC<CodeEditorFindReplaceBarProps> =
             />
           </InputGroup>
 
-          <div className="flex shrink-0 items-center gap-0.5">
+          <div className="col-start-3 flex shrink-0 items-center gap-0.5">
             <Tooltip>
               <TooltipTrigger
                 render={(
@@ -407,7 +410,7 @@ export const CodeEditorFindReplaceBar: React.FC<CodeEditorFindReplaceBarProps> =
               <TooltipContent>{t('editor.find.replaceAll')}</TooltipContent>
             </Tooltip>
           </div>
-        </div>
+        </>
       )}
     </div>
   );

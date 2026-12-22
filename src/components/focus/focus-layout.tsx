@@ -309,7 +309,7 @@ export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
             inert={terminalHidden || terminalPhase === 'closing'}
             className={cn(
               'focus-terminal-pane flex min-h-0 min-w-0 flex-col overflow-hidden',
-              enabled && 'bg-muted/35 dark:bg-muted/20',
+              enabled && 'bg-card',
               !enabled && 'flex-1',
               terminalHidden && 'hidden',
             )}
@@ -323,7 +323,7 @@ export function FocusLayout({ children }: { children: ReactNode }): ReactNode {
                 data-slot="focus-right-surface"
                 className={cn(
                   'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
-                  enabled && 'mx-1 mb-1 rounded-lg border border-app-border/60 bg-card shadow-2xs',
+                  enabled && 'bg-card',
                 )}
               >
                 {showingChangesTab && (

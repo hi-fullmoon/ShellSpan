@@ -191,6 +191,7 @@ describe('FocusNewTabPanel', () => {
     );
 
     expect(screen.getByText(t('focus.launcher.backgroundTasks'))).toBeVisible();
+    expect(document.querySelector('[data-slot="focus-launcher-background-tasks"]')).toHaveClass('border-t', 'pt-3');
     expect(screen.getByText('Run frontend review checks')).toBeVisible();
     expect(screen.getByText('prod-web')).toBeVisible();
 
@@ -275,7 +276,9 @@ describe('FocusNewTabPanel', () => {
     expect(searchInput).toHaveClass('h-full', 'pl-1');
 
     const container = searchGroup?.parentElement;
+    expect(container).toHaveAttribute('data-slot', 'scroll-area-content');
     expect(container).toHaveClass('gap-3', 'p-3');
+    expect(document.querySelector('[data-slot="scroll-area-scrollbar"].w-1')).toBeNull();
 
     const items = document.querySelectorAll('[data-slot="focus-launcher-item"]');
     expect(items.length).toBeGreaterThan(0);
@@ -283,7 +286,7 @@ describe('FocusNewTabPanel', () => {
       expect(item).toHaveClass('h-7', 'px-2', 'text-xs');
       const leading = item.firstElementChild;
       expect(leading).toHaveClass('items-center', 'gap-1');
-      expect(leading?.firstElementChild).toHaveClass('inline-flex', 'h-4', 'min-w-4', 'items-center', 'justify-center');
+      expect(leading?.firstElementChild).toHaveClass('inline-flex', 'h-4', 'min-w-4', 'w-5', 'items-center', 'justify-center');
       expect(leading?.children[1]).toHaveClass('focus-launcher-text-trim');
     }
   });

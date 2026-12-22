@@ -190,12 +190,15 @@ describe('FocusChangesPanel & Focus mode diff integration', () => {
     const scopeTrigger = screen.getByRole('combobox', { name: t('focus.changes.scopeLabel') });
     expect(scopeTrigger).toHaveTextContent(t('focus.changes.scopeAll', { count: 3 }));
     expect(scopeTrigger).not.toHaveTextContent('all');
+    expect(scopeTrigger).toHaveClass('data-[size=sm]:h-6', '-ml-1.5', '[&_svg]:size-3.5');
     expect(document.querySelector('[data-slot="focus-changes-index-toggle"]')).toBeNull();
     expect(document.querySelectorAll('[data-ai-turn-changes-review-file]')).toHaveLength(3);
 
     const rollbackButton = screen.getByTestId('focus-changes-rollback-trigger');
-    expect(rollbackButton).toHaveClass('h-6');
-    expect(screen.getByTestId('focus-changes-toggle-all')).toHaveClass('size-6');
+    expect(rollbackButton).toHaveClass('size-6', 'text-muted-foreground', '[&_svg]:size-3.5');
+    expect(rollbackButton.textContent).toBe('');
+    expect(rollbackButton.querySelector('svg')).not.toBeNull();
+    expect(screen.getByTestId('focus-changes-toggle-all')).toHaveClass('size-6', 'text-muted-foreground', '[&_svg]:size-3.5');
     fireEvent.click(rollbackButton);
     expect(onOpenRollback).toHaveBeenCalledWith([
       'todo-api/package.json',
@@ -205,6 +208,11 @@ describe('FocusChangesPanel & Focus mode diff integration', () => {
 
     const perFileRollbacks = screen.getAllByTestId('turn-changes-file-rollback');
     expect(perFileRollbacks).toHaveLength(3);
+    for (const button of perFileRollbacks) {
+      expect(button).toHaveClass('size-6', 'text-muted-foreground');
+      expect(button.textContent).toBe('');
+      expect(button.querySelector('svg')).not.toBeNull();
+    }
     fireEvent.click(perFileRollbacks[1]);
     expect(onOpenRollback).toHaveBeenLastCalledWith(['todo-api/src/app.js']);
 
@@ -309,7 +317,9 @@ describe('FocusChangesPanel & Focus mode diff integration', () => {
     expect(focusGutter).toHaveClass('flex');
     expect(focusGutter).not.toHaveClass('hidden');
     expect(sidebarGutter).not.toHaveAttribute('data-right-maximized');
-    expect(document.querySelector('[data-slot="focus-right-surface"]')).toHaveClass('mx-1', 'mb-1', 'rounded-lg');
+    const rightSurface = document.querySelector('[data-slot="focus-right-surface"]');
+    expect(rightSurface).toHaveClass('bg-card');
+    expect(rightSurface).not.toHaveClass('mx-2', 'mb-2', 'rounded-lg', 'border');
 
     fireEvent.click(screen.getByRole('button', { name: t('focus.maximizeRightPane') }));
     expect(document.querySelector('[data-slot="focus-layout"]')).toHaveAttribute('data-right-maximized', 'true');

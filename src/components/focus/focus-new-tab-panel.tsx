@@ -20,7 +20,7 @@ import type { AiSidebarBridge } from '@/components/ai/workspace/ai-workspace-con
 import type { TurnFileChangesSummary } from '@/components/ai/workspace/ai-turn-changes-summary';
 import { Button } from '@/components/ui/button';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
-import { ScrollArea } from '@/components/ui/scroll-area';
+import { ScrollArea, ScrollAreaContent } from '@/components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { sessionStatusDotClass } from '@/components/terminal/terminal-tab-bar';
 import { useI18n } from '@/hooks/useI18n';
@@ -465,16 +465,23 @@ export function FocusNewTabPanel({
             className={cn(
               'flex h-7 w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2 text-left text-xs transition-colors outline-none',
               isHighlighted
-                ? 'bg-muted/85 text-foreground'
-                : 'text-foreground/90 hover:bg-muted/60',
+                ? 'bg-accent text-foreground'
+                : 'text-foreground/90 hover:bg-accent/60',
               row.disabled && 'cursor-not-allowed opacity-45',
             )}
           >
             <span className="flex min-w-0 flex-1 items-center gap-1">
-              <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center">
+              <span className="inline-flex h-4 min-w-4 w-5 shrink-0 items-center justify-center">
                 {row.icon}
               </span>
-              <span className="focus-launcher-text-trim min-w-0 truncate leading-4 font-medium">{row.label}</span>
+              <span
+                className={cn(
+                  'focus-launcher-text-trim min-w-0 truncate leading-4 font-medium',
+                  row.subtitle && 'max-w-[60%] shrink-0',
+                )}
+              >
+                {row.label}
+              </span>
               {row.subtitle && (
                 <span className="focus-launcher-text-trim ml-1 min-w-0 truncate text-[11px] leading-4 text-muted-foreground">
                   {row.subtitle}
@@ -495,7 +502,7 @@ export function FocusNewTabPanel({
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card"
     >
       <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto flex w-full max-w-[540px] flex-col gap-3 p-3">
+        <ScrollAreaContent className="mx-auto flex w-full max-w-[540px] flex-col gap-3 p-3" style={{ minWidth: 0 }}>
           <InputGroup
             variant="transparent"
             className="focus-launcher-search h-8 rounded-lg has-[>[data-align=inline-start]]:[&>input]:pl-1"
@@ -564,7 +571,13 @@ export function FocusNewTabPanel({
           )}
 
           {sections.modifiedRows.length > 0 && (
-            <div data-slot="focus-launcher-modified-files" className="flex flex-col gap-1">
+            <div
+              data-slot="focus-launcher-modified-files"
+              className={cn(
+                'flex flex-col gap-1',
+                sections.actionRows.length > 0 && 'border-t border-app-border/40 pt-3',
+              )}
+            >
               <div className="flex items-center gap-1.5 px-2 text-[11px] font-medium text-muted-foreground">
                 <span>{t('focus.launcher.modifiedFiles')}</span>
                 <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-foreground/[0.06] px-1.5 text-[11px] leading-none tabular-nums dark:bg-foreground/[0.09]">
@@ -576,7 +589,13 @@ export function FocusNewTabPanel({
           )}
 
           {sections.recentRows.length > 0 && (
-            <div data-slot="focus-launcher-recent-files" className="flex flex-col gap-1">
+            <div
+              data-slot="focus-launcher-recent-files"
+              className={cn(
+                'flex flex-col gap-1',
+                sections.actionRows.length > 0 && sections.modifiedRows.length === 0 && 'border-t border-app-border/40 pt-3',
+              )}
+            >
               <div className="flex items-center gap-1.5 px-2 text-[11px] font-medium text-muted-foreground">
                 <span>{t('focus.launcher.recentFiles')}</span>
                 <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-foreground/[0.06] px-1.5 text-[11px] leading-none tabular-nums dark:bg-foreground/[0.09]">
@@ -588,7 +607,16 @@ export function FocusNewTabPanel({
           )}
 
           {sections.backgroundRows.length > 0 && (
-            <div data-slot="focus-launcher-background-tasks" className="flex flex-col gap-1">
+            <div
+              data-slot="focus-launcher-background-tasks"
+              className={cn(
+                'flex flex-col gap-1',
+                sections.actionRows.length > 0
+                  && sections.modifiedRows.length === 0
+                  && sections.recentRows.length === 0
+                  && 'border-t border-app-border/40 pt-3',
+              )}
+            >
               <div className="flex items-center gap-1.5 px-2 text-[11px] font-medium text-muted-foreground">
                 <span>{t('focus.launcher.backgroundTasks')}</span>
                 <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-foreground/[0.06] px-1.5 text-[11px] leading-none tabular-nums dark:bg-foreground/[0.09]">
@@ -604,7 +632,7 @@ export function FocusNewTabPanel({
               {t('focus.launcher.emptyResults')}
             </p>
           )}
-        </div>
+        </ScrollAreaContent>
       </ScrollArea>
     </section>
   );

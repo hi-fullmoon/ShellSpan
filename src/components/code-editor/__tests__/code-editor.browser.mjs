@@ -58,9 +58,13 @@ try {
             { theme },
           );
           await page.locator('.cm-editor .cm-content').waitFor();
+          const toggleReplace = page.locator('[data-slot="code-editor-find-bar"] button[aria-expanded="false"]');
+          if (await toggleReplace.count()) {
+            await toggleReplace.click();
+          }
           await page.waitForTimeout(250);
 
-          // Check syntax highlighting, scrollability, and find bar containment.
+          // Check syntax highlighting, scrollability, find bar containment, and find/replace row alignment.
           const metrics = await page.evaluate(() => {
             const scroller = document.querySelector('.cm-scroller');
             const content = document.querySelector('.cm-content');
@@ -70,6 +74,15 @@ try {
               (span) => getComputedStyle(span).color !== baseColor,
             );
             const findRect = findBar ? findBar.getBoundingClientRect() : null;
+            const inputGroups = findBar ? Array.from(findBar.querySelectorAll('[data-slot="input-group"]')) : [];
+            const findGroupRect = inputGroups[0]?.getBoundingClientRect() ?? null;
+            const replaceGroupRect = inputGroups[1]?.getBoundingClientRect() ?? null;
+            const findActions = findBar?.children[2]?.getBoundingClientRect() ?? null;
+            const replaceActions = findBar?.children[4]?.getBoundingClientRect() ?? null;
+            const vScrollbar = document.querySelector('[data-slot="code-editor-scrollbar"][data-orientation="vertical"]');
+            const hScrollbar = document.querySelector('[data-slot="code-editor-scrollbar"][data-orientation="horizontal"]');
+            const vThumb = vScrollbar?.querySelector('[data-slot="code-editor-scrollbar-thumb"]');
+            const hThumb = hScrollbar?.querySelector('[data-slot="code-editor-scrollbar-thumb"]');
             return {
               canScrollY: scroller.scrollHeight > scroller.clientHeight,
               canScrollX: scroller.scrollWidth > scroller.clientWidth,
@@ -79,6 +92,29 @@ try {
                 && findRect.left >= 0
                 && findRect.right <= window.innerWidth + 1,
               ),
+              replaceAlignedWithFind: Boolean(
+                findGroupRect
+                && replaceGroupRect
+                && findActions
+                && replaceActions
+                && Math.abs(findGroupRect.left - replaceGroupRect.left) <= 0.5
+                && Math.abs(findGroupRect.right - replaceGroupRect.right) <= 0.5
+                && Math.abs(findActions.left - replaceActions.left) <= 0.5,
+              ),
+              overlayScrollbarsReady: Boolean(
+                vScrollbar
+                && hScrollbar
+                && vThumb
+                && hThumb
+                && Math.round(vThumb.getBoundingClientRect().width) === 6
+                && Math.round(hThumb.getBoundingClientRect().height) === 6
+                && vThumb.getBoundingClientRect().height >= 36
+                && hThumb.getBoundingClientRect().width >= 36
+                && Math.abs(scroller.offsetWidth - scroller.clientWidth) === 0
+                && Math.abs(scroller.offsetHeight - scroller.clientHeight) === 0
+                && getComputedStyle(scroller, '::-webkit-scrollbar').display === 'none'
+                && getComputedStyle(scroller, '::-webkit-scrollbar-thumb').display === 'none',
+              ),
               gutterCount: document.querySelectorAll('.cm-lineNumbers .cm-gutterElement').length,
             };
           });
@@ -87,7 +123,29 @@ try {
           assert.ok(metrics.canScrollX, `${engineName}/${theme}/${width}: horizontal scrolling must be active`);
           assert.ok(metrics.coloredTokenCount > 5, `${engineName}/${theme}/${width}: syntax tokens must be highlighted`);
           assert.ok(metrics.findBarInBounds, `${engineName}/${theme}/${width}: find bar must stay inside viewport`);
+          assert.ok(metrics.replaceAlignedWithFind, `${engineName}/${theme}/${width}: replace input and actions must align with find row`);
+          assert.ok(metrics.overlayScrollbarsReady, `${engineName}/${theme}/${width}: overlay scrollbars must match shared ScrollArea (6px thumb, >=36px length, no native gutter)`);
           assert.ok(metrics.gutterCount > 5, `${engineName}/${theme}/${width}: line numbers gutter must render`);
+
+          // Verify overlay scrollbars stay hidden until hovering the editor content area.
+          await page.mouse.move(1, 1);
+          await page.waitForTimeout(720);
+          const hiddenOpacity = await page.evaluate(() => ({
+            v: getComputedStyle(document.querySelector('[data-slot="code-editor-scrollbar"][data-orientation="vertical"]')).opacity,
+            h: getComputedStyle(document.querySelector('[data-slot="code-editor-scrollbar"][data-orientation="horizontal"]')).opacity,
+          }));
+          assert.equal(hiddenOpacity.v, '0', `${engineName}/${theme}/${width}: vertical scrollbar must hide when not hovered`);
+          assert.equal(hiddenOpacity.h, '0', `${engineName}/${theme}/${width}: horizontal scrollbar must hide when not hovered`);
+
+          const editorBox = await page.locator('.cm-editor').boundingBox();
+          await page.mouse.move(editorBox.x + 40, editorBox.y + 120);
+          await page.waitForTimeout(260);
+          const hoverOpacity = await page.evaluate(() => ({
+            v: getComputedStyle(document.querySelector('[data-slot="code-editor-scrollbar"][data-orientation="vertical"]')).opacity,
+            h: getComputedStyle(document.querySelector('[data-slot="code-editor-scrollbar"][data-orientation="horizontal"]')).opacity,
+          }));
+          assert.equal(hoverOpacity.v, '1', `${engineName}/${theme}/${width}: vertical scrollbar must reveal on editor hover`);
+          assert.equal(hoverOpacity.h, '1', `${engineName}/${theme}/${width}: horizontal scrollbar must reveal on editor hover`);
 
           if (engineName === 'chromium') {
             await page.screenshot({

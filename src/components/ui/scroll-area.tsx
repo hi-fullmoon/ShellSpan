@@ -28,7 +28,14 @@ function ScrollArea({
   ...props
 }: ScrollAreaProps) {
   return (
-    <ScrollAreaPrimitive.Root data-slot="scroll-area" className={cn('group/scroll-area relative isolate min-h-0', className)} {...props}>
+    <ScrollAreaPrimitive.Root
+      data-slot="scroll-area"
+      className={cn(
+        'group/scroll-area relative isolate min-h-0 [@media(hover:hover)]:hover:[&>[data-slot=scroll-area-scrollbar]]:opacity-100 [@media(hover:hover)]:hover:[&>[data-slot=scroll-area-scrollbar]]:duration-200 [@media(hover:hover)]:hover:[&>[data-slot=scroll-area-scrollbar]]:delay-0',
+        className,
+      )}
+      {...props}
+    >
       <ScrollAreaPrimitive.Viewport
         ref={viewportRef}
         render={viewportRender}
@@ -63,7 +70,7 @@ function ScrollBar({ className, orientation = 'vertical', size = 'default', ...p
       data-orientation={orientation}
       orientation={orientation}
       className={cn(
-        'z-20 flex touch-none select-none',
+        'z-20 flex touch-none select-none transition-opacity delay-[350ms] duration-300 ease-out [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:data-hovering:opacity-100 [@media(hover:hover)]:data-hovering:delay-0 [@media(hover:hover)]:data-hovering:duration-200 [@media(hover:hover)]:data-scrolling:opacity-100 [@media(hover:hover)]:data-scrolling:delay-0 [@media(hover:hover)]:data-scrolling:duration-200 [@media(hover:hover)]:hover:opacity-100 [@media(hover:hover)]:hover:delay-0 [@media(hover:hover)]:hover:duration-200 [@media(hover:hover)]:active:opacity-100 [@media(hover:hover)]:active:delay-0 [@media(hover:hover)]:active:duration-200 motion-reduce:transition-none',
         isHorizontal ? cn('w-full flex-row', isThin ? 'h-1' : 'h-2.5') : cn('h-full flex-col', isThin ? 'w-1' : 'w-2.5'),
         isThin ? 'bg-transparent' : 'p-0.5',
         className,
@@ -75,7 +82,7 @@ function ScrollBar({ className, orientation = 'vertical', size = 'default', ...p
         className={cn(
           'relative rounded-full transition-colors',
           isThin
-            ? 'bg-transparent group-hover/scroll-area:bg-app-text-soft/35 hover:bg-app-text-soft/50 active:bg-app-text-soft/65'
+            ? 'bg-app-text-soft/35 hover:bg-app-text-soft/50 active:bg-app-text-soft/65'
             : 'bg-app-text-soft/30 hover:bg-app-text-soft/50 active:bg-app-text-soft/65',
         )}
       />

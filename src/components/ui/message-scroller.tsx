@@ -42,7 +42,7 @@ function MessageScrollerViewport({
       data-message-scroller-viewport=""
       role="region"
       className={cn(
-        "native-scrollbar-default size-full min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto scroll-fade-b overscroll-contain rounded-[inherit] [scrollbar-gutter:stable] contain-content outline-none transition-[color,box-shadow]",
+        "native-scrollbar-default size-full min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto scroll-fade-b overscroll-contain rounded-[inherit] [scrollbar-gutter:stable] contain-content outline-none [transition:color_150ms_ease-out,box-shadow_150ms_ease-out,--app-native-scrollbar-thumb_300ms_ease-out_350ms] hover:[transition:color_150ms_ease-out,box-shadow_150ms_ease-out,--app-native-scrollbar-thumb_200ms_ease-out_0ms] focus-visible:[transition:color_150ms_ease-out,box-shadow_150ms_ease-out,--app-native-scrollbar-thumb_200ms_ease-out_0ms] motion-reduce:transition-none",
         className
       )}
       {...props}

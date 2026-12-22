@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -49,6 +50,278 @@ const richFeaturesCompartment = new Compartment();
 const languageCompartment = new Compartment();
 const handlersCompartment = new Compartment();
 const sharedThemeExtension = createShellSpanCodeEditorTheme();
+
+const SCROLLBAR_TRACK_PADDING_PX = 2;
+const SCROLLBAR_CORNER_PX = 10;
+const SCROLLBAR_MIN_THUMB_PX = 36;
+const SCROLLBAR_SCROLL_REVEAL_MS = 700;
+
+interface CodeEditorOverlayScrollbarsProps {
+  readonly view: EditorView | null;
+  readonly docVersion: number;
+  readonly wrap: boolean;
+  readonly showLineNumbers: boolean;
+}
+
+function CodeEditorOverlayScrollbars({
+  view,
+  docVersion,
+  wrap,
+  showLineNumbers,
+}: CodeEditorOverlayScrollbarsProps): React.ReactNode {
+  const [overflow, setOverflow] = useState<{ readonly x: boolean; readonly y: boolean }>({
+    x: false,
+    y: false,
+  });
+  const [draggingAxis, setDraggingAxis] = useState<'x' | 'y' | null>(null);
+  const [scrolling, setScrolling] = useState(false);
+  const vTrackRef = useRef<HTMLDivElement>(null);
+  const vThumbRef = useRef<HTMLDivElement>(null);
+  const hTrackRef = useRef<HTMLDivElement>(null);
+  const hThumbRef = useRef<HTMLDivElement>(null);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedAtRef = useRef<number>(0);
+  const dragRef = useRef<{
+    readonly axis: 'x' | 'y';
+    readonly pointerId: number;
+    readonly startClient: number;
+    readonly startScroll: number;
+    readonly maxScroll: number;
+    readonly maxTravel: number;
+  } | null>(null);
+
+  const syncMetrics = useCallback(() => {
+    const scroller = view?.scrollDOM;
+    if (!scroller) return;
+
+    const maxScrollY = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    const maxScrollX = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+    const hasY = maxScrollY > 1;
+    const hasX = maxScrollX > 1;
+
+    setOverflow((prev) => (prev.x === hasX && prev.y === hasY ? prev : { x: hasX, y: hasY }));
+
+    const corner = hasX && hasY ? SCROLLBAR_CORNER_PX : 0;
+
+    if (hasY && vThumbRef.current) {
+      const trackSpan = Math.max(0, scroller.clientHeight - corner - SCROLLBAR_TRACK_PADDING_PX * 2);
+      const thumbSize = Math.min(
+        trackSpan,
+        Math.max(SCROLLBAR_MIN_THUMB_PX, (scroller.clientHeight / scroller.scrollHeight) * trackSpan),
+      );
+      const maxTravel = Math.max(0, trackSpan - thumbSize);
+      const offset = maxScrollY > 0 ? (scroller.scrollTop / maxScrollY) * maxTravel : 0;
+      vThumbRef.current.style.height = `${thumbSize}px`;
+      vThumbRef.current.style.transform = `translate3d(0, ${offset}px, 0)`;
+    }
+
+    if (hasX && hThumbRef.current) {
+      const trackSpan = Math.max(0, scroller.clientWidth - corner - SCROLLBAR_TRACK_PADDING_PX * 2);
+      const thumbSize = Math.min(
+        trackSpan,
+        Math.max(SCROLLBAR_MIN_THUMB_PX, (scroller.clientWidth / scroller.scrollWidth) * trackSpan),
+      );
+      const maxTravel = Math.max(0, trackSpan - thumbSize);
+      const offset = maxScrollX > 0 ? (scroller.scrollLeft / maxScrollX) * maxTravel : 0;
+      hThumbRef.current.style.width = `${thumbSize}px`;
+      hThumbRef.current.style.transform = `translate3d(${offset}px, 0, 0)`;
+    }
+  }, [view]);
+
+  useEffect(() => {
+    const scroller = view?.scrollDOM;
+    if (!scroller) {
+      setOverflow({ x: false, y: false });
+      setDraggingAxis(null);
+      setScrolling(false);
+      dragRef.current = null;
+      return undefined;
+    }
+
+    mountedAtRef.current = performance.now();
+    syncMetrics();
+    const rafId = window.requestAnimationFrame(syncMetrics);
+    const handleScroll = (): void => {
+      syncMetrics();
+      // Skip initial scroll-position restore right after mount so opening a file
+      // does not flash scrollbars while the pointer sits outside the editor.
+      if (performance.now() - mountedAtRef.current < 120) return;
+      setScrolling(true);
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+      scrollTimerRef.current = setTimeout(() => {
+        scrollTimerRef.current = null;
+        setScrolling(false);
+      }, SCROLLBAR_SCROLL_REVEAL_MS);
+    };
+    scroller.addEventListener('scroll', handleScroll, { passive: true });
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(syncMetrics);
+      observer.observe(scroller);
+      observer.observe(view.contentDOM);
+    }
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      if (scrollTimerRef.current) {
+        clearTimeout(scrollTimerRef.current);
+        scrollTimerRef.current = null;
+      }
+      dragRef.current = null;
+      setDraggingAxis(null);
+      setScrolling(false);
+      scroller.removeEventListener('scroll', handleScroll);
+      observer?.disconnect();
+    };
+  }, [view, syncMetrics]);
+
+  useLayoutEffect(() => {
+    syncMetrics();
+  }, [docVersion, showLineNumbers, syncMetrics, wrap, overflow.x, overflow.y]);
+
+  const startThumbDrag = useCallback(
+    (axis: 'x' | 'y', event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || !view) return;
+      const scroller = view.scrollDOM;
+      const track = axis === 'y' ? vTrackRef.current : hTrackRef.current;
+      const thumb = axis === 'y' ? vThumbRef.current : hThumbRef.current;
+      if (!track || !thumb) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      const maxScroll = axis === 'y'
+        ? Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+        : Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+      const trackSpan = (axis === 'y' ? track.clientHeight : track.clientWidth) - SCROLLBAR_TRACK_PADDING_PX * 2;
+      const thumbSize = axis === 'y' ? thumb.offsetHeight : thumb.offsetWidth;
+      const maxTravel = Math.max(1, trackSpan - thumbSize);
+
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setDraggingAxis(axis);
+      dragRef.current = {
+        axis,
+        pointerId: event.pointerId,
+        startClient: axis === 'y' ? event.clientY : event.clientX,
+        startScroll: axis === 'y' ? scroller.scrollTop : scroller.scrollLeft,
+        maxScroll,
+        maxTravel,
+      };
+    },
+    [view],
+  );
+
+  const handleThumbPointerMove = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      const drag = dragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId || !view) return;
+      const delta = (drag.axis === 'y' ? event.clientY : event.clientX) - drag.startClient;
+      const nextScroll = Math.max(
+        0,
+        Math.min(drag.maxScroll, drag.startScroll + (delta / drag.maxTravel) * drag.maxScroll),
+      );
+      if (drag.axis === 'y') view.scrollDOM.scrollTop = nextScroll;
+      else view.scrollDOM.scrollLeft = nextScroll;
+    },
+    [view],
+  );
+
+  const handleThumbPointerUp = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (dragRef.current?.pointerId === event.pointerId) {
+      dragRef.current = null;
+      setDraggingAxis(null);
+    }
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }, []);
+
+  const handleTrackPointerDown = useCallback(
+    (axis: 'x' | 'y', event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || event.target !== event.currentTarget || !view) return;
+      const scroller = view.scrollDOM;
+      const thumb = axis === 'y' ? vThumbRef.current : hThumbRef.current;
+      if (!thumb) return;
+      event.preventDefault();
+
+      const rect = event.currentTarget.getBoundingClientRect();
+      const clickPos = (axis === 'y' ? event.clientY - rect.top : event.clientX - rect.left) - SCROLLBAR_TRACK_PADDING_PX;
+      const trackSpan = (axis === 'y' ? rect.height : rect.width) - SCROLLBAR_TRACK_PADDING_PX * 2;
+      const thumbSize = axis === 'y' ? thumb.offsetHeight : thumb.offsetWidth;
+      const maxTravel = Math.max(1, trackSpan - thumbSize);
+      const ratio = Math.max(0, Math.min(1, (clickPos - thumbSize / 2) / maxTravel));
+
+      if (axis === 'y') {
+        scroller.scrollTop = ratio * Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      } else {
+        scroller.scrollLeft = ratio * Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+      }
+    },
+    [view],
+  );
+
+  return (
+    <>
+      {overflow.y && (
+        <div
+          ref={vTrackRef}
+          aria-hidden="true"
+          data-slot="code-editor-scrollbar"
+          data-orientation="vertical"
+          data-dragging={draggingAxis === 'y' ? 'true' : undefined}
+          data-scrolling={scrolling ? 'true' : undefined}
+          onPointerDown={(event) => handleTrackPointerDown('y', event)}
+          className={cn(
+            'absolute top-0 right-0 z-10 flex w-2.5 touch-none flex-col p-0.5 select-none transition-opacity delay-[350ms] duration-300 ease-out [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/code-editor:opacity-100 [@media(hover:hover)]:group-hover/code-editor:delay-0 [@media(hover:hover)]:group-hover/code-editor:duration-200 [@media(hover:hover)]:hover:opacity-100 [@media(hover:hover)]:hover:delay-0 [@media(hover:hover)]:hover:duration-200 [@media(hover:hover)]:active:opacity-100 [@media(hover:hover)]:active:delay-0 [@media(hover:hover)]:active:duration-200 [@media(hover:hover)]:data-[dragging=true]:opacity-100 [@media(hover:hover)]:data-[dragging=true]:delay-0 [@media(hover:hover)]:data-[dragging=true]:duration-200 [@media(hover:hover)]:data-[scrolling=true]:opacity-100 [@media(hover:hover)]:data-[scrolling=true]:delay-0 [@media(hover:hover)]:data-[scrolling=true]:duration-200 motion-reduce:transition-none',
+            overflow.x ? 'bottom-2.5' : 'bottom-0',
+          )}
+        >
+          <div
+            ref={vThumbRef}
+            data-slot="code-editor-scrollbar-thumb"
+            onPointerDown={(event) => startThumbDrag('y', event)}
+            onPointerMove={handleThumbPointerMove}
+            onPointerUp={handleThumbPointerUp}
+            onLostPointerCapture={() => {
+              dragRef.current = null;
+              setDraggingAxis(null);
+            }}
+            className="w-full shrink-0 rounded-full bg-app-text-soft/30 transition-colors hover:bg-app-text-soft/50 active:bg-app-text-soft/65"
+          />
+        </div>
+      )}
+      {overflow.x && (
+        <div
+          ref={hTrackRef}
+          aria-hidden="true"
+          data-slot="code-editor-scrollbar"
+          data-orientation="horizontal"
+          data-dragging={draggingAxis === 'x' ? 'true' : undefined}
+          data-scrolling={scrolling ? 'true' : undefined}
+          onPointerDown={(event) => handleTrackPointerDown('x', event)}
+          className={cn(
+            'absolute bottom-0 left-0 z-10 flex h-2.5 touch-none flex-row p-0.5 select-none transition-opacity delay-[350ms] duration-300 ease-out [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/code-editor:opacity-100 [@media(hover:hover)]:group-hover/code-editor:delay-0 [@media(hover:hover)]:group-hover/code-editor:duration-200 [@media(hover:hover)]:hover:opacity-100 [@media(hover:hover)]:hover:delay-0 [@media(hover:hover)]:hover:duration-200 [@media(hover:hover)]:active:opacity-100 [@media(hover:hover)]:active:delay-0 [@media(hover:hover)]:active:duration-200 [@media(hover:hover)]:data-[dragging=true]:opacity-100 [@media(hover:hover)]:data-[dragging=true]:delay-0 [@media(hover:hover)]:data-[dragging=true]:duration-200 [@media(hover:hover)]:data-[scrolling=true]:opacity-100 [@media(hover:hover)]:data-[scrolling=true]:delay-0 [@media(hover:hover)]:data-[scrolling=true]:duration-200 motion-reduce:transition-none',
+            overflow.y ? 'right-2.5' : 'right-0',
+          )}
+        >
+          <div
+            ref={hThumbRef}
+            data-slot="code-editor-scrollbar-thumb"
+            onPointerDown={(event) => startThumbDrag('x', event)}
+            onPointerMove={handleThumbPointerMove}
+            onPointerUp={handleThumbPointerUp}
+            onLostPointerCapture={() => {
+              dragRef.current = null;
+              setDraggingAxis(null);
+            }}
+            className="h-full shrink-0 rounded-full bg-app-text-soft/30 transition-colors hover:bg-app-text-soft/50 active:bg-app-text-soft/65"
+          />
+        </div>
+      )}
+    </>
+  );
+}
 
 export interface CodeEditorHandle {
   focus: () => void;
@@ -386,7 +659,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       data-slot="code-editor"
       data-readonly={readOnly ? 'true' : 'false'}
       data-large-file={largeFileMode ? 'true' : 'false'}
-      className={cn('relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden', className)}
+      className={cn('group/code-editor relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden', className)}
     >
       <CodeEditorFindReplaceBar
         view={viewInstance}
@@ -401,6 +674,12 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
         ref={hostRef}
         data-slot="code-editor-host"
         className="min-h-0 min-w-0 flex-1 overflow-hidden"
+      />
+      <CodeEditorOverlayScrollbars
+        view={viewInstance}
+        docVersion={docVersion}
+        wrap={wrap}
+        showLineNumbers={showLineNumbers}
       />
     </div>
   );

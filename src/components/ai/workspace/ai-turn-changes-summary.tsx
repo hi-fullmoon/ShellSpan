@@ -12,6 +12,7 @@ import {
   LoaderCircleIcon,
   SearchIcon,
   Trash2Icon,
+  Undo2Icon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -641,15 +642,15 @@ export const TurnReviewFileSection = memo(function TurnReviewFileSection({
           <Button
             type="button"
             variant="ghost"
-            size="sm"
-            className="mr-1.5 h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
+            size="icon-xs"
+            className="mr-1 shrink-0 text-muted-foreground hover:text-foreground"
             data-testid="turn-changes-file-rollback"
             aria-label={t('ai.workspace.turnChanges.rollbackFileAria', { path: file.path })}
             onClick={() => onRollbackFile(file.path)}
           />
         )}
       >
-        <span>{t('ai.workspace.turnChanges.rollbackShort')}</span>
+        <Undo2Icon aria-hidden="true" className="size-3.5" />
       </TooltipTrigger>
       <TooltipContent>{t('ai.workspace.turnChanges.rollbackFileAria', { path: file.path })}</TooltipContent>
     </Tooltip>
@@ -1308,20 +1309,24 @@ function TurnChangedFilesOverlay({
             </Tooltip>
           )}
           {onOpenRollback && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              className="h-7 px-2 text-xs"
-              aria-label={t('ai.workspace.turnChanges.rollbackAria')}
-              onClick={() => {
-                const paths = [initialFilePath, ...summary.files.map((file) => file.path)];
-                onClose();
-                onOpenRollback(paths);
-              }}
-            >
-              <span>{t('ai.workspace.turnChanges.rollback')}</span>
-            </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={(
+                  <AiHeaderIconButton
+                    type="button"
+                    aria-label={t('ai.workspace.turnChanges.rollbackAria')}
+                    onClick={() => {
+                      const paths = [initialFilePath, ...summary.files.map((file) => file.path)];
+                      onClose();
+                      onOpenRollback(paths);
+                    }}
+                  />
+                )}
+              >
+                <Undo2Icon aria-hidden="true" />
+              </TooltipTrigger>
+              <TooltipContent>{t('ai.workspace.turnChanges.rollback')}</TooltipContent>
+            </Tooltip>
           )}
         </div>
       </div>

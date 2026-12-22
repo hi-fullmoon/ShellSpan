@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type WheelEvent } from 'react';
 import type { EditorState } from '@codemirror/state';
 import {
   AlertCircleIcon,
@@ -244,8 +244,15 @@ export function FocusFilePreviewPanel({
   const [showLineNumbers, setShowLineNumbers] = useState(true);
   const [findOpen, setFindOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [breadcrumbFade, setBreadcrumbFade] = useState<{ readonly left: boolean; readonly right: boolean }>({
+    left: false,
+    right: false,
+  });
 
   const editorRef = useRef<CodeEditorHandle>(null);
+  const breadcrumbScrollRef = useRef<HTMLDivElement>(null);
+  const breadcrumbContentRef = useRef<HTMLDivElement>(null);
+  const breadcrumbPinnedEndRef = useRef(true);
   const loadedRef = useRef(loaded);
   loadedRef.current = loaded;
   const lastReloadNonceRef = useRef(reloadRequest.nonce);
@@ -482,6 +489,62 @@ export function FocusFilePreviewPanel({
     [path, workspaceRoot],
   );
 
+  const updateBreadcrumbFade = useCallback((syncPinned = false): void => {
+    const el = breadcrumbScrollRef.current;
+    if (!el) return;
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    const nextLeft = el.scrollLeft > 1;
+    const nextRight = maxScroll - el.scrollLeft > 1;
+    if (syncPinned) {
+      breadcrumbPinnedEndRef.current = !nextRight;
+    }
+    setBreadcrumbFade((prev) => (
+      prev.left === nextLeft && prev.right === nextRight
+        ? prev
+        : { left: nextLeft, right: nextRight }
+    ));
+  }, []);
+
+  const handleBreadcrumbScroll = useCallback((): void => {
+    updateBreadcrumbFade(true);
+  }, [updateBreadcrumbFade]);
+
+  const handleBreadcrumbWheel = useCallback((event: WheelEvent<HTMLDivElement>): void => {
+    const el = breadcrumbScrollRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth) return;
+    if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+      el.scrollLeft += event.deltaY;
+      updateBreadcrumbFade(true);
+    }
+  }, [updateBreadcrumbFade]);
+
+  useLayoutEffect(() => {
+    const el = breadcrumbScrollRef.current;
+    if (!el) return;
+    breadcrumbPinnedEndRef.current = true;
+    el.scrollLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+    updateBreadcrumbFade(false);
+  }, [path, workspaceRoot, updateBreadcrumbFade]);
+
+  useEffect(() => {
+    const syncLayout = (): void => {
+      const el = breadcrumbScrollRef.current;
+      if (!el) return;
+      if (breadcrumbPinnedEndRef.current) {
+        el.scrollLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+      }
+      updateBreadcrumbFade(false);
+    };
+    syncLayout();
+    const scroller = breadcrumbScrollRef.current;
+    const contentNode = breadcrumbContentRef.current;
+    if (!scroller || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(syncLayout);
+    observer.observe(scroller);
+    if (contentNode) observer.observe(contentNode);
+    return () => observer.disconnect();
+  }, [breadcrumb, docRecord?.editable, title, updateBreadcrumbFade]);
+
   const explorerRoot = useMemo(() => {
     const trimmedRoot = workspaceRoot?.trim();
     if (trimmedRoot) return trimmedRoot;
@@ -576,32 +639,44 @@ export function FocusFilePreviewPanel({
           <TooltipTrigger
             render={(
               <div
-                data-slot="focus-file-preview-path"
-                aria-label={path}
-                className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-xs"
+                data-slot="focus-file-preview-path-wrap"
+                data-fade-left={breadcrumbFade.left ? 'true' : undefined}
+                data-fade-right={breadcrumbFade.right ? 'true' : undefined}
+                className="relative min-w-0 flex-1 overflow-hidden"
               />
             )}
           >
-            {breadcrumb.directories.map((segment, index) => (
-              <Fragment key={`${segment}-${index}`}>
-                <span className="min-w-0 max-w-[120px] shrink-[4] truncate text-muted-foreground @max-[400px]/preview:hidden">
-                  {segment}
+            <div
+              ref={breadcrumbScrollRef}
+              data-slot="focus-file-preview-path"
+              aria-label={path}
+              onScroll={handleBreadcrumbScroll}
+              onWheel={handleBreadcrumbWheel}
+              className="flex min-w-0 items-center overflow-x-auto overflow-y-hidden overscroll-x-contain py-0.5 text-xs [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
+              <div ref={breadcrumbContentRef} className="inline-flex shrink-0 items-center gap-1">
+                {breadcrumb.directories.map((segment, index) => (
+                  <Fragment key={`${segment}-${index}`}>
+                    <span className="shrink-0 whitespace-nowrap text-muted-foreground">
+                      {segment}
+                    </span>
+                    <ChevronRightIcon
+                      aria-hidden="true"
+                      className="size-3 shrink-0 text-muted-foreground/55"
+                    />
+                  </Fragment>
+                ))}
+                <span className="inline-flex shrink-0 items-center gap-1 font-medium whitespace-nowrap text-foreground">
+                  <FocusFileIcon path={path} />
+                  <span>{breadcrumb.fileName || title}</span>
+                  {!docRecord?.editable && (isInlineText || isMarkdown) && content && (
+                    <Badge variant="secondary" className="ml-1 shrink-0 px-1.5 py-0 text-[10px] leading-4">
+                      {t('editor.readOnlyBadge')}
+                    </Badge>
+                  )}
                 </span>
-                <ChevronRightIcon
-                  aria-hidden="true"
-                  className="size-3 shrink-0 text-muted-foreground/55 @max-[400px]/preview:hidden"
-                />
-              </Fragment>
-            ))}
-            <span className="flex max-w-full min-w-[min(8rem,100%)] flex-initial items-center gap-1 font-medium text-foreground">
-              <FocusFileIcon path={path} />
-              <span className="min-w-0 truncate">{breadcrumb.fileName || title}</span>
-              {!docRecord?.editable && (isInlineText || isMarkdown) && content && (
-                <Badge variant="secondary" className="ml-1 shrink-0 px-1.5 py-0 text-[10px] leading-4">
-                  {t('editor.readOnlyBadge')}
-                </Badge>
-              )}
-            </span>
+              </div>
+            </div>
           </TooltipTrigger>
           <TooltipContent>{path}</TooltipContent>
         </Tooltip>
@@ -828,6 +903,8 @@ export function FocusFilePreviewPanel({
     activeTextContent,
     breadcrumb.directories,
     breadcrumb.fileName,
+    breadcrumbFade.left,
+    breadcrumbFade.right,
     canFormatJson,
     canOpenExternally,
     content,
@@ -838,6 +915,8 @@ export function FocusFilePreviewPanel({
     fileExplorerOpen,
     findOpen,
     findShortcut,
+    handleBreadcrumbScroll,
+    handleBreadcrumbWheel,
     handleCopyContent,
     handleCopyPath,
     handleFormatJson,

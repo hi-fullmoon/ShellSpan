@@ -51,7 +51,12 @@ describe('CodeEditor', () => {
     await waitFor(() => {
       expect(document.querySelector('[data-slot="code-editor-find-bar"]')).toBeInTheDocument();
     });
+    const findBar = document.querySelector<HTMLElement>('[data-slot="code-editor-find-bar"]')!;
+    expect(findBar).toHaveClass('grid', 'grid-cols-[auto_minmax(0,1fr)_auto]');
     expect(screen.getByPlaceholderText(t('sftp.preview.findPlaceholder'))).toBeInTheDocument();
+    const replaceInput = screen.getByPlaceholderText(t('editor.find.replacePlaceholder'));
+    expect(replaceInput.closest('[data-slot="input-group"]')).toHaveClass('col-start-2');
+    expect(screen.getByRole('button', { name: t('editor.find.replaceOne') }).parentElement).toHaveClass('col-start-3');
   });
 
   it('respects readOnly and largeFileMode flags and hides replace controls in read-only mode', async () => {

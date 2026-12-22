@@ -121,15 +121,35 @@ describe('FocusFilePreviewPanel', () => {
     expect(document.querySelectorAll('[data-slot="sftp-preview-toolbar"]')).toHaveLength(0);
     expect(document.querySelector('[data-slot="code-editor"]')).toHaveAttribute('data-readonly', 'false');
 
-    // Workspace-relative breadcrumb segments render cleanly with full path accessible.
-    const breadcrumb = document.querySelector('[data-slot="focus-file-preview-path"]');
+    // Workspace-relative breadcrumb segments render in full inside a horizontally scrollable track with hidden scrollbar.
+    const breadcrumb = document.querySelector<HTMLElement>('[data-slot="focus-file-preview-path"]')!;
+    const breadcrumbWrap = document.querySelector<HTMLElement>('[data-slot="focus-file-preview-path-wrap"]')!;
     expect(breadcrumb).toHaveAttribute('aria-label', '/Users/dev/ShellSpan/src/locales/zh-CN.ts');
-    expect(screen.getByText('ShellSpan')).toHaveClass('@max-[400px]/preview:hidden', 'shrink-[4]');
+    expect(breadcrumb).toHaveClass('overflow-x-auto', '[scrollbar-width:none]', '[&::-webkit-scrollbar]:hidden');
+    expect(screen.getByText('ShellSpan')).toHaveClass('shrink-0', 'whitespace-nowrap');
     expect(screen.getByText('locales')).toBeVisible();
     expect(screen.getByText('zh-CN.ts')).toBeVisible();
-    expect(screen.getByText('zh-CN.ts').parentElement).toHaveClass('min-w-[min(8rem,100%)]');
+    expect(screen.getByText('zh-CN.ts').parentElement).toHaveClass('shrink-0', 'whitespace-nowrap');
     expect(screen.getByText('TS')).toBeVisible();
     expect(invokeReadLocalFileForEditMock).toHaveBeenCalledWith('/Users/dev/ShellSpan/src/locales/zh-CN.ts');
+
+    // Overflowing breadcrumb toggles left/right edge fade masks as the user scrolls horizontally.
+    Object.defineProperty(breadcrumb, 'scrollWidth', { configurable: true, value: 360 });
+    Object.defineProperty(breadcrumb, 'clientWidth', { configurable: true, value: 180 });
+    breadcrumb.scrollLeft = 0;
+    fireEvent.scroll(breadcrumb);
+    expect(breadcrumbWrap).not.toHaveAttribute('data-fade-left');
+    expect(breadcrumbWrap).toHaveAttribute('data-fade-right', 'true');
+
+    fireEvent.wheel(breadcrumb, { deltaY: 60, deltaX: 0 });
+    expect(breadcrumb.scrollLeft).toBe(60);
+    expect(breadcrumbWrap).toHaveAttribute('data-fade-left', 'true');
+    expect(breadcrumbWrap).toHaveAttribute('data-fade-right', 'true');
+
+    breadcrumb.scrollLeft = 180;
+    fireEvent.scroll(breadcrumb);
+    expect(breadcrumbWrap).toHaveAttribute('data-fade-left', 'true');
+    expect(breadcrumbWrap).not.toHaveAttribute('data-fade-right');
 
     // View Changes icon jumps to the Changes tab targeting this modified file.
     fireEvent.click(screen.getByRole('button', { name: t('focus.filePreview.viewChanges') }));
@@ -648,7 +668,13 @@ describe('FocusFilePreviewPanel', () => {
       expect(screen.getByRole('heading', { name: 'Initial Heading' })).toBeVisible();
     });
 
-    fireEvent.click(screen.getByRole('tab', { name: t('sftp.preview.view.source') }));
+    const previewTab = screen.getByRole('tab', { name: t('sftp.preview.view.preview') });
+    const sourceTab = screen.getByRole('tab', { name: t('sftp.preview.view.source') });
+    expect(previewTab.parentElement).toHaveClass('h-6', 'group-data-horizontal/tabs:h-6', 'bg-muted/80', 'p-0.5');
+    expect(previewTab).toHaveClass('h-5', 'px-2', 'text-xs', 'data-active:bg-card');
+    expect(sourceTab).toHaveClass('h-5', 'px-2', 'text-xs', 'data-active:bg-card');
+
+    fireEvent.click(sourceTab);
     await waitFor(() => {
       expect(document.querySelector('[data-slot="code-editor"]')).toBeInTheDocument();
     });

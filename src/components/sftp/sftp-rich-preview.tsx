@@ -895,9 +895,19 @@ const PreviewTabs: React.FC<{
       className="min-h-0 flex-1 gap-0"
     >
       <SftpPreviewToolbar>
-        <TabsList className="shrink-0">
-          <TabsTrigger value="preview">{t('sftp.preview.view.preview')}</TabsTrigger>
-          <TabsTrigger value="source">{t('sftp.preview.view.source')}</TabsTrigger>
+        <TabsList className="h-6 shrink-0 gap-0.5 rounded-md bg-muted/80 p-0.5 group-data-horizontal/tabs:h-6 dark:bg-muted/50">
+          <TabsTrigger
+            value="preview"
+            className="h-5 rounded-[calc(var(--radius-md)-1px)] border-0 px-2 py-0 text-xs leading-none text-muted-foreground hover:text-foreground data-active:bg-card data-active:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:data-active:border-transparent dark:data-active:bg-app-button dark:group-data-[variant=default]/tabs-list:data-active:shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
+          >
+            {t('sftp.preview.view.preview')}
+          </TabsTrigger>
+          <TabsTrigger
+            value="source"
+            className="h-5 rounded-[calc(var(--radius-md)-1px)] border-0 px-2 py-0 text-xs leading-none text-muted-foreground hover:text-foreground data-active:bg-card data-active:text-foreground group-data-[variant=default]/tabs-list:data-active:shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:data-active:border-transparent dark:data-active:bg-app-button dark:group-data-[variant=default]/tabs-list:data-active:shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
+          >
+            {t('sftp.preview.view.source')}
+          </TabsTrigger>
         </TabsList>
         {showSource ? (
           <div className="flex min-w-0 items-center gap-2">
@@ -1056,9 +1066,16 @@ export const MarkdownPreview: React.FC<{
             ol: ({ children }) => <ol className="flex list-decimal flex-col gap-1 pl-6">{children}</ol>,
             p: ({ children }) => <p>{children}</p>,
             pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
-            table: ({ children }) => <div className="overflow-x-auto rounded-lg border"><table className="w-full border-collapse text-left text-xs">{children}</table></div>,
-            td: ({ children }) => <td className="border-t px-2 py-1.5 align-top">{children}</td>,
-            th: ({ children }) => <th className="bg-muted px-2 py-1.5 font-medium">{children}</th>,
+            table: ({ children }) => (
+              <div
+                data-slot="sftp-markdown-table"
+                className="sftp-markdown-table-wrap min-w-0 max-w-full overflow-x-auto overscroll-x-contain rounded-lg border border-app-border"
+              >
+                <table className="sftp-markdown-table">{children}</table>
+              </div>
+            ),
+            td: ({ children, style, align }) => <td style={style} align={align}>{children}</td>,
+            th: ({ children, style, align }) => <th style={style} align={align}>{children}</th>,
             ul: ({ children }) => <ul className="flex list-disc flex-col gap-1 pl-6">{children}</ul>,
           }}
         >

@@ -94,6 +94,12 @@ const shellSpanEditorBaseTheme = EditorView.theme({
     overflow: 'auto',
     fontFamily: 'var(--font-mono)',
     lineHeight: '20px',
+    scrollbarWidth: 'none',
+  },
+  '.cm-scroller::-webkit-scrollbar': {
+    display: 'none',
+    width: '0',
+    height: '0',
   },
   '.cm-content': {
     padding: '8px 0 16px',

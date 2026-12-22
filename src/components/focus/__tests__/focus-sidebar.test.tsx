@@ -950,12 +950,8 @@ describe('FocusSidebar', () => {
     expect(focusCss).toMatch(/\.focus-frame\[data-focus\]\s*>\s*\.focus-gutter\s*\{[^}]*background-color:\s*var\(--card\);/);
     expect(focusCss).not.toMatch(/\.focus-frame\[data-focus\]\s*>\s*\.focus-gutter\s*\{[^}]*display:\s*flex;/);
     expect(focusCss).toMatch(/\.focus-sidebar-gutter\s*\{[^}]*background-color:\s*var\(--card\);/);
-    expect(focusCss).toMatch(
-      /\.focus-sidebar-gutter\[data-right-maximized\]\s*\{[^}]*background-color:\s*color-mix\(in oklab,\s*var\(--muted\)\s*35%,\s*transparent\);/,
-    );
-    expect(focusCss).toMatch(
-      /\[data-theme='dark'\]\s*\.focus-sidebar-gutter\[data-right-maximized\]\s*\{[^}]*background-color:\s*color-mix\(in oklab,\s*var\(--muted\)\s*20%,\s*transparent\);/,
-    );
+    expect(focusCss).not.toMatch(/\.focus-sidebar-gutter\[data-right-maximized\]/);
+    expect(focusCss).toContain("[data-slot='focus-file-explorer-divider']:focus-visible");
     expect(focusCss).toContain('@media (forced-colors: none) and (min-resolution: 1.25dppx)');
     expect(focusCss).toContain('--focus-divider-stop: calc(100% / 1.25);');
     expect(focusCss).toContain('@media (forced-colors: none) and (min-resolution: 1.5dppx)');

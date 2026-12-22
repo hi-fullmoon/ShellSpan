@@ -1021,6 +1021,39 @@ describe('SftpPreviewDialog', () => {
     expect(link).toHaveAttribute('href', 'https://8.216.9.10:8443/bijie-report/');
   });
 
+  it('renders markdown tables with horizontal scroll wrapper, refined table class, and preserved GFM column alignment', () => {
+    render(
+      <SftpPreviewDialog
+        open
+        content={response({
+          path: '/srv/README.md',
+          name: 'README.md',
+          content: [
+            '| Method | Status | Latency |',
+            '| :--- | :---: | ---: |',
+            '| GET | `/health` | 12.4 |',
+          ].join('\n'),
+        })}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const wrapper = document.querySelector('[data-slot="sftp-markdown-table"]');
+    expect(wrapper).toBeInTheDocument();
+    expect(wrapper).toHaveClass('overflow-x-auto', 'rounded-lg', 'border');
+
+    const table = screen.getByRole('table');
+    expect(table).toHaveClass('sftp-markdown-table');
+
+    expect(screen.getByRole('columnheader', { name: 'Method' })).toHaveStyle({ textAlign: 'left' });
+    expect(screen.getByRole('columnheader', { name: 'Status' })).toHaveStyle({ textAlign: 'center' });
+    expect(screen.getByRole('columnheader', { name: 'Latency' })).toHaveStyle({ textAlign: 'right' });
+
+    expect(screen.getByRole('cell', { name: 'GET' })).toHaveStyle({ textAlign: 'left' });
+    expect(screen.getByRole('cell', { name: '/health' })).toHaveStyle({ textAlign: 'center' });
+    expect(screen.getByRole('cell', { name: '12.4' })).toHaveStyle({ textAlign: 'right' });
+  });
+
   it('renders an icon on the Windows choose-application action in the preview open menu', async () => {
     const originalPlatform = Object.getOwnPropertyDescriptor(navigator, 'platform');
     Object.defineProperty(navigator, 'platform', { configurable: true, value: 'Win32' });

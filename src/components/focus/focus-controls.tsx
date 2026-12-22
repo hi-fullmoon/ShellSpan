@@ -96,7 +96,7 @@ export function FocusControls({ variant = 'terminal', className }: FocusControls
   }
 
   return (
-    <div data-slot="focus-controls" className="flex min-w-0 items-center gap-0.5">
+    <div data-slot="focus-controls" className="flex min-w-0 shrink-0 items-center gap-1">
       {terminalOpen && (
         <Tooltip>
           <TooltipTrigger
