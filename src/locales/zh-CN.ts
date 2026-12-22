@@ -3011,6 +3011,7 @@ export default {
   'ai.workspace.turnProcess.completed': '处理完成',
   'ai.workspace.turnProcess.incomplete': '任务尚未完成',
   'ai.workspace.turnProcess.stepBudgetReached': '已达到本轮步骤预算，可继续任务',
+  'ai.workspace.turnProcess.activeTimeBudgetReached': '已达到本轮执行时长上限，可继续任务',
   'ai.workspace.turnProcess.failed': '处理失败',
   'ai.workspace.turnProcess.cancelled': '处理已取消',
   'ai.workspace.turnProcess.partial': '处理记录',

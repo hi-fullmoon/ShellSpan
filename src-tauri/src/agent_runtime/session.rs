@@ -415,7 +415,7 @@ impl AgentSessionRecord {
             if sanitize_event(event.clone())? != event {
                 return Err("Agent session log contains data that was not redacted".into());
             }
-            apply_event(&mut record, &event)?;
+            apply_event(&mut record, &event, None)?;
             record.events.push(event);
         }
         // Rebuild the Inbox from the committed log as the authoritative
@@ -3842,7 +3842,7 @@ fn append_payloads_locked(
                             event.payload,
                             AgentSessionEventPayload::SessionRewound { .. }
                         );
-                        apply_event(&mut record, &event)?;
+                        apply_event(&mut record, &event, Some(std::time::Instant::now()))?;
                         record.events.push(event.clone());
                         if is_rewind {
                             recompute_record_after_rewind(&mut record)?;
@@ -3904,8 +3904,9 @@ fn append_payloads_locked(
                 record.storage_fault_at_seq = None;
             }
         } else {
+            let live_now = std::time::Instant::now();
             for event in &appended {
-                observe_event(&mut record, event);
+                observe_event(&mut record, event, Some(live_now));
             }
             record.events.extend(appended.iter().cloned());
         }
@@ -5530,7 +5531,11 @@ fn retains_paused_inputs(record: &AgentSessionRecord, status: AgentSessionStatus
         && record.inbox.step_claim().is_empty()
 }
 
-fn observe_event(record: &mut AgentSessionRecord, event: &AgentSessionEvent) {
+fn observe_event(
+    record: &mut AgentSessionRecord,
+    event: &AgentSessionEvent,
+    live_now: Option<std::time::Instant>,
+) {
     if !(record.header.subagent.is_none()
         && matches!(
             event.payload,
@@ -5539,12 +5544,20 @@ fn observe_event(record: &mut AgentSessionRecord, event: &AgentSessionEvent) {
     {
         record.snapshot_cache = Arc::new(OnceLock::new());
     }
-    record.driver_metrics.observe(event);
+    if let Some(now) = live_now {
+        record.driver_metrics.observe_live(event, now);
+    } else {
+        record.driver_metrics.observe(event);
+    }
     record.loop_progress.observe(event);
 }
 
-fn apply_event(record: &mut AgentSessionRecord, event: &AgentSessionEvent) -> Result<(), String> {
-    observe_event(record, event);
+fn apply_event(
+    record: &mut AgentSessionRecord,
+    event: &AgentSessionEvent,
+    live_now: Option<std::time::Instant>,
+) -> Result<(), String> {
+    observe_event(record, event, live_now);
     match &event.payload {
         AgentSessionEventPayload::SessionResumed {} => {
             record.status = AgentSessionStatus::Idle;

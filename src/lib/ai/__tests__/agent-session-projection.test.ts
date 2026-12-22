@@ -294,6 +294,19 @@ describe('Agent committed Activity projection', () => {
     expect(projectAgentActivity(events).plan).toBeNull();
   });
 
+  it('projects a recoverable active time budget pause as idle', () => {
+    const events: AgentSessionEvent[] = [
+      sessionEvent(0, { type: 'turn/start', turnId: 'turn-1' }),
+      sessionEvent(1, {
+        type: 'turn/end',
+        turnId: 'turn-1',
+        data: { reason: 'activeTimeBudgetReached: maximum 3600000 active ms' },
+      }),
+    ];
+
+    expect(projectAgentActivity(events).turns[0]).toMatchObject({ status: 'idle' });
+  });
+
   it('allows an explicit empty plan to clear retained unfinished work', () => {
     const events = [
       sessionEvent(0, { type: 'turn/start', turnId: 'turn-1' }),

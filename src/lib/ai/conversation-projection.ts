@@ -73,6 +73,8 @@ interface TurnState {
   lastSeq: number;
   startSeq?: number;
   startedAt?: number;
+  activeDurationMs?: number;
+  activeRunningSince?: number | null;
   endSeq?: number;
   endTimestamp?: string;
   endReason?: string;
@@ -102,7 +104,11 @@ function eventStepId(event: RuntimeEventLike): string | null {
 function terminalStatusFromReason(
   reason: string,
 ): Exclude<AiTurnProcessStatus, 'running' | 'partial'> {
-  if (reason === 'incomplete' || reason.startsWith('stepBudgetReached:')) return 'incomplete';
+  if (
+    reason === 'incomplete'
+    || reason.startsWith('stepBudgetReached:')
+    || reason.startsWith('activeTimeBudgetReached:')
+  ) return 'incomplete';
   if (/waiting/i.test(reason)) return 'waiting';
   if (/cancel|stop|interrupt/i.test(reason)) return 'cancelled';
   if (/fail|error|limit|max.?token|timeout|exceed|exhaust|reject|restart|no.?progress|unavailable|recovery.?required/i.test(reason)) return 'failed';
@@ -751,7 +757,17 @@ function createChatProjection() {
         putProcessChild(node.turnId, node);
         break;
       }
-      case 'agent/status':
+      case 'agent/status': {
+        const activeTurn = activeTurnId ? turns.get(activeTurnId) : undefined;
+        if (activeTurn && activeTurn.endSeq === undefined) {
+          if (event.data.status === 'waiting' && typeof activeTurn.activeRunningSince === 'number') {
+            activeTurn.activeDurationMs = (activeTurn.activeDurationMs ?? 0)
+              + Math.max(0, event.timeUnixMs - activeTurn.activeRunningSince);
+            activeTurn.activeRunningSince = null;
+          } else if (event.data.status === 'running' && activeTurn.activeRunningSince === null) {
+            activeTurn.activeRunningSince = event.timeUnixMs;
+          }
+        }
         if (event.data.status !== 'running' && event.data.status !== 'waiting') stopCompactions(event);
         if (event.data.status === 'idle' && event.data.reason === 'stoppedByUser'
           && canAttachSessionCancellation(event)) {
@@ -766,6 +782,7 @@ function createChatProjection() {
           upsertTurnError(event, event.data.status, event.data.reason ?? event.data.status, 'session');
         }
         break;
+      }
       case 'session/ended':
         stopCompactions(event);
         settleStreamingOutput(event, event.data.status, 'session');
@@ -850,6 +867,8 @@ function createChatProjection() {
         if (turn) {
           turn.startSeq = event.seq;
           turn.startedAt = event.timeUnixMs;
+          turn.activeDurationMs = 0;
+          turn.activeRunningSince = event.timeUnixMs;
         }
         break;
       }
@@ -858,6 +877,11 @@ function createChatProjection() {
         if (event.turnId === activeTurnId) activeTurnId = null;
         const turn = ensureTurn(event);
         if (!turn) break;
+        if (typeof turn.activeRunningSince === 'number') {
+          turn.activeDurationMs = (turn.activeDurationMs ?? 0)
+            + Math.max(0, event.timeUnixMs - turn.activeRunningSince);
+          turn.activeRunningSince = null;
+        }
         turn.endSeq = event.seq;
         turn.endTimestamp = agentEventTimestamp(event.timeUnixMs);
         turn.endReason = event.data.reason;
@@ -1635,7 +1659,7 @@ function createChatProjection() {
           sessionStats,
           summaryText: closing?.state === 'completed' ? textContent(closing.blocks) : undefined,
           durationMs: turn.startedAt === undefined ? undefined
-            : Math.max(0, Date.parse(turn.endTimestamp) - turn.startedAt),
+            : (turn.activeDurationMs ?? Math.max(0, Date.parse(turn.endTimestamp) - turn.startedAt)),
           models: [...new Map(turn.requestIds.flatMap((requestId) => {
             const request = requests.get(requestId);
             return request ? [[JSON.stringify([request.providerId, request.model]), {

@@ -3013,6 +3013,7 @@ export default {
   'ai.workspace.turnProcess.completed': 'Process complete',
   'ai.workspace.turnProcess.incomplete': 'Task still incomplete',
   'ai.workspace.turnProcess.stepBudgetReached': 'Step budget reached; you can continue the task',
+  'ai.workspace.turnProcess.activeTimeBudgetReached': 'Active time budget reached; you can continue the task',
   'ai.workspace.turnProcess.failed': 'Process failed',
   'ai.workspace.turnProcess.cancelled': 'Process cancelled',
   'ai.workspace.turnProcess.partial': 'Process history',

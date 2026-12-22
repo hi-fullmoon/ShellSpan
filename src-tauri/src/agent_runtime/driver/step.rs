@@ -221,21 +221,29 @@ fn check_attempt_preflight(ctx: &StepContext<'_>) -> Result<Option<StepSettlemen
     })?? {
         return Ok(Some(StepSettlement::Failed(reason)));
     }
-    if let Some(reason) = task_budget_failure(
+    if let Some(outcome) = check_task_budget(
         &ctx.sessions.driver_metrics(&ctx.entry.session_id)?,
         ctx.config,
+        ctx.entry.subagent.as_ref(),
+        Some(Instant::now()),
     )? {
-        if reason.starts_with("taskTokenBudgetExceeded:") {
-            return Ok(Some(stop_for_token_budget(
-                &ctx.compactions,
-                &ctx.entry.session_id,
-                ctx.turn_id,
-                ctx.step_id,
-                ctx.config.max_model_tokens_per_session,
-                &ctx.entry.cancellation(),
-            )));
-        }
-        return Ok(Some(StepSettlement::Failed(reason)));
+        return Ok(Some(match outcome {
+            TaskBudgetOutcome::Pause(reason) => StepSettlement::BudgetPaused(reason),
+            TaskBudgetOutcome::Fail(reason) => {
+                if reason.starts_with("taskTokenBudgetExceeded:") {
+                    stop_for_token_budget(
+                        &ctx.compactions,
+                        &ctx.entry.session_id,
+                        ctx.turn_id,
+                        ctx.step_id,
+                        ctx.config.max_model_tokens_per_session,
+                        &ctx.entry.cancellation(),
+                    )
+                } else {
+                    StepSettlement::Failed(reason)
+                }
+            }
+        }));
     }
     Ok(None)
 }
@@ -789,11 +797,15 @@ async fn execute_model_stream(
         dirty: std::sync::atomic::AtomicBool::new(false),
         writer: StreamWriter::new(ctx.sessions.clone(), ctx.entry.session_id.clone())?,
     });
-    let remaining_active_ms = ctx.config.max_active_duration_ms.saturating_sub(
-        ctx.sessions
-            .driver_metrics(&ctx.entry.session_id)?
-            .active_duration_ms(current_unix_ms()?),
-    );
+    let remaining_active_ms =
+        ctx.config
+            .max_active_duration_ms
+            .saturating_sub(active_duration_for_session(
+                &ctx.sessions.driver_metrics(&ctx.entry.session_id)?,
+                ctx.entry.subagent.as_ref(),
+                current_unix_ms()?,
+                Some(Instant::now()),
+            ));
     let remaining_network_ms = state
         .network_recovery_started_at
         .map_or(u64::MAX, |started| {
@@ -929,6 +941,13 @@ async fn handle_step_error(
                     partial,
                     AgentStopReason::Other,
                 )?;
+            }
+            if error.code.as_deref() == Some("TASK_ACTIVE_TIME_EXCEEDED")
+                && active_time_budget_recoverable(ctx.entry.subagent.as_ref())
+            {
+                return Ok(ErrorResolution::Settle(StepSettlement::BudgetPaused(
+                    active_time_budget_reason(ctx.config.max_active_duration_ms, true),
+                )));
             }
             ctx.sessions.append(
                 &ctx.entry.session_id,

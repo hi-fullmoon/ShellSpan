@@ -449,6 +449,141 @@
         assert_eq!(consumed_model_tokens(&resumed), 0);
     }
 
+    #[test]
+    fn turn_active_duration_resets_per_turn_and_live_clock_ignores_wall_clock_sleep_jumps() {
+        use std::time::{Duration, Instant};
+
+        let mut metrics = super::super::driver_metrics::DriverMetrics::default();
+        let base_instant = Instant::now();
+
+        let turn1_start = event(1_000, AgentSessionEventPayload::TurnStart);
+        let run1 = event(
+            1_000,
+            AgentSessionEventPayload::AgentStatus {
+                status: AgentSessionStatus::Running,
+                reason: None,
+            },
+        );
+        // Simulate a 9.5-hour wall-clock jump (system sleep) while monotonic uptime only moved 50ms.
+        let idle1 = event(
+            1_000 + 34_200_000,
+            AgentSessionEventPayload::AgentStatus {
+                status: AgentSessionStatus::Idle,
+                reason: Some("stoppedByUser".into()),
+            },
+        );
+        let turn1_end = event(
+            1_000 + 34_200_000,
+            AgentSessionEventPayload::TurnEnd {
+                reason: "cancelled".into(),
+            },
+        );
+
+        metrics.observe_live(&turn1_start, base_instant);
+        metrics.observe_live(&run1, base_instant);
+        metrics.observe_live(&idle1, base_instant + Duration::from_millis(50));
+        metrics.observe_live(&turn1_end, base_instant + Duration::from_millis(50));
+
+        assert_eq!(
+            metrics.turn_active_duration_ms_at(
+                1_000 + 34_200_000,
+                Some(base_instant + Duration::from_millis(50)),
+            ),
+            50
+        );
+        assert_eq!(
+            metrics.active_duration_ms_at(
+                1_000 + 34_200_000,
+                Some(base_instant + Duration::from_millis(50)),
+            ),
+            50
+        );
+
+        // Starting a new turn resets per-turn active duration while keeping cumulative session active_ms.
+        let turn2_start = event(1_000 + 34_205_000, AgentSessionEventPayload::TurnStart);
+        let run2 = event(
+            1_000 + 34_205_000,
+            AgentSessionEventPayload::AgentStatus {
+                status: AgentSessionStatus::Running,
+                reason: None,
+            },
+        );
+        metrics.observe_live(&turn2_start, base_instant + Duration::from_millis(100));
+        metrics.observe_live(&run2, base_instant + Duration::from_millis(100));
+
+        assert_eq!(
+            metrics.turn_active_duration_ms_at(
+                1_000 + 34_205_020,
+                Some(base_instant + Duration::from_millis(120)),
+            ),
+            20
+        );
+        assert_eq!(
+            metrics.active_duration_ms_at(
+                1_000 + 34_205_020,
+                Some(base_instant + Duration::from_millis(120)),
+            ),
+            70
+        );
+
+        let config = AgentDriverConfig {
+            max_active_duration_ms: 60,
+            ..AgentDriverConfig::default()
+        };
+        assert_eq!(
+            check_task_budget(
+                &metrics,
+                config,
+                None,
+                Some(base_instant + Duration::from_millis(120)),
+            )
+            .unwrap(),
+            None
+        );
+        let child = super::super::AgentSubagentSession {
+            descriptor_id: "desc-1".into(),
+            parent_task_id: "task-1".into(),
+            role: super::super::AgentSubagentRole::Explorer,
+            continuable: false,
+            depth: 1,
+            inheritance: super::super::AgentSubagentInheritance::Blank,
+            capability_scope: super::super::AgentCapabilityScope {
+                tool_names: Vec::new(),
+                effects: Vec::new(),
+                target_ids: Vec::new(),
+            },
+            target_scope: Vec::new(),
+            budget: super::super::AgentSubagentBudget {
+                max_steps_per_turn: Some(8),
+                max_turns: 3,
+                max_tool_calls: Some(12),
+                max_tokens: Some(16_000),
+                timeout_ms: 60_000,
+            },
+            provider: None,
+        };
+        assert!(matches!(
+            check_task_budget(
+                &metrics,
+                config,
+                Some(&child),
+                Some(base_instant + Duration::from_millis(120)),
+            )
+            .unwrap(),
+            Some(TaskBudgetOutcome::Fail(reason)) if reason.starts_with("taskActiveTimeExceeded:")
+        ));
+        assert!(matches!(
+            check_task_budget(
+                &metrics,
+                config,
+                None,
+                Some(base_instant + Duration::from_millis(165)),
+            )
+            .unwrap(),
+            Some(TaskBudgetOutcome::Pause(reason)) if reason.starts_with("activeTimeBudgetReached:")
+        ));
+    }
+
     fn repeated_step(
         step_id: &str,
         call_id: &str,

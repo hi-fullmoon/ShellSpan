@@ -710,11 +710,53 @@ async fn model_request_is_not_sent_when_active_time_budget_is_exhausted() {
     runtime.await_idle(id).await.unwrap();
 
     assert_eq!(model.request_count(), 0);
-    assert!(all_events(&runtime, id).iter().any(|event| matches!(
+    let snapshot = runtime.sessions.snapshot(id).unwrap();
+    assert!(!snapshot.ended);
+    assert_eq!(snapshot.status, AgentSessionStatus::Idle);
+    let events = all_events(&runtime, id);
+    assert!(events.iter().any(|event| matches!(
         &event.payload,
-        AgentSessionEventPayload::SessionEnded { reason: Some(reason), .. }
-            if reason.starts_with("taskActiveTimeExceeded:")
+        AgentSessionEventPayload::TurnEnd { reason }
+            if reason.starts_with("activeTimeBudgetReached:")
     )));
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event.payload, AgentSessionEventPayload::SessionEnded { .. })));
+}
+
+#[tokio::test]
+async fn root_turn_active_time_budget_resets_across_turns_and_continues_after_soft_pause() {
+    let model = FakeAdapter::new(vec![
+        reply("turn one completed", &[]),
+        reply("turn two completed", &[]),
+    ]);
+    let (_root, runtime) = configured_with(
+        model.clone(),
+        AgentDriverConfig {
+            max_active_duration_ms: 60_000,
+            ..AgentDriverConfig::default()
+        },
+    );
+    let id = "root-active-time-per-turn";
+    create(&runtime, id);
+    runtime
+        .followup(id, "turn-1".into(), "first step".into())
+        .unwrap();
+    runtime.start(id, provider(), None).unwrap();
+    runtime.await_idle(id).await.unwrap();
+
+    // Even if a prior session turn existed, a new user follow-up resets per-turn active budget
+    // and runs immediately without requiring a failure/resume cycle.
+    runtime
+        .followup(id, "turn-2".into(), "继续".into())
+        .unwrap();
+    runtime.start(id, provider(), None).unwrap();
+    runtime.await_idle(id).await.unwrap();
+
+    assert_eq!(model.request_count(), 2);
+    let snapshot = runtime.sessions.snapshot(id).unwrap();
+    assert!(!snapshot.ended);
+    assert_eq!(snapshot.status, AgentSessionStatus::Idle);
 }
 
 #[tokio::test]

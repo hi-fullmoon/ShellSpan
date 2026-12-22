@@ -25,7 +25,11 @@ function toolEventKey(stepId: string | undefined, callId: string): string {
 
 function terminalStatusFromReason(reason: string): AgentSessionRuntimeStatus {
   if (reason === 'outputLimitContinuation') return 'idle';
-  if (reason === 'incomplete' || reason.startsWith('stepBudgetReached:')) return 'idle';
+  if (
+    reason === 'incomplete'
+    || reason.startsWith('stepBudgetReached:')
+    || reason.startsWith('activeTimeBudgetReached:')
+  ) return 'idle';
   if (/waiting/i.test(reason)) return 'waiting';
   if (/cancel|stop|interrupt/i.test(reason)) return 'cancelled';
   if (/fail|error|limit|max.?token|timeout|exceed|exhaust|reject|restart|no.?progress|unavailable|recovery.?required/i.test(reason)) return 'failed';

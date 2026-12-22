@@ -628,6 +628,10 @@ async fn run_turn_steps(
                 close_open_scope(sessions, entry, "cancelled")?;
                 return Ok(Some(AgentDriverSettlement::Cancelled));
             }
+            StepSettlement::BudgetPaused(reason) => {
+                close_open_scope(sessions, entry, &reason)?;
+                break;
+            }
             StepSettlement::Failed(reason) => {
                 close_open_scope(sessions, entry, &reason)?;
                 return Ok(Some(terminate_failed(sessions, entry, reason)?));
@@ -1262,6 +1266,7 @@ enum StepSettlement {
     ToolsCompleted,
     Waiting,
     Cancelled,
+    BudgetPaused(String),
     Failed(String),
 }
 
@@ -1430,6 +1435,66 @@ fn active_duration_ms(events: &[super::AgentSessionEvent], now: u64) -> u64 {
     total
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum TaskBudgetOutcome {
+    Pause(String),
+    Fail(String),
+}
+
+fn active_time_budget_recoverable(subagent: Option<&super::AgentSubagentSession>) -> bool {
+    subagent.is_none()
+}
+
+fn active_time_budget_reason(maximum_ms: u64, recoverable: bool) -> String {
+    if recoverable {
+        format!("activeTimeBudgetReached: maximum {} active ms", maximum_ms)
+    } else {
+        format!("taskActiveTimeExceeded: maximum {} active ms", maximum_ms)
+    }
+}
+
+fn active_duration_for_session(
+    metrics: &super::driver_metrics::DriverMetrics,
+    subagent: Option<&super::AgentSubagentSession>,
+    now_unix_ms: u64,
+    live_now: Option<std::time::Instant>,
+) -> u64 {
+    if active_time_budget_recoverable(subagent) {
+        metrics.turn_active_duration_ms_at(now_unix_ms, live_now)
+    } else {
+        metrics.active_duration_ms_at(now_unix_ms, live_now)
+    }
+}
+
+fn check_task_budget(
+    metrics: &super::driver_metrics::DriverMetrics,
+    config: AgentDriverConfig,
+    subagent: Option<&super::AgentSubagentSession>,
+    live_now: Option<std::time::Instant>,
+) -> Result<Option<TaskBudgetOutcome>, String> {
+    if config.max_model_tokens_per_session > 0
+        && metrics.model_tokens >= config.max_model_tokens_per_session
+    {
+        return Ok(Some(TaskBudgetOutcome::Fail(format!(
+            "taskTokenBudgetExceeded: maximum {} estimated model tokens",
+            config.max_model_tokens_per_session
+        ))));
+    }
+    if active_duration_for_session(metrics, subagent, current_unix_ms()?, live_now)
+        >= config.max_active_duration_ms
+    {
+        let recoverable = active_time_budget_recoverable(subagent);
+        let reason = active_time_budget_reason(config.max_active_duration_ms, recoverable);
+        return Ok(Some(if recoverable {
+            TaskBudgetOutcome::Pause(reason)
+        } else {
+            TaskBudgetOutcome::Fail(reason)
+        }));
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
 fn task_budget_failure(
     metrics: &super::driver_metrics::DriverMetrics,
     config: AgentDriverConfig,

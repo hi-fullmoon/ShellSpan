@@ -117,6 +117,12 @@ export function AiTurnFooter({
     (value) => value != null,
   );
   const stepBudgetReached = node.endReason.startsWith('stepBudgetReached:');
+  const activeTimeBudgetReached = node.endReason.startsWith('activeTimeBudgetReached:');
+  const incompleteBadgeKey = stepBudgetReached
+    ? 'ai.workspace.turnProcess.stepBudgetReached'
+    : activeTimeBudgetReached
+      ? 'ai.workspace.turnProcess.activeTimeBudgetReached'
+      : 'ai.workspace.turnProcess.incomplete';
 
   return (
     <div
@@ -128,7 +134,7 @@ export function AiTurnFooter({
       <AiTurnChangesSummary process={turnProcess} />
       {node.status === 'incomplete' && (
         <Badge variant="secondary" className="mb-1">
-          {t(stepBudgetReached ? 'ai.workspace.turnProcess.stepBudgetReached' : 'ai.workspace.turnProcess.incomplete')}
+          {t(incompleteBadgeKey)}
         </Badge>
       )}
       <MessageActions

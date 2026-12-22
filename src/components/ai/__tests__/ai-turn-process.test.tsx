@@ -407,6 +407,21 @@ describe('AI Turn Process renderer', () => {
     expect(container.querySelector('[data-ai-node-kind="error"]')).toBeNull();
   });
 
+  it('shows a recoverable active time budget boundary as incomplete instead of failed', () => {
+    const events: AgentSessionEvent[] = agentSessionBaselineScenarios.hello.events.map((event) => (
+      event.type === 'turn/end'
+        ? { ...event, data: { reason: 'activeTimeBudgetReached: maximum 3600000 active ms' } }
+        : event
+    ));
+    const nodes = projectAgentChatNodes(events);
+    const { container } = render(<AiConversationNodeList nodes={nodes} />);
+
+    expect(screen.getByText('Active time budget reached; you can continue the task')).toBeVisible();
+    expect(container.querySelector('[data-ai-node-kind="turnTail"] .ai-turn-tail'))
+      .toHaveAttribute('data-status', 'incomplete');
+    expect(container.querySelector('[data-ai-node-kind="error"]')).toBeNull();
+  });
+
   it.each([
     ['Usage 144 tok', 'Turn usage'],
     ['Time 1.1s', 'Turn timing and speed'],

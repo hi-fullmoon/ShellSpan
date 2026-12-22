@@ -869,4 +869,38 @@ describe('AI chat projection', () => {
     expect(completed.children.filter((node) => node.kind === 'error')).toHaveLength(0);
     expect(completed.children.filter((node) => node.kind === 'retry')).toHaveLength(2);
   });
+
+  it('projects activeTimeBudgetReached as an incomplete pause without an error node', () => {
+    const nodes = projectAgentChatNodes([
+      sessionEvent(0, { type: 'turn/start', turnId: 'turn-paused' }),
+      sessionEvent(1, {
+        type: 'turn/end',
+        turnId: 'turn-paused',
+        data: { reason: 'activeTimeBudgetReached: maximum 3600000 active ms' },
+      }),
+    ]);
+    const process = turnProcess(nodes, 'turn-paused');
+    const tail = nodes.find((node) => node.kind === 'turnTail');
+    expect(process.status).toBe('incomplete');
+    expect(process.children.filter((node) => node.kind === 'error')).toHaveLength(0);
+    expect(tail).toMatchObject({
+      kind: 'turnTail',
+      status: 'incomplete',
+      endReason: 'activeTimeBudgetReached: maximum 3600000 active ms',
+    });
+  });
+
+  it('excludes waiting intervals from turnTail durationMs', () => {
+    const base = 1_700_000_000_000;
+    const nodes = projectAgentChatNodes([
+      { ...sessionEvent(0, { type: 'turn/start', turnId: 'turn-wait' }), timeUnixMs: base },
+      { ...sessionEvent(1, { type: 'agent/status', data: { status: 'waiting', reason: 'approval' } }), timeUnixMs: base + 500 },
+      { ...sessionEvent(2, { type: 'agent/status', data: { status: 'running' } }), timeUnixMs: base + 1_800_500 },
+      { ...sessionEvent(3, { type: 'turn/end', turnId: 'turn-wait', data: { reason: 'completed' } }), timeUnixMs: base + 1_801_200 },
+    ]);
+    const tail = nodes.find((node) => node.kind === 'turnTail');
+    expect(tail?.kind).toBe('turnTail');
+    if (tail?.kind !== 'turnTail') return;
+    expect(tail.durationMs).toBe(1_200);
+  });
 });

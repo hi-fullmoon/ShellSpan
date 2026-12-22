@@ -599,7 +599,7 @@ async fn stream_batches_preserve_real_source_text_and_reopen_from_disk() {
                 .count()
         })
         .unwrap();
-    assert_eq!(chunks, 1);
+    assert_eq!(chunks, source.len().div_ceil(MAX_AGENT_STREAM_DELTA_BYTES));
     let reopened = AgentSessionStore::default();
     reopened.configure(root.path().to_path_buf()).unwrap();
     assert_eq!(persisted_text(&reopened), source);
