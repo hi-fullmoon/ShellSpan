@@ -1429,4 +1429,35 @@ describe('FocusSidebar', () => {
     const activeSessionRow = document.querySelector('[data-slot="focus-sidebar-session-row"][data-selected="true"]');
     expect(activeSessionRow).toHaveClass('bg-app-tab-active', 'text-app-tab-accent');
   });
+
+  it('renders session and group overflow menu items without decorative icons', async () => {
+    const user = userEvent.setup();
+    useWorkbenchWorkspaceStore.setState({
+      projects: [{ path: '/Users/dev/infra-ops', pinned: false, collapsed: false, addedAt: 100 }],
+      selectedRoot: '/Users/dev/infra-ops',
+    });
+    const session = makeSummary({
+      id: 'focus-project-menu-check',
+      title: 'Check menu items',
+      workspaceRoot: '/Users/dev/infra-ops',
+    });
+    render(
+      <TooltipProvider>
+        <FocusSidebar projectBridge={makeBridge({ sessions: [session] })} terminalBridge={makeBridge()} />
+      </TooltipProvider>,
+    );
+
+    const sessionActionsButton = screen.getByRole('button', { name: t('ai.workspace.sessions.actions', { title: session.title }) });
+    sessionActionsButton.focus();
+    await user.keyboard('{Enter}');
+    for (const item of await screen.findAllByRole('menuitem')) {
+      expect(item.querySelector('svg')).toBeNull();
+    }
+    await user.keyboard('{Escape}');
+
+    await user.click(screen.getByRole('button', { name: t('focus.sidebar.projectActions', { name: 'infra-ops' }) }));
+    for (const item of await screen.findAllByRole('menuitem')) {
+      expect(item.querySelector('svg')).toBeNull();
+    }
+  });
 });

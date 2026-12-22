@@ -22,9 +22,7 @@ import {
   FolderIcon,
   FolderOpenIcon,
   FolderPlusIcon,
-  PencilIcon,
   PinIcon,
-  PinOffIcon,
   PlusIcon,
   RotateCwIcon,
   SearchIcon,
@@ -321,19 +319,16 @@ function SidebarSessionRow({
             <DropdownMenuGroup>
               {canRename && (
                 <DropdownMenuItem className={SIDEBAR_MENU_ITEM_CLASS} onClick={onRename}>
-                  <PencilIcon className="opacity-65" />
                   {t('ai.workspace.sessions.rename')}
                 </DropdownMenuItem>
               )}
               {canArchive && (
                 <DropdownMenuItem className={SIDEBAR_MENU_ITEM_CLASS} onClick={onArchive}>
-                  <ArchiveIcon className="opacity-65" />
                   {t('ai.workspace.sessions.archive')}
                 </DropdownMenuItem>
               )}
               {canDelete && (
                 <DropdownMenuItem className={SIDEBAR_MENU_ITEM_CLASS} variant="destructive" onClick={onDelete}>
-                  <Trash2Icon />
                   {t('ai.workspace.sessions.delete')}
                 </DropdownMenuItem>
               )}
@@ -532,13 +527,9 @@ function SortableProjectGroup({
             <DropdownMenuContent align="end" className="w-max max-w-(--available-width)">
               <DropdownMenuGroup>
                 <DropdownMenuItem className={SIDEBAR_MENU_ITEM_CLASS} onClick={onTogglePin}>
-                  {group.pinned
-                    ? <PinOffIcon className="opacity-65" />
-                    : <PinIcon className="opacity-65" />}
                   {t(group.pinned ? 'focus.sidebar.unpinProject' : 'focus.sidebar.pinProject')}
                 </DropdownMenuItem>
                 <DropdownMenuItem className={SIDEBAR_MENU_ITEM_CLASS} onClick={onRemove}>
-                  <Trash2Icon className="opacity-65" />
                   {t('focus.sidebar.removeProject')}
                 </DropdownMenuItem>
               </DropdownMenuGroup>
@@ -1742,7 +1733,6 @@ export function FocusSidebar({
                                     className={SIDEBAR_MENU_ITEM_CLASS}
                                     onClick={handleOpenGeneralRename}
                                   >
-                                    <PencilIcon className="opacity-65" />
                                     {t('focus.sidebar.renameGeneral')}
                                   </DropdownMenuItem>
                                 </DropdownMenuGroup>

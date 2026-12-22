@@ -4,7 +4,6 @@ import {
   ChevronDownIcon,
   EllipsisIcon,
   FilterIcon,
-  PencilIcon,
   RefreshCwIcon,
   SearchIcon,
   SquarePenIcon,
@@ -214,19 +213,16 @@ function SessionRow({
             <DropdownMenuGroup>
               {canRename && (
                 <DropdownMenuItem onClick={onRename}>
-                  <PencilIcon className="scale-90 opacity-65" />
                   {t('ai.workspace.sessions.rename')}
                 </DropdownMenuItem>
               )}
               {canArchive && (
                 <DropdownMenuItem onClick={onArchive}>
-                  <ArchiveIcon className="scale-90 opacity-65" />
                   {t('ai.workspace.sessions.archive')}
                 </DropdownMenuItem>
               )}
               {canDelete && (
                 <DropdownMenuItem variant="destructive" onClick={onDelete}>
-                  <Trash2Icon />
                   {t('ai.workspace.sessions.delete')}
                 </DropdownMenuItem>
               )}

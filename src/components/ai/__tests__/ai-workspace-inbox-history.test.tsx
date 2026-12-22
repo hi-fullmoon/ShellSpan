@@ -211,6 +211,9 @@ describe('Session Browser rename', () => {
     );
     await user.hover(screen.getByRole('treeitem'));
     await user.click(screen.getByRole('button', { name: 'More actions for Original title' }));
+    for (const item of await screen.findAllByRole('menuitem')) {
+      expect(item.querySelector('svg')).toBeNull();
+    }
     await user.click(await screen.findByRole('menuitem', { name: 'Rename session' }));
     const renameDialog = await screen.findByRole('alertdialog');
     const renameFooter = renameDialog.querySelector('[data-slot="alert-dialog-footer"]');
@@ -381,6 +384,9 @@ describe('Session Browser rename', () => {
     );
     await user.hover(screen.getByRole('treeitem'));
     await user.click(screen.getByRole('button', { name: 'More actions for Original title' }));
+    for (const item of await screen.findAllByRole('menuitem')) {
+      expect(item.querySelector('svg')).toBeNull();
+    }
     await user.click(await screen.findByRole('menuitem', { name: 'Rename session' }));
     await user.clear(screen.getByRole('textbox', { name: 'Session title' }));
     await user.type(screen.getByRole('textbox', { name: 'Session title' }), 'Retry title');
