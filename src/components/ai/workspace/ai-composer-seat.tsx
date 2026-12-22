@@ -80,8 +80,8 @@ export interface AiComposerSeatProps extends ComposerHistoryProps {
   readonly compactDisabledReason?: string;
   readonly permissionControl?: React.ReactNode;
   readonly askModeControl?: React.ReactNode;
-  readonly targetChips?: React.ReactNode;
   readonly workbenchTargets?: readonly WorkbenchTargetReference[];
+  readonly selectedWorkbenchTargets?: readonly WorkbenchTargetReference[];
   readonly onSelectTarget?: (target: WorkbenchTargetReference) => void;
   readonly onMountFolder?: () => void;
   readonly workbenchFolderMounted?: boolean;
@@ -165,8 +165,8 @@ export function AiComposerSeat({
   compactDisabledReason,
   permissionControl,
   askModeControl,
-  targetChips,
   workbenchTargets,
+  selectedWorkbenchTargets,
   onSelectTarget,
   onMountFolder,
   workbenchFolderMounted = false,
@@ -280,6 +280,38 @@ export function AiComposerSeat({
   for (const document of message.documents) {
     if (document.chatTitle !== undefined) chatReferences.current.documents.set(document.id, document);
   }
+  const targetReferences = useRef<{
+    owner: string;
+    controlledCount: number | undefined;
+    targets: Map<string, WorkbenchTargetReference>;
+  }>({ owner: attachmentOwner, controlledCount: selectedWorkbenchTargets?.length, targets: new Map() });
+  if (
+    targetReferences.current.owner !== attachmentOwner
+    || (selectedWorkbenchTargets !== undefined
+      && selectedWorkbenchTargets.length === 0
+      && (targetReferences.current.controlledCount ?? 0) > 0)
+  ) {
+    targetReferences.current = {
+      owner: attachmentOwner,
+      controlledCount: selectedWorkbenchTargets?.length,
+      targets: new Map(),
+    };
+  } else {
+    targetReferences.current.controlledCount = selectedWorkbenchTargets?.length;
+  }
+  if (selectedWorkbenchTargets) {
+    for (const target of selectedWorkbenchTargets) {
+      targetReferences.current.targets.set(`${target.kind}:${target.id}`, target);
+    }
+  }
+  const resolvedTargetReferences = [...targetReferences.current.targets.values()].map((target) => ({
+    label: target.label,
+    kind: target.kind,
+  }));
+  const registerTarget = (target: WorkbenchTargetReference): void => {
+    targetReferences.current.targets.set(`${target.kind}:${target.id}`, target);
+    onSelectTarget?.(target);
+  };
   const fileDocuments = message.documents.filter(document => document.chatTitle === undefined);
   const missingChatTitles = message.documents.flatMap(document => document.chatTitle && !message.text.includes(document.chatTitle) ? [document.chatTitle] : []);
   const draft = missingChatTitles.length ? `${[message.text, ...missingChatTitles].filter(Boolean).join(' ')} ` : message.text;
@@ -477,8 +509,30 @@ export function AiComposerSeat({
   const completion = useFileCompletion({ text: draft, update: updateDraft, query: mode === 'agent' ? onListFileReferences : undefined, listDirectories: onListProjectDirectories, scopeKey: attachmentOwner, needsRoot: skillsNeedsRoot, targetLabel: projectTargetLabel, disabled: !attachmentsEnabled,
     context: { agent: mode === 'agent', onUpload: uploadLocalFile, onSession: referenceSession,
       sessions, sessionsLoading, sessionsError, currentSessionId: currentSessionId ?? composerState?.sessionId, onRefreshSessions,
-      workbenchTargets, onSelectTarget, onMountFolder, workbenchFolderMounted },
+      workbenchTargets, onSelectTarget: onSelectTarget ? registerTarget : undefined, onMountFolder, workbenchFolderMounted },
   });
+  const insertInlineTarget = (target: WorkbenchTargetReference): void => {
+    registerTarget(target);
+    const current = decodeDocumentMessage(rawDraftRef.current).text;
+    const editor = completion.editor.current;
+    const rawStart = editor ? Math.min(editor.selectionStart, current.length) : current.length;
+    const rawEnd = editor ? Math.min(editor.selectionEnd, current.length) : current.length;
+    const start = Math.min(rawStart, rawEnd);
+    const end = Math.max(rawStart, rawEnd);
+    const prefix = current.slice(0, start);
+    const suffix = current.slice(end);
+    const needsLeadingSpace = prefix.length > 0 && !/\s$/u.test(prefix);
+    const needsTrailingSpace = !/^\s/u.test(suffix);
+    const inserted = `${needsLeadingSpace ? ' ' : ''}${target.label}${needsTrailingSpace ? ' ' : ''}`;
+    const next = `${prefix}${inserted}${suffix}`;
+    const caret = start + inserted.length + (needsTrailingSpace ? 0 : 1);
+    updateDraft(next);
+    requestAnimationFrame(() => {
+      completion.editor.current?.element?.focus({ preventScroll: true });
+      completion.editor.current?.focus();
+      completion.editor.current?.setSelectionRange(caret, caret);
+    });
+  };
   const skillCompletion = useSkillCompletion({ text: draft, update: updateDraft, query: mode === 'agent' ? onListSkills : undefined, scopeKey: skillsScopeKey, editor: completion.editor, disabled: Boolean(terminal || waitingApproval || waitingQuestion || unavailable || imageLocked || submitting) });
   const setComposerEditorRef = useCallback((handle: ComposerEditorHandle | null) => {
     completion.editor.current = handle;
@@ -685,7 +739,7 @@ export function AiComposerSeat({
           <InputGroup ref={cardRef} className={cn(
             'h-auto min-h-0 flex-col items-stretch gap-0 overflow-hidden [&>.ai-composer-editor-wrap]:min-h-0 [&>.ai-composer-editor-wrap]:grid-rows-[minmax(0,1fr)]',
             dragActive && 'ring-2 ring-primary',
-            !imageControls && !targetChips && (phase === 'hero' ? 'pt-1.5' : 'pt-2.5'),
+            !imageControls && fileDocuments.length === 0 && documents.pending.length === 0 && (phase === 'hero' ? 'pt-1.5' : 'pt-2.5'),
           )} data-composer-card="" onClick={event => {
             if (event.target === event.currentTarget) completion.editor.current?.focus();
           }} onDragOver={event => {
@@ -723,6 +777,7 @@ export function AiComposerSeat({
               value={draft}
               disabled={inputMode === 'supplement' && unavailable}
               chatTitles={[...chatReferences.current.documents.values()].map(document => document.chatTitle!)}
+              targetReferences={resolvedTargetReferences}
               historyKey={JSON.stringify([composerState?.sessionId, skillsScopeKey])}
               onChange={updateDraft}
               onPaste={(event) => {
@@ -815,17 +870,14 @@ export function AiComposerSeat({
                 ? t('ai.workbench.composerPlaceholder')
                 : t('ai.workspace.composerPlaceholder')}
             />
-            {(targetChips || imageControls || fileDocuments.length > 0 || documents.pending.length > 0) && <InputGroupAddon align="block-start" className="ai-image-draft-addon block min-w-0 px-3" onClick={event => event.stopPropagation()}>
-              {targetChips}
-              {(imageControls || fileDocuments.length > 0 || documents.pending.length > 0) && (
-                <UnifiedAttachmentContext value={true}>
-                <AiDraftAttachmentRail unified count={fileDocuments.length + documents.pending.length}>
-                {imageControls}
-                <AiDocumentAttachments composer documents={fileDocuments} pending={documents.pending} locked={!attachmentsEnabled} onCancel={documents.cancel}
-                  onRemove={id => updateRawDraft(encodeDocumentMessage(draft, message.documents.filter(document => document.id !== id), true, message.skills))} />
-                </AiDraftAttachmentRail>
-                </UnifiedAttachmentContext>
-              )}
+            {(imageControls || fileDocuments.length > 0 || documents.pending.length > 0) && <InputGroupAddon align="block-start" className="ai-image-draft-addon block min-w-0 px-3" onClick={event => event.stopPropagation()}>
+              <UnifiedAttachmentContext value={true}>
+              <AiDraftAttachmentRail unified count={fileDocuments.length + documents.pending.length}>
+              {imageControls}
+              <AiDocumentAttachments composer documents={fileDocuments} pending={documents.pending} locked={!attachmentsEnabled} onCancel={documents.cancel}
+                onRemove={id => updateRawDraft(encodeDocumentMessage(draft, message.documents.filter(document => document.id !== id), true, message.skills))} />
+              </AiDraftAttachmentRail>
+              </UnifiedAttachmentContext>
             </InputGroupAddon>}
             <InputGroupAddon align="block-end" className="ai-composer-toolbar mt-3 min-h-10.5 min-w-0 shrink-0 justify-between gap-3 px-2 pt-0.5 pb-1.5 @max-[400px]/ai-workspace:gap-1 @max-[400px]/ai-workspace:px-[7px]" onClick={event => {
               // Portal menu clicks bubble through React without occurring inside the toolbar.
@@ -842,7 +894,7 @@ export function AiComposerSeat({
                   onAddFile={uploadLocalFile}
                   onAddFolder={() => completion.browse()}
                   workbenchTargets={workbenchTargets}
-                  onSelectTarget={onSelectTarget}
+                  onSelectTarget={onSelectTarget ? insertInlineTarget : undefined}
                   onMountFolder={onMountFolder}
                   workbenchFolderMounted={workbenchFolderMounted}
                   onSkill={name => {

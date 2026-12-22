@@ -247,8 +247,8 @@ export interface AiWorkspaceRootProps {
   readonly modelControl?: React.ReactNode;
   readonly permissionControl?: React.ReactNode;
   readonly askModeControl?: React.ReactNode;
-  readonly targetChips?: React.ReactNode;
   readonly workbenchTargets?: readonly WorkbenchTargetReference[];
+  readonly selectedWorkbenchTargets?: readonly WorkbenchTargetReference[];
   readonly onSelectTarget?: (target: WorkbenchTargetReference) => void;
   readonly onMountFolder?: () => void;
   readonly executionSurfaceControl?: React.ReactNode;
@@ -378,8 +378,8 @@ export function AiWorkspaceRoot({
   modelControl,
   permissionControl,
   askModeControl,
-  targetChips,
   workbenchTargets,
+  selectedWorkbenchTargets,
   onSelectTarget,
   onMountFolder,
   executionSurfaceControl,
@@ -1548,8 +1548,8 @@ export function AiWorkspaceRoot({
                   : undefined}
           permissionControl={surfaceMode === 'agent' ? permissionControl : undefined}
           askModeControl={surfaceMode === 'ask' ? askModeControl : undefined}
-          targetChips={targetChips}
           workbenchTargets={workbenchTargets}
+          selectedWorkbenchTargets={selectedWorkbenchTargets}
           onSelectTarget={onSelectTarget}
           onMountFolder={onMountFolder}
           workbenchFolderMounted={workbenchWorkspaceMode}

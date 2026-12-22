@@ -11,6 +11,12 @@ import {
 import { cn } from '@/lib/utils';
 import { activeFileToken } from '@/lib/ai/file-reference-grammar';
 import { createComposerMarkdown } from './composer-markdown';
+import { findTargetReferenceMatch } from './workbench-target-picker';
+
+export interface ComposerTargetReference {
+  readonly label: string;
+  readonly kind: 'terminal' | 'profile';
+}
 
 /** Plain-text offsets shared by the editor and completion menus. */
 export interface ComposerEditorHandle {
@@ -71,6 +77,41 @@ class ChatReferenceNode extends TextNode {
   isTextEntity() { return true; }
 }
 
+class TargetReferenceNode extends TextNode {
+  __targetKind: 'terminal' | 'profile';
+  static getType() { return 'composer-target-reference'; }
+  static clone(node: TargetReferenceNode) {
+    return new TargetReferenceNode(node.__text, node.__targetKind, node.__key);
+  }
+  constructor(text: string, targetKind: 'terminal' | 'profile' = 'profile', key?: NodeKey) {
+    super(text, key);
+    this.__targetKind = targetKind;
+  }
+  static importJSON(json: SerializedTextNode & { targetKind?: 'terminal' | 'profile' }) {
+    return new TargetReferenceNode(json.text, json.targetKind ?? 'profile').updateFromJSON(json);
+  }
+  exportJSON(): SerializedTextNode & { targetKind: 'terminal' | 'profile' } {
+    return { ...super.exportJSON(), type: TargetReferenceNode.getType(), targetKind: this.__targetKind };
+  }
+  canInsertTextBefore() { return false; }
+  canInsertTextAfter() { return false; }
+  isTextEntity() { return true; }
+  createDOM(config: EditorConfig) {
+    const element = super.createDOM(config);
+    element.classList.add('ai-composer-command', 'ai-composer-target-reference');
+    element.dataset.composerTargetReference = this.getTextContent();
+    element.dataset.targetKind = this.__targetKind;
+    return element;
+  }
+  updateDOM(prevNode: this, dom: HTMLElement, config: EditorConfig) {
+    const updated = super.updateDOM(prevNode, dom, config);
+    if (prevNode.__targetKind !== this.__targetKind) {
+      dom.dataset.targetKind = this.__targetKind;
+    }
+    return updated;
+  }
+}
+
 function leaves(): LexicalNode[] {
   const result: LexicalNode[] = [];
   const visit = (node: LexicalNode) => {
@@ -81,9 +122,9 @@ function leaves(): LexicalNode[] {
   return result;
 }
 
-function selectionOffsets(): [number, number] {
+function selectionOffsets(): [number, number] | null {
   const selection = $getSelection();
-  if (!$isRangeSelection(selection)) return [0, 0];
+  if (!$isRangeSelection(selection)) return null;
   const offset = (point: typeof selection.anchor) => {
     let total = 0;
     const target = point.getNode();
@@ -125,21 +166,23 @@ interface Props extends Omit<HTMLAttributes<HTMLDivElement>, 'onChange' | 'onSel
   placeholder: string;
   commandNames: readonly string[];
   chatTitles?: readonly string[];
+  targetReferences?: readonly ComposerTargetReference[];
   onKeyDown?(event: KeyboardEvent): void;
   onChange(value: string): void;
   onSelectionChange(): void;
 }
 
 /** Lexical owns editing, history and token selection; persisted drafts remain plain text. */
-export function AiComposerEditor({ ref, value, historyKey, markdown = false, disabled, placeholder, commandNames, chatTitles = [], onChange, onSelectionChange, onKeyDown, onPaste, className, ...props }: Props) {
+export function AiComposerEditor({ ref, value, historyKey, markdown = false, disabled, placeholder, commandNames, chatTitles = [], targetReferences = [], onChange, onSelectionChange, onKeyDown, onPaste, className, ...props }: Props) {
   const element = useRef<HTMLDivElement>(null);
-  const latest = useRef({ onChange, onSelectionChange, onKeyDown, commandNames, chatTitles });
-  latest.current = { onChange, onSelectionChange, onKeyDown, commandNames, chatTitles };
+  const latest = useRef({ onChange, onSelectionChange, onKeyDown, commandNames, chatTitles, targetReferences });
+  latest.current = { onChange, onSelectionChange, onKeyDown, commandNames, chatTitles, targetReferences };
   const [editor] = useState(() => createEditor({
-    namespace: 'ai-composer', nodes: [CommandNode, ChatReferenceNode, DirectoryReferenceNode], onError: error => { throw error; },
+    namespace: 'ai-composer', nodes: [CommandNode, ChatReferenceNode, DirectoryReferenceNode, TargetReferenceNode], onError: error => { throw error; },
   }));
   const [empty, setEmpty] = useState(!value);
-  const offsets = useRef<[number, number]>([0, 0]);
+  const offsets = useRef<[number, number]>([value.length, value.length]);
+  const hasSelection = useRef(false);
   const text = useRef(value);
   const [syntax] = useState(createComposerMarkdown);
   useLayoutEffect(() => {
@@ -154,7 +197,7 @@ export function AiComposerEditor({ ref, value, historyKey, markdown = false, dis
         const selection = $getSelection();
         if (marker && $isRangeSelection(selection)) {
           event.preventDefault();
-          const [start, end] = selectionOffsets();
+          const [start, end] = selectionOffsets() ?? [0, 0];
           const selected = selection.getTextContent();
           selection.insertText(`${marker}${selected}${marker}`);
           selectOffsets(start + marker.length, end + marker.length);
@@ -169,13 +212,13 @@ export function AiComposerEditor({ ref, value, historyKey, markdown = false, dis
       const code = markdown ? syntax.read($getRoot().getTextContent()).filter(span => span.kind === 'code') : [];
       const isCodeAt = (offset: number) => code.some(span => sourceStart + offset >= span.from && sourceStart + offset < span.to);
       if (code.some(span => sourceStart >= span.from && sourceStart + node.getTextContentSize() <= span.to)) {
-        if (node instanceof DirectoryReferenceNode || node instanceof CommandNode || node instanceof ChatReferenceNode) node.replace($createTextNode(node.getTextContent()));
+        if (node instanceof DirectoryReferenceNode || node instanceof CommandNode || node instanceof ChatReferenceNode || node instanceof TargetReferenceNode) node.replace($createTextNode(node.getTextContent()));
         return;
       }
       if (node instanceof DirectoryReferenceNode) {
         return;
       }
-      if (node instanceof CommandNode || node instanceof ChatReferenceNode || !node.isSimpleText()) return;
+      if (node instanceof CommandNode || node instanceof ChatReferenceNode || node instanceof TargetReferenceNode || !node.isSimpleText()) return;
       const content = node.getTextContent();
       const previous = node.getPreviousSibling();
       if (previous instanceof DirectoryReferenceNode && content.length > 0 && !/^\s/u.test(content)) {
@@ -225,6 +268,14 @@ export function AiComposerEditor({ ref, value, historyKey, markdown = false, dis
         pieces[start === 0 ? 0 : 1].replace(new ChatReferenceNode(title).setMode('token'));
         return;
       }
+      const targetMatch = findTargetReferenceMatch(content, latest.current.targetReferences, isCodeAt);
+      if (targetMatch) {
+        const pieces = node.splitText(targetMatch.start, targetMatch.end);
+        pieces[targetMatch.start === 0 ? 0 : 1].replace(
+          new TargetReferenceNode(targetMatch.target.label, targetMatch.target.kind).setMode('token'),
+        );
+        return;
+      }
       const names = new Set(latest.current.commandNames);
       for (const match of content.matchAll(/(^|\s)(\/[\p{L}\p{N}-]+)(?=\s)/gu)) {
         if (!names.has(match[2].slice(1))) continue;
@@ -240,7 +291,11 @@ export function AiComposerEditor({ ref, value, historyKey, markdown = false, dis
     const removeUpdate = editor.registerUpdateListener(({ editorState }) => {
       editorState.read(() => {
         const next = $getRoot().getTextContent();
-        offsets.current = selectionOffsets();
+        const nextOffsets = selectionOffsets();
+        if (nextOffsets) {
+          offsets.current = nextOffsets;
+          hasSelection.current = true;
+        }
         setEmpty(next.length === 0);
         if (next !== text.current) { text.current = next; latest.current.onChange(next); }
         if (markdown) syntax.paint(editor);
@@ -265,12 +320,13 @@ export function AiComposerEditor({ ref, value, historyKey, markdown = false, dis
   }, [editor, ref, markdown, syntax]);
   useLayoutEffect(() => { editor.setEditable(!disabled); }, [editor, disabled]);
   const chatTitlesKey = JSON.stringify(chatTitles);
+  const targetReferencesKey = JSON.stringify(targetReferences);
   useLayoutEffect(() => {
-    // The reference payload can finish loading after its label was inserted.
+    // Reference metadata can arrive after its inline label was inserted.
     editor.update(() => {
       for (const node of leaves()) if ($isTextNode(node) && node.isSimpleText()) node.markDirty();
     }, { discrete: true });
-  }, [editor, chatTitlesKey]);
+  }, [editor, chatTitlesKey, targetReferencesKey]);
   useLayoutEffect(() => {
     if (editor.getEditorState().read(() => $getRoot().getChildrenSize() > 0 && $getRoot().getTextContent() === value)) return;
     text.current = value;
@@ -280,12 +336,23 @@ export function AiComposerEditor({ ref, value, historyKey, markdown = false, dis
       const lines = value.split('\n');
       lines.forEach((line, index) => { if (index) paragraph.append($createLineBreakNode()); if (line) paragraph.append($createTextNode(line)); });
       $getRoot().clear().append(paragraph);
-      if (focused) selectOffsets(value.length, value.length);
+      if (focused) {
+        selectOffsets(value.length, value.length);
+      } else if (!hasSelection.current) {
+        offsets.current = [value.length, value.length];
+      } else {
+        offsets.current = [
+          Math.min(offsets.current[0], value.length),
+          Math.min(offsets.current[1], value.length),
+        ];
+      }
     }, { discrete: true, tag: HISTORY_PUSH_TAG });
   }, [editor, value]);
   useLayoutEffect(() => {
     // External draft restoration runs first. A new owner starts from that draft,
     // so undo/redo can never restore text belonging to the previous conversation.
+    hasSelection.current = false;
+    offsets.current = [text.current.length, text.current.length];
     const history = createEmptyHistoryState();
     history.current = { editor, editorState: editor.getEditorState() };
     return registerHistory(editor, history, 300);

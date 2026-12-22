@@ -1,6 +1,4 @@
 import { useMemo } from 'react';
-import { ServerIcon, SquareTerminalIcon, XIcon } from 'lucide-react';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
 import { useProfileStore } from '@/stores/profileStore';
 import { useTerminalStore } from '@/stores/terminalStore';
@@ -10,6 +8,12 @@ export interface WorkbenchTargetReference {
   readonly id: string;
   readonly label: string;
   readonly detail: string;
+}
+
+export interface TargetReferenceMatch<T extends { readonly label: string }> {
+  readonly target: T;
+  readonly start: number;
+  readonly end: number;
 }
 
 export function workbenchTargetKey(ref: WorkbenchTargetReference): string {
@@ -22,6 +26,96 @@ export function formatWorkbenchTargetMention(
 ): string {
   const idKey = ref.kind === 'terminal' ? 'terminalSessionId' : 'profileId';
   return `@[${kindLabel}: ${ref.label} (${idKey}=${ref.id})]`;
+}
+
+const ASCII_WORD_CHAR = /[A-Za-z0-9_]/u;
+
+function hasTargetBoundary(text: string, start: number, end: number, label: string): boolean {
+  if (start > 0 && ASCII_WORD_CHAR.test(label[0]) && ASCII_WORD_CHAR.test(text[start - 1])) {
+    return false;
+  }
+  if (
+    end < text.length
+    && ASCII_WORD_CHAR.test(label[label.length - 1])
+    && ASCII_WORD_CHAR.test(text[end])
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function deduplicateTargetsByLabel<T extends { readonly label: string }>(
+  targets: readonly T[],
+): readonly T[] {
+  const latestByLabel = new Map<string, T>();
+  for (const target of targets) {
+    if (!target.label) continue;
+    latestByLabel.set(target.label, target);
+  }
+  return [...latestByLabel.values()].sort((left, right) => right.label.length - left.label.length);
+}
+
+/** Find the earliest inline match of any tracked host/terminal target reference. */
+export function findTargetReferenceMatch<T extends { readonly label: string }>(
+  text: string,
+  targets: readonly T[],
+  skipOffset?: (offset: number) => boolean,
+  fromIndex = 0,
+): TargetReferenceMatch<T> | null {
+  const ordered = deduplicateTargetsByLabel(targets);
+  if (ordered.length === 0) return null;
+
+  let best: TargetReferenceMatch<T> | null = null;
+  for (const target of ordered) {
+    let cursor = fromIndex;
+    while (cursor <= text.length - target.label.length) {
+      const start = text.indexOf(target.label, cursor);
+      if (start < 0) break;
+      const end = start + target.label.length;
+      if (
+        hasTargetBoundary(text, start, end, target.label)
+        && !skipOffset?.(start)
+      ) {
+        if (
+          !best
+          || start < best.start
+          || (start === best.start && target.label.length > best.target.label.length)
+        ) {
+          best = { target, start, end };
+        }
+        break;
+      }
+      cursor = start + 1;
+    }
+  }
+  return best;
+}
+
+/**
+ * Expand inline host/terminal labels back into structured mentions at their
+ * exact positions in the user prompt when submitting.
+ */
+export function expandWorkbenchTargetMentions(
+  text: string,
+  targets: readonly WorkbenchTargetReference[],
+  kindLabel: (kind: WorkbenchTargetReference['kind']) => string,
+): string {
+  const ordered = deduplicateTargetsByLabel(targets);
+  if (ordered.length === 0 || !text) return text;
+
+  let result = '';
+  let cursor = 0;
+  while (cursor < text.length) {
+    const match = findTargetReferenceMatch(text, ordered, undefined, cursor);
+    if (!match) {
+      result += text.slice(cursor);
+      break;
+    }
+    result += text.slice(cursor, match.start);
+    result += formatWorkbenchTargetMention(match.target, kindLabel(match.target.kind));
+    cursor = match.end;
+  }
+  return result;
 }
 
 export function useWorkbenchTargetReferences(enabled: boolean): readonly WorkbenchTargetReference[] {
@@ -53,66 +147,4 @@ export function useWorkbenchTargetReferences(enabled: boolean): readonly Workben
     }
     return items;
   }, [enabled, profiles, t, terminals]);
-}
-
-export interface WorkbenchTargetChipsProps {
-  readonly targets: readonly WorkbenchTargetReference[];
-  readonly disabled?: boolean;
-  readonly onRemove: (target: WorkbenchTargetReference) => void;
-}
-
-/**
- * Compact embedded context chips inside the composer card (0px when empty).
- * Hosts and terminals picked via `@` or `+` appear here instead of cluttering the prompt text.
- */
-export function WorkbenchTargetChips({
-  targets,
-  disabled = false,
-  onRemove,
-}: WorkbenchTargetChipsProps): React.ReactNode {
-  const { t } = useI18n();
-  if (targets.length === 0) return null;
-
-  return (
-    <div
-      role="list"
-      aria-label={t('ai.workbench.targets.chipRailLabel')}
-      data-slot="workbench-target-chips"
-      className="flex min-w-0 flex-wrap items-center gap-1.5 pt-2"
-    >
-      {targets.map((target) => (
-        <Tooltip key={workbenchTargetKey(target)}>
-          <TooltipTrigger
-            render={(
-              <span
-                role="listitem"
-                data-slot="workbench-target-chip"
-                data-target-kind={target.kind}
-                className="inline-flex max-w-full items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-2 py-0.5 text-xs text-foreground"
-              />
-            )}
-          >
-            {target.kind === 'terminal' ? (
-              <SquareTerminalIcon className="size-3 shrink-0 text-primary" aria-hidden="true" />
-            ) : (
-              <ServerIcon className="size-3 shrink-0 text-primary" aria-hidden="true" />
-            )}
-            <span className="min-w-0 max-w-40 truncate font-medium">{target.label}</span>
-            <button
-              type="button"
-              disabled={disabled}
-              aria-label={t('ai.workbench.targets.removeChip', { label: target.label })}
-              onClick={() => onRemove(target)}
-              className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
-            >
-              <XIcon className="size-3" aria-hidden="true" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="top" align="start">
-            {target.detail}
-          </TooltipContent>
-        </Tooltip>
-      ))}
-    </div>
-  );
 }

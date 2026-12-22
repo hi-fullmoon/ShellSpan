@@ -50,16 +50,23 @@ export function AiComposerAddMenu({
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const pendingFolder = useRef(false);
+  const suppressReturnFocus = useRef(false);
   const groups = useComposerMenuGroups({
     agent,
     onAddFile,
-    onSkill,
+    onSkill: (name) => {
+      suppressReturnFocus.current = true;
+      onSkill(name);
+    },
     onAddFolder: () => {
       pendingFolder.current = true;
       setOpen(false);
     },
     workbenchTargets,
-    onSelectTarget,
+    onSelectTarget: onSelectTarget ? (target) => {
+      suppressReturnFocus.current = true;
+      onSelectTarget(target);
+    } : undefined,
     onMountFolder,
     workbenchFolderMounted,
   });
@@ -68,9 +75,12 @@ export function AiComposerAddMenu({
       open={open && !disabled}
       onOpenChange={setOpen}
       onOpenChangeComplete={(value) => {
-        if (!value && pendingFolder.current) {
-          pendingFolder.current = false;
-          if (!disabled) onAddFolder();
+        if (!value) {
+          suppressReturnFocus.current = false;
+          if (pendingFolder.current) {
+            pendingFolder.current = false;
+            if (!disabled) onAddFolder();
+          }
         }
       }}
     >
@@ -88,7 +98,7 @@ export function AiComposerAddMenu({
         <PlusIcon nonScalingStroke strokeWidth={1.2} />
       </DropdownMenuTrigger>
       <DropdownMenuContent
-        finalFocus={() => !pendingFolder.current}
+        finalFocus={() => !pendingFolder.current && !suppressReturnFocus.current}
         side="top"
         sideOffset={8}
         align="start"

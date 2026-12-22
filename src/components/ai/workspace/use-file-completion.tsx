@@ -378,8 +378,8 @@ export function useFileCompletion({ text, update, query, listDirectories, scopeK
     onSkill: name => replaceToken(`/${name} `, name),
     workbenchTargets: context?.workbenchTargets,
     onSelectTarget: context?.onSelectTarget ? (target) => {
-      replaceToken('');
       context.onSelectTarget?.(target);
+      replaceToken(`${target.label} `);
     } : undefined,
     onMountFolder: context?.onMountFolder ? () => {
       replaceToken('');

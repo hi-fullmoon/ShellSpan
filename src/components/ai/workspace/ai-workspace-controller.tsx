@@ -48,9 +48,8 @@ import { AiImageDraftControls } from './ai-image-attachments';
 import { WorkbenchFolderMenu } from './workbench-folder-menu';
 import { WorkbenchOrchestratedSessionsBar } from './workbench-orchestrated-sessions-bar';
 import {
-  formatWorkbenchTargetMention,
+  expandWorkbenchTargetMentions,
   useWorkbenchTargetReferences,
-  WorkbenchTargetChips,
   workbenchTargetKey,
   type WorkbenchTargetReference,
 } from './workbench-target-picker';
@@ -827,13 +826,10 @@ export function AiWorkspaceController({
   }, [activeSessionId, controller.submissionContext, projectFocusMode]);
   const handleSelectWorkbenchTarget = useCallback((target: WorkbenchTargetReference) => {
     const key = workbenchTargetKey(target);
-    setSelectedWorkbenchTargets((current) => (
-      current.some((item) => workbenchTargetKey(item) === key) ? current : [...current, target]
-    ));
-  }, []);
-  const handleRemoveWorkbenchTarget = useCallback((target: WorkbenchTargetReference) => {
-    const key = workbenchTargetKey(target);
-    setSelectedWorkbenchTargets((current) => current.filter((item) => workbenchTargetKey(item) !== key));
+    setSelectedWorkbenchTargets((current) => [
+      ...current.filter((item) => workbenchTargetKey(item) !== key),
+      target,
+    ]);
   }, []);
   const handleMountWorkbenchFolder = useCallback(() => {
     if (!projectFocusMode || !isTauriRuntime() || pickingWorkbenchFolderRef.current) return;
@@ -856,25 +852,26 @@ export function AiWorkspaceController({
   }, [agentTurnActive, controller.newSession, controller.settingsBusy, projectFocusMode, session, sessionFrozenWorkbenchRoot, showError, t]);
   const handleWorkbenchSubmitGesture = useCallback((gesture: 'keyboard' | 'primary', accelerated: boolean) => {
     if (projectFocusMode && selectedWorkbenchTargets.length > 0) {
-      const mentions = selectedWorkbenchTargets.map((target) => (
-        formatWorkbenchTargetMention(
-          target,
-          t(target.kind === 'terminal' ? 'ai.workbench.targets.terminalKind' : 'ai.workbench.targets.hostKind'),
-        )
-      )).join(' ');
       const decoded = decodeDocumentMessage(controller.composer.draft);
-      const nextText = decoded.text.trim() ? `${mentions}\n${decoded.text}` : mentions;
-      let encoded: string;
-      try {
-        encoded = encodeDocumentMessage(nextText, decoded.documents, true, decoded.skills);
-      } catch (error) {
-        showError(t(documentErrorKey(error)));
+      const nextText = expandWorkbenchTargetMentions(
+        decoded.text,
+        selectedWorkbenchTargets,
+        (kind) => t(kind === 'terminal' ? 'ai.workbench.targets.terminalKind' : 'ai.workbench.targets.hostKind'),
+      );
+      if (nextText !== decoded.text) {
+        let encoded: string;
+        try {
+          encoded = encodeDocumentMessage(nextText, decoded.documents, true, decoded.skills);
+        } catch (error) {
+          showError(t(documentErrorKey(error)));
+          return;
+        }
+        if (controller.submit(gesture, accelerated, { draftOverride: encoded })) {
+          setSelectedWorkbenchTargets([]);
+        }
         return;
       }
-      if (controller.submit(gesture, accelerated, { draftOverride: encoded })) {
-        setSelectedWorkbenchTargets([]);
-      }
-      return;
+      setSelectedWorkbenchTargets([]);
     }
     controller.submit(gesture, accelerated);
   }, [controller.composer.draft, controller.submit, projectFocusMode, selectedWorkbenchTargets, showError, t]);
@@ -1052,14 +1049,8 @@ export function AiWorkspaceController({
           onStartWithFolder={() => controller.newSession()}
         />
       ) : undefined}
-      targetChips={projectFocusMode && selectedWorkbenchTargets.length > 0 ? (
-        <WorkbenchTargetChips
-          targets={selectedWorkbenchTargets}
-          disabled={agentTurnActive || controller.settingsBusy}
-          onRemove={handleRemoveWorkbenchTarget}
-        />
-      ) : undefined}
       workbenchTargets={projectFocusMode ? workbenchTargets : undefined}
+      selectedWorkbenchTargets={projectFocusMode ? selectedWorkbenchTargets : undefined}
       onSelectTarget={projectFocusMode ? handleSelectWorkbenchTarget : undefined}
       onMountFolder={canMountWorkbenchFolder ? handleMountWorkbenchFolder : undefined}
       mode={scope === 'workbench' && !workbenchAgentActive ? 'ask' : 'agent'}

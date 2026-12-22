@@ -1,11 +1,15 @@
 vi.mock('@tauri-apps/api/core', async () => ({ invoke: (await import('@/tests/llm-resolver-fixture')).fixtureResolve }));
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@/tests/composer-editor-user';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent, { selectEditorText } from '@/tests/composer-editor-user';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { AiWorkspaceController } from '@/components/ai/workspace/ai-workspace-controller';
 import { WorkbenchFolderMenu } from '@/components/ai/workspace/workbench-folder-menu';
+import {
+  expandWorkbenchTargetMentions,
+  type WorkbenchTargetReference,
+} from '@/components/ai/workspace/workbench-target-picker';
 import {
   extractOrchestratedSessions,
   WorkbenchOrchestratedSessionsBar,
@@ -454,7 +458,7 @@ describe('Workbench local workspace mode (M1)', () => {
     await waitFor(() => expect(approveTool).toHaveBeenCalledWith(pending, undefined));
   });
 
-  it('picks saved hosts from the composer + menu into embedded target chips and prepends structured mentions on submit', async () => {
+  it('inserts saved hosts from the composer + menu inline at the cursor and expands mentions on submit', async () => {
     const user = userEvent.setup();
     useProfileStore.setState({
       profiles: [
@@ -478,26 +482,33 @@ describe('Workbench local workspace mode (M1)', () => {
       </TooltipProvider>,
     );
 
+    const textbox = screen.getByRole('textbox');
+    await user.type(textbox, 'Inspect  logs');
+    await act(async () => selectEditorText(textbox, 'Inspect '.length, 'Inspect '.length));
+
     await user.click(screen.getByRole('button', { name: t('ai.workspace.attachments.add') }));
     await user.click(await screen.findByRole('menuitem', { name: /Production API/u }));
 
-    const chip = document.querySelector('[data-slot="workbench-target-chip"]');
-    expect(chip).not.toBeNull();
-    expect(chip).toHaveTextContent('Production API');
+    await waitFor(() => {
+      const token = textbox.querySelector('[data-composer-target-reference="Production API"]');
+      expect(token).not.toBeNull();
+      expect(token).toHaveClass('ai-composer-command', 'ai-composer-target-reference');
+      expect(token).toHaveAttribute('data-target-kind', 'profile');
+    });
+    expect(document.querySelector('.ai-image-draft-addon')).toBeNull();
+    expect(textbox.textContent).toBe('Inspect Production API logs');
 
-    const textbox = screen.getByRole('textbox');
-    await user.type(textbox, 'Check nginx error logs');
     fireEvent.keyDown(textbox, { key: 'Enter' });
 
     await waitFor(() => expect(adapter.submit).toHaveBeenCalledWith(null, expect.objectContaining({
-      content: '@[Host: Production API (profileId=prof-1)]\nCheck nginx error logs',
+      content: 'Inspect @[Host: Production API (profileId=prof-1)] logs',
     })));
     await waitFor(() => {
-      expect(document.querySelector('[data-slot="workbench-target-chip"]')).toBeNull();
+      expect(textbox.querySelector('[data-composer-target-reference]')).toBeNull();
     });
   });
 
-  it('filters saved hosts via @ mention in Workbench and adds a removable embedded chip', async () => {
+  it('inserts saved hosts via @ mention inline, supports atomic backspace and undo, and omits deleted mentions on submit', async () => {
     const user = userEvent.setup();
     useProfileStore.setState({
       profiles: [
@@ -523,18 +534,56 @@ describe('Workbench local workspace mode (M1)', () => {
 
     const textbox = screen.getByRole('textbox');
     await user.click(textbox);
-    await user.type(textbox, '@stag');
+    await user.type(textbox, 'before @stag');
 
     const option = await screen.findByRole('option', { name: 'staging-db' });
     await user.click(option);
 
-    const chip = document.querySelector('[data-slot="workbench-target-chip"]');
-    expect(chip).not.toBeNull();
-    expect(chip).toHaveTextContent('staging-db');
+    await waitFor(() => {
+      const token = textbox.querySelector('[data-composer-target-reference="staging-db"]');
+      expect(token).not.toBeNull();
+      expect(token).toHaveClass('ai-composer-command', 'ai-composer-target-reference');
+      expect(token).toHaveAttribute('data-target-kind', 'profile');
+    });
+    expect(document.querySelector('.ai-image-draft-addon')).toBeNull();
 
-    const removeBtn = screen.getByRole('button', { name: t('ai.workbench.targets.removeChip', { label: 'staging-db' }) });
-    await user.click(removeBtn);
-    expect(document.querySelector('[data-slot="workbench-target-chip"]')).toBeNull();
+    await user.type(textbox, 'after');
+    expect(textbox.textContent).toBe('before staging-db after');
+
+    const tokenEnd = 'before staging-db'.length;
+    await act(async () => selectEditorText(textbox, tokenEnd - 1, tokenEnd));
+    await user.keyboard('{Backspace}');
+    expect(textbox.textContent).toBe('before  after');
+    expect(textbox.querySelector('[data-composer-target-reference]')).toBeNull();
+
+    await user.keyboard('{Control>}z{/Control}');
+    await waitFor(() => {
+      expect(textbox.querySelector('[data-composer-target-reference="staging-db"]')).not.toBeNull();
+    });
+    expect(textbox.textContent).toBe('before staging-db after');
+
+    await act(async () => selectEditorText(textbox, tokenEnd - 1, tokenEnd));
+    await user.keyboard('{Backspace}');
+    fireEvent.keyDown(textbox, { key: 'Enter' });
+
+    await waitFor(() => expect(adapter.submit).toHaveBeenCalledWith(null, expect.objectContaining({
+      content: 'before  after',
+    })));
+  });
+
+  it('expands multiple inline host and terminal mentions without corrupting surrounding ASCII words', () => {
+    const targets: readonly WorkbenchTargetReference[] = [
+      { kind: 'profile', id: 'p-1', label: 'db', detail: 'root@10.0.0.1:22' },
+      { kind: 'terminal', id: 't-1', label: '175.178.66.45', detail: 'root@175.178.66.45:22' },
+    ];
+    const expanded = expandWorkbenchTargetMentions(
+      '检查175.178.66.45的日志，并同步到 db（忽略 adb 和 db2）',
+      targets,
+      (kind) => (kind === 'terminal' ? '终端' : '主机'),
+    );
+    expect(expanded).toBe(
+      '检查@[终端: 175.178.66.45 (terminalSessionId=t-1)]的日志，并同步到 @[主机: db (profileId=p-1)]（忽略 adb 和 db2）',
+    );
   });
 
   it('resets inline approval dialog target when waiting state clears and does not reopen for a later waiting session', async () => {
