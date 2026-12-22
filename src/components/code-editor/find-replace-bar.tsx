@@ -17,7 +17,6 @@ import {
   RegexIcon,
   ReplaceAllIcon,
   ReplaceIcon,
-  SearchIcon,
   XIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -210,47 +209,44 @@ export const CodeEditorFindReplaceBar: React.FC<CodeEditorFindReplaceBarProps> =
       )}
 
       <InputGroup className="h-6 w-52 max-w-full min-w-0 rounded-md bg-app-bg/70 dark:bg-input/30">
-          <InputGroupAddon align="inline-start" className="py-0 pr-0 pl-1.5 [&_svg:not([class*='size-'])]:size-3.5">
-            <SearchIcon aria-hidden="true" />
+        <InputGroupInput
+          ref={findInputRef}
+          type="search"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder={t('sftp.preview.findPlaceholder')}
+          aria-label={t('sftp.preview.findInFile')}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              handleClose();
+            } else if (event.key === 'Enter') {
+              event.preventDefault();
+              if (event.shiftKey) handleFindPrevious();
+              else handleFindNext();
+            }
+          }}
+          className="h-6 px-2 py-0 text-xs [&::-webkit-search-cancel-button]:hidden"
+        />
+        {hasQuery && (
+          <InputGroupAddon align="inline-end" className="py-0 pr-2 pl-0">
+            <span
+              data-slot="code-editor-find-count"
+              className={cn(
+                'shrink-0 text-[11px] leading-none tabular-nums',
+                queryInvalid || counts.total === 0 ? 'text-destructive' : 'text-muted-foreground',
+              )}
+            >
+              {queryInvalid
+                ? t('editor.find.invalidRegex')
+                : counts.total > 0
+                  ? `${counts.active || 1}/${counts.total}`
+                  : t('sftp.preview.noMatches')}
+            </span>
           </InputGroupAddon>
-          <InputGroupInput
-            ref={findInputRef}
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder={t('sftp.preview.findPlaceholder')}
-            aria-label={t('sftp.preview.findInFile')}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.preventDefault();
-                event.stopPropagation();
-                handleClose();
-              } else if (event.key === 'Enter') {
-                event.preventDefault();
-                if (event.shiftKey) handleFindPrevious();
-                else handleFindNext();
-              }
-            }}
-            className="h-6 px-1.5 py-0 text-xs [&::-webkit-search-cancel-button]:hidden"
-          />
-          {hasQuery && (
-            <InputGroupAddon align="inline-end" className="py-0 pr-2 pl-0">
-              <span
-                data-slot="code-editor-find-count"
-                className={cn(
-                  'shrink-0 text-[11px] leading-none tabular-nums',
-                  queryInvalid || counts.total === 0 ? 'text-destructive' : 'text-muted-foreground',
-                )}
-              >
-                {queryInvalid
-                  ? t('editor.find.invalidRegex')
-                  : counts.total > 0
-                    ? `${counts.active || 1}/${counts.total}`
-                    : t('sftp.preview.noMatches')}
-              </span>
-            </InputGroupAddon>
-          )}
-        </InputGroup>
+        )}
+      </InputGroup>
 
         <div className="flex shrink-0 items-center gap-0.5">
           <Tooltip>

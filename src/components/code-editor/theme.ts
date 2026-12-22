@@ -104,6 +104,12 @@ const shellSpanEditorBaseTheme = EditorView.theme({
   '.cm-content': {
     padding: '8px 0 16px',
     caretColor: 'var(--foreground)',
+    userSelect: 'text',
+    WebkitUserSelect: 'text',
+  },
+  '.cm-content *': {
+    userSelect: 'text',
+    WebkitUserSelect: 'text',
   },
   '.cm-line': {
     padding: '0 16px 0 12px',

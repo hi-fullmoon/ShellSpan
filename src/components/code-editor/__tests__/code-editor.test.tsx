@@ -53,7 +53,10 @@ describe('CodeEditor', () => {
     });
     const findBar = document.querySelector<HTMLElement>('[data-slot="code-editor-find-bar"]')!;
     expect(findBar).toHaveClass('grid', 'grid-cols-[auto_minmax(0,1fr)_auto]');
-    expect(screen.getByPlaceholderText(t('sftp.preview.findPlaceholder'))).toBeInTheDocument();
+    const findInput = screen.getByPlaceholderText(t('sftp.preview.findPlaceholder'));
+    expect(findInput).toBeInTheDocument();
+    expect(findInput).toHaveClass('px-2');
+    expect(findInput.closest('[data-slot="input-group"]')?.querySelector('svg')).toBeNull();
     const replaceInput = screen.getByPlaceholderText(t('editor.find.replacePlaceholder'));
     expect(replaceInput.closest('[data-slot="input-group"]')).toHaveClass('col-start-2');
     expect(screen.getByRole('button', { name: t('editor.find.replaceOne') }).parentElement).toHaveClass('col-start-3');
