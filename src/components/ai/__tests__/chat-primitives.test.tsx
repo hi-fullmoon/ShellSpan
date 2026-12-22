@@ -916,4 +916,64 @@ describe('MessageScroller', () => {
     expect(scrollTo).not.toHaveBeenCalled();
     expect(scroller).toHaveAttribute('data-following', 'false');
   });
+
+  it('keeps an active short turn spacer across waiting or completion, and hides it on reopened history or once filled', async () => {
+    let answerHeight = 40;
+    const renderTurn = (turnAnchorKey: string, generating: boolean, includeSecondUser = false) => (
+      <MessageScroller followKey={`${turnAnchorKey}:${generating}:${answerHeight}`} turnAnchorKey={turnAnchorKey} generating={generating}>
+        <ScrollAnchorRow key="first" id="first" scrollAnchor={!includeSecondUser} scrollItemId="first" />
+        <div key="first-answer" data-ai-node-key="first-answer">First answer</div>
+        {includeSecondUser && <ScrollAnchorRow key="second" id="second" scrollAnchor scrollItemId="second" />}
+        {includeSecondUser && <div key="second-answer" data-ai-node-key="second-answer">Second answer</div>}
+      </MessageScroller>
+    );
+
+    const { container, rerender } = render(renderTurn('first', false));
+    const spacer = () => container.querySelector<HTMLElement>('[data-message-scroller-spacer]')!;
+    expect(spacer()).toHaveClass('hidden');
+
+    const viewport = container.querySelector<HTMLElement>('[data-message-scroller-viewport]')!;
+    const rect = (top: number, height: number) => ({
+      top, bottom: top + height, height, left: 0, right: 320, width: 320,
+      x: 0, y: top, toJSON: () => ({}),
+    });
+    let scrollTop = 0;
+    const scrollTo = vi.fn(({ top }: ScrollToOptions) => { scrollTop = Number(top ?? 0); });
+    Object.defineProperties(viewport, {
+      clientHeight: { configurable: true, value: 200 },
+      scrollHeight: { configurable: true, get: () => 400 + answerHeight },
+      scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => { scrollTop = value; } },
+      scrollTo: { configurable: true, value: scrollTo },
+      getBoundingClientRect: { configurable: true, value: () => rect(0, 200) },
+    });
+    await waitFor(() => expect(container.querySelector('[data-slot="message-scroller"]')).not.toHaveClass('invisible'));
+
+    rerender(renderTurn('second', true, true));
+    expect(spacer()).not.toHaveClass('hidden');
+    await act(async () => { await Promise.resolve(); });
+
+    // Entering waiting or completing a short turn keeps the spacer so the top-aligned message does not jump back down.
+    rerender(renderTurn('second', false, true));
+    expect(spacer()).not.toHaveClass('hidden');
+    await act(async () => { await Promise.resolve(); });
+
+    // Scrolling up to read history while the turn later fills the viewport releases the obsolete spacer without moving scrollTop.
+    fireEvent.wheel(viewport, { deltaY: -80 });
+    scrollTop = 20;
+    fireEvent.scroll(viewport);
+    scrollTo.mockClear();
+
+    answerHeight = 240;
+    const items = container.querySelectorAll<HTMLElement>('[data-slot="message-scroller-item"]');
+    items.forEach((item, index) => {
+      const top = index === 2 ? 200 : index === 3 ? 260 : index * 100;
+      const height = index === 3 ? answerHeight : 60;
+      item.getBoundingClientRect = () => rect(top - scrollTop, height);
+    });
+    rerender(renderTurn('second', true, true));
+
+    await waitFor(() => expect(spacer()).toHaveClass('hidden'));
+    expect(scrollTop).toBe(20);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
 });

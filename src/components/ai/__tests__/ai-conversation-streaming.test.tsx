@@ -35,7 +35,7 @@ it('preserves the outgoing bubble on receipt and leaves committed history unanim
   expect(history.container.querySelector('.ai-message-bubble-user')).not.toHaveClass('ai-user-bubble-enter');
 });
 
-it('keeps questions out of top-anchor mode when steering or a new question arrives', async () => {
+it('keeps the turn anchor when recorded steering arrives and advances it for the next question', async () => {
   await initI18n('en-US');
   const { events } = inboxTimelineEvidence;
   const correction = events.findIndex(event => event.type === 'user/message' && event.data.message.messageId === 'correction');
@@ -43,11 +43,11 @@ it('keeps questions out of top-anchor mode when steering or a new question arriv
     nodes={projectAgentChatNodes(events.slice(0, correction))} status="running" throughSeq={null} />);
   const anchors = () => [...container.querySelectorAll<HTMLElement>('[data-scroll-anchor="true"]')]
     .map(element => element.dataset.messageId);
-  expect(anchors()).toEqual([]);
+  expect(anchors()).toEqual(['user:initial']);
   rerender(<AiConversation nodes={projectAgentChatNodes(events.slice(0, correction + 1))} status="running" throughSeq={null} />);
-  expect(anchors()).toEqual([]);
+  expect(anchors()).toEqual(['user:initial']);
   rerender(<AiConversation nodes={projectAgentChatNodes(events)} status="running" throughSeq={null} />);
-  expect(anchors()).toEqual([]);
+  expect(anchors()).toEqual(['user:new-turn-step']);
 });
 
 it('keeps processing through recorded output until the runtime settles, preserving the completed footer', async () => {
@@ -66,7 +66,7 @@ it('keeps processing through recorded output until the runtime settles, preservi
   expect(container.querySelector('[data-ai-running-indicator] [data-slot="spinner"]')).toBeInTheDocument();
   expect(container.querySelector('.ai-assistant-actions')).toBeNull();
   expect(container.querySelector('[data-ai-node-kind="turnTail"]')).toBeNull();
-  expect(container.querySelector('[data-message-scroller-spacer]')).toHaveClass('hidden');
+  expect(container.querySelector('[data-message-scroller-spacer]')).not.toHaveClass('hidden');
 
   const nodes = at(end + 1);
   rerender(<AiConversation nodes={nodes} status="running" throughSeq={events[end].seq} />);
@@ -75,7 +75,7 @@ it('keeps processing through recorded output until the runtime settles, preservi
   // A committed turn boundary can arrive before the session's running status settles.
   expect(container.querySelectorAll('[data-ai-running-indicator]')).toHaveLength(1);
   expect(container.querySelector('[data-slot="message-scroller-button"] .ai-scroll-loading')).toBeNull();
-  expect(container.querySelector('[data-message-scroller-spacer]')).toHaveClass('hidden');
+  expect(container.querySelector('[data-message-scroller-spacer]')).not.toHaveClass('hidden');
   rerender(<AiConversation nodes={nodes} status="idle" throughSeq={events[end].seq} />);
   expect(container.querySelector('[data-ai-node-kind="turnTail"]')).toBe(footer);
   expect(container.querySelector('[data-ai-running-indicator]')).toBeNull();
@@ -84,7 +84,7 @@ it('keeps processing through recorded output until the runtime settles, preservi
   expect(container.querySelectorAll('[data-ai-running-indicator]')).toHaveLength(1);
   expect(container.querySelector('[data-ai-running-indicator]')).toHaveTextContent('Processing');
   expect(container.querySelector('[data-slot="message-scroller-button"] .ai-scroll-loading')).toBeInTheDocument();
-  expect(container.querySelector('[data-message-scroller-spacer]')).toHaveClass('hidden');
+  expect(container.querySelector('[data-message-scroller-spacer]')).not.toHaveClass('hidden');
   rerender(<AiConversation nodes={nodes} status="completed" throughSeq={events[end].seq} />);
   expect(container.querySelector('[data-ai-processing]')).toBeNull();
   expect(container.querySelector('[data-ai-node-kind="turnTail"]')).toBe(footer);
@@ -226,4 +226,74 @@ it.each([['en-US', 'Processing'], ['zh-CN', '处理中']] as const)('keeps the p
   rerender(<AiConversation nodes={projectAgentChatNodes(events)}
     status="running" throughSeq={events[events.length - 1].seq} />);
   expect(container.querySelector('[data-ai-thinking-indicator]')).toBeNull();
+});
+
+it('opens completed history without top-anchoring and anchors newly submitted turns without trimming multi-row leading processes', async () => {
+  await initI18n('en-US');
+  const baseNodes = projectAgentChatNodes(skillsCapture as unknown as AgentSessionEvent[]);
+  const processTemplate = baseNodes.find((node) => node.kind === 'turnProcess' && node.children.length >= 2);
+  const userTemplate = baseNodes.find((node) => node.kind === 'userMessage');
+  if (!processTemplate || processTemplate.kind !== 'turnProcess' || !userTemplate || userTemplate.kind !== 'userMessage') {
+    throw new Error('Recorded fixture must contain a user message and multi-child turn process');
+  }
+
+  // Build an 80-node completed conversation starting with a multi-child turnProcess.
+  const historyNodes = [
+    { ...processTemplate, key: 'turn-process:leading', turnId: 'turn-leading' },
+    ...Array.from({ length: 79 }, (_, index) => ({
+      ...userTemplate,
+      key: `user:hist-${index}`,
+      messageId: `hist-${index}`,
+      clientSubmissionId: undefined,
+      turnId: `turn-hist-${index}`,
+      content: `Historical message ${index}`,
+      delivery: 'committed' as const,
+    })),
+  ];
+
+  const { container, rerender } = render(
+    <AiConversation nodes={historyNodes} status="completed" throughSeq={80} />,
+  );
+  // Opening a completed historical session starts unanchored at the bottom.
+  expect(container.querySelectorAll('[data-scroll-anchor="true"]')).toHaveLength(0);
+  expect(container.querySelector('[data-message-scroller-spacer]')).toHaveClass('hidden');
+  const initialRowCount = container.querySelectorAll('[data-slot="message-scroller-item"]').length;
+
+  const submitted = withOptimisticConversationNodes(historyNodes, [{
+    clientOperationId: 'fresh-question',
+    sessionId: userTemplate.sessionId,
+    scopeKey: 'scroll-window',
+    expectedNextSeq: 81,
+    delivery: 'pending',
+    mode: 'nextTurn',
+    startsTurn: true,
+    content: 'Show me the latest system logs',
+    createdAtUnixMs: Date.now(),
+  }], 'scroll-window', userTemplate.sessionId);
+
+  rerender(<AiConversation nodes={submitted} status="running" throughSeq={80} />);
+  const nextRowCount = container.querySelectorAll('[data-slot="message-scroller-item"]').length;
+  // Must not drop the leading multi-row process on the submit commit, so the scroller sees an append.
+  expect(nextRowCount).toBeGreaterThan(initialRowCount);
+  const anchored = [...container.querySelectorAll<HTMLElement>('[data-scroll-anchor="true"]')];
+  expect(anchored.map((item) => item.dataset.messageId)).toEqual(['user:fresh-question']);
+  expect(container.querySelector('[data-message-scroller-spacer]')).not.toHaveClass('hidden');
+
+  // Completing a short turn keeps the anchor and spacer so the new message does not snap back down.
+  const committed = [
+    ...historyNodes,
+    {
+      ...userTemplate,
+      key: 'user:fresh-question',
+      messageId: 'fresh-question',
+      clientSubmissionId: 'fresh-question',
+      turnId: 'turn-fresh',
+      content: 'Show me the latest system logs',
+      delivery: 'committed' as const,
+    },
+  ];
+  rerender(<AiConversation nodes={committed} status="completed" throughSeq={81} />);
+  expect([...container.querySelectorAll<HTMLElement>('[data-scroll-anchor="true"]')].map((item) => item.dataset.messageId))
+    .toEqual(['user:fresh-question']);
+  expect(container.querySelector('[data-message-scroller-spacer]')).not.toHaveClass('hidden');
 });

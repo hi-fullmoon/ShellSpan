@@ -281,14 +281,6 @@ export const AiConversation = memo(function AiConversation({
       }),
     [projectedNodes, status],
   );
-  const { nodes, startIndex, saveAnchor, revealOlder, resumeFollowing } = useConversationHistory(
-    allNodes,
-    HISTORY_PAGE_SIZE,
-    initialAnchor,
-    onAnchorChange,
-    onLoadOlder,
-  );
-  const rows = useMemo(() => conversationRows(nodes), [nodes]);
   const running = status === 'running' || status === 'waiting';
   const submitting = allNodes.some(node => node.kind === 'userMessage'
     && (node.delivery === 'pending' || node.delivery === 'confirming' || node.delivery === 'unconfirmed'));
@@ -300,6 +292,8 @@ export const AiConversation = memo(function AiConversation({
       break;
     }
   }
+  const latestTurnNode = latestTurnIndex >= 0 ? allNodes[latestTurnIndex] : undefined;
+  const latestTurnKey = latestTurnNode ? conversationItemId(latestTurnNode) : undefined;
   let latestUserIndex = -1;
   for (let index = allNodes.length - 1; index >= 0; index -= 1) {
     const node = allNodes[index];
@@ -318,6 +312,28 @@ export const AiConversation = memo(function AiConversation({
         (node.kind === 'assistantMessage' && node.blocks.some((block) => block.type === 'text' && block.text.length > 0)),
     );
   const latestProcess = [...allNodes.slice(latestUserIndex + 1)].reverse().find((node) => node.kind === 'turnProcess');
+  const generating = pending || submitting || (status === 'running' && !latestProcess?.hasEndBoundary);
+  // Top-align only active or newly submitted turns; opening a completed
+  // historical conversation still starts at the bottom unless restoring an anchor.
+  const [anchorState, setAnchorState] = useState<{ latestTurnKey?: string; activeAnchorKey?: string }>(() => ({
+    latestTurnKey,
+    activeAnchorKey: generating ? latestTurnKey : undefined,
+  }));
+  const activeAnchorKey = anchorState.latestTurnKey !== latestTurnKey
+    ? (generating ? latestTurnKey : undefined)
+    : anchorState.activeAnchorKey;
+  if (anchorState.latestTurnKey !== latestTurnKey || anchorState.activeAnchorKey !== activeAnchorKey) {
+    setAnchorState({ latestTurnKey, activeAnchorKey });
+  }
+  const { nodes, startIndex, saveAnchor, revealOlder, resumeFollowing } = useConversationHistory(
+    allNodes,
+    HISTORY_PAGE_SIZE,
+    initialAnchor,
+    onAnchorChange,
+    onLoadOlder,
+    activeAnchorKey,
+  );
+  const rows = useMemo(() => conversationRows(nodes), [nodes]);
   const footerTurns = new Set(
     allNodes.flatMap((node) => (node.kind === 'turnProcess' && node.hasStartBoundary ? [`${node.sessionId}:${node.turnId}`] : [])),
   );
@@ -394,8 +410,8 @@ export const AiConversation = memo(function AiConversation({
       className="min-h-0 flex-1"
       contentClassName="ai-conversation-content mx-auto min-w-0 w-[min(calc(100%-var(--ai-shell-clearance)-var(--ai-transcript-extra-inset)-var(--ai-shell-clearance)-var(--ai-transcript-extra-inset)),var(--ai-chat-content-max-width))] gap-0 px-0 pt-5 pb-7"
       followKey={activeFollowKey}
-      scrollToBottomKeys={latestTurnIndex >= 0 ? [conversationItemId(allNodes[latestTurnIndex])] : []}
-      generating={pending || submitting || (status === 'running' && !latestProcess?.hasEndBoundary)}
+      turnAnchorKey={activeAnchorKey}
+      generating={generating}
       ariaLabel={t('ai.conversation')}
       initialAnchor={initialAnchor}
       onAnchorChange={saveAnchor}
@@ -423,6 +439,7 @@ export const AiConversation = memo(function AiConversation({
           processPanelIds={node.kind === 'turnProcess'
             ? (processChildKeys ?? []).map(key => `${panelPrefix}:${key}`).join(' ') : undefined}
           deferMessageActions={node.kind === 'assistantMessage' && (running || pending) && footerTurns.has(`${node.sessionId}:${node.turnId}`)}
+          scrollAnchor={activeAnchorKey !== undefined && node === latestTurnNode}
           scrollItemId={conversationItemId(node)}
           scrollItemClassName={cn(
             'ai-conversation-row-slot flex flex-col gap-4',

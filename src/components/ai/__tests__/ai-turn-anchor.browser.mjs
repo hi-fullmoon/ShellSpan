@@ -28,6 +28,10 @@ try {
         await page.waitForFunction(() => Boolean(window.renderExistingComposer));
         await page.evaluate(() => window.renderExistingComposer());
         await page.locator('[data-slot="message-scroller"]:not(.invisible)').waitFor();
+        assert.equal(await page.locator('[data-scroll-anchor="true"]').count(), 0,
+          'Opening a completed historical conversation must not top-anchor its last turn');
+        assert.equal(await page.locator('[data-message-scroller-spacer]').evaluate(element => getComputedStyle(element).display), 'none',
+          'Opening a completed historical conversation must not reserve trailing space');
         assert.ok(await page.locator('.ai-message-bubble-user').evaluateAll(elements =>
           elements.every(element => getComputedStyle(element).animationName === 'none')),
         'Committed history must not replay the send animation');
@@ -69,27 +73,30 @@ try {
           'A newly submitted bubble must fade in');
         assert.equal(frames.at(-1).bubbleOpacity, 1);
         assert.ok(frames.every(frame => frame.visibility === 'visible' && frame.opacity === '1'
-          && frame.anchors === 0 && frame.top >= -1 && frame.top <= frame.end + 1),
+          && frame.anchors === 1 && frame.top >= -1 && frame.top <= frame.end + 1),
         `Submission must remain visible and inside its real scroll range: ${JSON.stringify(frames)}`);
         assert.ok(frames.every((frame, index) => index === 0
           || Math.abs(frame.end - frames[index - 1].end) > 1 || frame.top >= frames[index - 1].top - 1),
         `Submission must not reverse direction after its layout settles: ${JSON.stringify(frames)}`);
         await page.waitForFunction(() => {
           const viewport = document.querySelector('[data-message-scroller-viewport]');
+          const anchor = document.querySelector('[data-scroll-anchor="true"]');
+          if (!viewport || !anchor) return false;
+          const inset = Number.parseFloat(getComputedStyle(anchor.parentElement).paddingBlockStart) || 0;
           return document.querySelector('[contenteditable]').textContent === ''
-            && viewport.parentElement.dataset.following === 'true'
-            && Math.abs(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop) <= 2;
+            && viewport.parentElement.dataset.scrollMode === 'anchored'
+            && Math.abs(anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top - inset) < 2;
         });
-        assert.equal(await page.locator('[data-scroll-anchor="true"]').count(), 0,
-          'Submitting a question must not top-align it');
-        assert.equal(await page.locator('[data-message-scroller-spacer]').evaluate(element => getComputedStyle(element).display), 'none');
+        assert.equal(await page.locator('[data-scroll-anchor="true"]').count(), 1,
+          'Submitting a question must top-align it');
+        assert.equal(await page.locator('[data-message-scroller-spacer]').evaluate(element => element.hidden), false);
         assert.equal(await page.locator('[data-slot="message-scroller-content"]').evaluate(element => element.style.minHeight), '');
         await viewport.hover();
         const tail = await viewport.evaluate(element => element.scrollTop);
         await page.mouse.wheel(0, 400);
         await page.waitForTimeout(200);
         assert.ok(Math.abs(await viewport.evaluate(element => element.scrollTop) - tail) < 2,
-          'The bottom must not expose additional empty scroll range');
+          'The bottom must not scroll past the anchored turn viewport');
         if (width === 900) {
           await page.reload();
           await page.waitForFunction(() => Boolean(window.recordedUserIndices));
@@ -108,15 +115,22 @@ try {
             const sameOpacity = getComputedStyle(bubble).opacity === opacity;
             if (animation) animation.finish();
             window.renderRecordedEvents(index + 1, 'completed');
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const viewport = document.querySelector('[data-message-scroller-viewport]');
+            const anchor = document.querySelector('[data-scroll-anchor="true"]');
+            const inset = anchor ? (Number.parseFloat(getComputedStyle(anchor.parentElement).paddingBlockStart) || 0) : 0;
+            const stayedAtTop = Boolean(anchor && viewport
+              && Math.abs(anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top - inset) < 2);
             return { sameBubble, sameAnimation, sameOpacity, settledOpacity: getComputedStyle(bubble).opacity,
-              active: bubble.getAnimations().length };
+              active: bubble.getAnimations().length, stayedAtTop };
           });
           assert.deepEqual(receipt, { sameBubble: true, sameAnimation: true, sameOpacity: true,
-            settledOpacity: '1', active: 0 }, 'A real recorded receipt must preserve the bubble and animation timeline');
+            settledOpacity: '1', active: 0, stayedAtTop: true },
+          'A real recorded receipt must preserve the bubble, animation timeline, and top-aligned position on short completion');
         }
         await page.close();
       }
     } finally { await browser.close(); }
   }
-  console.log('New questions resume bottom following without top anchors or reserved space in Chromium and WebKit at 360px and 900px');
+  console.log('New questions align at the top with reserved space in Chromium and WebKit at 360px and 900px');
 } finally { await server.close(); }

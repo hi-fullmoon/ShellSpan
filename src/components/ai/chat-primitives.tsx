@@ -138,26 +138,32 @@ export const MessageScroller: React.FC<MessageScrollerProps> = (props) => {
   // Following the latest output is navigation state too. Restoring it through
   // scrollToMessage would leave the primitive in its detached jump mode.
   const readingAnchor = restoreToEnd ? undefined : openingAnchor.current;
+  const openingScrollPosition = useRef<'start' | 'end' | 'last-anchor'>(
+    readingAnchor ? 'start' : props.turnAnchorKey && !restoreToEnd ? 'last-anchor' : 'end',
+  );
   const [navigation, setNavigation] = useState<{ turnKey?: string; mode: ConversationScrollMode }>(() => ({
     turnKey: props.turnAnchorKey,
     mode: restoreToEnd || (readingAnchor?.atBottom !== false && !props.turnAnchorKey)
       ? 'following' : readingAnchor ? 'reading' : 'anchored',
   }));
+  const scrollMode: ConversationScrollMode = navigation.turnKey !== props.turnAnchorKey
+    ? (props.turnAnchorKey ? 'anchored' : 'following')
+    : navigation.mode;
   if (navigation.turnKey !== props.turnAnchorKey) {
-    setNavigation({ turnKey: props.turnAnchorKey, mode: 'anchored' });
+    setNavigation({ turnKey: props.turnAnchorKey, mode: scrollMode });
   }
   const updateScrollMode = useCallback((mode: ConversationScrollMode) => {
     setNavigation(current => current.mode === mode ? current : { ...current, mode });
   }, []);
   return (
     <MessageScrollerProvider
-      autoScroll={navigation.mode === 'following'}
-      defaultScrollPosition={readingAnchor ? 'start' : props.turnAnchorKey && !restoreToEnd ? 'last-anchor' : 'end'}
+      autoScroll={scrollMode === 'following'}
+      defaultScrollPosition={openingScrollPosition.current}
       scrollEdgeThreshold={SCROLL_EDGE_THRESHOLD}
       scrollPreviousItemPeek={0}
     >
       <ConversationScroller {...props} initialAnchor={readingAnchor} restoreToEnd={restoreToEnd}
-        scrollMode={navigation.mode} onScrollModeChange={updateScrollMode} />
+        scrollMode={scrollMode} onScrollModeChange={updateScrollMode} />
     </MessageScrollerProvider>
   );
 };
@@ -186,6 +192,12 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
   // event must not turn that reading position into live-tail follow mode.
   const suppressProgrammaticFollowRef = useRef(initialAnchor?.atBottom === false);
   const following = scrollMode === 'following';
+  const activeTurnRef = useRef({ key: turnAnchorKey, generated: generating });
+  if (activeTurnRef.current.key !== turnAnchorKey) {
+    activeTurnRef.current = { key: turnAnchorKey, generated: generating };
+  } else if (generating) {
+    activeTurnRef.current.generated = true;
+  }
   // Once the turn reaches its live edge, its top-alignment space is no longer
   // scrollable content. Pausing to read must not introduce that space again.
   const [releasedSpacer, setReleasedSpacer] = useState({ key: turnAnchorKey, released: following });
@@ -194,16 +206,12 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
       setReleasedSpacer({ key: turnAnchorKey, released: true });
     }
   }, [following, releasedSpacer, turnAnchorKey]);
-  const needsTurnSpacer = generating && !following
+  const needsTurnSpacer = activeTurnRef.current.generated && !following
     && !(releasedSpacer.key === turnAnchorKey && releasedSpacer.released);
+  const needsTurnSpacerRef = useRef(needsTurnSpacer);
+  needsTurnSpacerRef.current = needsTurnSpacer;
   const modeRef = useRef(scrollMode);
   modeRef.current = scrollMode;
-  const activeTurnRef = useRef({ key: turnAnchorKey, generated: generating });
-  if (activeTurnRef.current.key !== turnAnchorKey) {
-    activeTurnRef.current = { key: turnAnchorKey, generated: generating };
-  } else if (generating) {
-    activeTurnRef.current.generated = true;
-  }
   const followIntentRef = useRef(following);
   followIntentRef.current = following;
   const setScrollMode = useCallback((mode: ConversationScrollMode) => {
@@ -252,7 +260,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
   const followFilledTurn = useCallback(() => {
     const viewport = viewportRef.current;
     const content = contentRef.current;
-    if (modeRef.current !== 'anchored' || !activeTurnRef.current.generated || !positionReady || !viewport || !content) return;
+    if (modeRef.current === 'following' || !activeTurnRef.current.generated || !positionReady || !viewport || !content) return;
     const anchor = content.querySelector<HTMLElement>('[data-scroll-anchor="true"]');
     const last = lastVisibleMessageItem(content);
     if (!anchor || !last) return;
@@ -260,6 +268,12 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
     const turnHeight = last.getBoundingClientRect().bottom - anchor.getBoundingClientRect().top
       + (Number.parseFloat(style.paddingBlockStart) || 0) + (Number.parseFloat(style.paddingBlockEnd) || 0);
     if (turnHeight < viewport.clientHeight - 1) return;
+    if (modeRef.current === 'reading') {
+      if (needsTurnSpacerRef.current) {
+        setReleasedSpacer({ key: activeTurnRef.current.key, released: true });
+      }
+      return;
+    }
     suppressProgrammaticFollowRef.current = false;
     setScrollMode('following');
     scrollToEnd({ behavior: 'instant' });
@@ -314,7 +328,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
       }
       hiddenScrollTopRef.current = viewport.scrollTop;
       updateBottomVisibility();
-      if (modeRef.current !== 'anchored' || fillFrame !== null) return;
+      if ((modeRef.current !== 'anchored' && !needsTurnSpacerRef.current) || fillFrame !== null) return;
       fillFrame = requestAnimationFrame(() => { fillFrame = null; followFilledTurn(); });
     });
     observer.observe(viewport);
@@ -492,7 +506,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
       const spacer = contentRef.current?.querySelector<HTMLElement>('[data-message-scroller-spacer]');
       // Resume only after native downward movement arrives at the actual end.
       // A resize, near-bottom threshold or turn spacer cannot opt into tailing.
-      if (Math.abs(distanceToBottom(viewport)) <= 1 && (!generating || !spacer || spacer.hidden || getComputedStyle(spacer).display === 'none')) {
+      if (Math.abs(distanceToBottom(viewport)) <= 1 && (!spacer || spacer.hidden || getComputedStyle(spacer).display === 'none')) {
         wheelScrollStartRef.current = null;
         suppressProgrammaticFollowRef.current = false;
         setFollowIntent(true);
@@ -743,7 +757,7 @@ const ConversationScroller: React.FC<ConversationScrollerProps> = ({
               }
               suppressProgrammaticFollowRef.current = false;
               const spacer = contentRef.current?.querySelector<HTMLElement>('[data-message-scroller-spacer]');
-              resumeFollowOnScrollRef.current = !generating || !spacer || Boolean(spacer.hidden) || getComputedStyle(spacer).display === 'none';
+              resumeFollowOnScrollRef.current = !spacer || Boolean(spacer.hidden) || getComputedStyle(spacer).display === 'none';
               if (event.key === 'End' || (viewport && isNearBottom(viewport) && resumeFollowOnScrollRef.current)) {
                 setFollowIntent(true);
                 resumeFollowOnScrollRef.current = false;

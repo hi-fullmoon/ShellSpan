@@ -76,10 +76,7 @@ try {
               failures.push({ index, mode, reason: 'New questions must not inherit the previous reading pause' });
             }
             const spacer = content.querySelector('[data-message-scroller-spacer]');
-            if ((content.querySelector('[data-scroll-anchor="true"]') || getComputedStyle(spacer).display !== 'none') && failures.length < 4) {
-              failures.push({ index, mode, reason: 'Questions must not create top anchors or reserved space' });
-            }
-            if (height >= viewport.clientHeight && (mode !== 'following' || gap > 8) && failures.length < 4) {
+            if (height >= viewport.clientHeight && (mode !== 'following' || gap > 8 || getComputedStyle(spacer).display !== 'none') && failures.length < 4) {
               failures.push({ index, mode, height, viewport: viewport.clientHeight, top: viewport.scrollTop, gap });
             }
           }

@@ -1471,7 +1471,7 @@ describe('AiWorkspaceRoot conversation structure', () => {
     expect(container.querySelector('[data-ai-node-key="test:additional-flow-node"]')).toBeInTheDocument();
   });
 
-  it('keeps a new user message unanchored and preserves its row on commit', async () => {
+  it('anchors a new user message and preserves its row on commit', async () => {
     const view = agentView('running');
     const previousUser = view.nodes.find((node) => node.kind === 'userMessage');
     if (!previousUser) throw new Error('Agent fixture has no user message');
@@ -1503,16 +1503,16 @@ describe('AiWorkspaceRoot conversation structure', () => {
     rerender(<AiWorkspaceRoot view={{ ...view, nodes: [...view.nodes, nextUser] }} scope="terminal" />);
     const optimisticItem = container.querySelector(`[data-ai-node-key="${nextUser.key}"]`)
       ?.closest('[data-slot="message-scroller-item"]');
-    expect(optimisticItem).toHaveAttribute('data-scroll-anchor', 'false');
+    expect(optimisticItem).toHaveAttribute('data-scroll-anchor', 'true');
     expect(optimisticItem).toHaveAttribute('data-message-id', 'user:next-submission');
-    expect(container.querySelectorAll('[data-scroll-anchor="true"]')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-scroll-anchor="true"]')).toHaveLength(1);
 
     const committedUser = { ...nextUser, key: 'user:next-submission', clientSubmissionId: undefined, delivery: 'committed' as const };
     rerender(<AiWorkspaceRoot view={{ ...view, nodes: [...view.nodes, committedUser] }} scope="terminal" />);
     const committedItem = container.querySelector(`[data-ai-node-key="${committedUser.key}"]`)
       ?.closest('[data-slot="message-scroller-item"]');
     expect(committedItem).toBe(optimisticItem);
-    expect(committedItem).toHaveAttribute('data-scroll-anchor', 'false');
+    expect(committedItem).toHaveAttribute('data-scroll-anchor', 'true');
     expect(committedItem).toHaveAttribute('data-message-id', 'user:next-submission');
   });
 

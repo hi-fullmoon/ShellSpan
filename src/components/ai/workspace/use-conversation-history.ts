@@ -9,6 +9,7 @@ export function useConversationHistory(
   initialAnchor?: AiScrollAnchor,
   onAnchorChange?: (anchor: AiScrollAnchor) => void,
   onLoadOlder?: () => void,
+  turnAnchorKey?: string,
 ) {
   const [history, setHistory] = useState(() => {
     const start = initialConversationHistoryIndex(allNodes, pageSize, initialAnchor);
@@ -16,15 +17,23 @@ export function useConversationHistory(
       firstKey: start > 0 ? allNodes[start].key : null,
       following: !initialAnchor || initialAnchor.atBottom === true,
       expanded: false,
+      turnAnchorKey,
     };
   });
+  const turnChanged = history.turnAnchorKey !== turnAnchorKey;
+  // Do not trim leading history on the same commit that appends a new turn anchor:
+  // dropping a multi-row turnProcess could shrink the rendered row count and skip
+  // the scroller primitive's append-based top alignment.
+  const effectiveFollowing = turnChanged && turnAnchorKey !== undefined ? false : history.following;
   const startIndex = advancingConversationHistoryIndex(
-    allNodes, history.firstKey, pageSize, history.following && !history.expanded,
+    allNodes, history.firstKey, pageSize, effectiveFollowing && !history.expanded,
   );
   const firstKey = startIndex > 0 ? allNodes[startIndex].key : null;
   // Persist the derived boundary before rows commit. Detaching must not remount
   // the prefix just removed by a live append.
-  if (history.firstKey !== firstKey) setHistory({ ...history, firstKey });
+  if (history.firstKey !== firstKey || history.following !== effectiveFollowing || history.turnAnchorKey !== turnAnchorKey) {
+    setHistory({ ...history, firstKey, following: effectiveFollowing, turnAnchorKey });
+  }
   const saveAnchor = useCallback((anchor: AiScrollAnchor) => {
     const following = anchor.atBottom === true;
     setHistory((current) => {
