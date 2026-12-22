@@ -628,13 +628,7 @@ export function FocusTerminalHeader({
                 size="icon-xs"
                 data-slot="focus-right-tab-add"
                 aria-label={t('focus.rightPane.addTab')}
-                aria-pressed={rightPaneTab === 'launcher'}
-                className={cn(
-                  'size-7 shrink-0 [&_svg]:size-3.5',
-                  rightPaneTab === 'launcher'
-                    ? 'bg-app-tab-active text-app-tab-accent hover:bg-app-tab-active hover:text-app-tab-accent'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
+                className="shrink-0 text-muted-foreground hover:text-foreground"
                 onClick={openLauncherTab}
               />
             )}

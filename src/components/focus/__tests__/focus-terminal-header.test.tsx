@@ -86,7 +86,7 @@ describe('FocusTerminalHeader', () => {
     expect(prodTabItem).toHaveClass('bg-app-tab-active', 'text-app-tab-accent');
     expect(zshTabItem).toHaveClass('text-muted-foreground');
     expect(zshTabItem).not.toHaveClass('bg-app-tab-active');
-    expect(addButton).toHaveClass('size-7', '[&_svg]:size-3.5', 'text-muted-foreground', 'hover:text-foreground');
+    expect(addButton).toHaveClass('size-6', '[&_svg]:size-3', 'text-muted-foreground', 'hover:text-foreground');
     expect(document.querySelector('[data-slot="focus-controls"]')).toHaveClass('gap-1');
     expect(screen.queryByText('Agent 目标')).toBeNull();
     expect(screen.queryByRole('button', { name: '设为 Agent 目标' })).toBeNull();
@@ -240,9 +240,11 @@ describe('FocusTerminalHeader', () => {
     expect(addButton).toHaveClass('text-muted-foreground');
     fireEvent.click(addButton);
     expect(useFocusStore.getState().rightPaneTab).toBe('launcher');
-    expect(addButton).toHaveClass('bg-app-tab-active', 'text-app-tab-accent');
+    expect(addButton).toHaveClass('text-muted-foreground', 'hover:text-foreground');
+    expect(addButton).not.toHaveClass('bg-app-tab-active');
     const launcherTab = screen.getByRole('tab', { name: t('focus.rightPane.launcherTab') });
     expect(launcherTab).toHaveAttribute('aria-selected', 'true');
+    expect(launcherTab.closest('[data-slot="focus-right-tab-item"]')).toHaveClass('bg-app-tab-active', 'text-app-tab-accent');
 
     // Maximize button expands right pane and updates label/pressed state.
     const maxButton = screen.getByRole('button', { name: t('focus.maximizeRightPane') });
