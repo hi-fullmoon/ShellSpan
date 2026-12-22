@@ -1139,7 +1139,7 @@ export function ConnectionSandboxDialog({
                           <div className="flex flex-wrap items-center gap-2">
                             <Button
                               type="button"
-                              variant="outline"
+                              variant="soft"
                               size="xs"
                               disabled={!ready}
                               data-testid="connection-sandbox-switch-lightweight-root"
@@ -1149,7 +1149,7 @@ export function ConnectionSandboxDialog({
                             </Button>
                             <Button
                               type="button"
-                              variant="outline"
+                              variant="soft"
                               size="xs"
                               disabled={!ready}
                               data-testid="connection-sandbox-switch-guarded-root"

@@ -74,11 +74,11 @@ describe('Button', () => {
     expect(screen.getByRole('button', { name: 'Export selected' })).toHaveClass('gap-1');
   });
 
-  it('keeps the outline and interaction feedback on transparent outline actions', () => {
+  it('keeps the outline, explicit foreground text, and interaction feedback on transparent outline actions', () => {
     render(<Button variant="outline">Refresh</Button>);
 
     const button = screen.getByRole('button', { name: 'Refresh' });
-    expect(button).toHaveClass('border', 'border-input', 'bg-transparent', 'hover:bg-accent');
+    expect(button).toHaveClass('border', 'border-input', 'bg-transparent', 'text-foreground', 'hover:bg-accent');
     expect(button).not.toHaveClass('bg-background');
   });
 

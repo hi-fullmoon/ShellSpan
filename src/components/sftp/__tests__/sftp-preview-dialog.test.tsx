@@ -381,7 +381,7 @@ describe('SftpPreviewDialog', () => {
     expect(openExternallyButton.querySelector('svg')).toBeNull();
     expect(saveAsButton.querySelector('svg')).toBeNull();
     expect(openExternallyButton).toHaveAttribute('data-variant', 'default');
-    expect(saveAsButton).toHaveAttribute('data-variant', 'outline');
+    expect(saveAsButton).toHaveAttribute('data-variant', 'soft');
     fireEvent.click(openExternallyButton);
     expect(openFile).toHaveBeenCalledWith({ path: '/srv/large.mp4', name: 'large.mp4', size: 20 * 1024 * 1024 });
     fireEvent.click(saveAsButton);

@@ -552,7 +552,7 @@ export function FocusFileExplorer({
           ) : rootError ? (
             <div className="flex flex-col items-start gap-2 px-2 py-3 text-xs text-muted-foreground">
               <span className="break-words">{rootError}</span>
-              <Button type="button" variant="outline" size="sm" onClick={handleRefresh}>
+              <Button type="button" variant="soft" size="sm" onClick={handleRefresh}>
                 {t('focus.filePreview.retry')}
               </Button>
             </div>

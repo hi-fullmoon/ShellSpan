@@ -29,6 +29,18 @@ describe('PanelEmptyState', () => {
       'text-muted-foreground',
     );
   });
+
+  it('resets action container text color so actions never inherit muted description styling', () => {
+    const { container } = render(
+      <EmptyState
+        title="Unavailable"
+        description="Preview unavailable"
+        action={<button type="button">Open externally</button>}
+      />,
+    );
+
+    expect(container.querySelector('[data-slot="empty-state-action"]')).toHaveClass('text-foreground');
+  });
 });
 
 describe('PanelLoadingState', () => {

@@ -25,7 +25,7 @@ export const EmptyState: React.FC<EmptyStateProps> = ({ title, description, icon
         )}>{title}</span>
       </div>
       {description && <span data-slot="empty-state-description" className="max-w-sm text-center text-xs leading-5 text-muted-foreground">{description}</span>}
-      {action && <div data-slot="empty-state-action">{action}</div>}
+      {action && <div data-slot="empty-state-action" className="text-foreground">{action}</div>}
     </div>
   );
 };

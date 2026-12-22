@@ -471,7 +471,7 @@ export function ConnectionSudoPolicyDialog({
             <Alert variant="destructiveSubtle">
               <AlertDescription className="flex flex-col gap-2">
                 {t('connection.sudo.loadFailed')}
-                <Button size="sm" variant="outline" className="self-start" onClick={() => setLoadVersion((value) => value + 1)}>
+                <Button size="sm" variant="soft" className="self-start" onClick={() => setLoadVersion((value) => value + 1)}>
                   {t('common.retry')}
                 </Button>
               </AlertDescription>
@@ -569,7 +569,7 @@ export function ConnectionSudoPolicyDialog({
                     <Button
                       type="button"
                       size="xs"
-                      variant="outline"
+                      variant="soft"
                       disabled={saving}
                       onClick={clearAllOperations}
                     >

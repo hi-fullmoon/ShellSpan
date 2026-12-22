@@ -20,6 +20,7 @@ const invokeReadLocalFileForEditMock = vi.fn();
 const invokeWriteLocalFileMock = vi.fn();
 const invokeStatLocalFileMock = vi.fn();
 const invokeListLocalDirectoryMock = vi.fn();
+const isTauriRuntimeMock = vi.fn(() => false);
 
 vi.mock('@/lib/ipc/tauri', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/lib/ipc/tauri')>();
@@ -29,7 +30,7 @@ vi.mock('@/lib/ipc/tauri', async (importOriginal) => {
     invokeWriteLocalFile: (...args: unknown[]) => invokeWriteLocalFileMock(...args),
     invokeStatLocalFile: (...args: unknown[]) => invokeStatLocalFileMock(...args),
     invokeListLocalDirectory: (...args: unknown[]) => invokeListLocalDirectoryMock(...args),
-    isTauriRuntime: () => false,
+    isTauriRuntime: () => isTauriRuntimeMock(),
   };
 });
 
@@ -64,6 +65,8 @@ afterEach(() => {
   invokeWriteLocalFileMock.mockReset();
   invokeStatLocalFileMock.mockReset();
   invokeListLocalDirectoryMock.mockReset();
+  isTauriRuntimeMock.mockReset();
+  isTauriRuntimeMock.mockReturnValue(false);
   useCodeEditorDocumentStore.getState().resetAll();
   useFocusStore.setState({
     enabled: false,
@@ -195,7 +198,9 @@ describe('FocusFilePreviewPanel', () => {
       }),
     );
 
-    fireEvent.click(screen.getByRole('button', { name: t('focus.filePreview.retry') }));
+    const retryButton = screen.getByRole('button', { name: t('focus.filePreview.retry') });
+    expect(retryButton).toHaveAttribute('data-variant', 'soft');
+    fireEvent.click(retryButton);
     await waitFor(() => {
       expect(screen.getByText('fixed')).toBeVisible();
     });
@@ -576,6 +581,7 @@ describe('FocusFilePreviewPanel', () => {
       expect(document.querySelector('[data-slot="code-editor-conflict-alert"]')).toBeInTheDocument();
     });
     expect(screen.getByText(t('editor.conflict.title'))).toBeVisible();
+    expect(screen.getByRole('button', { name: t('editor.conflict.reload') })).toHaveAttribute('data-variant', 'soft');
 
     // Overwrite forces save and clears conflict + dirty state.
     invokeWriteLocalFileMock.mockResolvedValueOnce({
@@ -721,5 +727,33 @@ describe('FocusFilePreviewPanel', () => {
     await waitFor(() => {
       expect(screen.getByText('1/1')).toBeVisible();
     });
+  });
+
+  it('uses a soft button for the binary notice open-external action instead of a muted outline button', async () => {
+    isTauriRuntimeMock.mockReturnValue(true);
+    invokeReadLocalFileForEditMock.mockResolvedValueOnce(editableFile({
+      path: '/repo/App.dll',
+      name: 'App.dll',
+      size: 1024,
+      content: '',
+      isText: false,
+      contentEncoding: 'base64',
+      editable: false,
+      readOnlyReason: 'binary',
+      sha256: null,
+    }));
+
+    render(
+      <TooltipProvider>
+        <FocusFilePreviewPanel path="/repo/App.dll" title="App.dll" workspaceRoot="/repo" />
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(t('focus.filePreview.binaryTitle'))).toBeVisible();
+    });
+    const openExternalButton = screen.getByRole('button', { name: t('focus.filePreview.openExternal') });
+    expect(openExternalButton).toHaveAttribute('data-variant', 'soft');
+    expect(openExternalButton).toHaveClass('text-foreground', 'rounded-lg', 'bg-foreground/[0.06]');
   });
 });

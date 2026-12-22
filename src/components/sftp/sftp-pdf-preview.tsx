@@ -556,7 +556,7 @@ export const SftpPdfPreview: React.FC<{
                 </p>
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="soft"
                   size="sm"
                   onClick={() => setPageLimit((current) => Math.min(state.pageCount, current + PDF_PAGE_BATCH_SIZE))}
                 >

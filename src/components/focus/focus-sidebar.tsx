@@ -1615,7 +1615,7 @@ export function FocusSidebar({
               {hasActiveStatusFilter && !normalizedQuery && (
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="soft"
                   size="sm"
                   onClick={() => setStatusFilter('all')}
                 >

@@ -588,7 +588,7 @@ export function FocusFilePreviewPanel({
   }, [content, descriptor]);
 
   const noticeActions = canOpenExternally ? (
-    <Button type="button" variant="outline" size="sm" onClick={handleOpenExternal}>
+    <Button type="button" variant="soft" size="sm" onClick={handleOpenExternal}>
       {t('focus.filePreview.openExternal')}
     </Button>
   ) : undefined;
@@ -954,11 +954,11 @@ export function FocusFilePreviewPanel({
             <AlertDescription className="flex flex-col gap-2">
               <span>{t('editor.conflict.description')}</span>
               <div className="flex flex-wrap items-center gap-2">
-                <Button type="button" variant="outline" size="sm" onClick={handleForceReload}>
+                <Button type="button" variant="soft" size="sm" onClick={handleForceReload}>
                   {t('editor.conflict.reload')}
                 </Button>
                 {matchedChangedFilePath && (
-                  <Button type="button" variant="outline" size="sm" onClick={handleViewChanges}>
+                  <Button type="button" variant="soft" size="sm" onClick={handleViewChanges}>
                     {t('editor.conflict.viewChanges')}
                   </Button>
                 )}
@@ -1009,7 +1009,7 @@ export function FocusFilePreviewPanel({
       title={t('focus.filePreview.errorTitle')}
       description={error}
       action={(
-        <Button type="button" variant="outline" size="sm" onClick={handleReload}>
+        <Button type="button" variant="soft" size="sm" onClick={handleReload}>
           {t('focus.filePreview.retry')}
         </Button>
       )}

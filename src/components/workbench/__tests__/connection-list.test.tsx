@@ -1384,7 +1384,7 @@ describe('ConnectionList', () => {
     expect(within(headerActions).queryByRole('button', { name: 'workbench.connections.syncSshConfig' })).not.toBeInTheDocument();
 
     const emptySyncButton = screen.getByRole('button', { name: 'workbench.connections.syncSshConfig' });
-    expect(emptySyncButton).toHaveAttribute('data-variant', 'outline');
+    expect(emptySyncButton).toHaveAttribute('data-variant', 'soft');
     expect(emptySyncButton).toHaveClass('h-8', 'gap-1');
     fireEvent.click(emptySyncButton);
     expect(onSyncSshConfig).toHaveBeenCalledTimes(1);

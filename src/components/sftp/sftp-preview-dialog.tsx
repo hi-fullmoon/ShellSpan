@@ -706,7 +706,7 @@ const PreviewRenderer: React.FC<PreviewRendererProps> = ({
               <span>{t('editor.conflict.description')}</span>
               <div className="flex flex-wrap items-center gap-2">
                 {onReloadEditFromDisk && (
-                  <Button type="button" variant="outline" size="sm" onClick={onReloadEditFromDisk}>
+                  <Button type="button" variant="soft" size="sm" onClick={onReloadEditFromDisk}>
                     {t('editor.conflict.reload')}
                   </Button>
                 )}
@@ -1214,7 +1214,7 @@ export const SftpPreviewDialog: React.FC<SftpPreviewDialogProps> = ({
       <Button type="button" variant="default" size="sm" onClick={() => void fileActions.open(displayTarget)}>
         {t('sftp.preview.openExternally')}
       </Button>
-      <Button type="button" variant="outline" size="sm" onClick={() => void fileActions.saveAs(displayTarget)}>
+      <Button type="button" variant="soft" size="sm" onClick={() => void fileActions.saveAs(displayTarget)}>
         {t('sftp.preview.saveAs')}
       </Button>
     </>

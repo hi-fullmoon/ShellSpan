@@ -431,7 +431,7 @@ export const ConnectionList: React.FC<ConnectionListProps> = ({
                 icon={<MonitorIcon className="size-5" />}
                 action={onSyncSshConfig ? (
                   <Button
-                    variant="outline"
+                    variant="soft"
                     size="sm"
                     onClick={onSyncSshConfig}
                     disabled={syncingSshConfig}

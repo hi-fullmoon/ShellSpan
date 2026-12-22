@@ -127,7 +127,7 @@ export function ConnectionAgentSecurityPanel({
             <Button
               type="button"
               size="xs"
-              variant="outline"
+              variant="soft"
               className="self-start"
               disabled={savingConnection}
               onClick={onSaveConnection}
@@ -187,7 +187,7 @@ export function ConnectionAgentSecurityPanel({
               <Button
                 type="button"
                 size="xs"
-                variant="outline"
+                variant="soft"
                 onClick={() => setReloadVersion((value) => value + 1)}
               >
                 {t('common.retry')}
@@ -272,7 +272,7 @@ export function ConnectionAgentSecurityPanel({
               <Button
                 type="button"
                 size="xs"
-                variant="outline"
+                variant="soft"
                 onClick={() => setReloadVersion((value) => value + 1)}
               >
                 {t('common.retry')}
