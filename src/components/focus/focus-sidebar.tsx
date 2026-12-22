@@ -504,7 +504,7 @@ function SortableProjectGroup({
           />
         )}
 
-        <div className="focus-sidebar-folder-actions flex shrink-0 items-center">
+        <div className="focus-sidebar-folder-actions flex shrink-0 items-center gap-0.5">
           <DropdownMenu>
             <Tooltip>
               <TooltipTrigger
@@ -1706,7 +1706,7 @@ export function FocusSidebar({
                               runningLabel={t('focus.sidebar.runningBadge', { count: projectGroups.general.runningCount })}
                             />
                           )}
-                          <div className="focus-sidebar-folder-actions flex shrink-0 items-center">
+                          <div className="focus-sidebar-folder-actions flex shrink-0 items-center gap-0.5">
                             <DropdownMenu>
                               <Tooltip>
                                 <TooltipTrigger
@@ -1937,7 +1937,7 @@ export function FocusSidebar({
                               <SquareTerminalIcon className={cn('size-3.5 shrink-0', iconTone)} aria-hidden="true" />
                               <span className="min-w-0 flex-1 truncate">{group.label}</span>
                               {isOffline && (
-                                <Badge variant="secondary" size="sm" className="shrink-0 text-muted-foreground">
+                                <Badge variant="secondary" size="sm" className="mr-0.5 shrink-0 text-muted-foreground">
                                   {t('focus.sidebar.offline')}
                                 </Badge>
                               )}
@@ -1957,7 +1957,7 @@ export function FocusSidebar({
                           )}
 
                           {group.terminalId ? (
-                            <div className="focus-sidebar-folder-actions flex shrink-0 items-center">
+                            <div className="focus-sidebar-folder-actions flex shrink-0 items-center gap-0.5">
                               <Tooltip>
                                 <TooltipTrigger
                                   render={(
@@ -1990,8 +1990,8 @@ export function FocusSidebar({
                             return (
                               <div
                                 className={cn(
-                                  'focus-sidebar-folder-actions flex shrink-0 items-center',
-                                  recovering && 'max-w-14 opacity-100',
+                                  'focus-sidebar-folder-actions flex shrink-0 items-center gap-0.5',
+                                  recovering && 'ml-1 max-w-14 opacity-100',
                                 )}
                               >
                                 <Tooltip>

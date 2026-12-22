@@ -1228,6 +1228,9 @@ describe('FocusSidebar', () => {
 
       const reopenLocalBtn = screen.getByRole('button', { name: t('focus.sidebar.reopenLocalTerminal') });
       expect(reopenLocalBtn).not.toHaveAttribute('title');
+      expect(reopenLocalBtn.parentElement).toHaveClass('focus-sidebar-folder-actions', 'gap-0.5');
+      const localOfflineGroup = reopenLocalBtn.closest('[data-slot="focus-terminal-group"]') as HTMLElement;
+      expect(within(localOfflineGroup).getByText(t('focus.sidebar.offline'))).toHaveClass('mr-0.5');
       await user.click(reopenLocalBtn);
       expect(openLocal).toHaveBeenCalledTimes(1);
       await waitFor(() => {

@@ -348,6 +348,39 @@ export interface CodeEditorProps {
   readonly className?: string;
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const FOLD_CHEVRON_OPEN_PATH = 'M6 9 12 15 18 9';
+const FOLD_CHEVRON_CLOSED_PATH = 'M9 6 15 12 9 18';
+
+function createFoldMarkerDOM(open: boolean): HTMLElement {
+  const marker = document.createElement('span');
+  marker.className = 'cm-fold-marker';
+  marker.dataset.slot = 'code-editor-fold-marker';
+  marker.dataset.state = open ? 'open' : 'closed';
+
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '12');
+  svg.setAttribute('height', '12');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', open ? FOLD_CHEVRON_OPEN_PATH : FOLD_CHEVRON_CLOSED_PATH);
+  svg.append(path);
+  marker.append(svg);
+
+  return marker;
+}
+
+const sharedFoldGutterExtension = foldGutter({
+  markerDOM: createFoldMarkerDOM,
+});
+
 function buildDynamicCompartmentExtensions(options: {
   readOnly: boolean;
   wrap: boolean;
@@ -363,7 +396,7 @@ function buildDynamicCompartmentExtensions(options: {
     wrap: options.wrap ? EditorView.lineWrapping : [],
     gutter: [
       options.showLineNumbers ? lineNumbers() : [],
-      !options.largeFileMode ? foldGutter() : [],
+      !options.largeFileMode ? sharedFoldGutterExtension : [],
     ],
     richFeatures: options.largeFileMode
       ? []

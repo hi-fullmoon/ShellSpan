@@ -113,6 +113,39 @@ describe('CodeEditor', () => {
     expect(onSave).toHaveBeenCalledTimes(1);
   });
 
+  it('renders 90-degree SVG fold gutter chevrons for foldable blocks without native title tooltips', async () => {
+    render(
+      <TooltipProvider>
+        <div data-slot="focus-file-preview-panel">
+          <CodeEditor
+            documentKey="local:/repo/fold.js"
+            value={'function demo() {\n  return {\n    ok: true,\n  };\n}\n'}
+            fileName="fold.js"
+          />
+        </div>
+      </TooltipProvider>,
+    );
+
+    const openMarker = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-slot="code-editor-fold-marker"][data-state="open"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+
+    expect(openMarker).not.toHaveAttribute('title');
+    expect(openMarker.querySelector('svg path')).toHaveAttribute('d', 'M6 9 12 15 18 9');
+
+    fireEvent.click(openMarker);
+
+    await waitFor(() => {
+      const visibleClosedMarkers = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-slot="code-editor-fold-marker"][data-state="closed"]'),
+      ).filter((el) => el.closest<HTMLElement>('.cm-gutterElement')?.style.visibility !== 'hidden');
+      expect(visibleClosedMarkers.length).toBeGreaterThan(0);
+      expect(visibleClosedMarkers[0].querySelector('svg path')).toHaveAttribute('d', 'M9 6 15 12 9 18');
+    });
+  });
+
   it('resolves language keys for common code and ops file names', () => {
     expect(resolveCodeEditorLanguageKey('app.tsx')).toBe('tsx');
     expect(resolveCodeEditorLanguageKey('Dockerfile')).toBe('dockerfile');

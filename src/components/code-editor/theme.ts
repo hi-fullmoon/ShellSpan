@@ -124,6 +124,18 @@ const shellSpanEditorBaseTheme = EditorView.theme({
     padding: '0 4px 0 2px',
     color: 'color-mix(in oklab, var(--muted-foreground) 65%, transparent)',
     cursor: 'pointer',
+    transition: 'color 120ms ease-out',
+  },
+  '.cm-foldGutter .cm-gutterElement:hover': {
+    color: 'var(--foreground)',
+  },
+  '.cm-foldGutter .cm-fold-marker': {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '14px',
+    height: '20px',
+    verticalAlign: 'top',
   },
   '.cm-activeLine': {
     backgroundColor: 'color-mix(in oklab, var(--foreground) 3.5%, transparent)',
