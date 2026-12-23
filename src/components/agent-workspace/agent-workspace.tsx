@@ -1,0 +1,232 @@
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import type { AiSidebarBridge } from '@/components/ai/workspace/ai-workspace-controller';
+import type { AiAgentWorkspaceChangesBridge } from './agent-workspace-changes-panel';
+import {
+  AGENT_WORKSPACE_SIDEBAR_MAX_WIDTH,
+  AGENT_WORKSPACE_SIDEBAR_MIN_WIDTH,
+  useAgentWorkspaceStore,
+} from '@/stores/agentWorkspaceStore';
+import { useI18n } from '@/hooks/useI18n';
+import '@/components/ai/styles/styles.css';
+import { RESIZABLE_HANDLE_CLASS_NAME } from '@/components/ui/resizable';
+import { splitPaneDividerClassName } from '@/components/ui/split-pane';
+import { cn } from '@/lib/utils';
+
+const AiWorkspaceController = lazy(() =>
+  import('@/components/ai/workspace/ai-workspace-controller').then((m) => ({
+    default: m.AiWorkspaceController,
+  })),
+);
+
+export interface AgentWorkspaceAgentProps {
+  readonly onProjectBridge?: (bridge: AiSidebarBridge) => void;
+  readonly onTerminalBridge?: (bridge: AiSidebarBridge) => void;
+  readonly onProjectChangesBridge?: (bridge: AiAgentWorkspaceChangesBridge) => void;
+  readonly onTerminalChangesBridge?: (bridge: AiAgentWorkspaceChangesBridge) => void;
+}
+
+export function AgentWorkspaceAgent({
+  onProjectBridge,
+  onTerminalBridge,
+  onProjectChangesBridge,
+  onTerminalChangesBridge,
+}: AgentWorkspaceAgentProps = {}): React.ReactNode {
+  const enabled = useAgentWorkspaceStore((state) => state.enabled);
+  const hasOpened = useAgentWorkspaceStore((state) => state.hasOpened);
+  const activeLane = useAgentWorkspaceStore((state) => state.activeLane);
+
+  if (!hasOpened) return null;
+
+  return (
+    <div
+      data-slot="agent-workspace-agent-shell"
+      data-active-lane={activeLane}
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+    >
+      <Suspense fallback={null}>
+        <div
+          data-slot="agent-workspace-lane-project"
+          hidden={activeLane !== 'project'}
+          aria-hidden={activeLane !== 'project' || undefined}
+          inert={activeLane !== 'project'}
+          className={cn(
+            'flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+            activeLane !== 'project' && 'hidden',
+          )}
+        >
+          <AiWorkspaceController
+            scope="workbench"
+            agentWorkspaceMode
+            active={enabled && activeLane === 'project'}
+            onSidebarBridge={onProjectBridge}
+            onChangesBridge={onProjectChangesBridge}
+          />
+        </div>
+        <div
+          data-slot="agent-workspace-lane-terminal"
+          hidden={activeLane !== 'terminal'}
+          aria-hidden={activeLane !== 'terminal' || undefined}
+          inert={activeLane !== 'terminal'}
+          className={cn(
+            'flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+            activeLane !== 'terminal' && 'hidden',
+          )}
+        >
+          <AiWorkspaceController
+            scope="terminal"
+            agentWorkspaceMode
+            active={enabled && activeLane === 'terminal'}
+            onSidebarBridge={onTerminalBridge}
+            onChangesBridge={onTerminalChangesBridge}
+          />
+        </div>
+      </Suspense>
+    </div>
+  );
+}
+
+const DEFAULT_AGENT_WORKSPACE_SPLIT = 0.6;
+const DEFAULT_AGENT_WORKSPACE_SIDEBAR_WIDTH = 256;
+
+export interface AgentWorkspaceDividerProps {
+  readonly onResizingChange?: (resizing: boolean) => void;
+}
+
+/** The existing terminal stays at the same React position while this gutter resizes its columns. */
+export function AgentWorkspaceDivider({ onResizingChange }: AgentWorkspaceDividerProps = {}): React.ReactNode {
+  const split = useAgentWorkspaceStore((s) => s.split);
+  const drag = useRef<{ pointer: number; element: HTMLElement } | null>(null);
+  const [separatorState, setSeparatorState] = useState<'hover' | 'active'>();
+  const { t } = useI18n();
+  const endDrag = (hovered = false): void => {
+    drag.current = null;
+    setSeparatorState(hovered ? 'hover' : undefined);
+    onResizingChange?.(false);
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  };
+  useEffect(() => () => {
+    drag.current = null;
+    onResizingChange?.(false);
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  }, [onResizingChange]);
+  return <div data-slot="agent-workspace-divider" role="separator" tabIndex={0} aria-label={t('agentWorkspace.resize')}
+    aria-orientation="vertical" aria-valuemin={30} aria-valuemax={75} aria-valuenow={Math.round(split * 100)}
+    data-separator={separatorState}
+    className={cn(RESIZABLE_HANDLE_CLASS_NAME, splitPaneDividerClassName('horizontal', 'default'), 'cursor-col-resize touch-none before:absolute before:inset-y-0 before:left-1/2 before:w-1.5 before:-translate-x-1/2')}
+    onPointerEnter={() => { if (!drag.current) setSeparatorState('hover'); }}
+    onPointerLeave={() => { if (!drag.current) setSeparatorState(undefined); }}
+    onDoubleClick={() => useAgentWorkspaceStore.getState().setSplit(DEFAULT_AGENT_WORKSPACE_SPLIT)}
+    onPointerDown={(e) => {
+      if (e.button !== 0) return;
+      const element = e.currentTarget.closest<HTMLElement>('[data-slot="agent-workspace-layout"]');
+      if (!element) return;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      drag.current = { pointer: e.pointerId, element };
+      setSeparatorState('active');
+      onResizingChange?.(true);
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+    }}
+    onPointerMove={(e) => { if (drag.current?.pointer !== e.pointerId) return; const rect = drag.current.element.getBoundingClientRect(); if (rect.width) useAgentWorkspaceStore.getState().setSplit((e.clientX - rect.left) / rect.width); }}
+    onPointerUp={(e) => {
+      endDrag(e.currentTarget.matches(':hover'));
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    }}
+    onLostPointerCapture={() => { if (drag.current) endDrag(false); }}
+    onPointerCancel={() => endDrag(false)}
+    onKeyDown={(e) => { const next = e.key === 'ArrowLeft' ? split - 0.03 : e.key === 'ArrowRight' ? split + 0.03 : e.key === 'Home' ? 0.3 : e.key === 'End' ? 0.75 : null; if (next !== null) { e.preventDefault(); useAgentWorkspaceStore.getState().setSplit(next); } }} />;
+}
+
+export interface AgentWorkspaceSidebarDividerProps {
+  readonly onResizingChange?: (resizing: boolean) => void;
+}
+
+export function AgentWorkspaceSidebarDivider({ onResizingChange }: AgentWorkspaceSidebarDividerProps = {}): React.ReactNode {
+  const sidebarWidth = useAgentWorkspaceStore((s) => s.sidebarWidth);
+  const drag = useRef<{ pointer: number; element: HTMLElement } | null>(null);
+  const [separatorState, setSeparatorState] = useState<'hover' | 'active'>();
+  const { t } = useI18n();
+  const endDrag = (hovered = false): void => {
+    drag.current = null;
+    setSeparatorState(hovered ? 'hover' : undefined);
+    onResizingChange?.(false);
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  };
+  useEffect(() => () => {
+    drag.current = null;
+    onResizingChange?.(false);
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  }, [onResizingChange]);
+  return (
+    <div
+      data-slot="agent-workspace-sidebar-divider"
+      role="separator"
+      tabIndex={0}
+      aria-label={t('agentWorkspace.sidebar.resize')}
+      aria-orientation="vertical"
+      aria-valuemin={AGENT_WORKSPACE_SIDEBAR_MIN_WIDTH}
+      aria-valuemax={AGENT_WORKSPACE_SIDEBAR_MAX_WIDTH}
+      aria-valuenow={sidebarWidth}
+      data-separator={separatorState}
+      className={cn(
+        RESIZABLE_HANDLE_CLASS_NAME,
+        splitPaneDividerClassName('horizontal', 'default'),
+        'cursor-col-resize touch-none before:absolute before:inset-y-0 before:left-1/2 before:w-1.5 before:-translate-x-1/2',
+      )}
+      onPointerEnter={() => { if (!drag.current) setSeparatorState('hover'); }}
+      onPointerLeave={() => { if (!drag.current) setSeparatorState(undefined); }}
+      onDoubleClick={() => useAgentWorkspaceStore.getState().setSidebarWidth(DEFAULT_AGENT_WORKSPACE_SIDEBAR_WIDTH)}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        const element = e.currentTarget.closest<HTMLElement>('.agent-workspace-layout');
+        if (!element) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = { pointer: e.pointerId, element };
+        setSeparatorState('active');
+        onResizingChange?.(true);
+        document.body.style.cursor = 'col-resize';
+        document.body.style.userSelect = 'none';
+      }}
+      onPointerMove={(e) => {
+        if (drag.current?.pointer !== e.pointerId) return;
+        const rect = drag.current.element.getBoundingClientRect();
+        if (!rect.width) return;
+        const maxAvailable = Math.max(AGENT_WORKSPACE_SIDEBAR_MIN_WIDTH, rect.width - 360);
+        useAgentWorkspaceStore.getState().setSidebarWidth(Math.min(e.clientX - rect.left, maxAvailable));
+      }}
+      onPointerUp={(e) => {
+        endDrag(e.currentTarget.matches(':hover'));
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+      }}
+      onLostPointerCapture={() => {
+        if (drag.current) endDrag(false);
+      }}
+      onPointerCancel={() => endDrag(false)}
+      onKeyDown={(e) => {
+        const next = e.key === 'ArrowLeft'
+          ? sidebarWidth - 16
+          : e.key === 'ArrowRight'
+            ? sidebarWidth + 16
+            : e.key === 'Home'
+              ? AGENT_WORKSPACE_SIDEBAR_MIN_WIDTH
+              : e.key === 'End'
+                ? AGENT_WORKSPACE_SIDEBAR_MAX_WIDTH
+                : null;
+        if (next !== null) {
+          e.preventDefault();
+          const containerWidth = e.currentTarget.closest<HTMLElement>('.agent-workspace-layout')?.getBoundingClientRect().width ?? 0;
+          const clamped = containerWidth > 0
+            ? Math.min(next, Math.max(AGENT_WORKSPACE_SIDEBAR_MIN_WIDTH, containerWidth - 360))
+            : next;
+          useAgentWorkspaceStore.getState().setSidebarWidth(clamped);
+        }
+      }}
+    />
+  );
+}

@@ -1,0 +1,139 @@
+import {
+  MaximizeIcon,
+  MinimizeIcon,
+  PanelLeftCloseIcon,
+  PanelLeftOpenIcon,
+  PanelRightCloseIcon,
+  PanelRightOpenIcon,
+} from 'lucide-react';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
+import { useI18n } from '@/hooks/useI18n';
+import { AiHeaderIconButton } from '@/components/ai/workspace/ai-header-icon-button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+
+export interface AgentWorkspaceControlsProps {
+  readonly variant?: 'sidebar' | 'agent' | 'terminal';
+  readonly className?: string;
+}
+
+export function AgentWorkspaceControls({ variant = 'terminal', className }: AgentWorkspaceControlsProps): React.ReactNode {
+  const { t } = useI18n();
+  const {
+    enabled,
+    sidebarOpen,
+    terminalOpen,
+    rightPaneMaximized,
+    rightPaneTab,
+    toggleSidebar,
+    setRightPaneOpen,
+    toggleRightPaneMaximized,
+  } = useAgentWorkspaceStore();
+  if (!enabled) return null;
+
+  const expandLabel = t(
+    rightPaneTab === 'changes'
+      ? 'agentWorkspace.expandChanges'
+      : rightPaneTab === 'file' || rightPaneTab === 'launcher'
+        ? 'agentWorkspace.expandRightPane'
+        : 'agentWorkspace.expandTerminal',
+  );
+  const collapseLabel = t(
+    rightPaneTab === 'changes'
+      ? 'agentWorkspace.collapseChanges'
+      : rightPaneTab === 'file' || rightPaneTab === 'launcher'
+        ? 'agentWorkspace.collapseRightPane'
+        : 'agentWorkspace.collapseTerminal',
+  );
+  const maximizeLabel = t(
+    rightPaneMaximized ? 'agentWorkspace.restoreRightPane' : 'agentWorkspace.maximizeRightPane',
+  );
+
+  if (variant === 'sidebar') {
+    return (
+      <Tooltip>
+        <TooltipTrigger
+          render={(
+            <AiHeaderIconButton
+              type="button"
+              data-slot="agent-workspace-sidebar-toggle"
+              data-shortcut-action="toggleAgentWorkspaceSidebar"
+              aria-label={t(sidebarOpen ? 'agentWorkspace.collapseSidebar' : 'agentWorkspace.expandSidebar')}
+              aria-expanded={sidebarOpen}
+              className={className}
+              onClick={toggleSidebar}
+            />
+          )}
+        >
+          {sidebarOpen ? <PanelLeftCloseIcon /> : <PanelLeftOpenIcon />}
+        </TooltipTrigger>
+        <TooltipContent>
+          {t(sidebarOpen ? 'agentWorkspace.collapseSidebar' : 'agentWorkspace.expandSidebar')}
+        </TooltipContent>
+      </Tooltip>
+    );
+  }
+
+  if (variant === 'agent') {
+    if (terminalOpen) return null;
+    return (
+      <div data-slot="agent-workspace-controls" className="flex min-w-0 items-center gap-1">
+        <Tooltip>
+          <TooltipTrigger
+            render={(
+              <AiHeaderIconButton
+                type="button"
+                aria-label={expandLabel}
+                aria-expanded={false}
+                onClick={() => setRightPaneOpen(true)}
+              />
+            )}
+          >
+            <PanelRightOpenIcon />
+          </TooltipTrigger>
+          <TooltipContent>{expandLabel}</TooltipContent>
+        </Tooltip>
+      </div>
+    );
+  }
+
+  return (
+    <div data-slot="agent-workspace-controls" className="flex min-w-0 shrink-0 items-center gap-1">
+      {terminalOpen && (
+        <Tooltip>
+          <TooltipTrigger
+            render={(
+              <AiHeaderIconButton
+                type="button"
+                data-slot="agent-workspace-right-pane-maximize"
+                aria-label={maximizeLabel}
+                aria-pressed={rightPaneMaximized}
+                className="[&_svg]:size-3.5"
+                onClick={toggleRightPaneMaximized}
+              />
+            )}
+          >
+            {rightPaneMaximized ? <MinimizeIcon /> : <MaximizeIcon />}
+          </TooltipTrigger>
+          <TooltipContent>{maximizeLabel}</TooltipContent>
+        </Tooltip>
+      )}
+      <Tooltip>
+        <TooltipTrigger
+          render={(
+            <AiHeaderIconButton
+              type="button"
+              aria-label={terminalOpen ? collapseLabel : expandLabel}
+              aria-expanded={terminalOpen}
+              onClick={() => setRightPaneOpen(!terminalOpen)}
+            />
+          )}
+        >
+          {terminalOpen ? <PanelRightCloseIcon /> : <PanelRightOpenIcon />}
+        </TooltipTrigger>
+        <TooltipContent>
+          {terminalOpen ? collapseLabel : expandLabel}
+        </TooltipContent>
+      </Tooltip>
+    </div>
+  );
+}

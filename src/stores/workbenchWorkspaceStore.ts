@@ -29,6 +29,9 @@ interface PersistedWorkbenchWorkspaceV2 {
   readonly viewMode: WorkspaceSidebarViewMode;
   readonly sortBy: WorkspaceProjectSortBy;
   readonly generalGroupName: string | null;
+  readonly generalCollapsed: boolean;
+  readonly collapsedTerminalKeys: readonly string[];
+  readonly hiddenOfflineTerminalScopes: readonly string[];
 }
 
 const MAX_GENERAL_GROUP_NAME_LENGTH = 60;
@@ -62,6 +65,9 @@ function emptyPersistedState(): PersistedWorkbenchWorkspaceV2 {
     viewMode: 'grouped',
     sortBy: 'recent',
     generalGroupName: null,
+    generalCollapsed: false,
+    collapsedTerminalKeys: [],
+    hiddenOfflineTerminalScopes: [],
   };
 }
 
@@ -142,7 +148,21 @@ function loadPersistedState(): PersistedWorkbenchWorkspaceV2 {
           ? 'manual'
           : 'recent';
       const generalGroupName = normalizeGeneralGroupName(parsed.generalGroupName);
-      return { selectedRoot, projects, hiddenAutoRoots, pinnedSessionIds, viewMode, sortBy, generalGroupName };
+      const generalCollapsed = parsed.generalCollapsed === true;
+      const collapsedTerminalKeys = normalizeSessionIdList(parsed.collapsedTerminalKeys);
+      const hiddenOfflineTerminalScopes = normalizeSessionIdList(parsed.hiddenOfflineTerminalScopes);
+      return {
+        selectedRoot,
+        projects,
+        hiddenAutoRoots,
+        pinnedSessionIds,
+        viewMode,
+        sortBy,
+        generalGroupName,
+        generalCollapsed,
+        collapsedTerminalKeys,
+        hiddenOfflineTerminalScopes,
+      };
     } catch {
       return emptyPersistedState();
     }
@@ -179,6 +199,9 @@ function loadPersistedState(): PersistedWorkbenchWorkspaceV2 {
       viewMode: 'grouped',
       sortBy: 'recent',
       generalGroupName: null,
+      generalCollapsed: false,
+      collapsedTerminalKeys: [],
+      hiddenOfflineTerminalScopes: [],
     };
   } catch {
     return emptyPersistedState();
@@ -199,6 +222,9 @@ function toPersisted(state: WorkbenchWorkspaceState): PersistedWorkbenchWorkspac
     viewMode: state.viewMode,
     sortBy: state.sortBy,
     generalGroupName: state.generalGroupName,
+    generalCollapsed: state.generalCollapsed,
+    collapsedTerminalKeys: state.collapsedTerminalKeys,
+    hiddenOfflineTerminalScopes: state.hiddenOfflineTerminalScopes,
   };
 }
 
@@ -222,10 +248,19 @@ export interface WorkbenchWorkspaceState {
   readonly viewMode: WorkspaceSidebarViewMode;
   readonly sortBy: WorkspaceProjectSortBy;
   readonly generalGroupName: string | null;
+  readonly generalCollapsed: boolean;
+  readonly collapsedTerminalKeys: readonly string[];
+  readonly hiddenOfflineTerminalScopes: readonly string[];
   readonly permissionMode: AgentPermissionMode | null;
   readonly setSelectedRoot: (path: string | null) => void;
   readonly setPermissionMode: (mode: AgentPermissionMode | null) => void;
   readonly setGeneralGroupName: (name: string | null) => void;
+  readonly setGeneralCollapsed: (collapsed: boolean) => void;
+  readonly toggleGeneralCollapsed: () => void;
+  readonly setTerminalCollapsed: (key: string, collapsed: boolean) => void;
+  readonly toggleTerminalCollapsed: (key: string) => void;
+  readonly hideOfflineTerminalScope: (scopeKey: string) => void;
+  readonly unhideOfflineTerminalScope: (scopeKey: string) => void;
   readonly addProject: (path: string) => void;
   readonly removeProject: (path: string) => void;
   readonly removeRecentRoot: (path: string) => void;
@@ -251,6 +286,9 @@ export const useWorkbenchWorkspaceStore = create<WorkbenchWorkspaceState>((set, 
   viewMode: initial.viewMode,
   sortBy: initial.sortBy,
   generalGroupName: initial.generalGroupName,
+  generalCollapsed: initial.generalCollapsed,
+  collapsedTerminalKeys: initial.collapsedTerminalKeys,
+  hiddenOfflineTerminalScopes: initial.hiddenOfflineTerminalScopes,
   permissionMode: null,
 
   setSelectedRoot: (raw) => {
@@ -294,6 +332,72 @@ export const useWorkbenchWorkspaceStore = create<WorkbenchWorkspaceState>((set, 
     };
     persistState(persisted);
     set({ generalGroupName });
+  },
+
+  setGeneralCollapsed: (generalCollapsed) => {
+    const current = get();
+    if (current.generalCollapsed === generalCollapsed) return;
+    const persisted: PersistedWorkbenchWorkspaceV2 = {
+      ...toPersisted(current),
+      generalCollapsed,
+    };
+    persistState(persisted);
+    set({ generalCollapsed });
+  },
+
+  toggleGeneralCollapsed: () => {
+    get().setGeneralCollapsed(!get().generalCollapsed);
+  },
+
+  setTerminalCollapsed: (rawKey, collapsed) => {
+    const key = rawKey.trim();
+    if (!key) return;
+    const current = get();
+    const exists = current.collapsedTerminalKeys.includes(key);
+    if (collapsed === exists) return;
+    const collapsedTerminalKeys = collapsed
+      ? [...current.collapsedTerminalKeys, key]
+      : current.collapsedTerminalKeys.filter((item) => item !== key);
+    const persisted: PersistedWorkbenchWorkspaceV2 = {
+      ...toPersisted(current),
+      collapsedTerminalKeys,
+    };
+    persistState(persisted);
+    set({ collapsedTerminalKeys });
+  },
+
+  toggleTerminalCollapsed: (rawKey) => {
+    const key = rawKey.trim();
+    if (!key) return;
+    get().setTerminalCollapsed(key, !get().collapsedTerminalKeys.includes(key));
+  },
+
+  hideOfflineTerminalScope: (rawScope) => {
+    const scopeKey = rawScope.trim();
+    if (!scopeKey) return;
+    const current = get();
+    if (current.hiddenOfflineTerminalScopes.includes(scopeKey)) return;
+    const hiddenOfflineTerminalScopes = [...current.hiddenOfflineTerminalScopes, scopeKey];
+    const persisted: PersistedWorkbenchWorkspaceV2 = {
+      ...toPersisted(current),
+      hiddenOfflineTerminalScopes,
+    };
+    persistState(persisted);
+    set({ hiddenOfflineTerminalScopes });
+  },
+
+  unhideOfflineTerminalScope: (rawScope) => {
+    const scopeKey = rawScope.trim();
+    if (!scopeKey) return;
+    const current = get();
+    if (!current.hiddenOfflineTerminalScopes.includes(scopeKey)) return;
+    const hiddenOfflineTerminalScopes = current.hiddenOfflineTerminalScopes.filter((item) => item !== scopeKey);
+    const persisted: PersistedWorkbenchWorkspaceV2 = {
+      ...toPersisted(current),
+      hiddenOfflineTerminalScopes,
+    };
+    persistState(persisted);
+    set({ hiddenOfflineTerminalScopes });
   },
 
   addProject: (raw) => {

@@ -23,7 +23,7 @@ export type WorkbenchTab = 'connections' | 'portForwards' | 'knownHosts' | 'keyc
 export type SettingsSection = 'appearance' | 'general' | 'notifications' | 'terminal' | 'sftp' | 'ai' | 'network' | 'storage' | 'shortcuts' | 'experimental' | 'feedback';
 export type SettingsStaticTarget =
   | 'general-startup-section'
-  | 'general-show-focus-mode'
+  | 'general-show-agent-workspace'
   | 'general-confirm-before-exit'
   | 'general-restore-workspace'
   | 'general-software-update'
@@ -168,7 +168,8 @@ export type ShortcutAction =
   | 'openShortcuts'
   | 'openCommandPalette'
   | 'toggleAiPanel'
-  | 'toggleFocusMode'
+  | 'toggleAgentWorkspace'
+  | 'toggleAgentWorkspaceSidebar'
   | 'newTerminalTab'
   | 'closeTerminalTab'
   | 'switchTerminalTab'

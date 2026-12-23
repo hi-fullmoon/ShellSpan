@@ -1,0 +1,314 @@
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { AgentWorkspaceLayout } from '../agent-workspace-layout';
+import { useState } from 'react';
+import { TerminalContextMenu } from '@/components/terminal/terminal-context-menu';
+import { TerminalControllerLayer } from '@/components/terminal/terminal-controller-layer';
+import { TerminalTabBar } from '@/components/terminal/terminal-tab-bar';
+import { TerminalPane } from '@/components/terminal/terminal-pane';
+import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
+import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
+import { initI18n, t } from '@/locales';
+import { invokeCreateLocalSession, invokeCloseSession, invokeCreateAgentRuntimeSession,
+  invokeContinueAgentRuntimeOnTarget, invokeGetAgentRuntimeSession, invokeCancelAgentRuntime,
+  invokeArchiveAgentRuntimeSession, invokeDeleteAgentRuntimeSession } from '@/lib/ipc/tauri';
+import { applyTheme } from '@/lib/theme';
+import { useAiDraftStore } from '@/stores/aiDraftStore';
+import { sessionRouteKey } from '@/lib/ai/panel-route';
+import { useAppStore } from '@/stores/appStore';
+import { TitleBar } from '@/components/titlebar/title-bar';
+import { useProfileStore } from '@/stores/profileStore';
+import { useAppShortcuts } from '@/hooks/useAppShortcuts';
+import '@/styles/base.css';
+
+function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
+async function eventually(check: () => boolean, message: string): Promise<void> {
+  const deadline = Date.now() + 20000;
+  while (!check()) { assert(Date.now() < deadline, message); await new Promise(r => setTimeout(r, 25)); }
+}
+
+// Real production terminal primitives attached to native PTYs. No transport,
+// model, terminal controller, session event or connection response is replaced.
+function NativeTerminals() {
+  const active = useTerminalStore(s => s.sessions.find(session => session.sessionId === s.activeSessionId) ?? null);
+  const [context, setContext] = useState<{ session: TerminalSession; x: number; y: number } | null>(null);
+  return <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col" data-native-terminal-root>
+    <TerminalControllerLayer />
+    <TerminalTabBar onTabActivate={id => useTerminalStore.getState().setActiveSession(id)}
+      onTabContextMenu={(session, x, y) => setContext({ session, x, y })} />
+    <TerminalContextMenu open={Boolean(context)} session={context?.session ?? null} x={context?.x ?? 0} y={context?.y ?? 0} onClose={() => setContext(null)} />
+    <div data-terminal-content className="relative min-h-0 flex-1">
+      <TerminalPane key={active?.sessionId} activeSession={active} />
+    </div>
+  </div>;
+}
+
+function NativeFocusWorkspace() {
+  useAppShortcuts();
+  return <><TitleBar /><AgentWorkspaceLayout><NativeTerminals /></AgentWorkspaceLayout></>;
+}
+
+async function verify() {
+  await initI18n('zh-CN');
+  applyTheme('light');
+  const host = document.getElementById('root')!;
+  let root = createRoot(host);
+  const terminalIds: string[] = [];
+  const closedTerminals = new Set<string>();
+  const agentIds: string[] = [];
+  const unique = crypto.randomUUID();
+  try {
+    await useProfileStore.getState().hydrateFromDb();
+    flushSync(() => root.render(<NativeFocusWorkspace />));
+    flushSync(() => useAgentWorkspaceStore.getState().enter());
+    await eventually(() => host.querySelectorAll('[data-slot="agent-workspace-start-notice"]').length === 1, 'Missing single focus onboarding notice');
+    const checkStartNoticeStyle = () => {
+      const notice = host.querySelector<HTMLElement>('[data-slot="agent-workspace-start-notice"]')!;
+      const action = notice.querySelector<HTMLButtonElement>('button')!;
+      const description = notice.querySelector<HTMLElement>('[data-slot="alert-description"]')!;
+      const text = description.querySelector<HTMLElement>(':scope > span')!;
+      const icon = notice.querySelector<SVGElement>(':scope > svg')!;
+      const actionStyle = getComputedStyle(action);
+      assert(actionStyle.fontSize === '11px' && action.getBoundingClientRect().height === 24, 'Focus notice action differs from the existing compact Agent notices');
+      assert(actionStyle.borderTopWidth === '0px', 'Focus notice action added an outline absent from similar notices');
+      const noticeBox = notice.getBoundingClientRect();
+      const actionBox = action.getBoundingClientRect();
+      const centerY = (box: DOMRect) => box.top + box.height / 2;
+      assert(action.querySelector('svg') === null, 'Focus notice action must remain text-only');
+      const textBox = text.getBoundingClientRect();
+      const firstLineCenter = textBox.top + parseFloat(getComputedStyle(text).paddingTop) + parseFloat(getComputedStyle(text).lineHeight) / 2;
+      assert(Math.abs(centerY(icon.getBoundingClientRect()) - firstLineCenter) <= 0.1, 'Focus notice icon must align to the first text line');
+      if (actionBox.left >= textBox.right) assert(Math.abs(firstLineCenter - centerY(actionBox)) <= 1, 'Focus notice inline text and button are not centered');
+      assert(actionBox.left >= noticeBox.left && actionBox.right <= noticeBox.right, 'Focus notice action overflows a narrow panel');
+    };
+    const initialContainer = host.querySelector<HTMLElement>('.agent-workspace-layout')!;
+    for (const width of [1280, 400, 320]) {
+      initialContainer.style.width = `${Math.min(width, innerWidth)}px`;
+      await new Promise(r => setTimeout(r, 100));
+      checkStartNoticeStyle();
+    }
+    assert(!host.textContent?.includes(t('agent.availability.needsTerminal')), 'Focus duplicates the generic terminal availability notice');
+    assert(host.querySelector('[data-slot="agent-workspace-start-notice"]')?.textContent?.includes(t('agentWorkspace.connectFirst')), 'Empty focus does not explain how to start');
+    let connectRequested = false;
+    const observeConnect = () => { connectRequested = true; };
+    document.addEventListener('shellspan:new-terminal-tab', observeConnect);
+    try { flushSync(() => (host.querySelector('[data-slot="agent-workspace-start-notice"] button') as HTMLButtonElement).click()); }
+    finally { document.removeEventListener('shellspan:new-terminal-tab', observeConnect); }
+    assert(connectRequested && useAgentWorkspaceStore.getState().terminalOpen, 'Focus onboarding did not open terminal creation');
+    for (let index = 0; index < 3; index++) {
+      const summary = await invokeCreateLocalSession(100, 25);
+      terminalIds.push(summary.sessionId);
+      flushSync(() => useTerminalStore.getState().addSession(summary));
+    }
+    await eventually(() => useTerminalStore.getState().sessions.every(s => s.status === 'connected'), 'Native PTYs did not become connected');
+    const offeredTerminal = useTerminalStore.getState().activeSessionId;
+    flushSync(() => useAgentWorkspaceStore.getState().enterForTerminal(offeredTerminal));
+    assert(useAgentWorkspaceStore.getState().targetSessionId === offeredTerminal, 'Focus terminal lane did not bind the requested terminal');
+    await eventually(() => !host.querySelector('[data-slot="agent-workspace-start-notice"]'), 'Focus onboarding did not clear after selecting a terminal');
+    await eventually(() => Boolean(host.querySelector('[data-slot="agent-workspace-terminal-header"] [data-slot="agent-workspace-controls"]')), 'Focus controls missing from terminal header');
+    assert(!host.querySelector('[data-slot="titlebar-actions"] [data-slot="agent-workspace-controls"]'), 'Terminal toggle still occupies the titlebar');
+    assert(!host.querySelector('[data-slot="agent-workspace-terminal-target"]'), 'The redundant target toolbar must be removed');
+    assert(!host.querySelector('[data-slot="ai-workspace-header"] [data-slot="focus-target-selector"]'), 'Agent target selection still occupies the conversation header');
+    assert(!host.querySelector('[data-slot="titlebar-actions"] [data-slot="focus-target-selector"]'), 'Agent target selection still occupies the titlebar');
+    assert(getComputedStyle(host.querySelector('[data-slot="agent-workspace-agent"]')!).getPropertyValue('--ai-text').trim(), 'Focus did not inherit the Agent design tokens');
+    flushSync(() => useAgentWorkspaceStore.getState().enterForTerminal(terminalIds[0]));
+    flushSync(() => useAgentWorkspaceStore.getState().enterForTerminal(terminalIds[2]));
+    flushSync(() => useAgentWorkspaceStore.getState().leave());
+    flushSync(() => useTerminalStore.getState().setActiveSession(terminalIds[1]));
+    flushSync(() => useAgentWorkspaceStore.getState().enter());
+    assert(useTerminalStore.getState().activeSessionId === terminalIds[2], 'Focus did not restore its own selected terminal');
+    flushSync(() => useAgentWorkspaceStore.getState().leave());
+    assert(useTerminalStore.getState().activeSessionId === terminalIds[1], 'Focus changed the ordinary terminal selection');
+    flushSync(() => useAgentWorkspaceStore.getState().enter());
+    flushSync(() => useAgentWorkspaceStore.getState().enterForTerminal(terminalIds[0]));
+    const controllers = terminalIds.map(id => terminalRegistry.get(id));
+    flushSync(() => useTerminalStore.getState().setActiveSession(terminalIds[1]));
+    const switchingContainer = host.querySelector<HTMLElement>('.agent-workspace-layout')!;
+    for (const width of [1280, 400]) {
+      switchingContainer.style.width = `${Math.min(width, innerWidth)}px`;
+      await new Promise(r => setTimeout(r, 160));
+      for (const enabled of [false, true, false, true]) {
+        flushSync(() => enabled ? useAgentWorkspaceStore.getState().enter() : useAgentWorkspaceStore.getState().leave());
+        const controller = terminalRegistry.get(useTerminalStore.getState().activeSessionId!)!;
+        const expected = controller.fitAddon.proposeDimensions();
+        assert(expected && controller.terminal.cols === expected.cols && controller.terminal.rows === expected.rows,
+          `Workspace switch painted a stale terminal grid: ${width}/${enabled}`);
+        const dimensions = { cols: controller.terminal.cols, rows: controller.terminal.rows };
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+        const content = host.querySelector<HTMLElement>('[data-terminal-content]')!;
+        const activePane = content.querySelector<HTMLElement>(`[data-terminal-pane-session="${controller.sessionId}"]`)!;
+        assert(Math.abs(activePane.getBoundingClientRect().left - content.getBoundingClientRect().left) <= 1,
+          'Workspace switch displaced the active terminal');
+        await new Promise(r => setTimeout(r, 160));
+        assert(controller.terminal.cols === dimensions.cols && controller.terminal.rows === dimensions.rows,
+          'Workspace switch resized the terminal again after painting');
+        for (let index = 0; index < terminalIds.length; index++) assert(terminalRegistry.get(terminalIds[index]) === controllers[index], 'Workspace switch replaced a terminal controller');
+      }
+    }
+    switchingContainer.style.width = '';
+    flushSync(() => useTerminalStore.getState().setActiveSession(terminalIds[1]));
+    assert(useAgentWorkspaceStore.getState().targetSessionId === terminalIds[0], 'Viewing another tab changed Agent target');
+    const assertMatchingHeaders = () => {
+      const left = host.querySelector<HTMLElement>('[data-slot="ai-workspace-header"]')!;
+      const right = host.querySelector<HTMLElement>('[data-slot="agent-workspace-terminal-header"]')!;
+      assert(left.getBoundingClientRect().height === 40 && right.getBoundingClientRect().height === 40, 'Focus panel headers must both remain 40px high');
+      assert(getComputedStyle(left).borderBottomColor === getComputedStyle(right).borderBottomColor, 'Focus panel header borders use different colors');
+      assert(getComputedStyle(left).borderBottomWidth === getComputedStyle(right).borderBottomWidth, 'Focus panel header borders use different widths');
+    };
+    assertMatchingHeaders();
+    const serverHeader = host.querySelector<HTMLElement>('[data-slot="agent-workspace-terminal-header"]')!;
+    assert(serverHeader.textContent?.includes(useTerminalStore.getState().sessions.find(s => s.sessionId === terminalIds[1])!.title), 'Server header does not show the viewed terminal');
+    assert(!serverHeader.querySelector('[data-slot="badge"]'), 'Server header must not render Agent target badges');
+    flushSync(() => useAgentWorkspaceStore.getState().enterForTerminal(terminalIds[1]));
+    assert(!host.querySelector(`[data-session-tab="${terminalIds[1]}"] [data-slot="focus-tab-target"]`), 'Target tab icon must be removed');
+    assert(!host.querySelector('[data-slot="agent-execution-surface-trigger-content"]'), 'Focus must not offer execution modes');
+    const toggleTerminal = () => {
+      const label = t(useAgentWorkspaceStore.getState().terminalOpen ? 'agentWorkspace.collapseTerminal' : 'agentWorkspace.expandTerminal');
+      const header = useAgentWorkspaceStore.getState().terminalOpen ? 'agent-workspace-terminal-header' : 'ai-workspace-header';
+      const button = host.querySelector<HTMLButtonElement>(`[data-slot="${header}"] [data-slot="agent-workspace-controls"] button`);
+      assert(button?.getAttribute('aria-label') === label && button.getBoundingClientRect().width > 0, 'The panel terminal toggle is inaccessible');
+      flushSync(() => button.click());
+    };
+    toggleTerminal();
+    await eventually(() => getComputedStyle(host.querySelector('[data-slot="agent-workspace-terminal"]')!).display === 'none', 'Terminal collapse failed');
+    const collapsedActions = host.querySelector('.ai-session-actions')!;
+    const historyAction = collapsedActions.querySelector<HTMLButtonElement>(`button[aria-label="${t('ai.history')}"]`)!;
+    const expandAction = collapsedActions.querySelector('[data-slot="agent-workspace-controls"] button')!;
+    assert(historyAction.getBoundingClientRect().right <= expandAction.getBoundingClientRect().left, 'Terminal expand action must follow history');
+    toggleTerminal();
+    for (let index = 0; index < terminalIds.length; index++) assert(terminalRegistry.get(terminalIds[index]) === controllers[index], 'Collapse replaced a terminal controller');
+    const targetBeforeShortcut = useAgentWorkspaceStore.getState().targetSessionId;
+    const viewBeforeShortcut = useTerminalStore.getState().activeSessionId;
+    let newTabRequested = false;
+    const observeNewTab = () => { newTabRequested = true; };
+    document.addEventListener('shellspan:new-terminal-tab', observeNewTab);
+    try {
+      flushSync(() => useAgentWorkspaceStore.getState().setTerminalOpen(false));
+      flushSync(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true })));
+      assert(newTabRequested && useAgentWorkspaceStore.getState().terminalOpen, 'New-terminal shortcut left the focus terminal panel hidden');
+      flushSync(() => useAgentWorkspaceStore.getState().setTerminalOpen(false));
+      flushSync(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: ']', metaKey: true, shiftKey: true, bubbles: true, cancelable: true })));
+      assert(useAgentWorkspaceStore.getState().terminalOpen && useTerminalStore.getState().activeSessionId !== viewBeforeShortcut, 'Terminal navigation shortcut did not reveal the next terminal');
+      assert(useAgentWorkspaceStore.getState().targetSessionId === targetBeforeShortcut, 'Terminal navigation shortcut changed the Agent target');
+      flushSync(() => useTerminalStore.getState().setActiveSession(viewBeforeShortcut));
+    } finally { document.removeEventListener('shellspan:new-terminal-tab', observeNewTab); }
+    assert(!useAppStore.getState().initialized, 'Validation must not change persisted user preferences');
+    for (const locale of ['zh-CN', 'en-US'] as const) {
+    flushSync(() => useAppStore.setState({ locale }));
+    await initI18n(locale);
+    for (const theme of ['light', 'dark'] as const) {
+    applyTheme(theme);
+    for (const width of [1280, 800, 400]) {
+      const focusContainer = host.querySelector<HTMLElement>('.agent-workspace-layout')!;
+      focusContainer.style.width = `${Math.min(width, innerWidth)}px`;
+      await new Promise(r => setTimeout(r, 150));
+      const agent = host.querySelector('[data-slot="agent-workspace-agent"]')!.getBoundingClientRect();
+      const terminal = host.querySelector('[data-slot="agent-workspace-terminal"]')!.getBoundingClientRect();
+      assert(focusContainer.scrollWidth <= focusContainer.clientWidth + 1, `Focus overflows its container: ${locale}/${theme}/${width}`);
+      assert(agent.height > 100 && terminal.height > 100, 'Focus height chain collapsed');
+      if (focusContainer.clientWidth > 700) assert(terminal.left >= agent.right - 1, 'Wide focus is not two columns');
+      else assert(terminal.top >= agent.bottom - 1, 'Narrow focus does not stack');
+      if (focusContainer.clientWidth > 700) {
+        const before = useAgentWorkspaceStore.getState().split;
+        flushSync(() => host.querySelector('[data-slot="agent-workspace-divider"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+        assert(useAgentWorkspaceStore.getState().split < before, 'Keyboard resize did not update the split');
+        assert(host.querySelector('[data-slot="agent-workspace-agent"]')!.getBoundingClientRect().width < agent.width, 'Resizing did not change the rendered column');
+      }
+      const terminalToggle = host.querySelector<HTMLButtonElement>('[data-slot="agent-workspace-controls"] button[aria-expanded]');
+      assert(terminalToggle, 'Focus terminal toggle is missing');
+      assert(!host.querySelector('[data-slot="focus-target-selector"]'), 'The redundant target selector must be removed');
+      const sessionHeader = host.querySelector<HTMLElement>('[data-slot="ai-workspace-header"]')!;
+      const sessionHeaderBox = sessionHeader.getBoundingClientRect();
+      const terminalHeader = host.querySelector<HTMLElement>('[data-slot="agent-workspace-terminal-header"]')!;
+      const terminalHeaderBox = terminalHeader.getBoundingClientRect();
+      assertMatchingHeaders();
+      if (focusContainer.clientWidth > 700) assert(Math.abs(sessionHeaderBox.bottom - terminalHeaderBox.bottom) <= 1, 'Focus panel header bottom edges do not align');
+      assert(sessionHeaderBox.height === 40, 'Conversation header height changed');
+      const resizedTerminal = host.querySelector('[data-slot="agent-workspace-terminal"]')!.getBoundingClientRect();
+      assert(terminalHeaderBox.left >= resizedTerminal.left && terminalHeaderBox.right <= resizedTerminal.right, 'Terminal tabs overflow the panel');
+      const tabStripBox = host.querySelector('[data-terminal-tab-bar]')!.getBoundingClientRect();
+      assert(tabStripBox.height === 32 && Math.abs(tabStripBox.top - terminalHeaderBox.bottom) <= 1, 'Compact terminal tabs must form a separate row below the server header');
+      assert(!host.querySelector('[data-slot="focus-header"]'), 'Focus must not reserve a separate page header');
+      assert(Math.abs(agent.top - focusContainer.getBoundingClientRect().top) <= 1, 'A redundant header still consumes conversation height');
+      assert(getComputedStyle(terminalToggle).columnGap === '4px', 'Terminal action differs from the system icon spacing');
+      const headerActions = host.querySelector('[data-slot="titlebar-actions"]')!;
+      assert(headerActions.scrollWidth <= headerActions.clientWidth + 1, `Focus controls overflow their action row: ${locale}/${theme}/${width}`);
+      const controlsBox = host.querySelector('[data-slot="agent-workspace-controls"]')!.getBoundingClientRect();
+      assert(controlsBox.top >= terminalHeaderBox.top && controlsBox.bottom <= terminalHeaderBox.bottom, 'Focus controls overflow the terminal header');
+      assert(Math.abs(terminalToggle.getBoundingClientRect().height - 28) <= 1, 'Terminal toggle differs from the shared panel action size');
+      const navButtons = host.querySelectorAll('nav button');
+      assert(navButtons.length === 4, 'The shared navigation should expose four workspaces');
+      assert(Array.from(navButtons).every(button => Math.abs(button.getBoundingClientRect().height - navButtons[0].getBoundingClientRect().height) <= 1), 'Focus navigation differs from the system navigation height');
+      if (focusContainer.clientWidth > 700) {
+        const divider = host.querySelector('[data-slot="agent-workspace-divider"]')!;
+        assert(divider.getBoundingClientRect().width === 1, 'Focus divider differs from the system one-pixel boundary');
+        assert(getComputedStyle(divider, '::after').width === '4px', 'Focus divider differs from the system hover indicator');
+        const firstTab = host.querySelector<HTMLElement>(`[data-session-tab="${terminalIds[0]}"]`)!;
+        const secondTab = host.querySelector<HTMLElement>(`[data-session-tab="${terminalIds[1]}"]`)!;
+        const originalTabWidth = firstTab.getBoundingClientRect().width;
+        flushSync(() => useTerminalStore.getState().setActiveSession(terminalIds[0]));
+        assert(firstTab.getAttribute('aria-selected') === 'true', 'The first terminal tab did not activate');
+        const firstTabStyle = getComputedStyle(firstTab);
+        assert(firstTab.getBoundingClientRect().height === 32, 'Focus terminal tabs are not compact');
+        assert(firstTabStyle.borderLeftColor === 'rgba(0, 0, 0, 0)', 'The first selected tab doubles the pane divider');
+        assert(firstTabStyle.borderLeftWidth === '1px' && firstTab.getBoundingClientRect().width === originalTabWidth, 'The leading-border fix shifted tab geometry');
+        assert(Math.abs(firstTab.getBoundingClientRect().left - divider.getBoundingClientRect().right) <= 1, 'The first tab does not meet the pane divider');
+        flushSync(() => useTerminalStore.getState().setActiveSession(terminalIds[1]));
+        await eventually(() => getComputedStyle(secondTab).borderLeftColor !== firstTabStyle.borderLeftColor, 'A non-leading active tab lost its left border');
+        assert(getComputedStyle(secondTab).borderLeftWidth === '1px', 'The non-leading tab boundary changed width');
+      }
+    }
+    }
+    }
+    const source = `agent-workspace-agent-native-${unique}`;
+    agentIds.push(source);
+    const sourceRequest = { sessionId: source, taskId: `focus-task-${unique}`, goal: 'Validate focus target binding without model calls', executionSurface: 'boundTerminal' as const,
+      target: { kind: 'local' as const, targetId: `terminal-${terminalIds[0]}`, sessionId: terminalIds[0] } };
+    const original = await invokeCreateAgentRuntimeSession(sourceRequest);
+    const continued = `agent-workspace-agent-continued-${unique}`;
+    agentIds.unshift(continued);
+    const next = await invokeContinueAgentRuntimeOnTarget({ ...sourceRequest, sessionId: continued, taskId: `focus-next-${unique}`, continuedFromSessionId: source,
+      target: { kind: 'local', targetId: `terminal-${terminalIds[1]}`, sessionId: terminalIds[1] } });
+    assert(next.header.target?.sessionId === terminalIds[1] && next.header.continuedFromSessionId === source, 'Target continuation IPC lost identity');
+    assert(JSON.stringify(await invokeGetAgentRuntimeSession({ sessionId: source })) === JSON.stringify(original), 'Continuation mutated source session');
+    root.unmount();
+    useAgentWorkspaceStore.getState().setConversation(continued);
+    const draft = 'Review the current target without executing commands';
+    useAiDraftStore.getState().saveDraft(sessionRouteKey('agent', continued), draft);
+    root = createRoot(host);
+    flushSync(() => root.render(<NativeFocusWorkspace />));
+    await eventually(() => host.querySelector('[data-slot="ai-workspace-root"]')?.getAttribute('data-session-id') === continued, 'Remount lost the exact focus conversation');
+    await eventually(() => host.querySelector('[data-composer-editor]')?.textContent === draft, 'Remount lost the session draft');
+    assert(useAgentWorkspaceStore.getState().conversationSessionId === continued, 'Remount cleared the remembered conversation');
+    flushSync(() => useAgentWorkspaceStore.getState().leave());
+    flushSync(() => useAgentWorkspaceStore.getState().enter());
+    assert(useAgentWorkspaceStore.getState().targetSessionId === terminalIds[1], 'Focus return lost explicit target');
+    await invokeCloseSession(terminalIds[1]);
+    closedTerminals.add(terminalIds[1]);
+    flushSync(() => useTerminalStore.getState().removeSession(terminalIds[1]));
+    assert(useAgentWorkspaceStore.getState().targetSessionId === terminalIds[1], 'Removing the target implicitly adopted another host');
+    await eventually(() => Boolean(host.querySelector('[data-slot="ai-historical-recovery-dock"]')), 'Closing the bound terminal must mark the opened session read-only');
+    assert(!host.querySelector('[data-slot="agent-workspace-start-notice"]'), 'Read-only closed sessions must not duplicate the AgentWorkspaceNoTarget notice');
+    assert(!host.textContent?.includes(t('agent.availability.needsTerminal')), 'Closing the target must not ask to open an already connected terminal');
+    await invokeCloseSession(terminalIds[2]);
+    closedTerminals.add(terminalIds[2]);
+    flushSync(() => useTerminalStore.getState().removeSession(terminalIds[2]));
+    const previousHideSingle = useAppStore.getState().terminalHideSingleTabBar;
+    try {
+      flushSync(() => useAppStore.setState({ terminalHideSingleTabBar: true }));
+      assert(host.querySelector('[data-terminal-tab-bar]')!.getBoundingClientRect().height === 32, 'Focus hid the only tab and made target selection unreachable');
+    } finally { flushSync(() => useAppStore.setState({ terminalHideSingleTabBar: previousHideSingle })); }
+  } finally {
+    root.unmount();
+    for (const id of terminalIds) { try { if (!closedTerminals.has(id)) await invokeCloseSession(id); } finally { terminalRegistry.dispose(id); } }
+    for (const id of agentIds) {
+      try { await invokeCancelAgentRuntime({ sessionId: id }); await invokeArchiveAgentRuntimeSession({ sessionId: id }); await invokeDeleteAgentRuntimeSession({ sessionId: id }); }
+      catch (error) { console.error('Focus regression cleanup failed', error); }
+    }
+  }
+}
+const token = new URL(location.href).searchParams.get('token');
+void verify().then(() => ({ ok: true }), (error: unknown) => ({ ok: false, error: error instanceof Error ? `${error.message}\n${error.stack ?? ''}` : String(error) }))
+  .then(result => fetch(`/__agent-stream-result/${token}`, { method: 'POST', body: JSON.stringify(result) }));
