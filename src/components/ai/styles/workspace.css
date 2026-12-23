@@ -217,11 +217,11 @@
 }
 
 .ai-active-tasks-trigger[data-attention='waiting'] {
-  background: color-mix(in srgb, var(--ai-warning) 12%, transparent);
+  background: color-mix(in srgb, var(--ai-warning) 7%, transparent);
 }
 
 .ai-active-tasks-trigger[data-attention='waiting']:is(:hover, [aria-expanded='true'], [data-popup-open]):not(:disabled) {
-  background: color-mix(in srgb, var(--ai-warning) 18%, transparent);
+  background: color-mix(in srgb, var(--ai-warning) 12%, transparent);
 }
 
 .ai-active-tasks-popover {

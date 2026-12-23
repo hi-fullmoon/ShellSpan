@@ -284,12 +284,12 @@
 }
 
 .ai-execution-surface-trigger[data-execution-surface='boundTerminal'][data-terminal-surface-state='unavailable'] {
-  background: color-mix(in srgb, var(--app-warning) 12%, transparent);
+  background: color-mix(in srgb, var(--app-warning) 7%, transparent);
   color: var(--app-warning);
 }
 
-.ai-execution-surface-trigger[data-execution-surface='boundTerminal'][data-terminal-surface-state='unavailable']:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--app-warning) 18%, transparent);
+.ai-execution-surface-trigger[data-execution-surface='boundTerminal'][data-terminal-surface-state='unavailable']:is(:hover, [aria-expanded='true'], [data-popup-open]):not(:disabled) {
+  background: color-mix(in srgb, var(--app-warning) 12%, transparent);
 }
 
 .ai-execution-surface-trigger[data-execution-surface='boundTerminal'][data-terminal-surface-state='initializing'] {

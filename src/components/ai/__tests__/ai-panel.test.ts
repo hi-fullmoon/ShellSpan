@@ -129,4 +129,22 @@ describe('AI panel shell divider contract', () => {
     expect(workspaceCss).toMatch(/\.ai-session-status-dot,\s*\.ai-session-row-status\s*\{[^}]*border-radius:\s*9999px;/);
     expect(workspaceCss).toMatch(/\.ai-session-row-status\[data-state='running'\]::after\s*\{[^}]*border-radius:\s*9999px;/);
   });
+
+  it('keeps warning-tinted header and composer trigger fills consistently soft at rest and on hover/open', () => {
+    const workspaceCss = readFileSync('src/components/ai/styles/workspace.css', 'utf8');
+    const composerControlsCss = readFileSync('src/components/ai/styles/composer-controls.css', 'utf8');
+
+    expect(workspaceCss).toMatch(
+      /\.ai-active-tasks-trigger\[data-attention='waiting'\]\s*\{\s*background:\s*color-mix\(in srgb,\s*var\(--ai-warning\)\s*7%,\s*transparent\);\s*\}/,
+    );
+    expect(workspaceCss).toMatch(
+      /\.ai-active-tasks-trigger\[data-attention='waiting'\]:is\(:hover,\s*\[aria-expanded='true'\],\s*\[data-popup-open\]\):not\(:disabled\)\s*\{\s*background:\s*color-mix\(in srgb,\s*var\(--ai-warning\)\s*12%,\s*transparent\);\s*\}/,
+    );
+    expect(composerControlsCss).toMatch(
+      /\.ai-execution-surface-trigger\[data-execution-surface='boundTerminal'\]\[data-terminal-surface-state='unavailable'\]\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--app-warning\)\s*7%,\s*transparent\);/,
+    );
+    expect(composerControlsCss).toMatch(
+      /\.ai-execution-surface-trigger\[data-execution-surface='boundTerminal'\]\[data-terminal-surface-state='unavailable'\]:is\(:hover,\s*\[aria-expanded='true'\],\s*\[data-popup-open\]\):not\(:disabled\)\s*\{\s*background:\s*color-mix\(in srgb,\s*var\(--app-warning\)\s*12%,\s*transparent\);\s*\}/,
+    );
+  });
 });
