@@ -38,7 +38,7 @@
 @keyframes terminal-agent-glow-breathe {
   0%,
   100% {
-    opacity: 0.72;
+    opacity: 0.65;
   }
 
   50% {
@@ -56,24 +56,24 @@
   }
 }
 
-/* Four-edge airy perimeter light aura: pairs a whisper-light ambient halo with
-   slowly orbiting multi-hue light arcs masked strictly to the inner edges, so
-   the glow reads as emitted light rather than a recessed inner shadow while
-   keeping center terminal text completely crisp. */
+/* Four-edge orbiting perimeter light segment: pairs a whisper-thin ambient
+   track with a single compact multi-hue glow comet that smoothly orbits around
+   all four edges, masked strictly to the inner perimeter so center terminal
+   text stays completely crisp. */
 .agent-visible-terminal-aura {
   overflow: hidden;
   container-type: size;
   -webkit-mask-image:
-    linear-gradient(to bottom, #000 0, rgb(0 0 0 / 48%) 7px, rgb(0 0 0 / 14%) 17px, rgb(0 0 0 / 3%) 27px, transparent 36px),
-    linear-gradient(to top, #000 0, rgb(0 0 0 / 44%) 6px, rgb(0 0 0 / 12%) 15px, rgb(0 0 0 / 2.5%) 23px, transparent 30px),
-    linear-gradient(to right, #000 0, rgb(0 0 0 / 42%) 6px, rgb(0 0 0 / 12%) 14px, rgb(0 0 0 / 2.5%) 22px, transparent 28px),
-    linear-gradient(to left, #000 0, rgb(0 0 0 / 42%) 6px, rgb(0 0 0 / 12%) 14px, rgb(0 0 0 / 2.5%) 22px, transparent 28px);
+    linear-gradient(to bottom, #000 0, rgb(0 0 0 / 82%) 2px, rgb(0 0 0 / 34%) 7px, rgb(0 0 0 / 10%) 15px, rgb(0 0 0 / 2%) 22px, transparent 28px),
+    linear-gradient(to top, #000 0, rgb(0 0 0 / 82%) 2px, rgb(0 0 0 / 34%) 7px, rgb(0 0 0 / 10%) 15px, rgb(0 0 0 / 2%) 22px, transparent 28px),
+    linear-gradient(to right, #000 0, rgb(0 0 0 / 82%) 2px, rgb(0 0 0 / 34%) 7px, rgb(0 0 0 / 10%) 15px, rgb(0 0 0 / 2%) 22px, transparent 28px),
+    linear-gradient(to left, #000 0, rgb(0 0 0 / 82%) 2px, rgb(0 0 0 / 34%) 7px, rgb(0 0 0 / 10%) 15px, rgb(0 0 0 / 2%) 22px, transparent 28px);
   -webkit-mask-composite: source-over;
   mask-image:
-    linear-gradient(to bottom, #000 0, rgb(0 0 0 / 48%) 7px, rgb(0 0 0 / 14%) 17px, rgb(0 0 0 / 3%) 27px, transparent 36px),
-    linear-gradient(to top, #000 0, rgb(0 0 0 / 44%) 6px, rgb(0 0 0 / 12%) 15px, rgb(0 0 0 / 2.5%) 23px, transparent 30px),
-    linear-gradient(to right, #000 0, rgb(0 0 0 / 42%) 6px, rgb(0 0 0 / 12%) 14px, rgb(0 0 0 / 2.5%) 22px, transparent 28px),
-    linear-gradient(to left, #000 0, rgb(0 0 0 / 42%) 6px, rgb(0 0 0 / 12%) 14px, rgb(0 0 0 / 2.5%) 22px, transparent 28px);
+    linear-gradient(to bottom, #000 0, rgb(0 0 0 / 82%) 2px, rgb(0 0 0 / 34%) 7px, rgb(0 0 0 / 10%) 15px, rgb(0 0 0 / 2%) 22px, transparent 28px),
+    linear-gradient(to top, #000 0, rgb(0 0 0 / 82%) 2px, rgb(0 0 0 / 34%) 7px, rgb(0 0 0 / 10%) 15px, rgb(0 0 0 / 2%) 22px, transparent 28px),
+    linear-gradient(to right, #000 0, rgb(0 0 0 / 82%) 2px, rgb(0 0 0 / 34%) 7px, rgb(0 0 0 / 10%) 15px, rgb(0 0 0 / 2%) 22px, transparent 28px),
+    linear-gradient(to left, #000 0, rgb(0 0 0 / 82%) 2px, rgb(0 0 0 / 34%) 7px, rgb(0 0 0 / 10%) 15px, rgb(0 0 0 / 2%) 22px, transparent 28px);
   mask-composite: add;
 }
 
@@ -83,7 +83,7 @@
   inset: 0;
   will-change: opacity;
   animation: terminal-agent-glow-breathe 4.4s ease-in-out infinite;
-  background: color-mix(in srgb, var(--terminal-agent-glow-highlight) 5.5%, transparent);
+  background: color-mix(in srgb, var(--terminal-agent-glow-highlight) 2%, transparent);
 }
 
 .agent-visible-terminal-aura::after {
@@ -95,18 +95,18 @@
   height: 150cqmax;
   transform: translate(-50%, -50%) rotate(0deg);
   will-change: transform;
-  animation: terminal-agent-glow-orbit 10s linear infinite;
+  animation: terminal-agent-glow-orbit 4.5s linear infinite;
   background: conic-gradient(
-    from -40deg,
-    color-mix(in srgb, var(--terminal-agent-glow-highlight) 22%, transparent) 0deg,
-    color-mix(in srgb, var(--terminal-agent-glow) 18%, transparent) 42deg,
-    color-mix(in srgb, var(--terminal-agent-glow-accent) 16%, transparent) 84deg,
-    transparent 138deg,
-    transparent 190deg,
-    color-mix(in srgb, var(--terminal-agent-glow-secondary) 14%, transparent) 236deg,
-    color-mix(in srgb, var(--terminal-agent-glow-highlight) 18%, transparent) 278deg,
-    transparent 326deg,
-    color-mix(in srgb, var(--terminal-agent-glow-highlight) 22%, transparent) 360deg
+    from -32deg,
+    transparent 0deg,
+    color-mix(in srgb, var(--terminal-agent-glow-accent) 11%, transparent) 16deg,
+    color-mix(in srgb, var(--terminal-agent-glow-secondary) 25%, transparent) 34deg,
+    color-mix(in srgb, var(--terminal-agent-glow) 40%, transparent) 48deg,
+    color-mix(in srgb, var(--terminal-agent-glow-highlight) 50%, transparent) 60deg,
+    color-mix(in srgb, var(--terminal-agent-glow-highlight) 24%, transparent) 71deg,
+    color-mix(in srgb, var(--terminal-agent-glow) 7%, transparent) 78deg,
+    transparent 84deg,
+    transparent 360deg
   );
 }
 
@@ -118,28 +118,28 @@
 }
 
 [data-theme='dark'] .agent-visible-terminal-aura::before {
-  background: color-mix(in srgb, var(--terminal-agent-glow) 10%, transparent);
+  background: color-mix(in srgb, var(--terminal-agent-glow) 3.5%, transparent);
 }
 
 [data-theme='dark'] .agent-visible-terminal-aura::after {
   background: conic-gradient(
-    from -40deg,
-    color-mix(in srgb, var(--terminal-agent-glow-highlight) 28%, transparent) 0deg,
-    color-mix(in srgb, var(--terminal-agent-glow) 24%, transparent) 42deg,
-    color-mix(in srgb, var(--terminal-agent-glow-accent) 22%, transparent) 84deg,
-    transparent 138deg,
-    transparent 190deg,
-    color-mix(in srgb, var(--terminal-agent-glow-secondary) 19%, transparent) 236deg,
-    color-mix(in srgb, var(--terminal-agent-glow-highlight) 24%, transparent) 278deg,
-    transparent 326deg,
-    color-mix(in srgb, var(--terminal-agent-glow-highlight) 28%, transparent) 360deg
+    from -32deg,
+    transparent 0deg,
+    color-mix(in srgb, var(--terminal-agent-glow-accent) 15%, transparent) 16deg,
+    color-mix(in srgb, var(--terminal-agent-glow-secondary) 31%, transparent) 34deg,
+    color-mix(in srgb, var(--terminal-agent-glow) 48%, transparent) 48deg,
+    color-mix(in srgb, var(--terminal-agent-glow-highlight) 62%, transparent) 60deg,
+    color-mix(in srgb, var(--terminal-agent-glow-highlight) 30%, transparent) 71deg,
+    color-mix(in srgb, var(--terminal-agent-glow) 9%, transparent) 78deg,
+    transparent 84deg,
+    transparent 360deg
   );
 }
 
 @media (prefers-reduced-motion: reduce) {
   .agent-visible-terminal-aura::before {
     animation: none;
-    opacity: 0.88;
+    opacity: 0.9;
   }
 
   .agent-visible-terminal-aura::after {

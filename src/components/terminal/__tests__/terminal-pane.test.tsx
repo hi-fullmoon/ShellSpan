@@ -348,6 +348,16 @@ describe('TerminalPane', () => {
     const extractBaseGlowPercent = (block: string) => Number(
       block.match(/background:\s*color-mix\(in srgb,\s*var\(--terminal-agent-glow(?:-[a-z]+)?\)\s+([\d.]+)%/)?.[1] ?? 0,
     );
+    const extractOrbitDurationSeconds = (block: string) => Number(
+      block.match(/animation:\s*terminal-agent-glow-orbit\s+([\d.]+)s/)?.[1] ?? 0,
+    );
+    const extractSegmentEndDegrees = (block: string) => Number(
+      block.match(/transparent\s+([\d.]+)deg,\s*transparent\s+360deg/)?.[1] ?? 360,
+    );
+    const extractPeakSegmentPercent = (block: string) => Math.max(
+      0,
+      ...[...block.matchAll(/var\(--terminal-agent-glow(?:-[a-z]+)?\)\s+([\d.]+)%/g)].map(match => Number(match[1])),
+    );
     expect(lightAuraBlock).not.toContain('box-shadow');
     expect(lightAuraBlock).not.toContain('border');
     expect(lightAuraBlock).toContain('container-type: size');
@@ -373,11 +383,23 @@ describe('TerminalPane', () => {
     expect(reducedMotionBlock).toContain('.agent-visible-terminal-aura::after');
     const lightBasePercent = extractBaseGlowPercent(lightBeforeBlock);
     const darkBasePercent = extractBaseGlowPercent(darkBeforeBlock);
-    expect(lightBasePercent).toBeGreaterThanOrEqual(3);
-    expect(lightBasePercent).toBeLessThanOrEqual(8);
-    expect(darkBasePercent).toBeGreaterThanOrEqual(8);
-    expect(darkBasePercent).toBeLessThanOrEqual(16);
+    const orbitDuration = extractOrbitDurationSeconds(lightAfterBlock);
+    const lightSegmentSpan = extractSegmentEndDegrees(lightAfterBlock);
+    const darkSegmentSpan = extractSegmentEndDegrees(darkAfterBlock);
+    const lightPeakPercent = extractPeakSegmentPercent(lightAfterBlock);
+    const darkPeakPercent = extractPeakSegmentPercent(darkAfterBlock);
+    expect(lightBasePercent).toBeGreaterThanOrEqual(1);
+    expect(lightBasePercent).toBeLessThanOrEqual(3);
+    expect(darkBasePercent).toBeGreaterThanOrEqual(2);
+    expect(darkBasePercent).toBeLessThanOrEqual(5);
     expect(darkBasePercent).toBeGreaterThan(lightBasePercent);
+    expect(orbitDuration).toBeGreaterThanOrEqual(3);
+    expect(orbitDuration).toBeLessThanOrEqual(6);
+    expect(lightSegmentSpan).toBeGreaterThanOrEqual(50);
+    expect(lightSegmentSpan).toBeLessThanOrEqual(110);
+    expect(darkSegmentSpan).toBe(lightSegmentSpan);
+    expect(lightPeakPercent).toBeGreaterThanOrEqual(40);
+    expect(darkPeakPercent).toBeGreaterThan(lightPeakPercent);
     expect(bar).not.toHaveTextContent('[Agent] $ echo [REDACTED]');
     expect(screen.getByRole('button', { name: 'terminal.agentLease.takeover' }))
       .toHaveAttribute('data-slot', 'button');

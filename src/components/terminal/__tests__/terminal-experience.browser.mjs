@@ -1772,16 +1772,22 @@ try {
         const topY = auraBox.y - hostBox.y;
         const rightX = leftX + auraBox.width;
         const bottomY = topY + auraBox.height;
-        const topDelta = sampleDelta(leftX + auraBox.width * 0.8, topY + 4);
-        const bottomDelta = sampleDelta(leftX + auraBox.width * 0.8, bottomY - 4);
+        const topDelta = Math.max(
+          sampleDelta(leftX + auraBox.width * 0.62, topY + 4),
+          sampleDelta(leftX + auraBox.width * 0.72, topY + 4),
+          sampleDelta(leftX + auraBox.width * 0.8, topY + 4),
+        );
+        const bottomDelta = sampleDelta(leftX + auraBox.width * 0.5, bottomY - 4);
         const leftDelta = sampleDelta(leftX + 4, topY + auraBox.height * 0.78);
-        const rightDelta = sampleDelta(rightX - 4, topY + auraBox.height * 0.5);
+        const rightDelta = sampleDelta(rightX - 4, topY + auraBox.height * 0.78);
         const centerDelta = sampleDelta(leftX + auraBox.width * 0.8, topY + auraBox.height * 0.5);
+        const quietDelta = Math.min(bottomDelta, leftDelta, rightDelta);
         assert.ok(
-          Math.max(topDelta, bottomDelta, leftDelta, rightDelta) >= 14
-          && Math.min(topDelta, bottomDelta, leftDelta, rightDelta) >= 4
+          topDelta >= 18
+          && quietDelta <= 8
+          && (topDelta - quietDelta) >= 14
           && centerDelta <= 2,
-          `aura-${theme}: airy multi-hue perimeter halo must glow along edges while keeping center clear (deltas=[top:${topDelta},bottom:${bottomDelta},left:${leftDelta},right:${rightDelta},center:${centerDelta}])`,
+          `aura-${theme}: orbiting perimeter glow must concentrate into a bright segment along the active edge while keeping quiet edges restrained and center clear (deltas=[top:${topDelta},bottom:${bottomDelta},left:${leftDelta},right:${rightDelta},center:${centerDelta}])`,
         );
       }
       await page.evaluate((sessionId) => {
