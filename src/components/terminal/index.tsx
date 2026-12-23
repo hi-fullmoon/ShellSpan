@@ -4,7 +4,7 @@ import { usePlatform } from '@/hooks/usePlatform';
 import { useToast } from '@/hooks/useToast';
 import { useTerminalFileDrop } from '@/hooks/useTerminalFileDrop';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -154,9 +154,9 @@ const Terminal: React.FC = () => {
     [sessions],
   );
   const splitEnabled = split !== null;
-  const focusEnabled = useFocusStore((state) => state.enabled);
-  const focusTerminalVisible = useFocusStore((state) => state.terminalOpen && state.rightPaneTab === 'terminal');
-  const terminalVisible = activeSection === 'terminal' && (!focusEnabled || focusTerminalVisible);
+  const agentWorkspaceEnabled = useAgentWorkspaceStore((state) => state.enabled);
+  const agentWorkspaceTerminalVisible = useAgentWorkspaceStore((state) => state.terminalOpen && state.rightPaneTab === 'terminal');
+  const terminalVisible = activeSection === 'terminal' && (!agentWorkspaceEnabled || agentWorkspaceTerminalVisible);
   const configureBroadcast = sessions.filter((session) => session.status === 'connected' && !session.pendingConnection).length >= 2
     ? () => document.dispatchEvent(new Event('shellspan:configure-terminal-broadcast')) : undefined;
 
@@ -253,8 +253,8 @@ const Terminal: React.FC = () => {
   useEffect(() => {
     if (!restoreWorkspace || sessions.some((session) => session.pendingConnection)) return;
     const normal = useTerminalStore.getState().workspaceViews.terminal;
-    const savedSplit = workspace === 'focus' ? normal?.split ?? null : split;
-    const savedSessions = workspace === 'focus' && normal
+    const savedSplit = workspace === 'agentWorkspace' ? normal?.split ?? null : split;
+    const savedSessions = workspace === 'agentWorkspace' && normal
       ? normal.order.flatMap(id => sessions.filter(session => session.sessionId === id)) : sessions;
     stageTerminalWorkspace(serializeTerminalWorkspace(savedSessions, savedSplit));
     const timer = window.setTimeout(() => {
@@ -1291,7 +1291,7 @@ const Terminal: React.FC = () => {
       >
         {sessions.length > 0 && !split && !isSideTabBar && (
           <TerminalTabBar
-            hiddenInFocus={focusEnabled}
+            hiddenInFocus={agentWorkspaceEnabled}
             onNewTabClick={() => setNewSessionDialogOpen(true)}
             onSwitchTab={() => setTabSwitcherOpen(true)}
             onConfigureBroadcast={configureBroadcast}
@@ -1306,7 +1306,7 @@ const Terminal: React.FC = () => {
         )}
         {sessions.length > 0 && isSideTabBar && (
           <TerminalSideTabBar
-            hiddenInFocus={focusEnabled}
+            hiddenInFocus={agentWorkspaceEnabled}
             sessions={sessions}
             activeSessionId={activeSessionId}
             groups={sideGroups}

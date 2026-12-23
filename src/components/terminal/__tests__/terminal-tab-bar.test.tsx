@@ -6,7 +6,7 @@ import { useTerminalBroadcastStore } from '@/stores/terminalBroadcastStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { useAppStore } from '@/stores/appStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { agentTerminalLeaseState } from '../agent-terminal-lease-state';
 import { resolveTerminalTheme } from '../registry/terminal-registry';
 import { beginSshConnection } from '@/lib/terminal/ssh-connection-attempt';
@@ -1045,15 +1045,15 @@ describe('TerminalTabBar', () => {
 
   it('does not render a Focus Agent target icon on terminal tabs', () => {
     addSession('s1', 'Primary');
-    const previousFocus = useFocusStore.getState();
-    useFocusStore.setState({ enabled: true, targetSessionId: 's1' });
+    const previousFocus = useAgentWorkspaceStore.getState();
+    useAgentWorkspaceStore.setState({ enabled: true, targetSessionId: 's1' });
     try {
       render(<TerminalTabBar />);
       const actionButton = screen.getByRole('button', { name: 'sessionTab.close' });
       expect(actionButton.querySelector('[data-slot="focus-tab-target"]')).toBeNull();
       expect(actionButton.querySelector('svg.lucide-link-2')).toBeNull();
     } finally {
-      useFocusStore.setState(previousFocus, true);
+      useAgentWorkspaceStore.setState(previousFocus, true);
     }
   });
 

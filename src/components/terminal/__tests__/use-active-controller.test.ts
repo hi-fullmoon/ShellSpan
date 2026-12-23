@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { useRef } from 'react';
 import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useActiveController } from '../hooks/use-active-controller';
 
 class RO {
@@ -252,9 +252,9 @@ describe('useActiveController', () => {
   });
 
   it('defers attaching and opening xterm while Focus right pane is showing a non-terminal tab', () => {
-    const previousFocus = useFocusStore.getState();
+    const previousFocus = useAgentWorkspaceStore.getState();
     try {
-      useFocusStore.setState({
+      useAgentWorkspaceStore.setState({
         enabled: true,
         terminalOpen: true,
         rightPaneTab: 'changes',
@@ -269,14 +269,14 @@ describe('useActiveController', () => {
       expect(open).not.toHaveBeenCalled();
 
       act(() => {
-        useFocusStore.setState({ rightPaneTab: 'terminal' });
+        useAgentWorkspaceStore.setState({ rightPaneTab: 'terminal' });
       });
 
       expect(host.firstChild).toBe(controller.container);
       expect(controller.host).toBe(host);
       expect(open).toHaveBeenCalledTimes(1);
     } finally {
-      useFocusStore.setState(previousFocus);
+      useAgentWorkspaceStore.setState(previousFocus);
     }
   });
 });

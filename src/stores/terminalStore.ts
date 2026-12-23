@@ -102,7 +102,7 @@ const brokerIdentity = (
     : {};
 };
 
-export type TerminalWorkspace = 'terminal' | 'focus';
+export type TerminalWorkspace = 'terminal' | 'agentWorkspace';
 
 interface WorkspaceView {
   activeSessionId: string | null;
@@ -842,7 +842,7 @@ const unsubscribeTerminalStore = useTerminalStore.subscribe((state, previous) =>
     ) {
       let viewsChanged = false;
       const workspaceViews = { ...state.workspaceViews };
-      for (const workspace of ['terminal', 'focus'] as const) {
+      for (const workspace of ['terminal', 'agentWorkspace'] as const) {
         const view = workspaceViews[workspace];
         if (workspace !== state.workspace && view) {
           const reconciled = reconcileWorkspace(view, state.sessions);

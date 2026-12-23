@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { invokeOpenLocalSandboxTerminal, isTauriRuntime } from '@/lib/ipc/tauri';
 import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
 import { useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import type { AgentSandboxNetworkMode } from '@/stores/aiSettingsStore';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
 import type { LocalSandboxPtyBinding, SessionSummary } from '@/types';
@@ -299,9 +299,9 @@ export async function ensureManagedSandboxTerminal(
 
   const shouldActivate = options?.activate !== false;
   const sectionBefore = useAppStore.getState().activeSection;
-  const focusBefore = useFocusStore.getState();
-  const focusEnabledBefore = focusBefore.enabled;
-  const focusLaneBefore = focusBefore.activeLane;
+  const focusBefore = useAgentWorkspaceStore.getState();
+  const agentWorkspaceEnabledBefore = focusBefore.enabled;
+  const agentWorkspaceLaneBefore = focusBefore.activeLane;
   const focusConversationBefore = focusBefore.conversationSessionId;
   const activeTerminalBefore = useTerminalStore.getState().activeSessionId;
 
@@ -319,12 +319,12 @@ export async function ensureManagedSandboxTerminal(
     const titledSummary: SessionSummary = { ...summary, title };
     const store = useTerminalStore.getState();
     const appNow = useAppStore.getState();
-    const focusNow = useFocusStore.getState();
+    const focusNow = useAgentWorkspaceStore.getState();
     const activeBeforeAdd = store.activeSessionId;
     const userMovedAway = appNow.activeSection !== sectionBefore
-      || focusNow.enabled !== focusEnabledBefore
+      || focusNow.enabled !== agentWorkspaceEnabledBefore
       || (focusNow.enabled && (
-        focusNow.activeLane !== focusLaneBefore
+        focusNow.activeLane !== agentWorkspaceLaneBefore
         || focusNow.conversationSessionId !== focusConversationBefore
       ))
       || (activeTerminalBefore !== null && activeBeforeAdd !== activeTerminalBefore);

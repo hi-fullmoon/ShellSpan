@@ -3,7 +3,7 @@ import { agentTerminalLeaseState } from '@/components/terminal/agent-terminal-le
 import { terminalInputReadiness } from '@/components/terminal/terminal-input-readiness';
 import { getTerminalGroups } from '@/components/terminal/terminal-split';
 import { useAppStore } from './appStore';
-import { isFocusTerminalVisible, useFocusStore } from './focusStore';
+import { isAgentWorkspaceTerminalVisible, useAgentWorkspaceStore } from './agentWorkspaceStore';
 import { useTerminalStore, type TerminalSession } from './terminalStore';
 
 type BroadcastMode = 'off' | 'splitGroup' | 'custom';
@@ -106,8 +106,8 @@ export function canReceiveTerminalBroadcast(session: TerminalSession): boolean {
 
 export function getTerminalBroadcastTargets(sourceId: string): string[] {
   if (useAppStore.getState().activeSection !== 'terminal') return [];
-  const focus = useFocusStore.getState();
-  if (!isFocusTerminalVisible(focus)) return [];
+  const agentWorkspace = useAgentWorkspaceStore.getState();
+  if (!isAgentWorkspaceTerminalVisible(agentWorkspace)) return [];
   const { sessionIds } = useTerminalBroadcastStore.getState();
   if (!sessionIds.has(sourceId)) return [];
   const sessions = useTerminalStore.getState().sessions;

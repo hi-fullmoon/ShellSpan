@@ -191,7 +191,7 @@ describe('TerminalTabSwitcher', () => {
     });
     useAiPanelStore.setState({
       panelOpenBySection: { workbench: false, terminal: true },
-      activeSessionByScope: { workbench: null, terminal: 'other-agent', focus: null },
+      activeSessionByScope: { workbench: null, terminal: 'other-agent', agentWorkspace: null },
       pendingOpenSessionId: null,
     });
 

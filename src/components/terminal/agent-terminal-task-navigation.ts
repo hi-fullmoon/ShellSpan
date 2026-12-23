@@ -1,15 +1,15 @@
 import { create } from 'zustand';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { useAppStore } from '@/stores/appStore';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
-import { isFocusTerminalSessionId } from '@/lib/ai/session-ownership';
+import { isAgentWorkspaceTerminalSessionId } from '@/lib/ai/session-ownership';
 import type { AgentTerminalLeaseView } from './agent-terminal-lease-state';
 
 export interface TerminalTaskRequest {
   agentSessionId: string;
   terminalSessionId: string;
-  workspace: 'terminal' | 'focus';
+  workspace: 'terminal' | 'agentWorkspace';
 }
 
 export const useTerminalTaskNavigation = create<{
@@ -20,7 +20,7 @@ export const useTerminalTaskNavigation = create<{
 }>(set => ({
   request: null,
   setRequest: request => set({ request }),
-  displayedSessionByWorkspace: { terminal: null, focus: null },
+  displayedSessionByWorkspace: { terminal: null, agentWorkspace: null },
   setDisplayedSession: (workspace, sessionId) => set(state => (
     state.displayedSessionByWorkspace[workspace] === sessionId ? state : {
       displayedSessionByWorkspace: { ...state.displayedSessionByWorkspace, [workspace]: sessionId },
@@ -28,17 +28,17 @@ export const useTerminalTaskNavigation = create<{
   )),
 }));
 
-export function terminalTaskWorkspace(lease: AgentTerminalLeaseView): 'terminal' | 'focus' {
-  return lease.workspace ?? (isFocusTerminalSessionId(lease.rootAgentSessionId ?? lease.agentSessionId) ? 'focus' : 'terminal');
+export function terminalTaskWorkspace(lease: AgentTerminalLeaseView): 'terminal' | 'agentWorkspace' {
+  return lease.workspace ?? (isAgentWorkspaceTerminalSessionId(lease.rootAgentSessionId ?? lease.agentSessionId) ? 'agentWorkspace' : 'terminal');
 }
 
 export function openTerminalTask(lease: AgentTerminalLeaseView): boolean {
   const workspace = terminalTaskWorkspace(lease);
   const rootSessionId = lease.rootAgentSessionId ?? lease.agentSessionId;
-  if (workspace === 'focus') {
-    useFocusStore.getState().enterForTerminal(lease.sessionId, rootSessionId);
+  if (workspace === 'agentWorkspace') {
+    useAgentWorkspaceStore.getState().enterForTerminal(lease.sessionId, rootSessionId);
   } else {
-    useFocusStore.getState().leave();
+    useAgentWorkspaceStore.getState().leave();
     useTerminalStore.getState().setActiveSession(lease.sessionId);
     useAppStore.getState().setActiveSection('terminal');
     useAiPanelStore.getState().setOpen(true, 'terminal');

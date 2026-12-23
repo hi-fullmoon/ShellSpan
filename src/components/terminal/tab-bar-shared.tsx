@@ -24,7 +24,7 @@ import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { useAppStore } from '@/stores/appStore';
 import { type TerminalSession } from '@/stores/terminalStore';
 import { canReceiveTerminalBroadcast, useTerminalBroadcastStore } from '@/stores/terminalBroadcastStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { Button } from '@/components/ui/button';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -539,9 +539,9 @@ export function useSandboxTabPresentation(session: TerminalSession): SandboxTabP
   const sessionExtraDomains = useSessionSandboxDomainsStore((state) => (
     binding ? (state.domainsBySession[binding.agentSessionId] ?? EMPTY_SANDBOX_DOMAINS) : EMPTY_SANDBOX_DOMAINS
   ));
-  const focusEnabled = useFocusStore((state) => state.enabled);
+  const agentWorkspaceEnabled = useAgentWorkspaceStore((state) => state.enabled);
   const activeAiSessionId = useAiPanelStore((state) => (
-    state.activeSessionByScope[focusEnabled ? 'focus' : 'terminal']
+    state.activeSessionByScope[agentWorkspaceEnabled ? 'agentWorkspace' : 'terminal']
   ));
 
   if (!binding) {
@@ -576,8 +576,8 @@ export function useSandboxTabPresentation(session: TerminalSession): SandboxTabP
 export function syncAiPanelToSandboxSession(session: TerminalSession | null | undefined): void {
   const agentSessionId = session?.ptyInfo?.sandboxBinding?.agentSessionId;
   if (!agentSessionId) return;
-  const focusEnabled = useFocusStore.getState().enabled;
-  if (focusEnabled) return;
+  const agentWorkspaceEnabled = useAgentWorkspaceStore.getState().enabled;
+  if (agentWorkspaceEnabled) return;
   const panelState = useAiPanelStore.getState();
   if (!panelState.panelOpenBySection.terminal) return;
   if (panelState.activeSessionByScope.terminal === agentSessionId) return;

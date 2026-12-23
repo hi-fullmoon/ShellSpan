@@ -32,7 +32,7 @@ const server = await createServer({
         export { TerminalTabBar } from '/src/components/terminal/terminal-tab-bar.tsx';
         export { useTerminalStore } from '/src/stores/terminalStore.ts';
         export { useAppStore } from '/src/stores/appStore.ts';
-        export { useFocusStore } from '/src/stores/focusStore.ts';
+        export { useAgentWorkspaceStore } from '/src/stores/agentWorkspaceStore.ts';
         export { resolveTerminalTheme } from '/src/components/terminal/registry/terminal-registry.ts';
         export { SftpTabBar } from '/src/components/sftp/sftp-tab-bar.tsx';
         export { useSftpStore } from '/src/stores/sftpStore.ts';
@@ -713,9 +713,9 @@ try {
   }
   // Focus Mode no longer renders a Focus Agent target badge on terminal tabs.
   await page.evaluate(async () => {
-    const { useTerminalStore, useFocusStore } = await import('/tab-runtime.js');
+    const { useTerminalStore, useAgentWorkspaceStore } = await import('/tab-runtime.js');
     const sessionId = useTerminalStore.getState().sessions[0].sessionId;
-    useFocusStore.setState({ enabled: true, targetSessionId: sessionId });
+    useAgentWorkspaceStore.setState({ enabled: true, targetSessionId: sessionId });
   });
   const targetTab = page.locator('[data-terminal-tab-bar] [role="tab"]').first();
   const closeTarget = targetTab.locator('xpath=following-sibling::button');
@@ -797,8 +797,8 @@ try {
   await page.keyboard.press('Escape');
   await page.getByRole('alertdialog').waitFor({ state: 'hidden' });
   await page.evaluate(async () => {
-    const { useTerminalStore, useFocusStore } = await import('/tab-runtime.js');
-    useTerminalStore.getState().togglePin(useFocusStore.getState().targetSessionId);
+    const { useTerminalStore, useAgentWorkspaceStore } = await import('/tab-runtime.js');
+    useTerminalStore.getState().togglePin(useAgentWorkspaceStore.getState().targetSessionId);
   });
   await closeTarget.and(page.getByRole('button', { name: /^Unpin tab / })).waitFor();
   assert.equal(await targetTab.locator('[data-slot="focus-tab-target"]').count(), 0);

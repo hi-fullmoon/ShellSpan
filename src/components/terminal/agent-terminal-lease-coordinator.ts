@@ -1,7 +1,7 @@
 import { flushSync } from 'react-dom';
 import { useTerminalStore, type TerminalWorkspace } from '@/stores/terminalStore';
 import { useAppStore } from '@/stores/appStore';
-import { isFocusTerminalVisible, useFocusStore } from '@/stores/focusStore';
+import { isAgentWorkspaceTerminalVisible, useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import {
   invokeGetAgentRuntimeSession,
   invokeAgentTerminalLeaseReady,
@@ -14,8 +14,8 @@ import { findManagedSandboxTerminal } from '@/lib/terminal/sandbox-terminal';
 import { terminalRegistry, type TerminalController } from './registry/terminal-registry';
 import { agentTerminalLeaseState, type AgentTerminalLeaseView } from './agent-terminal-lease-state';
 import {
-  isFocusProjectSessionId,
-  isFocusTerminalSessionId,
+  isAgentWorkspaceProjectSessionId,
+  isAgentWorkspaceTerminalSessionId,
   isTerminalAgentSessionId,
 } from '@/lib/ai/session-ownership';
 import type { AgentSessionEvent, AgentTerminalLeaseEvent, LiveTerminalManualHandoff, TerminalManualHandoff } from '@/types/agent-session';
@@ -26,7 +26,7 @@ export const TAKEOVER_CONFIRMATION_TIMEOUT_MS = 5_000;
 const INPUT_BLOCKED_DISMISS_MS = 2_500;
 
 function rootWorkspace(sessionId: string): TerminalWorkspace | undefined {
-  if (isFocusTerminalSessionId(sessionId) || isFocusProjectSessionId(sessionId)) return 'focus';
+  if (isAgentWorkspaceTerminalSessionId(sessionId) || isAgentWorkspaceProjectSessionId(sessionId)) return 'agentWorkspace';
   if (isTerminalAgentSessionId(sessionId)) return 'terminal';
   return undefined;
 }
@@ -156,7 +156,7 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
   };
 
   const runsBehindFocus = (agentSessionId: string): boolean => {
-    const focus = useFocusStore.getState();
+    const focus = useAgentWorkspaceStore.getState();
     if (!focus.enabled) return false;
     const owner = workspaceOwners.get(agentSessionId) ?? rootWorkspace(agentSessionId);
     if (owner === 'terminal') return true;
@@ -419,10 +419,10 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
     const workspace = useTerminalStore.getState().workspace;
     const focusTerminal = (): void => {
       const store = useTerminalStore.getState();
-      const focusState = useFocusStore.getState();
+      const focusState = useAgentWorkspaceStore.getState();
       if (!controller?.terminal.textarea?.isConnected || controller.sessionId !== sessionId
         || terminalRegistry.get(sessionId) !== controller || store.workspace !== workspace
-        || useAppStore.getState().activeSection !== 'terminal' || !isFocusTerminalVisible(focusState)
+        || useAppStore.getState().activeSection !== 'terminal' || !isAgentWorkspaceTerminalVisible(focusState)
         || agentTerminalLeaseState.blocksUserInput(sessionId)) return;
       store.setActiveSession(sessionId);
       controller.focus();
@@ -829,10 +829,10 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
           // Focus commands use whichever terminal workspace the user is viewing.
           // A lease must not re-enter Focus after the user has left it.
           const workspace = workspaceOwners.get(lease.agentSessionId) ?? rootWorkspace(lease.agentSessionId);
-          if (workspace === 'terminal') useFocusStore.getState().leave();
+          if (workspace === 'terminal') useAgentWorkspaceStore.getState().leave();
           useTerminalStore.getState().setActiveSession(lease.sessionId);
           useAppStore.getState().setActiveSection('terminal');
-          if (useFocusStore.getState().enabled) useFocusStore.getState().setTerminalOpen(true);
+          if (useAgentWorkspaceStore.getState().enabled) useAgentWorkspaceStore.getState().setTerminalOpen(true);
         });
         // Switching sections can synchronously dispose or rebind a controller.
         // Reject explicitly instead of letting the backend stall for 5s.

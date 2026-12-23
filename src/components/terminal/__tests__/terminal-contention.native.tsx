@@ -6,13 +6,13 @@ import { terminalRegistry } from '../registry/terminal-registry';
 import { agentTerminalLeaseState } from '../agent-terminal-lease-state';
 import { useTerminalTaskNavigation } from '../agent-terminal-task-navigation';
 import { AppShell, MainContent } from '@/components/layout/app-shell';
-import { FocusLayout } from '@/components/focus/focus-layout';
+import { AgentWorkspaceLayout } from '@/components/agent-workspace/agent-workspace-layout';
 import { AiPanel } from '@/components/ai/ai-panel';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Toaster } from '@/components/ui/sonner';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useTerminalStore } from '@/stores/terminalStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useAppStore } from '@/stores/appStore';
 import { useToastStore } from '@/stores/toastStore';
 import { initI18n, t } from '@/locales';
@@ -48,7 +48,7 @@ async function reportProgress(progress: string) {
 }
 function workspaceRoot(focus: boolean): HTMLElement | null {
   return document.querySelector(focus
-    ? '[data-slot="focus-agent"] [data-slot="ai-workspace-root"]'
+    ? '[data-slot="agent-workspace-agent"] [data-slot="ai-workspace-root"]'
     : '[data-slot="ai-panel"][data-ai-scope="terminal"] [data-slot="ai-workspace-root"]');
 }
 function draftEditor(focus: boolean): HTMLElement {
@@ -139,7 +139,7 @@ async function verify() {
   const noModel = new URL(location.href).searchParams.get('noModel') === 'true';
   const selection = noModel ? null : (await invokeListAiRoutes()).defaultSelection;
   const root = createRoot(document.getElementById('root')!);
-  const ids = [`agent-contention-${crypto.randomUUID()}`, `focus-agent-contention-${crypto.randomUUID()}`];
+  const ids = [`agent-contention-${crypto.randomUUID()}`, `agent-workspace-agent-contention-${crypto.randomUUID()}`];
   const created: string[] = [];
   const lifecycle: AgentSessionEvent[] = [];
   const assertClosedAfterMetadataRefresh = async () => {
@@ -199,7 +199,7 @@ async function verify() {
     useAiPanelStore.getState().setOpen(true, 'terminal');
     flushSync(() => root.render(<TooltipProvider><AppShell>
       <div className="relative flex min-h-0 min-w-0 flex-1">
-        <FocusLayout><MainContent><TerminalWorkspace /></MainContent></FocusLayout>
+        <AgentWorkspaceLayout><MainContent><TerminalWorkspace /></MainContent></AgentWorkspaceLayout>
         <AiPanel />
       </div>
     </AppShell><Toaster /></TooltipProvider>));
@@ -219,8 +219,8 @@ async function verify() {
         executionSurface: 'boundTerminal', target: { kind: 'local', targetId: `terminal-${terminalId}`, sessionId: terminalId },
       });
       created.push(ids[1]);
-      flushSync(() => { useFocusStore.getState().enterForTerminal(session.sessionId); });
-      useTerminalTaskNavigation.getState().setRequest({ workspace: 'focus', agentSessionId: ids[1], terminalSessionId: terminalId });
+      flushSync(() => { useAgentWorkspaceStore.getState().enterForTerminal(session.sessionId); });
+      useTerminalTaskNavigation.getState().setRequest({ workspace: 'agentWorkspace', agentSessionId: ids[1], terminalSessionId: terminalId });
       await eventually(() => workspaceRoot(true)?.dataset.sessionId === ids[1], 'Diagnostic Focus composer did not open');
       await setDraft(true, 'Call run_terminal_command exactly once on the bound visible terminal with this exact command. Do not use Direct, background execution, other tools, or alter the command. Reply done after it completes.\nStart-Sleep -Seconds 0; [Console]::WriteLine(\'原生输入字😀\')', powershell);
       await reportProgress('Actual production Focus composer retained the complete two-line draft; no model calls.');
@@ -242,11 +242,11 @@ async function verify() {
       flushSync(() => useAiPanelStore.getState().setOpen(false, 'terminal'));
       assert(useTerminalTaskNavigation.getState().displayedSessionByWorkspace.terminal === null,
         'Closing the panel must clear the displayed conversation');
-      flushSync(() => { useFocusStore.getState().enterForTerminal(terminalId!); });
-      useTerminalTaskNavigation.getState().setRequest({ workspace: 'focus', agentSessionId: ids[1], terminalSessionId: terminalId });
-      await eventually(() => useTerminalTaskNavigation.getState().displayedSessionByWorkspace.focus === ids[1],
+      flushSync(() => { useAgentWorkspaceStore.getState().enterForTerminal(terminalId!); });
+      useTerminalTaskNavigation.getState().setRequest({ workspace: 'agentWorkspace', agentSessionId: ids[1], terminalSessionId: terminalId });
+      await eventually(() => useTerminalTaskNavigation.getState().displayedSessionByWorkspace.agentWorkspace === ids[1],
         'The production Focus controller must publish its own loaded conversation');
-      flushSync(() => { useFocusStore.getState().leave(); useAiPanelStore.getState().setOpen(true, 'terminal'); });
+      flushSync(() => { useAgentWorkspaceStore.getState().leave(); useAiPanelStore.getState().setOpen(true, 'terminal'); });
       const other = await invokeCreateLocalSession(100, 25);
       otherTerminalId = other.sessionId;
       flushSync(() => useTerminalStore.getState().addSession(other));
@@ -407,22 +407,22 @@ async function verify() {
       }
       assert(transientWarnings.length === 0, 'Switching from an idle Agent to its running terminal owner flashed a conflict warning');
     } finally { observer.disconnect(); }
-    flushSync(() => { useFocusStore.getState().enterForTerminal(session.sessionId); });
-    useTerminalTaskNavigation.getState().setRequest({ workspace: 'focus', agentSessionId: ids[1], terminalSessionId: terminalId });
+    flushSync(() => { useAgentWorkspaceStore.getState().enterForTerminal(session.sessionId); });
+    useTerminalTaskNavigation.getState().setRequest({ workspace: 'agentWorkspace', agentSessionId: ids[1], terminalSessionId: terminalId });
     await eventually(() => workspaceRoot(true)?.dataset.sessionId === ids[1], 'Focus task did not open in the production UI');
     await reportProgress('First real Agent owns the PTY; checking competing submission and task navigation.');
     const occupancyBar = '[data-testid="agent-terminal-lease-bar"][data-operation-id]';
-    await eventually(() => !!document.querySelector(`[data-slot="focus-terminal"] ${occupancyBar}`), 'Terminal header must display terminal ownership');
+    await eventually(() => !!document.querySelector(`[data-slot="agent-workspace-terminal"] ${occupancyBar}`), 'Terminal header must display terminal ownership');
     for (const split of [0.3, 0.6]) {
-      flushSync(() => useFocusStore.getState().setSplit(split));
+      flushSync(() => useAgentWorkspaceStore.getState().setSplit(split));
       await new Promise(requestAnimationFrame);
       const panel = workspaceRoot(true);
-      const terminal = document.querySelector<HTMLElement>('[data-slot="focus-terminal"]');
+      const terminal = document.querySelector<HTMLElement>('[data-slot="agent-workspace-terminal"]');
       const notice = terminal?.querySelector<HTMLElement>(occupancyBar);
       assert(panel && notice && terminal, 'Production Focus panes are missing');
       assert(!document.querySelector('[data-slot="ai-workspace-root"] [data-slot="terminal-occupancy-notice"]'), 'Composers must not repeat terminal ownership');
       assert(!document.querySelector('[data-slot="ai-workspace-root"] [data-slot="terminal-occupancy-released"]'), 'Composers must not retain ownership release notices');
-      assert(document.querySelector<HTMLElement>('[data-slot="focus-layout"]')!.clientWidth >= innerWidth - 1, 'Focus must use the full application content width');
+      assert(document.querySelector<HTMLElement>('[data-slot="agent-workspace-layout"]')!.clientWidth >= innerWidth - 1, 'Focus must use the full application content width');
       assert(panel.clientWidth >= 300 && terminal.clientWidth >= 320, 'Focus and terminal must both have usable widths');
       assert(notice.scrollWidth <= notice.clientWidth, 'Occupancy notice must fit the real resizable panel');
       assert(notice.querySelectorAll('button').length === 2, 'Task navigation and confirmed takeover must both be visible');
@@ -440,12 +440,12 @@ async function verify() {
     assert(rejected, 'Backend must reject competing admission');
     assert(agentTerminalLeaseState.get(terminalId)?.agentSessionId === ids[0], 'Conflict must not replace the displayed owner');
     assert(await controller.writeUserInput('blocked') === false, 'User input must remain blocked');
-    const taskButton = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-slot="focus-terminal"] [data-testid="agent-terminal-lease-bar"] button'))
+    const taskButton = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-slot="agent-workspace-terminal"] [data-testid="agent-terminal-lease-bar"] button'))
       .find(button => button.textContent === t('terminal.occupancy.viewTask'));
     assert(taskButton, 'Production task entry is missing');
     taskButton.click();
     await eventually(() => workspaceRoot(false)?.dataset.sessionId === ids[0], 'View task did not open the actual owning conversation');
-    assert(!useFocusStore.getState().enabled, 'Terminal task entry must open the Terminal workspace');
+    assert(!useAgentWorkspaceStore.getState().enabled, 'Terminal task entry must open the Terminal workspace');
     await eventually(() => !Array.from(document.querySelectorAll('[data-testid="agent-terminal-lease-bar"] button'))
       .some(button => button.textContent === t('terminal.occupancy.viewTask')),
     'The task entry must disappear once its owning conversation is displayed');
@@ -460,7 +460,7 @@ async function verify() {
     assert(!completed.has(ids[1]) && !output.includes(markerB), 'Rejected input must never run automatically after release');
     const before = await invokeGetAgentRuntimeSession({ sessionId: ids[1] });
     assert(before.inbox.nextTurn.length === 0 && before.inbox.nextStep.length === 0, 'Rejected input must not be queued');
-    flushSync(() => useFocusStore.getState().enter());
+    flushSync(() => useAgentWorkspaceStore.getState().enter());
     await eventually(() => !workspaceRoot(true)?.textContent?.includes(t('terminal.occupancy.submitBlocked'))
       && workspaceRoot(true)?.querySelector<HTMLButtonElement>('.ai-composer-primary')?.disabled === false,
     'Focus must restore manual sending after terminal ownership is released');
@@ -499,7 +499,7 @@ async function verify() {
       'The real shell did not return to a ready prompt after takeover');
     assert(await controller.writeUserInput('\u000c') === true, 'Confirmed takeover must restore real user input');
     assert(!output.includes(takeoverMarker), 'Cancelled command must not complete after takeover');
-    flushSync(() => useFocusStore.getState().leave());
+    flushSync(() => useAgentWorkspaceStore.getState().leave());
     flushSync(() => useTerminalTaskNavigation.getState().setRequest({
       workspace: 'terminal', agentSessionId: ids[0], terminalSessionId: terminalId!,
     }));

@@ -3,10 +3,10 @@ import { flushSync } from 'react-dom';
 import { TerminalControllerLayer } from '../terminal-controller-layer';
 import { TerminalPane } from '../terminal-pane';
 import { TerminalTabBar } from '../terminal-tab-bar';
-import { FocusLayout } from '@/components/focus/focus-layout';
+import { AgentWorkspaceLayout } from '@/components/agent-workspace/agent-workspace-layout';
 import { terminalRegistry } from '../registry/terminal-registry';
 import { useTerminalStore } from '@/stores/terminalStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useAppStore } from '@/stores/appStore';
 import { initI18n } from '@/locales';
 import {
@@ -71,7 +71,7 @@ async function verify() {
   try {
     await reportPhase('Focus background: connect real local PTYs and render Focus');
     useAppStore.getState().setActiveSection('terminal');
-    flushSync(() => root.render(<FocusLayout><NativeTerminals /></FocusLayout>));
+    flushSync(() => root.render(<AgentWorkspaceLayout><NativeTerminals /></AgentWorkspaceLayout>));
     for (let index = 0; index < 2; index++) {
       const session = await invokeCreateLocalSession(100, 25);
       terminals.push(session.sessionId);
@@ -86,20 +86,20 @@ async function verify() {
     const broker = (await invokeGetTerminalBrokerSnapshot(terminals[0])).session;
     assert(broker?.integrationState === 'ready' && broker.promptReady, 'Background broker is not ready');
     disposers.push(controller.subscribeOutput(chunk => { output += chunk; }));
-    flushSync(() => useFocusStore.getState().enterForTerminal(terminals[1]));
-    await eventually(() => Boolean(document.querySelector('[data-slot="focus-agent"] [data-composer-editor]')),
+    flushSync(() => useAgentWorkspaceStore.getState().enterForTerminal(terminals[1]));
+    await eventually(() => Boolean(document.querySelector('[data-slot="agent-workspace-agent"] [data-composer-editor]')),
       'Focus composer was not rendered');
-    const editor = document.querySelector<HTMLElement>('[data-slot="focus-agent"] [data-composer-editor]')!;
+    const editor = document.querySelector<HTMLElement>('[data-slot="agent-workspace-agent"] [data-composer-editor]')!;
     editor.focus();
     const checkView = () => {
       if (!monitoring) return;
-      if (!useFocusStore.getState().enabled || useTerminalStore.getState().workspace !== 'focus'
-        || useFocusStore.getState().targetSessionId !== terminals[1]
+      if (!useAgentWorkspaceStore.getState().enabled || useTerminalStore.getState().workspace !== 'agentWorkspace'
+        || useAgentWorkspaceStore.getState().targetSessionId !== terminals[1]
         || useTerminalStore.getState().activeSessionId !== terminals[1]
         || useAppStore.getState().activeSection !== 'terminal'
-        || document.activeElement !== editor) violation ??= `Background changed Focus: enabled=${useFocusStore.getState().enabled}, workspace=${useTerminalStore.getState().workspace}, targetPreserved=${useFocusStore.getState().targetSessionId === terminals[1]}, selectionPreserved=${useTerminalStore.getState().activeSessionId === terminals[1]}, section=${useAppStore.getState().activeSection}, keyboardPreserved=${document.activeElement === editor}, acquired=${acquired}`;
+        || document.activeElement !== editor) violation ??= `Background changed Focus: enabled=${useAgentWorkspaceStore.getState().enabled}, workspace=${useTerminalStore.getState().workspace}, targetPreserved=${useAgentWorkspaceStore.getState().targetSessionId === terminals[1]}, selectionPreserved=${useTerminalStore.getState().activeSessionId === terminals[1]}, section=${useAppStore.getState().activeSection}, keyboardPreserved=${document.activeElement === editor}, acquired=${acquired}`;
     };
-    disposers.push(useFocusStore.subscribe(checkView), useTerminalStore.subscribe(checkView), useAppStore.subscribe(checkView));
+    disposers.push(useAgentWorkspaceStore.subscribe(checkView), useTerminalStore.subscribe(checkView), useAppStore.subscribe(checkView));
     document.addEventListener('focusin', checkView);
     disposers.push(() => document.removeEventListener('focusin', checkView));
     disposers.push(await listenToAgentTerminalLease(({ payload }) => {

@@ -30,7 +30,7 @@ const server = await createServer({
         export { flushSync } from 'react-dom';
         export { AiPanelShell } from '/src/components/ai/ai-panel.tsx';
         export { SplitPane } from '/src/components/ui/split-pane.tsx';
-        export { FocusDivider } from '/src/components/focus/focus-workspace.tsx';
+        export { AgentWorkspaceDivider } from '/src/components/focus/focus-workspace.tsx';
         export { initI18n } from '/src/locales/index.ts';
         export { Terminal } from '@xterm/xterm';
         export { FitAddon } from '@xterm/addon-fit';
@@ -169,11 +169,11 @@ try {
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/divider`);
     await loadDividerRuntime(page);
     await page.evaluate(async () => {
-      const { React, createRoot, SplitPane, FocusDivider, initI18n } = window.runtime;
+      const { React, createRoot, SplitPane, AgentWorkspaceDivider, initI18n } = window.runtime;
       await initI18n('zh-CN');
       createRoot(document.getElementById('root')).render(React.createElement(SplitPane, {
         left: React.createElement('div', { style: { height: '100%', background: 'var(--app-surface)' } },
-          React.createElement('div', { style: { height: '100%', display: 'flex' } }, React.createElement(FocusDivider))),
+          React.createElement('div', { style: { height: '100%', display: 'flex' } }, React.createElement(AgentWorkspaceDivider))),
         right: React.createElement('div', { id: 'terminal', style: { height: '100%' } }),
       }));
     });
@@ -188,7 +188,7 @@ try {
       return color;
     });
     assert.equal(await divider.evaluate(el => getComputedStyle(el).backgroundColor), systemBorder);
-    const focusDivider = page.locator('[data-slot="focus-divider"]');
+    const focusDivider = page.locator('[data-slot="agent-workspace-divider"]');
     assert.equal(await focusDivider.evaluate(el => getComputedStyle(el).backgroundColor), systemBorder,
       'Focus mode must use the standard system border without additional opacity');
     assert.equal((await focusDivider.boundingBox()).width, 1);

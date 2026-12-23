@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import type { TerminalController } from '@/components/terminal/registry/terminal-registry';
 import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { agentTerminalLeaseState } from '../agent-terminal-lease-state';
 
 interface SearchOptions {
@@ -23,9 +23,9 @@ export function useActiveController(
   clearSearch: () => void;
 } {
   const attachedRef = useRef<{ controller: { host: HTMLElement | null; detach(): void }; host: HTMLElement } | null>(null);
-  const focusEnabled = useFocusStore(state => state.enabled);
-  const terminalVisible = useFocusStore(state => state.terminalOpen && state.rightPaneTab === 'terminal');
-  const canAttach = shouldAttach && (!focusEnabled || terminalVisible);
+  const agentWorkspaceEnabled = useAgentWorkspaceStore(state => state.enabled);
+  const terminalVisible = useAgentWorkspaceStore(state => state.terminalOpen && state.rightPaneTab === 'terminal');
+  const canAttach = shouldAttach && (!agentWorkspaceEnabled || terminalVisible);
   const autoFocus = shouldFocus && canAttach;
   const focusTarget = useRef({ activeSessionId, autoFocus });
   focusTarget.current = { activeSessionId, autoFocus };
@@ -69,7 +69,7 @@ export function useActiveController(
   // Fit before paint instead of displaying the previous grid for the resize debounce.
   useLayoutEffect(() => {
     if (canAttach) controller?.fit();
-  }, [controller, canAttach, focusEnabled]);
+  }, [controller, canAttach, agentWorkspaceEnabled]);
 
   useEffect(() => {
     if (!autoFocus || activeSessionId === null || agentTerminalLeaseState.blocksUserInput(activeSessionId)) return;

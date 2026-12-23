@@ -195,7 +195,7 @@ try {
         const { React, createRoot, flushSync, useAiSessionController, useAiDraftStore } = window.runtime;
         const owner = `new:agent:terminal:${window.session.sessionId}`;
         useAiDraftStore.getState().saveDraft(owner, window.session.title);
-        useAiDraftStore.getState().insertTerminalText(`focus:${window.session.sessionId}`, window.session.title);
+        useAiDraftStore.getState().insertTerminalText(`agentWorkspace:${window.session.sessionId}`, window.session.title);
         const host = document.createElement('div');
         document.body.appendChild(host);
         window.aiRoot = createRoot(host);
@@ -210,7 +210,7 @@ try {
       const draft = await page.locator('[data-menu-ai-draft]').inputValue();
       assert.equal(draft.split(transfer.text).length, 2, 'Strict Mode must consume an insertion only once');
       assert.ok(draft.startsWith(await page.evaluate(() => window.session.title)), 'AI insertion must retain the existing draft');
-      assert.ok(await page.evaluate(() => window.runtime.useAiDraftStore.getState().terminalInsertions[`focus:${window.session.sessionId}`]), 'Terminal and Focus insertions must stay separate');
+      assert.ok(await page.evaluate(() => window.runtime.useAiDraftStore.getState().terminalInsertions[`agentWorkspace:${window.session.sessionId}`]), 'Terminal and Agent Workspace insertions must stay separate');
       await page.evaluate(() => window.aiRoot.unmount());
 
       await screen.click({ button: 'right', position: { x: 15, y: 20 } });

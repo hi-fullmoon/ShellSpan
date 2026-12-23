@@ -8,7 +8,7 @@ import { decodeTerminalClipboardWrite } from '@/lib/terminal/terminal-osc52';
 import { findFileLinksInLine, findHttpLinksInLine, findLinksInTerminalBuffer, openTerminalFileLink, shouldActivateTerminalLink, terminalHttpUrl } from '@/lib/terminal/terminal-links';
 import { writeClipboardText } from '@/lib/clipboard';
 import { useAppStore } from '@/stores/appStore';
-import { isFocusTerminalVisible, useFocusStore } from '@/stores/focusStore';
+import { isAgentWorkspaceTerminalVisible, useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { getTerminalBroadcastTargets } from '@/stores/terminalBroadcastStore';
 import { createTerminalResizeHandler, installTerminalScrollbarVisibility, measureTerminalGeometry, StableFitAddon, TERMINAL_CONTAINER_CLASS } from './terminal-geometry';
 import { installTerminalEdgeBackground } from './terminal-edge-background';
@@ -676,8 +676,8 @@ class TerminalControllerImpl implements TerminalController {
   private canWriteOsc52Clipboard(): boolean {
     if (this.disposed || this.host === null) return false;
     if (useAppStore.getState().activeSection !== 'terminal') return false;
-    const focusState = useFocusStore.getState();
-    if (!isFocusTerminalVisible(focusState)) return false;
+    const focusState = useAgentWorkspaceStore.getState();
+    if (!isAgentWorkspaceTerminalVisible(focusState)) return false;
     if (useTerminalStore.getState().activeSessionId !== this.sessionId) return false;
     if (typeof document.hasFocus === 'function' && !document.hasFocus()) return false;
     const now = Date.now();

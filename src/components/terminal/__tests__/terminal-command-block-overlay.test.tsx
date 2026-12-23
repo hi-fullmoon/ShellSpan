@@ -6,7 +6,7 @@ import { createTerminalCommandBlocks, type TerminalCommandBlocks } from '@/lib/t
 import { useAiDraftStore } from '@/stores/aiDraftStore';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { TerminalCommandBlockOverlay } from '../terminal-command-block-overlay';
 
 const trackerMocks = vi.hoisted(() => ({
@@ -135,7 +135,7 @@ describe('TerminalCommandBlockOverlay', () => {
 
   it('routes command block diagnose to focus-project and exits right-pane maximize in Focus project lane', async () => {
     useAiDraftStore.setState({ terminalInsertions: {} });
-    useFocusStore.setState({
+    useAgentWorkspaceStore.setState({
       enabled: true,
       activeLane: 'project',
       terminalOpen: true,
@@ -167,9 +167,9 @@ describe('TerminalCommandBlockOverlay', () => {
     });
     fireEvent.click(await screen.findByRole('button', { name: 'terminal.commandBlock.diagnose' }));
 
-    expect(useAiDraftStore.getState().terminalInsertions['focus-project']).toContain('AssertionError');
-    expect(useFocusStore.getState().rightPaneMaximized).toBe(false);
-    useFocusStore.setState({ enabled: false, rightPaneMaximized: false });
+    expect(useAiDraftStore.getState().terminalInsertions['agent-workspace-project']).toContain('AssertionError');
+    expect(useAgentWorkspaceStore.getState().rightPaneMaximized).toBe(false);
+    useAgentWorkspaceStore.setState({ enabled: false, rightPaneMaximized: false });
   });
 
   it('uses a compact single-row toolbar with ghost buttons and a centered divider for succeeded commands', async () => {

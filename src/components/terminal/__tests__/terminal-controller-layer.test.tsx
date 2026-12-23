@@ -9,7 +9,7 @@ import {
 import { terminalRegistry } from '../registry/terminal-registry';
 import { agentTerminalLeaseState } from '../agent-terminal-lease-state';
 import { useTerminalStore } from '@/stores/terminalStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useAppStore } from '@/stores/appStore';
 import { t } from '@/locales';
 import type { Event } from '@tauri-apps/api/event';
@@ -1003,7 +1003,7 @@ describe('TerminalControllerLayer', () => {
   });
 
   it('keeps Terminal selected across Focus command leases after leaving Focus', async () => {
-    const previousFocus = useFocusStore.getState();
+    const previousFocus = useAgentWorkspaceStore.getState();
     const previousSection = useAppStore.getState().activeSection;
     const controller = seedController();
     attachTerminal('s1');
@@ -1012,16 +1012,16 @@ describe('TerminalControllerLayer', () => {
     await controller.whenOutputReady();
     const coordinator = createAgentTerminalLeaseCoordinator();
     try {
-      useFocusStore.getState().enterForTerminal('s1');
-      expect(useFocusStore.getState().targetSessionId).toBe('s1');
-      useFocusStore.getState().leave();
+      useAgentWorkspaceStore.getState().enterForTerminal('s1');
+      expect(useAgentWorkspaceStore.getState().targetSessionId).toBe('s1');
+      useAgentWorkspaceStore.getState().leave();
       useAppStore.getState().setActiveSection('terminal');
       for (const operationId of ['focus-command-1', 'focus-command-2']) {
         await coordinator.handle(leaseEvent(operationId, 'acquired', {
-          agentSessionId: 'focus-agent-1',
+          agentSessionId: 'agent-workspace-agent-1',
         }).payload);
-        expect(useFocusStore.getState().enabled).toBe(false);
-        expect(useFocusStore.getState().targetSessionId).toBe('s1');
+        expect(useAgentWorkspaceStore.getState().enabled).toBe(false);
+        expect(useAgentWorkspaceStore.getState().targetSessionId).toBe('s1');
         expect(useTerminalStore.getState().workspace).toBe('terminal');
         expect(useAppStore.getState().activeSection).toBe('terminal');
         expect(document.activeElement).toBe(document.body);
@@ -1029,18 +1029,18 @@ describe('TerminalControllerLayer', () => {
           operationId, terminalConnected: true, outputListenerReady: true,
         }));
         await coordinator.handle(leaseEvent(operationId, 'released', {
-          agentSessionId: 'focus-agent-1',
+          agentSessionId: 'agent-workspace-agent-1',
         }).payload);
       }
     } finally {
       coordinator.dispose();
-      useFocusStore.setState(previousFocus);
+      useAgentWorkspaceStore.setState(previousFocus);
       useAppStore.getState().setActiveSection(previousSection);
     }
   });
 
   it('does not pull Workbench/SFTP or Focus project lane away when a terminal lease is acquired with body focus', async () => {
-    const previousFocus = useFocusStore.getState();
+    const previousFocus = useAgentWorkspaceStore.getState();
     const previousSection = useAppStore.getState().activeSection;
     const controller = seedController();
     attachTerminal('s1');
@@ -1052,7 +1052,7 @@ describe('TerminalControllerLayer', () => {
     const coordinator = createAgentTerminalLeaseCoordinator();
     try {
       // User switched to Workbench with no focused input (activeElement === document.body).
-      useFocusStore.setState({ enabled: false, terminalOpen: true, activeLane: 'terminal' });
+      useAgentWorkspaceStore.setState({ enabled: false, terminalOpen: true, activeLane: 'terminal' });
       useTerminalStore.getState().setActiveSession('s2');
       useAppStore.getState().setActiveSection('workbench');
       await coordinator.handle(leaseEvent('bg-workbench-lease', 'acquired', {
@@ -1066,42 +1066,42 @@ describe('TerminalControllerLayer', () => {
 
       // User is in Focus Mode project lane with terminal pane collapsed.
       useAppStore.getState().setActiveSection('terminal');
-      useFocusStore.setState({
+      useAgentWorkspaceStore.setState({
         enabled: true,
         activeLane: 'project',
         terminalOpen: false,
-        conversationSessionId: 'focus-project-1',
+        conversationSessionId: 'agent-workspace-project-1',
       });
       useTerminalStore.getState().setActiveSession('s2');
-      await coordinator.handle(leaseEvent('bg-focus-project-lease', 'acquired', {
-        agentSessionId: 'focus-agent-bg-2',
+      await coordinator.handle(leaseEvent('bg-agent-workspace-project-lease', 'acquired', {
+        agentSessionId: 'agent-workspace-agent-bg-2',
       }).payload);
-      expect(useFocusStore.getState().enabled).toBe(true);
-      expect(useFocusStore.getState().activeLane).toBe('project');
-      expect(useFocusStore.getState().terminalOpen).toBe(false);
+      expect(useAgentWorkspaceStore.getState().enabled).toBe(true);
+      expect(useAgentWorkspaceStore.getState().activeLane).toBe('project');
+      expect(useAgentWorkspaceStore.getState().terminalOpen).toBe(false);
       expect(useTerminalStore.getState().activeSessionId).toBe('s2');
-      await coordinator.handle(leaseEvent('bg-focus-project-lease', 'released', {
-        agentSessionId: 'focus-agent-bg-2',
+      await coordinator.handle(leaseEvent('bg-agent-workspace-project-lease', 'released', {
+        agentSessionId: 'agent-workspace-agent-bg-2',
       }).payload);
 
       // User is in Focus Mode terminal lane on a different conversation.
-      useFocusStore.setState({
+      useAgentWorkspaceStore.setState({
         enabled: true,
         activeLane: 'terminal',
         terminalOpen: true,
-        conversationSessionId: 'focus-agent-active',
+        conversationSessionId: 'agent-workspace-agent-active',
       });
       useTerminalStore.getState().setActiveSession('s2');
       await coordinator.handle(leaseEvent('bg-focus-other-session-lease', 'acquired', {
-        agentSessionId: 'focus-agent-other',
+        agentSessionId: 'agent-workspace-agent-other',
       }).payload);
       expect(useTerminalStore.getState().activeSessionId).toBe('s2');
       await coordinator.handle(leaseEvent('bg-focus-other-session-lease', 'released', {
-        agentSessionId: 'focus-agent-other',
+        agentSessionId: 'agent-workspace-agent-other',
       }).payload);
     } finally {
       coordinator.dispose();
-      useFocusStore.setState(previousFocus);
+      useAgentWorkspaceStore.setState(previousFocus);
       useAppStore.getState().setActiveSection(previousSection);
     }
   });

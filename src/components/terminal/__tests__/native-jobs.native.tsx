@@ -10,7 +10,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { Terminal } from '@xterm/xterm';
 import { TerminalControllerLayer } from '../terminal-controller-layer';
 import { TerminalPane } from '../terminal-pane';
-import { FocusLayout } from '@/components/focus/focus-layout';
+import { AgentWorkspaceLayout } from '@/components/agent-workspace/agent-workspace-layout';
 import { AppShell, MainContent } from '@/components/layout/app-shell';
 import { AiPanel } from '@/components/ai/ai-panel';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -19,7 +19,7 @@ import { terminalRegistry } from '../registry/terminal-registry';
 import { agentTerminalLeaseState } from '../agent-terminal-lease-state';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { initI18n } from '@/locales';
 import {
   invokeCreateLocalSession, invokeCloseSession, invokeListAiRoutes, invokeGetTerminalBrokerSnapshot,
@@ -77,9 +77,9 @@ async function eventually(check: () => boolean | Promise<boolean>, message: stri
 function NativeTerminals() {
   const active = useTerminalStore(state => state.sessions.find(session => session.sessionId === state.activeSessionId) ?? null);
   const section = useAppStore(state => state.activeSection);
-  const focusEnabled = useFocusStore(state => state.enabled);
-  const terminalOpen = useFocusStore(state => state.terminalOpen);
-  const visible = section === 'terminal' && (!focusEnabled || terminalOpen);
+  const agentWorkspaceEnabled = useAgentWorkspaceStore(state => state.enabled);
+  const terminalOpen = useAgentWorkspaceStore(state => state.terminalOpen);
+  const visible = section === 'terminal' && (!agentWorkspaceEnabled || terminalOpen);
   return <><TerminalControllerLayer />
     <div className="relative min-h-0 flex-1">
       <TerminalPane key={active?.sessionId} activeSession={active} isVisible={visible} />
@@ -209,7 +209,7 @@ async function verify() {
     useAiPanelStore.getState().setOpen(false, 'terminal');
     flushSync(() => root.render(<TooltipProvider><AppShell>
       <div className="relative flex min-h-0 min-w-0 flex-1">
-        <FocusLayout><MainContent><NativeTerminals /></MainContent></FocusLayout><AiPanel />
+        <AgentWorkspaceLayout><MainContent><NativeTerminals /></MainContent></AgentWorkspaceLayout><AiPanel />
       </div>
     </AppShell></TooltipProvider>));
     if (sshShell) {
@@ -252,10 +252,10 @@ async function verify() {
     assert(!powershell || identity.integrationShell === nativeShell, 'Wrong actual PowerShell executable');
     disposers.push(controller.subscribeOutput(chunk => { output += chunk; }));
     if (focusPolling) {
-      flushSync(() => useFocusStore.getState().enterForTerminal(terminals[1]));
-      await eventually(() => !!document.querySelector('[data-slot="focus-agent"] [data-composer-editor]'), 'Production Focus composer did not render');
+      flushSync(() => useAgentWorkspaceStore.getState().enterForTerminal(terminals[1]));
+      await eventually(() => !!document.querySelector('[data-slot="agent-workspace-agent"] [data-composer-editor]'), 'Production Focus composer did not render');
     }
-    const editorSelector = focusPolling ? '[data-slot="focus-agent"] [data-composer-editor]'
+    const editorSelector = focusPolling ? '[data-slot="agent-workspace-agent"] [data-composer-editor]'
       : '[data-slot="ai-panel"][data-ai-scope="workbench"] [data-composer-editor]';
     let editor = focusPolling ? document.querySelector<HTMLElement>(editorSelector) : null;
     const enterDraft = async (target: HTMLElement) => {
@@ -293,8 +293,8 @@ async function verify() {
     if(nativeP3==='zsh'){
       const trace=createNativeFocusTrace({editor:()=>editor,context:()=>({monitoring,stage:userViewStage,
         section:useAppStore.getState().activeSection,activeSessionId:useTerminalStore.getState().activeSessionId,
-        expectedSessionId:terminals[1]??null,focusEnabled:useFocusStore.getState().enabled,
-        focusTarget:useFocusStore.getState().targetSessionId,draftLength:draftText().length,
+        expectedSessionId:terminals[1]??null,agentWorkspaceEnabled:useAgentWorkspaceStore.getState().enabled,
+        focusTarget:useAgentWorkspaceStore.getState().targetSessionId,draftLength:draftText().length,
         draftMatches:draftText()==='preserve native polling draft'}),
         onLimit:()=>{failure??='Passive native focus diagnostic capacity exceeded';}});
       focusTrace=trace;disposers.push(()=>trace.dispose());
@@ -305,7 +305,7 @@ async function verify() {
     const checkView = (trigger:FocusCheckTrigger, stack?:string) => {
       if (monitoring && (document.activeElement !== editor || draftText() !== 'preserve native polling draft'
         || useAppStore.getState().activeSection !== (focusPolling ? 'terminal' : 'workbench')
-        || focusPolling && (!useFocusStore.getState().enabled || useFocusStore.getState().targetSessionId !== terminals[1])
+        || focusPolling && (!useAgentWorkspaceStore.getState().enabled || useAgentWorkspaceStore.getState().targetSessionId !== terminals[1])
         || useTerminalStore.getState().activeSessionId !== terminals[1])) {
         const active = document.activeElement;
         const lease = agentTerminalLeaseState.get(terminals[0]);
@@ -316,7 +316,7 @@ async function verify() {
           draftLength: draftText().length, draftMatches: draftText() === 'preserve native polling draft',
           section: useAppStore.getState().activeSection, expectedSection: focusPolling ? 'terminal' : 'workbench',
           activeSessionId: useTerminalStore.getState().activeSessionId, expectedSessionId: terminals[1],
-          focusEnabled: useFocusStore.getState().enabled, focusTarget: useFocusStore.getState().targetSessionId,
+          agentWorkspaceEnabled: useAgentWorkspaceStore.getState().enabled, focusTarget: useAgentWorkspaceStore.getState().targetSessionId,
           leaseOperation: lease?.operationId, leaseOwned: lease?.terminalOwned, latestEvent };
         failure ??= `Native job lease changed user view: ${JSON.stringify(uiFailure)}`;
         focusTrace?.violate(trigger);
@@ -378,7 +378,7 @@ async function verify() {
     };
     disposers.push(useAppStore.subscribe((state, previous)=>checkView('store-app',
       state.activeSection !== previous.activeSection ? new Error('Native App section transition').stack : undefined)),
-      useTerminalStore.subscribe(()=>checkView('store-terminal')), useFocusStore.subscribe(()=>checkView('store-focus')));
+      useTerminalStore.subscribe(()=>checkView('store-terminal')), useAgentWorkspaceStore.subscribe(()=>checkView('store-focus')));
     const checkFocusIn=()=>checkView('focusin');
     document.addEventListener('focusin', checkFocusIn);
     disposers.push(() => document.removeEventListener('focusin', checkFocusIn));
@@ -635,7 +635,7 @@ async function verify() {
       // explicit user review. Calibrate cells at this final visible geometry.
       monitoring = false;
       flushSync(() => {
-        if (useFocusStore.getState().enabled) useFocusStore.getState().enterForTerminal(terminals[0]);
+        if (useAgentWorkspaceStore.getState().enabled) useAgentWorkspaceStore.getState().enterForTerminal(terminals[0]);
         useAppStore.getState().setActiveSection('terminal');
         useTerminalStore.getState().setActiveSession(terminals[0]);
       });

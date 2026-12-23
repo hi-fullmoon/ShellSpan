@@ -38,7 +38,7 @@ try{for(const[name,launcher]of[['chromium',chromium],['webkit',webkit]]){
    const terminal=new Terminal({cols:60,rows:8});terminal.open(document.querySelector('#terminal'));
    const original={focus:HTMLElement.prototype.focus,blur:HTMLElement.prototype.blur,terminalFocus:terminal.focus};
    const context=()=>({monitoring:true,stage:'actual-dom-check',section:'workbench',activeSessionId:null,expectedSessionId:null,
-    focusEnabled:false,focusTarget:null,draftLength:editor.innerText.length,draftMatches:editor.innerText===privateText});
+    agentWorkspaceEnabled:false,focusTarget:null,draftLength:editor.innerText.length,draftMatches:editor.innerText===privateText});
    window.probe={editor,terminal,original,limits:0,context};
    window.probe.trace=createNativeFocusTrace({editor:()=>editor,context,onLimit:()=>window.probe.limits++});
    window.probe.trace.arm();

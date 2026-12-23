@@ -28,7 +28,7 @@ import { openTerminalTask, terminalTaskWorkspace, useTerminalTaskNavigation } fr
 import { useAgentQuestionStore } from '@/stores/agentQuestionStore';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
-import { isFocusAgentVisible, useFocusStore } from '@/stores/focusStore';
+import { isAgentWorkspaceAgentVisible, useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { sendTerminalTextToAi } from '@/components/ai/workspace/ai-terminal-insert';
 import {
   EMPTY_SANDBOX_DOMAINS,
@@ -146,18 +146,18 @@ const AgentTerminalStatusBar: React.FC<{
   const { error: showError } = useToast();
   const ownerWorkspace = terminalTaskWorkspace(lease);
   const activeSection = useAppStore((state) => state.activeSection);
-  const focusEnabled = useFocusStore((state) => state.enabled);
-  const focusActiveLane = useFocusStore((state) => state.activeLane);
-  const focusAgentVisible = useFocusStore(isFocusAgentVisible);
+  const agentWorkspaceEnabled = useAgentWorkspaceStore((state) => state.enabled);
+  const focusActiveLane = useAgentWorkspaceStore((state) => state.activeLane);
+  const focusAgentVisible = useAgentWorkspaceStore(isAgentWorkspaceAgentVisible);
   const terminalAiPanelOpen = useAiPanelStore((state) => state.panelOpenBySection.terminal);
   const displayedSessionId = useTerminalTaskNavigation(
     (state) => state.displayedSessionByWorkspace[ownerWorkspace],
   );
   const viewingOwnerTask = displayedSessionId !== null
     && (displayedSessionId === lease.agentSessionId || displayedSessionId === lease.rootAgentSessionId)
-    && (ownerWorkspace === 'focus'
+    && (ownerWorkspace === 'agentWorkspace'
       ? activeSection === 'terminal' && focusAgentVisible && focusActiveLane === 'terminal'
-      : activeSection === 'terminal' && !focusEnabled && terminalAiPanelOpen);
+      : activeSection === 'terminal' && !agentWorkspaceEnabled && terminalAiPanelOpen);
   const handoffControl = useAgentQuestionStore((state) => (
     lease.waitingForUserAction ? state.handoffControls[lease.agentSessionId] : undefined
   ));
@@ -304,7 +304,7 @@ const AgentTerminalStatusBar: React.FC<{
       ? t('terminal.agentLease.visibleCommandUnavailable')
       : t('terminal.agentLease.visibleCommandLabel');
   const warningIdentity = recoveryRequired || visibleCommandUnavailable;
-  const workspaceLabel = t(ownerWorkspace === 'focus' ? 'terminal.occupancy.focus' : 'terminal.occupancy.terminal');
+  const workspaceLabel = t(ownerWorkspace === 'agentWorkspace' ? 'terminal.occupancy.agentWorkspace' : 'terminal.occupancy.terminal');
   const inputLabel = inputLocked ? t('terminal.agentLease.inputLockedLabel') : null;
   const identity = (
     <span className={cn(

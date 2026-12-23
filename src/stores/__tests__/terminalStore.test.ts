@@ -22,7 +22,7 @@ describe('terminalStore', () => {
     store.setWorkspaceSplit(split);
     store.setWorkspaceFocusedSlot('second');
     const connection = useTerminalStore.getState().sessions[0];
-    store.switchWorkspace('focus');
+    store.switchWorkspace('agentWorkspace');
     expect(useTerminalStore.getState().workspaceSplit).toBeNull();
     expect(useTerminalStore.getState().sessions[0]).toBe(connection);
     store.setActiveSession('two');
@@ -32,7 +32,7 @@ describe('terminalStore', () => {
     expect(useTerminalStore.getState().sessions.map(session => session.sessionId)).toEqual(['one', 'two', 'three']);
     expect(useTerminalStore.getState().workspaceSplit).toEqual(split);
     expect(useTerminalStore.getState().workspaceFocusedSlot).toBe('second');
-    store.switchWorkspace('focus');
+    store.switchWorkspace('agentWorkspace');
     expect(useTerminalStore.getState().activeSessionId).toBe('two');
     expect(useTerminalStore.getState().sessions.map(session => session.sessionId)).toEqual(['three', 'one', 'two']);
     expect(useTerminalStore.getState().workspaceSplit).toBeNull();
@@ -45,14 +45,14 @@ describe('terminalStore', () => {
     store.setWorkspaceSplit({ kind: 'split', orientation: 'vertical', split: 0.6,
       first: { kind: 'group', id: 'first', sessionIds: ['one'], activeSessionId: 'one' },
       second: { kind: 'group', id: 'second', sessionIds: ['two'], activeSessionId: 'two' } });
-    store.switchWorkspace('focus');
+    store.switchWorkspace('agentWorkspace');
     store.reconnectSession('one', { sessionId: 'replacement', title: 'Replacement', host: 'localhost', username: 'user', port: 22 });
     store.setStatus('replacement', { sessionId: 'replacement', status: 'disconnected' });
     store.switchWorkspace('terminal');
     expect(useTerminalStore.getState().activeSessionId).toBe('replacement');
     expect(useTerminalStore.getState().sessions.find(session => session.sessionId === 'replacement')?.status).toBe('disconnected');
     expect(useTerminalStore.getState().workspaceSplit?.first).toMatchObject({ sessionIds: ['replacement'], activeSessionId: 'replacement' });
-    store.switchWorkspace('focus');
+    store.switchWorkspace('agentWorkspace');
     store.removeSession('replacement');
     store.switchWorkspace('terminal');
     expect(useTerminalStore.getState().activeSessionId).toBe('two');
@@ -63,20 +63,20 @@ describe('terminalStore', () => {
   it('keeps an asynchronous connection replacement in both views without stealing their selections', () => {
     const store = useTerminalStore.getState();
     store.addSession({ sessionId: 'existing', title: 'Existing', host: 'localhost', username: 'user', port: 22 });
-    store.switchWorkspace('focus');
+    store.switchWorkspace('agentWorkspace');
     store.beginConnectionAttempt({ title: 'Local', host: 'localhost', username: 'user', port: 22 }, 'pending');
     store.switchWorkspace('terminal');
     expect(useTerminalStore.getState().activeSessionId).toBe('existing');
     store.resolveConnectionAttempt('pending', { sessionId: 'connected', title: 'Local', host: 'localhost', username: 'user', port: 22 });
     expect(useTerminalStore.getState().activeSessionId).toBe('existing');
-    store.switchWorkspace('focus');
+    store.switchWorkspace('agentWorkspace');
     expect(useTerminalStore.getState().activeSessionId).toBe('connected');
     store.removeSession('connected');
     store.removeSession('existing');
     store.switchWorkspace('terminal');
     expect(useTerminalStore.getState().sessions).toEqual([]);
     expect(useTerminalStore.getState().activeSessionId).toBeNull();
-    store.switchWorkspace('focus');
+    store.switchWorkspace('agentWorkspace');
     expect(useTerminalStore.getState().activeSessionId).toBeNull();
   });
 
@@ -788,7 +788,7 @@ describe('terminalStore', () => {
   it('avoids cascading workspaceViews churn on non-topology updates and no-op setters', () => {
     const store = useTerminalStore.getState();
     store.addSession({ sessionId: 's1', title: 's1', host: 'localhost', username: 'user', port: 22 });
-    store.switchWorkspace('focus');
+    store.switchWorkspace('agentWorkspace');
     store.switchWorkspace('terminal');
     const viewsBefore = useTerminalStore.getState().workspaceViews;
 

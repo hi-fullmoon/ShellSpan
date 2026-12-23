@@ -644,7 +644,7 @@ describe('TerminalSideTabBar', () => {
     });
     useAiPanelStore.setState({
       panelOpenBySection: { workbench: false, terminal: true },
-      activeSessionByScope: { workbench: null, terminal: 'agent-1', focus: null },
+      activeSessionByScope: { workbench: null, terminal: 'agent-1', agentWorkspace: null },
       pendingOpenSessionId: null,
     });
 

@@ -5,7 +5,7 @@ export interface FocusTraceContext {
   section: string;
   activeSessionId: string | null;
   expectedSessionId: string | null;
-  focusEnabled: boolean;
+  agentWorkspaceEnabled: boolean;
   focusTarget: string | null;
   draftLength: number;
   draftMatches: boolean;
@@ -123,7 +123,7 @@ export function createNativeFocusTrace(options: Options) {
     return { ...light(), context: {
       monitoring: context.monitoring, stage: context.stage, section: context.section,
       activeSessionId: context.activeSessionId, expectedSessionId: context.expectedSessionId,
-      focusEnabled: context.focusEnabled, focusTarget: context.focusTarget,
+      agentWorkspaceEnabled: context.agentWorkspaceEnabled, focusTarget: context.focusTarget,
       draftLength: context.draftLength, draftMatches: context.draftMatches,
     }, ancestors };
   }

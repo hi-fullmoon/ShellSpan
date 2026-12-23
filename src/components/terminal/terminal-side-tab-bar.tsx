@@ -38,7 +38,7 @@ import {
   useAppStore,
 } from '@/stores/appStore';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { Button } from '@/components/ui/button';
 import { RESIZABLE_HANDLE_CLASS_NAME } from '@/components/ui/resizable';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -747,7 +747,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
 }) => {
   const { t } = useI18n();
   const togglePin = useTerminalStore((state) => state.togglePin);
-  const focusEnabled = useFocusStore((state) => state.enabled);
+  const agentWorkspaceEnabled = useAgentWorkspaceStore((state) => state.enabled);
   const terminalHideSingleTabBar = useAppStore((state) => state.terminalHideSingleTabBar);
   const sideWidth = useAppStore((state) => state.terminalSideTabWidth);
   const setSideWidth = useAppStore((state) => state.setTerminalSideTabWidth);
@@ -1188,7 +1188,7 @@ export const TerminalSideTabBar: React.FC<TerminalSideTabBarProps> = ({
 
   const shouldHide = hiddenInFocus || (
     !groups
-    && !focusEnabled
+    && !agentWorkspaceEnabled
     && sessions.length === 1
     && sandboxSessions.length === 0
     && terminalHideSingleTabBar

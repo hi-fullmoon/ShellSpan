@@ -7,7 +7,7 @@ import { terminalRegistry } from '@/components/terminal/registry/terminal-regist
 import { getTerminalGroups, equalizeTerminalPanes, swapTerminalPane, type TerminalSplitState } from '@/components/terminal/terminal-split';
 import { terminalInputReadiness } from '@/components/terminal/terminal-input-readiness';
 import { useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { getTerminalBroadcastTargets, useTerminalBroadcastStore } from '@/stores/terminalBroadcastStore';
 import { cleanTerminalTitle, formatTabTitle, resolveTabTitleValues } from '../tab-title';
@@ -20,12 +20,12 @@ import { serializeTerminalWorkspace } from '../terminal-workspace';
 
 const originalTerminal = useTerminalStore.getState();
 const originalSection = useAppStore.getState().activeSection;
-const originalFocus = useFocusStore.getState();
+const originalFocus = useAgentWorkspaceStore.getState();
 
 afterEach(() => {
   useTerminalBroadcastStore.getState().configure('off');
   agentTerminalLeaseState.clearAll();
-  useFocusStore.setState(originalFocus, true);
+  useAgentWorkspaceStore.setState(originalFocus, true);
   useTerminalStore.setState(originalTerminal, true);
   useAppStore.getState().setActiveSection(originalSection);
 });
@@ -51,7 +51,7 @@ describe('terminal capabilities', () => {
     const balanced = equalizeTerminalPanes(layout);
     expect(balanced.split).toBeCloseTo(1 / 3);
     expect(getTerminalGroups(swapTerminalPane(balanced, first.id)).map(({ id }) => id)).toEqual([second.id, first.id, third.id]);
-    store.switchWorkspace('focus');
+    store.switchWorkspace('agentWorkspace');
     expect(useTerminalStore.getState().zoomedGroupSlot).toBeNull();
     store.switchWorkspace('terminal');
     store.toggleWorkspaceZoom(first.id);
@@ -259,7 +259,7 @@ describe('terminal capabilities', () => {
       )),
     }));
     useTerminalBroadcastStore.getState().configure('custom', [first, second]);
-    useFocusStore.setState({ enabled: true, terminalOpen: false });
+    useAgentWorkspaceStore.setState({ enabled: true, terminalOpen: false });
     expect(getTerminalBroadcastTargets(first)).toEqual([]);
   });
 

@@ -32,7 +32,7 @@ import type { TerminalSplitDirection } from './terminal-split';
 import type { SessionStatus } from '@/types';
 import '@/components/ui/session-tab-bar.css';
 import { resolveTerminalTheme } from './registry/terminal-registry';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { isManagedSandboxSession } from '@/lib/terminal/sandbox-terminal';
 import {
   DRAG_OVERLAY_CURSOR_GAP,
@@ -785,9 +785,9 @@ export const TerminalTabBar: React.FC<TerminalTabBarProps> = ({
   // neighbor.
   const effectiveInsertIndex = displayedInsertIndex !== null && displayedInsertIndex === draggedOriginalIndex ? null : displayedInsertIndex;
 
-  const focusEnabled = useFocusStore(state => state.enabled);
+  const agentWorkspaceEnabled = useAgentWorkspaceStore(state => state.enabled);
   const shouldHide = !forceVisible
-    && !focusEnabled
+    && !agentWorkspaceEnabled
     && sessions.length === 1
     && sandboxSessions.length === 0
     && terminalHideSingleTabBar

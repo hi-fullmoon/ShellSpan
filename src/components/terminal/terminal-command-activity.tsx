@@ -13,7 +13,7 @@ import { createTerminalCommandBlocks, jumpToTerminalCommand, shouldNotifyTermina
 import { cleanTerminalTitle } from '@/lib/terminal/tab-title';
 import { t } from '@/locales';
 import { useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { terminalRegistry } from './registry/terminal-registry';
 
@@ -82,7 +82,7 @@ export function TerminalCommandActivity() {
       if (state.activeSection !== previous.activeSection
         || state.settingsDialogOpen !== previous.settingsDialogOpen) markActiveRead();
     });
-    const unsubscribeFocus = useFocusStore.subscribe((state, previous) => {
+    const unsubscribeFocus = useAgentWorkspaceStore.subscribe((state, previous) => {
       if (
         state.enabled !== previous.enabled
         || state.terminalOpen !== previous.terminalOpen

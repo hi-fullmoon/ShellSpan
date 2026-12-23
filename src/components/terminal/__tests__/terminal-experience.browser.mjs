@@ -57,7 +57,7 @@ const server = await createServer({
         export { terminalInputReadiness } from '/src/components/terminal/terminal-input-readiness.ts';
         export { copyTerminalText } from '/src/components/terminal/terminal-clipboard.ts';
         export { useTerminalStore } from '/src/stores/terminalStore.ts';
-        export { useFocusStore } from '/src/stores/focusStore.ts';
+        export { useAgentWorkspaceStore } from '/src/stores/agentWorkspaceStore.ts';
         export { useToastStore } from '/src/stores/toastStore.ts';
         export { useAppStore } from '/src/stores/appStore.ts';
         export { initI18n, t } from '/src/locales/index.ts';
@@ -941,7 +941,7 @@ try {
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.evaluate(() => {
-    const { React, AiPanel, TerminalPane, useAppStore, useFocusStore, useTerminalStore, useAiPanelStore, useAgentPermissionStore } = window.runtime;
+    const { React, AiPanel, TerminalPane, useAppStore, useAgentWorkspaceStore, useTerminalStore, useAiPanelStore, useAgentPermissionStore } = window.runtime;
     const terminalSessionId = window.identity.sessionId;
     const prepareTerminal = (integrationState, integrationReason, promptReady) => useTerminalStore.setState(state => ({
       sessions: state.sessions.map(session => session.sessionId === terminalSessionId
@@ -950,7 +950,7 @@ try {
     }));
     prepareTerminal('ready', undefined, true);
     useAppStore.setState({ activeSection: 'terminal' });
-    useFocusStore.setState({ enabled: false });
+    useAgentWorkspaceStore.setState({ enabled: false });
     useTerminalStore.getState().setActiveSession(terminalSessionId);
     useAgentPermissionStore.getState().setExecutionSurface(terminalSessionId, 'direct');
     useAiPanelStore.getState().setOpen(true, 'terminal');
@@ -1100,7 +1100,7 @@ try {
     await page.setViewportSize({ width, height: 700 });
     const focusResult = await page.evaluate(async (terminalOutput) => {
       const { React, createRoot, flushSync, TerminalPane, terminalRegistry, useTerminalStore,
-        useAppStore, useFocusStore, agentTerminalLeaseState, createAgentTerminalLeaseCoordinator } = window.runtime;
+        useAppStore, useAgentWorkspaceStore, agentTerminalLeaseState, createAgentTerminalLeaseCoordinator } = window.runtime;
       const store = useTerminalStore.getState();
       const id = store.beginConnectionAttempt(window.identity);
       store.setStatus(id, { sessionId: id, status: 'disconnected' });
@@ -1197,10 +1197,10 @@ try {
           selected: useTerminalStore.getState().activeSessionId === id,
           visible: useAppStore.getState().activeSection === 'terminal',
         };
-        flushSync(() => useFocusStore.getState().enter());
+        flushSync(() => useAgentWorkspaceStore.getState().enter());
         flushSync(() => store.setActiveSession(otherId));
         input.focus();
-        const focusTarget = useFocusStore.getState().targetSessionId;
+        const focusTarget = useAgentWorkspaceStore.getState().targetSessionId;
         try {
           for (let command = 0; command < 2; command++) {
             const backgroundLease = { ...lease, agentSessionId: 'agent-background-terminal', operationId: crypto.randomUUID() };
@@ -1212,12 +1212,12 @@ try {
             assertBackgroundView();
           }
         } finally {
-          flushSync(() => useFocusStore.getState().leave());
+          flushSync(() => useAgentWorkspaceStore.getState().leave());
         }
         function assertBackgroundView() {
-          if (!useFocusStore.getState().enabled || useTerminalStore.getState().workspace !== 'focus'
+          if (!useAgentWorkspaceStore.getState().enabled || useTerminalStore.getState().workspace !== 'agentWorkspace'
             || useTerminalStore.getState().activeSessionId !== otherId
-            || useFocusStore.getState().targetSessionId !== focusTarget
+            || useAgentWorkspaceStore.getState().targetSessionId !== focusTarget
             || useAppStore.getState().activeSection !== 'terminal'
             || document.activeElement !== input) throw new Error('Background command changed the Focus workspace or keyboard focus');
         }
@@ -1252,7 +1252,7 @@ try {
     await page.setViewportSize({ width, height: 700 });
     const splitFocus = await page.evaluate(async () => {
       const { React, createRoot, flushSync, TerminalWorkspace, terminalRegistry,
-        useTerminalStore, useFocusStore, useAppStore, createAgentTerminalLeaseCoordinator } = window.runtime;
+        useTerminalStore, useAgentWorkspaceStore, useAppStore, createAgentTerminalLeaseCoordinator } = window.runtime;
       const previousSessions = useTerminalStore.getState().sessions;
       const ids = [crypto.randomUUID(), crypto.randomUUID()];
       const unavailableSessionId = crypto.randomUUID();
@@ -1289,7 +1289,7 @@ try {
         const first = terminalRegistry.get(ids[0]);
         const second = terminalRegistry.get(ids[1]);
         const store = useTerminalStore.getState();
-        flushSync(() => store.switchWorkspace('focus'));
+        flushSync(() => store.switchWorkspace('agentWorkspace'));
         const focusStartsUnsplit = surface.querySelectorAll('[data-terminal-group]').length === 0;
         flushSync(() => {
           store.setActiveSession(ids[1]);
@@ -1300,9 +1300,9 @@ try {
         const terminalRestored = surface.querySelectorAll('[data-terminal-group]').length === 2
           && useTerminalStore.getState().activeSessionId === ids[0]
           && useTerminalStore.getState().sessions[0].sessionId === ids[0];
-        flushSync(() => store.switchWorkspace('focus'));
+        flushSync(() => store.switchWorkspace('agentWorkspace'));
         await new Promise(requestAnimationFrame);
-        const focusRestored = useTerminalStore.getState().activeSessionId === ids[1]
+        const agentWorkspaceRestored = useTerminalStore.getState().activeSessionId === ids[1]
           && useTerminalStore.getState().sessions[0].sessionId === ids[1]
           && surface.querySelectorAll('[data-terminal-group]').length === 0;
         const controllersRetained = terminalRegistry.get(ids[0]) === first && terminalRegistry.get(ids[1]) === second;
@@ -1311,16 +1311,16 @@ try {
         const activePaneAligned = activePane && content
           && Math.abs(activePane.getBoundingClientRect().left - content.getBoundingClientRect().left) <= 1;
         flushSync(() => {
-          useFocusStore.getState().enter();
-          useFocusStore.getState().leave();
+          useAgentWorkspaceStore.getState().enter();
+          useAgentWorkspaceStore.getState().leave();
         });
         await new Promise(requestAnimationFrame);
         document.activeElement?.blur();
         await coordinator.handle({
-          sessionId: ids[1], agentSessionId: `focus-agent-${crypto.randomUUID()}`, taskId: crypto.randomUUID(),
+          sessionId: ids[1], agentSessionId: `agent-workspace-agent-${crypto.randomUUID()}`, taskId: crypto.randomUUID(),
           operationId: crypto.randomUUID(), acquiredAtUnixMs: Date.now(), state: 'acquired',
         });
-        const focusCommandRouted = !useFocusStore.getState().enabled
+        const focusCommandRouted = !useAgentWorkspaceStore.getState().enabled
           && useTerminalStore.getState().workspace === 'terminal'
           && useTerminalStore.getState().activeSessionId === ids[1]
           && document.activeElement === document.body;
@@ -1329,7 +1329,7 @@ try {
         first.focus();
         const sourceInitiallyFocused = document.activeElement === first.terminal.textarea;
         flushSync(() => {
-          useFocusStore.getState().enter();
+          useAgentWorkspaceStore.getState().enter();
           store.setActiveSession(ids[0]);
         });
         flushSync(() => useAppStore.getState().setActiveSection('workbench'));
@@ -1341,15 +1341,15 @@ try {
         };
         await coordinator.handle(terminalLease);
         await new Promise(requestAnimationFrame);
-        const backgroundPreservedFocus = useFocusStore.getState().enabled
-          && useTerminalStore.getState().workspace === 'focus'
+        const backgroundPreservedFocus = useAgentWorkspaceStore.getState().enabled
+          && useTerminalStore.getState().workspace === 'agentWorkspace'
           && useTerminalStore.getState().activeSessionId === ids[0]
           && useAppStore.getState().activeSection === 'workbench'
           && document.activeElement === input && focusedIds.length === 0;
         await coordinator.handle({ ...terminalLease, state: 'released' });
         const releasePreservedFocus = document.activeElement === input;
         coordinator.handleSession({ type: 'turn/end', sessionId: terminalLease.agentSessionId });
-        flushSync(() => useFocusStore.getState().leave());
+        flushSync(() => useAgentWorkspaceStore.getState().leave());
         flushSync(() => useAppStore.getState().setActiveSection('terminal'));
         input.blur();
         await coordinator.handle({
@@ -1359,9 +1359,9 @@ try {
         await new Promise(requestAnimationFrame);
         return {
           restoredPanes,
-          workspaceIsolation: Boolean(focusStartsUnsplit && terminalRestored && focusRestored && controllersRetained && activePaneAligned),
+          workspaceIsolation: Boolean(focusStartsUnsplit && terminalRestored && agentWorkspaceRestored && controllersRetained && activePaneAligned),
           commandWorkspaceRouting: focusCommandRouted && focusSelectionPreserved
-            && !useFocusStore.getState().enabled && useTerminalStore.getState().workspace === 'terminal'
+            && !useAgentWorkspaceStore.getState().enabled && useTerminalStore.getState().workspace === 'terminal'
             && useTerminalStore.getState().workspaceViews.focus.activeSessionId === ids[0],
           sourceInitiallyFocused,
           backgroundPreservedFocus, releasePreservedFocus,
@@ -1373,7 +1373,7 @@ try {
       } finally {
         document.removeEventListener('focusin', recordFocus);
         coordinator.dispose();
-        useFocusStore.getState().leave();
+        useAgentWorkspaceStore.getState().leave();
         root.unmount();
         for (const id of ids) terminalRegistry.dispose(id);
         useTerminalStore.setState({ sessions: previousSessions, activeSessionId: window.identity.sessionId, restoredLayout: null });

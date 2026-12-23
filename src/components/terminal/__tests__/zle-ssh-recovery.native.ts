@@ -520,20 +520,20 @@ async function verify() {
         selection: term.getSelectionPosition(), exactSelection: term.getSelection() === soft,
         terminalFocused: term.textarea === document.activeElement, cols: term.cols, rows: term.rows });
       const focusEvidence: { stage: string; at: number; state: ReturnType<typeof focusState> }[] = [];
-      const observeFocusState = (stage: string) => focusEvidence.push({ stage, at: Date.now(), state: focusState() });
+      const observeAgentWorkspaceState = (stage: string) => focusEvidence.push({ stage, at: Date.now(), state: focusState() });
       const observeTerminalEvent = (event: Event) => {
         if (event.isTrusted && event.target instanceof Node && term.element?.contains(event.target)) {
-          observeFocusState(`terminal-${event.type}`);
+          observeAgentWorkspaceState(`terminal-${event.type}`);
         }
       };
       const stopFocus = await window.onFocusChanged(({ payload }) => {
         focusEvents.push({ focused: payload, at: Date.now() });
-        observeFocusState(payload ? 'window-focus' : 'window-blur');
+        observeAgentWorkspaceState(payload ? 'window-focus' : 'window-blur');
       });
-      const selectionChange = term.onSelectionChange(() => observeFocusState('selection-change'));
-      const scrollChange = term.onScroll(() => observeFocusState('viewport-scroll'));
-      const resizeChange = term.onResize(() => observeFocusState('terminal-resize'));
-      const terminalInput = term.onData(() => observeFocusState('terminal-data'));
+      const selectionChange = term.onSelectionChange(() => observeAgentWorkspaceState('selection-change'));
+      const scrollChange = term.onScroll(() => observeAgentWorkspaceState('viewport-scroll'));
+      const resizeChange = term.onResize(() => observeAgentWorkspaceState('terminal-resize'));
+      const terminalInput = term.onData(() => observeAgentWorkspaceState('terminal-data'));
       const observedEvents = ['mousedown', 'keydown', 'focusin', 'focusout'] as const;
       for (const name of observedEvents) document.addEventListener(name, observeTerminalEvent, true);
       const { panel: instructions, instruction, start } = manualPanel(t('terminal.acceptance.focusTitle'), t('terminal.acceptance.focusReady'));
@@ -544,7 +544,7 @@ async function verify() {
         start.onclick = event => {
           if (!event.isTrusted || startedAt) return;
           startedAt = Date.now();
-          observeFocusState('start');
+          observeAgentWorkspaceState('start');
           start.remove();
           instruction.textContent = t('terminal.acceptance.focusSwitch');
         };
@@ -556,7 +556,7 @@ async function verify() {
           return lost && returned ? { lost, returned } : undefined;
         }, 'The operator did not switch away and return', 120000);
         await drain();
-        observeFocusState('after-focus');
+        observeAgentWorkspaceState('after-focus');
         records.manualFocusTransition = { startedAt, transition, focusEvents, focusEvidence, parkedAfterOutput };
         assert(term.buffer.normal.viewportY === parkedAfterOutput.viewportY && term.getSelection() === soft
           && JSON.stringify(term.getSelectionPosition()) === JSON.stringify(parkedAfterOutput.selection),

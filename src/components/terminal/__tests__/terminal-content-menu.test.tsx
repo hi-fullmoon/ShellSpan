@@ -4,7 +4,7 @@ import { TerminalContentMenu } from '../terminal-content-menu';
 import { terminalRegistry } from '../registry/terminal-registry';
 import { agentTerminalLeaseState } from '../agent-terminal-lease-state';
 import { useAiDraftStore } from '@/stores/aiDraftStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useToastStore } from '@/stores/toastStore';
@@ -213,7 +213,7 @@ describe('TerminalContentMenu reconnect', () => {
     const session = useTerminalStore.getState().sessions[0] ?? null;
 
     useAiDraftStore.setState({ terminalInsertions: {} });
-    useFocusStore.setState({
+    useAgentWorkspaceStore.setState({
       enabled: true,
       activeLane: 'project',
       terminalOpen: true,
@@ -230,8 +230,8 @@ describe('TerminalContentMenu reconnect', () => {
     fireEvent.contextMenu(screen.getByTestId('terminal-surface'));
     fireEvent.click(screen.getByRole('menuitem', { name: /terminal\.menu\.sendAi/ }));
 
-    expect(useAiDraftStore.getState().terminalInsertions['focus-project']).toContain('fatal: merge conflict');
-    expect(useFocusStore.getState().rightPaneMaximized).toBe(false);
-    useFocusStore.setState({ enabled: false, rightPaneMaximized: false });
+    expect(useAiDraftStore.getState().terminalInsertions['agent-workspace-project']).toContain('fatal: merge conflict');
+    expect(useAgentWorkspaceStore.getState().rightPaneMaximized).toBe(false);
+    useAgentWorkspaceStore.setState({ enabled: false, rightPaneMaximized: false });
   });
 });
