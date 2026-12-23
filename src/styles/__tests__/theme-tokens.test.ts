@@ -91,6 +91,37 @@ describe('base theme palette and focus ring tokens', () => {
     }
   });
 
+  it('defines unified normal, hover, and active scrollbar color tokens and transitions', () => {
+    const globalCss = readFileSync('src/styles/global.css', 'utf8');
+    const terminalCss = readFileSync('src/styles/terminal.css', 'utf8');
+    const aiResponsiveCss = readFileSync('src/components/ai/styles/responsive.css', 'utf8');
+    const lightRule = findRule(':root');
+
+    const normalizeMix = (value: string | undefined) => (value ?? '').trim().replace(/\s*,\s*/g, ', ');
+
+    expect(normalizeMix(lightRule?.style.getPropertyValue('--app-scrollbar-thumb'))).toBe(
+      'color-mix(in srgb, var(--app-text-soft) 32%, transparent)',
+    );
+    expect(normalizeMix(lightRule?.style.getPropertyValue('--app-scrollbar-thumb-hover'))).toBe(
+      'color-mix(in srgb, var(--app-text-soft) 52%, transparent)',
+    );
+    expect(normalizeMix(lightRule?.style.getPropertyValue('--app-scrollbar-thumb-active'))).toBe(
+      'color-mix(in srgb, var(--app-text-soft) 68%, transparent)',
+    );
+    expect(tokensCss).toContain('--color-app-scrollbar-thumb: var(--app-scrollbar-thumb);');
+    expect(tokensCss).toContain('--color-app-scrollbar-thumb-hover: var(--app-scrollbar-thumb-hover);');
+    expect(tokensCss).toContain('--color-app-scrollbar-thumb-active: var(--app-scrollbar-thumb-active);');
+
+    expect(globalCss).toContain('::-webkit-scrollbar-thumb:active');
+    expect(globalCss).toContain('background: var(--app-scrollbar-thumb-active);');
+    expect(globalCss).toContain('transition: --app-native-scrollbar-thumb 300ms ease-out 350ms;');
+    expect(aiResponsiveCss).toContain('::-webkit-scrollbar-thumb:active');
+    expect(aiResponsiveCss).toContain('background: var(--app-scrollbar-thumb-active);');
+    expect(terminalCss).toContain('transition: opacity 200ms ease-out 0ms;');
+    expect(terminalCss).toContain('transition: opacity 300ms ease-out 350ms;');
+    expect(terminalCss).toContain('transition: background-color 150ms ease-out;');
+  });
+
   it('imports every style module from base.css with core layers before feature overrides', () => {
     const imported = [...baseCss.matchAll(/@import\s+['"]\.\/([^'"]+\.css)['"];/g)].map(([, file]) => file);
     const siblings = readdirSync('src/styles')

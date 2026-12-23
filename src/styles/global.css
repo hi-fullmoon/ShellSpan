@@ -131,6 +131,11 @@ textarea,
   background-clip: padding-box;
 }
 
+::-webkit-scrollbar-thumb:active {
+  background: var(--app-scrollbar-thumb-active);
+  background-clip: padding-box;
+}
+
 @media (hover: hover) {
   * {
     --app-native-scrollbar-thumb: transparent;
@@ -142,15 +147,27 @@ textarea,
   }
 
   @layer base {
-    :where(.native-scrollbar-default, .overflow-auto, .overflow-y-auto, .overflow-x-auto, .ai-workspace-body, .ai-completion-popup) {
+    :where(.native-scrollbar-default, .overflow-auto, .overflow-y-auto, .overflow-x-auto, .overflow-scroll, .overflow-y-scroll, .overflow-x-scroll, .ai-workspace-body, .ai-completion-popup) {
       transition: --app-native-scrollbar-thumb 300ms ease-out 350ms;
     }
 
-    body :where(.native-scrollbar-default, .overflow-auto, .overflow-y-auto, .overflow-x-auto, .ai-workspace-body, .ai-completion-popup):hover,
-    body :where(.native-scrollbar-default, .overflow-auto, .overflow-y-auto, .overflow-x-auto, .ai-workspace-body, .ai-completion-popup):focus-visible {
+    body :where(.native-scrollbar-default, .overflow-auto, .overflow-y-auto, .overflow-x-auto, .overflow-scroll, .overflow-y-scroll, .overflow-x-scroll, .ai-workspace-body, .ai-completion-popup):hover,
+    body :where(.native-scrollbar-default, .overflow-auto, .overflow-y-auto, .overflow-x-auto, .overflow-scroll, .overflow-y-scroll, .overflow-x-scroll, .ai-workspace-body, .ai-completion-popup):focus-visible {
       transition-duration: 200ms;
       transition-delay: 0ms;
     }
+  }
+
+  /* Popups apply transition-none to avoid outline/shadow flashes; keep only the
+     scrollbar fade active so their native scrollbars match the shared timing. */
+  :where([data-slot='select-content'], [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content']) {
+    transition: --app-native-scrollbar-thumb 300ms ease-out 350ms;
+  }
+
+  body :where([data-slot='select-content'], [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content']):hover,
+  body :where([data-slot='select-content'], [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content']):focus-visible {
+    transition-duration: 200ms;
+    transition-delay: 0ms;
   }
 
   ::-webkit-scrollbar-thumb {
@@ -162,13 +179,23 @@ textarea,
     background: var(--app-scrollbar-thumb-hover);
     background-clip: padding-box;
   }
+
+  ::-webkit-scrollbar-thumb:active {
+    background: var(--app-scrollbar-thumb-active);
+    background-clip: padding-box;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   @layer base {
-    :where(.native-scrollbar-default, .overflow-auto, .overflow-y-auto, .overflow-x-auto, .ai-workspace-body, .ai-completion-popup) {
+    :where(.native-scrollbar-default, .overflow-auto, .overflow-y-auto, .overflow-x-auto, .overflow-scroll, .overflow-y-scroll, .overflow-x-scroll, .ai-workspace-body, .ai-completion-popup) {
       transition: none;
     }
+  }
+
+  :where([data-slot='select-content'], [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content']),
+  body :where([data-slot='select-content'], [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content']):is(:hover, :focus-visible) {
+    transition: none;
   }
 }
 

@@ -51,7 +51,8 @@ try {
   await page.waitForFunction(() => getComputedStyle(document.querySelector('#scrollbar-transition .scrollbar.vertical')).opacity === '0');
   await page.mouse.move(100, 100);
   await page.waitForFunction(() => document.querySelector('#scrollbar-transition .scrollbar.vertical').classList.contains('visible'));
-  assert.equal(await scrollbar.evaluate((bar) => getComputedStyle(bar).transitionDuration), '0.18s');
+  assert.equal(await scrollbar.evaluate((bar) => getComputedStyle(bar).transitionDuration), '0.2s');
+  assert.equal(await scrollbar.evaluate((bar) => getComputedStyle(bar).transitionDelay), '0s');
   await page.waitForFunction(() => {
     const opacity = Number(getComputedStyle(document.querySelector('#scrollbar-transition .scrollbar.vertical')).opacity);
     return opacity > 0 && opacity < 1;
@@ -80,6 +81,7 @@ try {
   await page.mouse.move(1200, 750);
   await page.waitForFunction(() => document.querySelector('#scrollbar-transition .scrollbar.vertical').classList.contains('invisible'));
   assert.equal(await scrollbar.evaluate((bar) => getComputedStyle(bar).transitionDuration), '0.3s');
+  assert.equal(await scrollbar.evaluate((bar) => getComputedStyle(bar).transitionDelay), '0.35s');
   assert.equal(await scrollbar.evaluate((bar) => getComputedStyle(bar).visibility), 'visible', 'The fading scrollbar must remain painted despite Tailwind invisible utility');
   assert.equal(await scrollbar.evaluate((bar) => getComputedStyle(bar).pointerEvents), 'none', 'A fading scrollbar must not intercept terminal input');
   await page.waitForFunction(() => {

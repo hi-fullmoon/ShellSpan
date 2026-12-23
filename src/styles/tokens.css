@@ -28,6 +28,9 @@
   --color-app-success: var(--app-success);
   --color-app-tab-active: var(--app-tab-active);
   --color-app-tab-accent: var(--app-tab-accent);
+  --color-app-scrollbar-thumb: var(--app-scrollbar-thumb);
+  --color-app-scrollbar-thumb-hover: var(--app-scrollbar-thumb-hover);
+  --color-app-scrollbar-thumb-active: var(--app-scrollbar-thumb-active);
 }
 
 @theme inline {
@@ -118,6 +121,7 @@
   --terminal-agent-glow-accent: #8b5cf6;
   --app-scrollbar-thumb: color-mix(in srgb, var(--app-text-soft) 32%, transparent);
   --app-scrollbar-thumb-hover: color-mix(in srgb, var(--app-text-soft) 52%, transparent);
+  --app-scrollbar-thumb-active: color-mix(in srgb, var(--app-text-soft) 68%, transparent);
   --radius: 0.375rem;
   --shadow-card: 0 1px 2px 0 rgba(15, 23, 42, 0.04), 0 1px 3px 0 rgba(15, 23, 42, 0.03);
   --shadow-dialog: 0 24px 48px -12px rgba(15, 23, 42, 0.16);

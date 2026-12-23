@@ -54,7 +54,7 @@ const sharedThemeExtension = createShellSpanCodeEditorTheme();
 const SCROLLBAR_TRACK_PADDING_PX = 2;
 const SCROLLBAR_CORNER_PX = 10;
 const SCROLLBAR_MIN_THUMB_PX = 36;
-const SCROLLBAR_SCROLL_REVEAL_MS = 700;
+const SCROLLBAR_SCROLL_REVEAL_MS = 500;
 
 interface CodeEditorOverlayScrollbarsProps {
   readonly view: EditorView | null;
@@ -280,6 +280,7 @@ function CodeEditorOverlayScrollbars({
           <div
             ref={vThumbRef}
             data-slot="code-editor-scrollbar-thumb"
+            data-dragging={draggingAxis === 'y' ? 'true' : undefined}
             onPointerDown={(event) => startThumbDrag('y', event)}
             onPointerMove={handleThumbPointerMove}
             onPointerUp={handleThumbPointerUp}
@@ -287,7 +288,7 @@ function CodeEditorOverlayScrollbars({
               dragRef.current = null;
               setDraggingAxis(null);
             }}
-            className="w-full shrink-0 rounded-full bg-app-text-soft/30 transition-colors hover:bg-app-text-soft/50 active:bg-app-text-soft/65"
+            className="w-full shrink-0 rounded-full bg-app-scrollbar-thumb transition-colors duration-150 ease-out hover:bg-app-scrollbar-thumb-hover active:bg-app-scrollbar-thumb-active data-[dragging=true]:bg-app-scrollbar-thumb-active motion-reduce:transition-none"
           />
         </div>
       )}
@@ -308,6 +309,7 @@ function CodeEditorOverlayScrollbars({
           <div
             ref={hThumbRef}
             data-slot="code-editor-scrollbar-thumb"
+            data-dragging={draggingAxis === 'x' ? 'true' : undefined}
             onPointerDown={(event) => startThumbDrag('x', event)}
             onPointerMove={handleThumbPointerMove}
             onPointerUp={handleThumbPointerUp}
@@ -315,7 +317,7 @@ function CodeEditorOverlayScrollbars({
               dragRef.current = null;
               setDraggingAxis(null);
             }}
-            className="h-full shrink-0 rounded-full bg-app-text-soft/30 transition-colors hover:bg-app-text-soft/50 active:bg-app-text-soft/65"
+            className="h-full shrink-0 rounded-full bg-app-scrollbar-thumb transition-colors duration-150 ease-out hover:bg-app-scrollbar-thumb-hover active:bg-app-scrollbar-thumb-active data-[dragging=true]:bg-app-scrollbar-thumb-active motion-reduce:transition-none"
           />
         </div>
       )}

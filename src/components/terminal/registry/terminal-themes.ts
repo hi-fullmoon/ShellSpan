@@ -204,9 +204,64 @@ function readAppColor(variable: string, lightFallback: string, darkFallback: str
   return isDarkAppTheme() ? darkFallback : lightFallback;
 }
 
+const LIGHT_APP_TEXT_SOFT = '#5c6470';
+const DARK_APP_TEXT_SOFT = '#a1a1aa';
+const SCROLLBAR_SLIDER_ALPHA = {
+  normal: 0.32,
+  hover: 0.52,
+  active: 0.68,
+} as const;
+
+function colorWithAlpha(color: string, alpha: number): string {
+  const trimmed = color.trim();
+  const hexMatch = /^#([\da-f]{3}|[\da-f]{6}|[\da-f]{8})$/i.exec(trimmed);
+  if (hexMatch) {
+    const hex = hexMatch[1];
+    const [r, g, b] = hex.length === 3
+      ? [
+          parseInt(hex[0] + hex[0], 16),
+          parseInt(hex[1] + hex[1], 16),
+          parseInt(hex[2] + hex[2], 16),
+        ]
+      : [
+          parseInt(hex.slice(0, 2), 16),
+          parseInt(hex.slice(2, 4), 16),
+          parseInt(hex.slice(4, 6), 16),
+        ];
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  const rgbMatch = /^rgba?\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})/i.exec(trimmed);
+  if (rgbMatch) {
+    return `rgba(${rgbMatch[1]}, ${rgbMatch[2]}, ${rgbMatch[3]}, ${alpha})`;
+  }
+  return `rgba(161, 161, 170, ${alpha})`;
+}
+
+function resolveScrollbarSliderColors(baseColor: string): Pick<
+  NonNullable<TerminalTheme>,
+  'scrollbarSliderBackground' | 'scrollbarSliderHoverBackground' | 'scrollbarSliderActiveBackground'
+> {
+  return {
+    scrollbarSliderBackground: colorWithAlpha(baseColor, SCROLLBAR_SLIDER_ALPHA.normal),
+    scrollbarSliderHoverBackground: colorWithAlpha(baseColor, SCROLLBAR_SLIDER_ALPHA.hover),
+    scrollbarSliderActiveBackground: colorWithAlpha(baseColor, SCROLLBAR_SLIDER_ALPHA.active),
+  };
+}
+
 function resolveBaseTerminalTheme(colorScheme: TerminalColorScheme): TerminalTheme {
-  if (colorScheme !== 'app') return { ...TERMINAL_COLOR_THEMES[colorScheme], overviewRulerBorder: '#00000000' };
+  if (colorScheme !== 'app') {
+    const preset = TERMINAL_COLOR_THEMES[colorScheme];
+    const sliderBase = colorScheme === 'light'
+      ? LIGHT_APP_TEXT_SOFT
+      : (preset?.foreground ?? DARK_APP_TEXT_SOFT);
+    return {
+      ...preset,
+      overviewRulerBorder: '#00000000',
+      ...resolveScrollbarSliderColors(sliderBase),
+    };
+  }
   const ansiPalette = isDarkAppTheme() ? undefined : LIGHT_TERMINAL_ANSI_COLORS;
+  const appTextSoft = readAppColor('--app-text-soft', LIGHT_APP_TEXT_SOFT, DARK_APP_TEXT_SOFT);
   return {
     // Keep search markers without xterm's default full-height ruler border.
     overviewRulerBorder: '#00000000',
@@ -215,6 +270,7 @@ function resolveBaseTerminalTheme(colorScheme: TerminalColorScheme): TerminalThe
     foreground: readAppColor('--app-text', '#14171c', '#d4d4d8'),
     cursor: readAppColor('--app-primary', '#18181b', '#b3b3b8'),
     cursorAccent: readAppColor('--app-primary-text', '#ffffff', '#191a1b'),
+    ...resolveScrollbarSliderColors(appTextSoft),
     selectionBackground: readAppColor(
       '--app-terminal-selection',
       LIGHT_SELECTION_BACKGROUND,

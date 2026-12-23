@@ -37,6 +37,7 @@ describe('ScrollArea', () => {
       'isolate',
       '[@media(hover:hover)]:hover:[&>[data-slot=scroll-area-scrollbar]]:opacity-100',
       '[@media(hover:hover)]:hover:[&>[data-slot=scroll-area-scrollbar]]:duration-200',
+      '[@media(hover:hover)]:has-[>[data-slot=scroll-area-viewport]:focus-visible]:[&>[data-slot=scroll-area-scrollbar]]:opacity-100',
     );
     expect(viewport).toHaveClass('scroll-pt-8');
     expect(scrollbar).toHaveClass(
@@ -51,7 +52,16 @@ describe('ScrollArea', () => {
       '[@media(hover:hover)]:data-hovering:opacity-100',
       '[@media(hover:hover)]:data-scrolling:opacity-100',
     );
-    expect(thumb).toHaveClass('rounded-full', 'bg-app-text-soft/30', 'hover:bg-app-text-soft/50', 'active:bg-app-text-soft/65');
+    expect(thumb).toHaveClass(
+      'rounded-full',
+      'bg-app-scrollbar-thumb',
+      'transition-colors',
+      'duration-150',
+      'ease-out',
+      'hover:bg-app-scrollbar-thumb-hover',
+      'active:bg-app-scrollbar-thumb-active',
+      'motion-reduce:transition-none',
+    );
     expect(thumb).not.toHaveClass('flex-1');
   });
 
@@ -65,7 +75,11 @@ describe('ScrollArea', () => {
     const scrollbar = container.querySelector('[data-slot="scroll-area-scrollbar"][data-orientation="horizontal"]');
     const thumb = container.querySelector('[data-slot="scroll-area-thumb"]');
     expect(scrollbar).toHaveClass('h-1', 'bg-transparent', 'transition-opacity', 'duration-300', '[@media(hover:hover)]:opacity-0');
-    expect(thumb).toHaveClass('bg-app-text-soft/35');
+    expect(thumb).toHaveClass(
+      'bg-app-scrollbar-thumb',
+      'hover:bg-app-scrollbar-thumb-hover',
+      'active:bg-app-scrollbar-thumb-active',
+    );
   });
 
   it('exposes the observed content container for dynamically sized content', () => {

@@ -642,6 +642,9 @@ describe('terminalRegistry', () => {
       cursorAccent,
       red,
       overviewRulerBorder: '#00000000',
+      scrollbarSliderBackground: expect.stringMatching(/^rgba\(\d+, \d+, \d+, 0\.32\)$/),
+      scrollbarSliderHoverBackground: expect.stringMatching(/^rgba\(\d+, \d+, \d+, 0\.52\)$/),
+      scrollbarSliderActiveBackground: expect.stringMatching(/^rgba\(\d+, \d+, \d+, 0\.68\)$/),
     });
   });
 
@@ -654,6 +657,9 @@ describe('terminalRegistry', () => {
       foreground: '#0f172a',
       cursor: '#1e293b',
       cursorAccent: '#ffffff',
+      scrollbarSliderBackground: 'rgba(92, 100, 112, 0.32)',
+      scrollbarSliderHoverBackground: 'rgba(92, 100, 112, 0.52)',
+      scrollbarSliderActiveBackground: 'rgba(92, 100, 112, 0.68)',
       selectionBackground: 'rgba(15, 23, 42, 0.22)',
       selectionInactiveBackground: 'rgba(15, 23, 42, 0.12)',
       blue: '#0969da',
@@ -665,6 +671,7 @@ describe('terminalRegistry', () => {
     document.documentElement.dataset.theme = 'dark';
     document.documentElement.style.setProperty('--app-surface', '#0f172a');
     document.documentElement.style.setProperty('--app-text', '#f8fafc');
+    document.documentElement.style.setProperty('--app-text-soft', '#a1a1aa');
     document.documentElement.style.setProperty('--app-primary', '#22d3ee');
     document.documentElement.style.setProperty('--app-primary-text', '#083344');
     document.documentElement.style.setProperty('--app-terminal-selection', 'rgba(34, 211, 238, 0.3)');
@@ -676,6 +683,9 @@ describe('terminalRegistry', () => {
       foreground: '#f8fafc',
       cursor: '#22d3ee',
       cursorAccent: '#083344',
+      scrollbarSliderBackground: 'rgba(161, 161, 170, 0.32)',
+      scrollbarSliderHoverBackground: 'rgba(161, 161, 170, 0.52)',
+      scrollbarSliderActiveBackground: 'rgba(161, 161, 170, 0.68)',
       selectionBackground: 'rgba(34, 211, 238, 0.3)',
       selectionInactiveBackground: 'rgba(34, 211, 238, 0.18)',
     });

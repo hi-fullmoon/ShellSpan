@@ -31,7 +31,7 @@ function ScrollArea({
     <ScrollAreaPrimitive.Root
       data-slot="scroll-area"
       className={cn(
-        'group/scroll-area relative isolate min-h-0 [@media(hover:hover)]:hover:[&>[data-slot=scroll-area-scrollbar]]:opacity-100 [@media(hover:hover)]:hover:[&>[data-slot=scroll-area-scrollbar]]:duration-200 [@media(hover:hover)]:hover:[&>[data-slot=scroll-area-scrollbar]]:delay-0',
+        'group/scroll-area relative isolate min-h-0 [@media(hover:hover)]:hover:[&>[data-slot=scroll-area-scrollbar]]:opacity-100 [@media(hover:hover)]:hover:[&>[data-slot=scroll-area-scrollbar]]:duration-200 [@media(hover:hover)]:hover:[&>[data-slot=scroll-area-scrollbar]]:delay-0 [@media(hover:hover)]:has-[>[data-slot=scroll-area-viewport]:focus-visible]:[&>[data-slot=scroll-area-scrollbar]]:opacity-100 [@media(hover:hover)]:has-[>[data-slot=scroll-area-viewport]:focus-visible]:[&>[data-slot=scroll-area-scrollbar]]:duration-200 [@media(hover:hover)]:has-[>[data-slot=scroll-area-viewport]:focus-visible]:[&>[data-slot=scroll-area-scrollbar]]:delay-0',
         className,
       )}
       {...props}
@@ -79,12 +79,7 @@ function ScrollBar({ className, orientation = 'vertical', size = 'default', ...p
     >
       <ScrollAreaPrimitive.Thumb
         data-slot="scroll-area-thumb"
-        className={cn(
-          'relative rounded-full transition-colors',
-          isThin
-            ? 'bg-app-text-soft/35 hover:bg-app-text-soft/50 active:bg-app-text-soft/65'
-            : 'bg-app-text-soft/30 hover:bg-app-text-soft/50 active:bg-app-text-soft/65',
-        )}
+        className="relative rounded-full bg-app-scrollbar-thumb transition-colors duration-150 ease-out hover:bg-app-scrollbar-thumb-hover active:bg-app-scrollbar-thumb-active motion-reduce:transition-none"
       />
     </ScrollAreaPrimitive.Scrollbar>
   );

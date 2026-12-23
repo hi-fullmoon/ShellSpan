@@ -45,6 +45,11 @@
   background: var(--app-scrollbar-thumb-hover);
 }
 
+.ai-panel-shell::-webkit-scrollbar-thumb:active,
+.ai-panel-shell *::-webkit-scrollbar-thumb:active {
+  background: var(--app-scrollbar-thumb-active);
+}
+
 @media (hover: hover) {
   .ai-panel-shell::-webkit-scrollbar-thumb,
   .ai-panel-shell *::-webkit-scrollbar-thumb {
@@ -54,6 +59,11 @@
   .ai-panel-shell::-webkit-scrollbar-thumb:hover,
   .ai-panel-shell *::-webkit-scrollbar-thumb:hover {
     background: var(--app-scrollbar-thumb-hover);
+  }
+
+  .ai-panel-shell::-webkit-scrollbar-thumb:active,
+  .ai-panel-shell *::-webkit-scrollbar-thumb:active {
+    background: var(--app-scrollbar-thumb-active);
   }
 
   .ai-panel-shell :is(.ai-code-block, .ai-search-block, .ai-web-block) :is(pre, .ai-search-results, .ai-web-content) {
@@ -91,6 +101,10 @@
 
   .ai-panel-shell :is(.ai-reasoning-viewport, .ai-semantic-note-body, .ai-content-title[data-expanded='true'], .ai-markdown-table-scroll, .ai-read-lines, .ai-turn-error-raw)::-webkit-scrollbar-thumb:hover {
     background: var(--ai-scrollbar-hover);
+  }
+
+  .ai-panel-shell :is(.ai-reasoning-viewport, .ai-semantic-note-body, .ai-content-title[data-expanded='true'], .ai-markdown-table-scroll, .ai-read-lines, .ai-turn-error-raw)::-webkit-scrollbar-thumb:active {
+    background: var(--app-scrollbar-thumb-active);
   }
 
   @supports not selector(::-webkit-scrollbar) {

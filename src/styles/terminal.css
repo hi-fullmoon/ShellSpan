@@ -12,20 +12,25 @@
 }
 
 .xterm .xterm-scrollable-element > .scrollbar.visible {
-  transition: opacity 180ms ease-out;
+  transition: opacity 200ms ease-out 0ms;
 }
 
 .xterm .xterm-scrollable-element > .scrollbar.invisible,
 .xterm .xterm-scrollable-element > .scrollbar.invisible.fade {
   /* xterm hides with opacity; Tailwind's invisible utility must not skip the fade. */
   visibility: visible;
-  transition: opacity 300ms ease-out;
+  transition: opacity 300ms ease-out 350ms;
+}
+
+.xterm .xterm-scrollable-element > .scrollbar > .slider {
+  transition: background-color 150ms ease-out;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .xterm .xterm-scrollable-element > .scrollbar.visible,
   .xterm .xterm-scrollable-element > .scrollbar.invisible,
-  .xterm .xterm-scrollable-element > .scrollbar.invisible.fade {
+  .xterm .xterm-scrollable-element > .scrollbar.invisible.fade,
+  .xterm .xterm-scrollable-element > .scrollbar > .slider {
     transition: none;
   }
 }
