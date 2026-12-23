@@ -704,7 +704,7 @@ function listSummary(page: AgentSessionListPage): readonly AiSessionSummary[] {
       id: session.header.sessionId,
       kind: 'agent',
       title: session.header.title ?? fallbackSessionTitle(session.header.goal),
-      updatedAt: new Date(session.header.createdAtUnixMs).toISOString(),
+      updatedAt: new Date(session.updatedAtUnixMs ?? session.header.createdAtUnixMs).toISOString(),
       status: session.status,
       scopeKey: sessionScopeKey(session.header.target, session.header.sessionId),
       targetId: session.header.target?.targetId,

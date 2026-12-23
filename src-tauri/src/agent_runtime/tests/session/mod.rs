@@ -3301,3 +3301,100 @@ fn rejects_bound_terminal_surface_on_workbench_and_direct_targets_and_guards_pro
         )
         .is_err());
 }
+
+#[test]
+fn list_page_reports_last_event_timestamp_as_updated_at_unix_ms() {
+    let (root, store) = configured();
+    create(&store);
+
+    let initial = store
+        .list_page(AgentSessionListRequest {
+            cursor: None,
+            limit: 10,
+        })
+        .unwrap();
+    assert_eq!(initial.sessions.len(), 1);
+    assert_eq!(
+        initial.sessions[0].updated_at_unix_ms,
+        initial.sessions[0].header.created_at_unix_ms
+    );
+
+    let appended = store
+        .append(
+            "session-1",
+            None,
+            None,
+            AgentSessionEventPayload::SessionRenamed {
+                title: "Renamed session".into(),
+                previous_revision: initial.sessions[0].event_count,
+                client_operation_id: "op-rename-1".into(),
+            },
+        )
+        .unwrap();
+    let after_append = store
+        .list_page(AgentSessionListRequest {
+            cursor: None,
+            limit: 10,
+        })
+        .unwrap();
+    assert_eq!(
+        after_append.sessions[0].updated_at_unix_ms,
+        appended.time_unix_ms
+    );
+
+    // Verify deterministic distinct created_at vs last-event timestamps across replay.
+    let session_dir = root.path().join("agent-runtime/sessions");
+    let created_event = AgentSessionEvent::new(
+        "session-2".into(),
+        0,
+        1_000,
+        None,
+        None,
+        AgentSessionEventPayload::SessionCreated {
+            task_id: "task-2".into(),
+            goal: "Replay timestamps".into(),
+            parent_session_id: None,
+            continued_from_session_id: None,
+            target: None,
+            permission_mode: None,
+            execution_surface: crate::agent_runtime::AgentExecutionSurface::Direct,
+            success_criteria: Vec::new(),
+            capability_scope: None,
+            subagent: None,
+        },
+    );
+    let renamed_event = AgentSessionEvent::new(
+        "session-2".into(),
+        1,
+        5_000,
+        None,
+        None,
+        AgentSessionEventPayload::SessionRenamed {
+            title: "Updated title".into(),
+            previous_revision: 1,
+            client_operation_id: "op-rename-2".into(),
+        },
+    );
+    let log = format!(
+        "{}\n{}\n",
+        serde_json::to_string(&created_event).unwrap(),
+        serde_json::to_string(&renamed_event).unwrap()
+    );
+    std::fs::write(session_dir.join("session-2.jsonl"), log).unwrap();
+
+    let restarted = AgentSessionStore::default();
+    restarted.configure(root.path().to_path_buf()).unwrap();
+    let replayed = restarted
+        .list_page(AgentSessionListRequest {
+            cursor: None,
+            limit: 10,
+        })
+        .unwrap();
+    let session_2 = replayed
+        .sessions
+        .iter()
+        .find(|item| item.header.session_id == "session-2")
+        .expect("replayed session-2");
+    assert_eq!(session_2.header.created_at_unix_ms, 1_000);
+    assert_eq!(session_2.updated_at_unix_ms, 5_000);
+}

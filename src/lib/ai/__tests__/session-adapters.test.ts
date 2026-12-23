@@ -411,6 +411,54 @@ describe('AgentSessionAdapter', () => {
     expect((await adapter.list({ targetId: 'terminal-new', limit: 100 })).sessions.map((item) => item.id)).toEqual(['new']);
   });
 
+  it('uses updatedAtUnixMs in list summaries so opening a session keeps the same updatedAt', async () => {
+    const firstEvent = agentSessionEventFixture[0]!;
+    const lastEvent = agentSessionEventFixture[agentSessionEventFixture.length - 1]!;
+    expect(lastEvent.timeUnixMs).toBeGreaterThan(firstEvent.timeUnixMs);
+    const baseSnapshot = snapshot();
+    const dependencies = agentDependencies(agentSessionEventFixture);
+    const adapter = createAgentSessionAdapter({
+      ...dependencies,
+      list: vi.fn(async () => ({
+        sessions: [
+          {
+            header: { ...baseSnapshot.header, createdAtUnixMs: firstEvent.timeUnixMs },
+            status: 'idle' as const,
+            ended: false,
+            archived: false,
+            eventCount: agentSessionEventFixture.length,
+            updatedAtUnixMs: lastEvent.timeUnixMs,
+            pendingTurns: 0,
+            pendingStepMessages: 0,
+          },
+          {
+            header: {
+              ...baseSnapshot.header,
+              sessionId: 'session-fallback',
+              createdAtUnixMs: firstEvent.timeUnixMs,
+            },
+            status: 'idle' as const,
+            ended: false,
+            archived: false,
+            eventCount: 1,
+            pendingTurns: 0,
+            pendingStepMessages: 0,
+          },
+        ],
+        recoveryNotices: [],
+      })),
+    });
+
+    const listed = await adapter.list({ limit: 100 });
+    const opened = await adapter.open(baseSnapshot.header.sessionId);
+
+    const listedMain = listed.sessions.find((item) => item.id === baseSnapshot.header.sessionId);
+    const listedFallback = listed.sessions.find((item) => item.id === 'session-fallback');
+    expect(listedMain?.updatedAt).toBe(new Date(lastEvent.timeUnixMs).toISOString());
+    expect(listedMain?.updatedAt).toBe(opened.summary.updatedAt);
+    expect(listedFallback?.updatedAt).toBe(new Date(firstEvent.timeUnixMs).toISOString());
+  });
+
   it('retains subagent lineage in list summaries and projects live child state', async () => {
     const metadata = {
       descriptorId: 'descriptor-child',

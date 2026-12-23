@@ -206,6 +206,7 @@ pub(crate) struct AgentSessionListItem {
     pub(crate) ended: bool,
     pub(crate) archived: bool,
     pub(crate) event_count: u64,
+    pub(crate) updated_at_unix_ms: u64,
     pub(crate) pending_turns: usize,
     pub(crate) pending_step_messages: usize,
 }
@@ -488,6 +489,10 @@ impl AgentSessionRecord {
             ended: self.ended,
             archived: self.archived,
             event_count: self.events.len() as u64,
+            updated_at_unix_ms: self
+                .events
+                .last()
+                .map_or(self.header.created_at_unix_ms, |event| event.time_unix_ms),
             pending_turns: self.inbox.next_turn().len(),
             pending_step_messages: self.inbox.next_step().len(),
         }

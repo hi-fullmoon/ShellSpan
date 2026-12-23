@@ -874,6 +874,7 @@ export interface AgentSessionListItem {
   readonly ended: boolean;
   readonly archived: boolean;
   readonly eventCount: number;
+  readonly updatedAtUnixMs?: number;
   readonly pendingTurns: number;
   readonly pendingStepMessages: number;
 }
