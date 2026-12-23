@@ -73,15 +73,15 @@ vi.mock('@/hooks/useTheme', () => ({
 
 describe('SettingsPanel', () => {
   it('toggles focus mode visibility from general settings', () => {
-    useAppStore.getState().setShowFocusMode(false);
+    useAppStore.getState().setShowAgentWorkspace(false);
     render(<SettingsPanel />);
-    const toggle = screen.getByRole('switch', { name: 'settings.general.showFocusMode' });
+    const toggle = screen.getByRole('switch', { name: 'settings.general.showAgentWorkspace' });
     expect(toggle).not.toBeChecked();
     fireEvent.click(toggle);
-    expect(useAppStore.getState().showFocusMode).toBe(true);
+    expect(useAppStore.getState().showAgentWorkspace).toBe(true);
     expect(toggle).toBeChecked();
     fireEvent.click(toggle);
-    expect(useAppStore.getState().showFocusMode).toBe(false);
+    expect(useAppStore.getState().showAgentWorkspace).toBe(false);
   });
 
   beforeEach(() => {

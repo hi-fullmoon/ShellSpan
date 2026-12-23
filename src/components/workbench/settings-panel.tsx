@@ -83,7 +83,8 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       'openShortcuts',
       'openCommandPalette',
       'toggleAiPanel',
-      'toggleFocusMode',
+      'toggleAgentWorkspace',
+      'toggleAgentWorkspaceSidebar',
     ],
   },
   {
@@ -237,8 +238,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const { t, locale, setLocale } = useI18n();
   const { theme, setTheme } = useTheme();
   const startupUpdateCheck = useAppStore((state) => state.startupUpdateCheck);
-  const showFocusMode = useAppStore((state) => state.showFocusMode);
-  const setShowFocusMode = useAppStore((state) => state.setShowFocusMode);
+  const showAgentWorkspace = useAppStore((state) => state.showAgentWorkspace);
+  const setShowAgentWorkspace = useAppStore((state) => state.setShowAgentWorkspace);
   const shortcutHoldHints = useAppStore((state) => state.shortcutHoldHints);
   const setShortcutHoldHints = useAppStore((state) => state.setShortcutHoldHints);
   const setStartupUpdateCheck = useAppStore((state) => state.setStartupUpdateCheck);
@@ -757,7 +758,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       openShortcuts: t('settings.shortcuts.openShortcuts'),
       openCommandPalette: t('settings.shortcuts.openCommandPalette'),
       toggleAiPanel: t('settings.shortcuts.toggleAiPanel'),
-      toggleFocusMode: t('settings.shortcuts.toggleFocusMode'),
+      toggleAgentWorkspace: t('settings.shortcuts.toggleAgentWorkspace'),
+      toggleAgentWorkspaceSidebar: t('settings.shortcuts.toggleAgentWorkspaceSidebar'),
       newTerminalTab: t('settings.shortcuts.newTerminalTab'),
       closeTerminalTab: t('settings.shortcuts.closeTerminalTab'),
       switchTerminalTab: t('settings.shortcuts.switchTerminalTab'),
@@ -1219,9 +1221,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     </SelectContent>
                   </Select>
                 </SettingRow>
-                <SettingRow targetId="general-show-focus-mode" label={t('settings.general.showFocusMode')} description={t('settings.general.showFocusModeDescription')}>
+                <SettingRow targetId="general-show-agent-workspace" label={t('settings.general.showAgentWorkspace')} description={t('settings.general.showAgentWorkspaceDescription')}>
                   <div className="flex justify-end">
-                    <Switch aria-label={t('settings.general.showFocusMode')} checked={showFocusMode} onCheckedChange={setShowFocusMode} />
+                    <Switch aria-label={t('settings.general.showAgentWorkspace')} checked={showAgentWorkspace} onCheckedChange={setShowAgentWorkspace} />
                   </div>
                 </SettingRow>
                 <SettingRow targetId="general-confirm-before-exit" label={t('settings.general.confirmBeforeExit')} description={t('settings.general.confirmBeforeExitDescription')}>
