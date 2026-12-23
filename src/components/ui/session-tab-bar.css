@@ -29,7 +29,7 @@
   --terminal-tab-border: var(--terminal-tab-edge-color);
 }
 
-[data-slot='focus-layout'][data-focus] :is([data-terminal-workspace], [data-terminal-tab-bar]) {
+[data-slot='agent-workspace-layout'][data-agent-workspace] :is([data-terminal-workspace], [data-terminal-tab-bar]) {
   --terminal-tab-edge-surface: var(--card);
 }
 
