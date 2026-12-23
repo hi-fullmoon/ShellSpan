@@ -1,9 +1,9 @@
 import { dispatchAppAction } from '@/lib/app-actions/registry';
 import { OPEN_AGENT_SESSION_EVENT } from '@/lib/app-actions/types';
-import { resolveFocusSessionLane, resolveSessionOwner } from '@/lib/ai/session-ownership';
+import { resolveAgentWorkspaceSessionLane, resolveSessionOwner } from '@/lib/ai/session-ownership';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import type { DesktopNotificationTarget } from '@/types';
 
@@ -47,17 +47,17 @@ export function navigateToNotificationTarget(target: DesktopNotificationTarget):
     case 'agentSession': {
       const ownerSessionId = target.rootSessionId ?? target.agentSessionId;
       const workspace = resolveSessionOwner(ownerSessionId);
-      const focusLane = resolveFocusSessionLane(ownerSessionId);
+      const agentWorkspaceLane = resolveAgentWorkspaceSessionLane(ownerSessionId);
       const app = useAppStore.getState();
-      const focus = useFocusStore.getState();
+      const focus = useAgentWorkspaceStore.getState();
       const aiPanel = useAiPanelStore.getState();
 
       if (app.settingsDialogOpen) {
         app.setSettingsDialogOpen(false);
       }
 
-      if (workspace === 'focus') {
-        if (focusLane === 'project') {
+      if (workspace === 'agentWorkspace') {
+        if (agentWorkspaceLane === 'project') {
           focus.enterForProject(undefined, target.agentSessionId);
         } else {
           focus.enterForTerminal(target.terminalSessionId, target.agentSessionId);

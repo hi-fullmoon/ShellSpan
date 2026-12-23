@@ -1,6 +1,6 @@
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAppStore } from '@/stores/appStore';
-import { isFocusAgentVisible, isFocusTerminalVisible, useFocusStore } from '@/stores/focusStore';
+import { isAgentWorkspaceAgentVisible, isAgentWorkspaceTerminalVisible, useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import type { NotificationTriggerPolicy } from '@/types';
 
@@ -35,9 +35,9 @@ export function isTerminalSessionCurrentlyVisible(terminalSessionId: string): bo
   if (!isAppWindowFocused()) return false;
   const app = useAppStore.getState();
   if (app.settingsDialogOpen) return false;
-  const focus = useFocusStore.getState();
+  const focus = useAgentWorkspaceStore.getState();
   return app.activeSection === 'terminal'
-    && isFocusTerminalVisible(focus)
+    && isAgentWorkspaceTerminalVisible(focus)
     && useTerminalStore.getState().activeSessionId === terminalSessionId;
 }
 
@@ -45,12 +45,12 @@ export function isAgentSessionCurrentlyVisible(agentSessionId: string): boolean 
   if (!isAppWindowFocused()) return false;
   const app = useAppStore.getState();
   if (app.settingsDialogOpen) return false;
-  const focus = useFocusStore.getState();
+  const focus = useAgentWorkspaceStore.getState();
   const aiPanel = useAiPanelStore.getState();
 
   if (focus.enabled) {
-    if (!isFocusAgentVisible(focus)) return false;
-    return aiPanel.activeSessionByScope.focus === agentSessionId
+    if (!isAgentWorkspaceAgentVisible(focus)) return false;
+    return aiPanel.activeSessionByScope.agentWorkspace === agentSessionId
       || focus.conversationSessionId === agentSessionId;
   }
 

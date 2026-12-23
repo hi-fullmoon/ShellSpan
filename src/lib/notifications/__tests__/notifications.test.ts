@@ -10,7 +10,7 @@ import {
 } from '@/lib/notifications/policy';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import type { AgentSessionEvent } from '@/types/agent-session';
 
@@ -98,12 +98,12 @@ describe('desktop notification policy', () => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: false });
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
 
-    useFocusStore.setState({ enabled: false, terminalOpen: true, conversationSessionId: null });
+    useAgentWorkspaceStore.setState({ enabled: false, terminalOpen: true, conversationSessionId: null });
     useAppStore.setState({ activeSection: 'terminal', settingsDialogOpen: false });
     useTerminalStore.setState({ activeSessionId: 'term-1' });
     useAiPanelStore.setState({
       panelOpenBySection: { workbench: false, terminal: true },
-      activeSessionByScope: { workbench: null, terminal: 'agent-1', focus: null },
+      activeSessionByScope: { workbench: null, terminal: 'agent-1', agentWorkspace: null },
     });
 
     expect(isTerminalSessionCurrentlyVisible('term-1')).toBe(true);
@@ -118,21 +118,21 @@ describe('desktop notification policy', () => {
     useAiPanelStore.getState().setOpen(false, 'terminal');
     expect(isAgentSessionCurrentlyVisible('agent-1')).toBe(false);
 
-    useFocusStore.setState({ enabled: true, terminalOpen: true, rightPaneTab: 'terminal', rightPaneMaximized: false, conversationSessionId: 'focus-agent-9' });
+    useAgentWorkspaceStore.setState({ enabled: true, terminalOpen: true, rightPaneTab: 'terminal', rightPaneMaximized: false, conversationSessionId: 'agent-workspace-agent-9' });
     useAiPanelStore.setState({
-      activeSessionByScope: { workbench: null, terminal: null, focus: 'focus-agent-9' },
+      activeSessionByScope: { workbench: null, terminal: null, agentWorkspace: 'agent-workspace-agent-9' },
     });
-    expect(isAgentSessionCurrentlyVisible('focus-agent-9')).toBe(true);
+    expect(isAgentSessionCurrentlyVisible('agent-workspace-agent-9')).toBe(true);
     expect(isAgentSessionCurrentlyVisible('agent-1')).toBe(false);
     expect(isTerminalSessionCurrentlyVisible('term-1')).toBe(true);
 
     // Viewing a companion file/changes tab hides the terminal from visibility checks.
-    useFocusStore.setState({ rightPaneTab: 'file' });
+    useAgentWorkspaceStore.setState({ rightPaneTab: 'file' });
     expect(isTerminalSessionCurrentlyVisible('term-1')).toBe(false);
 
     // Maximizing the right pane hides the Focus agent panel from visibility checks.
-    useFocusStore.setState({ rightPaneMaximized: true });
-    expect(isAgentSessionCurrentlyVisible('focus-agent-9')).toBe(false);
+    useAgentWorkspaceStore.setState({ rightPaneMaximized: true });
+    expect(isAgentSessionCurrentlyVisible('agent-workspace-agent-9')).toBe(false);
 
     vi.restoreAllMocks();
   });
@@ -378,7 +378,7 @@ describe('navigateToNotificationTarget', () => {
       settingsDialogOpen: true,
       activeSettingsSection: 'general',
     });
-    useFocusStore.setState({
+    useAgentWorkspaceStore.setState({
       enabled: false,
       hasOpened: false,
       terminalOpen: true,
@@ -387,7 +387,7 @@ describe('navigateToNotificationTarget', () => {
     });
     useAiPanelStore.setState({
       panelOpenBySection: { workbench: false, terminal: false },
-      activeSessionByScope: { workbench: null, terminal: null, focus: null },
+      activeSessionByScope: { workbench: null, terminal: null, agentWorkspace: null },
       pendingOpenSessionId: null,
     });
     useTerminalStore.setState({
@@ -446,27 +446,27 @@ describe('navigateToNotificationTarget', () => {
       type: 'agentSession',
       agentSessionId: 'workbench-agent-legacy-42',
     });
-    expect(useFocusStore.getState().enabled).toBe(true);
-    expect(useFocusStore.getState().activeLane).toBe('project');
-    expect(useFocusStore.getState().conversationSessionId).toBe('workbench-agent-legacy-42');
+    expect(useAgentWorkspaceStore.getState().enabled).toBe(true);
+    expect(useAgentWorkspaceStore.getState().activeLane).toBe('project');
+    expect(useAgentWorkspaceStore.getState().conversationSessionId).toBe('workbench-agent-legacy-42');
     expect(useAiPanelStore.getState().pendingOpenSessionId).toBe('workbench-agent-legacy-42');
 
     navigateToNotificationTarget({
       type: 'agentSession',
-      agentSessionId: 'focus-project-88',
+      agentSessionId: 'agent-workspace-project-88',
     });
-    expect(useFocusStore.getState().enabled).toBe(true);
-    expect(useFocusStore.getState().activeLane).toBe('project');
-    expect(useFocusStore.getState().conversationSessionId).toBe('focus-project-88');
+    expect(useAgentWorkspaceStore.getState().enabled).toBe(true);
+    expect(useAgentWorkspaceStore.getState().activeLane).toBe('project');
+    expect(useAgentWorkspaceStore.getState().conversationSessionId).toBe('agent-workspace-project-88');
   });
 
-  it('enters focus mode for focus-agent sessions and focuses terminal or settings targets', () => {
+  it('enters focus mode for agent-workspace-agent sessions and focuses terminal or settings targets', () => {
     navigateToNotificationTarget({
       type: 'agentSession',
-      agentSessionId: 'focus-agent-99',
+      agentSessionId: 'agent-workspace-agent-99',
     });
-    expect(useFocusStore.getState().enabled).toBe(true);
-    expect(useFocusStore.getState().conversationSessionId).toBe('focus-agent-99');
+    expect(useAgentWorkspaceStore.getState().enabled).toBe(true);
+    expect(useAgentWorkspaceStore.getState().conversationSessionId).toBe('agent-workspace-agent-99');
 
     navigateToNotificationTarget({
       type: 'settings',
@@ -496,21 +496,21 @@ describe('navigateToNotificationTarget', () => {
     navigateToNotificationTarget({
       type: 'agentSession',
       agentSessionId: 'session-child-1',
-      rootSessionId: 'focus-project-7',
+      rootSessionId: 'agent-workspace-project-7',
     });
-    expect(useFocusStore.getState().enabled).toBe(true);
-    expect(useFocusStore.getState().activeLane).toBe('project');
-    expect(useFocusStore.getState().conversationSessionId).toBe('session-child-1');
+    expect(useAgentWorkspaceStore.getState().enabled).toBe(true);
+    expect(useAgentWorkspaceStore.getState().activeLane).toBe('project');
+    expect(useAgentWorkspaceStore.getState().conversationSessionId).toBe('session-child-1');
     expect(useAiPanelStore.getState().pendingOpenSessionId).toBe('session-child-1');
 
     navigateToNotificationTarget({
       type: 'agentSession',
       agentSessionId: 'session-child-2',
-      rootSessionId: 'focus-agent-9',
+      rootSessionId: 'agent-workspace-agent-9',
     });
-    expect(useFocusStore.getState().enabled).toBe(true);
-    expect(useFocusStore.getState().activeLane).toBe('terminal');
-    expect(useFocusStore.getState().conversationSessionId).toBe('session-child-2');
+    expect(useAgentWorkspaceStore.getState().enabled).toBe(true);
+    expect(useAgentWorkspaceStore.getState().activeLane).toBe('terminal');
+    expect(useAgentWorkspaceStore.getState().conversationSessionId).toBe('session-child-2');
     expect(useAiPanelStore.getState().pendingOpenSessionId).toBe('session-child-2');
   });
 });
