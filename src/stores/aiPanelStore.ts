@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 export type AiPanelSection = 'workbench' | 'terminal';
-export type AiActiveSessionScope = 'workbench' | 'terminal' | 'focus';
+export type AiActiveSessionScope = 'workbench' | 'terminal' | 'agentWorkspace';
 
 interface AiPanelState {
   panelOpenBySection: Record<AiPanelSection, boolean>;
@@ -25,7 +25,7 @@ export const useAiPanelStore = create<AiPanelState>()((set) => ({
   activeSessionByScope: {
     workbench: null,
     terminal: null,
-    focus: null,
+    agentWorkspace: null,
   },
   pendingOpenSessionId: null,
   pendingNewSessionScope: null,
