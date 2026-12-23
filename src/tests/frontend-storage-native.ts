@@ -17,13 +17,13 @@ async function verify(): Promise<void> {
   const source = await (await fetch('/README.md')).text();
   await hydrateLocalState();
   if (phase === 'reopen') {
-    check(readLocalState('shellspan.focus.split') === '0.65', 'UI preferences did not survive application restart');
+    check(readLocalState('shellspan.agentWorkspace.split') === '0.65', 'UI preferences did not survive application restart');
     const restored = await readImageDraft(owner, true);
     check(restored?.images[0]?.data === imageData && restored.text === source, 'Draft bytes or text did not survive application restart');
     check(restored.operation === undefined, 'Completed preparation remained attached to the editor');
     return;
   }
-  saveLocalState('shellspan.focus.split', '0.65');
+  saveLocalState('shellspan.agentWorkspace.split', '0.65');
   saveLocalState('shellspan.aiPanelWidth.terminal', '560');
   await flushLocalState();
   const original: ImageDraft = { owner, revision: 1, text: source,
