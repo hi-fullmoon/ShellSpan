@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useRecentProfilesStore } from '@/stores/recentProfilesStore';
 import type { ConnectionProfile, LocalTerminalProfile } from '@/types';
 import {
@@ -58,7 +58,7 @@ export function useConnectSession(): {
   const setActiveSection = useAppStore((state) => state.setActiveSection);
 
   const revealTerminalSection = useCallback((): void => {
-    const focus = useFocusStore.getState();
+    const focus = useAgentWorkspaceStore.getState();
     if (focus.enabled && (!focus.terminalOpen || focus.rightPaneTab !== 'terminal')) {
       focus.setTerminalOpen(true);
     }
@@ -110,7 +110,7 @@ export function useConnectSession(): {
       inFlightTerminalConnects.add(profile.id);
     }
     const originalSection = useAppStore.getState().activeSection;
-    const originalFocusEnabled = useFocusStore.getState().enabled;
+    const originalAgentWorkspaceEnabled = useAgentWorkspaceStore.getState().enabled;
     const originalSessionId = useTerminalStore.getState().activeSessionId;
     let connectionAttemptId = options?.connectionAttemptId;
     let cancelled = false;
@@ -246,8 +246,8 @@ export function useConnectSession(): {
             terminal.setActiveSession(originalSessionId);
           }
           if (useAppStore.getState().activeSection === 'terminal') {
-            const focusNow = useFocusStore.getState();
-            if (!focusNow.enabled || originalFocusEnabled) {
+            const focusNow = useAgentWorkspaceStore.getState();
+            if (!focusNow.enabled || originalAgentWorkspaceEnabled) {
               setActiveSection(originalSection);
             }
           }

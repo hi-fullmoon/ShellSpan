@@ -5,7 +5,7 @@ import { useHostKeyDialogStore } from '@/stores/hostKeyDialogStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useRecentProfilesStore } from '@/stores/recentProfilesStore';
 import { useKeychainKeyPromptStore } from '@/stores/keychainKeyPromptStore';
 import { useToastStore } from '@/stores/toastStore';
@@ -751,10 +751,10 @@ describe('useConnectSession', () => {
   });
 
   it('opens the Focus terminal pane when opening a local terminal in Focus Mode and preserves Focus when cancelling a prompt entered mid-connect', async () => {
-    const previousFocus = useFocusStore.getState();
+    const previousFocus = useAgentWorkspaceStore.getState();
     try {
       useAppStore.setState({ activeSection: 'terminal' });
-      useFocusStore.setState({ enabled: true, activeLane: 'project', terminalOpen: false });
+      useAgentWorkspaceStore.setState({ enabled: true, activeLane: 'project', terminalOpen: false });
       vi.mocked(invokeCreateLocalSession).mockResolvedValueOnce({
         sessionId: 'local-focus-1',
         title: 'zsh',
@@ -768,13 +768,13 @@ describe('useConnectSession', () => {
         await result.current.openLocal();
       });
 
-      expect(useFocusStore.getState().enabled).toBe(true);
-      expect(useFocusStore.getState().activeLane).toBe('project');
-      expect(useFocusStore.getState().terminalOpen).toBe(true);
-      expect(useFocusStore.getState().rightPaneTab).toBe('terminal');
+      expect(useAgentWorkspaceStore.getState().enabled).toBe(true);
+      expect(useAgentWorkspaceStore.getState().activeLane).toBe('project');
+      expect(useAgentWorkspaceStore.getState().terminalOpen).toBe(true);
+      expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('terminal');
 
       // Opening a local terminal while Focus right pane is already open on Changes switches to Terminal.
-      useFocusStore.setState({ enabled: true, activeLane: 'project', terminalOpen: true, rightPaneTab: 'changes' });
+      useAgentWorkspaceStore.setState({ enabled: true, activeLane: 'project', terminalOpen: true, rightPaneTab: 'changes' });
       vi.mocked(invokeCreateLocalSession).mockResolvedValueOnce({
         sessionId: 'local-focus-2',
         title: 'zsh',
@@ -785,11 +785,11 @@ describe('useConnectSession', () => {
       await act(async () => {
         await result.current.openLocal();
       });
-      expect(useFocusStore.getState().terminalOpen).toBe(true);
-      expect(useFocusStore.getState().rightPaneTab).toBe('terminal');
+      expect(useAgentWorkspaceStore.getState().terminalOpen).toBe(true);
+      expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('terminal');
 
       // Start connecting from Workbench, enter Focus Mode during password prompt, then cancel.
-      useFocusStore.setState({ enabled: false, terminalOpen: true });
+      useAgentWorkspaceStore.setState({ enabled: false, terminalOpen: true });
       useAppStore.setState({ activeSection: 'workbench' });
       let resolveKey!: (resolved: ConnectionProfile | null) => void;
       vi.mocked(invokeCreateSession).mockRejectedValueOnce({
@@ -810,7 +810,7 @@ describe('useConnectSession', () => {
       await waitFor(() => expect(promptForMissingKeychainKey).toHaveBeenCalled());
 
       act(() => {
-        useFocusStore.setState({ enabled: true, activeLane: 'project', terminalOpen: false });
+        useAgentWorkspaceStore.setState({ enabled: true, activeLane: 'project', terminalOpen: false });
         useAppStore.setState({ activeSection: 'terminal' });
       });
 
@@ -820,9 +820,9 @@ describe('useConnectSession', () => {
       });
 
       expect(useAppStore.getState().activeSection).toBe('terminal');
-      expect(useFocusStore.getState().enabled).toBe(true);
+      expect(useAgentWorkspaceStore.getState().enabled).toBe(true);
     } finally {
-      useFocusStore.setState(previousFocus);
+      useAgentWorkspaceStore.setState(previousFocus);
     }
   });
 });

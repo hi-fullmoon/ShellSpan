@@ -8,10 +8,10 @@ import {
 export function belongsToAiWorkspace(
   summary: SessionOwnershipCandidate,
   scope: 'workbench' | 'terminal',
-  focusMode: boolean,
+  agentWorkspaceMode: boolean,
   sessions: readonly SessionOwnershipCandidate[] = [],
 ): boolean {
-  return belongsToWorkspaceSurface(summary, scope, focusMode, sessions);
+  return belongsToWorkspaceSurface(summary, scope, agentWorkspaceMode, sessions);
 }
 
 /** A subagent remains top-level when its durable parent is no longer listed. */

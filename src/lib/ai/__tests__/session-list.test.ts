@@ -5,7 +5,7 @@ import type { AiSessionSummary, AiSessionSummaryPage } from '../session-adapter'
 describe('session pagination', () => {
   it('isolates Terminal and Focus history and restoration for the same terminal', () => {
     const terminal = { id: 'agent-local-session-task' };
-    const focus = { id: 'focus-agent-local-session-task' };
+    const focus = { id: 'agent-workspace-agent-local-session-task' };
     expect(belongsToAiWorkspace(terminal, 'terminal', false)).toBe(true);
     expect(belongsToAiWorkspace(focus, 'terminal', false)).toBe(false);
     expect(belongsToAiWorkspace(terminal, 'terminal', true)).toBe(false);
