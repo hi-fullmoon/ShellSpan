@@ -131,20 +131,18 @@ export function AgentWorkspaceLayout({ children }: { children: ReactNode }): Rea
   const [projectChangesBridge, setProjectChangesBridge] = useState<AiAgentWorkspaceChangesBridge | null>(null);
   const [terminalChangesBridge, setTerminalChangesBridge] = useState<AiAgentWorkspaceChangesBridge | null>(null);
 
-  const layoutRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<HTMLDivElement>(null);
 
+  const sidebarRendered = enabled && hasOpened;
+
   useLayoutEffect(() => {
     const syncSidebarWidth = (width: number): void => {
-      layoutRef.current?.style.setProperty('--agent-workspace-sidebar-width', `${width}px`);
+      sidebarRef.current?.style.setProperty('--agent-workspace-sidebar-width', `${width}px`);
     };
     const syncSplit = (nextSplit: number): void => {
-      const frame = frameRef.current;
-      if (!frame) return;
-      frame.style.setProperty('--agent-workspace-agent-width', `${nextSplit * 100}%`);
-      frame.style.setProperty('--agent-workspace-split', String(nextSplit));
+      terminalRef.current?.style.setProperty('--agent-workspace-split', String(nextSplit));
     };
     const initial = useAgentWorkspaceStore.getState();
     syncSidebarWidth(initial.sidebarWidth);
@@ -153,7 +151,7 @@ export function AgentWorkspaceLayout({ children }: { children: ReactNode }): Rea
       if (state.sidebarWidth !== prev.sidebarWidth) syncSidebarWidth(state.sidebarWidth);
       if (state.split !== prev.split) syncSplit(state.split);
     });
-  }, []);
+  }, [sidebarRendered]);
 
   const sidebarPhase = useAgentWorkspacePaneTransition(sidebarOpen, enabled && hasOpened, sidebarRef);
   const terminalPhase = useAgentWorkspacePaneTransition(
@@ -222,7 +220,6 @@ export function AgentWorkspaceLayout({ children }: { children: ReactNode }): Rea
     ? null
     : (activeChangesBridge?.workspaceRoot
       ?? (activeLane === 'project' ? selectedRoot : null));
-  const sidebarRendered = enabled && hasOpened;
   const sidebarHidden = sidebarPhase === 'closed';
   const terminalHidden = enabled && terminalPhase === 'closed';
   const gutterHidden = !enabled || terminalPhase === 'closed';
@@ -243,10 +240,7 @@ export function AgentWorkspaceLayout({ children }: { children: ReactNode }): Rea
   }, [section]);
 
   return (
-    <div
-      ref={layoutRef}
-      className="agent-workspace-layout min-h-0 min-w-0 flex-1"
-    >
+    <div className="agent-workspace-layout min-h-0 min-w-0 flex-1">
       <div className="flex h-full min-h-0 min-w-0">
         {sidebarRendered && (
           <>

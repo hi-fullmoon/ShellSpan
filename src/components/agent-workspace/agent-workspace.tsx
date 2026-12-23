@@ -138,14 +138,34 @@ const DEFAULT_AGENT_WORKSPACE_SPLIT = 0.6;
 const AGENT_WORKSPACE_SPLIT_MIN = 0.3;
 const AGENT_WORKSPACE_SPLIT_MAX = 0.75;
 const DEFAULT_AGENT_WORKSPACE_SIDEBAR_WIDTH = 256;
+const AGENT_WORKSPACE_ROW_BREAKPOINT_PX = 640;
+const AI_WORKSPACE_COMPACT_GUARD_PX = 421;
 
-function applyAgentWorkspaceSplitStyle(element: HTMLElement, split: number): void {
-  element.style.setProperty('--agent-workspace-agent-width', `${split * 100}%`);
-  element.style.setProperty('--agent-workspace-split', String(split));
-}
-
-function applyAgentWorkspaceSidebarWidthStyle(element: HTMLElement, width: number): void {
-  element.style.setProperty('--agent-workspace-sidebar-width', `${width}px`);
+/**
+ * Pause `@container/ai-workspace` style re-evaluation while dragging panes wide enough
+ * that no compact `@max-*` rules are active, locking `--ai-shell-clearance` so there is
+ * zero layout shift on pointerdown.
+ */
+function freezeAgentContainersDuringDrag(scope: HTMLElement): () => void {
+  const roots = Array.from(scope.querySelectorAll<HTMLElement>('[data-slot="ai-workspace-root"]'));
+  const frozen: Array<{ readonly node: HTMLElement; readonly prevClearance: string }> = [];
+  for (const root of roots) {
+    if (root.clientWidth <= AI_WORKSPACE_COMPACT_GUARD_PX) continue;
+    const prevClearance = root.style.getPropertyValue('--ai-shell-clearance');
+    const computedClearance = window.getComputedStyle(root).getPropertyValue('--ai-shell-clearance').trim();
+    if (computedClearance) {
+      root.style.setProperty('--ai-shell-clearance', computedClearance);
+    }
+    root.setAttribute('data-drag-freeze-container', 'true');
+    frozen.push({ node: root, prevClearance });
+  }
+  return () => {
+    for (const { node, prevClearance } of frozen) {
+      node.removeAttribute('data-drag-freeze-container');
+      if (prevClearance) node.style.setProperty('--ai-shell-clearance', prevClearance);
+      else node.style.removeProperty('--ai-shell-clearance');
+    }
+  };
 }
 
 export interface AgentWorkspaceDividerProps {
@@ -158,12 +178,14 @@ export function AgentWorkspaceDivider({ onResizingChange }: AgentWorkspaceDivide
   const drag = useRef<{
     pointer: number;
     element: HTMLElement;
+    terminalPane: HTMLElement | null;
     handle: HTMLElement;
     left: number;
     width: number;
     frame: number | null;
     pendingSplit: number | null;
     lastAppliedSplit: number | null;
+    restoreContainers: () => void;
   } | null>(null);
   const [separatorState, setSeparatorState] = useState<'hover' | 'active'>();
   const { t } = useI18n();
@@ -177,7 +199,9 @@ export function AgentWorkspaceDivider({ onResizingChange }: AgentWorkspaceDivide
     state.pendingSplit = null;
     if (state.lastAppliedSplit === nextSplit) return;
     state.lastAppliedSplit = nextSplit;
-    applyAgentWorkspaceSplitStyle(state.element, nextSplit);
+    if (state.terminalPane) {
+      state.terminalPane.style.width = `${Math.max(0, Math.round((1 - nextSplit) * state.width - 1))}px`;
+    }
     state.handle.setAttribute('aria-valuenow', String(Math.round(nextSplit * 100)));
   };
   const endDrag = (hovered = false): void => {
@@ -185,7 +209,14 @@ export function AgentWorkspaceDivider({ onResizingChange }: AgentWorkspaceDivide
     drag.current = null;
     if (state) {
       flushDrag(state);
+      if (state.terminalPane) {
+        if (state.lastAppliedSplit !== null) {
+          state.terminalPane.style.setProperty('--agent-workspace-split', String(state.lastAppliedSplit));
+        }
+        state.terminalPane.style.width = '';
+      }
       state.element.removeAttribute('data-resizing');
+      state.restoreContainers();
       if (state.lastAppliedSplit !== null) {
         useAgentWorkspaceStore.getState().setSplit(state.lastAppliedSplit);
       }
@@ -200,7 +231,9 @@ export function AgentWorkspaceDivider({ onResizingChange }: AgentWorkspaceDivide
     drag.current = null;
     if (state) {
       if (state.frame !== null) window.cancelAnimationFrame(state.frame);
+      if (state.terminalPane) state.terminalPane.style.width = '';
       state.element.removeAttribute('data-resizing');
+      state.restoreContainers();
     }
     onResizingChange?.(false);
     document.body.style.cursor = '';
@@ -221,16 +254,20 @@ export function AgentWorkspaceDivider({ onResizingChange }: AgentWorkspaceDivide
       if (!rect.width) return;
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
+      const terminalPane = element.querySelector<HTMLElement>('[data-slot="agent-workspace-terminal"]');
+      const restoreContainers = freezeAgentContainersDuringDrag(element);
       element.setAttribute('data-resizing', 'true');
       drag.current = {
         pointer: e.pointerId,
         element,
+        terminalPane,
         handle: e.currentTarget,
         left: rect.left,
         width: rect.width,
         frame: null,
         pendingSplit: null,
         lastAppliedSplit: null,
+        restoreContainers,
       };
       setSeparatorState('active');
       onResizingChange?.(true);
@@ -276,12 +313,14 @@ export function AgentWorkspaceSidebarDivider({ onResizingChange }: AgentWorkspac
   const drag = useRef<{
     pointer: number;
     element: HTMLElement;
+    sidebarPane: HTMLElement | null;
     handle: HTMLElement;
     left: number;
     maxAvailable: number;
     frame: number | null;
     pendingWidth: number | null;
     lastAppliedWidth: number | null;
+    restoreContainers: () => void;
   } | null>(null);
   const [separatorState, setSeparatorState] = useState<'hover' | 'active'>();
   const { t } = useI18n();
@@ -295,7 +334,9 @@ export function AgentWorkspaceSidebarDivider({ onResizingChange }: AgentWorkspac
     state.pendingWidth = null;
     if (state.lastAppliedWidth === nextWidth) return;
     state.lastAppliedWidth = nextWidth;
-    applyAgentWorkspaceSidebarWidthStyle(state.element, nextWidth);
+    if (state.sidebarPane) {
+      state.sidebarPane.style.width = `${nextWidth}px`;
+    }
     state.handle.setAttribute('aria-valuenow', String(nextWidth));
   };
   const endDrag = (hovered = false): void => {
@@ -303,7 +344,14 @@ export function AgentWorkspaceSidebarDivider({ onResizingChange }: AgentWorkspac
     drag.current = null;
     if (state) {
       flushDrag(state);
+      if (state.sidebarPane) {
+        if (state.lastAppliedWidth !== null) {
+          state.sidebarPane.style.setProperty('--agent-workspace-sidebar-width', `${state.lastAppliedWidth}px`);
+        }
+        state.sidebarPane.style.width = '';
+      }
       state.element.removeAttribute('data-sidebar-resizing');
+      state.restoreContainers();
       if (state.lastAppliedWidth !== null) {
         useAgentWorkspaceStore.getState().setSidebarWidth(state.lastAppliedWidth);
       }
@@ -318,7 +366,9 @@ export function AgentWorkspaceSidebarDivider({ onResizingChange }: AgentWorkspac
     drag.current = null;
     if (state) {
       if (state.frame !== null) window.cancelAnimationFrame(state.frame);
+      if (state.sidebarPane) state.sidebarPane.style.width = '';
       state.element.removeAttribute('data-sidebar-resizing');
+      state.restoreContainers();
     }
     onResizingChange?.(false);
     document.body.style.cursor = '';
@@ -351,20 +401,31 @@ export function AgentWorkspaceSidebarDivider({ onResizingChange }: AgentWorkspac
         if (!rect.width) return;
         e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
-        element.setAttribute('data-sidebar-resizing', 'true');
+        const sidebarPane = element.querySelector<HTMLElement>('[data-slot="agent-workspace-sidebar-pane"]');
+        const workspaceFrame = element.querySelector<HTMLElement>('[data-slot="agent-workspace-layout"]');
+        const isRowFrame = (workspaceFrame?.getBoundingClientRect().width ?? 0) > AGENT_WORKSPACE_ROW_BREAKPOINT_PX;
+        const restoreContainers = freezeAgentContainersDuringDrag(element);
+        element.setAttribute('data-sidebar-resizing', isRowFrame ? 'row' : 'true');
+        const responsiveCap = rect.width <= 700
+          ? 200
+          : rect.width <= 960
+            ? 240
+            : AGENT_WORKSPACE_SIDEBAR_MAX_WIDTH;
         const maxAvailable = Math.min(
-          AGENT_WORKSPACE_SIDEBAR_MAX_WIDTH,
+          responsiveCap,
           Math.max(AGENT_WORKSPACE_SIDEBAR_MIN_WIDTH, rect.width - 360),
         );
         drag.current = {
           pointer: e.pointerId,
           element,
+          sidebarPane,
           handle: e.currentTarget,
           left: rect.left,
           maxAvailable,
           frame: null,
           pendingWidth: null,
           lastAppliedWidth: null,
+          restoreContainers,
         };
         setSeparatorState('active');
         onResizingChange?.(true);

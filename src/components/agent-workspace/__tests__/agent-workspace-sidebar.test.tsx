@@ -1923,13 +1923,17 @@ describe('AgentWorkspaceSidebar', () => {
       );
 
       const layout = document.querySelector<HTMLElement>('.agent-workspace-layout')!;
+      const sidebarPane = document.querySelector<HTMLElement>('[data-slot="agent-workspace-sidebar-pane"]')!;
       const frame = document.querySelector<HTMLElement>('[data-slot="agent-workspace-layout"]')!;
+      const terminalPane = document.querySelector<HTMLElement>('[data-slot="agent-workspace-terminal"]')!;
       const sidebarDivider = document.querySelector<HTMLElement>('[data-slot="agent-workspace-sidebar-divider"]')!;
       const splitDivider = document.querySelector<HTMLElement>('[data-slot="agent-workspace-divider"]')!;
 
-      expect(layout.style.getPropertyValue('--agent-workspace-sidebar-width')).toBe('256px');
-      expect(frame.style.getPropertyValue('--agent-workspace-split')).toBe('0.6');
-      expect(frame.style.getPropertyValue('--agent-workspace-agent-width')).toBe('60%');
+      // Width variables live on the leaf panes (never on root ancestors) so updates do not trigger subtree style recalc.
+      expect(sidebarPane.style.getPropertyValue('--agent-workspace-sidebar-width')).toBe('256px');
+      expect(terminalPane.style.getPropertyValue('--agent-workspace-split')).toBe('0.6');
+      expect(layout.style.getPropertyValue('--agent-workspace-sidebar-width')).toBe('');
+      expect(frame.style.getPropertyValue('--agent-workspace-split')).toBe('');
 
       const layoutRectSpy = vi.spyOn(layout, 'getBoundingClientRect').mockReturnValue({
         width: 1200,
@@ -1976,7 +1980,7 @@ describe('AgentWorkspaceSidebar', () => {
 
       // Drag left sidebar divider with multiple pointermove events in the same frame.
       fireEvent.pointerDown(sidebarDivider, { button: 0, pointerId: 1, clientX: 256 });
-      expect(layout).toHaveAttribute('data-sidebar-resizing', 'true');
+      expect(layout).toHaveAttribute('data-sidebar-resizing', 'row');
       fireEvent.pointerMove(sidebarDivider, { pointerId: 1, clientX: 280 });
       fireEvent.pointerMove(sidebarDivider, { pointerId: 1, clientX: 310 });
       fireEvent.pointerMove(sidebarDivider, { pointerId: 1, clientX: 340 });
@@ -1986,17 +1990,21 @@ describe('AgentWorkspaceSidebar', () => {
       expect(useAgentWorkspaceStore.getState().sidebarWidth).toBe(256);
 
       flushFrames();
-      expect(layout.style.getPropertyValue('--agent-workspace-sidebar-width')).toBe('340px');
+      expect(sidebarPane.style.width).toBe('340px');
+      expect(layout.style.getPropertyValue('--agent-workspace-sidebar-width')).toBe('');
       expect(sidebarDivider).toHaveAttribute('aria-valuenow', '340');
       expect(useAgentWorkspaceStore.getState().sidebarWidth).toBe(256);
       expect(childRenderCount).toBe(rendersBeforeDrag);
 
       fireEvent.pointerUp(sidebarDivider, { pointerId: 1, clientX: 340 });
       expect(layout).not.toHaveAttribute('data-sidebar-resizing');
+      expect(sidebarPane.style.width).toBe('');
+      expect(sidebarPane.style.getPropertyValue('--agent-workspace-sidebar-width')).toBe('340px');
       expect(useAgentWorkspaceStore.getState().sidebarWidth).toBe(340);
       expect(childRenderCount).toBe(rendersBeforeDrag);
 
       // Drag right split divider with multiple pointermove events in the same frame.
+      frameRectSpy.mockClear();
       fireEvent.pointerDown(splitDivider, { button: 0, pointerId: 2, clientX: 800 });
       expect(frame).toHaveAttribute('data-resizing', 'true');
       fireEvent.pointerMove(splitDivider, { pointerId: 2, clientX: 720 });
@@ -2006,27 +2014,30 @@ describe('AgentWorkspaceSidebar', () => {
       expect(useAgentWorkspaceStore.getState().split).toBe(0.6);
 
       flushFrames();
-      expect(frame.style.getPropertyValue('--agent-workspace-split')).toBe('0.45');
-      expect(frame.style.getPropertyValue('--agent-workspace-agent-width')).toBe('45%');
+      expect(terminalPane.style.width).toBe('549px');
+      expect(frame.style.getPropertyValue('--agent-workspace-split')).toBe('');
       expect(splitDivider).toHaveAttribute('aria-valuenow', '45');
       expect(useAgentWorkspaceStore.getState().split).toBe(0.6);
       expect(childRenderCount).toBe(rendersBeforeDrag);
 
       fireEvent.pointerUp(splitDivider, { pointerId: 2, clientX: 650 });
       expect(frame).not.toHaveAttribute('data-resizing');
+      expect(terminalPane.style.width).toBe('');
+      expect(terminalPane.style.getPropertyValue('--agent-workspace-split')).toBe('0.45');
       expect(useAgentWorkspaceStore.getState().split).toBe(0.45);
       expect(childRenderCount).toBe(rendersBeforeDrag);
 
-      // Double-click reset still updates DOM variables synchronously without re-rendering layout children.
+      // Double-click reset still updates leaf pane variables synchronously without re-rendering layout children.
       fireEvent.doubleClick(sidebarDivider);
       fireEvent.doubleClick(splitDivider);
-      expect(layout.style.getPropertyValue('--agent-workspace-sidebar-width')).toBe('256px');
-      expect(frame.style.getPropertyValue('--agent-workspace-split')).toBe('0.6');
-      expect(frame.style.getPropertyValue('--agent-workspace-agent-width')).toBe('60%');
+      expect(sidebarPane.style.getPropertyValue('--agent-workspace-sidebar-width')).toBe('256px');
+      expect(terminalPane.style.getPropertyValue('--agent-workspace-split')).toBe('0.6');
       expect(childRenderCount).toBe(rendersBeforeDrag);
 
       const cssText = readFileSync('src/components/agent-workspace/agent-workspace.css', 'utf8');
       expect(cssText).toContain(".agent-workspace-layout[data-sidebar-resizing] .agent-workspace-sidebar-pane");
+      expect(cssText).toContain(".agent-workspace-layout[data-sidebar-resizing='row'] .agent-workspace-frame");
+      expect(cssText).toContain("@property --agent-workspace-split");
       expect(cssText).toContain('pointer-events: none;');
     } finally {
       rafSpy.mockRestore();

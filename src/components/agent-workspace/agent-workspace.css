@@ -1,3 +1,15 @@
+@property --agent-workspace-split {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0.6;
+}
+
+@property --agent-workspace-file-explorer-width {
+  syntax: '<length-percentage>';
+  inherits: false;
+  initial-value: 224px;
+}
+
 .agent-workspace-layout { container-type: inline-size; }
 .agent-workspace-frame {
   container-type: inline-size;
@@ -41,14 +53,15 @@
 }
 
 /* Smooth pane open / close transitions aligned with AiPanelShell */
-.agent-workspace-sidebar-pane,
-.agent-workspace-sidebar-inner {
-  --agent-workspace-sidebar-resolved-width: var(--agent-workspace-sidebar-width, 256px);
-}
 .agent-workspace-sidebar-pane {
+  --agent-workspace-sidebar-resolved-width: var(--agent-workspace-sidebar-width, 256px);
   width: var(--agent-workspace-sidebar-resolved-width);
 }
 .agent-workspace-sidebar-inner {
+  width: 100%;
+  min-width: 0;
+}
+.agent-workspace-sidebar-pane[data-pane-transition] > .agent-workspace-sidebar-inner {
   width: var(--agent-workspace-sidebar-resolved-width);
   min-width: var(--agent-workspace-sidebar-resolved-width);
 }
@@ -214,6 +227,15 @@
 .agent-workspace-frame[data-resizing] > [data-slot='agent-workspace-terminal'],
 [data-slot='agent-workspace-file-preview-panel'][data-file-explorer-resizing] > :not([data-slot='agent-workspace-file-explorer-divider']) {
   pointer-events: none;
+}
+.agent-workspace-layout[data-sidebar-resizing='row'] .agent-workspace-frame {
+  container-type: normal;
+}
+.agent-workspace-layout[data-sidebar-resizing='row'] .agent-workspace-frame[data-agent-workspace] > [data-slot='agent-workspace-terminal'] [data-terminal-tab-bar] .session-tab-slot:first-child > .session-tab {
+  border-left-color: transparent;
+}
+.agent-workspace-layout [data-slot='ai-workspace-root'][data-drag-freeze-container] {
+  container-type: normal;
 }
 
 /* Hover / focus-within / menu-open action disclosure across the group (including child sessions) */
@@ -422,14 +444,12 @@
   }
 }
 @container (max-width: 960px) {
-  .agent-workspace-sidebar-pane,
-  .agent-workspace-sidebar-inner {
+  .agent-workspace-sidebar-pane {
     --agent-workspace-sidebar-resolved-width: min(var(--agent-workspace-sidebar-width, 256px), 240px);
   }
 }
 @container (max-width: 700px) {
-  .agent-workspace-sidebar-pane,
-  .agent-workspace-sidebar-inner {
+  .agent-workspace-sidebar-pane {
     --agent-workspace-sidebar-resolved-width: min(var(--agent-workspace-sidebar-width, 256px), 200px);
   }
 }
