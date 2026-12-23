@@ -18,7 +18,7 @@ import { useAiDraftStore } from '@/stores/aiDraftStore';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useLlmRoutesStore } from '@/stores/llmRoutesStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useTerminalStore } from '@/stores/terminalStore';
@@ -2128,17 +2128,17 @@ describe('AiWorkspaceController', () => {
 
   it('defaults Focus terminal sessions to Direct, allows switching to Visible command, and falls back smoothly when unavailable', async () => {
     connectedTerminal();
-    const previousFocus = useFocusStore.getState();
+    const previousFocus = useAgentWorkspaceStore.getState();
     const previousDrafts = useAiDraftStore.getState().drafts;
-    useFocusStore.setState({ targetSessionId: 'terminal-1', conversationSessionId: null });
+    useAgentWorkspaceStore.setState({ targetSessionId: 'terminal-1', conversationSessionId: null });
     const agent = adapter({
       submit: vi.fn(async (_sessionId, input) => ({
-        sessionId: 'focus-agent-direct',
+        sessionId: 'agent-workspace-agent-direct',
         clientOperationId: input.clientOperationId,
         mode: input.mode,
       })),
     });
-    const { unmount } = render(<AiWorkspaceController scope="terminal" focusMode adapter={agent} />);
+    const { unmount } = render(<AiWorkspaceController scope="terminal" agentWorkspaceMode adapter={agent} />);
     const editor = screen.getByRole('textbox');
     const send = screen.getByRole('button', { name: t('ai.send') });
     const draft = 'Show the current directory';
@@ -2157,7 +2157,7 @@ describe('AiWorkspaceController', () => {
         ...integration, integrationStateRevision: 1, state: 'unavailable', promptReady: false,
       }));
       expect(send).toBeEnabled();
-      expect(screen.queryByText(t('focus.terminalCommandsUnavailable'))).not.toBeInTheDocument();
+      expect(screen.queryByText(t('agentWorkspace.terminalCommandsUnavailable'))).not.toBeInTheDocument();
 
       // Restore ready integration, switch explicitly to Visible command, then mark unavailable:
       // an unsent draft automatically falls back to Direct instead of blocking Focus.
@@ -2178,15 +2178,15 @@ describe('AiWorkspaceController', () => {
       expect(editor).toHaveTextContent(draft);
     } finally {
       unmount();
-      useFocusStore.setState(previousFocus);
+      useAgentWorkspaceStore.setState(previousFocus);
       useAiDraftStore.setState({ drafts: previousDrafts });
     }
   });
 
   it('offers Switch to Direct for an active boundTerminal Focus session when terminal integration becomes unavailable', async () => {
     connectedTerminal();
-    const previousFocus = useFocusStore.getState();
-    const base = runningAgentView('focus-agent-bound', 'terminal-1');
+    const previousFocus = useAgentWorkspaceStore.getState();
+    const base = runningAgentView('agent-workspace-agent-bound', 'terminal-1');
     const boundIdle: AiSessionView = {
       ...base,
       status: 'idle',
@@ -2206,13 +2206,13 @@ describe('AiWorkspaceController', () => {
       open: vi.fn(async () => boundIdle),
       setExecutionSurface,
     });
-    useFocusStore.setState({
+    useAgentWorkspaceStore.setState({
       enabled: true,
       activeLane: 'terminal',
       targetSessionId: 'terminal-1',
-      conversationSessionId: 'focus-agent-bound',
+      conversationSessionId: 'agent-workspace-agent-bound',
     });
-    const { unmount } = render(<AiWorkspaceController scope="terminal" focusMode active adapter={agent} />);
+    const { unmount } = render(<AiWorkspaceController scope="terminal" agentWorkspaceMode active adapter={agent} />);
     const user = userEvent.setup();
 
     try {
@@ -2230,11 +2230,11 @@ describe('AiWorkspaceController', () => {
       expect(screen.getByText(t('agent.executionSurface.v1.unavailableDescription'))).toBeVisible();
       await user.click(screen.getByRole('button', { name: t('agent.executionSurface.v1.switchDirect') }));
       await waitFor(() => {
-        expect(setExecutionSurface).toHaveBeenCalledWith('focus-agent-bound', 'direct');
+        expect(setExecutionSurface).toHaveBeenCalledWith('agent-workspace-agent-bound', 'direct');
       });
     } finally {
       unmount();
-      useFocusStore.setState(previousFocus);
+      useAgentWorkspaceStore.setState(previousFocus);
     }
   });
 
@@ -4133,15 +4133,15 @@ describe('Queue mutation controller', () => {
 
     try {
       useTerminalStore.setState({ sessions: [], activeSessionId: null });
-      useFocusStore.setState({
+      useAgentWorkspaceStore.setState({
         enabled: true,
         hasOpened: true,
         activeLane: 'terminal',
         hasExplicitLane: true,
         targetSessionId: null,
-        conversationSessionId: 'focus-agent-local-old',
+        conversationSessionId: 'agent-workspace-agent-local-old',
       });
-      const base = runningAgentView('focus-agent-local-old', 'term-local-old');
+      const base = runningAgentView('agent-workspace-agent-local-old', 'term-local-old');
       const localHistory: AiSessionView = {
         ...base,
         status: 'idle',
@@ -4179,7 +4179,7 @@ describe('Queue mutation controller', () => {
       const rendered = render(
         <AiWorkspaceController
           scope="terminal"
-          focusMode
+          agentWorkspaceMode
           active
           adapter={agent}
           onSidebarBridge={(bridge) => { sidebarBridge = bridge; }}
@@ -4199,7 +4199,7 @@ describe('Queue mutation controller', () => {
       expect(openLocal).toHaveBeenCalledTimes(1);
 
       await waitFor(() => {
-        expect(useFocusStore.getState().targetSessionId).toBe('term-local-new');
+        expect(useAgentWorkspaceStore.getState().targetSessionId).toBe('term-local-new');
         expect(screen.getByTestId('ai-workspace-composer')).toBeVisible();
       });
       expect(screen.queryByRole('button', { name: t('ai.workspace.sessions.actionOpenLocalTerminal') })).toBeNull();
@@ -4229,15 +4229,15 @@ describe('Queue mutation controller', () => {
     try {
       useProfileStore.setState({ profiles: [savedProfile] });
       useTerminalStore.setState({ sessions: [], activeSessionId: null });
-      useFocusStore.setState({
+      useAgentWorkspaceStore.setState({
         enabled: true,
         hasOpened: true,
         activeLane: 'terminal',
         hasExplicitLane: true,
         targetSessionId: null,
-        conversationSessionId: 'focus-agent-remote-old',
+        conversationSessionId: 'agent-workspace-agent-remote-old',
       });
-      const base = runningAgentView('focus-agent-remote-old', 'term-remote-old');
+      const base = runningAgentView('agent-workspace-agent-remote-old', 'term-remote-old');
       const remoteHistory: AiSessionView = {
         ...base,
         status: 'idle',
@@ -4279,7 +4279,7 @@ describe('Queue mutation controller', () => {
       const rendered = render(
         <AiWorkspaceController
           scope="terminal"
-          focusMode
+          agentWorkspaceMode
           active
           adapter={agent}
           onSidebarBridge={(bridge) => { sidebarBridge = bridge; }}
@@ -4318,7 +4318,7 @@ describe('Queue mutation controller', () => {
       });
       await user.click(switchButton);
       await waitFor(() => {
-        expect(useFocusStore.getState().targetSessionId).toBe('term-remote-live');
+        expect(useAgentWorkspaceStore.getState().targetSessionId).toBe('term-remote-live');
         expect(screen.getByTestId('ai-workspace-composer')).toBeVisible();
       });
     } finally {

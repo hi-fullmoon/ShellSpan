@@ -625,14 +625,14 @@ export const TurnReviewFileSection = memo(function TurnReviewFileSection({
             className="mr-1 shrink-0 text-muted-foreground hover:text-foreground"
             data-turn-changes-action="preview"
             data-testid="turn-changes-file-preview"
-            aria-label={t('focus.filePreview.openPreview')}
+            aria-label={t('agentWorkspace.filePreview.openPreview')}
             onClick={() => onPreviewFile(file.path)}
           />
         )}
       >
         <FileTextIcon aria-hidden="true" className="size-3.5" />
       </TooltipTrigger>
-      <TooltipContent>{t('focus.filePreview.openPreview')}</TooltipContent>
+      <TooltipContent>{t('agentWorkspace.filePreview.openPreview')}</TooltipContent>
     </Tooltip>
   ) : null;
 

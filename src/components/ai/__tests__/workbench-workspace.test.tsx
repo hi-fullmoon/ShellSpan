@@ -22,7 +22,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useAgentPermissionStore } from '@/stores/agentPermissionStore';
 import { useAiDraftStore } from '@/stores/aiDraftStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { useWorkbenchWorkspaceStore } from '@/stores/workbenchWorkspaceStore';
@@ -68,10 +68,10 @@ function createMockAdapter(overrides?: Partial<AiSessionAdapter<'agent'>>): AiSe
 
 describe('Workbench local workspace mode (M1)', () => {
   beforeEach(async () => {
-    useAppStore.setState({ locale: 'en-US', showFocusMode: true });
+    useAppStore.setState({ locale: 'en-US', showAgentWorkspace: true });
     await initI18n('en-US');
     useTerminalStore.setState({ sessions: [], activeSessionId: null });
-    useFocusStore.setState({
+    useAgentWorkspaceStore.setState({
       enabled: false,
       hasOpened: false,
       activeLane: 'project',
@@ -214,11 +214,11 @@ describe('Workbench local workspace mode (M1)', () => {
     expect(document.querySelector('[data-slot="workbench-ask-mode-trigger"]')).toBeNull();
     expect(await screen.findByRole('button', { name: t('ai.workbench.quickActions.sshTroubleshoot') })).toBeVisible();
 
-    const openFocusButton = document.querySelector('[data-slot="ai-open-focus-workspace"]') as HTMLButtonElement;
+    const openFocusButton = document.querySelector('[data-slot="ai-open-agent-workspace"]') as HTMLButtonElement;
     expect(openFocusButton).not.toBeNull();
     await user.click(openFocusButton);
-    expect(useFocusStore.getState().enabled).toBe(true);
-    expect(useFocusStore.getState().activeLane).toBe('project');
+    expect(useAgentWorkspaceStore.getState().enabled).toBe(true);
+    expect(useAgentWorkspaceStore.getState().activeLane).toBe('project');
   });
 
   it('upgrades Focus Project workspace to full local Agent mode when a local folder is mounted and submits focus-project localRoot', async () => {
@@ -227,7 +227,7 @@ describe('Workbench local workspace mode (M1)', () => {
 
     render(
       <TooltipProvider>
-        <AiWorkspaceController scope="workbench" focusMode adapter={adapter} />
+        <AiWorkspaceController scope="workbench" agentWorkspaceMode adapter={adapter} />
       </TooltipProvider>,
     );
 
@@ -244,7 +244,7 @@ describe('Workbench local workspace mode (M1)', () => {
     await waitFor(() => expect(adapter.submit).toHaveBeenCalledWith(null, expect.objectContaining({
       create: expect.objectContaining({
         request: expect.objectContaining({
-          sessionId: expect.stringMatching(/^focus-project-/u),
+          sessionId: expect.stringMatching(/^agent-workspace-project-/u),
           target: expect.objectContaining({
             kind: 'local',
             targetId: 'workbench-ai',
@@ -267,7 +267,7 @@ describe('Workbench local workspace mode (M1)', () => {
 
     render(
       <TooltipProvider>
-        <AiWorkspaceController scope="workbench" focusMode adapter={adapter} />
+        <AiWorkspaceController scope="workbench" agentWorkspaceMode adapter={adapter} />
       </TooltipProvider>,
     );
 
@@ -478,7 +478,7 @@ describe('Workbench local workspace mode (M1)', () => {
 
     render(
       <TooltipProvider>
-        <AiWorkspaceController scope="workbench" focusMode adapter={adapter} />
+        <AiWorkspaceController scope="workbench" agentWorkspaceMode adapter={adapter} />
       </TooltipProvider>,
     );
 
@@ -528,7 +528,7 @@ describe('Workbench local workspace mode (M1)', () => {
 
     render(
       <TooltipProvider>
-        <AiWorkspaceController scope="workbench" focusMode adapter={adapter} />
+        <AiWorkspaceController scope="workbench" agentWorkspaceMode adapter={adapter} />
       </TooltipProvider>,
     );
 
@@ -681,7 +681,7 @@ describe('Workbench local workspace mode (M1)', () => {
 
     render(
       <TooltipProvider>
-        <AiWorkspaceController scope="workbench" focusMode adapter={adapter} />
+        <AiWorkspaceController scope="workbench" agentWorkspaceMode adapter={adapter} />
       </TooltipProvider>,
     );
 
@@ -694,7 +694,7 @@ describe('Workbench local workspace mode (M1)', () => {
 
     await user.click(permissionTrigger);
     await user.click(await screen.findByRole('menuitemradio', { name: new RegExp(t('agent.permission.composer.fullAccess'), 'u') }));
-    expect(await screen.findByText(`${t('ai.workbench.workspaceTitle')} (${t('focus.sidebar.general')})`)).toBeVisible();
+    expect(await screen.findByText(`${t('ai.workbench.workspaceTitle')} (${t('agentWorkspace.sidebar.general')})`)).toBeVisible();
     await user.click(screen.getByRole('button', { name: t('agent.permission.fullAccessConfirm') }));
     await waitFor(() => {
       expect(document.querySelector('[data-permission-mode="fullAccess"]')).not.toBeNull();
@@ -707,12 +707,12 @@ describe('Workbench local workspace mode (M1)', () => {
     await waitFor(() => expect(adapter.submit).toHaveBeenCalledWith(null, expect.objectContaining({
       create: expect.objectContaining({
         request: expect.objectContaining({
-          sessionId: expect.stringMatching(/^focus-project-/u),
+          sessionId: expect.stringMatching(/^agent-workspace-project-/u),
           target: expect.objectContaining({
             kind: 'local',
             targetId: 'workbench-ai',
             sessionId: 'workbench-ai',
-            label: t('focus.sidebar.general'),
+            label: t('agentWorkspace.sidebar.general'),
           }),
           permissionMode: 'operator',
           executionSurface: 'direct',
@@ -726,8 +726,8 @@ describe('Workbench local workspace mode (M1)', () => {
   });
 
   it('keeps legacy ask-only focus-project sessions truthfully in ask mode when reopened', async () => {
-    const legacySessionId = 'focus-project-legacy-ask';
-    useFocusStore.setState({ conversationSessionId: legacySessionId });
+    const legacySessionId = 'agent-workspace-project-legacy-ask';
+    useAgentWorkspaceStore.setState({ conversationSessionId: legacySessionId });
     const adapter = createMockAdapter({
       list: vi.fn(async () => ({
         sessions: [{
@@ -738,7 +738,7 @@ describe('Workbench local workspace mode (M1)', () => {
           status: 'idle' as const,
           scopeKey: 'workbench-ai',
           targetId: 'workbench-ai',
-          targetLabel: t('focus.sidebar.general'),
+          targetLabel: t('agentWorkspace.sidebar.general'),
           archived: false,
         }],
       })),
@@ -751,7 +751,7 @@ describe('Workbench local workspace mode (M1)', () => {
           status: 'idle' as const,
           scopeKey: 'workbench-ai',
           targetId: 'workbench-ai',
-          targetLabel: t('focus.sidebar.general'),
+          targetLabel: t('agentWorkspace.sidebar.general'),
           archived: false,
         },
         snapshot: {
@@ -766,7 +766,7 @@ describe('Workbench local workspace mode (M1)', () => {
                 kind: 'local' as const,
                 targetId: 'workbench-ai',
                 sessionId: 'workbench-ai',
-                label: t('focus.sidebar.general'),
+                label: t('agentWorkspace.sidebar.general'),
               },
               permissionMode: 'requestApproval' as const,
               executionSurface: 'direct' as const,
@@ -819,7 +819,7 @@ describe('Workbench local workspace mode (M1)', () => {
 
     render(
       <TooltipProvider>
-        <AiWorkspaceController scope="workbench" focusMode adapter={adapter} />
+        <AiWorkspaceController scope="workbench" agentWorkspaceMode adapter={adapter} />
       </TooltipProvider>,
     );
 
@@ -830,16 +830,16 @@ describe('Workbench local workspace mode (M1)', () => {
   });
 
   it('consumes terminal Send-to-AI insertions while Focus Mode is in the project lane', async () => {
-    useFocusStore.setState({ enabled: true, hasOpened: true, activeLane: 'project', terminalOpen: true });
+    useAgentWorkspaceStore.setState({ enabled: true, hasOpened: true, activeLane: 'project', terminalOpen: true });
     const adapter = createMockAdapter();
 
     render(
       <TooltipProvider>
-        <AiWorkspaceController scope="workbench" focusMode active adapter={adapter} />
+        <AiWorkspaceController scope="workbench" agentWorkspaceMode active adapter={adapter} />
       </TooltipProvider>,
     );
 
-    useAiDraftStore.getState().insertTerminalText('focus-project', 'From prod-1:\nERROR 502 Bad Gateway');
+    useAiDraftStore.getState().insertTerminalText('agent-workspace-project', 'From prod-1:\nERROR 502 Bad Gateway');
 
     await waitFor(() => {
       const editor = document.querySelector<HTMLElement>('[data-composer-editor]');

@@ -122,14 +122,14 @@ describe('terminal busy feedback', () => {
   });
 
   it('hides resolved rejections and shows subsequent rejections without a switch action in Focus', () => {
-    const { rerender } = render(<AgentTerminalBusyNotice disabled={false} focusMode />);
-    rerender(<AgentTerminalBusyNotice disabled={false} focusMode blockedAttempt="attempt-1" />);
-    expect(screen.getByRole('status')).toHaveTextContent(t('focus.terminalBusy'));
+    const { rerender } = render(<AgentTerminalBusyNotice disabled={false} agentWorkspaceMode />);
+    rerender(<AgentTerminalBusyNotice disabled={false} agentWorkspaceMode blockedAttempt="attempt-1" />);
+    expect(screen.getByRole('status')).toHaveTextContent(t('agentWorkspace.terminalBusy'));
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
-    rerender(<AgentTerminalBusyNotice disabled={false} focusMode blockedAttempt={null} />);
+    rerender(<AgentTerminalBusyNotice disabled={false} agentWorkspaceMode blockedAttempt={null} />);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
-    rerender(<AgentTerminalBusyNotice disabled={false} focusMode blockedAttempt="attempt-2" />);
-    expect(screen.getByRole('status')).toHaveTextContent(t('focus.terminalBusy'));
+    rerender(<AgentTerminalBusyNotice disabled={false} agentWorkspaceMode blockedAttempt="attempt-2" />);
+    expect(screen.getByRole('status')).toHaveTextContent(t('agentWorkspace.terminalBusy'));
   });
 
   it('keeps the first new-session rejection visible and resets when navigating to another conversation', async () => {
@@ -172,13 +172,13 @@ describe('terminal busy feedback', () => {
   }, 20_000);
 
   it('points Focus users to the Terminal Agent panel when setup times out or commands are unavailable', async () => {
-    const { rerender } = render(<AgentTerminalBusyNotice disabled={false} focusMode state="initializing" />);
+    const { rerender } = render(<AgentTerminalBusyNotice disabled={false} agentWorkspaceMode state="initializing" />);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     await elapse(15_100);
-    expect(screen.getByRole('status')).toHaveTextContent(t('focus.terminalInitializationTimeout'));
+    expect(screen.getByRole('status')).toHaveTextContent(t('agentWorkspace.terminalInitializationTimeout'));
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
-    rerender(<AgentTerminalBusyNotice disabled={false} focusMode state="unavailable" />);
-    expect(screen.getByRole('status')).toHaveTextContent(t('focus.terminalCommandsUnavailable'));
+    rerender(<AgentTerminalBusyNotice disabled={false} agentWorkspaceMode state="unavailable" />);
+    expect(screen.getByRole('status')).toHaveTextContent(t('agentWorkspace.terminalCommandsUnavailable'));
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   }, 20_000);
 

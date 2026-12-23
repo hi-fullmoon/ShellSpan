@@ -13,12 +13,12 @@ import { canContinueOnReconnectedTerminal, isDirectReconnectedTerminal } from '@
 import { canContinueHistoricalConversation } from '@/lib/ai/historical-continuation';
 import { terminalLoginLabel, terminalLoginScopeKey } from '@/lib/ai/terminal-login-scope';
 import { useResolvedModel } from '@/lib/ai/provider-contract';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
-import { FocusNoTarget } from '@/components/focus/focus-no-target';
-import { FocusControls } from '@/components/focus/focus-controls';
-import type { AiFocusChangesBridge } from '@/components/focus/focus-changes-panel';
+import { AgentWorkspaceNoTarget } from '@/components/agent-workspace/agent-workspace-no-target';
+import { AgentWorkspaceControls } from '@/components/agent-workspace/agent-workspace-controls';
+import type { AiAgentWorkspaceChangesBridge } from '@/components/agent-workspace/agent-workspace-changes-panel';
 import { summarizeSessionFileChanges } from './ai-turn-changes-summary';
 import { useAppStore } from '@/stores/appStore';
 import { useLlmRoutesStore } from '@/stores/llmRoutesStore';
@@ -85,18 +85,18 @@ export interface AiSidebarBridge {
 
 export interface AiWorkspaceControllerProps {
   readonly active?: boolean;
-  readonly focusMode?: boolean;
+  readonly agentWorkspaceMode?: boolean;
   readonly scope: Extract<AppSection, 'terminal' | 'workbench'>;
   readonly adapter?: AiSessionControllerAdapter;
   readonly onSidebarBridge?: (bridge: AiSidebarBridge) => void;
-  readonly onChangesBridge?: (bridge: AiFocusChangesBridge) => void;
+  readonly onChangesBridge?: (bridge: AiAgentWorkspaceChangesBridge) => void;
   readonly onClose?: () => void;
 }
 
 export function AiWorkspaceController({
   scope,
   active = true,
-  focusMode = false,
+  agentWorkspaceMode = false,
   adapter,
   onSidebarBridge,
   onChangesBridge,
@@ -104,25 +104,25 @@ export function AiWorkspaceController({
 }: AiWorkspaceControllerProps): React.ReactNode {
   const { t } = useI18n();
   const { error: showError } = useToast();
-  const projectFocusMode = scope === 'workbench' && focusMode;
-  const terminalFocusMode = scope === 'terminal' && focusMode;
-  const showFocusMode = useAppStore((state) => state.showFocusMode);
-  const controller = useAiSessionController({ scope, active, adapter, focusMode });
+  const projectAgentWorkspaceMode = scope === 'workbench' && agentWorkspaceMode;
+  const terminalAgentWorkspaceMode = scope === 'terminal' && agentWorkspaceMode;
+  const showAgentWorkspace = useAppStore((state) => state.showAgentWorkspace);
+  const controller = useAiSessionController({ scope, active, adapter, agentWorkspaceMode });
   const sandboxEnabled = useAiSettingsStore((state) => state.agentSandboxEnabled);
   const workbenchSelectedRoot = useWorkbenchWorkspaceStore((state) => (
-    projectFocusMode ? state.selectedRoot : null
+    projectAgentWorkspaceMode ? state.selectedRoot : null
   ));
   const customGeneralGroupName = useWorkbenchWorkspaceStore((state) => (
-    projectFocusMode ? state.generalGroupName : null
+    projectAgentWorkspaceMode ? state.generalGroupName : null
   ));
-  const generalGroupLabel = customGeneralGroupName ?? t('focus.sidebar.general');
+  const generalGroupLabel = customGeneralGroupName ?? t('agentWorkspace.sidebar.general');
   const displayedSessionId = active ? (controller.view?.summary.id ?? null) : null;
   useLayoutEffect(() => {
     if (!active) return;
-    const activeScope = focusMode ? 'focus' : scope;
+    const activeScope = agentWorkspaceMode ? 'agentWorkspace' : scope;
     useAiPanelStore.getState().setActiveSession(activeScope, displayedSessionId);
     if (scope === 'terminal') {
-      const workspace = focusMode ? 'focus' : 'terminal';
+      const workspace = agentWorkspaceMode ? 'agentWorkspace' : 'terminal';
       useTerminalTaskNavigation.getState().setDisplayedSession(workspace, displayedSessionId);
     }
     return () => {
@@ -130,13 +130,13 @@ export function AiWorkspaceController({
         useAiPanelStore.getState().setActiveSession(activeScope, null);
       }
       if (scope === 'terminal') {
-        const workspace = focusMode ? 'focus' : 'terminal';
+        const workspace = agentWorkspaceMode ? 'agentWorkspace' : 'terminal';
         if (useTerminalTaskNavigation.getState().displayedSessionByWorkspace[workspace] === displayedSessionId) {
           useTerminalTaskNavigation.getState().setDisplayedSession(workspace, null);
         }
       }
     };
-  }, [active, scope, focusMode, displayedSessionId]);
+  }, [active, scope, agentWorkspaceMode, displayedSessionId]);
   const sidebarActionsRef = useRef({
     openSession: controller.openSession,
     newSession: controller.newSession,
@@ -187,29 +187,29 @@ export function AiWorkspaceController({
   const pendingNewSessionScope = useAiPanelStore((state) => state.pendingNewSessionScope);
   useEffect(() => {
     if (!active) return;
-    const myScope = focusMode ? 'focus' : scope;
+    const myScope = agentWorkspaceMode ? 'agentWorkspace' : scope;
     if (pendingNewSessionScope === myScope) {
       useAiPanelStore.getState().consumePendingNewSession(myScope);
-      if (focusMode && useFocusStore.getState().rightPaneMaximized) {
-        useFocusStore.getState().setRightPaneMaximized(false);
+      if (agentWorkspaceMode && useAgentWorkspaceStore.getState().rightPaneMaximized) {
+        useAgentWorkspaceStore.getState().setRightPaneMaximized(false);
       }
       controller.newSession();
     }
-  }, [active, controller.newSession, focusMode, pendingNewSessionScope, scope]);
+  }, [active, controller.newSession, agentWorkspaceMode, pendingNewSessionScope, scope]);
   useEffect(() => {
     if (!active) return;
-    const myScope = focusMode ? 'focus' : scope;
+    const myScope = agentWorkspaceMode ? 'agentWorkspace' : scope;
     const handleNewSession = (event: Event): void => {
       const targetScope = (event as CustomEvent<{ scope?: string }>).detail?.scope;
       if (targetScope && targetScope !== myScope) return;
-      if (focusMode && useFocusStore.getState().rightPaneMaximized) {
-        useFocusStore.getState().setRightPaneMaximized(false);
+      if (agentWorkspaceMode && useAgentWorkspaceStore.getState().rightPaneMaximized) {
+        useAgentWorkspaceStore.getState().setRightPaneMaximized(false);
       }
       controller.newSession();
     };
     document.addEventListener('shellspan:new-ai-session', handleNewSession);
     return () => document.removeEventListener('shellspan:new-ai-session', handleNewSession);
-  }, [active, controller.newSession, focusMode, scope]);
+  }, [active, controller.newSession, agentWorkspaceMode, scope]);
   const modelResolution = useResolvedModel(controller.selectedProvider);
   const sessionModel = controller.view?.snapshot.value.header.modelSelection;
   // Display the current route capacity even when its revision has changed and
@@ -220,15 +220,15 @@ export function AiWorkspaceController({
   const activeModel = routeModel ?? (modelResolution.status === 'ready' ? modelResolution.model : undefined);
   const { connect, openLocal } = useConnectSession();
   const reconnectSession = useReconnectSession();
-  const focusTargetId = useFocusStore(state => state.targetSessionId);
-  const focusTerminalOpen = useFocusStore(state => state.terminalOpen);
-  const focusSidebarOpen = useFocusStore(state => state.sidebarOpen);
+  const agentWorkspaceTargetId = useAgentWorkspaceStore(state => state.targetSessionId);
+  const agentWorkspaceTerminalOpen = useAgentWorkspaceStore(state => state.terminalOpen);
+  const agentWorkspaceSidebarOpen = useAgentWorkspaceStore(state => state.sidebarOpen);
   const terminalSessions = useTerminalStore((state) => state.sessions);
   const activeTerminalId = useTerminalStore((state) => (
     scope !== 'terminal'
       ? null
-      : focusMode
-        ? focusTargetId
+      : agentWorkspaceMode
+        ? agentWorkspaceTargetId
         : state.workspace === 'terminal'
           ? state.activeSessionId
           : (state.workspaceViews.terminal?.activeSessionId ?? null)
@@ -250,7 +250,7 @@ export function AiWorkspaceController({
   );
   const remoteHostSecurity = useRemoteHostSecurity(remoteProfile, { profiles });
   const activeTerminalTargetIds = useMemo(() => {
-    if (scope !== 'terminal' || focusMode) return undefined;
+    if (scope !== 'terminal' || agentWorkspaceMode) return undefined;
     if (!activeTerminal) return [];
     const ids = new Set<string>([`terminal-${activeTerminal.sessionId}`]);
     if (activeTerminal.replacesSessionId) ids.add(`terminal-${activeTerminal.replacesSessionId}`);
@@ -258,7 +258,7 @@ export function AiWorkspaceController({
       ids.add(`terminal-${previous}`);
     }
     return [...ids];
-  }, [activeTerminal, focusMode, scope]);
+  }, [activeTerminal, agentWorkspaceMode, scope]);
   const activeTerminalStatus = activeTerminal?.status;
   const activeTerminalIntegrationReason = activeTerminalStatus === 'connected'
     ? activeTerminal?.integrationReason
@@ -551,14 +551,14 @@ export function AiWorkspaceController({
 
   useEffect(() => {
     const pending = pendingReopenHistoricalSummaryRef.current;
-    if (!pending || focusMode || activeTerminalId !== pending.terminalId) return;
+    if (!pending || agentWorkspaceMode || activeTerminalId !== pending.terminalId) return;
     pendingReopenHistoricalSummaryRef.current = null;
     controller.openSession(pending.summary);
-  }, [activeTerminalId, controller.openSession, focusMode]);
+  }, [activeTerminalId, controller.openSession, agentWorkspaceMode]);
 
   useEffect(() => {
     if (!pendingHistoricalRecovery) return;
-    if (focusMode && activeSessionId !== pendingHistoricalRecovery.sessionId) {
+    if (agentWorkspaceMode && activeSessionId !== pendingHistoricalRecovery.sessionId) {
       setPendingHistoricalRecovery(null);
       return;
     }
@@ -581,8 +581,8 @@ export function AiWorkspaceController({
       if (candidate.status === 'connected') {
         const targetSummary = pendingHistoricalRecovery.summary;
         setPendingHistoricalRecovery(null);
-        if (focusMode) {
-          useFocusStore.getState().alignTargetForSession(candidate.sessionId);
+        if (agentWorkspaceMode) {
+          useAgentWorkspaceStore.getState().alignTargetForSession(candidate.sessionId);
         } else if (activeTerminalId === candidate.sessionId) {
           controller.openSession(targetSummary);
         } else {
@@ -602,7 +602,7 @@ export function AiWorkspaceController({
     if (pendingHistoricalRecovery.settled) {
       setPendingHistoricalRecovery(null);
     }
-  }, [activeSessionId, activeTerminalId, controller.openSession, focusMode, pendingHistoricalRecovery, terminalSessions]);
+  }, [activeSessionId, activeTerminalId, controller.openSession, agentWorkspaceMode, pendingHistoricalRecovery, terminalSessions]);
 
   const isOfflineHistoricalReadOnly = Boolean(
     scope === 'terminal'
@@ -664,8 +664,8 @@ export function AiWorkspaceController({
         ),
         actionLabel: t('ai.workspace.sessions.actionSwitchTerminal'),
         onAction: () => {
-          if (focusMode) {
-            useFocusStore.getState().alignTargetForSession(matchedLiveHistoricalTerminal.sessionId);
+          if (agentWorkspaceMode) {
+            useAgentWorkspaceStore.getState().alignTargetForSession(matchedLiveHistoricalTerminal.sessionId);
           } else {
             pendingReopenHistoricalSummaryRef.current = {
               terminalId: matchedLiveHistoricalTerminal.sessionId,
@@ -770,7 +770,7 @@ export function AiWorkspaceController({
   }, [
     connect,
     controller.view,
-    focusMode,
+    agentWorkspaceMode,
     historicalSessionTarget,
     isOfflineHistoricalReadOnly,
     matchedHistoricalProfile,
@@ -806,24 +806,24 @@ export function AiWorkspaceController({
       || name.startsWith('app_')
     )),
   );
-  const sessionFrozenWorkbenchRoot = projectFocusMode
+  const sessionFrozenWorkbenchRoot = projectAgentWorkspaceMode
     ? (session?.header.target?.localSandboxRequired
       ? (session.header.target.sourceRoot ?? null)
       : (session?.header.target?.localRoot ?? session?.header.target?.cwd ?? null))
     : null;
-  const effectiveWorkbenchRoot = projectFocusMode
+  const effectiveWorkbenchRoot = projectAgentWorkspaceMode
     ? (session ? sessionFrozenWorkbenchRoot : workbenchSelectedRoot)
     : null;
   const workbenchFolderName = effectiveWorkbenchRoot
     ? workbenchWorkspaceFolderName(effectiveWorkbenchRoot)
     : null;
-  const workbenchAgentActive = projectFocusMode && !sessionIsLegacyAskWorkbench;
-  const workbenchTargets = useWorkbenchTargetReferences(projectFocusMode);
+  const workbenchAgentActive = projectAgentWorkspaceMode && !sessionIsLegacyAskWorkbench;
+  const workbenchTargets = useWorkbenchTargetReferences(projectAgentWorkspaceMode);
   const [selectedWorkbenchTargets, setSelectedWorkbenchTargets] = useState<readonly WorkbenchTargetReference[]>([]);
   const pickingWorkbenchFolderRef = useRef(false);
   useEffect(() => {
     setSelectedWorkbenchTargets([]);
-  }, [activeSessionId, controller.submissionContext, projectFocusMode]);
+  }, [activeSessionId, controller.submissionContext, projectAgentWorkspaceMode]);
   const handleSelectWorkbenchTarget = useCallback((target: WorkbenchTargetReference) => {
     const key = workbenchTargetKey(target);
     setSelectedWorkbenchTargets((current) => [
@@ -832,7 +832,7 @@ export function AiWorkspaceController({
     ]);
   }, []);
   const handleMountWorkbenchFolder = useCallback(() => {
-    if (!projectFocusMode || !isTauriRuntime() || pickingWorkbenchFolderRef.current) return;
+    if (!projectAgentWorkspaceMode || !isTauriRuntime() || pickingWorkbenchFolderRef.current) return;
     if (agentTurnActive || controller.settingsBusy) return;
     pickingWorkbenchFolderRef.current = true;
     const startNewSession = Boolean(session && !sessionFrozenWorkbenchRoot);
@@ -849,9 +849,9 @@ export function AiWorkspaceController({
       .finally(() => {
         pickingWorkbenchFolderRef.current = false;
       });
-  }, [agentTurnActive, controller.newSession, controller.settingsBusy, projectFocusMode, session, sessionFrozenWorkbenchRoot, showError, t]);
+  }, [agentTurnActive, controller.newSession, controller.settingsBusy, projectAgentWorkspaceMode, session, sessionFrozenWorkbenchRoot, showError, t]);
   const handleWorkbenchSubmitGesture = useCallback((gesture: 'keyboard' | 'primary', accelerated: boolean) => {
-    if (projectFocusMode && selectedWorkbenchTargets.length > 0) {
+    if (projectAgentWorkspaceMode && selectedWorkbenchTargets.length > 0) {
       const decoded = decodeDocumentMessage(controller.composer.draft);
       const nextText = expandWorkbenchTargetMentions(
         decoded.text,
@@ -874,9 +874,9 @@ export function AiWorkspaceController({
       setSelectedWorkbenchTargets([]);
     }
     controller.submit(gesture, accelerated);
-  }, [controller.composer.draft, controller.submit, projectFocusMode, selectedWorkbenchTargets, showError, t]);
+  }, [controller.composer.draft, controller.submit, projectAgentWorkspaceMode, selectedWorkbenchTargets, showError, t]);
   const workbenchFolderDisabled = agentTurnActive || controller.settingsBusy;
-  const canMountWorkbenchFolder = projectFocusMode && !(session && sessionFrozenWorkbenchRoot) && isTauriRuntime();
+  const canMountWorkbenchFolder = projectAgentWorkspaceMode && !(session && sessionFrozenWorkbenchRoot) && isTauriRuntime();
   const targetSupportsCheckpoints = Boolean(
     session?.header.target
     && (session.header.target.targetId !== WORKBENCH_AI_TARGET_ID
@@ -924,8 +924,8 @@ export function AiWorkspaceController({
     resolvedBridgeWorkspaceRoot,
     sessionFileChanges,
   ]);
-  const handleOpenFocusTurnChanges = useCallback((turnKey: string, filePath?: string) => {
-    useFocusStore.getState().openChangesPane({
+  const handleOpenAgentWorkspaceTurnChanges = useCallback((turnKey: string, filePath?: string) => {
+    useAgentWorkspaceStore.getState().openChangesPane({
       sessionId: controller.view?.summary.id ?? null,
       turnKey,
       filePath: filePath ?? null,
@@ -952,22 +952,22 @@ export function AiWorkspaceController({
           />
         )
       : undefined;
-  const headerLeadingAction = focusMode ? <FocusControls variant="sidebar" /> : undefined;
-  const headerActions = focusMode
-    ? (!focusTerminalOpen ? <FocusControls variant="agent" /> : undefined)
-    : showFocusMode
+  const headerLeadingAction = agentWorkspaceMode ? <AgentWorkspaceControls variant="sidebar" /> : undefined;
+  const headerActions = agentWorkspaceMode
+    ? (!agentWorkspaceTerminalOpen ? <AgentWorkspaceControls variant="agent" /> : undefined)
+    : showAgentWorkspace
       ? (
           <Tooltip>
             <TooltipTrigger
               render={(
                 <AiHeaderIconButton
-                  data-slot="ai-open-focus-workspace"
-                  aria-label={t(scope === 'workbench' ? 'ai.workbench.openFocusWorkspace' : 'ai.terminal.openFocusWorkspace')}
+                  data-slot="ai-open-agent-workspace"
+                  aria-label={t(scope === 'workbench' ? 'ai.workbench.openAgentWorkspace' : 'ai.terminal.openAgentWorkspace')}
                   onClick={() => {
                     if (scope === 'workbench') {
-                      useFocusStore.getState().enterForProject();
+                      useAgentWorkspaceStore.getState().enterForProject();
                     } else {
-                      useFocusStore.getState().enterForTerminal(activeTerminalId ?? undefined);
+                      useAgentWorkspaceStore.getState().enterForTerminal(activeTerminalId ?? undefined);
                     }
                   }}
                 />
@@ -976,7 +976,7 @@ export function AiWorkspaceController({
               <FocusIcon data-icon="inline-start" />
             </TooltipTrigger>
             <TooltipContent>
-              {t(scope === 'workbench' ? 'ai.workbench.openFocusWorkspace' : 'ai.terminal.openFocusWorkspace')}
+              {t(scope === 'workbench' ? 'ai.workbench.openAgentWorkspace' : 'ai.terminal.openAgentWorkspace')}
             </TooltipContent>
           </Tooltip>
         )
@@ -1026,10 +1026,10 @@ export function AiWorkspaceController({
     <>
     <AiWorkspaceRoot
       headerLeadingAction={headerLeadingAction}
-      hideHeaderModeIcon={focusMode}
+      hideHeaderModeIcon={agentWorkspaceMode}
       headerSessionActions={sandboxSyncAction}
       headerActions={headerActions}
-      hideHistory={focusMode && focusSidebarOpen}
+      hideHistory={agentWorkspaceMode && agentWorkspaceSidebarOpen}
       headerBadge={session?.header.target ? (
         <SandboxStatusBadge
           sessionId={session.header.sessionId}
@@ -1039,7 +1039,7 @@ export function AiWorkspaceController({
           openSandboxTerminalDisabled={openSandboxTerminalDisabled}
         />
       ) : undefined}
-      headerContextControl={projectFocusMode ? (
+      headerContextControl={projectAgentWorkspaceMode ? (
         <WorkbenchFolderMenu
           variant="header"
           unmountedLabel={generalGroupLabel}
@@ -1049,13 +1049,13 @@ export function AiWorkspaceController({
           onStartWithFolder={() => controller.newSession()}
         />
       ) : undefined}
-      workbenchTargets={projectFocusMode ? workbenchTargets : undefined}
-      selectedWorkbenchTargets={projectFocusMode ? selectedWorkbenchTargets : undefined}
-      onSelectTarget={projectFocusMode ? handleSelectWorkbenchTarget : undefined}
+      workbenchTargets={projectAgentWorkspaceMode ? workbenchTargets : undefined}
+      selectedWorkbenchTargets={projectAgentWorkspaceMode ? selectedWorkbenchTargets : undefined}
+      onSelectTarget={projectAgentWorkspaceMode ? handleSelectWorkbenchTarget : undefined}
       onMountFolder={canMountWorkbenchFolder ? handleMountWorkbenchFolder : undefined}
       mode={scope === 'workbench' && !workbenchAgentActive ? 'ask' : 'agent'}
       workbenchFolderName={workbenchFolderName}
-      workspaceBar={projectFocusMode ? (
+      workspaceBar={projectAgentWorkspaceMode ? (
         <WorkbenchOrchestratedSessionsBar nodes={controller.view?.nodes ?? []} />
       ) : undefined}
       view={controller.view}
@@ -1216,7 +1216,7 @@ export function AiWorkspaceController({
           : undefined}
       executionSurfaceNotice={session?.header.subagent ? undefined : <>
         {scope === 'terminal' && activeTerminalStatus === 'connected'
-          && (!controller.readOnlySession || (focusMode && controller.historicalContinuationAvailable))
+          && (!controller.readOnlySession || (agentWorkspaceMode && controller.historicalContinuationAvailable))
           ? (
               <RemoteHostSecurityNotice
                 security={remoteHostSecurity}
@@ -1224,11 +1224,11 @@ export function AiWorkspaceController({
               />
             )
           : undefined}
-        {terminalFocusMode && activeTerminalStatus !== 'connected' && !controller.readOnlySession ? <FocusNoTarget /> : scope === 'terminal' && activeTerminalStatus === 'connected' && noticeState !== null
+        {terminalAgentWorkspaceMode && activeTerminalStatus !== 'connected' && !controller.readOnlySession ? <AgentWorkspaceNoTarget /> : scope === 'terminal' && activeTerminalStatus === 'connected' && noticeState !== null
         && !(controller.sandboxVisiblePty && !activeSandboxAgentId)
         && !(terminalNeedsRecovery && terminalRecovery)
         && (controller.selectedExecutionSurface === 'boundTerminal' || controller.glibcMismatch || controller.windowsPowerShell7Fallback)
-        && (!controller.readOnlySession || (focusMode && controller.historicalContinuationAvailable))
+        && (!controller.readOnlySession || (agentWorkspaceMode && controller.historicalContinuationAvailable))
         ? <AgentTerminalBusyNotice
             key={JSON.stringify([activeTerminalId, terminalSessionId, terminalGeneration])}
             context={controller.submissionContext}
@@ -1254,7 +1254,7 @@ export function AiWorkspaceController({
       </>}
       onDraftChange={controller.setDraft}
       onSubmit={controller.submitPrompt}
-      onSubmitGesture={projectFocusMode ? handleWorkbenchSubmitGesture : controller.submit}
+      onSubmitGesture={projectAgentWorkspaceMode ? handleWorkbenchSubmitGesture : controller.submit}
       onStop={controller.stop}
       onContinueOnReconnectedTerminal={controller.continueOnReconnectedTerminal ?? undefined}
       onContinueInDirect={controller.continueReconnectedInDirect ?? undefined}
@@ -1300,7 +1300,7 @@ export function AiWorkspaceController({
       onApprove={controller.approve}
       onReject={controller.reject}
       onOpenRollback={canRollbackCheckpoints ? handleOpenRollback : undefined}
-      onOpenTurnChanges={focusMode ? handleOpenFocusTurnChanges : undefined}
+      onOpenTurnChanges={agentWorkspaceMode ? handleOpenAgentWorkspaceTurnChanges : undefined}
       messageRewind={messageRewindContext}
       onLoadOlder={controller.loadOlder}
       loadArtifact={controller.loadArtifact}

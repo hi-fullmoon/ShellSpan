@@ -108,7 +108,7 @@ try {
     assert.equal(await notice.count(), 0, 'A new connection starts without timeout feedback');
     await show({ state: 'unavailable' });
     assert.ok((await notice.textContent()).includes(labels.unavailable), 'Unavailable state is distinct and immediate');
-    await show({ state: 'unavailable', focusMode: true });
+    await show({ state: 'unavailable', agentWorkspaceMode: true });
     assert.equal(await notice.textContent(), labels.focusUnavailable);
     assert.equal(await notice.getByRole('button').count(), 0, 'Focus directs users to Terminal in the notice');
     for (const width of [960, 420, 320]) {

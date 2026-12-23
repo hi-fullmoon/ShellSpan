@@ -198,7 +198,7 @@ const pagePath = values['native-input-p3-cancel'] ? 'src/components/terminal/__t
   : terminalClearScreenRun ? 'src/components/terminal/__tests__/terminal-clear-screen.native.html'
   : focusBackgroundRun ? 'src/components/terminal/__tests__/focus-background.native.html'
   : terminalReadinessRun ? 'src/components/terminal/__tests__/terminal-readiness.native.html'
-  : focusRun ? 'src/components/focus/__tests__/focus.native.html' : `src/lib/ai/__tests__/${page}`;
+  : focusRun ? 'src/components/agent-workspace/__tests__/agent-workspace.native.html' : `src/lib/ai/__tests__/${page}`;
 const frozenNativeRun=Boolean(ownedEvidenceDirectory&&(
   values['data-scope']==='com.shellspan.validationartifacts/tests/native-input/integration'&&(values['native-input-p2']||initializationRun)
   || values['data-scope']==='com.shellspan.validationartifacts/tests/native-input/acceptance'&&(nativeP3||initializationRun)));

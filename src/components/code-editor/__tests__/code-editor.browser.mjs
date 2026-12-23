@@ -165,11 +165,11 @@ try {
       await cmContent.waitFor();
       await cmContent.click();
       const lengthBefore = Number(
-        await page.locator('[data-slot="focus-file-preview-panel"]').getAttribute('data-doc-length'),
+        await page.locator('[data-slot="agent-workspace-file-preview-panel"]').getAttribute('data-doc-length'),
       );
       await page.keyboard.type('// edited\n');
       const lengthAfter = Number(
-        await page.locator('[data-slot="focus-file-preview-panel"]').getAttribute('data-doc-length'),
+        await page.locator('[data-slot="agent-workspace-file-preview-panel"]').getAttribute('data-doc-length'),
       );
       assert.ok(lengthAfter > lengthBefore, `${engineName}: typing must update CodeEditor document`);
 
@@ -177,7 +177,7 @@ try {
       await page.keyboard.press(`${modKey}+s`);
       await page.waitForTimeout(80);
       const saveCount = Number(
-        await page.locator('[data-slot="focus-file-preview-panel"]').getAttribute('data-save-count'),
+        await page.locator('[data-slot="agent-workspace-file-preview-panel"]').getAttribute('data-save-count'),
       );
       assert.equal(saveCount, 1, `${engineName}: Mod+S must trigger save handler`);
 

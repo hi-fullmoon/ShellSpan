@@ -11,7 +11,7 @@ import {
   WorkbenchAskController,
 } from './workspace/ai-workspace-controller';
 import './styles/styles.css';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { readLocalState, saveLocalState } from '@/lib/preferences/local-state';
 
 const AI_PANEL_DEFAULT_WIDTH = 400;
@@ -470,9 +470,9 @@ export const AiPanel: React.FC = () => {
   const workbenchOpen = useAiPanelStore((state) => state.panelOpenBySection.workbench);
   const terminalOpen = useAiPanelStore((state) => state.panelOpenBySection.terminal);
   const setOpen = useAiPanelStore((state) => state.setOpen);
-  const focusEnabled = useFocusStore(state => state.enabled);
-  const workbenchVisible = !focusEnabled && activeSection === 'workbench';
-  const terminalVisible = !focusEnabled && activeSection === 'terminal';
+  const agentWorkspaceEnabled = useAgentWorkspaceStore(state => state.enabled);
+  const workbenchVisible = !agentWorkspaceEnabled && activeSection === 'workbench';
+  const terminalVisible = !agentWorkspaceEnabled && activeSection === 'terminal';
   return (
     <>
       <AiPanelShell

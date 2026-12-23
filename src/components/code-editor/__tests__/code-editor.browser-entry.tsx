@@ -49,7 +49,7 @@ function EditorScene({ findOpenDefault }: { readonly findOpenDefault: boolean })
   return (
     <TooltipProvider>
       <div
-        data-slot="focus-file-preview-panel"
+        data-slot="agent-workspace-file-preview-panel"
         data-save-count={saveCount}
         data-doc-length={value.length}
         className="flex h-dvh w-dvw flex-col overflow-hidden bg-card"

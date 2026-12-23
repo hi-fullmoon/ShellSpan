@@ -19,7 +19,7 @@ import {
 } from '@/components/terminal/terminal-leader';
 import { DEFAULT_HOLD_DELAY_MACOS_MS } from '@/hooks/useModifierHoldHint';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 
 function mockRect(el: HTMLElement, rect: Partial<DOMRect>): void {
   const full: DOMRect = {
@@ -45,11 +45,11 @@ describe('ShortcutHintOverlay', () => {
     vi.useFakeTimers();
     mockPlatform.current = 'macos';
     resetTerminalLeader();
-    useFocusStore.setState({ enabled: false, terminalOpen: false });
+    useAgentWorkspaceStore.setState({ enabled: false, terminalOpen: false });
     useAppStore.setState({
       locale: 'en-US',
       activeSection: 'workbench',
-      showFocusMode: true,
+      showAgentWorkspace: true,
       shortcutHoldHints: true,
       shortcuts: { ...DEFAULT_SHORTCUTS },
     });

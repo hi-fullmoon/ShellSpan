@@ -23,7 +23,7 @@ describe('CodeEditor', () => {
 
     render(
       <TooltipProvider>
-        <div data-slot="focus-file-preview-panel">
+        <div data-slot="agent-workspace-file-preview-panel">
           <CodeEditor
             ref={ref}
             documentKey="local:/repo/app.js"
@@ -100,7 +100,7 @@ describe('CodeEditor', () => {
     const onSave = vi.fn();
     render(
       <TooltipProvider>
-        <div data-slot="focus-file-preview-panel">
+        <div data-slot="agent-workspace-file-preview-panel">
           <CodeEditor
             documentKey="local:/repo/save.ts"
             value="export const ok = true;"
@@ -119,7 +119,7 @@ describe('CodeEditor', () => {
   it('renders 90-degree SVG fold gutter chevrons for foldable blocks without native title tooltips', async () => {
     render(
       <TooltipProvider>
-        <div data-slot="focus-file-preview-panel">
+        <div data-slot="agent-workspace-file-preview-panel">
           <CodeEditor
             documentKey="local:/repo/fold.js"
             value={'function demo() {\n  return {\n    ok: true,\n  };\n}\n'}

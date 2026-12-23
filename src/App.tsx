@@ -44,7 +44,7 @@ import { KeychainKeyPromptDialog } from '@/components/terminal/keychain-key-prom
 import { HostKeyDialogHost } from '@/components/terminal/host-key-dialog-host';
 import { SshInteractiveAuthDialogHost } from '@/components/terminal/ssh-interactive-auth-dialog';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
-import { FocusLayout } from '@/components/focus/focus-layout';
+import { AgentWorkspaceLayout } from '@/components/agent-workspace/agent-workspace-layout';
 import { flushTerminalWorkspace } from '@/lib/terminal/terminal-workspace-persistence';
 import { flushSftpWorkspace } from '@/lib/sftp/sftp-workspace-persistence';
 import { flushAiSettingsPreferences } from '@/stores/aiSettingsStore';
@@ -313,13 +313,13 @@ export const App: React.FC = () => {
     <TooltipProvider>
       <AppShell>
       <div className="relative flex min-h-0 flex-1">
-        <FocusLayout><MainContent>
+        <AgentWorkspaceLayout><MainContent>
           <AppSections
             onCheckForUpdates={checkForUpdates}
             onOpenAbout={openAbout}
             onRequestExit={requestUserExit}
           />
-        </MainContent></FocusLayout>
+        </MainContent></AgentWorkspaceLayout>
         <LazyAiPanel />
       </div>
 

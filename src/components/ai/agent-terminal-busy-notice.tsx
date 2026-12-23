@@ -16,7 +16,7 @@ import { AiNoticeAction } from './workspace/ai-notice-action';
 interface AgentTerminalBusyNoticeProps {
   readonly disabled: boolean;
   readonly state?: 'busy' | 'initializing' | 'unavailable' | 'recoveryRequired';
-  readonly focusMode?: boolean;
+  readonly agentWorkspaceMode?: boolean;
   readonly nativeStartupTimedOut?: boolean;
   readonly integrationReason?: string;
   readonly glibcMismatch?: RemoteGlibcMismatch | null;
@@ -40,19 +40,19 @@ interface AgentTerminalBusyNoticeProps {
 const descriptions = {
   busy: {
     terminal: 'agent.executionSurface.v1.busyComposerHint',
-    focus: 'focus.terminalBusy',
+    agentWorkspace: 'agentWorkspace.terminalBusy',
   },
   initializing: {
     terminal: 'agent.executionSurface.v1.initializationTimeoutDescription',
-    focus: 'focus.terminalInitializationTimeout',
+    agentWorkspace: 'agentWorkspace.terminalInitializationTimeout',
   },
   unavailable: {
     terminal: 'agent.executionSurface.v1.unavailableDescription',
-    focus: 'focus.terminalCommandsUnavailable',
+    agentWorkspace: 'agentWorkspace.terminalCommandsUnavailable',
   },
   recoveryRequired: {
     terminal: 'agent.executionSurface.v1.recoveryRequiredDescription',
-    focus: 'agent.executionSurface.v1.recoveryRequiredDescription',
+    agentWorkspace: 'agent.executionSurface.v1.recoveryRequiredDescription',
   },
 } as const;
 
@@ -107,7 +107,7 @@ function TerminalBusyFeedback({
   stoppingForSwitchDirect = false,
   switchDirectLockedByUncertain = false,
   state = 'busy',
-  focusMode = false,
+  agentWorkspaceMode = false,
   nativeStartupTimedOut = false,
   integrationReason,
   blockedAttempt = null,
@@ -126,12 +126,12 @@ function TerminalBusyFeedback({
   if (state === 'initializing' && !initializationTimedOut) return null;
   if (state === 'busy' && !blocked) return null;
 
-  const unavailableLocked = state === 'unavailable' && !glibcMismatch && !windowsPowerShell7Fallback && !focusMode && switchDirectLockedByUncertain;
+  const unavailableLocked = state === 'unavailable' && !glibcMismatch && !windowsPowerShell7Fallback && !agentWorkspaceMode && switchDirectLockedByUncertain;
   const recoveryStopAndReconnect = state === 'recoveryRequired' && Boolean(onStopAndReconnect);
   const stopAndSwitchDirect = !recoveryStopAndReconnect
     && state !== 'recoveryRequired'
     && !unavailableLocked
-    && !focusMode
+    && !agentWorkspaceMode
     && Boolean(onStopAndSwitchDirect);
   const action = recoveryStopAndReconnect && onStopAndReconnect
     ? {
@@ -173,17 +173,17 @@ function TerminalBusyFeedback({
         ? t('agent.executionSurface.v1.unavailableLockedDescription')
         : recoveryStopAndReconnect
           ? t('agent.executionSurface.v1.recoveryRequiredRunningDescription')
-          : state === 'unavailable' && !focusMode
+          : state === 'unavailable' && !agentWorkspaceMode
             ? t(unavailableKind
               ? UNAVAILABLE_REASON_COPY[unavailableKind][stopAndSwitchDirect ? 'running' : 'idle']
               : stopAndSwitchDirect
                 ? 'agent.executionSurface.v1.unavailableRunningDescription'
                 : 'agent.executionSurface.v1.unavailableDescription')
-            : state === 'busy' && !focusMode && stopAndSwitchDirect
+            : state === 'busy' && !agentWorkspaceMode && stopAndSwitchDirect
               ? t('agent.executionSurface.v1.busyRunningComposerHint')
-              : state === 'initializing' && !focusMode && stopAndSwitchDirect
+              : state === 'initializing' && !agentWorkspaceMode && stopAndSwitchDirect
                 ? t('agent.executionSurface.v1.initializationTimeoutRunningDescription')
-                : t(descriptions[state][focusMode ? 'focus' : 'terminal']);
+                : t(descriptions[state][agentWorkspaceMode ? 'agentWorkspace' : 'terminal']);
 
   return (
     <Alert variant="warning" size="sm" role="status" data-slot="terminal-busy-notice">

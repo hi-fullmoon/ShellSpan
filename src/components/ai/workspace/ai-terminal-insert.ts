@@ -10,7 +10,7 @@ import {
 import { useAiDraftStore } from '@/stores/aiDraftStore';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAppStore } from '@/stores/appStore';
-import { isFocusTerminalVisible, useFocusStore } from '@/stores/focusStore';
+import { isAgentWorkspaceTerminalVisible, useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 
 export interface TerminalInsertTarget {
@@ -40,8 +40,8 @@ export function insertCommandIntoTerminal(sessionId: string, code: string): bool
       : false,
   });
   if (!ready || !controller?.terminal) return false;
-  const focus = useFocusStore.getState();
-  if (focus.enabled && !isFocusTerminalVisible(focus)) {
+  const focus = useAgentWorkspaceStore.getState();
+  if (focus.enabled && !isAgentWorkspaceTerminalVisible(focus)) {
     focus.setTerminalOpen(true);
   }
   useTerminalStore.getState().setActiveSession(sessionId);
@@ -54,18 +54,18 @@ export function insertCommandIntoTerminal(sessionId: string, code: string): bool
 }
 
 export function sendTerminalTextToAi(sessionId: string, text: string): void {
-  const focusState = useFocusStore.getState();
-  const ownerKey = focusState.enabled
-    ? (focusState.activeLane === 'project'
-      ? 'focus-project'
-      : focusState.targetSessionId
-        ? `focus:${focusState.targetSessionId}`
-        : 'focus-terminal')
+  const agentWorkspaceState = useAgentWorkspaceStore.getState();
+  const ownerKey = agentWorkspaceState.enabled
+    ? (agentWorkspaceState.activeLane === 'project'
+      ? 'agent-workspace-project'
+      : agentWorkspaceState.targetSessionId
+        ? `agentWorkspace:${agentWorkspaceState.targetSessionId}`
+        : 'agent-workspace-terminal')
     : `terminal:${sessionId}`;
   useAiDraftStore.getState().insertTerminalText(ownerKey, text);
-  if (focusState.enabled) {
-    if (focusState.rightPaneMaximized) {
-      focusState.setRightPaneMaximized(false);
+  if (agentWorkspaceState.enabled) {
+    if (agentWorkspaceState.rightPaneMaximized) {
+      agentWorkspaceState.setRightPaneMaximized(false);
     }
   } else {
     useTerminalStore.getState().setActiveSession(sessionId);
@@ -85,8 +85,8 @@ export async function activateVimBridgeInTerminal(sessionId: string): Promise<bo
     allowVimAttached: true,
   });
   if (!ready || !controller?.terminal) return false;
-  const focus = useFocusStore.getState();
-  if (focus.enabled && !isFocusTerminalVisible(focus)) {
+  const focus = useAgentWorkspaceStore.getState();
+  if (focus.enabled && !isAgentWorkspaceTerminalVisible(focus)) {
     focus.setTerminalOpen(true);
   }
   useTerminalStore.getState().setActiveSession(sessionId);

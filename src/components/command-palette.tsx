@@ -16,6 +16,7 @@ import {
   NetworkIcon,
   PaletteIcon,
   PanelBottomIcon,
+  PanelLeftIcon,
   PanelRightIcon,
   RadioTowerIcon,
   SearchIcon,
@@ -63,7 +64,7 @@ import { cn } from '@/lib/utils';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { dispatchAppAction, switchSftpConnection } from '@/lib/app-actions/registry';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { isPortForwardActive, usePortForwardStore } from '@/stores/portForwardStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useSftpStore, type SftpConnection } from '@/stores/sftpStore';
@@ -126,11 +127,12 @@ interface BuildCommandPaletteItemsOptions {
   exportTerminal?: (sessionId: string, format: TerminalExportFormat) => void | Promise<void>;
   changeTerminalRecording?: (sessionId: string, format?: TerminalRecordingFormat) => void | Promise<void>;
   recordingBusy?: boolean;
-  focusEnabled?: boolean;
-  showFocusMode?: boolean;
+  agentWorkspaceEnabled?: boolean;
+  showAgentWorkspace?: boolean;
   toggleAiPanel?: () => void;
   newAiSession?: () => void;
-  toggleFocusMode?: () => void;
+  toggleAgentWorkspace?: () => void;
+  toggleAgentWorkspaceSidebar?: () => void;
 }
 
 const SETTINGS: Array<{ id: SettingsSection; icon: React.ElementType }> = [
@@ -192,11 +194,12 @@ export function buildCommandPaletteItems({
   exportTerminal,
   changeTerminalRecording,
   recordingBusy,
-  focusEnabled = false,
-  showFocusMode = true,
+  agentWorkspaceEnabled = false,
+  showAgentWorkspace = true,
   toggleAiPanel,
   newAiSession,
-  toggleFocusMode,
+  toggleAgentWorkspace,
+  toggleAgentWorkspaceSidebar,
 }: BuildCommandPaletteItemsOptions): CommandPaletteItem[] {
   const navigation: CommandPaletteItem[] = [
     ['workbench', 'workbench', undefined, WrenchIcon],
@@ -234,7 +237,7 @@ export function buildCommandPaletteItems({
         if (toggleAiPanel) {
           toggleAiPanel();
         } else {
-          const focus = useFocusStore.getState();
+          const focus = useAgentWorkspaceStore.getState();
           const section = useAppStore.getState().activeSection === 'terminal' ? 'terminal' : 'workbench';
           if (focus.enabled) {
             const nextOpen = !focus.terminalOpen;
@@ -257,8 +260,8 @@ export function buildCommandPaletteItems({
       run: () => {
         if (newAiSession) {
           newAiSession();
-        } else if (useFocusStore.getState().enabled) {
-          useAiPanelStore.getState().requestNewSession('focus');
+        } else if (useAgentWorkspaceStore.getState().enabled) {
+          useAiPanelStore.getState().requestNewSession('agentWorkspace');
         } else {
           const section = useAppStore.getState().activeSection === 'terminal' ? 'terminal' : 'workbench';
           useAiPanelStore.getState().setOpen(true, section);
@@ -268,20 +271,37 @@ export function buildCommandPaletteItems({
     },
   );
 
-  if (showFocusMode || focusEnabled) {
+  if (showAgentWorkspace || agentWorkspaceEnabled) {
     navigation.push({
-      id: 'ai-toggle-focus',
+      id: 'ai-toggle-agent-workspace',
       group: 'navigation',
-      label: label(focusEnabled ? 'commandPalette.action.exitFocusMode' : 'commandPalette.action.enterFocusMode'),
+      label: label(agentWorkspaceEnabled ? 'commandPalette.action.exitAgentWorkspace' : 'commandPalette.action.enterAgentWorkspace'),
       keywords: 'ai agent workspace focus mode fullscreen 工作区 聚焦 模式 专注',
       icon: SparklesIcon,
       run: () => {
-        if (toggleFocusMode) {
-          toggleFocusMode();
+        if (toggleAgentWorkspace) {
+          toggleAgentWorkspace();
         } else {
-          const focus = useFocusStore.getState();
+          const focus = useAgentWorkspaceStore.getState();
           if (focus.enabled) focus.leave();
-          else if (showFocusMode) focus.enter();
+          else if (showAgentWorkspace) focus.enter();
+        }
+      },
+    });
+  }
+
+  if (agentWorkspaceEnabled) {
+    navigation.push({
+      id: 'ai-toggle-agent-workspace-sidebar',
+      group: 'navigation',
+      label: label('commandPalette.action.toggleAgentWorkspaceSidebar'),
+      keywords: 'ai agent focus project sidebar left panel toggle 项目 侧栏 左侧栏 侧边栏',
+      icon: PanelLeftIcon,
+      run: () => {
+        if (toggleAgentWorkspaceSidebar) {
+          toggleAgentWorkspaceSidebar();
+        } else {
+          useAgentWorkspaceStore.getState().toggleSidebar();
         }
       },
     });
@@ -339,7 +359,7 @@ export function buildCommandPaletteItems({
     keywords: 'terminal broadcast input synchronize panes',
     icon: RadioTowerIcon,
     run: () => {
-      const focus = useFocusStore.getState();
+      const focus = useAgentWorkspaceStore.getState();
       if (focus.enabled && !focus.terminalOpen) focus.setTerminalOpen(true);
       useAppStore.getState().setActiveSection('terminal');
       requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:configure-terminal-broadcast')));
@@ -521,8 +541,8 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
     ? getShortcutKeys(commandPaletteShortcut, platform).join(' ')
     : '';
   const activeSection = useAppStore((state) => state.activeSection);
-  const showFocusMode = useAppStore((state) => state.showFocusMode);
-  const focusEnabled = useFocusStore((state) => state.enabled);
+  const showAgentWorkspace = useAppStore((state) => state.showAgentWorkspace);
+  const agentWorkspaceEnabled = useAgentWorkspaceStore((state) => state.enabled);
   const profiles = useProfileStore((state) => state.profiles);
   const terminalSessions = useTerminalStore((state) => state.sessions);
   const activeTerminalSessionId = useTerminalStore((state) => state.activeSessionId);
@@ -645,16 +665,16 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
         return changeTerminalRecording(sessionId, terminal, format, t);
       },
       recordingBusy,
-      focusEnabled,
-      showFocusMode,
+      agentWorkspaceEnabled,
+      showAgentWorkspace,
       toggleAiPanel: () => {
-        const focus = useFocusStore.getState();
+        const focus = useAgentWorkspaceStore.getState();
         const section = activeSection === 'terminal' ? 'terminal' : 'workbench';
         if (focus.enabled) {
           const nextOpen = !focus.terminalOpen;
           focus.setRightPaneOpen(nextOpen);
           if (nextOpen) {
-            const updatedFocus = useFocusStore.getState();
+            const updatedFocus = useAgentWorkspaceStore.getState();
             if (updatedFocus.rightPaneTab === 'terminal') {
               const targetId = useTerminalStore.getState().activeSessionId ?? updatedFocus.targetSessionId;
               if (targetId) {
@@ -677,8 +697,8 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
         useAiPanelStore.getState().toggleOpen(section);
       },
       newAiSession: () => {
-        if (useFocusStore.getState().enabled) {
-          useAiPanelStore.getState().requestNewSession('focus');
+        if (useAgentWorkspaceStore.getState().enabled) {
+          useAiPanelStore.getState().requestNewSession('agentWorkspace');
           return;
         }
         const section = activeSection === 'terminal' ? 'terminal' : 'workbench';
@@ -691,22 +711,26 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
         useAiPanelStore.getState().setOpen(true, section);
         useAiPanelStore.getState().requestNewSession(section);
       },
-      toggleFocusMode: () => {
-        const focus = useFocusStore.getState();
+      toggleAgentWorkspace: () => {
+        const focus = useAgentWorkspaceStore.getState();
         if (focus.enabled) focus.leave();
-        else if (useAppStore.getState().showFocusMode) focus.enter();
+        else if (useAppStore.getState().showAgentWorkspace) focus.enter();
+      },
+      toggleAgentWorkspaceSidebar: () => {
+        const focus = useAgentWorkspaceStore.getState();
+        if (focus.enabled) focus.toggleSidebar();
       },
     }),
     [
       activeSection,
       bookmarks,
-      focusEnabled,
+      agentWorkspaceEnabled,
       portForwardRuntimes,
       profiles,
       recordingBusy,
       sftpConnections,
       showError,
-      showFocusMode,
+      showAgentWorkspace,
       t,
       terminalSessions,
       activeTerminalSessionId,

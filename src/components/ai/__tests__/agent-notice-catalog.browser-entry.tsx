@@ -16,7 +16,7 @@ import { AiSkillStaleNotice } from '../workspace/use-skill-completion';
 import { AgentTerminalBusyNotice } from '../agent-terminal-busy-notice';
 import { AiCompletionPopover } from '../workspace/ai-completion-popover';
 import { AgentPermissionSelector } from '../agent-permission-selector';
-import { FocusNoTarget } from '@/components/focus/focus-no-target';
+import { AgentWorkspaceNoTarget } from '@/components/agent-workspace/agent-workspace-no-target';
 import { initI18n, t } from '@/locales';
 import { applyTheme } from '@/lib/theme';
 import { useAppStore } from '@/stores/appStore';
@@ -92,7 +92,7 @@ export const cases: NoticeCase[] = [
     ['history-error', '历史会话 · 续接失败'],
   ].map(([id, label]) => ({ id, label, group: 'availability' as const, source: workspaceSource,
     selector: workspaceSelector })),
-  { id: 'focus', label: 'Focus · 未选择终端', group: 'availability', source: 'src/components/focus/focus-no-target.tsx', selector: '[data-slot="focus-start-notice"]' },
+  { id: 'focus', label: 'Focus · 未选择终端', group: 'availability', source: 'src/components/focus/focus-no-target.tsx', selector: '[data-slot="agent-workspace-start-notice"]' },
   { id: 'supplement', label: '子 Agent · 补充输入不可用', group: 'availability', source: 'src/components/ai/workspace/ai-composer-seat.tsx', selector: '[role="status"][data-slot="alert"]' },
   { id: 'skills-stale', label: '技能列表 · 使用缓存', group: 'availability', source: 'src/components/ai/workspace/use-skill-completion.tsx', selector: '[role="note"]' },
   { id: 'terminal-unavailable', label: '终端执行通道不可用', group: 'availability', source: 'src/components/ai/agent-terminal-busy-notice.tsx', selector: '[data-slot="terminal-busy-notice"]' },
@@ -160,10 +160,10 @@ export async function loadRecordedNotices() {
 function renderCase(id: string): ReactNode {
   const record = () => { document.body.dataset.catalogAction = id; };
   const workspace = (props: Partial<ComponentProps<typeof AiWorkspaceRoot>>) => <AiWorkspaceRoot scope="terminal" mode="agent" view={null} {...props} />;
-  if (id === 'focus') return <FocusNoTarget />;
+  if (id === 'focus') return <AgentWorkspaceNoTarget />;
   if (id === 'skills-stale') return <AiSkillStaleNotice />;
   if (id === 'terminal-unavailable') return <AgentTerminalBusyNotice disabled={false} state="unavailable" onSwitchDirect={record} />;
-  if (id === 'terminal-unavailable-focus') return <AgentTerminalBusyNotice disabled={false} state="unavailable" focusMode />;
+  if (id === 'terminal-unavailable-focus') return <AgentTerminalBusyNotice disabled={false} state="unavailable" agentWorkspaceMode />;
   if (id === 'supplement') return <AiComposerSeat phase="active" status="idle" inputMode="supplement" currentSessionId={budget.summary.id}
     unavailableReason={t('agent.availability.needsTerminal')} />;
   if (id === 'file-reference') return <FileReferencePanelPreview />;

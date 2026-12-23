@@ -669,7 +669,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       const target = event.target as HTMLElement | null;
       const insideEditorPanel = Boolean(
         hostRef.current
-          ?.closest('[data-slot="focus-file-preview-panel"], [data-slot="sftp-preview-surface"]')
+          ?.closest('[data-slot="agent-workspace-file-preview-panel"], [data-slot="sftp-preview-surface"]')
           ?.contains(target),
       );
       if (!insideEditorPanel) return;

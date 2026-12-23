@@ -9,21 +9,21 @@ import { initI18n } from '@/locales';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { AiConversation } from '../ai-conversation';
 import { AiSessionHeader } from '../ai-session-header';
 import { formatSandboxWorkspacePath, SandboxStatusBadge } from '../sandbox-status-badge';
 
 const initialAiSettings = useAiSettingsStore.getState();
 const initialAiPanel = useAiPanelStore.getState();
-const initialFocus = useFocusStore.getState();
+const initialFocus = useAgentWorkspaceStore.getState();
 
 describe('SandboxStatusBadge', () => {
   afterEach(() => {
     cleanup();
     useAiSettingsStore.setState(initialAiSettings, true);
     useAiPanelStore.setState(initialAiPanel, true);
-    useFocusStore.setState(initialFocus, true);
+    useAgentWorkspaceStore.setState(initialFocus, true);
     useAppStore.setState({ activeSection: 'workbench' });
   });
 
@@ -506,13 +506,13 @@ describe('SandboxStatusBadge', () => {
     expect(await screen.findByText('Agent Sandbox Posture')).toBeInTheDocument();
 
     act(() => {
-      useFocusStore.setState({ enabled: true });
+      useAgentWorkspaceStore.setState({ enabled: true });
     });
     expect(screen.queryByText('Agent Sandbox Posture')).not.toBeInTheDocument();
     expect(document.querySelector('[data-slot="popover-content"]')).toBeNull();
 
     act(() => {
-      useFocusStore.setState({ enabled: false });
+      useAgentWorkspaceStore.setState({ enabled: false });
     });
     await user.click(screen.getByRole('button', { name: /SSH Guarded Ops/i }));
     expect(await screen.findByText('Agent Sandbox Posture')).toBeInTheDocument();

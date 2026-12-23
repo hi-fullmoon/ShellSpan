@@ -77,13 +77,13 @@ describe('ui-conventions check', () => {
   it('forbids overriding data-slot on focus/scroll-critical primitives outside src/components/ui', () => {
     const failures = [];
     inspectSourceFile(
-      'src/components/focus/sample.tsx',
+      'src/components/agent-workspace/sample.tsx',
       `
         export function Sample() {
           return (
             <>
               <InputGroup data-slot="custom-search" />
-              <InputGroup data-focus-search="true" />
+              <InputGroup data-agent-workspace-search="true" />
               <ScrollArea className="[&_[data-slot=scroll-area-viewport]]:max-h-60" />
             </>
           );

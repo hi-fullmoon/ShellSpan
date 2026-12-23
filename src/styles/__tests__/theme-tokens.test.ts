@@ -53,7 +53,7 @@ describe('base theme palette and focus ring tokens', () => {
     expect(darkRule?.style.getPropertyValue('--app-button').trim()).toBe('#3f4145');
     expect(darkRule?.style.getPropertyValue('--destructive-solid').trim()).toBe('#dc2626');
     expect(darkRule?.style.getPropertyValue('--destructive-foreground').trim()).toBe('#ffffff');
-    expect(focusCss).toContain("[data-slot='focus-divider']:focus-visible");
+    expect(focusCss).toContain("[data-slot='agent-workspace-divider']:focus-visible");
   });
 
   it('applies the blue border and soft halo to bordered form controls while preserving invalid and borderless opt-outs', () => {

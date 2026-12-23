@@ -35,7 +35,7 @@ import {
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAiSettingsStore } from '@/stores/aiSettingsStore';
 import { useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import type { LocalSandboxPtyBinding, SandboxMode, SandboxPolicy } from '@/types';
 import type { AgentSessionTarget } from '@/types/agent-session';
 
@@ -81,10 +81,10 @@ export function SandboxStatusBadge({
     sessionId ? (state.domainsBySession[sessionId] ?? EMPTY_SANDBOX_DOMAINS) : EMPTY_SANDBOX_DOMAINS
   ));
   const activeSection = useAppStore((state) => state.activeSection);
-  const focusEnabled = useFocusStore((state) => state.enabled);
+  const agentWorkspaceEnabled = useAgentWorkspaceStore((state) => state.enabled);
   const terminalPanelOpen = useAiPanelStore((state) => state.panelOpenBySection.terminal);
   const workbenchPanelOpen = useAiPanelStore((state) => state.panelOpenBySection.workbench);
-  const surfaceKey = `${activeSection}:${focusEnabled}:${terminalPanelOpen}:${workbenchPanelOpen}`;
+  const surfaceKey = `${activeSection}:${agentWorkspaceEnabled}:${terminalPanelOpen}:${workbenchPanelOpen}`;
   const [loadedRemotePolicy, setLoadedRemotePolicy] = useState<SandboxPolicy | null>(null);
   const [workspaceInfo, setWorkspaceInfo] = useState<SandboxWorkspaceSourceInfo | null>(null);
   const [open, setOpen] = useState(false);

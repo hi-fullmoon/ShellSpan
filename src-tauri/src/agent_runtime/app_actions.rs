@@ -842,7 +842,8 @@ impl AppSessionCoordinator for TauriAppSessionCoordinator {
             )
         };
 
-        let origin_is_focus = origin_session_id.starts_with("focus-")
+        let origin_is_agent_workspace = origin_session_id.starts_with("agent-workspace-")
+            || origin_session_id.starts_with("focus-")
             || origin_session_id.starts_with("workbench-agent-");
         let session_id = if target
             .as_ref()
@@ -850,8 +851,8 @@ impl AppSessionCoordinator for TauriAppSessionCoordinator {
         {
             format!("ask-workbench-{}", Uuid::new_v4())
         } else if let Some(terminal_id) = request.terminal_session_id.as_deref() {
-            if origin_is_focus {
-                format!("focus-agent-{terminal_id}-{}", Uuid::new_v4())
+            if origin_is_agent_workspace {
+                format!("agent-workspace-agent-{terminal_id}-{}", Uuid::new_v4())
             } else {
                 format!("agent-{terminal_id}-{}", Uuid::new_v4())
             }
