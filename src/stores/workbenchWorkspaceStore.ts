@@ -32,6 +32,7 @@ interface PersistedWorkbenchWorkspaceV2 {
   readonly generalCollapsed: boolean;
   readonly collapsedTerminalKeys: readonly string[];
   readonly hiddenOfflineTerminalScopes: readonly string[];
+  readonly terminalOrder: readonly string[];
 }
 
 const MAX_GENERAL_GROUP_NAME_LENGTH = 60;
@@ -68,6 +69,7 @@ function emptyPersistedState(): PersistedWorkbenchWorkspaceV2 {
     generalCollapsed: false,
     collapsedTerminalKeys: [],
     hiddenOfflineTerminalScopes: [],
+    terminalOrder: [],
   };
 }
 
@@ -151,6 +153,7 @@ function loadPersistedState(): PersistedWorkbenchWorkspaceV2 {
       const generalCollapsed = parsed.generalCollapsed === true;
       const collapsedTerminalKeys = normalizeSessionIdList(parsed.collapsedTerminalKeys);
       const hiddenOfflineTerminalScopes = normalizeSessionIdList(parsed.hiddenOfflineTerminalScopes);
+      const terminalOrder = normalizeSessionIdList(parsed.terminalOrder);
       return {
         selectedRoot,
         projects,
@@ -162,6 +165,7 @@ function loadPersistedState(): PersistedWorkbenchWorkspaceV2 {
         generalCollapsed,
         collapsedTerminalKeys,
         hiddenOfflineTerminalScopes,
+        terminalOrder,
       };
     } catch {
       return emptyPersistedState();
@@ -202,6 +206,7 @@ function loadPersistedState(): PersistedWorkbenchWorkspaceV2 {
       generalCollapsed: false,
       collapsedTerminalKeys: [],
       hiddenOfflineTerminalScopes: [],
+      terminalOrder: [],
     };
   } catch {
     return emptyPersistedState();
@@ -225,6 +230,7 @@ function toPersisted(state: WorkbenchWorkspaceState): PersistedWorkbenchWorkspac
     generalCollapsed: state.generalCollapsed,
     collapsedTerminalKeys: state.collapsedTerminalKeys,
     hiddenOfflineTerminalScopes: state.hiddenOfflineTerminalScopes,
+    terminalOrder: state.terminalOrder,
   };
 }
 
@@ -251,6 +257,7 @@ export interface WorkbenchWorkspaceState {
   readonly generalCollapsed: boolean;
   readonly collapsedTerminalKeys: readonly string[];
   readonly hiddenOfflineTerminalScopes: readonly string[];
+  readonly terminalOrder: readonly string[];
   readonly permissionMode: AgentPermissionMode | null;
   readonly setSelectedRoot: (path: string | null) => void;
   readonly setPermissionMode: (mode: AgentPermissionMode | null) => void;
@@ -261,6 +268,7 @@ export interface WorkbenchWorkspaceState {
   readonly toggleTerminalCollapsed: (key: string) => void;
   readonly hideOfflineTerminalScope: (scopeKey: string) => void;
   readonly unhideOfflineTerminalScope: (scopeKey: string) => void;
+  readonly reorderTerminals: (orderedScopeKeys: readonly string[]) => void;
   readonly addProject: (path: string) => void;
   readonly removeProject: (path: string) => void;
   readonly removeRecentRoot: (path: string) => void;
@@ -289,6 +297,7 @@ export const useWorkbenchWorkspaceStore = create<WorkbenchWorkspaceState>((set, 
   generalCollapsed: initial.generalCollapsed,
   collapsedTerminalKeys: initial.collapsedTerminalKeys,
   hiddenOfflineTerminalScopes: initial.hiddenOfflineTerminalScopes,
+  terminalOrder: initial.terminalOrder,
   permissionMode: null,
 
   setSelectedRoot: (raw) => {
@@ -398,6 +407,27 @@ export const useWorkbenchWorkspaceStore = create<WorkbenchWorkspaceState>((set, 
     };
     persistState(persisted);
     set({ hiddenOfflineTerminalScopes });
+  },
+
+  reorderTerminals: (orderedScopeKeys) => {
+    const current = get();
+    const seen = new Set<string>();
+    const reordered: string[] = [];
+    for (const raw of orderedScopeKeys) {
+      const key = raw.trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      reordered.push(key);
+    }
+    for (const key of current.terminalOrder) {
+      if (!seen.has(key)) reordered.push(key);
+    }
+    const persisted: PersistedWorkbenchWorkspaceV2 = {
+      ...toPersisted(current),
+      terminalOrder: reordered,
+    };
+    persistState(persisted);
+    set({ terminalOrder: reordered });
   },
 
   addProject: (raw) => {

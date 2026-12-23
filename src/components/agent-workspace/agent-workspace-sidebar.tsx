@@ -22,6 +22,7 @@ import {
   FolderIcon,
   FolderOpenIcon,
   FolderPlusIcon,
+  MessageSquareIcon,
   PinIcon,
   PlusIcon,
   RotateCwIcon,
@@ -229,6 +230,8 @@ interface SidebarSessionRowProps {
   readonly locale: string;
   readonly subtitle?: string;
   readonly subtitleKind?: SessionSubtitleKind;
+  readonly tooltip?: string;
+  readonly leadingIcon?: 'status' | 'chat' | 'pin';
   readonly indented?: boolean;
   readonly pinned?: boolean;
   readonly projectPinned?: boolean;
@@ -249,6 +252,8 @@ function SidebarSessionRow({
   locale,
   subtitle,
   subtitleKind,
+  tooltip,
+  leadingIcon = 'status',
   indented = true,
   pinned = false,
   projectPinned = false,
@@ -277,6 +282,53 @@ function SidebarSessionRow({
   const hasLifecycleGroup = canArchive || canDelete;
   const hasActions = hasPrimaryGroup || canCopy || hasLifecycleGroup;
 
+  const mainButton = (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-current={selected ? 'page' : undefined}
+      className={cn(
+        'flex min-h-7 min-w-0 flex-1 items-center gap-1 overflow-hidden text-left text-[13px] pl-1.5',
+        subtitle ? 'py-1.5' : 'h-7 py-0',
+      )}
+    >
+      <span className="inline-flex size-3.5 shrink-0 items-center justify-center" aria-hidden="true">
+        {summary.status === 'idle' && leadingIcon === 'chat' ? (
+          <MessageSquareIcon
+            data-slot="agent-workspace-session-icon"
+            strokeWidth={2.15}
+            className={cn(
+              'size-3 shrink-0',
+              selected ? 'text-app-tab-accent/75' : 'text-muted-foreground',
+            )}
+          />
+        ) : summary.status === 'idle' && leadingIcon === 'pin' && pinned ? (
+          <PinIcon data-slot="agent-workspace-session-pin-indicator" className="size-3 shrink-0 text-muted-foreground/70" />
+        ) : (
+          <span
+            className="ai-session-row-status relative size-1.5 shrink-0"
+            data-state={summary.status}
+          />
+        )}
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className={cn(!subtitle && 'agent-workspace-sidebar-text-trim', 'truncate font-normal')}>
+          {summary.title}
+        </span>
+        {subtitle && (
+          <span className="inline-flex min-w-0 items-center gap-1 text-[10px] leading-3.5 text-muted-foreground">
+            {(subtitleKind === 'general' || subtitleKind === 'project') && <FolderIcon className="size-2.5 shrink-0" aria-hidden="true" />}
+            {subtitleKind === 'terminal' && <SquareTerminalIcon className="size-2.5 shrink-0" aria-hidden="true" />}
+            <span className="agent-workspace-sidebar-text-trim min-w-0 truncate">{subtitle}</span>
+          </span>
+        )}
+      </span>
+      <span className="agent-workspace-sidebar-session-time agent-workspace-sidebar-text-trim ml-1 shrink-0 pr-0.5 whitespace-nowrap text-[11px] text-muted-foreground tabular-nums">
+        {relativeTimeLabel(summary.updatedAt, locale)}
+      </span>
+    </button>
+  );
+
   const rowNode = (
     <div
       data-slot="agent-workspace-sidebar-session-row"
@@ -285,48 +337,21 @@ function SidebarSessionRow({
       data-menu-busy={busy || undefined}
       data-status={summary.status}
       className={cn(
-        'agent-workspace-sidebar-session-row flex min-w-0 items-center rounded-lg pr-1 transition-colors',
-        indented ? 'ml-4' : '',
+        'agent-workspace-sidebar-session-row relative flex min-w-0 items-center rounded-lg pr-1 transition-colors',
+        indented ? 'ml-3' : '',
         selected
           ? 'bg-app-tab-active text-app-tab-accent'
           : 'text-foreground hover:bg-accent focus-within:bg-accent has-[[data-popup-open]]:bg-accent data-popup-open:bg-accent',
       )}
     >
-      <button
-        type="button"
-        onClick={onOpen}
-        aria-current={selected ? 'page' : undefined}
-        className={cn(
-          'flex min-h-7 min-w-0 flex-1 items-center gap-1 overflow-hidden py-1.5 text-left text-[13px]',
-          indented ? 'pl-2' : 'pl-1.5',
-        )}
-      >
-        <span className="inline-flex size-3.5 shrink-0 items-center justify-center" aria-hidden="true">
-          {pinned && summary.status === 'idle' ? (
-            <PinIcon data-slot="agent-workspace-session-pin-indicator" className="size-3 shrink-0 text-muted-foreground/70" />
-          ) : (
-            <span
-              className="ai-session-row-status relative size-1.5 shrink-0"
-              data-state={summary.status}
-            />
-          )}
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className={cn(!subtitle && 'agent-workspace-sidebar-text-trim', 'truncate', selected ? 'font-medium' : 'font-normal')}>
-            {summary.title}
-          </span>
-          {subtitle && (
-            <span className="inline-flex min-w-0 items-center gap-1 text-[10px] leading-3.5 text-muted-foreground">
-              {(subtitleKind === 'general' || subtitleKind === 'project') && <FolderIcon className="size-2.5 shrink-0" aria-hidden="true" />}
-              {subtitleKind === 'terminal' && <SquareTerminalIcon className="size-2.5 shrink-0" aria-hidden="true" />}
-              <span className="agent-workspace-sidebar-text-trim min-w-0 truncate">{subtitle}</span>
-            </span>
-          )}
-        </span>
-        <span className="agent-workspace-sidebar-session-time agent-workspace-sidebar-text-trim ml-1 shrink-0 pr-0.5 whitespace-nowrap text-[11px] text-muted-foreground tabular-nums">
-          {relativeTimeLabel(summary.updatedAt, locale)}
-        </span>
-      </button>
+      {tooltip ? (
+        <Tooltip disableHoverablePopup disabled={contextMenuOpen}>
+          <TooltipTrigger render={mainButton} />
+          <TooltipContent side="top" align="start" className="pointer-events-none max-w-72 break-words">
+            {tooltip}
+          </TooltipContent>
+        </Tooltip>
+      ) : mainButton}
       {hasActions && (
         <div className="agent-workspace-sidebar-session-actions flex shrink-0 items-center">
           <DropdownMenu>
@@ -466,6 +491,33 @@ function SidebarSessionRow({
   );
 }
 
+function GroupLeadingIcon({
+  expanded,
+  toneClass,
+  defaultIcon,
+}: {
+  readonly expanded: boolean;
+  readonly toneClass: string;
+  readonly defaultIcon: React.ReactNode;
+}): React.ReactNode {
+  return (
+    <span
+      data-slot="agent-workspace-group-leading-icon"
+      className="inline-flex size-3.5 shrink-0 items-center justify-center"
+      aria-hidden="true"
+    >
+      <span className="agent-workspace-sidebar-group-icon-default size-3.5 items-center justify-center">
+        {defaultIcon}
+      </span>
+      <span className="agent-workspace-sidebar-group-icon-chevron size-3.5 items-center justify-center">
+        {expanded
+          ? <ChevronDownIcon data-slot="agent-workspace-group-chevron" className={cn('size-3.5 shrink-0', toneClass)} />
+          : <ChevronRightIcon data-slot="agent-workspace-group-chevron" className={cn('size-3.5 shrink-0', toneClass)} />}
+      </span>
+    </span>
+  );
+}
+
 function CollapsedActiveSessionIndicator({ label }: { readonly label: string }): React.ReactNode {
   return (
     <Tooltip>
@@ -595,7 +647,7 @@ function SortableProjectGroup({
 
   const folderRow = (
     <div
-      className="agent-workspace-sidebar-folder-row flex h-7 min-w-0 items-center rounded-lg pr-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground has-[[data-popup-open]]:bg-accent has-[[data-popup-open]]:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
+      className="agent-workspace-sidebar-folder-row relative flex h-7 min-w-0 items-center rounded-lg pr-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground has-[[data-popup-open]]:bg-accent has-[[data-popup-open]]:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
     >
       <Tooltip disableHoverablePopup disabled={isDragging || contextMenuOpen}>
         <TooltipTrigger
@@ -614,12 +666,13 @@ function SortableProjectGroup({
             />
           )}
         >
-          {expanded
-            ? <ChevronDownIcon data-slot="agent-workspace-group-chevron" className={cn('size-3.5 shrink-0', iconToneClass)} aria-hidden="true" />
-            : <ChevronRightIcon data-slot="agent-workspace-group-chevron" className={cn('size-3.5 shrink-0', iconToneClass)} aria-hidden="true" />}
-          {expanded
-            ? <FolderOpenIcon data-slot="agent-workspace-project-folder-icon" data-state="expanded" className={cn('size-3.5 shrink-0', iconToneClass)} aria-hidden="true" />
-            : <FolderIcon data-slot="agent-workspace-project-folder-icon" data-state="collapsed" className={cn('size-3.5 shrink-0', iconToneClass)} aria-hidden="true" />}
+          <GroupLeadingIcon
+            expanded={expanded}
+            toneClass={iconToneClass}
+            defaultIcon={expanded
+              ? <FolderOpenIcon data-slot="agent-workspace-project-folder-icon" data-state="expanded" className={cn('size-3.5 shrink-0', iconToneClass)} />
+              : <FolderIcon data-slot="agent-workspace-project-folder-icon" data-state="collapsed" className={cn('size-3.5 shrink-0', iconToneClass)} />}
+          />
           <span className="agent-workspace-sidebar-text-trim min-w-0 flex-1 truncate">{group.name}</span>
           {group.pinned && showPinIndicator && (
             <PinIcon className="size-3 shrink-0 text-muted-foreground/70" aria-hidden="true" />
@@ -631,7 +684,7 @@ function SortableProjectGroup({
       </Tooltip>
 
       {group.collapsed && (
-        <>
+        <span className="agent-workspace-sidebar-group-trailing shrink-0 items-center">
           <GroupActivityIndicator
             waiting={group.waitingCount}
             running={group.runningCount}
@@ -641,7 +694,7 @@ function SortableProjectGroup({
           {showActiveDot && (
             <CollapsedActiveSessionIndicator label={t('agentWorkspace.sidebar.activeInCollapsedGroup')} />
           )}
-        </>
+        </span>
       )}
 
       <div className="agent-workspace-sidebar-folder-actions flex shrink-0 items-center gap-0.5">
@@ -775,6 +828,351 @@ function SortableProjectGroup({
   );
 }
 
+interface TerminalGroupItem {
+  readonly kind: 'live' | 'offline';
+  readonly key: string;
+  readonly scopeKey: string | null;
+  readonly terminalId: string | null;
+  readonly label: string;
+  readonly detail: string;
+  readonly sessions: readonly AiSessionSummary[];
+  readonly waitingCount: number;
+  readonly runningCount: number;
+}
+
+interface SortableTerminalGroupProps {
+  readonly group: TerminalGroupItem;
+  readonly draggable: boolean;
+  readonly collapsed: boolean;
+  readonly hasHiddenActiveSession: boolean;
+  readonly isRecovering: boolean;
+  readonly recoverLabel: string;
+  readonly onToggle: () => void;
+  readonly onNewSession?: () => void;
+  readonly onOpenInPane?: () => void;
+  readonly onRecover?: () => void;
+  readonly onCopyEndpoint: () => void;
+  readonly onHideOffline?: () => void;
+  readonly children: React.ReactNode;
+}
+
+function SortableTerminalGroup({
+  group,
+  draggable,
+  collapsed,
+  hasHiddenActiveSession,
+  isRecovering,
+  recoverLabel,
+  onToggle,
+  onNewSession,
+  onOpenInPane,
+  onRecover,
+  onCopyEndpoint,
+  onHideOffline,
+  children,
+}: SortableTerminalGroupProps): React.ReactNode {
+  const { t } = useI18n();
+  const [contextMenuOpen, setContextMenuOpen] = useState(false);
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({
+    id: group.key,
+    disabled: !draggable,
+  });
+  const style = transform || transition
+    ? { transform: CSS.Translate.toString(transform), transition }
+    : undefined;
+  const isOffline = group.kind === 'offline';
+  const iconTone = isOffline ? 'text-muted-foreground/60' : 'text-muted-foreground';
+  const showActiveDot = hasHiddenActiveSession && group.waitingCount === 0 && group.runningCount === 0;
+  const terminalActionsLabel = t('agentWorkspace.sidebar.terminalActions', { name: group.label });
+
+  const terminalRow = (
+    <div
+      className={cn(
+        'agent-workspace-sidebar-folder-row relative flex h-7 min-w-0 items-center rounded-lg pr-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground has-[[data-popup-open]]:bg-accent has-[[data-popup-open]]:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground',
+        isOffline && 'text-muted-foreground/75 hover:text-muted-foreground',
+      )}
+    >
+      <Tooltip disableHoverablePopup disabled={isDragging || contextMenuOpen}>
+        <TooltipTrigger
+          render={(
+            <button
+              ref={setActivatorNodeRef}
+              type="button"
+              aria-expanded={!collapsed}
+              {...(draggable ? { ...attributes, ...listeners } : {})}
+              onClick={onToggle}
+              className={cn(
+                'flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden pl-1.5 text-left text-[13px] font-normal',
+                draggable && 'touch-none select-none',
+                isDragging && 'cursor-grabbing',
+              )}
+            />
+          )}
+        >
+          <GroupLeadingIcon
+            expanded={!collapsed}
+            toneClass={iconTone}
+            defaultIcon={<SquareTerminalIcon className={cn('size-3.5 shrink-0', iconTone)} />}
+          />
+          <span className="agent-workspace-sidebar-text-trim min-w-0 flex-1 truncate">{group.label}</span>
+          {isOffline && (
+            <span className="agent-workspace-sidebar-group-trailing shrink-0 items-center">
+              <Badge
+                variant="secondary"
+                size="sm"
+                className="mr-0.5 text-muted-foreground"
+              >
+                {t('agentWorkspace.sidebar.offline')}
+              </Badge>
+            </span>
+          )}
+        </TooltipTrigger>
+        <TooltipContent side="top" align="start" className="pointer-events-none max-w-72 break-all">
+          {group.detail}
+        </TooltipContent>
+      </Tooltip>
+
+      {collapsed && (
+        <span className="agent-workspace-sidebar-group-trailing shrink-0 items-center">
+          <GroupActivityIndicator
+            waiting={group.waitingCount}
+            running={group.runningCount}
+            waitingLabel={t('agentWorkspace.sidebar.waitingBadge', { count: group.waitingCount })}
+            runningLabel={t('agentWorkspace.sidebar.runningBadge', { count: group.runningCount })}
+          />
+          {showActiveDot && (
+            <CollapsedActiveSessionIndicator label={t('agentWorkspace.sidebar.activeInCollapsedGroup')} />
+          )}
+        </span>
+      )}
+
+      {group.terminalId ? (
+        <div className="agent-workspace-sidebar-folder-actions flex shrink-0 items-center gap-0.5">
+          <DropdownMenu>
+            <Tooltip disabled={contextMenuOpen}>
+              <TooltipTrigger
+                render={(
+                  <DropdownMenuTrigger
+                    render={(
+                      <button
+                        type="button"
+                        data-slot="agent-workspace-terminal-actions"
+                        aria-label={terminalActionsLabel}
+                        className={SIDEBAR_ROW_ICON_BTN_CLASS}
+                      />
+                    )}
+                  />
+                )}
+              >
+                <EllipsisVerticalIcon className="size-3" />
+              </TooltipTrigger>
+              <TooltipContent>{terminalActionsLabel}</TooltipContent>
+            </Tooltip>
+            <DropdownMenuContent align="start" className={SIDEBAR_OVERFLOW_MENU_CONTENT_CLASS}>
+              <DropdownMenuGroup>
+                {onNewSession && (
+                  <DropdownMenuItem size="sm" onClick={onNewSession}>
+                    {t('agentWorkspace.sidebar.newSession')}
+                  </DropdownMenuItem>
+                )}
+                {onOpenInPane && (
+                  <DropdownMenuItem size="sm" onClick={onOpenInPane}>
+                    {t('agentWorkspace.sidebar.openTerminalInPane')}
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator inset />
+              <DropdownMenuGroup>
+                <DropdownMenuItem size="sm" onClick={onCopyEndpoint}>
+                  {t('agentWorkspace.sidebar.copyEndpoint')}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          {onNewSession && (
+            <Tooltip disabled={contextMenuOpen}>
+              <TooltipTrigger
+                render={(
+                  <button
+                    type="button"
+                    data-slot="agent-workspace-terminal-new-session"
+                    aria-label={t('agentWorkspace.sidebar.newTerminalSession', { name: group.label })}
+                    onClick={onNewSession}
+                    className={SIDEBAR_ROW_ICON_BTN_CLASS}
+                  />
+                )}
+              >
+                <PlusIcon className="size-3" />
+              </TooltipTrigger>
+              <TooltipContent>
+                {t('agentWorkspace.sidebar.newTerminalSession', { name: group.label })}
+              </TooltipContent>
+            </Tooltip>
+          )}
+        </div>
+      ) : group.scopeKey ? (
+        <div className="agent-workspace-sidebar-folder-actions flex shrink-0 items-center gap-0.5">
+          <DropdownMenu>
+            <Tooltip disabled={contextMenuOpen}>
+              <TooltipTrigger
+                render={(
+                  <DropdownMenuTrigger
+                    render={(
+                      <button
+                        type="button"
+                        data-slot="agent-workspace-terminal-actions"
+                        aria-label={terminalActionsLabel}
+                        className={SIDEBAR_ROW_ICON_BTN_CLASS}
+                      />
+                    )}
+                  />
+                )}
+              >
+                <EllipsisVerticalIcon className="size-3" />
+              </TooltipTrigger>
+              <TooltipContent>{terminalActionsLabel}</TooltipContent>
+            </Tooltip>
+            <DropdownMenuContent align="start" className={SIDEBAR_OVERFLOW_MENU_CONTENT_CLASS}>
+              <DropdownMenuGroup>
+                {onRecover && (
+                  <DropdownMenuItem size="sm" disabled={isRecovering} onClick={onRecover}>
+                    {recoverLabel}
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator inset />
+              <DropdownMenuGroup>
+                <DropdownMenuItem size="sm" onClick={onCopyEndpoint}>
+                  {t('agentWorkspace.sidebar.copyEndpoint')}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+              {onHideOffline && (
+                <>
+                  <DropdownMenuSeparator inset />
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem size="sm" onClick={onHideOffline}>
+                      {t('agentWorkspace.sidebar.hideOfflineTerminal')}
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          {onRecover && (
+            <Tooltip disabled={contextMenuOpen}>
+              <TooltipTrigger
+                render={(
+                  <button
+                    type="button"
+                    data-slot="agent-workspace-terminal-reconnect"
+                    disabled={isRecovering}
+                    aria-busy={isRecovering || undefined}
+                    aria-label={recoverLabel}
+                    onClick={onRecover}
+                    className={SIDEBAR_ROW_ICON_BTN_CLASS}
+                  />
+                )}
+              >
+                {isRecovering
+                  ? <Spinner className="size-3" aria-hidden="true" />
+                  : <RotateCwIcon className="size-3" aria-hidden="true" />}
+              </TooltipTrigger>
+              <TooltipContent>{recoverLabel}</TooltipContent>
+            </Tooltip>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={cn(
+        'flex min-w-0 flex-col',
+        isDragging && 'relative z-10 rounded-lg bg-card/95 opacity-90 shadow-sm ring-1 ring-border/70',
+      )}
+      data-slot="agent-workspace-terminal-group"
+      data-terminal-id={group.terminalId ?? undefined}
+      data-terminal-scope={group.scopeKey ?? undefined}
+      data-terminal-offline={isOffline || undefined}
+      data-draggable={draggable || undefined}
+      data-dragging={isDragging || undefined}
+      data-recovering={isRecovering || undefined}
+      data-has-active-session={hasHiddenActiveSession || undefined}
+    >
+      {(group.terminalId || group.scopeKey) ? (
+        <ContextMenu open={contextMenuOpen} onOpenChange={setContextMenuOpen}>
+          <ContextMenuTrigger render={terminalRow} />
+          <ContextMenuContent className={SIDEBAR_OVERFLOW_MENU_CONTENT_CLASS}>
+            {group.terminalId ? (
+              <>
+                <ContextMenuGroup>
+                  {onNewSession && (
+                    <ContextMenuItem onClick={onNewSession}>
+                      {t('agentWorkspace.sidebar.newSession')}
+                    </ContextMenuItem>
+                  )}
+                  {onOpenInPane && (
+                    <ContextMenuItem onClick={onOpenInPane}>
+                      {t('agentWorkspace.sidebar.openTerminalInPane')}
+                    </ContextMenuItem>
+                  )}
+                </ContextMenuGroup>
+                <ContextMenuSeparator />
+                <ContextMenuGroup>
+                  <ContextMenuItem onClick={onCopyEndpoint}>
+                    {t('agentWorkspace.sidebar.copyEndpoint')}
+                  </ContextMenuItem>
+                </ContextMenuGroup>
+              </>
+            ) : (
+              <>
+                <ContextMenuGroup>
+                  {onRecover && (
+                    <ContextMenuItem disabled={isRecovering} onClick={onRecover}>
+                      {recoverLabel}
+                    </ContextMenuItem>
+                  )}
+                </ContextMenuGroup>
+                <ContextMenuSeparator />
+                <ContextMenuGroup>
+                  <ContextMenuItem onClick={onCopyEndpoint}>
+                    {t('agentWorkspace.sidebar.copyEndpoint')}
+                  </ContextMenuItem>
+                </ContextMenuGroup>
+                {onHideOffline && (
+                  <>
+                    <ContextMenuSeparator />
+                    <ContextMenuGroup>
+                      <ContextMenuItem onClick={onHideOffline}>
+                        {t('agentWorkspace.sidebar.hideOfflineTerminal')}
+                      </ContextMenuItem>
+                    </ContextMenuGroup>
+                  </>
+                )}
+              </>
+            )}
+          </ContextMenuContent>
+        </ContextMenu>
+      ) : terminalRow}
+
+      {children}
+    </div>
+  );
+}
+
 export interface AgentWorkspaceSidebarProps {
   readonly projectBridge: AiSidebarBridge | null;
   readonly terminalBridge: AiSidebarBridge | null;
@@ -811,6 +1209,7 @@ export function AgentWorkspaceSidebar({
   const generalCollapsed = useWorkbenchWorkspaceStore((state) => state.generalCollapsed);
   const collapsedTerminalKeys = useWorkbenchWorkspaceStore((state) => state.collapsedTerminalKeys);
   const hiddenOfflineTerminalScopes = useWorkbenchWorkspaceStore((state) => state.hiddenOfflineTerminalScopes);
+  const terminalOrder = useWorkbenchWorkspaceStore((state) => state.terminalOrder);
   const addProject = useWorkbenchWorkspaceStore((state) => state.addProject);
   const removeProject = useWorkbenchWorkspaceStore((state) => state.removeProject);
   const togglePinProject = useWorkbenchWorkspaceStore((state) => state.togglePinProject);
@@ -828,6 +1227,7 @@ export function AgentWorkspaceSidebar({
   const hideOfflineTerminalScope = useWorkbenchWorkspaceStore((state) => state.hideOfflineTerminalScope);
   const unhideOfflineTerminalScope = useWorkbenchWorkspaceStore((state) => state.unhideOfflineTerminalScope);
   const reorderProjects = useWorkbenchWorkspaceStore((state) => state.reorderProjects);
+  const reorderTerminals = useWorkbenchWorkspaceStore((state) => state.reorderTerminals);
 
   const projectSensors = useSensors(
     useSensor(TrackpadSafePointerSensor, { activationConstraint: { distance: 5 } }),
@@ -841,6 +1241,7 @@ export function AgentWorkspaceSidebar({
   const [generalRenameOpen, setGeneralRenameOpen] = useState(false);
   const [generalRenameValue, setGeneralRenameValue] = useState('');
   const [openContextMenuKey, setOpenContextMenuKey] = useState<string | null>(null);
+  const [terminalKeyOrder, setTerminalKeyOrder] = useState<readonly string[]>([]);
   const [expandedLimits, setExpandedLimits] = useState<Readonly<Record<string, number>>>({});
   const [recentLimit, setRecentLimit] = useState(INITIAL_RECENT_SESSION_LIMIT);
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
@@ -900,6 +1301,8 @@ export function AgentWorkspaceSidebar({
     )),
     [statusFilter, terminalSessions],
   );
+
+  const pinnedSessionIdSet = useMemo(() => new Set(pinnedSessionIds), [pinnedSessionIds]);
 
   // Build unified project groups from explicit workspace projects + discovered session roots.
   const projectGroups = useMemo(() => {
@@ -978,12 +1381,13 @@ export function AgentWorkspaceSidebar({
     const filteredGeneral = normalizedQuery.length === 0 || generalQueryMatch
       ? general
       : general.filter((session) => session.title.toLocaleLowerCase(locale).includes(normalizedQuery));
-    const generalActivity = countActiveSessions(general);
+    const unpinnedGeneral = filteredGeneral.filter((session) => !pinnedSessionIdSet.has(session.id));
+    const generalActivity = countActiveSessions(unpinnedGeneral);
     const generalVisible = statusFilter !== 'all'
-      ? filteredGeneral.length > 0
+      ? unpinnedGeneral.length > 0
       : normalizedQuery.length > 0
-        ? filteredGeneral.length > 0 || (general.length > 0 && generalQueryMatch)
-        : general.length > 0 || (explicitGeneralDraft && activeLane === 'project' && selectedRoot === null);
+        ? unpinnedGeneral.length > 0 || (general.some((session) => !pinnedSessionIdSet.has(session.id)) && generalQueryMatch)
+        : unpinnedGeneral.length > 0 || (explicitGeneralDraft && activeLane === 'project' && selectedRoot === null);
 
     return {
       general: {
@@ -1002,6 +1406,7 @@ export function AgentWorkspaceSidebar({
     hiddenAutoRoots,
     locale,
     normalizedQuery,
+    pinnedSessionIdSet,
     projects,
     selectedRoot,
     sortBy,
@@ -1108,8 +1513,38 @@ export function AgentWorkspaceSidebar({
       };
     }).filter((group) => group.visible);
 
-    return [...liveGroups, ...orphanGroups];
-  }, [hiddenOfflineScopeSet, locale, normalizedQuery, statusFilter, t, terminals, topLevelTerminalSessions]);
+    const combined = [...liveGroups, ...orphanGroups];
+    if (terminalOrder.length > 0 || terminalKeyOrder.length > 0) {
+      const scopeIndexMap = new Map(terminalOrder.map((scope, index) => [scope, index]));
+      const keyIndexMap = new Map(terminalKeyOrder.map((key, index) => [key, index]));
+      combined.sort((left, right) => {
+        const leftKeyIdx = keyIndexMap.get(left.key);
+        const rightKeyIdx = keyIndexMap.get(right.key);
+        if (leftKeyIdx !== undefined && rightKeyIdx !== undefined && leftKeyIdx !== rightKeyIdx) {
+          return leftKeyIdx - rightKeyIdx;
+        }
+        const leftScopeIdx = left.scopeKey
+          ? (scopeIndexMap.get(left.scopeKey) ?? Number.MAX_SAFE_INTEGER)
+          : Number.MAX_SAFE_INTEGER;
+        const rightScopeIdx = right.scopeKey
+          ? (scopeIndexMap.get(right.scopeKey) ?? Number.MAX_SAFE_INTEGER)
+          : Number.MAX_SAFE_INTEGER;
+        if (leftScopeIdx !== rightScopeIdx) return leftScopeIdx - rightScopeIdx;
+        return 0;
+      });
+    }
+    return combined;
+  }, [
+    hiddenOfflineScopeSet,
+    locale,
+    normalizedQuery,
+    statusFilter,
+    t,
+    terminalKeyOrder,
+    terminalOrder,
+    terminals,
+    topLevelTerminalSessions,
+  ]);
 
   const recentFlatSessions = useMemo(() => {
     const items: Array<{
@@ -1157,7 +1592,6 @@ export function AgentWorkspaceSidebar({
     return items;
   }, [generalGroupLabel, locale, normalizedQuery, pinnedSessionIds, t, topLevelProjectSessions, topLevelTerminalSessions]);
 
-  const pinnedSessionIdSet = useMemo(() => new Set(pinnedSessionIds), [pinnedSessionIds]);
   const pinnedProjectPathSet = useMemo(
     () => new Set(projects.filter((entry) => entry.pinned).map((entry) => entry.path)),
     [projects],
@@ -1416,6 +1850,11 @@ export function AgentWorkspaceSidebar({
     () => projectGroups.projects.map((group) => group.path),
     [projectGroups.projects],
   );
+  const canDragTerminals = normalizedQuery.length === 0 && statusFilter === 'all' && terminalGroups.length > 1;
+  const terminalSortableIds = useMemo(
+    () => terminalGroups.map((group) => group.key),
+    [terminalGroups],
+  );
 
   const handleProjectDragEnd = (event: DragEndEvent): void => {
     const { active, over } = event;
@@ -1430,6 +1869,17 @@ export function AgentWorkspaceSidebar({
       ? { [activeGroup.path]: overGroup.pinned }
       : undefined;
     reorderProjects(moved.map((group) => group.path), pinOverrides);
+  };
+
+  const handleTerminalDragEnd = (event: DragEndEvent): void => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIndex = terminalGroups.findIndex((group) => group.key === active.id);
+    const newIndex = terminalGroups.findIndex((group) => group.key === over.id);
+    if (oldIndex < 0 || newIndex < 0 || oldIndex === newIndex) return;
+    const moved = arrayMove(terminalGroups, oldIndex, newIndex);
+    setTerminalKeyOrder(moved.map((group) => group.key));
+    reorderTerminals(moved.map((group) => group.scopeKey).filter((scope): scope is string => Boolean(scope)));
   };
 
   const isLoading = Boolean(projectBridge?.loading || terminalBridge?.loading);
@@ -1543,7 +1993,7 @@ export function AgentWorkspaceSidebar({
         {(hiddenCount > 0 || canShowLess) && (
           <div
             data-slot="agent-workspace-sidebar-group-overflow"
-            className="ml-4 flex h-7 min-w-0 items-center gap-1 pr-1"
+            className="ml-3 flex h-7 min-w-0 items-center gap-1 pr-1"
           >
             {hiddenCount > 0 ? (
               <>
@@ -1557,7 +2007,7 @@ export function AgentWorkspaceSidebar({
                       (prev[groupKey] ?? INITIAL_GROUP_SESSION_LIMIT) + GROUP_SESSION_LOAD_STEP,
                     ),
                   }))}
-                  className="flex h-full min-w-0 flex-1 items-center rounded-lg pr-2 pl-[26px] text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  className="flex h-full min-w-0 flex-1 items-center rounded-lg pr-2 pl-6 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                 >
                   <span className="min-w-0 truncate">
                     {t('agentWorkspace.sidebar.showMoreSessions', { count: hiddenCount })}
@@ -1575,7 +2025,7 @@ export function AgentWorkspaceSidebar({
                 type="button"
                 data-slot="agent-workspace-sidebar-show-less"
                 onClick={() => resetGroupLimit(groupKey)}
-                className="flex h-full min-w-0 flex-1 items-center rounded-lg pr-2 pl-[26px] text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                className="flex h-full min-w-0 flex-1 items-center rounded-lg pr-2 pl-6 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               >
                 <span className="min-w-0 truncate">
                   {t('agentWorkspace.sidebar.showLessSessions')}
@@ -1850,6 +2300,7 @@ export function AgentWorkspaceSidebar({
                           summary={summary}
                           subtitle={subtitle}
                           subtitleKind={subtitleKind}
+                          leadingIcon="pin"
                           indented={false}
                           pinned={pinnedSessionIdSet.has(summary.id)}
                           projectPinned={normalizedWorkspaceRoot ? pinnedProjectPathSet.has(normalizedWorkspaceRoot) : false}
@@ -1970,7 +2421,7 @@ export function AgentWorkspaceSidebar({
 
                       {pinnedSessions.length > 0 && (
                         <div className="flex min-w-0 flex-col gap-0.5" data-slot="agent-workspace-pinned-sessions">
-                          {pinnedSessions.map(({ lane, subtitleKind, summary, subtitle }) => {
+                          {pinnedSessions.map(({ lane, summary, subtitle }) => {
                             const bridge = lane === 'terminal' ? terminalBridge : projectBridge;
                             const matchedTerminal = lane === 'terminal'
                               ? matchTerminalForSession(summary, terminals.filter((item) => item.status === 'connected' && !item.ptyInfo?.sandboxBinding))
@@ -1982,8 +2433,8 @@ export function AgentWorkspaceSidebar({
                               <SidebarSessionRow
                                 key={`pinned:${lane}:${summary.id}`}
                                 summary={summary}
-                                subtitle={subtitle}
-                                subtitleKind={subtitleKind}
+                                tooltip={subtitle ? `${summary.title} · ${subtitle}` : summary.title}
+                                leadingIcon="chat"
                                 indented={false}
                                 pinned
                                 projectPinned={normalizedWorkspaceRoot ? pinnedProjectPathSet.has(normalizedWorkspaceRoot) : false}
@@ -2102,7 +2553,7 @@ export function AgentWorkspaceSidebar({
                         const generalContextOpen = openContextMenuKey === generalMenuKey;
                         const generalRow = (
                           <div
-                            className="agent-workspace-sidebar-folder-row flex h-7 min-w-0 items-center rounded-lg pr-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground has-[[data-popup-open]]:bg-accent has-[[data-popup-open]]:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
+                            className="agent-workspace-sidebar-folder-row relative flex h-7 min-w-0 items-center rounded-lg pr-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground has-[[data-popup-open]]:bg-accent has-[[data-popup-open]]:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
                           >
                             <button
                               type="button"
@@ -2115,16 +2566,17 @@ export function AgentWorkspaceSidebar({
                               }}
                               className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden pl-1.5 text-left text-[13px] font-normal"
                             >
-                              {generalExpanded
-                                ? <ChevronDownIcon data-slot="agent-workspace-group-chevron" className={cn('size-3.5 shrink-0', generalIconTone)} aria-hidden="true" />
-                                : <ChevronRightIcon data-slot="agent-workspace-group-chevron" className={cn('size-3.5 shrink-0', generalIconTone)} aria-hidden="true" />}
-                              {generalExpanded
-                                ? <FolderOpenIcon data-slot="agent-workspace-general-folder-icon" data-state="expanded" className={cn('size-3.5 shrink-0', generalIconTone)} aria-hidden="true" />
-                                : <FolderIcon data-slot="agent-workspace-general-folder-icon" data-state="collapsed" className={cn('size-3.5 shrink-0', generalIconTone)} aria-hidden="true" />}
+                              <GroupLeadingIcon
+                                expanded={generalExpanded}
+                                toneClass={generalIconTone}
+                                defaultIcon={generalExpanded
+                                  ? <FolderOpenIcon data-slot="agent-workspace-general-folder-icon" data-state="expanded" className={cn('size-3.5 shrink-0', generalIconTone)} />
+                                  : <FolderIcon data-slot="agent-workspace-general-folder-icon" data-state="collapsed" className={cn('size-3.5 shrink-0', generalIconTone)} />}
+                              />
                               <span className="agent-workspace-sidebar-text-trim min-w-0 flex-1 truncate">{generalGroupLabel}</span>
                             </button>
                             {effectiveGeneralCollapsed && (
-                              <>
+                              <span className="agent-workspace-sidebar-group-trailing shrink-0 items-center">
                                 <GroupActivityIndicator
                                   waiting={projectGroups.general.waitingCount}
                                   running={projectGroups.general.runningCount}
@@ -2134,7 +2586,7 @@ export function AgentWorkspaceSidebar({
                                 {generalShowActiveDot && (
                                   <CollapsedActiveSessionIndicator label={t('agentWorkspace.sidebar.activeInCollapsedGroup')} />
                                 )}
-                              </>
+                              </span>
                             )}
                             <div className="agent-workspace-sidebar-folder-actions flex shrink-0 items-center gap-0.5">
                               <DropdownMenu>
@@ -2303,310 +2755,68 @@ export function AgentWorkspaceSidebar({
                       }}
                       className="flex h-7 w-full min-w-0 items-center gap-1 overflow-hidden rounded-lg pr-2 pl-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                     >
-                      <span className="size-3.5 shrink-0" aria-hidden="true" />
                       <SquareTerminalIcon className="size-3.5 shrink-0" aria-hidden="true" />
                       <span className="agent-workspace-sidebar-text-trim min-w-0 flex-1 truncate">
                         {t('agentWorkspace.sidebar.noTerminals')}
                       </span>
                     </button>
-                  ) : terminalGroups.map((group) => {
-                    const collapsed = normalizedQuery.length > 0 || hasActiveStatusFilter
-                      ? false
-                      : collapsedTerminalKeySet.has(group.key);
-                    const hasHiddenActive = hasHiddenActiveInGroup(
-                      group.sessions,
-                      activeTerminalSessionId,
-                      collapsed,
-                    );
-                    const isOffline = group.kind === 'offline';
-                    const isRecovering = isOffline && pendingOfflineRecovery?.groupKey === group.key;
-                    const iconTone = isOffline
-                      ? 'text-muted-foreground/60'
-                      : 'text-muted-foreground';
-                    const showActiveDot = hasHiddenActive && group.waitingCount === 0 && group.runningCount === 0;
-                    const terminalContextOpen = openContextMenuKey === group.key;
-                    const isLocalOffline = isOffline && group.scopeKey === 'terminal-login:local';
-                    const hasSavedProfile = isOffline && !isLocalOffline && Boolean(group.scopeKey)
-                      && profiles.some((candidate) => terminalLoginScopeKey(candidate) === group.scopeKey);
-                    const recoverLabel = isLocalOffline
-                      ? t('agentWorkspace.sidebar.reopenLocalTerminal')
-                      : hasSavedProfile
-                        ? t('agentWorkspace.sidebar.reconnectTerminal', { name: group.label })
-                        : t('agentWorkspace.sidebar.connectTerminal');
-                    const terminalActionsLabel = t('agentWorkspace.sidebar.terminalActions', { name: group.label });
-
-                    const terminalRow = (
-                      <div
-                        className={cn(
-                          'agent-workspace-sidebar-folder-row flex h-7 min-w-0 items-center rounded-lg pr-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground has-[[data-popup-open]]:bg-accent has-[[data-popup-open]]:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground',
-                          isOffline && 'text-muted-foreground/75 hover:text-muted-foreground',
-                        )}
-                      >
-                        <Tooltip disableHoverablePopup disabled={terminalContextOpen}>
-                          <TooltipTrigger
-                            render={(
-                              <button
-                                type="button"
-                                aria-expanded={!collapsed}
-                                onClick={() => {
-                                  if (normalizedQuery.length === 0 && !hasActiveStatusFilter) {
-                                    if (!collapsed) resetGroupLimit(group.key);
-                                    toggleTerminalCollapsed(group.key);
-                                  }
-                                }}
-                                className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden pl-1.5 text-left text-[13px] font-normal"
-                              />
-                            )}
-                          >
-                            {!collapsed
-                              ? <ChevronDownIcon data-slot="agent-workspace-group-chevron" className={cn('size-3.5 shrink-0', iconTone)} aria-hidden="true" />
-                              : <ChevronRightIcon data-slot="agent-workspace-group-chevron" className={cn('size-3.5 shrink-0', iconTone)} aria-hidden="true" />}
-                            <SquareTerminalIcon className={cn('size-3.5 shrink-0', iconTone)} aria-hidden="true" />
-                            <span className="agent-workspace-sidebar-text-trim min-w-0 flex-1 truncate">{group.label}</span>
-                            {isOffline && (
-                              <Badge variant="secondary" size="sm" className="mr-0.5 shrink-0 text-muted-foreground">
-                                {t('agentWorkspace.sidebar.offline')}
-                              </Badge>
-                            )}
-                          </TooltipTrigger>
-                          <TooltipContent side="top" align="start" className="pointer-events-none max-w-72 break-all">
-                            {group.detail}
-                          </TooltipContent>
-                        </Tooltip>
-
-                        {collapsed && (
-                          <>
-                            <GroupActivityIndicator
-                              waiting={group.waitingCount}
-                              running={group.runningCount}
-                              waitingLabel={t('agentWorkspace.sidebar.waitingBadge', { count: group.waitingCount })}
-                              runningLabel={t('agentWorkspace.sidebar.runningBadge', { count: group.runningCount })}
-                            />
-                            {showActiveDot && (
-                              <CollapsedActiveSessionIndicator label={t('agentWorkspace.sidebar.activeInCollapsedGroup')} />
-                            )}
-                          </>
-                        )}
-
-                        {group.terminalId ? (
-                          <div className="agent-workspace-sidebar-folder-actions flex shrink-0 items-center gap-0.5">
-                            <DropdownMenu>
-                              <Tooltip disabled={terminalContextOpen}>
-                                <TooltipTrigger
-                                  render={(
-                                    <DropdownMenuTrigger
-                                      render={(
-                                        <button
-                                          type="button"
-                                          data-slot="agent-workspace-terminal-actions"
-                                          aria-label={terminalActionsLabel}
-                                          className={SIDEBAR_ROW_ICON_BTN_CLASS}
-                                        />
-                                      )}
-                                    />
-                                  )}
-                                >
-                                  <EllipsisVerticalIcon className="size-3" />
-                                </TooltipTrigger>
-                                <TooltipContent>{terminalActionsLabel}</TooltipContent>
-                              </Tooltip>
-                              <DropdownMenuContent align="start" className={SIDEBAR_OVERFLOW_MENU_CONTENT_CLASS}>
-                                <DropdownMenuGroup>
-                                  <DropdownMenuItem size="sm" onClick={() => handleNewTerminalSession(group.terminalId!)}>
-                                    {t('agentWorkspace.sidebar.newSession')}
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem size="sm" onClick={() => handleOpenTerminalInPane(group.terminalId!)}>
-                                    {t('agentWorkspace.sidebar.openTerminalInPane')}
-                                  </DropdownMenuItem>
-                                </DropdownMenuGroup>
-                                <DropdownMenuSeparator inset />
-                                <DropdownMenuGroup>
-                                  <DropdownMenuItem
-                                    size="sm"
-                                    onClick={() => handleCopyText(group.detail, t('agentWorkspace.sidebar.copyEndpointDone'))}
-                                  >
-                                    {t('agentWorkspace.sidebar.copyEndpoint')}
-                                  </DropdownMenuItem>
-                                </DropdownMenuGroup>
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-
-                            <Tooltip disabled={terminalContextOpen}>
-                              <TooltipTrigger
-                                render={(
-                                  <button
-                                    type="button"
-                                    data-slot="agent-workspace-terminal-new-session"
-                                    aria-label={t('agentWorkspace.sidebar.newTerminalSession', { name: group.label })}
-                                    onClick={() => handleNewTerminalSession(group.terminalId!)}
-                                    className={SIDEBAR_ROW_ICON_BTN_CLASS}
-                                  />
-                                )}
-                              >
-                                <PlusIcon className="size-3" />
-                              </TooltipTrigger>
-                              <TooltipContent>
-                                {t('agentWorkspace.sidebar.newTerminalSession', { name: group.label })}
-                              </TooltipContent>
-                            </Tooltip>
-                          </div>
-                        ) : group.scopeKey ? (
-                          <div
-                            className={cn(
-                              'agent-workspace-sidebar-folder-actions flex shrink-0 items-center gap-0.5',
-                              isRecovering && 'ml-1 max-w-14 opacity-100',
-                            )}
-                          >
-                            <DropdownMenu>
-                              <Tooltip disabled={terminalContextOpen}>
-                                <TooltipTrigger
-                                  render={(
-                                    <DropdownMenuTrigger
-                                      render={(
-                                        <button
-                                          type="button"
-                                          data-slot="agent-workspace-terminal-actions"
-                                          aria-label={terminalActionsLabel}
-                                          className={SIDEBAR_ROW_ICON_BTN_CLASS}
-                                        />
-                                      )}
-                                    />
-                                  )}
-                                >
-                                  <EllipsisVerticalIcon className="size-3" />
-                                </TooltipTrigger>
-                                <TooltipContent>{terminalActionsLabel}</TooltipContent>
-                              </Tooltip>
-                              <DropdownMenuContent align="start" className={SIDEBAR_OVERFLOW_MENU_CONTENT_CLASS}>
-                                <DropdownMenuGroup>
-                                  <DropdownMenuItem
-                                    size="sm"
-                                    disabled={isRecovering}
-                                    onClick={() => handleRecoverOfflineTerminal(group.key, group.scopeKey!)}
-                                  >
-                                    {recoverLabel}
-                                  </DropdownMenuItem>
-                                </DropdownMenuGroup>
-                                <DropdownMenuSeparator inset />
-                                <DropdownMenuGroup>
-                                  <DropdownMenuItem
-                                    size="sm"
-                                    onClick={() => handleCopyText(group.detail, t('agentWorkspace.sidebar.copyEndpointDone'))}
-                                  >
-                                    {t('agentWorkspace.sidebar.copyEndpoint')}
-                                  </DropdownMenuItem>
-                                </DropdownMenuGroup>
-                                <DropdownMenuSeparator inset />
-                                <DropdownMenuGroup>
-                                  <DropdownMenuItem
-                                    size="sm"
-                                    onClick={() => handleHideOfflineTerminal(group.scopeKey!, group.label)}
-                                  >
-                                    {t('agentWorkspace.sidebar.hideOfflineTerminal')}
-                                  </DropdownMenuItem>
-                                </DropdownMenuGroup>
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-
-                            <Tooltip disabled={terminalContextOpen}>
-                              <TooltipTrigger
-                                render={(
-                                  <button
-                                    type="button"
-                                    data-slot="agent-workspace-terminal-reconnect"
-                                    disabled={isRecovering}
-                                    aria-busy={isRecovering || undefined}
-                                    aria-label={recoverLabel}
-                                    onClick={() => handleRecoverOfflineTerminal(group.key, group.scopeKey!)}
-                                    className={SIDEBAR_ROW_ICON_BTN_CLASS}
-                                  />
-                                )}
-                              >
-                                {isRecovering
-                                  ? <Spinner className="size-3" aria-hidden="true" />
-                                  : <RotateCwIcon className="size-3" aria-hidden="true" />}
-                              </TooltipTrigger>
-                              <TooltipContent>{recoverLabel}</TooltipContent>
-                            </Tooltip>
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-
-                    return (
-                      <div
-                        key={group.key}
-                        className="flex min-w-0 flex-col"
-                        data-slot="agent-workspace-terminal-group"
-                        data-terminal-id={group.terminalId ?? undefined}
-                        data-terminal-offline={isOffline || undefined}
-                        data-recovering={isRecovering || undefined}
-                        data-has-active-session={hasHiddenActive || undefined}
-                      >
-                        {(group.terminalId || group.scopeKey) ? (
-                          <ContextMenu
-                            open={terminalContextOpen}
-                            onOpenChange={(open) => {
-                              setOpenContextMenuKey((prev) => (open ? group.key : prev === group.key ? null : prev));
-                            }}
-                          >
-                            <ContextMenuTrigger render={terminalRow} />
-                            <ContextMenuContent className={SIDEBAR_OVERFLOW_MENU_CONTENT_CLASS}>
-                              {group.terminalId ? (
-                                <>
-                                  <ContextMenuGroup>
-                                    <ContextMenuItem onClick={() => handleNewTerminalSession(group.terminalId!)}>
-                                      {t('agentWorkspace.sidebar.newSession')}
-                                    </ContextMenuItem>
-                                    <ContextMenuItem onClick={() => handleOpenTerminalInPane(group.terminalId!)}>
-                                      {t('agentWorkspace.sidebar.openTerminalInPane')}
-                                    </ContextMenuItem>
-                                  </ContextMenuGroup>
-                                  <ContextMenuSeparator />
-                                  <ContextMenuGroup>
-                                    <ContextMenuItem
-                                      onClick={() => handleCopyText(group.detail, t('agentWorkspace.sidebar.copyEndpointDone'))}
-                                    >
-                                      {t('agentWorkspace.sidebar.copyEndpoint')}
-                                    </ContextMenuItem>
-                                  </ContextMenuGroup>
-                                </>
-                              ) : (
-                                <>
-                                  <ContextMenuGroup>
-                                    <ContextMenuItem
-                                      disabled={isRecovering}
-                                      onClick={() => handleRecoverOfflineTerminal(group.key, group.scopeKey!)}
-                                    >
-                                      {recoverLabel}
-                                    </ContextMenuItem>
-                                  </ContextMenuGroup>
-                                  <ContextMenuSeparator />
-                                  <ContextMenuGroup>
-                                    <ContextMenuItem
-                                      onClick={() => handleCopyText(group.detail, t('agentWorkspace.sidebar.copyEndpointDone'))}
-                                    >
-                                      {t('agentWorkspace.sidebar.copyEndpoint')}
-                                    </ContextMenuItem>
-                                  </ContextMenuGroup>
-                                  <ContextMenuSeparator />
-                                  <ContextMenuGroup>
-                                    <ContextMenuItem
-                                      onClick={() => handleHideOfflineTerminal(group.scopeKey!, group.label)}
-                                    >
-                                      {t('agentWorkspace.sidebar.hideOfflineTerminal')}
-                                    </ContextMenuItem>
-                                  </ContextMenuGroup>
-                                </>
-                              )}
-                            </ContextMenuContent>
-                          </ContextMenu>
-                        ) : terminalRow}
-
-                        {!collapsed && renderGroupSessions(group.key, group.sessions, 'terminal', group.terminalId)}
-                      </div>
-                    );
-                  })}
+                  ) : (
+                    <DndContext
+                      sensors={projectSensors}
+                      collisionDetection={closestCenter}
+                      modifiers={[restrictToVerticalAxis]}
+                      onDragEnd={handleTerminalDragEnd}
+                    >
+                      <SortableContext items={terminalSortableIds} strategy={verticalListSortingStrategy}>
+                        {terminalGroups.map((group) => {
+                          const collapsed = normalizedQuery.length > 0 || hasActiveStatusFilter
+                            ? false
+                            : collapsedTerminalKeySet.has(group.key);
+                          const hasHiddenActive = hasHiddenActiveInGroup(
+                            group.sessions,
+                            activeTerminalSessionId,
+                            collapsed,
+                          );
+                          const isOffline = group.kind === 'offline';
+                          const isRecovering = isOffline && pendingOfflineRecovery?.groupKey === group.key;
+                          const isLocalOffline = isOffline && group.scopeKey === 'terminal-login:local';
+                          const hasSavedProfile = isOffline && !isLocalOffline && Boolean(group.scopeKey)
+                            && profiles.some((candidate) => terminalLoginScopeKey(candidate) === group.scopeKey);
+                          const recoverLabel = isLocalOffline
+                            ? t('agentWorkspace.sidebar.reopenLocalTerminal')
+                            : hasSavedProfile
+                              ? t('agentWorkspace.sidebar.reconnectTerminal', { name: group.label })
+                              : t('agentWorkspace.sidebar.connectTerminal');
+                          const terminalId = group.terminalId;
+                          const scopeKey = group.scopeKey;
+                          return (
+                            <SortableTerminalGroup
+                              key={group.key}
+                              group={group}
+                              draggable={canDragTerminals}
+                              collapsed={collapsed}
+                              hasHiddenActiveSession={hasHiddenActive}
+                              isRecovering={isRecovering}
+                              recoverLabel={recoverLabel}
+                              onToggle={() => {
+                                if (normalizedQuery.length === 0 && !hasActiveStatusFilter) {
+                                  if (!collapsed) resetGroupLimit(group.key);
+                                  toggleTerminalCollapsed(group.key);
+                                }
+                              }}
+                              onNewSession={terminalId ? () => handleNewTerminalSession(terminalId) : undefined}
+                              onOpenInPane={terminalId ? () => handleOpenTerminalInPane(terminalId) : undefined}
+                              onRecover={!terminalId && scopeKey ? () => handleRecoverOfflineTerminal(group.key, scopeKey) : undefined}
+                              onCopyEndpoint={() => handleCopyText(group.detail, t('agentWorkspace.sidebar.copyEndpointDone'))}
+                              onHideOffline={!terminalId && scopeKey ? () => handleHideOfflineTerminal(scopeKey, group.label) : undefined}
+                            >
+                              {!collapsed && renderGroupSessions(group.key, group.sessions, 'terminal', terminalId)}
+                            </SortableTerminalGroup>
+                          );
+                        })}
+                      </SortableContext>
+                    </DndContext>
+                  )}
                 </div>
               )}
             </>

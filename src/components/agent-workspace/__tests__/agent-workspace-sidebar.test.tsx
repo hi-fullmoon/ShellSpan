@@ -1498,16 +1498,20 @@ describe('AgentWorkspaceSidebar', () => {
     expect(within(sessionMenu).getByRole('menuitem', { name: t('agentWorkspace.sidebar.copySessionId') })).toBeVisible();
 
     // Pin the conversation directly from the session menu -> surfaces dedicated Pinned section
-    // and places the pin indicator in the leading icon slot (not crowded next to trailing actions).
+    // with single-line h-7 height and a chat icon (no pin icon) in the leading slot.
     await user.click(within(sessionMenu).getByRole('menuitem', { name: t('agentWorkspace.sidebar.pinSession') }));
     const pinnedSection = document.querySelector('[data-slot="agent-workspace-pinned-section"]') as HTMLElement;
     expect(pinnedSection).not.toBeNull();
     expect(within(pinnedSection).getByText('Check menu items')).toBeVisible();
     const pinnedRow = pinnedSection.querySelector('[data-slot="agent-workspace-sidebar-session-row"]') as HTMLElement;
-    const pinIndicator = pinnedRow.querySelector('[data-slot="agent-workspace-session-pin-indicator"]') as HTMLElement;
-    expect(pinIndicator).not.toBeNull();
-    expect(pinIndicator.parentElement).toHaveClass('size-3.5', 'items-center', 'justify-center');
-    expect(pinnedRow.querySelector('button')?.firstElementChild).toBe(pinIndicator.parentElement);
+    expect(pinnedRow.querySelector('[data-slot="agent-workspace-session-pin-indicator"]')).toBeNull();
+    const sessionIcon = pinnedRow.querySelector('[data-slot="agent-workspace-session-icon"]') as HTMLElement;
+    expect(sessionIcon).not.toBeNull();
+    expect(sessionIcon).toHaveClass('size-3');
+    expect(sessionIcon.parentElement).toHaveClass('size-3.5', 'items-center', 'justify-center');
+    const pinnedRowButton = pinnedRow.querySelector('button') as HTMLButtonElement;
+    expect(pinnedRowButton).toHaveClass('h-7');
+    expect(pinnedRowButton.firstElementChild).toBe(sessionIcon.parentElement);
 
     // Pin the entire project from the project overflow menu and verify text-only menu items.
     await user.click(screen.getByRole('button', { name: t('agentWorkspace.sidebar.projectActions', { name: 'infra-ops' }) }));
@@ -1618,6 +1622,8 @@ describe('AgentWorkspaceSidebar', () => {
       );
       const selectedRows = document.querySelectorAll('[data-slot="agent-workspace-sidebar-session-row"][data-selected="true"]');
       expect(selectedRows).toHaveLength(1);
+      expect(selectedRows[0].querySelector('span.truncate')).toHaveClass('font-normal');
+      expect(selectedRows[0].querySelector('span.truncate')).not.toHaveClass('font-medium');
       expect(scrollSpy).toHaveBeenCalledWith({ block: 'nearest' });
     } finally {
       Element.prototype.scrollIntoView = originalScrollIntoView;
@@ -1711,5 +1717,118 @@ describe('AgentWorkspaceSidebar', () => {
     );
     expect(screen.getByRole('button', { name: t('agentWorkspace.sidebar.general') })).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByRole('button', { name: 'prod-box' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('keeps pinned sessions single-line without a pin icon, hides empty ungrouped folders, supports terminal drag ordering, and disables hover action transitions', () => {
+    useWorkbenchWorkspaceStore.getState().togglePinSession('pinned-general-1');
+    useTerminalStore.setState({
+      sessions: [
+        {
+          sessionId: 'term-a',
+          title: 'alpha-box',
+          host: '10.0.0.11',
+          port: 22,
+          username: 'ops',
+          status: 'connected',
+        } as never,
+        {
+          sessionId: 'term-b',
+          title: 'beta-box',
+          host: '10.0.0.12',
+          port: 22,
+          username: 'ops',
+          status: 'connected',
+        } as never,
+      ],
+      activeSessionId: null,
+    });
+
+    const generalOnly = makeSummary({
+      id: 'pinned-general-1',
+      title: 'Pinned general thread',
+      workspaceRoot: undefined,
+      status: 'idle',
+    });
+    const offlineTerminalSession = makeSummary({
+      id: 'term-offline-1',
+      title: 'Offline thread',
+      scopeKey: 'terminal-login:["ops","10.0.0.13",22]',
+      targetLabel: 'gamma-box',
+    });
+
+    const { rerender } = render(
+      <TooltipProvider>
+        <AgentWorkspaceSidebar
+          projectBridge={makeBridge({ sessions: [generalOnly] })}
+          terminalBridge={makeBridge({ sessions: [offlineTerminalSession] })}
+        />
+      </TooltipProvider>,
+    );
+
+    // Pinned general session renders single-line h-7 with chat icon and no pin icon,
+    // and does not leave an empty Ungrouped folder under Projects.
+    const pinnedSection = document.querySelector('[data-slot="agent-workspace-pinned-section"]') as HTMLElement;
+    const pinnedRow = pinnedSection.querySelector('[data-slot="agent-workspace-sidebar-session-row"]') as HTMLElement;
+    expect(pinnedRow.querySelector('[data-slot="agent-workspace-session-pin-indicator"]')).toBeNull();
+    expect(pinnedRow.querySelector('[data-slot="agent-workspace-session-icon"]')).not.toBeNull();
+    expect(pinnedRow.querySelector('button')).toHaveClass('h-7');
+    expect(document.querySelector('[data-slot="agent-workspace-general-group"]')).toBeNull();
+
+    // Terminal groups expose draggable attributes when multiple terminals exist and respect persisted order.
+    const getTerminalScopes = () => Array.from(
+      document.querySelectorAll<HTMLElement>('[data-slot="agent-workspace-terminal-group"]'),
+    ).map((node) => node.dataset.terminalScope);
+    const initialGroups = document.querySelectorAll<HTMLElement>('[data-slot="agent-workspace-terminal-group"]');
+    expect(initialGroups).toHaveLength(3);
+    for (const node of initialGroups) {
+      expect(node).toHaveAttribute('data-draggable', 'true');
+    }
+    expect(getTerminalScopes()).toEqual([
+      'terminal-login:["ops","10.0.0.11",22]',
+      'terminal-login:["ops","10.0.0.12",22]',
+      'terminal-login:["ops","10.0.0.13",22]',
+    ]);
+
+    act(() => {
+      useWorkbenchWorkspaceStore.getState().reorderTerminals([
+        'terminal-login:["ops","10.0.0.13",22]',
+        'terminal-login:["ops","10.0.0.11",22]',
+        'terminal-login:["ops","10.0.0.12",22]',
+      ]);
+    });
+    rerender(
+      <TooltipProvider>
+        <AgentWorkspaceSidebar
+          projectBridge={makeBridge({ sessions: [generalOnly] })}
+          terminalBridge={makeBridge({ sessions: [offlineTerminalSession] })}
+        />
+      </TooltipProvider>,
+    );
+    expect(getTerminalScopes()).toEqual([
+      'terminal-login:["ops","10.0.0.13",22]',
+      'terminal-login:["ops","10.0.0.11",22]',
+      'terminal-login:["ops","10.0.0.12",22]',
+    ]);
+
+    // Hover-revealed action containers must not declare CSS transitions, and
+    // group rows swap their single leading icon with the chevron on hover/focus-visible.
+    const cssText = readFileSync('src/components/agent-workspace/agent-workspace.css', 'utf8');
+    const folderActionsBlock = cssText.match(/\.agent-workspace-sidebar-folder-actions\s*\{[^}]*\}/)?.[0] ?? '';
+    const sessionActionsBlock = cssText.match(/\.agent-workspace-sidebar-session-actions\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(folderActionsBlock).not.toBe('');
+    expect(sessionActionsBlock).not.toBe('');
+    expect(folderActionsBlock).not.toContain('transition');
+    expect(sessionActionsBlock).not.toContain('transition');
+    expect(folderActionsBlock).toContain('position: absolute');
+    expect(sessionActionsBlock).toContain('position: absolute');
+    expect(cssText).toContain('mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 66px)');
+    expect(cssText).toContain('mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 44px)');
+    expect(cssText).toMatch(/\.agent-workspace-sidebar-group-icon-chevron\s*\{\s*display:\s*none;\s*\}/);
+    expect(cssText).toContain('.agent-workspace-sidebar-group-icon-default');
+    const firstTerminalGroup = document.querySelector<HTMLElement>('[data-slot="agent-workspace-terminal-group"]');
+    const leadingSlot = firstTerminalGroup?.querySelector('[data-slot="agent-workspace-group-leading-icon"]');
+    expect(leadingSlot).not.toBeNull();
+    expect(leadingSlot?.querySelector('.agent-workspace-sidebar-group-icon-default')).not.toBeNull();
+    expect(leadingSlot?.querySelector('.agent-workspace-sidebar-group-icon-chevron [data-slot="agent-workspace-group-chevron"]')).not.toBeNull();
   });
 });
