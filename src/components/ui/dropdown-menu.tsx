@@ -295,7 +295,7 @@ function DropdownMenuSubTrigger({
         {...props}
       >
         {alignMenuText(children)}
-        <ChevronRightIcon className="ml-auto text-muted-foreground/60" />
+        <ChevronRightIcon className="ml-auto text-muted-foreground/60" strokeWidth={1.5} />
       </MenuPrimitive.SubmenuTrigger>
     </MenuItemOverflowTooltip>
   )
