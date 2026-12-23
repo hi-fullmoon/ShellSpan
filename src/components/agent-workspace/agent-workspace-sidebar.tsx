@@ -17,8 +17,6 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import {
   ArchiveIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
   ClockIcon,
   EllipsisVerticalIcon,
   FolderIcon,
@@ -250,7 +248,7 @@ const SIDEBAR_MENU_LABEL_CLASS = 'px-2 py-1 text-[11px]';
 const SIDEBAR_MENU_ITEM_CLASS = "px-2 py-1.5 text-xs leading-4 [&_svg:not([class*='size-'])]:size-3.5";
 const SIDEBAR_MENU_RADIO_ITEM_CLASS = "px-2 py-1.5 pr-8 text-xs leading-4 [&_svg:not([class*='size-'])]:size-3.5";
 const SIDEBAR_OVERFLOW_MENU_CONTENT_CLASS = 'w-max min-w-40 max-w-(--available-width)';
-const SIDEBAR_ROW_ICON_BTN_CLASS = 'inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-50 dark:hover:bg-foreground/15 data-popup-open:bg-foreground/10 data-popup-open:text-foreground dark:data-popup-open:bg-foreground/15';
+const SIDEBAR_ROW_ICON_BTN_CLASS = 'inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-50 dark:hover:bg-foreground/15 data-popup-open:bg-foreground/10 data-popup-open:text-foreground dark:data-popup-open:bg-foreground/15';
 
 type SessionSubtitleKind = 'general' | 'project' | 'terminal';
 
@@ -359,7 +357,8 @@ function SidebarSessionRow({
       }}
       aria-current={selected ? 'page' : undefined}
       className={cn(
-        'flex min-h-7 min-w-0 flex-1 items-center gap-1 overflow-hidden text-left text-[13px] pl-1.5',
+        'flex min-h-7 min-w-0 flex-1 items-center overflow-hidden text-left text-[13px] pl-1.5',
+        leadingIcon === 'status' ? 'gap-0' : 'gap-1',
         subtitle ? 'py-1.5' : 'h-7 py-0',
       )}
     >
@@ -394,7 +393,10 @@ function SidebarSessionRow({
           </span>
         )}
       </span>
-      <span className="agent-workspace-sidebar-session-time agent-workspace-sidebar-text-trim ml-1 shrink-0 pr-0.5 whitespace-nowrap text-[11px] text-muted-foreground tabular-nums">
+      <span className={cn(
+        'agent-workspace-sidebar-session-time agent-workspace-sidebar-text-trim shrink-0 pr-0.5 whitespace-nowrap text-[11px] text-muted-foreground tabular-nums',
+        leadingIcon === 'status' ? 'ml-2' : 'ml-1',
+      )}>
         {relativeTimeLabel(summary.updatedAt, locale)}
       </span>
     </button>
@@ -412,7 +414,7 @@ function SidebarSessionRow({
         indented ? 'ml-3' : '',
         selected
           ? 'bg-app-tab-active text-app-tab-accent'
-          : 'text-foreground hover:bg-accent focus-within:bg-accent has-[[data-slot=dropdown-menu-trigger][data-popup-open]]:bg-accent data-popup-open:bg-accent',
+          : 'text-foreground hover:bg-accent focus-within:bg-accent has-[.agent-workspace-sidebar-session-actions_[data-popup-open]]:bg-accent data-popup-open:bg-accent',
       )}
     >
       <PreviewCard.Trigger
@@ -568,13 +570,9 @@ function SidebarSessionRow({
 }
 
 function GroupLeadingIcon({
-  expanded,
-  toneClass,
-  defaultIcon,
+  icon,
 }: {
-  readonly expanded: boolean;
-  readonly toneClass: string;
-  readonly defaultIcon: React.ReactNode;
+  readonly icon: React.ReactNode;
 }): React.ReactNode {
   return (
     <span
@@ -582,14 +580,7 @@ function GroupLeadingIcon({
       className="inline-flex size-3.5 shrink-0 items-center justify-center"
       aria-hidden="true"
     >
-      <span className="agent-workspace-sidebar-group-icon-default size-3.5 items-center justify-center">
-        {defaultIcon}
-      </span>
-      <span className="agent-workspace-sidebar-group-icon-chevron size-3.5 items-center justify-center">
-        {expanded
-          ? <ChevronDownIcon data-slot="agent-workspace-group-chevron" className={cn('size-3.5 shrink-0', toneClass)} />
-          : <ChevronRightIcon data-slot="agent-workspace-group-chevron" className={cn('size-3.5 shrink-0', toneClass)} />}
-      </span>
+      {icon}
     </span>
   );
 }
@@ -733,7 +724,7 @@ function SortableProjectGroup({
 
   const folderRow = (
     <div
-      className="agent-workspace-sidebar-folder-row relative flex h-7 min-w-0 items-center rounded-lg pr-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground has-[[data-slot=dropdown-menu-trigger][data-popup-open]]:bg-accent has-[[data-slot=dropdown-menu-trigger][data-popup-open]]:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
+      className="agent-workspace-sidebar-folder-row relative flex h-7 min-w-0 items-center rounded-lg pr-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground has-[.agent-workspace-sidebar-folder-actions_[data-popup-open]]:bg-accent has-[.agent-workspace-sidebar-folder-actions_[data-popup-open]]:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
     >
       <PreviewCard.Trigger
         handle={previewHandle}
@@ -759,9 +750,7 @@ function SortableProjectGroup({
         )}
       >
         <GroupLeadingIcon
-          expanded={expanded}
-          toneClass={iconToneClass}
-          defaultIcon={expanded
+          icon={expanded
             ? <FolderOpenIcon data-slot="agent-workspace-project-folder-icon" data-state="expanded" className={cn('size-3.5 shrink-0', iconToneClass)} />
             : <FolderIcon data-slot="agent-workspace-project-folder-icon" data-state="collapsed" className={cn('size-3.5 shrink-0', iconToneClass)} />}
         />
@@ -1000,7 +989,7 @@ function SortableTerminalGroup({
   const terminalRow = (
     <div
       className={cn(
-        'agent-workspace-sidebar-folder-row relative flex h-7 min-w-0 items-center rounded-lg pr-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground has-[[data-slot=dropdown-menu-trigger][data-popup-open]]:bg-accent has-[[data-slot=dropdown-menu-trigger][data-popup-open]]:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground',
+        'agent-workspace-sidebar-folder-row relative flex h-7 min-w-0 items-center rounded-lg pr-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground has-[.agent-workspace-sidebar-folder-actions_[data-popup-open]]:bg-accent has-[.agent-workspace-sidebar-folder-actions_[data-popup-open]]:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground',
         isOffline && 'text-muted-foreground/75 hover:text-muted-foreground',
       )}
     >
@@ -1028,9 +1017,7 @@ function SortableTerminalGroup({
         )}
       >
         <GroupLeadingIcon
-          expanded={!collapsed}
-          toneClass={iconTone}
-          defaultIcon={<SquareTerminalIcon className={cn('size-3.5 shrink-0', iconTone)} />}
+          icon={<SquareTerminalIcon className={cn('size-3.5 shrink-0', iconTone)} />}
         />
         <span className="agent-workspace-sidebar-text-trim min-w-0 flex-1 truncate">{group.label}</span>
         {isOffline && (
@@ -2134,7 +2121,7 @@ export function AgentWorkspaceSidebar({
                       (prev[groupKey] ?? INITIAL_GROUP_SESSION_LIMIT) + GROUP_SESSION_LOAD_STEP,
                     ),
                   }))}
-                  className="flex h-full min-w-0 flex-1 items-center rounded-lg pr-2 pl-6 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  className="flex h-full min-w-0 flex-1 items-center rounded-lg pr-2 pl-5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                 >
                   <span className="min-w-0 truncate">
                     {t('agentWorkspace.sidebar.showMoreSessions', { count: hiddenCount })}
@@ -2152,7 +2139,7 @@ export function AgentWorkspaceSidebar({
                 type="button"
                 data-slot="agent-workspace-sidebar-show-less"
                 onClick={() => resetGroupLimit(groupKey)}
-                className="flex h-full min-w-0 flex-1 items-center rounded-lg pr-2 pl-6 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                className="flex h-full min-w-0 flex-1 items-center rounded-lg pr-2 pl-5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               >
                 <span className="min-w-0 truncate">
                   {t('agentWorkspace.sidebar.showLessSessions')}
@@ -2708,7 +2695,7 @@ export function AgentWorkspaceSidebar({
                         };
                         const generalRow = (
                           <div
-                            className="agent-workspace-sidebar-folder-row relative flex h-7 min-w-0 items-center rounded-lg pr-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground has-[[data-slot=dropdown-menu-trigger][data-popup-open]]:bg-accent has-[[data-slot=dropdown-menu-trigger][data-popup-open]]:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
+                            className="agent-workspace-sidebar-folder-row relative flex h-7 min-w-0 items-center rounded-lg pr-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground has-[.agent-workspace-sidebar-folder-actions_[data-popup-open]]:bg-accent has-[.agent-workspace-sidebar-folder-actions_[data-popup-open]]:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
                           >
                             <PreviewCard.Trigger
                               handle={previewHandle}
@@ -2731,9 +2718,7 @@ export function AgentWorkspaceSidebar({
                               )}
                             >
                               <GroupLeadingIcon
-                                expanded={generalExpanded}
-                                toneClass={generalIconTone}
-                                defaultIcon={generalExpanded
+                                icon={generalExpanded
                                   ? <FolderOpenIcon data-slot="agent-workspace-general-folder-icon" data-state="expanded" className={cn('size-3.5 shrink-0', generalIconTone)} />
                                   : <FolderIcon data-slot="agent-workspace-general-folder-icon" data-state="collapsed" className={cn('size-3.5 shrink-0', generalIconTone)} />}
                               />
@@ -3000,7 +2985,7 @@ export function AgentWorkspaceSidebar({
             <PreviewCard.Positioner
               side="right"
               align="start"
-              sideOffset={10}
+              sideOffset={13}
               collisionPadding={12}
               className="isolate z-50"
             >
@@ -3013,17 +2998,21 @@ export function AgentWorkspaceSidebar({
                     <p className="text-[13px] leading-snug font-medium text-foreground wrap-anywhere">
                       {payload.title}
                     </p>
-                    <div className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
-                      <div className="flex min-w-0 items-start gap-1.5">
-                        {payload.locationKind === 'terminal'
-                          ? <SquareTerminalIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                          : <FolderIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />}
+                    <div className="flex min-w-0 flex-col gap-1 text-xs leading-4 text-muted-foreground">
+                      <div className="flex min-w-0 items-start gap-1">
+                        <span className="mt-px inline-flex size-3.5 shrink-0 items-center justify-center" aria-hidden="true">
+                          {payload.locationKind === 'terminal'
+                            ? <SquareTerminalIcon className="size-3.5 shrink-0" />
+                            : <FolderIcon className="size-3.5 shrink-0" />}
+                        </span>
                         <span className="min-w-0 wrap-anywhere">{payload.location}</span>
                       </div>
                       {payload.updatedAt && (
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <ClockIcon className="size-3.5 shrink-0" aria-hidden="true" />
-                          <span className="min-w-0 truncate tabular-nums">
+                        <div className="flex min-w-0 items-center gap-1">
+                          <span className="inline-flex size-3.5 shrink-0 items-center justify-center" aria-hidden="true">
+                            <ClockIcon className="size-[13px] shrink-0" />
+                          </span>
+                          <span className="agent-workspace-sidebar-text-trim min-w-0 truncate tabular-nums">
                             {t('agentWorkspace.sidebar.previewUpdated', {
                               time: formatPreviewTime(payload.updatedAt, locale),
                             })}

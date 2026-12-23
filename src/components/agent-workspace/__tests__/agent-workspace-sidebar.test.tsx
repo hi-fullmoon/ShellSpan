@@ -407,7 +407,8 @@ describe('AgentWorkspaceSidebar', () => {
     expect(sessionRow).toHaveClass('pr-1');
     expect(sessionRow?.querySelector('button')).toHaveClass('min-h-7');
     const sessionMenuBtn = sessionRow?.querySelector('.agent-workspace-sidebar-session-menu') as HTMLElement | null;
-    expect(sessionMenuBtn).toHaveClass('size-5');
+    expect(sessionMenuBtn).toHaveClass('size-5', 'rounded-md');
+    expect(sessionMenuBtn).not.toHaveClass('rounded-full');
     expect(sessionMenuBtn).not.toHaveClass('mr-0.5');
     expect(sessionMenuBtn?.querySelector('svg')).toHaveClass('size-3');
     act(() => {
@@ -654,7 +655,7 @@ describe('AgentWorkspaceSidebar', () => {
     expect(emptyLabel).toHaveClass('agent-workspace-sidebar-text-trim');
     const emptyToggle = within(emptyGroup).getByRole('button', { name: 'empty-repo' });
     expect(emptyToggle).toHaveAttribute('aria-expanded', 'true');
-    expect(emptyGroup.querySelector('[data-slot="agent-workspace-group-chevron"]')).not.toBeNull();
+    expect(emptyGroup.querySelector('[data-slot="agent-workspace-group-chevron"]')).toBeNull();
     expect(emptyGroup.querySelector('[data-slot="agent-workspace-project-folder-icon"]')).toHaveAttribute('data-state', 'expanded');
     await user.click(emptyToggle);
     expect(emptyToggle).toHaveAttribute('aria-expanded', 'false');
@@ -1416,6 +1417,7 @@ describe('AgentWorkspaceSidebar', () => {
     expect(statusDot).not.toBeNull();
     expect(statusDot).toHaveClass('size-1.5', 'shrink-0');
     expect(statusDot.parentElement).toHaveClass('size-3.5', 'items-center', 'justify-center');
+    expect(statusDot.closest('button')).toHaveClass('gap-0');
   });
 
   it('keeps parent folder and terminal group rows hover-only without selected highlight styles', () => {
@@ -1828,13 +1830,12 @@ describe('AgentWorkspaceSidebar', () => {
     expect(sessionActionsBlock).toContain('position: absolute');
     expect(cssText).toContain('mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 66px)');
     expect(cssText).toContain('mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 44px)');
-    expect(cssText).toMatch(/\.agent-workspace-sidebar-group-icon-chevron\s*\{\s*display:\s*none;\s*\}/);
-    expect(cssText).toContain('.agent-workspace-sidebar-group-icon-default');
+    expect(cssText).toContain('.agent-workspace-sidebar-folder-actions [data-popup-open]');
+    expect(cssText).toContain('.agent-workspace-sidebar-session-actions [data-popup-open]');
     const firstTerminalGroup = document.querySelector<HTMLElement>('[data-slot="agent-workspace-terminal-group"]');
     const leadingSlot = firstTerminalGroup?.querySelector('[data-slot="agent-workspace-group-leading-icon"]');
     expect(leadingSlot).not.toBeNull();
-    expect(leadingSlot?.querySelector('.agent-workspace-sidebar-group-icon-default')).not.toBeNull();
-    expect(leadingSlot?.querySelector('.agent-workspace-sidebar-group-icon-chevron [data-slot="agent-workspace-group-chevron"]')).not.toBeNull();
+    expect(leadingSlot?.querySelector('[data-slot="agent-workspace-group-chevron"]')).toBeNull();
   });
 
   it('shows a right-side hover preview bubble on sidebar nodes instead of tooltips', async () => {

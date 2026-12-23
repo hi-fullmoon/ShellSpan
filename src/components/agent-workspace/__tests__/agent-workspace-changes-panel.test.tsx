@@ -353,6 +353,6 @@ describe('AgentWorkspaceChangesPanel & Focus mode diff integration', () => {
     fireEvent.click(screen.getByTestId('turn-changes-file-preview'));
     expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('file');
     expect(useAgentWorkspaceStore.getState().activeCompanionTabId).toBe('file:/repo/ShellSpan/src/app.ts');
-    expect(document.querySelector('[data-slot="agent-workspace-changes-list"]')).toHaveClass('group-data-[has-overflow-y]/scroll-area:pr-4');
+    expect(document.querySelector('[data-slot="agent-workspace-changes-list"]')).not.toHaveClass('group-data-[has-overflow-y]/scroll-area:pr-4');
   });
 });

@@ -573,7 +573,7 @@ export function AgentWorkspaceChangesPanel({
       <ScrollArea className="min-h-0 flex-1" viewportRef={viewportRef}>
         <div
           data-slot="agent-workspace-changes-list"
-          className="flex min-w-0 flex-col group-data-[has-overflow-y]/scroll-area:pr-4"
+          className="flex min-w-0 flex-col"
         >
           {hasDeletedFiles && (
             <div
