@@ -27,7 +27,7 @@ export type AppActionDispatchStatus =
 
 export interface AppActionDispatchResult {
   readonly status: AppActionDispatchStatus;
-  readonly exitedFocusMode?: boolean;
+  readonly exitedAgentWorkspace?: boolean;
   readonly alreadyInView?: boolean;
   readonly targetLabel?: string;
   readonly detail?: string;

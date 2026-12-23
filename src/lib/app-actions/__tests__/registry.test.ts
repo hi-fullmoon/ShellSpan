@@ -23,7 +23,7 @@ import {
 import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useSftpStore } from '@/stores/sftpStore';
 import { useTerminalStore } from '@/stores/terminalStore';
@@ -57,7 +57,7 @@ describe('app-actions registry', () => {
       activeWorkbenchTab: 'connections',
       settingsDialogOpen: false,
     });
-    useFocusStore.setState({
+    useAgentWorkspaceStore.setState({
       enabled: false,
       terminalOpen: true,
       targetSessionId: null,
@@ -87,14 +87,14 @@ describe('app-actions registry', () => {
       dedupe,
     );
 
-    expect(first).toEqual({ status: 'applied', exitedFocusMode: false });
+    expect(first).toEqual({ status: 'applied', exitedAgentWorkspace: false });
     expect(second).toEqual({ status: 'deduplicated' });
     expect(useAppStore.getState().activeSection).toBe('workbench');
     expect(useAppStore.getState().activeWorkbenchTab).toBe('logs');
   });
 
   it('exits Focus Mode automatically and notifies when agent navigates outside Focus Mode', () => {
-    useFocusStore.setState({ enabled: true, terminalOpen: true });
+    useAgentWorkspaceStore.setState({ enabled: true, terminalOpen: true });
     const dedupe = new AppActionDedupeSet();
 
     const result = dispatchAppAction(
@@ -103,8 +103,8 @@ describe('app-actions registry', () => {
       dedupe,
     );
 
-    expect(result).toEqual({ status: 'applied', exitedFocusMode: true });
-    expect(useFocusStore.getState().enabled).toBe(false);
+    expect(result).toEqual({ status: 'applied', exitedAgentWorkspace: true });
+    expect(useAgentWorkspaceStore.getState().enabled).toBe(false);
     expect(useAppStore.getState().activeSection).toBe('workbench');
     expect(useAppStore.getState().activeWorkbenchTab).toBe('logs');
     expect(useToastStore.getState().toasts).toHaveLength(1);
@@ -311,7 +311,7 @@ describe('app-actions registry', () => {
 
   it('opens a local terminal directly inside Focus Mode without exiting Focus or opening the picker dialog', () => {
     const dedupe = new AppActionDedupeSet();
-    useFocusStore.setState({ enabled: true, terminalOpen: false });
+    useAgentWorkspaceStore.setState({ enabled: true, terminalOpen: false });
     const newTabListener = vi.fn();
     document.addEventListener('shellspan:new-terminal-tab', newTabListener);
     try {
@@ -320,9 +320,9 @@ describe('app-actions registry', () => {
         { source: 'user' },
         dedupe,
       );
-      expect(result).toEqual({ status: 'applied', exitedFocusMode: false });
-      expect(useFocusStore.getState().enabled).toBe(true);
-      expect(useFocusStore.getState().terminalOpen).toBe(true);
+      expect(result).toEqual({ status: 'applied', exitedAgentWorkspace: false });
+      expect(useAgentWorkspaceStore.getState().enabled).toBe(true);
+      expect(useAgentWorkspaceStore.getState().terminalOpen).toBe(true);
       expect(useAppStore.getState().activeSection).toBe('terminal');
       expect(newTabListener).not.toHaveBeenCalled();
       expect(consumePendingLocalTerminalOpen()).toBe(true);
@@ -397,7 +397,7 @@ describe('app-actions registry', () => {
       );
       expect(alreadyActive).toEqual({
         status: 'applied',
-        exitedFocusMode: false,
+        exitedAgentWorkspace: false,
         alreadyInView: true,
         targetLabel: '175.178.66.45',
       });
@@ -411,7 +411,7 @@ describe('app-actions registry', () => {
       );
       expect(reconnected).toEqual({
         status: 'applied',
-        exitedFocusMode: false,
+        exitedAgentWorkspace: false,
       });
       expect(useAppStore.getState().activeSection).toBe('terminal');
       expect(useTerminalStore.getState().activeSessionId).toBe('term-new');
@@ -445,7 +445,7 @@ describe('app-actions registry', () => {
       { source: 'agent', actionId: 'act-agent-sec' },
       dedupe,
     );
-    expect(secResult).toEqual({ status: 'applied', exitedFocusMode: false });
+    expect(secResult).toEqual({ status: 'applied', exitedAgentWorkspace: false });
     expect(useAppStore.getState().activeSection).toBe('workbench');
     expect(useAppStore.getState().activeWorkbenchTab).toBe('connections');
     expect(useWorkbenchToolsStore.getState().pendingAgentSecurityRequest).toMatchObject({
@@ -545,7 +545,7 @@ describe('app-actions registry', () => {
         { source: 'user', linkActionId: 'act-connect-link' },
         dedupe,
       );
-      expect(focused).toEqual({ status: 'applied', exitedFocusMode: false });
+      expect(focused).toEqual({ status: 'applied', exitedAgentWorkspace: false });
       expect(connectDetails).toHaveLength(1);
       expect(useAppStore.getState().activeSection).toBe('terminal');
       expect(useTerminalStore.getState().activeSessionId).toBe('term-linked-2');
@@ -558,7 +558,7 @@ describe('app-actions registry', () => {
       );
       expect(focusedAgain).toEqual({
         status: 'applied',
-        exitedFocusMode: false,
+        exitedAgentWorkspace: false,
         alreadyInView: true,
         targetLabel: SAMPLE_PROFILE.name,
       });
@@ -576,7 +576,7 @@ describe('app-actions registry', () => {
         { source: 'user', linkActionId: 'act-connect-link' },
         dedupe,
       );
-      expect(reconnected).toEqual({ status: 'applied', exitedFocusMode: false });
+      expect(reconnected).toEqual({ status: 'applied', exitedAgentWorkspace: false });
       expect(connectDetails).toHaveLength(2);
       expect(resolveConnectTerminalTarget(SAMPLE_PROFILE.id, 'act-connect-link').session?.sessionId).toBe('attempt-2');
 
@@ -606,7 +606,7 @@ describe('app-actions registry', () => {
     });
     useTerminalStore.getState().setActiveSession('term-focus-1');
     useAppStore.setState({ activeSection: 'terminal', settingsDialogOpen: false });
-    useFocusStore.setState({
+    useAgentWorkspaceStore.setState({
       enabled: true,
       hasOpened: true,
       activeLane: 'project',
@@ -619,17 +619,17 @@ describe('app-actions registry', () => {
       { source: 'user' },
       dedupe,
     );
-    expect(focusResult).toEqual({ status: 'applied', exitedFocusMode: false });
-    expect(useFocusStore.getState().rightPaneTab).toBe('terminal');
+    expect(focusResult).toEqual({ status: 'applied', exitedAgentWorkspace: false });
+    expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('terminal');
 
-    useFocusStore.setState({ rightPaneTab: 'changes' });
+    useAgentWorkspaceStore.setState({ rightPaneTab: 'changes' });
     const navResult = dispatchAppAction(
       { type: 'navigateSection', section: 'terminal' },
       { source: 'user' },
       dedupe,
     );
-    expect(navResult).toEqual({ status: 'applied', exitedFocusMode: false });
-    expect(useFocusStore.getState().rightPaneTab).toBe('terminal');
+    expect(navResult).toEqual({ status: 'applied', exitedAgentWorkspace: false });
+    expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('terminal');
   });
 
   it('reuses an open matching profile session when no prior in-memory action link exists', () => {
@@ -658,7 +658,7 @@ describe('app-actions registry', () => {
         { source: 'user', linkActionId: 'act-restored-history' },
         dedupe,
       );
-      expect(result).toEqual({ status: 'applied', exitedFocusMode: false });
+      expect(result).toEqual({ status: 'applied', exitedAgentWorkspace: false });
       expect(connectListener).not.toHaveBeenCalled();
       expect(useAppStore.getState().activeSection).toBe('terminal');
       expect(useTerminalStore.getState().activeSessionId).toBe('term-restored');
@@ -692,7 +692,7 @@ describe('app-actions registry', () => {
         { source: 'user', linkActionId: 'act-in-flight' },
         dedupe,
       );
-      expect(first).toEqual({ status: 'applied', exitedFocusMode: false });
+      expect(first).toEqual({ status: 'applied', exitedAgentWorkspace: false });
       expect(connectListener).toHaveBeenCalledTimes(1);
 
       // Second click during the async window must not trigger a duplicate connection.
@@ -701,7 +701,7 @@ describe('app-actions registry', () => {
         { source: 'user', linkActionId: 'act-in-flight' },
         dedupe,
       );
-      expect(second).toEqual({ status: 'applied', exitedFocusMode: false });
+      expect(second).toEqual({ status: 'applied', exitedAgentWorkspace: false });
       expect(connectListener).toHaveBeenCalledTimes(1);
 
       // Once the cancelled/failed connect settles without creating a session, retrying is allowed.
@@ -711,7 +711,7 @@ describe('app-actions registry', () => {
         { source: 'user', linkActionId: 'act-in-flight' },
         dedupe,
       );
-      expect(retry).toEqual({ status: 'applied', exitedFocusMode: false });
+      expect(retry).toEqual({ status: 'applied', exitedAgentWorkspace: false });
       expect(connectListener).toHaveBeenCalledTimes(2);
     } finally {
       document.removeEventListener('shellspan:connect-profile', connectListener);
@@ -750,7 +750,7 @@ describe('app-actions registry', () => {
 
       expect(result).toEqual({
         status: 'applied',
-        exitedFocusMode: false,
+        exitedAgentWorkspace: false,
         alreadyInView: true,
       });
       expect(openPathListener).not.toHaveBeenCalled();

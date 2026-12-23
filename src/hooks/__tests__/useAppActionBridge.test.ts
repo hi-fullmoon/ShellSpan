@@ -11,7 +11,7 @@ import {
   OPEN_LOCAL_TERMINAL_EVENT,
 } from '@/lib/app-actions/registry';
 import { useAppStore } from '@/stores/appStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useProfileStore } from '@/stores/profileStore';
 import type { DeepLinkDispatch } from '@/types/agent-app-action';
 import type { AgentSessionEvent } from '@/types/agent-session';
@@ -34,7 +34,7 @@ describe('useAppActionBridge live event handler', () => {
       activeWorkbenchTab: 'connections',
       settingsDialogOpen: false,
     });
-    useFocusStore.setState({
+    useAgentWorkspaceStore.setState({
       enabled: false,
       terminalOpen: true,
       targetSessionId: null,
@@ -43,7 +43,7 @@ describe('useAppActionBridge live event handler', () => {
   });
 
   it('keeps live agent app_action/dispatched events card-only without auto-navigating or exiting Focus Mode', () => {
-    useFocusStore.setState({ enabled: true, terminalOpen: false });
+    useAgentWorkspaceStore.setState({ enabled: true, terminalOpen: false });
     const openLocalListener = vi.fn();
     const newTabListener = vi.fn();
     document.addEventListener(OPEN_LOCAL_TERMINAL_EVENT, openLocalListener);
@@ -89,8 +89,8 @@ describe('useAppActionBridge live event handler', () => {
 
       expect(useAppStore.getState().activeSection).toBe('terminal');
       expect(useAppStore.getState().activeWorkbenchTab).toBe('connections');
-      expect(useFocusStore.getState().enabled).toBe(true);
-      expect(useFocusStore.getState().terminalOpen).toBe(false);
+      expect(useAgentWorkspaceStore.getState().enabled).toBe(true);
+      expect(useAgentWorkspaceStore.getState().terminalOpen).toBe(false);
       expect(openLocalListener).not.toHaveBeenCalled();
       expect(newTabListener).not.toHaveBeenCalled();
       expect(consumePendingLocalTerminalOpen()).toBe(false);

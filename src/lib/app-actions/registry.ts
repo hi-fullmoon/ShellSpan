@@ -3,7 +3,7 @@ import { openHostPath } from '@/lib/host/host-navigation';
 import { t } from '@/locales';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAppStore } from '@/stores/appStore';
-import { isFocusTerminalVisible, useFocusStore } from '@/stores/focusStore';
+import { isAgentWorkspaceTerminalVisible, useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { useProfileStore } from '@/stores/profileStore';
 import { useSftpStore } from '@/stores/sftpStore';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminalStore';
@@ -13,11 +13,11 @@ import type { PortForwardKind } from '@/types';
 import type { AiProviderPreset } from '@/types/ai';
 import { liveAppActionDedupe, type AppActionDedupeSet } from './dedupe';
 import {
-  isFocusProjectSessionId,
-  isFocusTerminalSessionId,
+  isAgentWorkspaceProjectSessionId,
+  isAgentWorkspaceTerminalSessionId,
   isTerminalAgentSessionId,
   isWorkbenchAskSessionId,
-  resolveFocusSessionLane,
+  resolveAgentWorkspaceSessionLane,
 } from '@/lib/ai/session-ownership';
 import {
   OPEN_AGENT_SESSION_EVENT,
@@ -204,18 +204,18 @@ export function resolveConnectTerminalTarget(
 function focusTerminalSession(
   target: TerminalSession,
   source: AppActionDispatchContext['source'],
-  exitedFocusMode: boolean,
+  exitedAgentWorkspace: boolean,
 ): AppActionDispatchResult {
   const terminal = useTerminalStore.getState();
   const app = useAppStore.getState();
-  const focus = useFocusStore.getState();
-  const alreadyInView = !exitedFocusMode
+  const focus = useAgentWorkspaceStore.getState();
+  const alreadyInView = !exitedAgentWorkspace
     && !app.settingsDialogOpen
     && app.activeSection === 'terminal'
     && terminal.activeSessionId === target.sessionId
-    && isFocusTerminalVisible(focus);
+    && isAgentWorkspaceTerminalVisible(focus);
   terminal.setActiveSession(target.sessionId);
-  if (focus.enabled && !isFocusTerminalVisible(focus)) {
+  if (focus.enabled && !isAgentWorkspaceTerminalVisible(focus)) {
     focus.setTerminalOpen(true);
   }
   app.setActiveSection('terminal');
@@ -229,16 +229,16 @@ function focusTerminalSession(
       ) {
         return;
       }
-      const currentFocus = useFocusStore.getState();
-      if (!isFocusTerminalVisible(currentFocus)) {
+      const currentFocus = useAgentWorkspaceStore.getState();
+      if (!isAgentWorkspaceTerminalVisible(currentFocus)) {
         return;
       }
       terminalRegistry.get(target.sessionId)?.focus();
     });
   }
   return alreadyInView
-    ? { status: 'applied', exitedFocusMode, alreadyInView: true, targetLabel: target.title }
-    : { status: 'applied', exitedFocusMode };
+    ? { status: 'applied', exitedAgentWorkspace, alreadyInView: true, targetLabel: target.title }
+    : { status: 'applied', exitedAgentWorkspace };
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -403,7 +403,7 @@ function normalizeSftpComparablePath(path: string | undefined): string {
 }
 
 function maybeExitFocusModeFor(action: AppUiAction, source: AppActionDispatchContext['source']): boolean {
-  const focus = useFocusStore.getState();
+  const focus = useAgentWorkspaceStore.getState();
   if (!focus.enabled) return false;
   if (
     action.type === 'focusTerminal'
@@ -415,12 +415,12 @@ function maybeExitFocusModeFor(action: AppUiAction, source: AppActionDispatchCon
     return false;
   }
   if (action.type === 'navigateSection' && action.section === 'terminal') {
-    if (!isFocusTerminalVisible(focus)) focus.setTerminalOpen(true);
+    if (!isAgentWorkspaceTerminalVisible(focus)) focus.setTerminalOpen(true);
     return false;
   }
   focus.leave();
   if (source === 'agent') {
-    useToastStore.getState().addToast(t('appAction.exitedFocusMode'), 'info');
+    useToastStore.getState().addToast(t('appAction.exitedAgentWorkspace'), 'info');
   }
   return true;
 }
@@ -434,16 +434,16 @@ export function dispatchAppAction(
     return { status: 'deduplicated' };
   }
 
-  const focusBefore = useFocusStore.getState();
-  const focusTerminalWasHidden = focusBefore.enabled && !isFocusTerminalVisible(focusBefore);
-  let exitedFocusMode = maybeExitFocusModeFor(action, context.source);
+  const focusBefore = useAgentWorkspaceStore.getState();
+  const agentWorkspaceTerminalWasHidden = focusBefore.enabled && !isAgentWorkspaceTerminalVisible(focusBefore);
+  let exitedAgentWorkspace = maybeExitFocusModeFor(action, context.source);
 
   switch (action.type) {
     case 'navigateSection': {
       const app = useAppStore.getState();
-      const alreadyInView = !exitedFocusMode
+      const alreadyInView = !exitedAgentWorkspace
         && !app.settingsDialogOpen
-        && !(action.section === 'terminal' && focusTerminalWasHidden)
+        && !(action.section === 'terminal' && agentWorkspaceTerminalWasHidden)
         && app.activeSection === action.section
         && (!action.workbenchTab || app.activeWorkbenchTab === action.workbenchTab);
       app.setActiveSection(action.section);
@@ -451,12 +451,12 @@ export function dispatchAppAction(
         app.setActiveWorkbenchTab(action.workbenchTab);
       }
       return alreadyInView
-        ? { status: 'applied', exitedFocusMode, alreadyInView: true }
-        : { status: 'applied', exitedFocusMode };
+        ? { status: 'applied', exitedAgentWorkspace, alreadyInView: true }
+        : { status: 'applied', exitedAgentWorkspace };
     }
     case 'navigateSettings': {
       useAppStore.getState().openSettings(action.settingsSection);
-      return { status: 'applied', exitedFocusMode };
+      return { status: 'applied', exitedAgentWorkspace };
     }
     case 'focusTerminal': {
       const terminal = useTerminalStore.getState();
@@ -464,11 +464,11 @@ export function dispatchAppAction(
       if (!target) {
         return {
           status: 'targetNotFound',
-          exitedFocusMode,
+          exitedAgentWorkspace,
           detail: `Terminal session ${action.terminalSessionId} not found`,
         };
       }
-      return focusTerminalSession(target, context.source, exitedFocusMode);
+      return focusTerminalSession(target, context.source, exitedAgentWorkspace);
     }
     case 'connectTerminalProfile': {
       const linkKey = context.linkActionId ?? context.actionId;
@@ -478,26 +478,26 @@ export function dispatchAppAction(
           if (linkKey && !linkedTerminalByActionId.has(linkKey)) {
             linkAppActionToTerminal(linkKey, existing.sessionId);
           }
-          return focusTerminalSession(existing, context.source, exitedFocusMode);
+          return focusTerminalSession(existing, context.source, exitedAgentWorkspace);
         }
         if (linkKey && (inFlightConnectCountByActionId.get(linkKey) ?? 0) > 0) {
-          const focus = useFocusStore.getState();
-          if (focus.enabled && !isFocusTerminalVisible(focus)) {
+          const focus = useAgentWorkspaceStore.getState();
+          if (focus.enabled && !isAgentWorkspaceTerminalVisible(focus)) {
             focus.setTerminalOpen(true);
           }
-          return { status: 'applied', exitedFocusMode };
+          return { status: 'applied', exitedAgentWorkspace };
         }
       }
       const profile = useProfileStore.getState().getProfile(action.profileId);
       if (!profile) {
         return {
           status: 'targetNotFound',
-          exitedFocusMode,
+          exitedAgentWorkspace,
           detail: `Profile ${action.profileId} not found`,
         };
       }
-      const focus = useFocusStore.getState();
-      if (focus.enabled && !isFocusTerminalVisible(focus)) {
+      const focus = useAgentWorkspaceStore.getState();
+      if (focus.enabled && !isAgentWorkspaceTerminalVisible(focus)) {
         focus.setTerminalOpen(true);
       }
       let connectStarted = false;
@@ -536,11 +536,11 @@ export function dispatchAppAction(
             : undefined,
         },
       }));
-      return { status: 'applied', exitedFocusMode };
+      return { status: 'applied', exitedAgentWorkspace };
     }
     case 'openLocalTerminal': {
-      const focus = useFocusStore.getState();
-      if (focus.enabled && !isFocusTerminalVisible(focus)) {
+      const focus = useAgentWorkspaceStore.getState();
+      if (focus.enabled && !isAgentWorkspaceTerminalVisible(focus)) {
         focus.setTerminalOpen(true);
       }
       useAppStore.getState().setActiveSection('terminal');
@@ -549,14 +549,14 @@ export function dispatchAppAction(
       if (!handled) {
         pendingLocalTerminalOpen = true;
       }
-      return { status: 'applied', exitedFocusMode };
+      return { status: 'applied', exitedAgentWorkspace };
     }
     case 'openSftpPath': {
       const profile = useProfileStore.getState().getProfile(action.profileId);
       if (!profile) {
         return {
           status: 'targetNotFound',
-          exitedFocusMode,
+          exitedAgentWorkspace,
           detail: `Profile ${action.profileId} not found`,
         };
       }
@@ -569,7 +569,7 @@ export function dispatchAppAction(
       const currentPanePath = openConnection
         ? (openSide === 'remote' ? openConnection.remotePath : openConnection.localPath)
         : undefined;
-      const alreadyInView = !exitedFocusMode
+      const alreadyInView = !exitedAgentWorkspace
         && !app.settingsDialogOpen
         && app.activeSection === 'sftp'
         && Boolean(openConnection)
@@ -578,18 +578,18 @@ export function dispatchAppAction(
         && !openConnection?.connectionAttemptIds?.[openSide]
         && normalizeSftpComparablePath(currentPanePath) === normalizeSftpComparablePath(action.path);
       if (alreadyInView) {
-        return { status: 'applied', exitedFocusMode, alreadyInView: true };
+        return { status: 'applied', exitedAgentWorkspace, alreadyInView: true };
       }
       openHostPath(profile, action.path);
       app.setActiveSection('sftp');
-      return { status: 'applied', exitedFocusMode };
+      return { status: 'applied', exitedAgentWorkspace };
     }
     case 'openHostTool': {
       const profile = useProfileStore.getState().getProfile(action.profileId);
       if (!profile) {
         return {
           status: 'targetNotFound',
-          exitedFocusMode,
+          exitedAgentWorkspace,
           detail: `Profile ${action.profileId} not found`,
         };
       }
@@ -606,14 +606,14 @@ export function dispatchAppAction(
         tools.openHostOverview(action.profileId);
         app.setActiveWorkbenchTab('connections');
       }
-      return { status: 'applied', exitedFocusMode };
+      return { status: 'applied', exitedAgentWorkspace };
     }
     case 'openAgentSession': {
       const sessionId = action.agentSessionId;
-      const focus = useFocusStore.getState();
+      const focus = useAgentWorkspaceStore.getState();
       const aiPanel = useAiPanelStore.getState();
-      if (isFocusProjectSessionId(sessionId) || isFocusTerminalSessionId(sessionId)) {
-        const lane = resolveFocusSessionLane(sessionId);
+      if (isAgentWorkspaceProjectSessionId(sessionId) || isAgentWorkspaceTerminalSessionId(sessionId)) {
+        const lane = resolveAgentWorkspaceSessionLane(sessionId);
         if (lane === 'project') {
           focus.enterForProject(undefined, sessionId);
         } else {
@@ -623,7 +623,7 @@ export function dispatchAppAction(
       } else if (isWorkbenchAskSessionId(sessionId)) {
         if (focus.enabled) {
           focus.leave();
-          exitedFocusMode = true;
+          exitedAgentWorkspace = true;
         }
         useAppStore.getState().setActiveSection('workbench');
         aiPanel.setOpen(true, 'workbench');
@@ -631,7 +631,7 @@ export function dispatchAppAction(
       } else if (isTerminalAgentSessionId(sessionId)) {
         if (focus.enabled) {
           focus.leave();
-          exitedFocusMode = true;
+          exitedAgentWorkspace = true;
         }
         useAppStore.getState().setActiveSection('terminal');
         aiPanel.setOpen(true, 'terminal');
@@ -646,7 +646,7 @@ export function dispatchAppAction(
         aiPanel.requestOpenSession(sessionId);
       } else {
         focus.leave();
-        exitedFocusMode = true;
+        exitedAgentWorkspace = true;
         useAppStore.getState().setActiveSection('terminal');
         aiPanel.setOpen(true, 'terminal');
         aiPanel.requestOpenSession(sessionId);
@@ -656,14 +656,14 @@ export function dispatchAppAction(
           detail: { sessionId },
         }));
       });
-      return { status: 'applied', exitedFocusMode };
+      return { status: 'applied', exitedAgentWorkspace };
     }
     case 'prefillAgentPrompt': {
       const prompt = action.prompt.trim();
       if (!prompt) {
-        return { status: 'invalidPayload', exitedFocusMode, detail: 'Prompt must be non-empty' };
+        return { status: 'invalidPayload', exitedAgentWorkspace, detail: 'Prompt must be non-empty' };
       }
-      const focus = useFocusStore.getState();
+      const focus = useAgentWorkspaceStore.getState();
       if (!focus.enabled) {
         const activeSection = useAppStore.getState().activeSection;
         const aiSection = activeSection === 'terminal' ? 'terminal' : 'workbench';
@@ -684,17 +684,17 @@ export function dispatchAppAction(
       if (context.source === 'deepLink') {
         useToastStore.getState().addToast(t('appAction.deepLinkPromptPrefilled'), 'info');
       }
-      return { status: 'applied', exitedFocusMode };
+      return { status: 'applied', exitedAgentWorkspace };
     }
     case 'openProposalDraft': {
       const raw = asRecord(action.draft);
       if (!raw) {
-        return { status: 'invalidPayload', exitedFocusMode, detail: 'Draft payload must be an object' };
+        return { status: 'invalidPayload', exitedAgentWorkspace, detail: 'Draft payload must be an object' };
       }
       if (action.kind === 'connectionProfile') {
         const draft = parseConnectionDraft(raw);
         if (!draft) {
-          return { status: 'invalidPayload', exitedFocusMode, detail: 'Invalid connectionProfile draft' };
+          return { status: 'invalidPayload', exitedAgentWorkspace, detail: 'Invalid connectionProfile draft' };
         }
         const detail: ConnectionDraftEventDetail = { proposalId: action.proposalId, draft };
         pendingConnectionDraft = detail;
@@ -706,18 +706,18 @@ export function dispatchAppAction(
             detail,
           }));
         });
-        return { status: 'applied', exitedFocusMode };
+        return { status: 'applied', exitedAgentWorkspace };
       }
       if (action.kind === 'portForward') {
         const draft = parsePortForwardDraft(raw);
         if (!draft) {
-          return { status: 'invalidPayload', exitedFocusMode, detail: 'Invalid portForward draft' };
+          return { status: 'invalidPayload', exitedAgentWorkspace, detail: 'Invalid portForward draft' };
         }
         const profile = useProfileStore.getState().getProfile(draft.profileId);
         if (!profile) {
           return {
             status: 'targetNotFound',
-            exitedFocusMode,
+            exitedAgentWorkspace,
             detail: `Profile ${draft.profileId} not found`,
           };
         }
@@ -737,12 +737,12 @@ export function dispatchAppAction(
             detail: { proposalId: action.proposalId, draft },
           }));
         });
-        return { status: 'applied', exitedFocusMode };
+        return { status: 'applied', exitedAgentWorkspace };
       }
       if (action.kind === 'aiProviderRoute') {
         const draft = parseAiProviderRouteDraft(raw);
         if (!draft) {
-          return { status: 'invalidPayload', exitedFocusMode, detail: 'Invalid aiProviderRoute draft' };
+          return { status: 'invalidPayload', exitedAgentWorkspace, detail: 'Invalid aiProviderRoute draft' };
         }
         const detail: AiProviderDraftEventDetail = { proposalId: action.proposalId, draft };
         pendingAiProviderDraft = detail;
@@ -750,12 +750,12 @@ export function dispatchAppAction(
         requestAnimationFrame(() => {
           document.dispatchEvent(new CustomEvent(OPEN_AI_PROVIDER_DRAFT_EVENT, { detail }));
         });
-        return { status: 'applied', exitedFocusMode };
+        return { status: 'applied', exitedAgentWorkspace };
       }
       if (action.kind === 'aiCatalogOverride') {
         const draft = parseAiCatalogOverrideDraft(raw);
         if (!draft) {
-          return { status: 'invalidPayload', exitedFocusMode, detail: 'Invalid aiCatalogOverride draft' };
+          return { status: 'invalidPayload', exitedAgentWorkspace, detail: 'Invalid aiCatalogOverride draft' };
         }
         const detail: AiCatalogOverrideEventDetail = { proposalId: action.proposalId, draft };
         pendingAiCatalogOverride = detail;
@@ -763,9 +763,9 @@ export function dispatchAppAction(
         requestAnimationFrame(() => {
           document.dispatchEvent(new CustomEvent(OPEN_AI_CATALOG_OVERRIDE_EVENT, { detail }));
         });
-        return { status: 'applied', exitedFocusMode };
+        return { status: 'applied', exitedAgentWorkspace };
       }
-      return { status: 'invalidPayload', exitedFocusMode, detail: 'Unsupported proposal draft kind' };
+      return { status: 'invalidPayload', exitedAgentWorkspace, detail: 'Unsupported proposal draft kind' };
     }
   }
 }
