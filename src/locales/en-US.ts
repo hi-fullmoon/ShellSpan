@@ -550,6 +550,8 @@ export default {
   'agentWorkspace.sidebar.showLessSessions': 'Show less',
   'agentWorkspace.sidebar.waitingBadge': '{count} awaiting approval',
   'agentWorkspace.sidebar.runningBadge': '{count} running',
+  'agentWorkspace.sidebar.previewUpdated': 'Updated {time}',
+  'agentWorkspace.sidebar.previewSessionCount': '{count} sessions',
   'agentWorkspace.connectFirst': 'Connect to a server to get started.',
   'agentWorkspace.selectOrConnectTerminal': 'Choose a connected terminal from the sidebar, or connect a new server.',
   'agentWorkspace.targetClosed': 'The terminal for this session has been closed. ',

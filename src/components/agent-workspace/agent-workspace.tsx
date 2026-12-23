@@ -9,14 +9,57 @@ import {
 import { useI18n } from '@/hooks/useI18n';
 import '@/components/ai/styles/styles.css';
 import { RESIZABLE_HANDLE_CLASS_NAME } from '@/components/ui/resizable';
+import { Skeleton } from '@/components/ui/skeleton';
 import { splitPaneDividerClassName } from '@/components/ui/split-pane';
 import { cn } from '@/lib/utils';
 
-const AiWorkspaceController = lazy(() =>
-  import('@/components/ai/workspace/ai-workspace-controller').then((m) => ({
-    default: m.AiWorkspaceController,
-  })),
-);
+let aiWorkspaceControllerPromise: Promise<{ default: typeof import('@/components/ai/workspace/ai-workspace-controller').AiWorkspaceController }> | null = null;
+
+function loadAiWorkspaceController() {
+  if (!aiWorkspaceControllerPromise) {
+    aiWorkspaceControllerPromise = import('@/components/ai/workspace/ai-workspace-controller').then((m) => ({
+      default: m.AiWorkspaceController,
+    }));
+  }
+  return aiWorkspaceControllerPromise;
+}
+
+export function preloadAiWorkspaceController(): void {
+  void loadAiWorkspaceController().catch(() => {
+    aiWorkspaceControllerPromise = null;
+  });
+}
+
+const AiWorkspaceController = lazy(loadAiWorkspaceController);
+
+function AgentWorkspaceAgentLoading({ label }: { readonly label: string }): React.ReactNode {
+  const skeletonFill = 'bg-foreground/[0.08] dark:bg-foreground/[0.12]';
+  return (
+    <div
+      data-slot="agent-workspace-agent-loading"
+      role="status"
+      aria-label={label}
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-card"
+    >
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-app-border/50 px-3">
+        <Skeleton className={cn('size-5 rounded-md', skeletonFill)} />
+        <Skeleton className={cn('h-3.5 w-32 rounded', skeletonFill)} />
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col justify-end px-4 pb-5">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 rounded-2xl border border-app-border/50 bg-muted/25 p-3.5">
+          <Skeleton className={cn('h-3.5 w-40 rounded', skeletonFill)} />
+          <div className="flex items-center justify-between pt-4">
+            <div className="flex items-center gap-2">
+              <Skeleton className={cn('h-5 w-16 rounded-md', skeletonFill)} />
+              <Skeleton className={cn('h-5 w-20 rounded-md', skeletonFill)} />
+            </div>
+            <Skeleton className={cn('size-7 rounded-full', skeletonFill)} />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export interface AgentWorkspaceAgentProps {
   readonly onProjectBridge?: (bridge: AiSidebarBridge) => void;
@@ -31,6 +74,7 @@ export function AgentWorkspaceAgent({
   onProjectChangesBridge,
   onTerminalChangesBridge,
 }: AgentWorkspaceAgentProps = {}): React.ReactNode {
+  const { t } = useI18n();
   const enabled = useAgentWorkspaceStore((state) => state.enabled);
   const hasOpened = useAgentWorkspaceStore((state) => state.hasOpened);
   const activeLane = useAgentWorkspaceStore((state) => state.activeLane);
@@ -43,7 +87,7 @@ export function AgentWorkspaceAgent({
       data-active-lane={activeLane}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
-      <Suspense fallback={null}>
+      <Suspense fallback={<AgentWorkspaceAgentLoading label={t('common.loading')} />}>
         <div
           data-slot="agent-workspace-lane-project"
           hidden={activeLane !== 'project'}

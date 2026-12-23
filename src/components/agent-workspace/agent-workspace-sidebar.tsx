@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { PreviewCard } from '@base-ui/react/preview-card';
 import {
   DndContext,
   closestCenter,
@@ -18,6 +19,7 @@ import {
   ArchiveIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  ClockIcon,
   EllipsisVerticalIcon,
   FolderIcon,
   FolderOpenIcon,
@@ -164,6 +166,54 @@ function latestTimestampMs(sessions: readonly AiSessionSummary[], fallbackMs = 0
   return max;
 }
 
+function latestSessionUpdatedAt(sessions: readonly AiSessionSummary[]): string | undefined {
+  let best: string | undefined;
+  let max = -Infinity;
+  for (const session of sessions) {
+    const parsed = Date.parse(session.updatedAt);
+    if (Number.isFinite(parsed) && parsed > max) {
+      max = parsed;
+      best = session.updatedAt;
+    }
+  }
+  return best;
+}
+
+function formatPreviewTime(timestamp: string, locale: string): string {
+  const thenMs = Date.parse(timestamp);
+  if (!Number.isFinite(thenMs)) return timestamp;
+  const then = new Date(thenMs);
+  const now = new Date();
+  const sameDay = then.getFullYear() === now.getFullYear()
+    && then.getMonth() === now.getMonth()
+    && then.getDate() === now.getDate();
+  if (sameDay) {
+    return new Intl.DateTimeFormat(locale, {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(then);
+  }
+  const sameYear = then.getFullYear() === now.getFullYear();
+  return new Intl.DateTimeFormat(locale, {
+    ...(sameYear ? {} : { year: 'numeric' }),
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(then);
+}
+
+interface SidebarNodePreviewPayload {
+  readonly title: string;
+  readonly locationKind: SessionSubtitleKind;
+  readonly location: string;
+  readonly updatedAt?: string;
+}
+
+type SidebarPreviewHandle = ReturnType<typeof PreviewCard.createHandle<SidebarNodePreviewPayload>>;
+
 function matchTerminalForSession(
   summary: AiSessionSummary,
   terminals: readonly TerminalSession[],
@@ -205,18 +255,32 @@ const SIDEBAR_ROW_ICON_BTN_CLASS = 'inline-flex size-5 shrink-0 items-center jus
 type SessionSubtitleKind = 'general' | 'project' | 'terminal';
 
 function AgentWorkspaceSidebarLoading({ label }: { readonly label: string }): React.ReactNode {
+  const skeletonFill = 'bg-foreground/[0.08] dark:bg-foreground/[0.12]';
   return (
     <div
       data-slot="agent-workspace-sidebar-loading"
       role="status"
       aria-label={label}
-      className="flex flex-col gap-1 py-1"
+      className="flex flex-col gap-1"
     >
-      {[0, 1, 2, 3, 4].map((index) => (
-        <div key={index} className="flex h-7 items-center gap-2 px-2">
-          <Skeleton className="size-3.5 shrink-0 rounded" />
-          <Skeleton className="h-3.5 min-w-0 flex-1" />
-          <Skeleton className="h-3 w-8 shrink-0" />
+      <div className="flex h-7 items-center px-1.5">
+        <Skeleton className={cn('h-3 w-12 rounded', skeletonFill)} />
+      </div>
+      {(['w-3/5', 'w-4/5', 'w-2/3'] as const).map((widthClass, index) => (
+        <div key={`project-${index}`} className="flex h-7 items-center gap-1.5 px-1.5">
+          <Skeleton className={cn('size-3.5 shrink-0 rounded', skeletonFill)} />
+          <Skeleton className={cn('h-3.5 rounded', widthClass, skeletonFill)} />
+          <Skeleton className={cn('ml-auto h-2.5 w-8 shrink-0 rounded', skeletonFill)} />
+        </div>
+      ))}
+      <div className="mt-2 flex h-7 items-center border-t border-app-border/50 px-1.5 pt-2">
+        <Skeleton className={cn('h-3 w-10 rounded', skeletonFill)} />
+      </div>
+      {(['w-1/2', 'w-3/4'] as const).map((widthClass, index) => (
+        <div key={`terminal-${index}`} className="flex h-7 items-center gap-1.5 px-1.5">
+          <Skeleton className={cn('size-3.5 shrink-0 rounded', skeletonFill)} />
+          <Skeleton className={cn('h-3.5 rounded', widthClass, skeletonFill)} />
+          <Skeleton className={cn('ml-auto h-2.5 w-8 shrink-0 rounded', skeletonFill)} />
         </div>
       ))}
     </div>
@@ -230,7 +294,9 @@ interface SidebarSessionRowProps {
   readonly locale: string;
   readonly subtitle?: string;
   readonly subtitleKind?: SessionSubtitleKind;
-  readonly tooltip?: string;
+  readonly previewHandle: SidebarPreviewHandle;
+  readonly previewPayload: SidebarNodePreviewPayload;
+  readonly onClosePreview: () => void;
   readonly leadingIcon?: 'status' | 'chat' | 'pin';
   readonly indented?: boolean;
   readonly pinned?: boolean;
@@ -252,7 +318,9 @@ function SidebarSessionRow({
   locale,
   subtitle,
   subtitleKind,
-  tooltip,
+  previewHandle,
+  previewPayload,
+  onClosePreview,
   leadingIcon = 'status',
   indented = true,
   pinned = false,
@@ -285,7 +353,10 @@ function SidebarSessionRow({
   const mainButton = (
     <button
       type="button"
-      onClick={onOpen}
+      onClick={() => {
+        onClosePreview();
+        onOpen();
+      }}
       aria-current={selected ? 'page' : undefined}
       className={cn(
         'flex min-h-7 min-w-0 flex-1 items-center gap-1 overflow-hidden text-left text-[13px] pl-1.5',
@@ -341,20 +412,19 @@ function SidebarSessionRow({
         indented ? 'ml-3' : '',
         selected
           ? 'bg-app-tab-active text-app-tab-accent'
-          : 'text-foreground hover:bg-accent focus-within:bg-accent has-[[data-popup-open]]:bg-accent data-popup-open:bg-accent',
+          : 'text-foreground hover:bg-accent focus-within:bg-accent has-[[data-slot=dropdown-menu-trigger][data-popup-open]]:bg-accent data-popup-open:bg-accent',
       )}
     >
-      {tooltip ? (
-        <Tooltip disableHoverablePopup disabled={contextMenuOpen}>
-          <TooltipTrigger render={mainButton} />
-          <TooltipContent side="top" align="start" className="pointer-events-none max-w-72 break-words">
-            {tooltip}
-          </TooltipContent>
-        </Tooltip>
-      ) : mainButton}
+      <PreviewCard.Trigger
+        handle={previewHandle}
+        payload={previewPayload}
+        delay={300}
+        closeDelay={0}
+        render={mainButton}
+      />
       {hasActions && (
         <div className="agent-workspace-sidebar-session-actions flex shrink-0 items-center">
-          <DropdownMenu>
+          <DropdownMenu onOpenChange={(open) => { if (open) onClosePreview(); }}>
             <Tooltip disabled={contextMenuOpen}>
               <TooltipTrigger
                 render={(
@@ -434,7 +504,13 @@ function SidebarSessionRow({
   if (!hasActions) return rowNode;
 
   return (
-    <ContextMenu open={contextMenuOpen} onOpenChange={setContextMenuOpen}>
+    <ContextMenu
+      open={contextMenuOpen}
+      onOpenChange={(open) => {
+        setContextMenuOpen(open);
+        if (open) onClosePreview();
+      }}
+    >
       <ContextMenuTrigger render={rowNode} />
       <ContextMenuContent className={SIDEBAR_OVERFLOW_MENU_CONTENT_CLASS}>
         {hasPrimaryGroup && (
@@ -602,6 +678,8 @@ interface SortableProjectGroupProps {
   readonly draggable: boolean;
   readonly hasHiddenActiveSession: boolean;
   readonly showPinIndicator?: boolean;
+  readonly previewHandle: SidebarPreviewHandle;
+  readonly onClosePreview: () => void;
   readonly onToggle: () => void;
   readonly onTogglePin: () => void;
   readonly onRemove: () => void;
@@ -616,6 +694,8 @@ function SortableProjectGroup({
   draggable,
   hasHiddenActiveSession,
   showPinIndicator = false,
+  previewHandle,
+  onClosePreview,
   onToggle,
   onTogglePin,
   onRemove,
@@ -644,44 +724,52 @@ function SortableProjectGroup({
   const expanded = !group.collapsed;
   const iconToneClass = 'text-muted-foreground';
   const showActiveDot = hasHiddenActiveSession && group.waitingCount === 0 && group.runningCount === 0;
+  const previewPayload = useMemo<SidebarNodePreviewPayload>(() => ({
+    title: group.name,
+    locationKind: 'project',
+    location: group.path,
+    updatedAt: latestSessionUpdatedAt(group.sessions),
+  }), [group.name, group.path, group.sessions]);
 
   const folderRow = (
     <div
-      className="agent-workspace-sidebar-folder-row relative flex h-7 min-w-0 items-center rounded-lg pr-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground has-[[data-popup-open]]:bg-accent has-[[data-popup-open]]:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
+      className="agent-workspace-sidebar-folder-row relative flex h-7 min-w-0 items-center rounded-lg pr-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground has-[[data-slot=dropdown-menu-trigger][data-popup-open]]:bg-accent has-[[data-slot=dropdown-menu-trigger][data-popup-open]]:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
     >
-      <Tooltip disableHoverablePopup disabled={isDragging || contextMenuOpen}>
-        <TooltipTrigger
-          render={(
-            <button
-              ref={setActivatorNodeRef}
-              type="button"
-              aria-expanded={expanded}
-              {...(draggable ? { ...attributes, ...listeners } : {})}
-              onClick={onToggle}
-              className={cn(
-                'flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden pl-1.5 text-left text-[13px] font-normal',
-                draggable && 'touch-none select-none',
-                isDragging && 'cursor-grabbing',
-              )}
-            />
-          )}
-        >
-          <GroupLeadingIcon
-            expanded={expanded}
-            toneClass={iconToneClass}
-            defaultIcon={expanded
-              ? <FolderOpenIcon data-slot="agent-workspace-project-folder-icon" data-state="expanded" className={cn('size-3.5 shrink-0', iconToneClass)} />
-              : <FolderIcon data-slot="agent-workspace-project-folder-icon" data-state="collapsed" className={cn('size-3.5 shrink-0', iconToneClass)} />}
+      <PreviewCard.Trigger
+        handle={previewHandle}
+        payload={previewPayload}
+        delay={300}
+        closeDelay={0}
+        render={(
+          <button
+            ref={setActivatorNodeRef}
+            type="button"
+            aria-expanded={expanded}
+            {...(draggable ? { ...attributes, ...listeners } : {})}
+            onClick={() => {
+              onClosePreview();
+              onToggle();
+            }}
+            className={cn(
+              'flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden pl-1.5 text-left text-[13px] font-normal',
+              draggable && 'touch-none select-none',
+              isDragging && 'cursor-grabbing',
+            )}
           />
-          <span className="agent-workspace-sidebar-text-trim min-w-0 flex-1 truncate">{group.name}</span>
-          {group.pinned && showPinIndicator && (
-            <PinIcon className="size-3 shrink-0 text-muted-foreground/70" aria-hidden="true" />
-          )}
-        </TooltipTrigger>
-        <TooltipContent side="top" align="start" className="pointer-events-none max-w-72 break-all">
-          {group.path}
-        </TooltipContent>
-      </Tooltip>
+        )}
+      >
+        <GroupLeadingIcon
+          expanded={expanded}
+          toneClass={iconToneClass}
+          defaultIcon={expanded
+            ? <FolderOpenIcon data-slot="agent-workspace-project-folder-icon" data-state="expanded" className={cn('size-3.5 shrink-0', iconToneClass)} />
+            : <FolderIcon data-slot="agent-workspace-project-folder-icon" data-state="collapsed" className={cn('size-3.5 shrink-0', iconToneClass)} />}
+        />
+        <span className="agent-workspace-sidebar-text-trim min-w-0 flex-1 truncate">{group.name}</span>
+        {group.pinned && showPinIndicator && (
+          <PinIcon className="size-3 shrink-0 text-muted-foreground/70" aria-hidden="true" />
+        )}
+      </PreviewCard.Trigger>
 
       {group.collapsed && (
         <span className="agent-workspace-sidebar-group-trailing shrink-0 items-center">
@@ -698,7 +786,7 @@ function SortableProjectGroup({
       )}
 
       <div className="agent-workspace-sidebar-folder-actions flex shrink-0 items-center gap-0.5">
-        <DropdownMenu>
+        <DropdownMenu onOpenChange={(open) => { if (open) onClosePreview(); }}>
           <Tooltip disabled={contextMenuOpen}>
             <TooltipTrigger
               render={(
@@ -786,7 +874,13 @@ function SortableProjectGroup({
       data-dragging={isDragging || undefined}
       data-has-active-session={hasHiddenActiveSession || undefined}
     >
-      <ContextMenu open={contextMenuOpen} onOpenChange={setContextMenuOpen}>
+      <ContextMenu
+        open={contextMenuOpen}
+        onOpenChange={(open) => {
+          setContextMenuOpen(open);
+          if (open) onClosePreview();
+        }}
+      >
         <ContextMenuTrigger render={folderRow} />
         <ContextMenuContent className={SIDEBAR_OVERFLOW_MENU_CONTENT_CLASS}>
           <ContextMenuGroup>
@@ -847,6 +941,8 @@ interface SortableTerminalGroupProps {
   readonly hasHiddenActiveSession: boolean;
   readonly isRecovering: boolean;
   readonly recoverLabel: string;
+  readonly previewHandle: SidebarPreviewHandle;
+  readonly onClosePreview: () => void;
   readonly onToggle: () => void;
   readonly onNewSession?: () => void;
   readonly onOpenInPane?: () => void;
@@ -863,6 +959,8 @@ function SortableTerminalGroup({
   hasHiddenActiveSession,
   isRecovering,
   recoverLabel,
+  previewHandle,
+  onClosePreview,
   onToggle,
   onNewSession,
   onOpenInPane,
@@ -892,53 +990,61 @@ function SortableTerminalGroup({
   const iconTone = isOffline ? 'text-muted-foreground/60' : 'text-muted-foreground';
   const showActiveDot = hasHiddenActiveSession && group.waitingCount === 0 && group.runningCount === 0;
   const terminalActionsLabel = t('agentWorkspace.sidebar.terminalActions', { name: group.label });
+  const previewPayload = useMemo<SidebarNodePreviewPayload>(() => ({
+    title: group.label,
+    locationKind: 'terminal',
+    location: group.detail,
+    updatedAt: latestSessionUpdatedAt(group.sessions),
+  }), [group.detail, group.label, group.sessions]);
 
   const terminalRow = (
     <div
       className={cn(
-        'agent-workspace-sidebar-folder-row relative flex h-7 min-w-0 items-center rounded-lg pr-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground has-[[data-popup-open]]:bg-accent has-[[data-popup-open]]:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground',
+        'agent-workspace-sidebar-folder-row relative flex h-7 min-w-0 items-center rounded-lg pr-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground has-[[data-slot=dropdown-menu-trigger][data-popup-open]]:bg-accent has-[[data-slot=dropdown-menu-trigger][data-popup-open]]:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground',
         isOffline && 'text-muted-foreground/75 hover:text-muted-foreground',
       )}
     >
-      <Tooltip disableHoverablePopup disabled={isDragging || contextMenuOpen}>
-        <TooltipTrigger
-          render={(
-            <button
-              ref={setActivatorNodeRef}
-              type="button"
-              aria-expanded={!collapsed}
-              {...(draggable ? { ...attributes, ...listeners } : {})}
-              onClick={onToggle}
-              className={cn(
-                'flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden pl-1.5 text-left text-[13px] font-normal',
-                draggable && 'touch-none select-none',
-                isDragging && 'cursor-grabbing',
-              )}
-            />
-          )}
-        >
-          <GroupLeadingIcon
-            expanded={!collapsed}
-            toneClass={iconTone}
-            defaultIcon={<SquareTerminalIcon className={cn('size-3.5 shrink-0', iconTone)} />}
+      <PreviewCard.Trigger
+        handle={previewHandle}
+        payload={previewPayload}
+        delay={300}
+        closeDelay={0}
+        render={(
+          <button
+            ref={setActivatorNodeRef}
+            type="button"
+            aria-expanded={!collapsed}
+            {...(draggable ? { ...attributes, ...listeners } : {})}
+            onClick={() => {
+              onClosePreview();
+              onToggle();
+            }}
+            className={cn(
+              'flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden pl-1.5 text-left text-[13px] font-normal',
+              draggable && 'touch-none select-none',
+              isDragging && 'cursor-grabbing',
+            )}
           />
-          <span className="agent-workspace-sidebar-text-trim min-w-0 flex-1 truncate">{group.label}</span>
-          {isOffline && (
-            <span className="agent-workspace-sidebar-group-trailing shrink-0 items-center">
-              <Badge
-                variant="secondary"
-                size="sm"
-                className="mr-0.5 text-muted-foreground"
-              >
-                {t('agentWorkspace.sidebar.offline')}
-              </Badge>
-            </span>
-          )}
-        </TooltipTrigger>
-        <TooltipContent side="top" align="start" className="pointer-events-none max-w-72 break-all">
-          {group.detail}
-        </TooltipContent>
-      </Tooltip>
+        )}
+      >
+        <GroupLeadingIcon
+          expanded={!collapsed}
+          toneClass={iconTone}
+          defaultIcon={<SquareTerminalIcon className={cn('size-3.5 shrink-0', iconTone)} />}
+        />
+        <span className="agent-workspace-sidebar-text-trim min-w-0 flex-1 truncate">{group.label}</span>
+        {isOffline && (
+          <span className="agent-workspace-sidebar-group-trailing shrink-0 items-center">
+            <Badge
+              variant="secondary"
+              size="sm"
+              className="mr-0.5 text-muted-foreground"
+            >
+              {t('agentWorkspace.sidebar.offline')}
+            </Badge>
+          </span>
+        )}
+      </PreviewCard.Trigger>
 
       {collapsed && (
         <span className="agent-workspace-sidebar-group-trailing shrink-0 items-center">
@@ -956,7 +1062,7 @@ function SortableTerminalGroup({
 
       {group.terminalId ? (
         <div className="agent-workspace-sidebar-folder-actions flex shrink-0 items-center gap-0.5">
-          <DropdownMenu>
+          <DropdownMenu onOpenChange={(open) => { if (open) onClosePreview(); }}>
             <Tooltip disabled={contextMenuOpen}>
               <TooltipTrigger
                 render={(
@@ -1021,7 +1127,7 @@ function SortableTerminalGroup({
         </div>
       ) : group.scopeKey ? (
         <div className="agent-workspace-sidebar-folder-actions flex shrink-0 items-center gap-0.5">
-          <DropdownMenu>
+          <DropdownMenu onOpenChange={(open) => { if (open) onClosePreview(); }}>
             <Tooltip disabled={contextMenuOpen}>
               <TooltipTrigger
                 render={(
@@ -1113,7 +1219,13 @@ function SortableTerminalGroup({
       data-has-active-session={hasHiddenActiveSession || undefined}
     >
       {(group.terminalId || group.scopeKey) ? (
-        <ContextMenu open={contextMenuOpen} onOpenChange={setContextMenuOpen}>
+        <ContextMenu
+          open={contextMenuOpen}
+          onOpenChange={(open) => {
+            setContextMenuOpen(open);
+            if (open) onClosePreview();
+          }}
+        >
           <ContextMenuTrigger render={terminalRow} />
           <ContextMenuContent className={SIDEBAR_OVERFLOW_MENU_CONTENT_CLASS}>
             {group.terminalId ? (
@@ -1242,6 +1354,11 @@ export function AgentWorkspaceSidebar({
   const [generalRenameValue, setGeneralRenameValue] = useState('');
   const [openContextMenuKey, setOpenContextMenuKey] = useState<string | null>(null);
   const [terminalKeyOrder, setTerminalKeyOrder] = useState<readonly string[]>([]);
+  const [previewHandle] = useState<SidebarPreviewHandle>(() => PreviewCard.createHandle<SidebarNodePreviewPayload>());
+  const previewActionsRef = useRef<PreviewCard.Root.Actions | null>(null);
+  const closeNodePreview = (): void => {
+    previewActionsRef.current?.close();
+  };
   const [expandedLimits, setExpandedLimits] = useState<Readonly<Record<string, number>>>({});
   const [recentLimit, setRecentLimit] = useState(INITIAL_RECENT_SESSION_LIMIT);
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
@@ -1926,6 +2043,8 @@ export function AgentWorkspaceSidebar({
     groupKey: string,
     rawSessions: readonly AiSessionSummary[],
     lane: 'project' | 'terminal',
+    locationKind: SessionSubtitleKind,
+    locationLabel: string,
     terminalId: string | null = null,
   ): React.ReactNode => {
     const sessions = pinnedSessionIdSet.size > 0
@@ -1962,6 +2081,14 @@ export function AgentWorkspaceSidebar({
             <SidebarSessionRow
               key={`${lane}:${summary.id}`}
               summary={summary}
+              previewHandle={previewHandle}
+              previewPayload={{
+                title: summary.title,
+                locationKind,
+                location: locationLabel,
+                updatedAt: summary.updatedAt,
+              }}
+              onClosePreview={closeNodePreview}
               selected={summary.id === activeSessionId}
               busy={Boolean(
                 bridge?.archivingId === summary.id
@@ -2255,7 +2382,7 @@ export function AgentWorkspaceSidebar({
         </AiErrorNotice>
       )}
 
-      <ScrollArea className="ai-session-browser-scroll min-h-0 min-w-0 flex-1">
+      <ScrollArea className="ai-session-browser-scroll min-h-0 min-w-0 flex-1" onScroll={closeNodePreview}>
         <ScrollAreaContent className="flex min-h-full flex-col gap-1 px-2 pt-2 pb-3 group-data-[has-overflow-y]/scroll-area:pr-4" style={{ minWidth: 0 }}>
           {showInitialSkeleton ? (
             <AgentWorkspaceSidebarLoading label={t('common.loading')} />
@@ -2300,6 +2427,14 @@ export function AgentWorkspaceSidebar({
                           summary={summary}
                           subtitle={subtitle}
                           subtitleKind={subtitleKind}
+                          previewHandle={previewHandle}
+                          previewPayload={{
+                            title: summary.title,
+                            locationKind: subtitleKind,
+                            location: subtitle,
+                            updatedAt: summary.updatedAt,
+                          }}
+                          onClosePreview={closeNodePreview}
                           leadingIcon="pin"
                           indented={false}
                           pinned={pinnedSessionIdSet.has(summary.id)}
@@ -2404,6 +2539,7 @@ export function AgentWorkspaceSidebar({
                 sensors={projectSensors}
                 collisionDetection={closestCenter}
                 modifiers={[restrictToVerticalAxis]}
+                onDragStart={closeNodePreview}
                 onDragEnd={handleProjectDragEnd}
               >
                 <SortableContext items={projectSortableIds} strategy={verticalListSortingStrategy}>
@@ -2421,7 +2557,7 @@ export function AgentWorkspaceSidebar({
 
                       {pinnedSessions.length > 0 && (
                         <div className="flex min-w-0 flex-col gap-0.5" data-slot="agent-workspace-pinned-sessions">
-                          {pinnedSessions.map(({ lane, summary, subtitle }) => {
+                          {pinnedSessions.map(({ lane, subtitleKind, summary, subtitle }) => {
                             const bridge = lane === 'terminal' ? terminalBridge : projectBridge;
                             const matchedTerminal = lane === 'terminal'
                               ? matchTerminalForSession(summary, terminals.filter((item) => item.status === 'connected' && !item.ptyInfo?.sandboxBinding))
@@ -2433,7 +2569,14 @@ export function AgentWorkspaceSidebar({
                               <SidebarSessionRow
                                 key={`pinned:${lane}:${summary.id}`}
                                 summary={summary}
-                                tooltip={subtitle ? `${summary.title} · ${subtitle}` : summary.title}
+                                previewHandle={previewHandle}
+                                previewPayload={{
+                                  title: summary.title,
+                                  locationKind: subtitleKind,
+                                  location: subtitle,
+                                  updatedAt: summary.updatedAt,
+                                }}
+                                onClosePreview={closeNodePreview}
                                 leadingIcon="chat"
                                 indented={false}
                                 pinned
@@ -2482,6 +2625,8 @@ export function AgentWorkspaceSidebar({
                               draggable={canDragProjects}
                               hasHiddenActiveSession={hasHiddenActive}
                               showPinIndicator={false}
+                              previewHandle={previewHandle}
+                              onClosePreview={closeNodePreview}
                               onToggle={() => {
                                 if (normalizedQuery.length === 0 && !hasActiveStatusFilter) {
                                   if (!group.collapsed) resetGroupLimit(`project:${group.path}`);
@@ -2494,7 +2639,7 @@ export function AgentWorkspaceSidebar({
                               onCopyPath={() => handleCopyText(group.path, t('agentWorkspace.sidebar.copyPathDone'))}
                               onRevealPath={canRevealProjectLocally ? () => { void invokeRevealPath(group.path); } : undefined}
                             >
-                              {!group.collapsed && renderGroupSessions(`project:${group.path}`, group.sessions, 'project')}
+                              {!group.collapsed && renderGroupSessions(`project:${group.path}`, group.sessions, 'project', 'project', group.name)}
                             </SortableProjectGroup>
                           </div>
                         );
@@ -2551,20 +2696,39 @@ export function AgentWorkspaceSidebar({
                           && projectGroups.general.runningCount === 0;
                         const generalMenuKey = 'general';
                         const generalContextOpen = openContextMenuKey === generalMenuKey;
+                        const generalPreviewPayload: SidebarNodePreviewPayload = {
+                          title: generalGroupLabel,
+                          locationKind: 'general',
+                          location: t('agentWorkspace.sidebar.previewSessionCount', {
+                            count: projectGroups.general.sessions.filter((session) => !pinnedSessionIdSet.has(session.id)).length,
+                          }),
+                          updatedAt: latestSessionUpdatedAt(
+                            projectGroups.general.sessions.filter((session) => !pinnedSessionIdSet.has(session.id)),
+                          ),
+                        };
                         const generalRow = (
                           <div
-                            className="agent-workspace-sidebar-folder-row relative flex h-7 min-w-0 items-center rounded-lg pr-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground has-[[data-popup-open]]:bg-accent has-[[data-popup-open]]:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
+                            className="agent-workspace-sidebar-folder-row relative flex h-7 min-w-0 items-center rounded-lg pr-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground has-[[data-slot=dropdown-menu-trigger][data-popup-open]]:bg-accent has-[[data-slot=dropdown-menu-trigger][data-popup-open]]:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
                           >
-                            <button
-                              type="button"
-                              aria-expanded={generalExpanded}
-                              onClick={() => {
-                                if (normalizedQuery.length === 0 && !hasActiveStatusFilter) {
-                                  if (!effectiveGeneralCollapsed) resetGroupLimit('general');
-                                  toggleGeneralCollapsed();
-                                }
-                              }}
-                              className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden pl-1.5 text-left text-[13px] font-normal"
+                            <PreviewCard.Trigger
+                              handle={previewHandle}
+                              payload={generalPreviewPayload}
+                              delay={300}
+                              closeDelay={0}
+                              render={(
+                                <button
+                                  type="button"
+                                  aria-expanded={generalExpanded}
+                                  onClick={() => {
+                                    closeNodePreview();
+                                    if (normalizedQuery.length === 0 && !hasActiveStatusFilter) {
+                                      if (!effectiveGeneralCollapsed) resetGroupLimit('general');
+                                      toggleGeneralCollapsed();
+                                    }
+                                  }}
+                                  className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden pl-1.5 text-left text-[13px] font-normal"
+                                />
+                              )}
                             >
                               <GroupLeadingIcon
                                 expanded={generalExpanded}
@@ -2574,7 +2738,7 @@ export function AgentWorkspaceSidebar({
                                   : <FolderIcon data-slot="agent-workspace-general-folder-icon" data-state="collapsed" className={cn('size-3.5 shrink-0', generalIconTone)} />}
                               />
                               <span className="agent-workspace-sidebar-text-trim min-w-0 flex-1 truncate">{generalGroupLabel}</span>
-                            </button>
+                            </PreviewCard.Trigger>
                             {effectiveGeneralCollapsed && (
                               <span className="agent-workspace-sidebar-group-trailing shrink-0 items-center">
                                 <GroupActivityIndicator
@@ -2589,7 +2753,7 @@ export function AgentWorkspaceSidebar({
                               </span>
                             )}
                             <div className="agent-workspace-sidebar-folder-actions flex shrink-0 items-center gap-0.5">
-                              <DropdownMenu>
+                              <DropdownMenu onOpenChange={(open) => { if (open) closeNodePreview(); }}>
                                 <Tooltip disabled={generalContextOpen}>
                                   <TooltipTrigger
                                     render={(
@@ -2655,6 +2819,7 @@ export function AgentWorkspaceSidebar({
                             <ContextMenu
                               open={generalContextOpen}
                               onOpenChange={(open) => {
+                                if (open) closeNodePreview();
                                 setOpenContextMenuKey((prev) => (open ? generalMenuKey : prev === generalMenuKey ? null : prev));
                               }}
                             >
@@ -2670,7 +2835,7 @@ export function AgentWorkspaceSidebar({
                                 </ContextMenuGroup>
                               </ContextMenuContent>
                             </ContextMenu>
-                            {!effectiveGeneralCollapsed && renderGroupSessions('general', projectGroups.general.sessions, 'project')}
+                            {!effectiveGeneralCollapsed && renderGroupSessions('general', projectGroups.general.sessions, 'project', 'general', generalGroupLabel)}
                           </div>
                         );
                       })()}
@@ -2688,6 +2853,8 @@ export function AgentWorkspaceSidebar({
                               group={group}
                               draggable={canDragProjects}
                               hasHiddenActiveSession={hasHiddenActive}
+                              previewHandle={previewHandle}
+                              onClosePreview={closeNodePreview}
                               onToggle={() => {
                                 if (normalizedQuery.length === 0 && !hasActiveStatusFilter) {
                                   if (!group.collapsed) resetGroupLimit(`project:${group.path}`);
@@ -2700,7 +2867,7 @@ export function AgentWorkspaceSidebar({
                               onCopyPath={() => handleCopyText(group.path, t('agentWorkspace.sidebar.copyPathDone'))}
                               onRevealPath={canRevealProjectLocally ? () => { void invokeRevealPath(group.path); } : undefined}
                             >
-                              {!group.collapsed && renderGroupSessions(`project:${group.path}`, group.sessions, 'project')}
+                              {!group.collapsed && renderGroupSessions(`project:${group.path}`, group.sessions, 'project', 'project', group.name)}
                             </SortableProjectGroup>
                           </div>
                         );
@@ -2765,6 +2932,7 @@ export function AgentWorkspaceSidebar({
                       sensors={projectSensors}
                       collisionDetection={closestCenter}
                       modifiers={[restrictToVerticalAxis]}
+                      onDragStart={closeNodePreview}
                       onDragEnd={handleTerminalDragEnd}
                     >
                       <SortableContext items={terminalSortableIds} strategy={verticalListSortingStrategy}>
@@ -2798,6 +2966,8 @@ export function AgentWorkspaceSidebar({
                               hasHiddenActiveSession={hasHiddenActive}
                               isRecovering={isRecovering}
                               recoverLabel={recoverLabel}
+                              previewHandle={previewHandle}
+                              onClosePreview={closeNodePreview}
                               onToggle={() => {
                                 if (normalizedQuery.length === 0 && !hasActiveStatusFilter) {
                                   if (!collapsed) resetGroupLimit(group.key);
@@ -2810,7 +2980,7 @@ export function AgentWorkspaceSidebar({
                               onCopyEndpoint={() => handleCopyText(group.detail, t('agentWorkspace.sidebar.copyEndpointDone'))}
                               onHideOffline={!terminalId && scopeKey ? () => handleHideOfflineTerminal(scopeKey, group.label) : undefined}
                             >
-                              {!collapsed && renderGroupSessions(group.key, group.sessions, 'terminal', terminalId)}
+                              {!collapsed && renderGroupSessions(group.key, group.sessions, 'terminal', 'terminal', group.label, terminalId)}
                             </SortableTerminalGroup>
                           );
                         })}
@@ -2823,6 +2993,51 @@ export function AgentWorkspaceSidebar({
           )}
         </ScrollAreaContent>
       </ScrollArea>
+
+      <PreviewCard.Root handle={previewHandle} actionsRef={previewActionsRef}>
+        {({ payload }) => (
+          <PreviewCard.Portal>
+            <PreviewCard.Positioner
+              side="right"
+              align="start"
+              sideOffset={10}
+              collisionPadding={12}
+              className="isolate z-50"
+            >
+              <PreviewCard.Popup
+                data-slot="agent-workspace-node-preview"
+                className="pointer-events-none z-50 w-72 max-w-80 origin-(--transform-origin) rounded-xl bg-popover px-3.5 py-2.5 text-popover-foreground shadow-lg ring-1 ring-border/70 outline-hidden duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
+              >
+                {payload && (
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <p className="text-[13px] leading-snug font-medium text-foreground wrap-anywhere">
+                      {payload.title}
+                    </p>
+                    <div className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+                      <div className="flex min-w-0 items-start gap-1.5">
+                        {payload.locationKind === 'terminal'
+                          ? <SquareTerminalIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                          : <FolderIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />}
+                        <span className="min-w-0 wrap-anywhere">{payload.location}</span>
+                      </div>
+                      {payload.updatedAt && (
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <ClockIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span className="min-w-0 truncate tabular-nums">
+                            {t('agentWorkspace.sidebar.previewUpdated', {
+                              time: formatPreviewTime(payload.updatedAt, locale),
+                            })}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </PreviewCard.Popup>
+            </PreviewCard.Positioner>
+          </PreviewCard.Portal>
+        )}
+      </PreviewCard.Root>
 
       <ConfirmationDialog
         textOnlyActions

@@ -1,5 +1,6 @@
 import React from 'react';
 import { FolderIcon, LayoutDashboardIcon, SparklesIcon, SquareTerminalIcon, type LucideIcon } from 'lucide-react';
+import { preloadAiWorkspaceController } from '@/components/agent-workspace/agent-workspace';
 import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 import { cn } from '@/lib/utils';
 import { useAppStore } from '@/stores/appStore';
@@ -35,10 +36,14 @@ const NavItem: React.FC<NavItemProps> = ({ section, label, icon: Icon }) => {
   }, [section, setActiveSection]);
   const activation = useTrackpadSafeActivation(activate);
 
+  const handlePreload = section === 'agentWorkspace' ? preloadAiWorkspaceController : undefined;
+
   return (
     <button
       {...activation}
       type="button"
+      onPointerEnter={handlePreload}
+      onFocus={handlePreload}
       aria-current={active ? 'page' : undefined}
       data-shortcut-action={SECTION_SHORTCUT_ACTION[section]}
       data-shortcut-hint-placement="bottom-end"

@@ -228,10 +228,10 @@
   .agent-workspace-sidebar-group-trailing {
     display: inline-flex;
   }
-  :is([data-slot='agent-workspace-general-group'], [data-slot='agent-workspace-project-group'], [data-slot='agent-workspace-terminal-group']):not([data-dragging='true']):is(:hover, :has(:focus-visible), :has([data-popup-open]), [data-recovering]) > .agent-workspace-sidebar-folder-row:has(> .agent-workspace-sidebar-folder-actions) .agent-workspace-sidebar-group-trailing {
+  :is([data-slot='agent-workspace-general-group'], [data-slot='agent-workspace-project-group'], [data-slot='agent-workspace-terminal-group']):not([data-dragging='true']):is(:hover, :has(:focus-visible), :has(> .agent-workspace-sidebar-folder-row[data-popup-open]), :has([data-slot='dropdown-menu-trigger'][data-popup-open]), [data-recovering]) > .agent-workspace-sidebar-folder-row:has(> .agent-workspace-sidebar-folder-actions) .agent-workspace-sidebar-group-trailing {
     display: none;
   }
-  .agent-workspace-sidebar-session-row:has(> .agent-workspace-sidebar-session-actions):is(:hover, :focus-within, :has([data-popup-open]), [data-menu-busy]) .agent-workspace-sidebar-session-time {
+  .agent-workspace-sidebar-session-row:has(> .agent-workspace-sidebar-session-actions):is(:hover, :focus-within, [data-popup-open], :has([data-slot='dropdown-menu-trigger'][data-popup-open]), [data-menu-busy]) .agent-workspace-sidebar-session-time {
     display: none;
   }
 }
@@ -243,11 +243,11 @@
   opacity: 0;
   overflow: hidden;
 }
-:is([data-slot='agent-workspace-general-group'], [data-slot='agent-workspace-project-group'], [data-slot='agent-workspace-terminal-group']):not([data-dragging='true']):is(:hover, :has(:focus-visible), :has([data-popup-open]), [data-recovering]) > .agent-workspace-sidebar-folder-row > .agent-workspace-sidebar-folder-actions {
+:is([data-slot='agent-workspace-general-group'], [data-slot='agent-workspace-project-group'], [data-slot='agent-workspace-terminal-group']):not([data-dragging='true']):is(:hover, :has(:focus-visible), :has(> .agent-workspace-sidebar-folder-row[data-popup-open]), :has([data-slot='dropdown-menu-trigger'][data-popup-open]), [data-recovering]) > .agent-workspace-sidebar-folder-row > .agent-workspace-sidebar-folder-actions {
   max-width: 56px;
   opacity: 1;
 }
-:is([data-slot='agent-workspace-general-group'], [data-slot='agent-workspace-project-group'], [data-slot='agent-workspace-terminal-group']):not([data-dragging='true']):is(:hover, :has(:focus-visible), :has([data-popup-open]), [data-recovering]) > .agent-workspace-sidebar-folder-row:has(> .agent-workspace-sidebar-folder-actions) > button {
+:is([data-slot='agent-workspace-general-group'], [data-slot='agent-workspace-project-group'], [data-slot='agent-workspace-terminal-group']):not([data-dragging='true']):is(:hover, :has(:focus-visible), :has(> .agent-workspace-sidebar-folder-row[data-popup-open]), :has([data-slot='dropdown-menu-trigger'][data-popup-open]), [data-recovering]) > .agent-workspace-sidebar-folder-row:has(> .agent-workspace-sidebar-folder-actions) > button {
   -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 66px), transparent calc(100% - 44px), transparent 100%);
   mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 66px), transparent calc(100% - 44px), transparent 100%);
 }
@@ -259,11 +259,11 @@
   opacity: 0;
   pointer-events: none;
 }
-.agent-workspace-sidebar-session-row:is(:hover, :focus-within, :has([data-popup-open]), [data-menu-busy]) > .agent-workspace-sidebar-session-actions {
+.agent-workspace-sidebar-session-row:is(:hover, :focus-within, [data-popup-open], :has([data-slot='dropdown-menu-trigger'][data-popup-open]), [data-menu-busy]) > .agent-workspace-sidebar-session-actions {
   opacity: 1;
   pointer-events: auto;
 }
-.agent-workspace-sidebar-session-row:has(> .agent-workspace-sidebar-session-actions):is(:hover, :focus-within, :has([data-popup-open]), [data-menu-busy]) > button {
+.agent-workspace-sidebar-session-row:has(> .agent-workspace-sidebar-session-actions):is(:hover, :focus-within, [data-popup-open], :has([data-slot='dropdown-menu-trigger'][data-popup-open]), [data-menu-busy]) > button {
   -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 44px), transparent calc(100% - 22px), transparent 100%);
   mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 44px), transparent calc(100% - 22px), transparent 100%);
 }

@@ -1015,6 +1015,11 @@ describe('AgentWorkspaceSidebar', () => {
       </TooltipProvider>,
     );
     expect(document.querySelector('[data-slot="agent-workspace-sidebar-loading"]')).not.toBeNull();
+    const loadingSkeletons = document.querySelectorAll('[data-slot="agent-workspace-sidebar-loading"] [data-slot="skeleton"]');
+    expect(loadingSkeletons.length).toBeGreaterThanOrEqual(5);
+    for (const skeleton of loadingSkeletons) {
+      expect(skeleton.className).toContain('bg-foreground/[0.08]');
+    }
     expect(screen.queryByText('untitled folder')).toBeNull();
 
     // While controllers are mounted but initial session fetch has not settled, keep skeleton visible.
@@ -1831,4 +1836,46 @@ describe('AgentWorkspaceSidebar', () => {
     expect(leadingSlot?.querySelector('.agent-workspace-sidebar-group-icon-default')).not.toBeNull();
     expect(leadingSlot?.querySelector('.agent-workspace-sidebar-group-icon-chevron [data-slot="agent-workspace-group-chevron"]')).not.toBeNull();
   });
+
+  it('shows a right-side hover preview bubble on sidebar nodes instead of tooltips', async () => {
+    const user = userEvent.setup();
+    useWorkbenchWorkspaceStore.getState().addProject('/Users/dev/ShellSpan');
+    const session = makeSummary({
+      id: 'preview-sess-1',
+      title: 'Agent workspace sidebar review',
+      workspaceRoot: '/Users/dev/ShellSpan',
+      updatedAt: '2026-12-23T08:46:00.000Z',
+    });
+
+    render(
+      <TooltipProvider>
+        <AgentWorkspaceSidebar
+          projectBridge={makeBridge({ sessions: [session] })}
+          terminalBridge={makeBridge()}
+        />
+      </TooltipProvider>,
+    );
+
+    const sessionTrigger = screen.getByText('Agent workspace sidebar review').closest('button') as HTMLButtonElement;
+    await user.hover(sessionTrigger);
+    await waitFor(() => {
+      const preview = document.querySelector('[data-slot="agent-workspace-node-preview"]');
+      expect(preview).not.toBeNull();
+      expect(preview).toHaveTextContent('Agent workspace sidebar review');
+      expect(preview).toHaveTextContent('ShellSpan');
+      expect(preview).toHaveTextContent(/Updated|更新于/);
+    });
+    expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
+
+    const projectTrigger = document.querySelector('[data-project-path="/Users/dev/ShellSpan"] button') as HTMLButtonElement;
+    await user.hover(projectTrigger);
+    await waitFor(() => {
+      const preview = document.querySelector('[data-slot="agent-workspace-node-preview"]');
+      expect(preview).not.toBeNull();
+      expect(preview).toHaveTextContent('ShellSpan');
+      expect(preview).toHaveTextContent('/Users/dev/ShellSpan');
+    });
+    expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
+  });
+
 });

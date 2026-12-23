@@ -550,6 +550,8 @@ export default {
   'agentWorkspace.sidebar.showLessSessions': '收起',
   'agentWorkspace.sidebar.waitingBadge': '{count} 个会话等待审批',
   'agentWorkspace.sidebar.runningBadge': '{count} 个会话运行中',
+  'agentWorkspace.sidebar.previewUpdated': '更新于 {time}',
+  'agentWorkspace.sidebar.previewSessionCount': '{count} 个会话',
   'agentWorkspace.connectFirst': '先连接一台服务器，再开始任务。',
   'agentWorkspace.selectOrConnectTerminal': '从左侧边栏选择已连接的终端，或连接一台新服务器。',
   'agentWorkspace.targetClosed': '当前会话关联的终端已关闭。',
