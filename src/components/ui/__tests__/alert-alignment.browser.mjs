@@ -29,7 +29,7 @@ try {
         const entry = await import('/src/components/ui/__tests__/alert-alignment.browser-entry.tsx');
         await entry.show(locale, theme);
       }, { locale, theme });
-      const alerts = page.locator('[data-cases="notices"] [data-slot="alert"], [data-slot="focus-start-notice"], [data-cases="variants"] [data-slot="alert"]');
+      const alerts = page.locator('[data-cases="notices"] [data-slot="alert"], [data-slot="agent-workspace-start-notice"], [data-cases="variants"] [data-slot="alert"]');
       await alerts.first().waitFor();
       for (const width of [1280, 640, 320, 240]) {
         await page.setViewportSize({ width, height: 900 });

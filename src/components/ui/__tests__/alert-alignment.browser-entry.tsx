@@ -13,7 +13,7 @@ import type { AiConversationNode } from '@/lib/ai/conversation-node';
 import { taskTokenBudgetView } from '@/tests/fixtures/task-token-budget';
 import capture from '@/tests/fixtures/agent-skills-runtime.json';
 import type { AgentSessionEvent } from '@/types/agent-session';
-import { FocusNoTarget } from '@/components/focus/focus-no-target';
+import { AgentWorkspaceNoTarget } from '@/components/agent-workspace/agent-workspace-no-target';
 import { initI18n, t } from '@/locales';
 import { applyTheme } from '@/lib/theme';
 import { useAppStore } from '@/stores/appStore';
@@ -41,7 +41,7 @@ export async function show(locale: Locale, theme: 'light' | 'dark') {
   const message = t('agent.availability.needsTerminal');
   flushSync(() => root.render(<main className="ai-panel-shell flex min-w-0 flex-col gap-3 p-4">
     <section data-cases="notices" className="flex min-w-0 flex-col gap-3">
-      <FocusNoTarget />
+      <AgentWorkspaceNoTarget />
       <AiErrorNotice title={t('ai.requestFailed')} action={<AiNoticeAction
         onClick={() => { document.body.dataset.noticeAction = 'dismiss'; }}>{t('common.close')}</AiNoticeAction>}>
         {message}
