@@ -58,9 +58,9 @@ export function useConnectSession(): {
   const setActiveSection = useAppStore((state) => state.setActiveSection);
 
   const revealTerminalSection = useCallback((): void => {
-    const focus = useAgentWorkspaceStore.getState();
-    if (focus.enabled && (!focus.terminalOpen || focus.rightPaneTab !== 'terminal')) {
-      focus.setTerminalOpen(true);
+    const agentWorkspace = useAgentWorkspaceStore.getState();
+    if (agentWorkspace.enabled && (!agentWorkspace.terminalOpen || agentWorkspace.rightPaneTab !== 'terminal')) {
+      agentWorkspace.setTerminalOpen(true);
     }
     setActiveSection('terminal');
   }, [setActiveSection]);
@@ -246,8 +246,8 @@ export function useConnectSession(): {
             terminal.setActiveSession(originalSessionId);
           }
           if (useAppStore.getState().activeSection === 'terminal') {
-            const focusNow = useAgentWorkspaceStore.getState();
-            if (!focusNow.enabled || originalAgentWorkspaceEnabled) {
+            const agentWorkspaceNow = useAgentWorkspaceStore.getState();
+            if (!agentWorkspaceNow.enabled || originalAgentWorkspaceEnabled) {
               setActiveSection(originalSection);
             }
           }

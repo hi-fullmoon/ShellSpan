@@ -603,12 +603,12 @@ fn pre_surface_semantics_v1_sessions_restore_frozen_values_without_rewrite() {
 }
 
 #[test]
-fn focus_target_switch_preserves_history_and_freezes_new_authority() {
+fn agent_workspace_target_switch_preserves_history_and_freezes_new_authority() {
     let (root, store) = configured();
     let old_target = target();
     let original = CreateAgentSessionRequest {
-        session_id: "focus-source".into(),
-        task_id: "focus-source-task".into(),
+        session_id: "agent-workspace-source".into(),
+        task_id: "agent-workspace-source-task".into(),
         goal: "Inspect current host".into(),
         parent_session_id: None,
         continued_from_session_id: None,
@@ -622,9 +622,9 @@ fn focus_target_switch_preserves_history_and_freezes_new_authority() {
     store.create(original.clone()).unwrap();
     let destination = AgentSessionTarget {
         kind: "remote".into(),
-        target_id: "terminal-focus-destination".into(),
-        session_id: "focus-destination".into(),
-        profile_id: Some("focus-profile".into()),
+        target_id: "terminal-agent-workspace-destination".into(),
+        session_id: "agent-workspace-destination".into(),
+        profile_id: Some("agent-workspace-profile".into()),
         host: Some("192.0.2.24".into()),
         port: Some(22),
         username: Some("dev".into()),
@@ -637,8 +637,8 @@ fn focus_target_switch_preserves_history_and_freezes_new_authority() {
         label: None,
     };
     let request = CreateAgentSessionRequest {
-        session_id: "focus-continuation".into(),
-        task_id: "focus-continuation-task".into(),
+        session_id: "agent-workspace-continuation".into(),
+        task_id: "agent-workspace-continuation-task".into(),
         continued_from_session_id: Some(original.session_id.clone()),
         target: Some(destination.clone()),
         ..original
@@ -647,14 +647,14 @@ fn focus_target_switch_preserves_history_and_freezes_new_authority() {
         store.create(request.clone()).is_err(),
         "ordinary continuation cannot cross logins"
     );
-    let source = store.snapshot("focus-source").unwrap();
+    let source = store.snapshot("agent-workspace-source").unwrap();
     let continued = store.continue_on_target(request.clone()).unwrap();
     assert_eq!(continued.header.target, Some(destination));
     assert_eq!(
         continued.header.execution_surface,
         AgentExecutionSurface::BoundTerminal
     );
-    assert_eq!(store.snapshot("focus-source").unwrap(), source);
+    assert_eq!(store.snapshot("agent-workspace-source").unwrap(), source);
     assert!(continued.inbox.next_step.is_empty());
     assert_eq!(
         store.continue_on_target(request.clone()).unwrap(),
@@ -668,19 +668,22 @@ fn focus_target_switch_preserves_history_and_freezes_new_authority() {
         .is_err());
     let restored = AgentSessionStore::default();
     restored.configure(root.path().to_path_buf()).unwrap();
-    assert_eq!(restored.snapshot("focus-continuation").unwrap(), continued);
+    assert_eq!(
+        restored.snapshot("agent-workspace-continuation").unwrap(),
+        continued
+    );
     store
         .append(
-            "focus-source",
-            Some("focus-turn".into()),
+            "agent-workspace-source",
+            Some("agent-workspace-turn".into()),
             None,
             AgentSessionEventPayload::TurnStart,
         )
         .unwrap();
     assert!(store
         .continue_on_target(CreateAgentSessionRequest {
-            session_id: "focus-busy-destination".into(),
-            task_id: "focus-busy-task".into(),
+            session_id: "agent-workspace-busy-destination".into(),
+            task_id: "agent-workspace-busy-task".into(),
             ..request
         })
         .unwrap_err()
@@ -688,7 +691,7 @@ fn focus_target_switch_preserves_history_and_freezes_new_authority() {
 }
 
 #[test]
-fn focus_target_switch_rejects_unsettled_descendants_of_an_idle_source() {
+fn agent_workspace_target_switch_rejects_unsettled_descendants_of_an_idle_source() {
     let (_root, store) = configured();
     let original = CreateAgentSessionRequest {
         session_id: "session-1".into(),
@@ -719,8 +722,8 @@ fn focus_target_switch_rejects_unsettled_descendants_of_an_idle_source() {
     let source = store.snapshot("session-1").unwrap();
     assert_eq!(source.status, AgentSessionStatus::Idle);
     let request = CreateAgentSessionRequest {
-        session_id: "focus-child-switch".into(),
-        task_id: "focus-child-switch-task".into(),
+        session_id: "agent-workspace-child-switch".into(),
+        task_id: "agent-workspace-child-switch-task".into(),
         continued_from_session_id: Some("session-1".into()),
         target: Some(AgentSessionTarget {
             target_id: "target-2".into(),
@@ -733,7 +736,7 @@ fn focus_target_switch_rejects_unsettled_descendants_of_an_idle_source() {
         .continue_on_target(request.clone())
         .unwrap_err()
         .contains("settled child"));
-    assert!(store.snapshot("focus-child-switch").is_err());
+    assert!(store.snapshot("agent-workspace-child-switch").is_err());
     assert_eq!(store.snapshot("session-1").unwrap(), source);
     store.cancel("child-1").unwrap();
     assert!(store.continue_on_target(request).is_ok());
@@ -3201,10 +3204,10 @@ fn rejects_bound_terminal_surface_on_workbench_and_direct_targets_and_guards_pro
         )
         .is_err());
 
-    // Focus General (workbench-ai without ask-only capability_scope) rejects BoundTerminal
+    // Agent Workspace General (workbench-ai without ask-only capability_scope) rejects BoundTerminal
     // and updates both cwd and local_root when binding a project root.
     let general_req = CreateAgentSessionRequest {
-        session_id: "focus-project-guard".into(),
+        session_id: "agent-workspace-project-guard".into(),
         task_id: "task-general".into(),
         goal: "Inspect local repo".into(),
         parent_session_id: None,
@@ -3234,7 +3237,7 @@ fn rejects_bound_terminal_surface_on_workbench_and_direct_targets_and_guards_pro
     store.create(general_req).unwrap();
     assert!(store
         .append(
-            "focus-project-guard",
+            "agent-workspace-project-guard",
             None,
             None,
             AgentSessionEventPayload::SessionExecutionSurfaceChanged {
@@ -3244,7 +3247,7 @@ fn rejects_bound_terminal_surface_on_workbench_and_direct_targets_and_guards_pro
         .is_err());
     store
         .append(
-            "focus-project-guard",
+            "agent-workspace-project-guard",
             None,
             None,
             AgentSessionEventPayload::SessionProjectRootBound {
@@ -3252,7 +3255,7 @@ fn rejects_bound_terminal_surface_on_workbench_and_direct_targets_and_guards_pro
             },
         )
         .unwrap();
-    let bound = store.snapshot("focus-project-guard").unwrap();
+    let bound = store.snapshot("agent-workspace-project-guard").unwrap();
     let target = bound.header.target.expect("target");
     assert_eq!(target.cwd.as_deref(), Some("/tmp/project"));
     assert_eq!(target.local_root.as_deref(), Some("/tmp/project"));

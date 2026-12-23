@@ -495,9 +495,9 @@ verification errors remain retryable in place and do not require a new Session.
 Same-login restoration must not fall back to creating a linked Session to
 bypass pending input, child work, approvals or uncertain execution outcomes.
 
-Focus follows the explicit replacement of its selected terminal transport
+Agent Workspace follows the explicit replacement of its selected terminal transport
 when the profile, host, port and username remain unchanged. This includes
-reconnecting while viewing another tab or while Focus is hidden. Viewing or
+reconnecting while viewing another tab or while Agent Workspace is hidden. Viewing or
 closing a terminal never adopts an unrelated target. Following the UI target
 does not transfer Agent authority: broker ancestry, settled execution,
 reconciled effects and fresh permission checks above still govern rebinding.
@@ -566,7 +566,7 @@ initial lease can reveal the target terminal and fit its pane before
 acknowledging readiness. The frontend rechecks lease and controller identity
 after the UI commit. Connected transport, output readiness, pending/unverified
 input and credential-prompt checks remain required.
-When a Terminal-workspace Agent runs while the user is viewing Focus, acquisition
+When a Terminal-workspace Agent runs while the user is viewing Agent Workspace, acquisition
 and release preserve the viewed workspace, selection, target and keyboard focus.
 During automatic typing, a visible terminal uses a solid cursor even when
 unfocused, while user input stays locked.
@@ -577,7 +577,7 @@ Visible-terminal submissions reserve the terminal turn owner before durable inbo
 admission. Competing Agent submissions fail with `TERMINAL_AGENT_CONFLICT` and
 are not queued for automatic execution when ownership is released. Retrying an
 already committed client submission still returns its original receipt. Failed
-admission releases a newly acquired reservation. Terminal and Focus display the
+admission releases a newly acquired reservation. Terminal and Agent Workspace display the
 same owner, link to its conversation, and retain the losing workspace's draft.
 Release invites an explicit retry after inspecting the terminal's current state.
 Takeover continues to require backend fencing before user input is restored.

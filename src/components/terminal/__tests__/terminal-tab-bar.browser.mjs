@@ -743,7 +743,7 @@ try {
       }, active);
       await targetTab.scrollIntoViewIfNeeded();
       await page.mouse.click(width - 10, 300);
-      assert.equal(await closeTarget.locator('[data-slot="focus-tab-target"]').count(), 0);
+      assert.equal(await closeTarget.locator('[data-slot="agent-workspace-tab-target"]').count(), 0);
       const before = await closeTarget.boundingBox();
       assert.equal(before.width, 20);
       assert.equal(before.height, 20);
@@ -801,7 +801,7 @@ try {
     useTerminalStore.getState().togglePin(useAgentWorkspaceStore.getState().targetSessionId);
   });
   await closeTarget.and(page.getByRole('button', { name: /^Unpin tab / })).waitFor();
-  assert.equal(await targetTab.locator('[data-slot="focus-tab-target"]').count(), 0);
+  assert.equal(await targetTab.locator('[data-slot="agent-workspace-tab-target"]').count(), 0);
   await targetTab.focus();
   await page.keyboard.press('Alt+Tab');
   assert.ok(await closeTarget.evaluate(button => button === document.activeElement), 'Terminal unpin is the next keyboard stop');

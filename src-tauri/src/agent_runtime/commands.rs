@@ -2127,7 +2127,7 @@ mod workbench_workspace_tests {
     #[test]
     fn distinguishes_ask_only_and_general_workbench_requests() {
         let base_request = |capability_scope| CreateAgentSessionRequest {
-            session_id: "focus-project-1".into(),
+            session_id: "agent-workspace-project-1".into(),
             task_id: "task-1".into(),
             goal: "Run local check and orchestrate hosts".into(),
             parent_session_id: None,

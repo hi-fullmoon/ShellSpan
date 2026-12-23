@@ -56,8 +56,8 @@ export function useAppShortcuts(): void {
         return;
       }
 
-      const focus = useAgentWorkspaceStore.getState();
-      if (action === 'findTerminal' && focus.enabled && focus.terminalOpen && focus.rightPaneTab === 'file') {
+      const agentWorkspace = useAgentWorkspaceStore.getState();
+      if (action === 'findTerminal' && agentWorkspace.enabled && agentWorkspace.terminalOpen && agentWorkspace.rightPaneTab === 'file') {
         return;
       }
 
@@ -87,13 +87,13 @@ export function useAppShortcuts(): void {
           document.dispatchEvent(new Event('shellspan:open-command-palette'));
           break;
         case 'toggleAiPanel':
-          if (focus.enabled) {
-            const nextOpen = !focus.terminalOpen;
-            focus.setRightPaneOpen(nextOpen);
+          if (agentWorkspace.enabled) {
+            const nextOpen = !agentWorkspace.terminalOpen;
+            agentWorkspace.setRightPaneOpen(nextOpen);
             if (nextOpen) {
-              const updatedFocus = useAgentWorkspaceStore.getState();
-              if (updatedFocus.rightPaneTab === 'terminal') {
-                const targetId = useTerminalStore.getState().activeSessionId ?? updatedFocus.targetSessionId;
+              const updatedAgentWorkspace = useAgentWorkspaceStore.getState();
+              if (updatedAgentWorkspace.rightPaneTab === 'terminal') {
+                const targetId = useTerminalStore.getState().activeSessionId ?? updatedAgentWorkspace.targetSessionId;
                 if (targetId) {
                   requestAnimationFrame(() => terminalRegistry.get(targetId)?.focus());
                 }
@@ -120,41 +120,41 @@ export function useAppShortcuts(): void {
           }
           break;
         case 'toggleAgentWorkspace': {
-          const focusState = useAgentWorkspaceStore.getState();
-          if (focusState.enabled) {
-            focusState.leave();
+          const agentWorkspaceState = useAgentWorkspaceStore.getState();
+          if (agentWorkspaceState.enabled) {
+            agentWorkspaceState.leave();
           } else if (useAppStore.getState().showAgentWorkspace) {
-            focusState.enter();
+            agentWorkspaceState.enter();
           }
           break;
         }
         case 'toggleAgentWorkspaceSidebar': {
-          const focusState = useAgentWorkspaceStore.getState();
-          if (focusState.enabled) {
-            focusState.toggleSidebar();
+          const agentWorkspaceState = useAgentWorkspaceStore.getState();
+          if (agentWorkspaceState.enabled) {
+            agentWorkspaceState.toggleSidebar();
           }
           break;
         }
         case 'newTerminalTab':
-          if (focus.enabled) {
-            focus.setTerminalOpen(true);
+          if (agentWorkspace.enabled) {
+            agentWorkspace.setTerminalOpen(true);
           }
           document.dispatchEvent(new Event('shellspan:new-terminal-tab'));
           break;
         case 'closeTerminalTab':
-          if (focus.enabled) {
-            if (!focus.terminalOpen) break;
-            if (focus.rightPaneTab === 'changes') {
-              focus.closeCompanionTab(AGENT_WORKSPACE_CHANGES_TAB_ID);
+          if (agentWorkspace.enabled) {
+            if (!agentWorkspace.terminalOpen) break;
+            if (agentWorkspace.rightPaneTab === 'changes') {
+              agentWorkspace.closeCompanionTab(AGENT_WORKSPACE_CHANGES_TAB_ID);
               break;
             }
-            if (focus.rightPaneTab === 'launcher') {
-              focus.closeCompanionTab(AGENT_WORKSPACE_LAUNCHER_TAB_ID);
+            if (agentWorkspace.rightPaneTab === 'launcher') {
+              agentWorkspace.closeCompanionTab(AGENT_WORKSPACE_LAUNCHER_TAB_ID);
               break;
             }
-            if (focus.rightPaneTab === 'file') {
-              if (focus.activeCompanionTabId) {
-                focus.closeCompanionTab(focus.activeCompanionTabId);
+            if (agentWorkspace.rightPaneTab === 'file') {
+              if (agentWorkspace.activeCompanionTabId) {
+                agentWorkspace.closeCompanionTab(agentWorkspace.activeCompanionTabId);
               }
               break;
             }
@@ -162,26 +162,26 @@ export function useAppShortcuts(): void {
           document.dispatchEvent(new Event('shellspan:close-terminal-tab'));
           break;
         case 'switchTerminalTab':
-          if (focus.enabled) {
+          if (agentWorkspace.enabled) {
             if (useTerminalStore.getState().sessions.length === 0) break;
-            if (!isAgentWorkspaceTerminalVisible(focus)) {
-              focus.setTerminalOpen(true);
+            if (!isAgentWorkspaceTerminalVisible(agentWorkspace)) {
+              agentWorkspace.setTerminalOpen(true);
             }
           }
           document.dispatchEvent(new Event('shellspan:switch-terminal-tab'));
           break;
         case 'findTerminal':
-          if (focus.enabled && !isAgentWorkspaceTerminalVisible(focus)) {
-            focus.setTerminalOpen(true);
+          if (agentWorkspace.enabled && !isAgentWorkspaceTerminalVisible(agentWorkspace)) {
+            agentWorkspace.setTerminalOpen(true);
           }
           document.dispatchEvent(new Event('shellspan:find-terminal'));
           break;
         case 'terminalClearScreen':
-          if (focus.enabled && !isAgentWorkspaceTerminalVisible(focus)) break;
+          if (agentWorkspace.enabled && !isAgentWorkspaceTerminalVisible(agentWorkspace)) break;
           document.dispatchEvent(new Event('shellspan:clear-terminal-screen'));
           break;
         case 'terminalSendToAi':
-          if (focus.enabled && !isAgentWorkspaceTerminalVisible(focus)) break;
+          if (agentWorkspace.enabled && !isAgentWorkspaceTerminalVisible(agentWorkspace)) break;
           document.dispatchEvent(new Event('shellspan:send-terminal-to-ai'));
           break;
         case 'newSftpConnection':
@@ -228,19 +228,19 @@ export function useAppShortcuts(): void {
         case 'previousTerminalTab': {
           const terminal = useTerminalStore.getState();
           const direction = action === 'nextTerminalTab' ? 1 : -1;
-          if (focus.enabled && focus.terminalOpen) {
+          if (agentWorkspace.enabled && agentWorkspace.terminalOpen) {
             const orderedKeys = resolveOrderedRightPaneKeys(
-              focus.rightPaneTabOrder,
-              focus.companionTabs,
+              agentWorkspace.rightPaneTabOrder,
+              agentWorkspace.companionTabs,
               terminal.sessions.map((session) => session.sessionId),
             );
             if (orderedKeys.length < 2) break;
-            const currentKey = focus.rightPaneTab === 'changes'
+            const currentKey = agentWorkspace.rightPaneTab === 'changes'
               ? AGENT_WORKSPACE_CHANGES_TAB_ID
-              : focus.rightPaneTab === 'launcher'
+              : agentWorkspace.rightPaneTab === 'launcher'
                 ? AGENT_WORKSPACE_LAUNCHER_TAB_ID
-                : focus.rightPaneTab === 'file'
-                  ? focus.activeCompanionTabId
+                : agentWorkspace.rightPaneTab === 'file'
+                  ? agentWorkspace.activeCompanionTabId
                   : terminal.activeSessionId
                     ? agentWorkspaceTerminalTabKey(terminal.activeSessionId)
                     : null;
@@ -250,15 +250,15 @@ export function useAppShortcuts(): void {
               : (direction > 0 ? 0 : orderedKeys.length - 1);
             const nextKey = orderedKeys[nextIndex];
             if (nextKey.startsWith('terminal:')) {
-              focus.activateTerminalTab(nextKey.slice('terminal:'.length));
+              agentWorkspace.activateTerminalTab(nextKey.slice('terminal:'.length));
             } else {
-              focus.activateCompanionTab(nextKey);
+              agentWorkspace.activateCompanionTab(nextKey);
             }
             break;
           }
           if (terminal.sessions.length < 2) break;
-          if (focus.enabled) {
-            focus.setTerminalOpen(true);
+          if (agentWorkspace.enabled) {
+            agentWorkspace.setTerminalOpen(true);
           }
           const currentIndex = terminal.sessions.findIndex(
             (session) => session.sessionId === terminal.activeSessionId,

@@ -73,7 +73,7 @@
   }
 }
 
-/* Keep Focus pane dividers a crisp single physical pixel over the card surface on scaled/HiDPI displays,
+/* Keep Agent Workspace pane dividers a crisp single physical pixel over the card surface on scaled/HiDPI displays,
    matching the SFTP split divider and terminal sidebar divider. */
 @media (forced-colors: none) and (min-resolution: 1.25dppx) {
   .agent-workspace-sidebar-gutter > [data-slot='agent-workspace-sidebar-divider']:not(:focus-visible),
@@ -328,7 +328,7 @@
   appearance: none;
 }
 
-/* Focus right-pane scoped alignment & surface harmony without mutating shared AI/SFTP/Terminal primitives */
+/* Agent Workspace right-pane scoped alignment & surface harmony without mutating shared AI/SFTP/Terminal primitives */
 .agent-workspace-changes-panel [data-turn-changes-action='jump'] {
   color: var(--muted-foreground);
 }
@@ -394,7 +394,7 @@
   box-shadow: none;
 }
 
-/* Match empty terminal surface to the Focus right-pane card background */
+/* Match empty terminal surface to the Agent Workspace right-pane card background */
 .agent-workspace-frame[data-agent-workspace] [data-slot='agent-workspace-terminal-content'] > [data-terminal-workspace] {
   background-color: var(--card);
 }

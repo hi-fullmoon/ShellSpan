@@ -49,7 +49,7 @@ export function navigateToNotificationTarget(target: DesktopNotificationTarget):
       const workspace = resolveSessionOwner(ownerSessionId);
       const agentWorkspaceLane = resolveAgentWorkspaceSessionLane(ownerSessionId);
       const app = useAppStore.getState();
-      const focus = useAgentWorkspaceStore.getState();
+      const agentWorkspace = useAgentWorkspaceStore.getState();
       const aiPanel = useAiPanelStore.getState();
 
       if (app.settingsDialogOpen) {
@@ -58,19 +58,19 @@ export function navigateToNotificationTarget(target: DesktopNotificationTarget):
 
       if (workspace === 'agentWorkspace') {
         if (agentWorkspaceLane === 'project') {
-          focus.enterForProject(undefined, target.agentSessionId);
+          agentWorkspace.enterForProject(undefined, target.agentSessionId);
         } else {
-          focus.enterForTerminal(target.terminalSessionId, target.agentSessionId);
+          agentWorkspace.enterForTerminal(target.terminalSessionId, target.agentSessionId);
         }
       } else if (workspace === 'workbench') {
-        if (focus.enabled) {
-          focus.leave();
+        if (agentWorkspace.enabled) {
+          agentWorkspace.leave();
         }
         app.setActiveSection('workbench');
         aiPanel.setOpen(true, 'workbench');
       } else {
-        if (focus.enabled) {
-          focus.leave();
+        if (agentWorkspace.enabled) {
+          agentWorkspace.leave();
         }
         const terminal = useTerminalStore.getState();
         if (

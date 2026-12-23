@@ -35,9 +35,9 @@ export function isTerminalSessionCurrentlyVisible(terminalSessionId: string): bo
   if (!isAppWindowFocused()) return false;
   const app = useAppStore.getState();
   if (app.settingsDialogOpen) return false;
-  const focus = useAgentWorkspaceStore.getState();
+  const agentWorkspace = useAgentWorkspaceStore.getState();
   return app.activeSection === 'terminal'
-    && isAgentWorkspaceTerminalVisible(focus)
+    && isAgentWorkspaceTerminalVisible(agentWorkspace)
     && useTerminalStore.getState().activeSessionId === terminalSessionId;
 }
 
@@ -45,13 +45,13 @@ export function isAgentSessionCurrentlyVisible(agentSessionId: string): boolean 
   if (!isAppWindowFocused()) return false;
   const app = useAppStore.getState();
   if (app.settingsDialogOpen) return false;
-  const focus = useAgentWorkspaceStore.getState();
+  const agentWorkspace = useAgentWorkspaceStore.getState();
   const aiPanel = useAiPanelStore.getState();
 
-  if (focus.enabled) {
-    if (!isAgentWorkspaceAgentVisible(focus)) return false;
+  if (agentWorkspace.enabled) {
+    if (!isAgentWorkspaceAgentVisible(agentWorkspace)) return false;
     return aiPanel.activeSessionByScope.agentWorkspace === agentSessionId
-      || focus.conversationSessionId === agentSessionId;
+      || agentWorkspace.conversationSessionId === agentSessionId;
   }
 
   if (app.activeSection === 'terminal') {

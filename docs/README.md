@@ -29,7 +29,7 @@
 - [流式追加的性能边界](../protocol/agent/runtime/streaming-append-performance.md)与[工具实时输出](../protocol/agent/runtime/tool-live-output.md)
 - [内容脱敏](../protocol/agent/runtime/content-redaction.md)
 - [诊断工具](../protocol/agent/runtime/diagnostic-tools.md)
-- [切换工作区焦点](../protocol/agent/runtime/focus-workspace.md)与[会话标题](../protocol/agent/runtime/session-titles.md)
+- [Agent 工作区](../protocol/agent/runtime/agent-workspace.md)与[会话标题](../protocol/agent/runtime/session-titles.md)
 - [应用控制面与 Deep Link 协议](../protocol/agent/runtime/app-control-plane.md)
 - [图片附件](../protocol/agent/runtime/image-attachments.md)与[文档附件](../protocol/agent/runtime/document-attachments.md)
 - [LLM 协议](../protocol/llm/README.md)

@@ -9,9 +9,9 @@ const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const server = await createServer({ root, configFile: false, appType: 'custom',
   plugins: [react(), tailwindcss()], resolve: { alias: { '@': `${root}src/` } },
   server: { host: '127.0.0.1', port: 0 } });
-server.middlewares.use('/focus-notice', async (_request, response) => {
+server.middlewares.use('/agent-workspace-notice', async (_request, response) => {
   response.setHeader('Content-Type', 'text/html');
-  response.end(await server.transformIndexHtml('/focus-notice', '<html><body><div id="root"></div><script type="module" src="/src/components/agent-workspace/__tests__/agent-workspace-notice.browser-entry.tsx"></script></body></html>'));
+  response.end(await server.transformIndexHtml('/agent-workspace-notice', '<html><body><div id="root"></div><script type="module" src="/src/components/agent-workspace/__tests__/agent-workspace-notice.browser-entry.tsx"></script></body></html>'));
 });
 await server.listen();
 const engine = process.env.SHELLSPAN_TEST_ENGINE ?? 'chromium';
@@ -20,7 +20,7 @@ try {
   const page = await browser.newPage({ deviceScaleFactor: 2 });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/focus-notice`);
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/agent-workspace-notice`);
   for (const theme of ['light', 'dark']) {
   for (const locale of ['zh-CN', 'en-US']) {
     await page.evaluate(async ({ locale, theme }) => {
@@ -53,7 +53,7 @@ try {
       assert.ok(geometry.fits, `Notice must fit: ${locale}/${width}`);
       if (geometry.inline) assert.equal(geometry.buttonOffset, 0, 'Inline action aligns to the first line');
       if (width === 1280) assert.equal(geometry.height, 38, 'Wide notice retains its original height');
-      await notice.screenshot({ path: `/tmp/shellspan-focus-notice-${engine}-${theme}-${locale}-${width}.png` });
+      await notice.screenshot({ path: `/tmp/shellspan-agent-workspace-notice-${engine}-${theme}-${locale}-${width}.png` });
     }
     await page.evaluate(() => {
       document.body.dataset.connectRequested = 'false';

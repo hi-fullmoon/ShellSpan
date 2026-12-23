@@ -1050,7 +1050,7 @@ describe('TerminalTabBar', () => {
     try {
       render(<TerminalTabBar />);
       const actionButton = screen.getByRole('button', { name: 'sessionTab.close' });
-      expect(actionButton.querySelector('[data-slot="focus-tab-target"]')).toBeNull();
+      expect(actionButton.querySelector('[data-slot="agent-workspace-tab-target"]')).toBeNull();
       expect(actionButton.querySelector('svg.lucide-link-2')).toBeNull();
     } finally {
       useAgentWorkspaceStore.setState(previousFocus, true);

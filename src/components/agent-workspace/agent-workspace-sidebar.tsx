@@ -1252,17 +1252,17 @@ export function AgentWorkspaceSidebar({
 
   const handleOpenProjectSession = (summary: AiSessionSummary): void => {
     setExplicitGeneralDraft(false);
-    const focus = useAgentWorkspaceStore.getState();
+    const agentWorkspace = useAgentWorkspaceStore.getState();
     if (activeLane === 'project' && summary.id === activeProjectSessionId) {
-      if (focus.rightPaneMaximized) focus.setRightPaneMaximized(false);
+      if (agentWorkspace.rightPaneMaximized) agentWorkspace.setRightPaneMaximized(false);
       return;
     }
-    if (!focus.enabled) {
-      focus.enterForProject(undefined, summary.id);
-    } else if (focus.activeLane !== 'project') {
-      focus.setActiveLane('project');
-    } else if (focus.rightPaneMaximized) {
-      focus.setRightPaneMaximized(false);
+    if (!agentWorkspace.enabled) {
+      agentWorkspace.enterForProject(undefined, summary.id);
+    } else if (agentWorkspace.activeLane !== 'project') {
+      agentWorkspace.setActiveLane('project');
+    } else if (agentWorkspace.rightPaneMaximized) {
+      agentWorkspace.setRightPaneMaximized(false);
     }
     projectBridge?.openSession(summary);
   };
@@ -1283,15 +1283,15 @@ export function AgentWorkspaceSidebar({
   };
 
   const handleOpenTerminalSession = (summary: AiSessionSummary, terminalId: string | null): void => {
-    const focus = useAgentWorkspaceStore.getState();
+    const agentWorkspace = useAgentWorkspaceStore.getState();
     if (activeLane === 'terminal' && summary.id === activeTerminalSessionId && agentWorkspaceTargetId === terminalId) {
-      if (focus.rightPaneMaximized) focus.setRightPaneMaximized(false);
+      if (agentWorkspace.rightPaneMaximized) agentWorkspace.setRightPaneMaximized(false);
       return;
     }
-    if (!focus.enabled || focus.activeLane !== 'terminal' || focus.targetSessionId !== terminalId) {
-      focus.enterForTerminal(terminalId, summary.id);
-    } else if (focus.rightPaneMaximized) {
-      focus.setRightPaneMaximized(false);
+    if (!agentWorkspace.enabled || agentWorkspace.activeLane !== 'terminal' || agentWorkspace.targetSessionId !== terminalId) {
+      agentWorkspace.enterForTerminal(terminalId, summary.id);
+    } else if (agentWorkspace.rightPaneMaximized) {
+      agentWorkspace.setRightPaneMaximized(false);
     }
     terminalBridge?.openSession(summary);
   };
@@ -1316,19 +1316,19 @@ export function AgentWorkspaceSidebar({
         const targetScopeKey = pendingOfflineRecovery.scopeKey;
         unhideOfflineTerminalScope(targetScopeKey);
         setPendingOfflineRecovery(null);
-        const focus = useAgentWorkspaceStore.getState();
+        const agentWorkspace = useAgentWorkspaceStore.getState();
         const activeSummary = activeTerminalSessionId
           ? terminalSessions.find((item) => item.id === activeTerminalSessionId)
           : undefined;
         if (
-          focus.enabled
-          && focus.activeLane === 'terminal'
+          agentWorkspace.enabled
+          && agentWorkspace.activeLane === 'terminal'
           && (!activeSummary || activeSummary.scopeKey === targetScopeKey)
-          && (!focus.targetSessionId
-            || !terminals.some((item) => item.sessionId === focus.targetSessionId && item.status === 'connected' && !item.ptyInfo?.sandboxBinding)
+          && (!agentWorkspace.targetSessionId
+            || !terminals.some((item) => item.sessionId === agentWorkspace.targetSessionId && item.status === 'connected' && !item.ptyInfo?.sandboxBinding)
             || activeSummary?.scopeKey === targetScopeKey)
         ) {
-          focus.alignTargetForSession(candidate.sessionId);
+          agentWorkspace.alignTargetForSession(candidate.sessionId);
         }
         return;
       }

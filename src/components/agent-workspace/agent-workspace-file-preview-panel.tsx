@@ -472,7 +472,7 @@ export function AgentWorkspaceFilePreviewPanel({
     return () => window.removeEventListener('focus', onFocus);
   }, [canOpenExternally, checkExternalChange]);
 
-  // Warn before window unload if any Focus editor document has unsaved edits.
+  // Warn before window unload if any Agent Workspace editor document has unsaved edits.
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent): void => {
       const docs = useCodeEditorDocumentStore.getState().documents;

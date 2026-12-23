@@ -208,15 +208,15 @@ function focusTerminalSession(
 ): AppActionDispatchResult {
   const terminal = useTerminalStore.getState();
   const app = useAppStore.getState();
-  const focus = useAgentWorkspaceStore.getState();
+  const agentWorkspace = useAgentWorkspaceStore.getState();
   const alreadyInView = !exitedAgentWorkspace
     && !app.settingsDialogOpen
     && app.activeSection === 'terminal'
     && terminal.activeSessionId === target.sessionId
-    && isAgentWorkspaceTerminalVisible(focus);
+    && isAgentWorkspaceTerminalVisible(agentWorkspace);
   terminal.setActiveSession(target.sessionId);
-  if (focus.enabled && !isAgentWorkspaceTerminalVisible(focus)) {
-    focus.setTerminalOpen(true);
+  if (agentWorkspace.enabled && !isAgentWorkspaceTerminalVisible(agentWorkspace)) {
+    agentWorkspace.setTerminalOpen(true);
   }
   app.setActiveSection('terminal');
   if (source !== 'agent') {
@@ -402,9 +402,9 @@ function normalizeSftpComparablePath(path: string | undefined): string {
   return trimmed.replace(/\/+$/u, '');
 }
 
-function maybeExitFocusModeFor(action: AppUiAction, source: AppActionDispatchContext['source']): boolean {
-  const focus = useAgentWorkspaceStore.getState();
-  if (!focus.enabled) return false;
+function maybeExitAgentWorkspaceFor(action: AppUiAction, source: AppActionDispatchContext['source']): boolean {
+  const agentWorkspace = useAgentWorkspaceStore.getState();
+  if (!agentWorkspace.enabled) return false;
   if (
     action.type === 'focusTerminal'
     || action.type === 'connectTerminalProfile'
@@ -415,10 +415,10 @@ function maybeExitFocusModeFor(action: AppUiAction, source: AppActionDispatchCon
     return false;
   }
   if (action.type === 'navigateSection' && action.section === 'terminal') {
-    if (!isAgentWorkspaceTerminalVisible(focus)) focus.setTerminalOpen(true);
+    if (!isAgentWorkspaceTerminalVisible(agentWorkspace)) agentWorkspace.setTerminalOpen(true);
     return false;
   }
-  focus.leave();
+  agentWorkspace.leave();
   if (source === 'agent') {
     useToastStore.getState().addToast(t('appAction.exitedAgentWorkspace'), 'info');
   }
@@ -434,9 +434,9 @@ export function dispatchAppAction(
     return { status: 'deduplicated' };
   }
 
-  const focusBefore = useAgentWorkspaceStore.getState();
-  const agentWorkspaceTerminalWasHidden = focusBefore.enabled && !isAgentWorkspaceTerminalVisible(focusBefore);
-  let exitedAgentWorkspace = maybeExitFocusModeFor(action, context.source);
+  const agentWorkspaceBefore = useAgentWorkspaceStore.getState();
+  const agentWorkspaceTerminalWasHidden = agentWorkspaceBefore.enabled && !isAgentWorkspaceTerminalVisible(agentWorkspaceBefore);
+  let exitedAgentWorkspace = maybeExitAgentWorkspaceFor(action, context.source);
 
   switch (action.type) {
     case 'navigateSection': {
@@ -481,9 +481,9 @@ export function dispatchAppAction(
           return focusTerminalSession(existing, context.source, exitedAgentWorkspace);
         }
         if (linkKey && (inFlightConnectCountByActionId.get(linkKey) ?? 0) > 0) {
-          const focus = useAgentWorkspaceStore.getState();
-          if (focus.enabled && !isAgentWorkspaceTerminalVisible(focus)) {
-            focus.setTerminalOpen(true);
+          const agentWorkspace = useAgentWorkspaceStore.getState();
+          if (agentWorkspace.enabled && !isAgentWorkspaceTerminalVisible(agentWorkspace)) {
+            agentWorkspace.setTerminalOpen(true);
           }
           return { status: 'applied', exitedAgentWorkspace };
         }
@@ -496,9 +496,9 @@ export function dispatchAppAction(
           detail: `Profile ${action.profileId} not found`,
         };
       }
-      const focus = useAgentWorkspaceStore.getState();
-      if (focus.enabled && !isAgentWorkspaceTerminalVisible(focus)) {
-        focus.setTerminalOpen(true);
+      const agentWorkspace = useAgentWorkspaceStore.getState();
+      if (agentWorkspace.enabled && !isAgentWorkspaceTerminalVisible(agentWorkspace)) {
+        agentWorkspace.setTerminalOpen(true);
       }
       let connectStarted = false;
       let connectEnded = false;
@@ -539,9 +539,9 @@ export function dispatchAppAction(
       return { status: 'applied', exitedAgentWorkspace };
     }
     case 'openLocalTerminal': {
-      const focus = useAgentWorkspaceStore.getState();
-      if (focus.enabled && !isAgentWorkspaceTerminalVisible(focus)) {
-        focus.setTerminalOpen(true);
+      const agentWorkspace = useAgentWorkspaceStore.getState();
+      if (agentWorkspace.enabled && !isAgentWorkspaceTerminalVisible(agentWorkspace)) {
+        agentWorkspace.setTerminalOpen(true);
       }
       useAppStore.getState().setActiveSection('terminal');
       const event = new CustomEvent(OPEN_LOCAL_TERMINAL_EVENT, { cancelable: true });
@@ -610,33 +610,33 @@ export function dispatchAppAction(
     }
     case 'openAgentSession': {
       const sessionId = action.agentSessionId;
-      const focus = useAgentWorkspaceStore.getState();
+      const agentWorkspace = useAgentWorkspaceStore.getState();
       const aiPanel = useAiPanelStore.getState();
       if (isAgentWorkspaceProjectSessionId(sessionId) || isAgentWorkspaceTerminalSessionId(sessionId)) {
         const lane = resolveAgentWorkspaceSessionLane(sessionId);
         if (lane === 'project') {
-          focus.enterForProject(undefined, sessionId);
+          agentWorkspace.enterForProject(undefined, sessionId);
         } else {
-          focus.enterForTerminal(undefined, sessionId);
+          agentWorkspace.enterForTerminal(undefined, sessionId);
         }
         aiPanel.requestOpenSession(sessionId);
       } else if (isWorkbenchAskSessionId(sessionId)) {
-        if (focus.enabled) {
-          focus.leave();
+        if (agentWorkspace.enabled) {
+          agentWorkspace.leave();
           exitedAgentWorkspace = true;
         }
         useAppStore.getState().setActiveSection('workbench');
         aiPanel.setOpen(true, 'workbench');
         aiPanel.requestOpenSession(sessionId);
       } else if (isTerminalAgentSessionId(sessionId)) {
-        if (focus.enabled) {
-          focus.leave();
+        if (agentWorkspace.enabled) {
+          agentWorkspace.leave();
           exitedAgentWorkspace = true;
         }
         useAppStore.getState().setActiveSection('terminal');
         aiPanel.setOpen(true, 'terminal');
         aiPanel.requestOpenSession(sessionId);
-      } else if (!focus.enabled) {
+      } else if (!agentWorkspace.enabled) {
         const activeSection = useAppStore.getState().activeSection;
         const aiSection = activeSection === 'terminal' ? 'terminal' : 'workbench';
         if (activeSection === 'sftp') {
@@ -645,7 +645,7 @@ export function dispatchAppAction(
         aiPanel.setOpen(true, aiSection);
         aiPanel.requestOpenSession(sessionId);
       } else {
-        focus.leave();
+        agentWorkspace.leave();
         exitedAgentWorkspace = true;
         useAppStore.getState().setActiveSection('terminal');
         aiPanel.setOpen(true, 'terminal');
@@ -663,16 +663,16 @@ export function dispatchAppAction(
       if (!prompt) {
         return { status: 'invalidPayload', exitedAgentWorkspace, detail: 'Prompt must be non-empty' };
       }
-      const focus = useAgentWorkspaceStore.getState();
-      if (!focus.enabled) {
+      const agentWorkspace = useAgentWorkspaceStore.getState();
+      if (!agentWorkspace.enabled) {
         const activeSection = useAppStore.getState().activeSection;
         const aiSection = activeSection === 'terminal' ? 'terminal' : 'workbench';
         if (activeSection === 'sftp') {
           useAppStore.getState().setActiveSection('workbench');
         }
         useAiPanelStore.getState().setOpen(true, aiSection);
-      } else if (focus.rightPaneMaximized) {
-        focus.setRightPaneMaximized(false);
+      } else if (agentWorkspace.rightPaneMaximized) {
+        agentWorkspace.setRightPaneMaximized(false);
       }
       const detail: PrefillAgentPromptEventDetail = { prompt, profileId: action.profileId };
       pendingPrefillPrompt = detail;

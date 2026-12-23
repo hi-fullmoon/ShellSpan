@@ -43,9 +43,9 @@ executor.
    session replay or app restart must never re-execute UI navigation or open
    dialogs automatically. Only live events deduplicated by `actionId` execute
    automatically; historical actions remain clickable via `app_action/card`.
-3. **Focus Mode Policy**: When `app_navigate` or `app_terminal` targets a view
-   outside Focus Mode (such as workbench logs, monitor, SFTP, or settings), the
-   frontend automatically exits Focus Mode, performs the navigation, and shows a
+3. **Agent Workspace Policy**: When `app_navigate` or `app_terminal` targets a view
+   outside Agent Workspace (such as workbench logs, monitor, SFTP, or settings), the
+   frontend automatically exits Agent Workspace, performs the navigation, and shows a
    brief toast notice.
 4. **Credential Zero-Exposure**: Any draft, prompt, title, or path containing
    redacted secrets is rejected with `APP_ACTION_REDACTION_REQUIRED`.

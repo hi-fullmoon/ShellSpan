@@ -1208,15 +1208,15 @@ useAppStore.subscribe((state, previous) => {
   }
 });
 
-// 1. Follow the replacement of the selected connection, including while Focus
+// 1. Follow the replacement of the selected connection, including while Agent Workspace
 //    is hidden. The Agent controller/backend still enforce broker ancestry.
 // 2. On an empty terminal-lane draft with no live bound terminal, adopt a newly
 //    connected terminal so connecting from AgentWorkspaceNoTarget immediately unblocks input.
 useTerminalStore.subscribe((state, previous) => {
   if (state.sessions === previous.sessions) return;
-  const focus = useAgentWorkspaceStore.getState();
+  const agentWorkspace = useAgentWorkspaceStore.getState();
 
-  // Keep Focus right-pane tab order synced with Focus workspace terminal sessions.
+  // Keep Agent Workspace right-pane tab order synced with Agent Workspace terminal sessions.
   if (state.workspace === 'agentWorkspace') {
     const liveIds = new Set(state.sessions.map((session) => session.sessionId));
     const replacementByOldId = new Map<string, string>();
@@ -1226,7 +1226,7 @@ useTerminalStore.subscribe((state, previous) => {
       }
     }
     const nextOrder: string[] = [];
-    for (const key of focus.rightPaneTabOrder) {
+    for (const key of agentWorkspace.rightPaneTabOrder) {
       if (!key.startsWith('terminal:')) {
         if (!nextOrder.includes(key)) nextOrder.push(key);
         continue;
@@ -1242,14 +1242,14 @@ useTerminalStore.subscribe((state, previous) => {
       const key = agentWorkspaceTerminalTabKey(session.sessionId);
       if (!nextOrder.includes(key)) nextOrder.push(key);
     }
-    const orderChanged = nextOrder.length !== focus.rightPaneTabOrder.length
-      || nextOrder.some((key, index) => key !== focus.rightPaneTabOrder[index]);
+    const orderChanged = nextOrder.length !== agentWorkspace.rightPaneTabOrder.length
+      || nextOrder.some((key, index) => key !== agentWorkspace.rightPaneTabOrder[index]);
     if (orderChanged) {
       useAgentWorkspaceStore.setState({ rightPaneTabOrder: nextOrder });
     }
   }
 
-  const target = focus.targetSessionId;
+  const target = agentWorkspace.targetSessionId;
   if (target && !state.sessions.some((session) => session.sessionId === target)) {
     const original = previous.sessions.find((session) => session.sessionId === target);
     if (original) {
@@ -1262,7 +1262,7 @@ useTerminalStore.subscribe((state, previous) => {
       }
     }
   }
-  if (focus.enabled && focus.activeLane === 'terminal' && !focus.conversationSessionId) {
+  if (agentWorkspace.enabled && agentWorkspace.activeLane === 'terminal' && !agentWorkspace.conversationSessionId) {
     const hasLiveTarget = Boolean(target && state.sessions.some((session) => session.sessionId === target));
     if (!hasLiveTarget) {
       const previouslyConnected = new Set(

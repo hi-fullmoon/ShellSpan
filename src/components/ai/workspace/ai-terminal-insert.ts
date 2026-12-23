@@ -40,9 +40,9 @@ export function insertCommandIntoTerminal(sessionId: string, code: string): bool
       : false,
   });
   if (!ready || !controller?.terminal) return false;
-  const focus = useAgentWorkspaceStore.getState();
-  if (focus.enabled && !isAgentWorkspaceTerminalVisible(focus)) {
-    focus.setTerminalOpen(true);
+  const agentWorkspace = useAgentWorkspaceStore.getState();
+  if (agentWorkspace.enabled && !isAgentWorkspaceTerminalVisible(agentWorkspace)) {
+    agentWorkspace.setTerminalOpen(true);
   }
   useTerminalStore.getState().setActiveSession(sessionId);
   useAppStore.getState().setActiveSection('terminal');
@@ -85,9 +85,9 @@ export async function activateVimBridgeInTerminal(sessionId: string): Promise<bo
     allowVimAttached: true,
   });
   if (!ready || !controller?.terminal) return false;
-  const focus = useAgentWorkspaceStore.getState();
-  if (focus.enabled && !isAgentWorkspaceTerminalVisible(focus)) {
-    focus.setTerminalOpen(true);
+  const agentWorkspace = useAgentWorkspaceStore.getState();
+  if (agentWorkspace.enabled && !isAgentWorkspaceTerminalVisible(agentWorkspace)) {
+    agentWorkspace.setTerminalOpen(true);
   }
   useTerminalStore.getState().setActiveSession(sessionId);
   useAppStore.getState().setActiveSection('terminal');

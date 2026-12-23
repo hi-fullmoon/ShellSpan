@@ -21,12 +21,12 @@ import {assertNativeGuiAllowed} from '../../native-input/integration/gui-lock.mj
 const repository = resolve(import.meta.dirname, '../../..');
 const { values } = parseArgs({ options: {
   performance: { type: 'boolean' }, baseline: { type: 'boolean' },
-  focus: { type: 'boolean' },
-  'focus-background': { type: 'boolean' },
+  'agent-workspace': { type: 'boolean' },
+  'agent-workspace-background': { type: 'boolean' },
   'native-jobs': { type: 'boolean' },
   'native-jobs-ssh': { type: 'string' },
   'native-jobs-direct': { type: 'boolean' },
-  'native-jobs-focus': { type: 'boolean' },
+  'native-jobs-agent-workspace': { type: 'boolean' },
   'native-jobs-powershell': { type: 'string' },
   'native-jobs-narrow': { type: 'boolean' },
   'native-input-p2': { type: 'boolean' },
@@ -60,15 +60,15 @@ const { values } = parseArgs({ options: {
   'terminal-reconnect': { type: 'boolean' },
   'terminal-reconnect-surface': { type: 'boolean' },
   'terminal-reconnect-ssh': { type: 'boolean' },
-  'terminal-reconnect-focus': { type: 'boolean' },
+  'terminal-reconnect-agent-workspace': { type: 'boolean' },
   'no-model': { type: 'boolean' }, route: { type: 'string' }, model: { type: 'string' },
   'cleanup-session': { type: 'string', multiple: true },
   'baseline-ref': { type: 'string' },
 } });
 assertNativeGuiAllowed();
 const performanceRun = values.performance === true;
-const focusRun = values.focus === true;
-const focusBackgroundRun = values['focus-background'] === true;
+const agentWorkspaceRun = values['agent-workspace'] === true;
+const agentWorkspaceBackgroundRun = values['agent-workspace-background'] === true;
 const questionSubmissionRun = values['question-submission-recovery'] === true;
 const terminalContentionRun = values['terminal-contention'] === true || values['terminal-delegation'] === true || questionSubmissionRun;
 assert(!questionSubmissionRun || (!values['no-model'] && !values['terminal-contention'] && !values['terminal-delegation']
@@ -90,16 +90,16 @@ assert(!p3CredentialMode||['source','destination','verify-absence'].includes(p3C
 assert(!nativeP3||['zsh','windowsPowerShell','powerShell7'].includes(nativeP3),'P3 requires an exact shell/editor family');
 const stableNativeEntry = terminalContentionRun || Boolean(values['native-jobs-powershell']) || values['data-initialize'] === true || values['native-input-p2'] === true || Boolean(nativeP3);
 assert(!values['native-binary'] || terminalContentionRun, '--native-binary requires --terminal-contention and a binary built for the fixed verification entry');
-assert(!terminalContentionRun || (!focusBackgroundRun && !focusRun && !performanceRun && !values['terminal-readiness']), '--terminal-contention is a separate regression');
-assert(!focusBackgroundRun || (!focusRun && !values.performance && !values['terminal-readiness']), '--focus-background is a separate regression');
+assert(!terminalContentionRun || (!agentWorkspaceBackgroundRun && !agentWorkspaceRun && !performanceRun && !values['terminal-readiness']), '--terminal-contention is a separate regression');
+assert(!agentWorkspaceBackgroundRun || (!agentWorkspaceRun && !values.performance && !values['terminal-readiness']), '--agent-workspace-background is a separate regression');
 const terminalReadinessRun = values['terminal-readiness'] === true;
 const terminalClearScreenRun = values['terminal-clear-screen'] === true;
 const terminalReconnectRun = values['terminal-reconnect'] === true || values['terminal-reconnect-surface'] === true || values['terminal-reconnect-ssh'] === true
-  || values['terminal-reconnect-focus'] === true;
-assert(!terminalReconnectRun || (!terminalClearScreenRun && !terminalReadinessRun && !terminalContentionRun && !focusBackgroundRun && !focusRun && !performanceRun), '--terminal-reconnect is a separate regression');
-assert(!terminalClearScreenRun || (!terminalReadinessRun && !terminalContentionRun && !focusBackgroundRun && !focusRun && !performanceRun), '--terminal-clear-screen is a separate regression');
-assert(!terminalReadinessRun || (!focusRun && !performanceRun), '--terminal-readiness is a separate regression');
-assert(!focusRun || !performanceRun, '--focus and --performance are separate regressions');
+  || values['terminal-reconnect-agent-workspace'] === true;
+assert(!terminalReconnectRun || (!terminalClearScreenRun && !terminalReadinessRun && !terminalContentionRun && !agentWorkspaceBackgroundRun && !agentWorkspaceRun && !performanceRun), '--terminal-reconnect is a separate regression');
+assert(!terminalClearScreenRun || (!terminalReadinessRun && !terminalContentionRun && !agentWorkspaceBackgroundRun && !agentWorkspaceRun && !performanceRun), '--terminal-clear-screen is a separate regression');
+assert(!terminalReadinessRun || (!agentWorkspaceRun && !performanceRun), '--terminal-readiness is a separate regression');
+assert(!agentWorkspaceRun || !performanceRun, '--agent-workspace and --performance are separate regressions');
 const baseline = values.baseline === true;
 const noModel = values['no-model'] === true;
 assert(!values['composer-input-diagnostic'] || terminalContentionRun && noModel,
@@ -132,7 +132,7 @@ if(credentialMode){
   assert(credentialMode==='cleanup'||typeof credentialProvision.password==='string'&&credentialProvision.password.length>=32);
 }
 assert(!initializationRun || noModel && values['data-scope'] && process.env.SHELLSPAN_DATA_DIR && isAbsolute(process.env.SHELLSPAN_DATA_DIR)
-  && !values['native-jobs'] && !terminalContentionRun && !terminalReconnectRun && !performanceRun && !focusRun && !focusBackgroundRun && !terminalReadinessRun && !terminalClearScreenRun,
+  && !values['native-jobs'] && !terminalContentionRun && !terminalReconnectRun && !performanceRun && !agentWorkspaceRun && !agentWorkspaceBackgroundRun && !terminalReadinessRun && !terminalClearScreenRun,
   '--data-initialize requires an independent explicit data directory, identifier and --no-model');
 const windowsShell = values['native-jobs-powershell'];
 assert(!windowsShell || process.platform === 'win32' && values['native-jobs'] && ['windowsPowerShell', 'powerShell7'].includes(windowsShell), '--native-jobs-powershell requires native Windows and an exact PowerShell kind');
@@ -146,13 +146,13 @@ if (windowsShell) {
 }
 assert(!values['native-jobs-ssh'] || values['native-jobs'] && ['bash', 'zsh'].includes(values['native-jobs-ssh']), '--native-jobs-ssh requires --native-jobs and bash or zsh');
 assert(!values['native-jobs-direct'] || values['native-jobs'] && !values['native-jobs-ssh'], '--native-jobs-direct requires local --native-jobs');
-assert(!values['native-jobs-focus'] || values['native-jobs'], '--native-jobs-focus requires --native-jobs');
+assert(!values['native-jobs-agent-workspace'] || values['native-jobs'], '--native-jobs-agent-workspace requires --native-jobs');
 assert(!values['native-jobs-narrow'] || values['native-jobs'], '--native-jobs-narrow requires --native-jobs');
 assert(!values['data-scope'] || /^com\.shellspan\.validation\.[a-z0-9-]+$/.test(values['data-scope']), '--data-scope must be a dedicated com.shellspan.validation.* identifier');
 assert(!values['data-scope'] || process.env.SHELLSPAN_DATA_DIR && isAbsolute(process.env.SHELLSPAN_DATA_DIR), '--data-scope requires an explicit absolute SHELLSPAN_DATA_DIR; the app identifier does not isolate stored data');
 assert(!values['data-scope'] || !values['native-binary'], '--data-scope requires a native build with that Tauri identifier');
-assert(!values['native-jobs'] || ((!noModel||values['native-input-p2-lifecycle']) && !focusRun && !focusBackgroundRun && !performanceRun && !terminalContentionRun && !terminalReadinessRun && !terminalClearScreenRun && !terminalReconnectRun), '--native-jobs is a separate real-model regression');
-assert(!focusBackgroundRun || !noModel, '--focus-background requires real model calls');
+assert(!values['native-jobs'] || ((!noModel||values['native-input-p2-lifecycle']) && !agentWorkspaceRun && !agentWorkspaceBackgroundRun && !performanceRun && !terminalContentionRun && !terminalReadinessRun && !terminalClearScreenRun && !terminalReconnectRun), '--native-jobs is a separate real-model regression');
+assert(!agentWorkspaceBackgroundRun || !noModel, '--agent-workspace-background requires real model calls');
 assert(Boolean(values.route) === Boolean(values.model), '--route and --model must be supplied together');
 assert(!values['baseline-ref'] || baseline, '--baseline-ref requires --baseline');
 const baselineRef = values['baseline-ref'] ?? 'HEAD';
@@ -196,9 +196,9 @@ const pagePath = values['native-input-p3-cancel'] ? 'src/components/terminal/__t
   : terminalContentionRun ? 'src/components/terminal/__tests__/terminal-contention.native.html'
   : terminalReconnectRun ? 'src/components/terminal/__tests__/terminal-reconnect.native.html'
   : terminalClearScreenRun ? 'src/components/terminal/__tests__/terminal-clear-screen.native.html'
-  : focusBackgroundRun ? 'src/components/terminal/__tests__/focus-background.native.html'
+  : agentWorkspaceBackgroundRun ? 'src/components/terminal/__tests__/agent-workspace-background.native.html'
   : terminalReadinessRun ? 'src/components/terminal/__tests__/terminal-readiness.native.html'
-  : focusRun ? 'src/components/agent-workspace/__tests__/agent-workspace.native.html' : `src/lib/ai/__tests__/${page}`;
+  : agentWorkspaceRun ? 'src/components/agent-workspace/__tests__/agent-workspace.native.html' : `src/lib/ai/__tests__/${page}`;
 const frozenNativeRun=Boolean(ownedEvidenceDirectory&&(
   values['data-scope']==='com.shellspan.validationartifacts/tests/native-input/integration'&&(values['native-input-p2']||initializationRun)
   || values['data-scope']==='com.shellspan.validationartifacts/tests/native-input/acceptance'&&(nativeP3||initializationRun)));
@@ -537,7 +537,7 @@ try {
   if (values['composer-input-diagnostic']) url.searchParams.set('composerInputDiagnostic', 'true');
   if (values['terminal-reconnect-ssh']) url.searchParams.set('sshFixture', 'true');
   if (values['terminal-reconnect-surface']) url.searchParams.set('surfaceOnly', 'true');
-  if (values['terminal-reconnect-focus']) url.searchParams.set('focusReconnect', 'true');
+  if (values['terminal-reconnect-agent-workspace']) url.searchParams.set('agentWorkspaceReconnect', 'true');
   if (values['native-jobs-ssh']) url.searchParams.set('sshShell', values['native-jobs-ssh']);
   if(values['native-input-p2']) url.searchParams.set('nativeP2','true');
   if(nativeP3) url.searchParams.set('nativeP3',nativeP3);
@@ -574,7 +574,7 @@ try {
     assert(fixtureShell==='zsh'?url.searchParams.get('nativeP2SshUser')==='nativeZle':/^native(?:41|44|53)(?:-[0-9a-f]{8})?$/.test(url.searchParams.get('nativeP2SshUser')));
   }
   if (values['native-jobs-direct']) url.searchParams.set('directLifecycle', 'true');
-  if (values['native-jobs-focus']) url.searchParams.set('focusPolling', 'true');
+  if (values['native-jobs-agent-workspace']) url.searchParams.set('agentWorkspacePolling', 'true');
   if (values['native-jobs-narrow']) url.searchParams.set('narrow','true');
   if (windowsShell) url.searchParams.set('nativeShell', windowsShell);
   if (windowsOutputMarker) url.searchParams.set('outputMarker', windowsOutputMarker);
@@ -621,12 +621,12 @@ try {
   else if (values['native-input-p2-interactive']||values['native-input-p2-interactive-fresh']) console.log('Actual native interactive terminal passed: REPL, confirmation, alternate buffer, credential redaction/forbidden input and user interrupt recovery.');
   else if (values['native-input-p2-history']) console.log('Actual model/native history sequence passed; parent status, original history settings and individual entries verified.');
   else if (values['native-jobs']) console.log('Native model shell jobs passed: complete script, native job handle, three waits, terminate, nonzero exit and workspace/draft/focus preservation.');
-  else if (focusBackgroundRun) console.log('Native Focus background regression passed: two real visible commands completed on the leased PTY, with Focus selection and keyboard focus preserved.');
+  else if (agentWorkspaceBackgroundRun) console.log('Native Agent Workspace background regression passed: two real visible commands completed on the leased PTY, with Agent Workspace selection and keyboard focus preserved.');
   else if (terminalReadinessRun) console.log('Native terminal readiness passed: registry identity across hot updates, existing and new local PTY output.');
   else if (terminalClearScreenRun) console.log('Native terminal clear-screen passed: production controller, native IPC and real local PTY.');
   else if (values['terminal-reconnect-surface']) console.log('Native terminal reconnect surface passed: unique mounted surface, visible geometry, retained controller and real PTY input/output across repeated reconnects. No model calls were made.');
-  else if (terminalReconnectRun) console.log(`Native ${values['terminal-reconnect-focus'] ? 'Focus ' : ''}${values['terminal-reconnect-ssh'] ? 'SSH' : 'local PTY'} reconnect passed: automatic verified reconnect, explicit restore without ancestry, current execution busy gate, original conversation and draft, bilingual responsive restore actions, and no automatic command replay. No model calls were made.`);
-  else if (focusRun) console.log('Native focus regression passed: real local terminals, explicit targets, collapse/restore, continuation IPC, and responsive geometry. No model or remote commands were executed.');
+  else if (terminalReconnectRun) console.log(`Native ${values['terminal-reconnect-agent-workspace'] ? 'Agent Workspace ' : ''}${values['terminal-reconnect-ssh'] ? 'SSH' : 'local PTY'} reconnect passed: automatic verified reconnect, explicit restore without ancestry, current execution busy gate, original conversation and draft, bilingual responsive restore actions, and no automatic command replay. No model calls were made.`);
+  else if (agentWorkspaceRun) console.log('Native Agent Workspace regression passed: real local terminals, explicit targets, collapse/restore, continuation IPC, and responsive geometry. No model or remote commands were executed.');
   else console.log('Native Agent stream passed: pending subscription/snapshot cancellation, error publication, automatic gap recovery and cleanup.');
   }
 } finally {

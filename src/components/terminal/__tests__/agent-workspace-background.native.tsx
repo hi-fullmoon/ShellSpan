@@ -58,7 +58,7 @@ async function verify() {
   const root = createRoot(document.getElementById('root')!);
   const terminals: string[] = [];
   const disposers: (() => void)[] = [];
-  const agentId = `agent-focus-background-${crypto.randomUUID()}`;
+  const agentId = `agent-workspace-background-${crypto.randomUUID()}`;
   let created = false;
   let violation: string | undefined;
   let failure: string | undefined;
@@ -128,7 +128,7 @@ async function verify() {
       }
       checkView();
     }));
-    const markers = [crypto.randomUUID(), crypto.randomUUID()].map(id => `focus-background-${id}`);
+    const markers = [crypto.randomUUID(), crypto.randomUUID()].map(id => `agent-workspace-background-${id}`);
     const commands = markers.map(marker => `printf '%s%s\\n' '${marker.slice(0, 20)}' '${marker.slice(20)}'`);
     const goal = `Execute exactly these two commands as two separate run_terminal_command tool calls, sequentially, on the bound visible terminal. Do not use background execution, Direct execution, additional tools, or change the commands. After both complete, reply done.\n${commands.join('\n')}`;
     await reportPhase('Focus background: create native Agent session');

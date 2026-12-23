@@ -114,7 +114,7 @@ pub(crate) fn default_model_tools() -> Vec<ModelToolDefinition> {
         },
         ModelToolDefinition {
             name: super::app_actions::APP_NAVIGATE_TOOL.into(),
-            description: "Navigate ShellSpan UI: section, workbenchTab (connections/portForwards/knownHosts/keychain/monitor/logs), settings, terminal, sftpPath, hostTool (overview/portForward/agentSecurity), or agentSession. Root only; exits Focus Mode when needed.".into(),
+            description: "Navigate ShellSpan UI: section, workbenchTab (connections/portForwards/knownHosts/keychain/monitor/logs), settings, terminal, sftpPath, hostTool (overview/portForward/agentSecurity), or agentSession. Root only; exits Agent Workspace when needed.".into(),
             input_schema: super::app_actions::navigate_schema(),
         },
         ModelToolDefinition {

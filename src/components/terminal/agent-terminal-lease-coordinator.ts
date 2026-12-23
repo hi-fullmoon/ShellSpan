@@ -155,16 +155,16 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
     }
   };
 
-  const runsBehindFocus = (agentSessionId: string): boolean => {
-    const focus = useAgentWorkspaceStore.getState();
-    if (!focus.enabled) return false;
+  const runsBehindAgentWorkspace = (agentSessionId: string): boolean => {
+    const agentWorkspace = useAgentWorkspaceStore.getState();
+    if (!agentWorkspace.enabled) return false;
     const owner = workspaceOwners.get(agentSessionId) ?? rootWorkspace(agentSessionId);
     if (owner === 'terminal') return true;
-    // Inside Focus Mode, a terminal lease must not pop open the terminal pane
+    // Inside Agent Workspace, a terminal lease must not pop open the terminal pane
     // while working in the Project lane or switch tabs behind another session.
-    if (focus.activeLane !== 'terminal') return true;
+    if (agentWorkspace.activeLane !== 'terminal') return true;
     const rootId = rootSessionOwners.get(agentSessionId) ?? agentSessionId;
-    if (focus.conversationSessionId && focus.conversationSessionId !== rootId) {
+    if (agentWorkspace.conversationSessionId && agentWorkspace.conversationSessionId !== rootId) {
       return true;
     }
     return false;
@@ -179,7 +179,7 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
     active.releaseInput?.();
     if (
       focus
-      && !runsBehindFocus(lease.agentSessionId)
+      && !runsBehindAgentWorkspace(lease.agentSessionId)
       && controller
       && terminalRegistry.get(lease.sessionId) === controller
       && controller.sessionId === lease.sessionId
@@ -360,7 +360,7 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
         suspendedTurnViews.delete(agentSessionId);
         agentTerminalLeaseState.set({ ...view, terminalOwned: false, inputBlocked: false, waitingForUserAction: true });
       }
-      if (focus && !runsBehindFocus(agentSessionId) && useAppStore.getState().activeSection === 'terminal'
+      if (focus && !runsBehindAgentWorkspace(agentSessionId) && useAppStore.getState().activeSection === 'terminal'
         && useTerminalStore.getState().activeSessionId === sessionId) controller?.focus();
     } else {
       if (controller) retainTurnInput(agentSessionId, sessionId, controller);
@@ -419,10 +419,10 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
     const workspace = useTerminalStore.getState().workspace;
     const focusTerminal = (): void => {
       const store = useTerminalStore.getState();
-      const focusState = useAgentWorkspaceStore.getState();
+      const agentWorkspaceState = useAgentWorkspaceStore.getState();
       if (!controller?.terminal.textarea?.isConnected || controller.sessionId !== sessionId
         || terminalRegistry.get(sessionId) !== controller || store.workspace !== workspace
-        || useAppStore.getState().activeSection !== 'terminal' || !isAgentWorkspaceTerminalVisible(focusState)
+        || useAppStore.getState().activeSection !== 'terminal' || !isAgentWorkspaceTerminalVisible(agentWorkspaceState)
         || agentTerminalLeaseState.blocksUserInput(sessionId)) return;
       store.setActiveSession(sessionId);
       controller.focus();
@@ -819,15 +819,15 @@ export function createAgentTerminalLeaseCoordinator(): AgentTerminalLeaseCoordin
       const changesView = changesSection
         || useTerminalStore.getState().activeSessionId !== lease.sessionId;
       // Never pull the user out of Workbench/SFTP or detach a focused input.
-      const preserveView = inheritedInput !== undefined || preserveDelegatedView || runsBehindFocus(lease.agentSessionId)
+      const preserveView = inheritedInput !== undefined || preserveDelegatedView || runsBehindAgentWorkspace(lease.agentSessionId)
         || changesSection
         || (changesView && focused !== null && focused !== document.body);
       if (controller && controller.sessionId === lease.sessionId
         && terminalRegistry.get(lease.sessionId) === controller && !preserveView) {
         // Commit the pane's attachment before acknowledging the output listener.
         flushSync(() => {
-          // Focus commands use whichever terminal workspace the user is viewing.
-          // A lease must not re-enter Focus after the user has left it.
+          // Agent Workspace commands use whichever terminal workspace the user is viewing.
+          // A lease must not re-enter Agent Workspace after the user has left it.
           const workspace = workspaceOwners.get(lease.agentSessionId) ?? rootWorkspace(lease.agentSessionId);
           if (workspace === 'terminal') useAgentWorkspaceStore.getState().leave();
           useTerminalStore.getState().setActiveSession(lease.sessionId);

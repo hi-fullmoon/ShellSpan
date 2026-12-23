@@ -14,7 +14,7 @@ const server = await createServer({
   root, configFile: false, appType: 'custom', logLevel: 'error',
   cacheDir: `${root}artifacts/tests/terminal-divider/vite-cache`,
   optimizeDeps: {
-    entries: ['src/components/ai/ai-panel.tsx', 'src/components/focus/focus-workspace.tsx',
+    entries: ['src/components/ai/ai-panel.tsx', 'src/components/agent-workspace/agent-workspace.tsx',
       'src/components/terminal/registry/terminal-registry.ts'],
     include: ['react', 'react-dom/client', '@xterm/xterm', '@xterm/addon-fit'],
   },
@@ -30,7 +30,7 @@ const server = await createServer({
         export { flushSync } from 'react-dom';
         export { AiPanelShell } from '/src/components/ai/ai-panel.tsx';
         export { SplitPane } from '/src/components/ui/split-pane.tsx';
-        export { AgentWorkspaceDivider } from '/src/components/focus/focus-workspace.tsx';
+        export { AgentWorkspaceDivider } from '/src/components/agent-workspace/agent-workspace.tsx';
         export { initI18n } from '/src/locales/index.ts';
         export { Terminal } from '@xterm/xterm';
         export { FitAddon } from '@xterm/addon-fit';

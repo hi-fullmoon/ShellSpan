@@ -237,11 +237,11 @@ export function buildCommandPaletteItems({
         if (toggleAiPanel) {
           toggleAiPanel();
         } else {
-          const focus = useAgentWorkspaceStore.getState();
+          const agentWorkspace = useAgentWorkspaceStore.getState();
           const section = useAppStore.getState().activeSection === 'terminal' ? 'terminal' : 'workbench';
-          if (focus.enabled) {
-            const nextOpen = !focus.terminalOpen;
-            focus.setRightPaneOpen(nextOpen);
+          if (agentWorkspace.enabled) {
+            const nextOpen = !agentWorkspace.terminalOpen;
+            agentWorkspace.setRightPaneOpen(nextOpen);
             if (!nextOpen) {
               requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:focus-ai-composer')));
             }
@@ -276,15 +276,15 @@ export function buildCommandPaletteItems({
       id: 'ai-toggle-agent-workspace',
       group: 'navigation',
       label: label(agentWorkspaceEnabled ? 'commandPalette.action.exitAgentWorkspace' : 'commandPalette.action.enterAgentWorkspace'),
-      keywords: 'ai agent workspace focus mode fullscreen 工作区 聚焦 模式 专注',
+      keywords: 'ai agent workspace mode fullscreen 工作区 模式 专注',
       icon: SparklesIcon,
       run: () => {
         if (toggleAgentWorkspace) {
           toggleAgentWorkspace();
         } else {
-          const focus = useAgentWorkspaceStore.getState();
-          if (focus.enabled) focus.leave();
-          else if (showAgentWorkspace) focus.enter();
+          const agentWorkspace = useAgentWorkspaceStore.getState();
+          if (agentWorkspace.enabled) agentWorkspace.leave();
+          else if (showAgentWorkspace) agentWorkspace.enter();
         }
       },
     });
@@ -295,7 +295,7 @@ export function buildCommandPaletteItems({
       id: 'ai-toggle-agent-workspace-sidebar',
       group: 'navigation',
       label: label('commandPalette.action.toggleAgentWorkspaceSidebar'),
-      keywords: 'ai agent focus project sidebar left panel toggle 项目 侧栏 左侧栏 侧边栏',
+      keywords: 'ai agent workspace project sidebar left panel toggle 项目 侧栏 左侧栏 侧边栏',
       icon: PanelLeftIcon,
       run: () => {
         if (toggleAgentWorkspaceSidebar) {
@@ -359,8 +359,8 @@ export function buildCommandPaletteItems({
     keywords: 'terminal broadcast input synchronize panes',
     icon: RadioTowerIcon,
     run: () => {
-      const focus = useAgentWorkspaceStore.getState();
-      if (focus.enabled && !focus.terminalOpen) focus.setTerminalOpen(true);
+      const agentWorkspace = useAgentWorkspaceStore.getState();
+      if (agentWorkspace.enabled && !agentWorkspace.terminalOpen) agentWorkspace.setTerminalOpen(true);
       useAppStore.getState().setActiveSection('terminal');
       requestAnimationFrame(() => document.dispatchEvent(new Event('shellspan:configure-terminal-broadcast')));
     },
@@ -668,15 +668,15 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
       agentWorkspaceEnabled,
       showAgentWorkspace,
       toggleAiPanel: () => {
-        const focus = useAgentWorkspaceStore.getState();
+        const agentWorkspace = useAgentWorkspaceStore.getState();
         const section = activeSection === 'terminal' ? 'terminal' : 'workbench';
-        if (focus.enabled) {
-          const nextOpen = !focus.terminalOpen;
-          focus.setRightPaneOpen(nextOpen);
+        if (agentWorkspace.enabled) {
+          const nextOpen = !agentWorkspace.terminalOpen;
+          agentWorkspace.setRightPaneOpen(nextOpen);
           if (nextOpen) {
-            const updatedFocus = useAgentWorkspaceStore.getState();
-            if (updatedFocus.rightPaneTab === 'terminal') {
-              const targetId = useTerminalStore.getState().activeSessionId ?? updatedFocus.targetSessionId;
+            const updatedAgentWorkspace = useAgentWorkspaceStore.getState();
+            if (updatedAgentWorkspace.rightPaneTab === 'terminal') {
+              const targetId = useTerminalStore.getState().activeSessionId ?? updatedAgentWorkspace.targetSessionId;
               if (targetId) {
                 requestAnimationFrame(() => terminalRegistry.get(targetId)?.focus());
               }
@@ -712,13 +712,13 @@ export const CommandPalette: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpe
         useAiPanelStore.getState().requestNewSession(section);
       },
       toggleAgentWorkspace: () => {
-        const focus = useAgentWorkspaceStore.getState();
-        if (focus.enabled) focus.leave();
-        else if (useAppStore.getState().showAgentWorkspace) focus.enter();
+        const agentWorkspace = useAgentWorkspaceStore.getState();
+        if (agentWorkspace.enabled) agentWorkspace.leave();
+        else if (useAppStore.getState().showAgentWorkspace) agentWorkspace.enter();
       },
       toggleAgentWorkspaceSidebar: () => {
-        const focus = useAgentWorkspaceStore.getState();
-        if (focus.enabled) focus.toggleSidebar();
+        const agentWorkspace = useAgentWorkspaceStore.getState();
+        if (agentWorkspace.enabled) agentWorkspace.toggleSidebar();
       },
     }),
     [

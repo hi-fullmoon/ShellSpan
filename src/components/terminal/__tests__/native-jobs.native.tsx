@@ -111,7 +111,7 @@ async function verify() {
   const nativeShell = parameters.get('nativeShell');
   const powershell = nativeShell === 'windowsPowerShell' || nativeShell === 'powerShell7';
   assert(!nativeShell || powershell, 'Unknown native PowerShell kind');
-  const focusPolling = parameters.get('focusPolling') === 'true';
+  const agentWorkspacePolling = parameters.get('agentWorkspacePolling') === 'true';
   assert(!sshShell || sshShell === 'bash' || sshShell === 'zsh', 'Unknown SSH fixture shell');
   const username = parameters.get('nativeP2SshUser') ?? (sshShell === 'zsh' ? 'shellspan-zsh' : 'shellspan');
   const nativeObservations:TerminalIntegrationStateEvent[]=[];
@@ -251,13 +251,13 @@ async function verify() {
     assert(identity?.integrationState === 'ready', 'Missing native integration');
     assert(!powershell || identity.integrationShell === nativeShell, 'Wrong actual PowerShell executable');
     disposers.push(controller.subscribeOutput(chunk => { output += chunk; }));
-    if (focusPolling) {
+    if (agentWorkspacePolling) {
       flushSync(() => useAgentWorkspaceStore.getState().enterForTerminal(terminals[1]));
       await eventually(() => !!document.querySelector('[data-slot="agent-workspace-agent"] [data-composer-editor]'), 'Production Focus composer did not render');
     }
-    const editorSelector = focusPolling ? '[data-slot="agent-workspace-agent"] [data-composer-editor]'
+    const editorSelector = agentWorkspacePolling ? '[data-slot="agent-workspace-agent"] [data-composer-editor]'
       : '[data-slot="ai-panel"][data-ai-scope="workbench"] [data-composer-editor]';
-    let editor = focusPolling ? document.querySelector<HTMLElement>(editorSelector) : null;
+    let editor = agentWorkspacePolling ? document.querySelector<HTMLElement>(editorSelector) : null;
     const enterDraft = async (target: HTMLElement) => {
       await eventually(() => target.isConnected && target.isContentEditable && target.getBoundingClientRect().width > 0,
         'Production composer is not visible and editable', 10000);
@@ -278,11 +278,11 @@ async function verify() {
       } else assert(document.execCommand('insertText', false, 'preserve native polling draft'), 'Cannot enter production draft');
       await eventually(() => target.innerText.trimEnd() === 'preserve native polling draft', 'Production draft input did not settle', 10000);
     };
-    flushSync(() => useTerminalStore.getState().setActiveSession(focusPolling ? terminals[1] : terminals[0]));
+    flushSync(() => useTerminalStore.getState().setActiveSession(agentWorkspacePolling ? terminals[1] : terminals[0]));
     useAppStore.getState().setActiveSection('terminal');
-    if (focusPolling) { assert(editor, 'Missing production Focus draft'); editor.focus(); }
+    if (agentWorkspacePolling) { assert(editor, 'Missing production Focus draft'); editor.focus(); }
     else controller.focus();
-    if (focusPolling) {
+    if (agentWorkspacePolling) {
       assert(editor, 'Missing production Focus draft'); await enterDraft(editor);
     }
     const draftText = () => editor?.innerText.trimEnd() ?? '';
@@ -304,8 +304,8 @@ async function verify() {
     }
     const checkView = (trigger:FocusCheckTrigger, stack?:string) => {
       if (monitoring && (document.activeElement !== editor || draftText() !== 'preserve native polling draft'
-        || useAppStore.getState().activeSection !== (focusPolling ? 'terminal' : 'workbench')
-        || focusPolling && (!useAgentWorkspaceStore.getState().enabled || useAgentWorkspaceStore.getState().targetSessionId !== terminals[1])
+        || useAppStore.getState().activeSection !== (agentWorkspacePolling ? 'terminal' : 'workbench')
+        || agentWorkspacePolling && (!useAgentWorkspaceStore.getState().enabled || useAgentWorkspaceStore.getState().targetSessionId !== terminals[1])
         || useTerminalStore.getState().activeSessionId !== terminals[1])) {
         const active = document.activeElement;
         const lease = agentTerminalLeaseState.get(terminals[0]);
@@ -314,7 +314,7 @@ async function verify() {
           sourceTerminalFocused: active === controller.terminal.textarea,
           otherTerminalFocused: active === terminalRegistry.get(terminals[1])?.terminal.textarea,
           draftLength: draftText().length, draftMatches: draftText() === 'preserve native polling draft',
-          section: useAppStore.getState().activeSection, expectedSection: focusPolling ? 'terminal' : 'workbench',
+          section: useAppStore.getState().activeSection, expectedSection: agentWorkspacePolling ? 'terminal' : 'workbench',
           activeSessionId: useTerminalStore.getState().activeSessionId, expectedSessionId: terminals[1],
           agentWorkspaceEnabled: useAgentWorkspaceStore.getState().enabled, focusTarget: useAgentWorkspaceStore.getState().targetSessionId,
           leaseOperation: lease?.operationId, leaseOwned: lease?.terminalOwned, latestEvent };
@@ -324,7 +324,7 @@ async function verify() {
       focusTrace?.check(trigger, stack);
     };
     const armUserView = async () => {
-      if (focusPolling || armingUserView || !firstResult || !firstRelease) return;
+      if (agentWorkspacePolling || armingUserView || !firstResult || !firstRelease) return;
       armingUserView = true;
       userViewStage = 'activating-user-terminal';
       initialView = { latestEvent, section: useAppStore.getState().activeSection,
@@ -358,7 +358,7 @@ async function verify() {
       userViewReady();
       await report('Initial native command settled; user chose Workbench and another terminal. Monitoring subsequent launch/wait/stop leases.');
     };
-    if (focusPolling) userViewReady();
+    if (agentWorkspacePolling) userViewReady();
     const captureEarlyView = async (event: Extract<AgentSessionEvent, { type: 'tool/result' }>) => {
       await new Promise<void>(resolve => controller.terminal.write('', resolve));
       const actual = renderedBuffer(controller.terminal);
@@ -426,7 +426,7 @@ async function verify() {
                 'Approval repeated, ran concurrently, or escaped the seven-call order');
               approvedNativeSteps.add(step);
             }
-            if (!focusPolling && 'command' in args && typeof args.command === 'string' && args.command.includes('SHELLSPAN_END')) await userView;
+            if (!agentWorkspacePolling && 'command' in args && typeof args.command === 'string' && args.command.includes('SHELLSPAN_END')) await userView;
             await invokeApproveAgentRuntimeTool(decision);
           })().catch(error => { failure ??= error instanceof Error ? error.message : String(error); });
         }
@@ -509,7 +509,7 @@ async function verify() {
     });
     created = true;
     await invokeStartAgentRuntime({ sessionId: agentId, selection });
-    monitoring = focusPolling;
+    monitoring = agentWorkspacePolling;
     await report(`Native jobs: real model ${selection.routeId}/${selection.modelId}, shell=${identity.integrationShell}; executing complete script and repeated wait/kill leases`);
     const messageId = crypto.randomUUID();
     if(preInputBackpressure){await invokeSetSessionOutputPaused(terminals[0],true);delayedPty=true;}
@@ -524,7 +524,7 @@ async function verify() {
       }
       assert(leaseEvents.some(event=>event.state==='activity'&&event.commandPhase==='running'),'Actual native Broker transition did not preserve the existing running lease activity contract');
     }
-    assert(focusPolling || workingView, 'Repeated management was not observed after the user view boundary');
+    assert(agentWorkspacePolling || workingView, 'Repeated management was not observed after the user view boundary');
     assert(calls.filter(event => event.data.call.name === 'wait_process').length === 3, 'Missing three real job observations');
     assert(calls.filter(event => event.data.call.name === 'run_terminal_command').every(event => event.data.call.nativeName === 'terminal_execute'), 'Visible execution bypassed terminal_execute');
     const data = await Promise.all(results.map(readResult));
@@ -743,10 +743,10 @@ async function verify() {
       }
     } finally { reference.dispose(); }
     }
-    await report(`Native jobs verified: seven real tools, ${operations.size} leases released, requestApproval, shell=${identity.integrationShell}, focusPolling=${focusPolling}, draft/focus preserved, native stop confirmed and exit 7 retained.`);
+    await report(`Native jobs verified: seven real tools, ${operations.size} leases released, requestApproval, shell=${identity.integrationShell}, agentWorkspacePolling=${agentWorkspacePolling}, draft/focus preserved, native stop confirmed and exit 7 retained.`);
     const focusTraceReceipt=await saveFocusTrace('contract-complete');
-    const evidence = { runId:parameters.get('runId') ?? undefined, selection, permissionMode: 'requestApproval', focusPolling, initialView, workingView,
-        leases: operations.size, released, leaseEvents, artifacts: [...artifactEvidence.values()], draftInput, draftPreserved: preservedDraft, draftSurface: focusPolling ? 'productionFocusComposer' : 'productionWorkbenchComposer',
+    const evidence = { runId:parameters.get('runId') ?? undefined, selection, permissionMode: 'requestApproval', agentWorkspacePolling, initialView, workingView,
+        leases: operations.size, released, leaseEvents, artifacts: [...artifactEvidence.values()], draftInput, draftPreserved: preservedDraft, draftSurface: agentWorkspacePolling ? 'productionAgentWorkspaceComposer' : 'productionWorkbenchComposer',
         shell: identity.integrationShell, transport: identity.transportKind,
         terminalSessionId: identity.terminalSessionId, generation: identity.terminalGeneration,
         approvedSource: script, nativeLayout: layoutEvidence, rendered, displayRows: display.rows, rawOutput: output,
@@ -784,7 +784,7 @@ async function verify() {
     const broker=terminals[0]?await invokeGetTerminalBrokerSnapshot(terminals[0]).catch(()=>({diagnosticUnavailable:true})):undefined;
     await fetch(`/__agent-stream-result/${parameters.get('token')}`, { method: 'POST', body: JSON.stringify({
       progress: 'Native acceptance failed; preserving actual call/result and xterm diagnostics before cleanup.',
-      evidence: { failed: true, reason, selection, focusPolling, sshShell, agentId, events, calls, executions, approvalEvidence, nativeObservations,
+      evidence: { failed: true, reason, selection, agentWorkspacePolling, sshShell, agentId, events, calls, executions, approvalEvidence, nativeObservations,
         results: results.map((event, index) => ({ event, full: fullResults[index] })), rendered: display?.text,
         displayRows: display?.rows, rawOutput: output, nativeLayout: layoutEvidence, earlyViewEvidence, uiFailure, initialView, workingView, geometryEvents, rendererTransport,
         leaseEvents,backpressureEvidence,backpressureAdmission,...(focusTraceReceipt?{focusTrace:focusTraceReceipt}:{}),

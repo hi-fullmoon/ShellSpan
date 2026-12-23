@@ -81,7 +81,7 @@ const SHORTCUT_ACTION_ENTRIES: readonly {
   { action: 'openShortcuts', groupTitleKey: 'settings.shortcuts.groupApp', titleKey: 'settings.shortcuts.openShortcuts', aliases: ['shortcuts', 'keybindings', 'hotkeys', '快捷键'] },
   { action: 'openCommandPalette', groupTitleKey: 'settings.shortcuts.groupApp', titleKey: 'settings.shortcuts.openCommandPalette', aliases: ['command palette', 'quick open', '命令面板'] },
   { action: 'toggleAiPanel', groupTitleKey: 'settings.shortcuts.groupApp', titleKey: 'settings.shortcuts.toggleAiPanel', aliases: ['ai', 'assistant', 'sidebar', 'AI 面板'] },
-  { action: 'toggleAgentWorkspace', groupTitleKey: 'settings.shortcuts.groupApp', titleKey: 'settings.shortcuts.toggleAgentWorkspace', aliases: ['agent', 'agent workspace', 'Agent 工作区', 'focus', 'zen', '专注模式'] },
+  { action: 'toggleAgentWorkspace', groupTitleKey: 'settings.shortcuts.groupApp', titleKey: 'settings.shortcuts.toggleAgentWorkspace', aliases: ['agent', 'agent workspace', 'Agent 工作区', 'zen', '专注模式'] },
   { action: 'toggleAgentWorkspaceSidebar', groupTitleKey: 'settings.shortcuts.groupApp', titleKey: 'settings.shortcuts.toggleAgentWorkspaceSidebar', aliases: ['agent', 'sidebar', 'project sidebar', '项目侧栏', '左侧栏', '侧边栏'] },
 
   { action: 'newTerminalTab', groupTitleKey: 'settings.shortcuts.groupTerminal', titleKey: 'settings.shortcuts.newTerminalTab', aliases: ['new tab', '新建终端'] },
@@ -140,7 +140,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     groupTitleKey: 'settings.general.appBehavior',
     titleKey: 'settings.general.showAgentWorkspace',
     descriptionKey: 'settings.general.showAgentWorkspaceDescription',
-    aliases: ['agent', 'agent workspace', 'Agent 工作区', 'focus', 'zen', 'mode', '专注模式', '沉浸'],
+    aliases: ['agent', 'agent workspace', 'Agent 工作区', 'zen', 'mode', '专注模式', '沉浸'],
   },
   {
     id: 'general-confirm-before-exit',

@@ -39,9 +39,9 @@ async function eventually(check: () => boolean | Promise<boolean>, message: stri
 let agent: AiSessionController | undefined;
 let closeTerminal: ReturnType<typeof useCloseTerminal> | undefined;
 let reconnectTerminal: ReturnType<typeof useReconnectSession> | undefined;
-const focusReconnect = new URL(location.href).searchParams.get('focusReconnect') === 'true';
+const agentWorkspaceReconnect = new URL(location.href).searchParams.get('agentWorkspaceReconnect') === 'true';
 function NativeAgent() {
-  agent = useAiSessionController({ scope: 'terminal', agentWorkspaceMode: focusReconnect });
+  agent = useAiSessionController({ scope: 'terminal', agentWorkspaceMode: agentWorkspaceReconnect });
   const focusTarget = useAgentWorkspaceStore(state => state.targetSessionId);
   const targetConnected = useTerminalStore(state => state.sessions.some(
     session => session.sessionId === focusTarget && session.status === 'connected',
@@ -54,7 +54,7 @@ function NativeAgent() {
     onContinueOnReconnectedTerminal={agent.continueOnReconnectedTerminal ?? undefined}
     terminalReconnectBusy={agent.terminalReconnectBusy}
     historicalContinuationAvailable={agent.historicalContinuationAvailable}
-    executionSurfaceNotice={focusReconnect && !targetConnected ? <AgentWorkspaceNoTarget /> : undefined} /></section>;
+    executionSurfaceNotice={agentWorkspaceReconnect && !targetConnected ? <AgentWorkspaceNoTarget /> : undefined} /></section>;
 }
 function NativeWorkspace({ panel }: { panel: boolean }) {
   closeTerminal = useCloseTerminal();
@@ -79,7 +79,7 @@ async function verify() {
   const live = () => useTerminalStore.getState().sessions.find(item => item.sessionId === useTerminalStore.getState().activeSessionId);
   try {
     useAppStore.getState().setActiveSection('terminal');
-    if (focusReconnect) useAgentWorkspaceStore.getState().enter();
+    if (agentWorkspaceReconnect) useAgentWorkspaceStore.getState().enter();
     flushSync(() => root.render(<NativeWorkspace panel={false} />));
     if (sshFixture) {
       const host = await invokeCheckHostKey(profile.host, profile.port);
@@ -149,7 +149,7 @@ async function verify() {
       }
       return;
     }
-    if (focusReconnect) useAgentWorkspaceStore.getState().enterForTerminal(original.sessionId);
+    if (agentWorkspaceReconnect) useAgentWorkspaceStore.getState().enterForTerminal(original.sessionId);
     const projectRoot = await readTerminalCurrentDirectory(live()!);
     assert(projectRoot, 'Missing actual terminal project directory');
     await invokeCreateAgentRuntimeSession({ sessionId: agentId, taskId: `task-${crypto.randomUUID()}`,
@@ -158,7 +158,7 @@ async function verify() {
         ...(sshFixture ? { host: profile.host, port: profile.port, username: profile.username,
           profileId: profile.id, rootPath: projectRoot } : { cwd: projectRoot }) } });
     created = true;
-    if (focusReconnect) useAgentWorkspaceStore.getState().setConversation(agentId);
+    if (agentWorkspaceReconnect) useAgentWorkspaceStore.getState().setConversation(agentId);
     flushSync(() => root.render(<NativeWorkspace panel />));
     await eventually(() => agent?.view?.summary.id === agentId, 'Native Agent did not restore its original conversation');
     const readProject = async () => {
@@ -204,7 +204,7 @@ async function verify() {
       const screen = replacementController.terminal.element.querySelector('.xterm-screen')?.getBoundingClientRect();
       assert(screen && screen.width > 0 && screen.height > 0, 'Reconnected xterm surface has no visible dimensions');
       assert(replacement !== previous, 'Reconnect did not create a real replacement PTY');
-      if (focusReconnect) assert(useAgentWorkspaceStore.getState().targetSessionId === replacement,
+      if (agentWorkspaceReconnect) assert(useAgentWorkspaceStore.getState().targetSessionId === replacement,
         'Focus kept the removed transport ID after the terminal reconnected');
       assert(live()!.brokerReplacedSessionIds?.includes(previous), 'Real broker rollover lost verified ancestry');
       await eventually(() => agent?.view?.snapshot.value.header.target?.sessionId === replacement,
@@ -218,7 +218,7 @@ async function verify() {
       assert(agent!.view!.summary.id === agentId, 'Reconnect replaced the Agent conversation ID');
       assert(agent!.composer.draft === 'Keep this draft through terminal reconnect', 'Reconnect lost the composer draft');
       assert(!agent!.readOnlySession, 'Reconnected Agent remained read-only');
-      if (focusReconnect) assert(!document.querySelector('[data-slot="agent-workspace-start-notice"]'),
+      if (agentWorkspaceReconnect) assert(!document.querySelector('[data-slot="agent-workspace-start-notice"]'),
         'Focus still reported its reconnected target as closed');
       const persisted = await invokeGetAgentRuntimeSession({ sessionId: agentId });
       assert(persisted.header.taskId === before.header.taskId && persisted.header.goal === before.header.goal, 'Reconnect replaced task context');
@@ -246,14 +246,14 @@ async function verify() {
     const unrelated = await invokeCreateLocalSession(80, 24);
     terminals.add(unrelated.sessionId);
     const selectedBeforeUnrelated = live()!.sessionId;
-    if (!focusReconnect) {
+    if (!agentWorkspaceReconnect) {
       flushSync(() => {
         useTerminalStore.getState().addSession(unrelated);
         useTerminalStore.getState().setActiveSession(selectedBeforeUnrelated);
       });
     }
     let expectedReconnects = 3;
-    if (focusReconnect) {
+    if (agentWorkspaceReconnect) {
       flushSync(() => useTerminalStore.getState().addSession(unrelated));
       await eventually(() => live()?.status === 'connected', 'Unrelated viewing terminal did not connect');
       for (const hidden of [false, true]) {
@@ -304,7 +304,7 @@ async function verify() {
     const toastsBeforeClose = useToastStore.getState().toasts.length;
     await closeTerminal(closing.sessionId);
     assert(!useTerminalStore.getState().sessions.some(item => item.sessionId === closing.sessionId), 'Closing the disconnected terminal retained its tab');
-    if (focusReconnect) assert(useAgentWorkspaceStore.getState().targetSessionId === closing.sessionId,
+    if (agentWorkspaceReconnect) assert(useAgentWorkspaceStore.getState().targetSessionId === closing.sessionId,
       'Closing the Focus target implicitly adopted another terminal');
     assert(useToastStore.getState().toasts.length === toastsBeforeClose, 'Closing a disconnected terminal reported a false error');
     assert((await invokeGetAgentRuntimeSession({ sessionId: agentId })).ended, 'Closing must settle the associated Agent');

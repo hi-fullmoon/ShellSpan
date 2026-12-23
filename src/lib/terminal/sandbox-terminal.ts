@@ -299,10 +299,10 @@ export async function ensureManagedSandboxTerminal(
 
   const shouldActivate = options?.activate !== false;
   const sectionBefore = useAppStore.getState().activeSection;
-  const focusBefore = useAgentWorkspaceStore.getState();
-  const agentWorkspaceEnabledBefore = focusBefore.enabled;
-  const agentWorkspaceLaneBefore = focusBefore.activeLane;
-  const focusConversationBefore = focusBefore.conversationSessionId;
+  const agentWorkspaceBefore = useAgentWorkspaceStore.getState();
+  const agentWorkspaceEnabledBefore = agentWorkspaceBefore.enabled;
+  const agentWorkspaceLaneBefore = agentWorkspaceBefore.activeLane;
+  const agentWorkspaceConversationBefore = agentWorkspaceBefore.conversationSessionId;
   const activeTerminalBefore = useTerminalStore.getState().activeSessionId;
 
   const task = (async (): Promise<SessionSummary | null> => {
@@ -319,13 +319,13 @@ export async function ensureManagedSandboxTerminal(
     const titledSummary: SessionSummary = { ...summary, title };
     const store = useTerminalStore.getState();
     const appNow = useAppStore.getState();
-    const focusNow = useAgentWorkspaceStore.getState();
+    const agentWorkspaceNow = useAgentWorkspaceStore.getState();
     const activeBeforeAdd = store.activeSessionId;
     const userMovedAway = appNow.activeSection !== sectionBefore
-      || focusNow.enabled !== agentWorkspaceEnabledBefore
-      || (focusNow.enabled && (
-        focusNow.activeLane !== agentWorkspaceLaneBefore
-        || focusNow.conversationSessionId !== focusConversationBefore
+      || agentWorkspaceNow.enabled !== agentWorkspaceEnabledBefore
+      || (agentWorkspaceNow.enabled && (
+        agentWorkspaceNow.activeLane !== agentWorkspaceLaneBefore
+        || agentWorkspaceNow.conversationSessionId !== agentWorkspaceConversationBefore
       ))
       || (activeTerminalBefore !== null && activeBeforeAdd !== activeTerminalBefore);
     store.addSession(titledSummary, undefined, {

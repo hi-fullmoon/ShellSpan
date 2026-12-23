@@ -974,7 +974,7 @@
         };
 
         let entry = super::super::registry::AgentEntry::new_for_test(
-            "focus-project-sandbox".into(),
+            "agent-workspace-project-sandbox".into(),
             Some(scope),
             None,
         );
