@@ -234,9 +234,6 @@
 .agent-workspace-layout[data-sidebar-resizing='row'] .agent-workspace-frame[data-agent-workspace] > [data-slot='agent-workspace-terminal'] [data-terminal-tab-bar] .session-tab-slot:first-child > .session-tab {
   border-left-color: transparent;
 }
-.agent-workspace-layout [data-slot='ai-workspace-root'][data-drag-freeze-container] {
-  container-type: normal;
-}
 
 /* Hover / focus-within / menu-open action disclosure across the group (including child sessions) */
 :is([data-slot='agent-workspace-general-group'], [data-slot='agent-workspace-project-group'], [data-slot='agent-workspace-terminal-group'])[data-has-active-session='true'] > .agent-workspace-sidebar-folder-row {

@@ -1925,9 +1925,17 @@ describe('AgentWorkspaceSidebar', () => {
       const layout = document.querySelector<HTMLElement>('.agent-workspace-layout')!;
       const sidebarPane = document.querySelector<HTMLElement>('[data-slot="agent-workspace-sidebar-pane"]')!;
       const frame = document.querySelector<HTMLElement>('[data-slot="agent-workspace-layout"]')!;
+      const agentPane = document.querySelector<HTMLElement>('[data-slot="agent-workspace-agent"]')!;
       const terminalPane = document.querySelector<HTMLElement>('[data-slot="agent-workspace-terminal"]')!;
       const sidebarDivider = document.querySelector<HTMLElement>('[data-slot="agent-workspace-sidebar-divider"]')!;
       const splitDivider = document.querySelector<HTMLElement>('[data-slot="agent-workspace-divider"]')!;
+
+      // Attach a wide ai-workspace container inside the agent pane to verify dragging never tears down
+      // its `@container/ai-workspace` context (which would break `@min-*` header gaps and badges mid-drag).
+      const workspaceRootProbe = document.createElement('div');
+      workspaceRootProbe.setAttribute('data-slot', 'ai-workspace-root');
+      Object.defineProperty(workspaceRootProbe, 'clientWidth', { configurable: true, value: 640 });
+      agentPane.appendChild(workspaceRootProbe);
 
       // Width variables live on the leaf panes (never on root ancestors) so updates do not trigger subtree style recalc.
       expect(sidebarPane.style.getPropertyValue('--agent-workspace-sidebar-width')).toBe('256px');
@@ -1981,6 +1989,7 @@ describe('AgentWorkspaceSidebar', () => {
       // Drag left sidebar divider with multiple pointermove events in the same frame.
       fireEvent.pointerDown(sidebarDivider, { button: 0, pointerId: 1, clientX: 256 });
       expect(layout).toHaveAttribute('data-sidebar-resizing', 'row');
+      expect(workspaceRootProbe).not.toHaveAttribute('data-drag-freeze-container');
       fireEvent.pointerMove(sidebarDivider, { pointerId: 1, clientX: 280 });
       fireEvent.pointerMove(sidebarDivider, { pointerId: 1, clientX: 310 });
       fireEvent.pointerMove(sidebarDivider, { pointerId: 1, clientX: 340 });
@@ -2007,6 +2016,7 @@ describe('AgentWorkspaceSidebar', () => {
       frameRectSpy.mockClear();
       fireEvent.pointerDown(splitDivider, { button: 0, pointerId: 2, clientX: 800 });
       expect(frame).toHaveAttribute('data-resizing', 'true');
+      expect(workspaceRootProbe).not.toHaveAttribute('data-drag-freeze-container');
       fireEvent.pointerMove(splitDivider, { pointerId: 2, clientX: 720 });
       fireEvent.pointerMove(splitDivider, { pointerId: 2, clientX: 650 });
       expect(queuedFrames.size).toBe(1);
@@ -2037,6 +2047,7 @@ describe('AgentWorkspaceSidebar', () => {
       const cssText = readFileSync('src/components/agent-workspace/agent-workspace.css', 'utf8');
       expect(cssText).toContain(".agent-workspace-layout[data-sidebar-resizing] .agent-workspace-sidebar-pane");
       expect(cssText).toContain(".agent-workspace-layout[data-sidebar-resizing='row'] .agent-workspace-frame");
+      expect(cssText).not.toContain('data-drag-freeze-container');
       expect(cssText).toContain("@property --agent-workspace-split");
       expect(cssText).toContain('pointer-events: none;');
     } finally {

@@ -139,34 +139,6 @@ const AGENT_WORKSPACE_SPLIT_MIN = 0.3;
 const AGENT_WORKSPACE_SPLIT_MAX = 0.75;
 const DEFAULT_AGENT_WORKSPACE_SIDEBAR_WIDTH = 256;
 const AGENT_WORKSPACE_ROW_BREAKPOINT_PX = 640;
-const AI_WORKSPACE_COMPACT_GUARD_PX = 421;
-
-/**
- * Pause `@container/ai-workspace` style re-evaluation while dragging panes wide enough
- * that no compact `@max-*` rules are active, locking `--ai-shell-clearance` so there is
- * zero layout shift on pointerdown.
- */
-function freezeAgentContainersDuringDrag(scope: HTMLElement): () => void {
-  const roots = Array.from(scope.querySelectorAll<HTMLElement>('[data-slot="ai-workspace-root"]'));
-  const frozen: Array<{ readonly node: HTMLElement; readonly prevClearance: string }> = [];
-  for (const root of roots) {
-    if (root.clientWidth <= AI_WORKSPACE_COMPACT_GUARD_PX) continue;
-    const prevClearance = root.style.getPropertyValue('--ai-shell-clearance');
-    const computedClearance = window.getComputedStyle(root).getPropertyValue('--ai-shell-clearance').trim();
-    if (computedClearance) {
-      root.style.setProperty('--ai-shell-clearance', computedClearance);
-    }
-    root.setAttribute('data-drag-freeze-container', 'true');
-    frozen.push({ node: root, prevClearance });
-  }
-  return () => {
-    for (const { node, prevClearance } of frozen) {
-      node.removeAttribute('data-drag-freeze-container');
-      if (prevClearance) node.style.setProperty('--ai-shell-clearance', prevClearance);
-      else node.style.removeProperty('--ai-shell-clearance');
-    }
-  };
-}
 
 export interface AgentWorkspaceDividerProps {
   readonly onResizingChange?: (resizing: boolean) => void;
@@ -185,7 +157,6 @@ export function AgentWorkspaceDivider({ onResizingChange }: AgentWorkspaceDivide
     frame: number | null;
     pendingSplit: number | null;
     lastAppliedSplit: number | null;
-    restoreContainers: () => void;
   } | null>(null);
   const [separatorState, setSeparatorState] = useState<'hover' | 'active'>();
   const { t } = useI18n();
@@ -216,7 +187,6 @@ export function AgentWorkspaceDivider({ onResizingChange }: AgentWorkspaceDivide
         state.terminalPane.style.width = '';
       }
       state.element.removeAttribute('data-resizing');
-      state.restoreContainers();
       if (state.lastAppliedSplit !== null) {
         useAgentWorkspaceStore.getState().setSplit(state.lastAppliedSplit);
       }
@@ -233,7 +203,6 @@ export function AgentWorkspaceDivider({ onResizingChange }: AgentWorkspaceDivide
       if (state.frame !== null) window.cancelAnimationFrame(state.frame);
       if (state.terminalPane) state.terminalPane.style.width = '';
       state.element.removeAttribute('data-resizing');
-      state.restoreContainers();
     }
     onResizingChange?.(false);
     document.body.style.cursor = '';
@@ -255,7 +224,6 @@ export function AgentWorkspaceDivider({ onResizingChange }: AgentWorkspaceDivide
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
       const terminalPane = element.querySelector<HTMLElement>('[data-slot="agent-workspace-terminal"]');
-      const restoreContainers = freezeAgentContainersDuringDrag(element);
       element.setAttribute('data-resizing', 'true');
       drag.current = {
         pointer: e.pointerId,
@@ -267,7 +235,6 @@ export function AgentWorkspaceDivider({ onResizingChange }: AgentWorkspaceDivide
         frame: null,
         pendingSplit: null,
         lastAppliedSplit: null,
-        restoreContainers,
       };
       setSeparatorState('active');
       onResizingChange?.(true);
@@ -320,7 +287,6 @@ export function AgentWorkspaceSidebarDivider({ onResizingChange }: AgentWorkspac
     frame: number | null;
     pendingWidth: number | null;
     lastAppliedWidth: number | null;
-    restoreContainers: () => void;
   } | null>(null);
   const [separatorState, setSeparatorState] = useState<'hover' | 'active'>();
   const { t } = useI18n();
@@ -351,7 +317,6 @@ export function AgentWorkspaceSidebarDivider({ onResizingChange }: AgentWorkspac
         state.sidebarPane.style.width = '';
       }
       state.element.removeAttribute('data-sidebar-resizing');
-      state.restoreContainers();
       if (state.lastAppliedWidth !== null) {
         useAgentWorkspaceStore.getState().setSidebarWidth(state.lastAppliedWidth);
       }
@@ -368,7 +333,6 @@ export function AgentWorkspaceSidebarDivider({ onResizingChange }: AgentWorkspac
       if (state.frame !== null) window.cancelAnimationFrame(state.frame);
       if (state.sidebarPane) state.sidebarPane.style.width = '';
       state.element.removeAttribute('data-sidebar-resizing');
-      state.restoreContainers();
     }
     onResizingChange?.(false);
     document.body.style.cursor = '';
@@ -404,7 +368,6 @@ export function AgentWorkspaceSidebarDivider({ onResizingChange }: AgentWorkspac
         const sidebarPane = element.querySelector<HTMLElement>('[data-slot="agent-workspace-sidebar-pane"]');
         const workspaceFrame = element.querySelector<HTMLElement>('[data-slot="agent-workspace-layout"]');
         const isRowFrame = (workspaceFrame?.getBoundingClientRect().width ?? 0) > AGENT_WORKSPACE_ROW_BREAKPOINT_PX;
-        const restoreContainers = freezeAgentContainersDuringDrag(element);
         element.setAttribute('data-sidebar-resizing', isRowFrame ? 'row' : 'true');
         const responsiveCap = rect.width <= 700
           ? 200
@@ -425,7 +388,6 @@ export function AgentWorkspaceSidebarDivider({ onResizingChange }: AgentWorkspac
           frame: null,
           pendingWidth: null,
           lastAppliedWidth: null,
-          restoreContainers,
         };
         setSeparatorState('active');
         onResizingChange?.(true);
