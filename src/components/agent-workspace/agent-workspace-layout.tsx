@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import type { AiSidebarBridge } from '@/components/ai/workspace/ai-workspace-controller';
 import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { useAgentWorkspaceStore, type AgentWorkspaceCompanionFileTab } from '@/stores/agentWorkspaceStore';
@@ -113,32 +113,46 @@ function useAgentWorkspacePaneTransition(
 }
 
 export function AgentWorkspaceLayout({ children }: { children: ReactNode }): ReactNode {
-  const {
-    enabled,
-    hasOpened,
-    activeLane,
-    conversationSessionId,
-    terminalOpen,
-    rightPaneMaximized,
-    rightPaneTab,
-    companionTabs,
-    activeCompanionTabId,
-    sidebarOpen,
-    sidebarWidth,
-    split,
-  } = useAgentWorkspaceStore();
+  const enabled = useAgentWorkspaceStore((s) => s.enabled);
+  const hasOpened = useAgentWorkspaceStore((s) => s.hasOpened);
+  const activeLane = useAgentWorkspaceStore((s) => s.activeLane);
+  const conversationSessionId = useAgentWorkspaceStore((s) => s.conversationSessionId);
+  const terminalOpen = useAgentWorkspaceStore((s) => s.terminalOpen);
+  const rightPaneMaximized = useAgentWorkspaceStore((s) => s.rightPaneMaximized);
+  const rightPaneTab = useAgentWorkspaceStore((s) => s.rightPaneTab);
+  const companionTabs = useAgentWorkspaceStore((s) => s.companionTabs);
+  const activeCompanionTabId = useAgentWorkspaceStore((s) => s.activeCompanionTabId);
+  const sidebarOpen = useAgentWorkspaceStore((s) => s.sidebarOpen);
   const section = useAppStore((s) => s.activeSection);
   const selectedRoot = useWorkbenchWorkspaceStore((s) => s.selectedRoot);
   const [projectBridge, setProjectBridge] = useState<AiSidebarBridge | null>(null);
   const [terminalBridge, setTerminalBridge] = useState<AiSidebarBridge | null>(null);
   const [projectChangesBridge, setProjectChangesBridge] = useState<AiAgentWorkspaceChangesBridge | null>(null);
   const [terminalChangesBridge, setTerminalChangesBridge] = useState<AiAgentWorkspaceChangesBridge | null>(null);
-  const [resizing, setResizing] = useState(false);
-  const [sidebarResizing, setSidebarResizing] = useState(false);
 
+  const layoutRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const syncSidebarWidth = (width: number): void => {
+      layoutRef.current?.style.setProperty('--agent-workspace-sidebar-width', `${width}px`);
+    };
+    const syncSplit = (nextSplit: number): void => {
+      const frame = frameRef.current;
+      if (!frame) return;
+      frame.style.setProperty('--agent-workspace-agent-width', `${nextSplit * 100}%`);
+      frame.style.setProperty('--agent-workspace-split', String(nextSplit));
+    };
+    const initial = useAgentWorkspaceStore.getState();
+    syncSidebarWidth(initial.sidebarWidth);
+    syncSplit(initial.split);
+    return useAgentWorkspaceStore.subscribe((state, prev) => {
+      if (state.sidebarWidth !== prev.sidebarWidth) syncSidebarWidth(state.sidebarWidth);
+      if (state.split !== prev.split) syncSplit(state.split);
+    });
+  }, []);
 
   const sidebarPhase = useAgentWorkspacePaneTransition(sidebarOpen, enabled && hasOpened, sidebarRef);
   const terminalPhase = useAgentWorkspacePaneTransition(
@@ -176,12 +190,12 @@ export function AgentWorkspaceLayout({ children }: { children: ReactNode }): Rea
       }
     } else {
       terminalNode.style.removeProperty('--agent-workspace-terminal-lock-height');
-      const lockWidth = Math.round((1 - split) * rect.width - 1);
+      const lockWidth = Math.round((1 - useAgentWorkspaceStore.getState().split) * rect.width - 1);
       if (lockWidth > 0) {
         terminalNode.style.setProperty('--agent-workspace-terminal-lock-width', `${lockWidth}px`);
       }
     }
-  }, [isTerminalTransitioning, split]);
+  }, [isTerminalTransitioning]);
 
   useLayoutEffect(() => {
     if (!isAnyTransitioning) return;
@@ -229,9 +243,8 @@ export function AgentWorkspaceLayout({ children }: { children: ReactNode }): Rea
 
   return (
     <div
+      ref={layoutRef}
       className="agent-workspace-layout min-h-0 min-w-0 flex-1"
-      data-sidebar-resizing={sidebarResizing || undefined}
-      style={{ '--agent-workspace-sidebar-width': `${sidebarWidth}px` } as CSSProperties}
     >
       <div className="flex h-full min-h-0 min-w-0">
         {sidebarRendered && (
@@ -262,7 +275,7 @@ export function AgentWorkspaceLayout({ children }: { children: ReactNode }): Rea
               hidden={sidebarHidden}
               className={cn('agent-workspace-sidebar-gutter flex min-h-0 shrink-0', sidebarHidden && 'hidden')}
             >
-              <AgentWorkspaceSidebarDivider onResizingChange={setSidebarResizing} />
+              <AgentWorkspaceSidebarDivider />
             </div>
           </>
         )}
@@ -273,12 +286,7 @@ export function AgentWorkspaceLayout({ children }: { children: ReactNode }): Rea
           data-terminal-open={terminalOpen}
           data-right-maximized={isRightMaximized || undefined}
           data-sidebar-open={sidebarOpen}
-          data-resizing={resizing || undefined}
           className="agent-workspace-frame relative flex h-full min-h-0 min-w-0 flex-1"
-          style={{
-            '--agent-workspace-agent-width': `${split * 100}%`,
-            '--agent-workspace-split': String(split),
-          } as CSSProperties}
         >
           <div
             data-slot="agent-workspace-agent"
@@ -304,7 +312,7 @@ export function AgentWorkspaceLayout({ children }: { children: ReactNode }): Rea
             hidden={gutterHidden || isRightMaximized}
             className={cn('agent-workspace-gutter flex min-h-0 shrink-0', (gutterHidden || isRightMaximized) && 'hidden')}
           >
-            <AgentWorkspaceDivider onResizingChange={setResizing} />
+            <AgentWorkspaceDivider />
           </div>
           <div
             ref={terminalRef}

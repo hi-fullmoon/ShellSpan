@@ -130,7 +130,18 @@ export function AgentWorkspaceAgent({
 }
 
 const DEFAULT_AGENT_WORKSPACE_SPLIT = 0.6;
+const AGENT_WORKSPACE_SPLIT_MIN = 0.3;
+const AGENT_WORKSPACE_SPLIT_MAX = 0.75;
 const DEFAULT_AGENT_WORKSPACE_SIDEBAR_WIDTH = 256;
+
+function applyAgentWorkspaceSplitStyle(element: HTMLElement, split: number): void {
+  element.style.setProperty('--agent-workspace-agent-width', `${split * 100}%`);
+  element.style.setProperty('--agent-workspace-split', String(split));
+}
+
+function applyAgentWorkspaceSidebarWidthStyle(element: HTMLElement, width: number): void {
+  element.style.setProperty('--agent-workspace-sidebar-width', `${width}px`);
+}
 
 export interface AgentWorkspaceDividerProps {
   readonly onResizingChange?: (resizing: boolean) => void;
@@ -139,18 +150,53 @@ export interface AgentWorkspaceDividerProps {
 /** The existing terminal stays at the same React position while this gutter resizes its columns. */
 export function AgentWorkspaceDivider({ onResizingChange }: AgentWorkspaceDividerProps = {}): React.ReactNode {
   const split = useAgentWorkspaceStore((s) => s.split);
-  const drag = useRef<{ pointer: number; element: HTMLElement } | null>(null);
+  const drag = useRef<{
+    pointer: number;
+    element: HTMLElement;
+    handle: HTMLElement;
+    left: number;
+    width: number;
+    frame: number | null;
+    pendingSplit: number | null;
+    lastAppliedSplit: number | null;
+  } | null>(null);
   const [separatorState, setSeparatorState] = useState<'hover' | 'active'>();
   const { t } = useI18n();
+  const flushDrag = (state: NonNullable<typeof drag.current>): void => {
+    if (state.frame !== null) {
+      window.cancelAnimationFrame(state.frame);
+      state.frame = null;
+    }
+    if (state.pendingSplit === null) return;
+    const nextSplit = state.pendingSplit;
+    state.pendingSplit = null;
+    if (state.lastAppliedSplit === nextSplit) return;
+    state.lastAppliedSplit = nextSplit;
+    applyAgentWorkspaceSplitStyle(state.element, nextSplit);
+    state.handle.setAttribute('aria-valuenow', String(Math.round(nextSplit * 100)));
+  };
   const endDrag = (hovered = false): void => {
+    const state = drag.current;
     drag.current = null;
+    if (state) {
+      flushDrag(state);
+      state.element.removeAttribute('data-resizing');
+      if (state.lastAppliedSplit !== null) {
+        useAgentWorkspaceStore.getState().setSplit(state.lastAppliedSplit);
+      }
+    }
     setSeparatorState(hovered ? 'hover' : undefined);
     onResizingChange?.(false);
     document.body.style.cursor = '';
     document.body.style.userSelect = '';
   };
   useEffect(() => () => {
+    const state = drag.current;
     drag.current = null;
+    if (state) {
+      if (state.frame !== null) window.cancelAnimationFrame(state.frame);
+      state.element.removeAttribute('data-resizing');
+    }
     onResizingChange?.(false);
     document.body.style.cursor = '';
     document.body.style.userSelect = '';
@@ -166,22 +212,54 @@ export function AgentWorkspaceDivider({ onResizingChange }: AgentWorkspaceDivide
       if (e.button !== 0) return;
       const element = e.currentTarget.closest<HTMLElement>('[data-slot="agent-workspace-layout"]');
       if (!element) return;
+      const rect = element.getBoundingClientRect();
+      if (!rect.width) return;
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
-      drag.current = { pointer: e.pointerId, element };
+      element.setAttribute('data-resizing', 'true');
+      drag.current = {
+        pointer: e.pointerId,
+        element,
+        handle: e.currentTarget,
+        left: rect.left,
+        width: rect.width,
+        frame: null,
+        pendingSplit: null,
+        lastAppliedSplit: null,
+      };
       setSeparatorState('active');
       onResizingChange?.(true);
       document.body.style.cursor = 'col-resize';
       document.body.style.userSelect = 'none';
     }}
-    onPointerMove={(e) => { if (drag.current?.pointer !== e.pointerId) return; const rect = drag.current.element.getBoundingClientRect(); if (rect.width) useAgentWorkspaceStore.getState().setSplit((e.clientX - rect.left) / rect.width); }}
+    onPointerMove={(e) => {
+      const state = drag.current;
+      if (state?.pointer !== e.pointerId) return;
+      const clamped = Math.max(
+        AGENT_WORKSPACE_SPLIT_MIN,
+        Math.min(AGENT_WORKSPACE_SPLIT_MAX, (e.clientX - state.left) / state.width),
+      );
+      if (clamped === state.pendingSplit || (state.pendingSplit === null && clamped === state.lastAppliedSplit)) {
+        return;
+      }
+      state.pendingSplit = clamped;
+      if (state.frame === null) {
+        state.frame = window.requestAnimationFrame(() => {
+          if (drag.current !== state) return;
+          state.frame = null;
+          flushDrag(state);
+        });
+      }
+    }}
     onPointerUp={(e) => {
-      endDrag(e.currentTarget.matches(':hover'));
+      if (drag.current?.pointer === e.pointerId) {
+        endDrag(e.currentTarget.matches(':hover'));
+      }
       if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     }}
     onLostPointerCapture={() => { if (drag.current) endDrag(false); }}
-    onPointerCancel={() => endDrag(false)}
-    onKeyDown={(e) => { const next = e.key === 'ArrowLeft' ? split - 0.03 : e.key === 'ArrowRight' ? split + 0.03 : e.key === 'Home' ? 0.3 : e.key === 'End' ? 0.75 : null; if (next !== null) { e.preventDefault(); useAgentWorkspaceStore.getState().setSplit(next); } }} />;
+    onPointerCancel={() => { if (drag.current) endDrag(false); }}
+    onKeyDown={(e) => { const next = e.key === 'ArrowLeft' ? split - 0.03 : e.key === 'ArrowRight' ? split + 0.03 : e.key === 'Home' ? AGENT_WORKSPACE_SPLIT_MIN : e.key === 'End' ? AGENT_WORKSPACE_SPLIT_MAX : null; if (next !== null) { e.preventDefault(); useAgentWorkspaceStore.getState().setSplit(next); } }} />;
 }
 
 export interface AgentWorkspaceSidebarDividerProps {
@@ -190,18 +268,53 @@ export interface AgentWorkspaceSidebarDividerProps {
 
 export function AgentWorkspaceSidebarDivider({ onResizingChange }: AgentWorkspaceSidebarDividerProps = {}): React.ReactNode {
   const sidebarWidth = useAgentWorkspaceStore((s) => s.sidebarWidth);
-  const drag = useRef<{ pointer: number; element: HTMLElement } | null>(null);
+  const drag = useRef<{
+    pointer: number;
+    element: HTMLElement;
+    handle: HTMLElement;
+    left: number;
+    maxAvailable: number;
+    frame: number | null;
+    pendingWidth: number | null;
+    lastAppliedWidth: number | null;
+  } | null>(null);
   const [separatorState, setSeparatorState] = useState<'hover' | 'active'>();
   const { t } = useI18n();
+  const flushDrag = (state: NonNullable<typeof drag.current>): void => {
+    if (state.frame !== null) {
+      window.cancelAnimationFrame(state.frame);
+      state.frame = null;
+    }
+    if (state.pendingWidth === null) return;
+    const nextWidth = state.pendingWidth;
+    state.pendingWidth = null;
+    if (state.lastAppliedWidth === nextWidth) return;
+    state.lastAppliedWidth = nextWidth;
+    applyAgentWorkspaceSidebarWidthStyle(state.element, nextWidth);
+    state.handle.setAttribute('aria-valuenow', String(nextWidth));
+  };
   const endDrag = (hovered = false): void => {
+    const state = drag.current;
     drag.current = null;
+    if (state) {
+      flushDrag(state);
+      state.element.removeAttribute('data-sidebar-resizing');
+      if (state.lastAppliedWidth !== null) {
+        useAgentWorkspaceStore.getState().setSidebarWidth(state.lastAppliedWidth);
+      }
+    }
     setSeparatorState(hovered ? 'hover' : undefined);
     onResizingChange?.(false);
     document.body.style.cursor = '';
     document.body.style.userSelect = '';
   };
   useEffect(() => () => {
+    const state = drag.current;
     drag.current = null;
+    if (state) {
+      if (state.frame !== null) window.cancelAnimationFrame(state.frame);
+      state.element.removeAttribute('data-sidebar-resizing');
+    }
     onResizingChange?.(false);
     document.body.style.cursor = '';
     document.body.style.userSelect = '';
@@ -229,29 +342,60 @@ export function AgentWorkspaceSidebarDivider({ onResizingChange }: AgentWorkspac
         if (e.button !== 0) return;
         const element = e.currentTarget.closest<HTMLElement>('.agent-workspace-layout');
         if (!element) return;
+        const rect = element.getBoundingClientRect();
+        if (!rect.width) return;
         e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
-        drag.current = { pointer: e.pointerId, element };
+        element.setAttribute('data-sidebar-resizing', 'true');
+        const maxAvailable = Math.min(
+          AGENT_WORKSPACE_SIDEBAR_MAX_WIDTH,
+          Math.max(AGENT_WORKSPACE_SIDEBAR_MIN_WIDTH, rect.width - 360),
+        );
+        drag.current = {
+          pointer: e.pointerId,
+          element,
+          handle: e.currentTarget,
+          left: rect.left,
+          maxAvailable,
+          frame: null,
+          pendingWidth: null,
+          lastAppliedWidth: null,
+        };
         setSeparatorState('active');
         onResizingChange?.(true);
         document.body.style.cursor = 'col-resize';
         document.body.style.userSelect = 'none';
       }}
       onPointerMove={(e) => {
-        if (drag.current?.pointer !== e.pointerId) return;
-        const rect = drag.current.element.getBoundingClientRect();
-        if (!rect.width) return;
-        const maxAvailable = Math.max(AGENT_WORKSPACE_SIDEBAR_MIN_WIDTH, rect.width - 360);
-        useAgentWorkspaceStore.getState().setSidebarWidth(Math.min(e.clientX - rect.left, maxAvailable));
+        const state = drag.current;
+        if (state?.pointer !== e.pointerId) return;
+        const clamped = Math.round(
+          Math.max(AGENT_WORKSPACE_SIDEBAR_MIN_WIDTH, Math.min(state.maxAvailable, e.clientX - state.left)),
+        );
+        if (clamped === state.pendingWidth || (state.pendingWidth === null && clamped === state.lastAppliedWidth)) {
+          return;
+        }
+        state.pendingWidth = clamped;
+        if (state.frame === null) {
+          state.frame = window.requestAnimationFrame(() => {
+            if (drag.current !== state) return;
+            state.frame = null;
+            flushDrag(state);
+          });
+        }
       }}
       onPointerUp={(e) => {
-        endDrag(e.currentTarget.matches(':hover'));
+        if (drag.current?.pointer === e.pointerId) {
+          endDrag(e.currentTarget.matches(':hover'));
+        }
         if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
       }}
       onLostPointerCapture={() => {
         if (drag.current) endDrag(false);
       }}
-      onPointerCancel={() => endDrag(false)}
+      onPointerCancel={() => {
+        if (drag.current) endDrag(false);
+      }}
       onKeyDown={(e) => {
         const next = e.key === 'ArrowLeft'
           ? sidebarWidth - 16

@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type WheelEvent } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type WheelEvent } from 'react';
 import type { EditorState } from '@codemirror/state';
 import {
   AlertCircleIcon,
@@ -101,32 +101,79 @@ const TOOLBAR_ICON_BUTTON_CLASS = 'text-muted-foreground hover:text-foreground d
 const PREVIEW_MENU_ITEM_CLASS = 'px-2 py-1.5 text-xs leading-4 whitespace-nowrap';
 const PREVIEW_MENU_CHECKBOX_ITEM_CLASS = "w-full py-1.5 pr-8 pl-2 text-xs leading-4 whitespace-nowrap [&_svg:not([class*='size-'])]:size-3.5";
 
+function applyFileExplorerWidthStyle(container: HTMLElement, width: number): void {
+  container.style.setProperty(
+    '--agent-workspace-file-explorer-width',
+    `min(${width}px, max(${AGENT_WORKSPACE_FILE_EXPLORER_MIN_WIDTH}px, calc(100% - ${MIN_PREVIEW_CONTENT_WIDTH}px)))`,
+  );
+  container.style.setProperty(
+    '--agent-workspace-file-explorer-overlay-width',
+    `min(${width}px, max(${AGENT_WORKSPACE_FILE_EXPLORER_MIN_WIDTH}px, calc(100% - 48px)))`,
+  );
+}
+
 function AgentWorkspaceFileExplorerDivider(): ReactNode {
   const { t } = useI18n();
   const fileExplorerWidth = useAgentWorkspaceStore((state) => state.fileExplorerWidth);
   const setFileExplorerWidth = useAgentWorkspaceStore((state) => state.setFileExplorerWidth);
-  const drag = useRef<{ pointer: number; container: HTMLElement } | null>(null);
+  const drag = useRef<{
+    pointer: number;
+    container: HTMLElement;
+    handle: HTMLElement;
+    right: number;
+    containerWidth: number;
+    frame: number | null;
+    pendingWidth: number | null;
+    lastAppliedWidth: number | null;
+  } | null>(null);
   const [separatorState, setSeparatorState] = useState<'hover' | 'active'>();
 
-  const endDrag = useCallback((hovered = false): void => {
-    drag.current = null;
-    setSeparatorState(hovered ? 'hover' : undefined);
-    document.body.style.cursor = '';
-    document.body.style.userSelect = '';
-  }, []);
-
-  useEffect(() => () => {
-    drag.current = null;
-    document.body.style.cursor = '';
-    document.body.style.userSelect = '';
-  }, []);
-
-  const clampForContainer = (width: number, containerWidth: number): number => {
+  const clampForContainer = useCallback((width: number, containerWidth: number): number => {
     const maxAllowed = containerWidth > 0
       ? Math.min(AGENT_WORKSPACE_FILE_EXPLORER_MAX_WIDTH, Math.max(AGENT_WORKSPACE_FILE_EXPLORER_MIN_WIDTH, containerWidth - MIN_PREVIEW_CONTENT_WIDTH))
       : AGENT_WORKSPACE_FILE_EXPLORER_MAX_WIDTH;
-    return Math.max(AGENT_WORKSPACE_FILE_EXPLORER_MIN_WIDTH, Math.min(maxAllowed, width));
-  };
+    return Math.round(Math.max(AGENT_WORKSPACE_FILE_EXPLORER_MIN_WIDTH, Math.min(maxAllowed, width)));
+  }, []);
+
+  const flushDrag = useCallback((state: NonNullable<typeof drag.current>): void => {
+    if (state.frame !== null) {
+      window.cancelAnimationFrame(state.frame);
+      state.frame = null;
+    }
+    if (state.pendingWidth === null) return;
+    const nextWidth = state.pendingWidth;
+    state.pendingWidth = null;
+    if (state.lastAppliedWidth === nextWidth) return;
+    state.lastAppliedWidth = nextWidth;
+    applyFileExplorerWidthStyle(state.container, nextWidth);
+    state.handle.setAttribute('aria-valuenow', String(nextWidth));
+  }, []);
+
+  const endDrag = useCallback((hovered = false): void => {
+    const state = drag.current;
+    drag.current = null;
+    if (state) {
+      flushDrag(state);
+      state.container.removeAttribute('data-file-explorer-resizing');
+      if (state.lastAppliedWidth !== null) {
+        setFileExplorerWidth(state.lastAppliedWidth);
+      }
+    }
+    setSeparatorState(hovered ? 'hover' : undefined);
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  }, [flushDrag, setFileExplorerWidth]);
+
+  useEffect(() => () => {
+    const state = drag.current;
+    drag.current = null;
+    if (state) {
+      if (state.frame !== null) window.cancelAnimationFrame(state.frame);
+      state.container.removeAttribute('data-file-explorer-resizing');
+    }
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  }, []);
 
   return (
     <div
@@ -151,27 +198,51 @@ function AgentWorkspaceFileExplorerDivider(): ReactNode {
         if (event.button !== 0) return;
         const container = event.currentTarget.closest<HTMLElement>('[data-slot="agent-workspace-file-preview-panel"]');
         if (!container) return;
+        const rect = container.getBoundingClientRect();
+        if (!rect.width) return;
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { pointer: event.pointerId, container };
+        container.setAttribute('data-file-explorer-resizing', 'true');
+        drag.current = {
+          pointer: event.pointerId,
+          container,
+          handle: event.currentTarget,
+          right: rect.right,
+          containerWidth: rect.width,
+          frame: null,
+          pendingWidth: null,
+          lastAppliedWidth: null,
+        };
         setSeparatorState('active');
         document.body.style.cursor = 'col-resize';
         document.body.style.userSelect = 'none';
       }}
       onPointerMove={(event) => {
-        if (drag.current?.pointer !== event.pointerId) return;
-        const rect = drag.current.container.getBoundingClientRect();
-        if (!rect.width) return;
-        setFileExplorerWidth(clampForContainer(rect.right - event.clientX, rect.width));
+        const state = drag.current;
+        if (state?.pointer !== event.pointerId) return;
+        const clamped = clampForContainer(state.right - event.clientX, state.containerWidth);
+        if (clamped === state.pendingWidth || (state.pendingWidth === null && clamped === state.lastAppliedWidth)) {
+          return;
+        }
+        state.pendingWidth = clamped;
+        if (state.frame === null) {
+          state.frame = window.requestAnimationFrame(() => {
+            if (drag.current !== state) return;
+            state.frame = null;
+            flushDrag(state);
+          });
+        }
       }}
       onPointerUp={(event) => {
-        endDrag(event.currentTarget.matches(':hover'));
+        if (drag.current?.pointer === event.pointerId) {
+          endDrag(event.currentTarget.matches(':hover'));
+        }
         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
           event.currentTarget.releasePointerCapture(event.pointerId);
         }
       }}
       onLostPointerCapture={() => { if (drag.current) endDrag(false); }}
-      onPointerCancel={() => endDrag(false)}
+      onPointerCancel={() => { if (drag.current) endDrag(false); }}
       onKeyDown={(event) => {
         const next = event.key === 'ArrowLeft'
           ? fileExplorerWidth + 16
@@ -225,7 +296,6 @@ export function AgentWorkspaceFilePreviewPanel({
   const openFileTab = useAgentWorkspaceStore((state) => state.openFileTab);
   const pinFileTab = useAgentWorkspaceStore((state) => state.pinFileTab);
   const fileExplorerOpen = useAgentWorkspaceStore((state) => state.fileExplorerOpen);
-  const fileExplorerWidth = useAgentWorkspaceStore((state) => state.fileExplorerWidth);
   const toggleFileExplorer = useAgentWorkspaceStore((state) => state.toggleFileExplorer);
 
   const targetDocumentKey = useMemo(() => buildLocalDocumentKey(path), [path]);
@@ -251,7 +321,7 @@ export function AgentWorkspaceFilePreviewPanel({
   const [findOpen, setFindOpen] = useState(false);
   const [previewViewMode, setPreviewViewMode] = useState<PreviewTabsViewMode>('preview');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
-  const [panelWidth, setPanelWidth] = useState<number>(0);
+  const [isNarrowForExplorer, setIsNarrowForExplorer] = useState(false);
   const [breadcrumbFade, setBreadcrumbFade] = useState<{ readonly left: boolean; readonly right: boolean }>({
     left: false,
     right: false,
@@ -276,15 +346,28 @@ export function AgentWorkspaceFilePreviewPanel({
     setPreviewViewMode('preview');
   }, [path]);
 
+  useLayoutEffect(() => {
+    const syncExplorerWidth = (width: number): void => {
+      if (panelRef.current) applyFileExplorerWidthStyle(panelRef.current, width);
+    };
+    syncExplorerWidth(useAgentWorkspaceStore.getState().fileExplorerWidth);
+    return useAgentWorkspaceStore.subscribe((state, prev) => {
+      if (state.fileExplorerWidth !== prev.fileExplorerWidth) {
+        syncExplorerWidth(state.fileExplorerWidth);
+      }
+    });
+  }, []);
+
   useEffect(() => {
     const panel = panelRef.current;
     if (!panel || typeof ResizeObserver === 'undefined') return undefined;
-    const syncWidth = (): void => {
-      const next = Math.round(panel.getBoundingClientRect().width);
-      setPanelWidth((prev) => (prev === next ? prev : next));
+    const syncNarrow = (): void => {
+      const width = panel.getBoundingClientRect().width;
+      const nextNarrow = width > 0 && width < NARROW_EXPLORER_OVERLAY_THRESHOLD_PX;
+      setIsNarrowForExplorer((prev) => (prev === nextNarrow ? prev : nextNarrow));
     };
-    syncWidth();
-    const observer = new ResizeObserver(syncWidth);
+    syncNarrow();
+    const observer = new ResizeObserver(syncNarrow);
     observer.observe(panel);
     return () => observer.disconnect();
   }, []);
@@ -587,7 +670,7 @@ export function AgentWorkspaceFilePreviewPanel({
   }, [path, workspaceRoot]);
 
   const showExplorer = Boolean(explorerRoot && fileExplorerOpen);
-  const isExplorerOverlay = showExplorer && panelWidth > 0 && panelWidth < NARROW_EXPLORER_OVERLAY_THRESHOLD_PX;
+  const isExplorerOverlay = showExplorer && isNarrowForExplorer;
 
   const handleSelectExplorerFile = useCallback((
     filePath: string,
@@ -1288,9 +1371,6 @@ export function AgentWorkspaceFilePreviewPanel({
       data-slot="agent-workspace-file-preview-panel"
       data-explorer-overlay={isExplorerOverlay || undefined}
       aria-label={t('agentWorkspace.filePreview.ariaLabel', { name: title })}
-      style={showExplorer && !isExplorerOverlay ? ({
-        '--agent-workspace-file-explorer-width': `min(${fileExplorerWidth}px, max(${AGENT_WORKSPACE_FILE_EXPLORER_MIN_WIDTH}px, calc(100% - ${MIN_PREVIEW_CONTENT_WIDTH}px)))`,
-      } as CSSProperties) : undefined}
       className={cn(
         '@container/preview relative grid min-h-0 min-w-0 flex-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-card',
         showExplorer && !isExplorerOverlay
@@ -1334,7 +1414,7 @@ export function AgentWorkspaceFilePreviewPanel({
           />
           <div
             className="flex h-full min-h-0 shrink-0 flex-col border-l border-app-border/70 bg-card shadow-lg"
-            style={{ width: `${Math.min(fileExplorerWidth, Math.max(AGENT_WORKSPACE_FILE_EXPLORER_MIN_WIDTH, panelWidth - 48))}px` }}
+            style={{ width: 'var(--agent-workspace-file-explorer-overlay-width)' }}
           >
             <AgentWorkspaceFileExplorer
               key={explorerRoot}

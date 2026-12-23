@@ -207,6 +207,14 @@
 .agent-workspace-frame[data-resizing] > .agent-workspace-gutter {
   transition: none;
 }
+.agent-workspace-layout[data-sidebar-resizing] .agent-workspace-sidebar-pane,
+.agent-workspace-layout[data-sidebar-resizing] [data-slot='agent-workspace-agent'],
+.agent-workspace-layout[data-sidebar-resizing] [data-slot='agent-workspace-terminal'],
+.agent-workspace-frame[data-resizing] > [data-slot='agent-workspace-agent'],
+.agent-workspace-frame[data-resizing] > [data-slot='agent-workspace-terminal'],
+[data-slot='agent-workspace-file-preview-panel'][data-file-explorer-resizing] > :not([data-slot='agent-workspace-file-explorer-divider']) {
+  pointer-events: none;
+}
 
 /* Hover / focus-within / menu-open action disclosure across the group (including child sessions) */
 :is([data-slot='agent-workspace-general-group'], [data-slot='agent-workspace-project-group'], [data-slot='agent-workspace-terminal-group'])[data-has-active-session='true'] > .agent-workspace-sidebar-folder-row {
