@@ -24,13 +24,13 @@ try {
   assert.equal(await nav.getByRole('button').count(), 3);
   await page.evaluate(async () => {
     const { useAppStore } = await import('/src/stores/appStore.ts');
-    useAppStore.getState().setShowFocusMode(true);
+    useAppStore.getState().setShowAgentWorkspace(true);
   });
   await nav.getByRole('button').nth(3).waitFor();
   assert.equal(await nav.getByRole('button').count(), 4);
   await page.evaluate(async () => {
     const { useAppStore } = await import('/src/stores/appStore.ts');
-    useAppStore.getState().setShowFocusMode(false);
+    useAppStore.getState().setShowAgentWorkspace(false);
   });
   await nav.getByRole('button').nth(3).waitFor({ state: 'detached' });
   for (const [locale, labels] of [

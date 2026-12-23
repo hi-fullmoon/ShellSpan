@@ -8,7 +8,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import { useAppStore } from '@/stores/appStore';
 import { useI18n } from '@/hooks/useI18n';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 
 function RightSidebarToggleIcon({ open }: { readonly open: boolean }): React.ReactNode {
   return (
@@ -53,7 +53,7 @@ export const TitleBar: React.FC = () => {
   const isMacOS = platform === 'macos';
   const { t } = useI18n();
   const activeSection = useAppStore((state) => state.activeSection);
-  const focusEnabled = useFocusStore(state => state.enabled);
+  const agentWorkspaceEnabled = useAgentWorkspaceStore(state => state.enabled);
   const panelSection = activeSection === 'terminal' ? 'terminal' : 'workbench';
   const aiOpen = useAiPanelStore((state) => (
     activeSection !== 'sftp' && state.panelOpenBySection[panelSection]
@@ -76,7 +76,7 @@ export const TitleBar: React.FC = () => {
         className={cn('flex h-full min-w-0 items-center gap-2', isMacOS && 'pr-2')}
         data-slot="titlebar-actions"
       >
-        {activeSection !== 'sftp' && !focusEnabled && (
+        {activeSection !== 'sftp' && !agentWorkspaceEnabled && (
           <Tooltip>
             <TooltipTrigger
               render={(

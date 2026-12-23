@@ -35,12 +35,12 @@ describe('SectionNav', () => {
 
   it('hides focus mode by default and responds to the visibility preference', () => {
     render(<SectionNav />);
-    expect(useAppStore.getState().showFocusMode).toBe(false);
-    expect(screen.queryByRole('button', { name: 'section.focus' })).not.toBeInTheDocument();
-    act(() => useAppStore.getState().setShowFocusMode(true));
-    expect(screen.getByRole('button', { name: 'section.focus' })).toBeVisible();
-    act(() => useAppStore.getState().setShowFocusMode(false));
-    expect(screen.queryByRole('button', { name: 'section.focus' })).not.toBeInTheDocument();
+    expect(useAppStore.getState().showAgentWorkspace).toBe(false);
+    expect(screen.queryByRole('button', { name: 'section.agentWorkspace' })).not.toBeInTheDocument();
+    act(() => useAppStore.getState().setShowAgentWorkspace(true));
+    expect(screen.getByRole('button', { name: 'section.agentWorkspace' })).toBeVisible();
+    act(() => useAppStore.getState().setShowAgentWorkspace(false));
+    expect(screen.queryByRole('button', { name: 'section.agentWorkspace' })).not.toBeInTheDocument();
   });
 
   it('centers minimum-width items with compact corners and decorative icons', () => {
@@ -59,7 +59,7 @@ describe('SectionNav', () => {
 
   it.each<Locale>(['zh-CN', 'en-US'])('centers Windows %s labels without font trimming or vertical offsets', (locale) => {
     mocks.locale = locale;
-    useAppStore.setState({ showFocusMode: true });
+    useAppStore.setState({ showAgentWorkspace: true });
     render(<SectionNav />);
 
     for (const button of screen.getAllByRole('button')) {
