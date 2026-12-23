@@ -634,7 +634,7 @@ export function AiComposerSeat({
       data-composer-seat=""
       data-phase={phase}
       data-ai-mode={mode}
-      className="ai-composer-seat relative flex max-h-full min-h-0 w-full min-w-0 flex-col gap-[var(--ai-composer-stack-gap)] overflow-y-auto"
+      className="ai-composer-seat @container/ai-workspace relative flex max-h-full min-h-0 w-full min-w-0 flex-col gap-[var(--ai-composer-stack-gap)] overflow-y-auto"
     >
       <div
         data-slot="ai-composer-seat-inner"

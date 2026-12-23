@@ -101,7 +101,7 @@ export function AiArtifactDetails({
   }, [load, artifactId, artifactSha256, sessionId, t]);
 
   return (
-    <div className="ai-details-root flex size-full min-h-0 min-w-0 flex-col" data-slot="ai-artifact-details">
+    <div className="ai-details-root @container/ai-workspace flex size-full min-h-0 min-w-0 flex-col" data-slot="ai-artifact-details">
       <AiRouteHeader
         title={title ?? (titleKey ? t(titleKey) : node?.title ?? t('ai.workspace.details.artifactTitle'))}
         description={t('ai.workspace.details.artifactDescription')}

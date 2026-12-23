@@ -1213,7 +1213,7 @@ export function AiWorkspaceRoot({
       data-session-kind={sessionKind}
       data-session-id={view?.summary.id}
       data-ai-mode={surfaceMode}
-      className="ai-workspace-root @container/ai-workspace flex size-full min-h-0 min-w-0 flex-col overflow-x-hidden"
+      className="ai-workspace-root flex size-full min-h-0 min-w-0 flex-col overflow-x-hidden"
       aria-label={t('ai.workspace')}
     >
       {route.kind === 'artifactDetails' ? (
@@ -1229,50 +1229,55 @@ export function AiWorkspaceRoot({
       ) : null}
       <SurfaceVisibilityProvider visible={route.kind !== 'artifactDetails'}>
       <Activity mode={route.kind === 'artifactDetails' ? 'hidden' : 'visible'}>
-      <AiSessionHeader
-        leadingAction={headerLeadingAction}
-        hideModeIcon={hideHeaderModeIcon}
-        sessionActions={headerSessionActions}
-        extraActions={headerActions}
-        activeTasksSwitcher={activeTasksSwitcher}
-        editorBadge={editorAttachedBadge}
-        sandboxBadge={headerBadge}
-        title={resolvedTitle}
-        context={headerContext}
-        contextControl={headerContextControl}
-        status={status}
-        mode={surfaceMode}
-        subagentNav={subagentNav}
-        onClose={onClose}
-        onHistory={hideHistory ? undefined : onHistory}
-        historyOpen={hideHistory ? false : route.kind === 'sessions'}
-        onHistoryClose={onBack}
-        historyContent={(
-          <AiSessionBrowser
-            compact
-            sessions={sessions}
-            activeSessionKey={sessionLedgerKey}
-            loading={sessionsLoading}
-            error={sessionsError}
-            archivingId={archivingSessionId}
-            deletingId={deletingSessionId}
-            renamingId={renamingSessionId}
-            renameError={renameError}
-            canStartAgent={canStartAgent}
-            agentUnavailableReason={agentUnavailableReason ?? (terminalConnecting || terminalReconnecting ? t('agent.availability.terminalConnecting') : null)}
-            scopeLabel={historyScopeLabel}
-            onBack={() => onBack?.()}
-            onNew={() => onNewSession?.()}
-            onRefresh={() => onRefreshSessions?.()}
-            onOpen={(summary) => onOpenSession?.(summary)}
-            onArchive={(summary) => onArchiveSession?.(summary)}
-            onDelete={(summary) => onDeleteSession?.(summary)}
-            onRename={(summary, nextTitle) => onRenameSession?.(summary, nextTitle)}
-          />
-        )}
-        onNewSession={onNewSession && canStartAgent ? onNewSession : undefined}
-        onExportMarkdown={canExportMarkdown ? handleExportMarkdown : undefined}
-      />
+      <div
+        data-slot="ai-workspace-header-container"
+        className="@container/ai-workspace min-w-0 shrink-0"
+      >
+        <AiSessionHeader
+          leadingAction={headerLeadingAction}
+          hideModeIcon={hideHeaderModeIcon}
+          sessionActions={headerSessionActions}
+          extraActions={headerActions}
+          activeTasksSwitcher={activeTasksSwitcher}
+          editorBadge={editorAttachedBadge}
+          sandboxBadge={headerBadge}
+          title={resolvedTitle}
+          context={headerContext}
+          contextControl={headerContextControl}
+          status={status}
+          mode={surfaceMode}
+          subagentNav={subagentNav}
+          onClose={onClose}
+          onHistory={hideHistory ? undefined : onHistory}
+          historyOpen={hideHistory ? false : route.kind === 'sessions'}
+          onHistoryClose={onBack}
+          historyContent={(
+            <AiSessionBrowser
+              compact
+              sessions={sessions}
+              activeSessionKey={sessionLedgerKey}
+              loading={sessionsLoading}
+              error={sessionsError}
+              archivingId={archivingSessionId}
+              deletingId={deletingSessionId}
+              renamingId={renamingSessionId}
+              renameError={renameError}
+              canStartAgent={canStartAgent}
+              agentUnavailableReason={agentUnavailableReason ?? (terminalConnecting || terminalReconnecting ? t('agent.availability.terminalConnecting') : null)}
+              scopeLabel={historyScopeLabel}
+              onBack={() => onBack?.()}
+              onNew={() => onNewSession?.()}
+              onRefresh={() => onRefreshSessions?.()}
+              onOpen={(summary) => onOpenSession?.(summary)}
+              onArchive={(summary) => onArchiveSession?.(summary)}
+              onDelete={(summary) => onDeleteSession?.(summary)}
+              onRename={(summary, nextTitle) => onRenameSession?.(summary, nextTitle)}
+            />
+          )}
+          onNewSession={onNewSession && canStartAgent ? onNewSession : undefined}
+          onExportMarkdown={canExportMarkdown ? handleExportMarkdown : undefined}
+        />
+      </div>
 
       <div
         ref={firstSubmitTransition.bodyRef}
@@ -1281,7 +1286,10 @@ export function AiWorkspaceRoot({
       >
         <div
           data-slot="ai-workspace-content"
-          className="ai-workspace-content flex min-h-0 min-w-0 flex-1 flex-col"
+          className={cn(
+            'ai-workspace-content flex min-h-0 min-w-0 flex-1 flex-col',
+            hero && '@container/ai-workspace',
+          )}
           aria-busy={sessionLoading || undefined}
         >
           {sessionLoading ? (

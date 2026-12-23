@@ -313,7 +313,7 @@ export function AiSessionBrowser({
   }, [renameTarget, renamingId, sessions, submittedTitle]);
 
   return (
-    <div className="ai-session-browser flex size-full min-h-0 min-w-0 flex-col overflow-hidden" data-slot="ai-session-browser" data-compact={compact || undefined}>
+    <div className="ai-session-browser @container/ai-workspace flex size-full min-h-0 min-w-0 flex-col overflow-hidden" data-slot="ai-session-browser" data-compact={compact || undefined}>
       {!compact && (
         <AiRouteHeader
           title={t('ai.workspace.sessions.title')}

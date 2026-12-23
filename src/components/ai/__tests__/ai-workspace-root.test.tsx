@@ -2261,4 +2261,28 @@ describe('AiWorkspaceRoot conversation structure', () => {
       rafSpy.mockRestore();
     }
   });
+
+  it('scopes @container/ai-workspace to header, composer, and hero chrome so active transcripts stay outside container-query invalidation', () => {
+    const { container, rerender } = render(
+      <AiWorkspaceRoot view={null} scope="workbench" />,
+    );
+
+    const root = container.querySelector<HTMLElement>('[data-slot="ai-workspace-root"]')!;
+    const headerContainer = container.querySelector<HTMLElement>('[data-slot="ai-workspace-header-container"]')!;
+    const content = container.querySelector<HTMLElement>('[data-slot="ai-workspace-content"]')!;
+    const composerSeat = container.querySelector<HTMLElement>('[data-slot="ai-composer-seat"]')!;
+
+    expect(root).not.toHaveClass('@container/ai-workspace');
+    expect(headerContainer).toHaveClass('@container/ai-workspace');
+    expect(headerContainer.querySelector('[data-slot="ai-workspace-header"]')).not.toBeNull();
+    expect(composerSeat).toHaveClass('@container/ai-workspace');
+    expect(content).toHaveClass('@container/ai-workspace');
+
+    rerender(<AiWorkspaceRoot view={agentView()} scope="workbench" />);
+
+    expect(root).not.toHaveClass('@container/ai-workspace');
+    expect(headerContainer).toHaveClass('@container/ai-workspace');
+    expect(composerSeat).toHaveClass('@container/ai-workspace');
+    expect(content).not.toHaveClass('@container/ai-workspace');
+  });
 });
