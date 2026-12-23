@@ -1106,13 +1106,16 @@ mod tests {
             .any(|(k, v)| k == "test.key" && v == "\"keep\""));
 
         let fe = FrontendStorage::open(root.path()).unwrap();
-        fe.save_preferences(vec![("shellspan.focus.split".into(), "0.5".into())])
-            .unwrap();
+        fe.save_preferences(vec![(
+            "shellspan.agentWorkspace.split".into(),
+            "0.5".into(),
+        )])
+        .unwrap();
         let _ = fe.compact(&layout.frontend_state_db_path()).unwrap();
         let fe_prefs = fe.preferences().unwrap();
         assert_eq!(
             fe_prefs,
-            vec![("shellspan.focus.split".into(), "0.5".into())]
+            vec![("shellspan.agentWorkspace.split".into(), "0.5".into())]
         );
     }
 }

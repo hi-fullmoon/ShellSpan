@@ -13,9 +13,15 @@ use tauri::State;
 
 pub(crate) const DATABASE_NAME: &str = "frontend-state.db";
 const PREFERENCE_KEYS: &[&str] = &[
+    "shellspan.agentWorkspace.split",
+    "shellspan.agentWorkspace.sidebarOpen",
+    "shellspan.agentWorkspace.sidebarWidth",
+    "shellspan.agentWorkspace.fileExplorerWidth",
+    "shellspan.agentWorkspace.activeLane",
     "shellspan.focus.split",
     "shellspan.focus.sidebarOpen",
     "shellspan.focus.sidebarWidth",
+    "shellspan.focus.fileExplorerWidth",
     "shellspan.focus.activeLane",
     "shellspan.workbenchWorkspace.v1",
     "shellspan.workbenchWorkspace.v2",
@@ -438,10 +444,11 @@ mod tests {
         let store = FrontendStorage::open(directory.path()).unwrap();
         store
             .save_preferences(vec![
-                ("shellspan.focus.split".into(), "0.65".into()),
-                ("shellspan.focus.sidebarOpen".into(), "true".into()),
-                ("shellspan.focus.sidebarWidth".into(), "260".into()),
-                ("shellspan.focus.activeLane".into(), "project".into()),
+                ("shellspan.agentWorkspace.split".into(), "0.65".into()),
+                ("shellspan.agentWorkspace.sidebarOpen".into(), "true".into()),
+                ("shellspan.agentWorkspace.sidebarWidth".into(), "260".into()),
+                ("shellspan.agentWorkspace.activeLane".into(), "project".into()),
+                ("shellspan.focus.split".into(), "0.55".into()),
                 (
                     "shellspan.workbenchWorkspace.v2".into(),
                     r#"{"selectedRoot":"/repo/demo","projects":[{"path":"/repo/demo","pinned":true,"collapsed":false,"addedAt":1}],"hiddenAutoRoots":[],"viewMode":"grouped","sortBy":"recent"}"#.into(),
@@ -453,9 +460,13 @@ mod tests {
         drop(store);
         let reopened = FrontendStorage::open(directory.path()).unwrap();
         let prefs = reopened.preferences().unwrap();
-        assert!(prefs.contains(&("shellspan.focus.split".into(), "0.65".into())));
-        assert!(prefs.contains(&("shellspan.focus.sidebarOpen".into(), "true".into())));
-        assert!(prefs.contains(&("shellspan.focus.activeLane".into(), "project".into())));
+        assert!(prefs.contains(&("shellspan.agentWorkspace.split".into(), "0.65".into())));
+        assert!(prefs.contains(&("shellspan.agentWorkspace.sidebarOpen".into(), "true".into())));
+        assert!(prefs.contains(&(
+            "shellspan.agentWorkspace.activeLane".into(),
+            "project".into()
+        )));
+        assert!(prefs.contains(&("shellspan.focus.split".into(), "0.55".into())));
         assert!(prefs
             .iter()
             .any(|(k, v)| k == "shellspan.workbenchWorkspace.v2" && v.contains("/repo/demo")));
