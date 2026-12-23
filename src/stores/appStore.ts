@@ -32,7 +32,7 @@ const SHORTCUT_MIGRATION_ACTIONS: readonly ShortcutAction[] = [
   'findSftp', 'closeSftpTab', 'switchSftpTab', 'nextSftpTab', 'previousSftpTab',
   'terminalZoomPane', 'terminalEqualizePanes', 'terminalSwapPane',
   'terminalPreviousCommand', 'terminalNextCommand',
-  'openShortcuts', 'toggleFocusMode',
+  'openShortcuts', 'toggleAgentWorkspace', 'toggleAgentWorkspaceSidebar',
   'terminalClearScreen', 'terminalSendToAi',
   'terminalToggleBroadcast', 'terminalScrollToBottom',
   'sftpRefresh', 'sftpNewFolder', 'sftpToggleHiddenFiles',
@@ -47,7 +47,8 @@ export const DEFAULT_SHORTCUTS: ShortcutBindings = {
   openShortcuts: 'mod+/',
   openCommandPalette: 'mod+shift+p',
   toggleAiPanel: 'mod+shift+a',
-  toggleFocusMode: 'mod+shift+f',
+  toggleAgentWorkspace: 'mod+shift+f',
+  toggleAgentWorkspaceSidebar: 'mod+shift+b',
   newTerminalTab: 'mod+k',
   closeTerminalTab: 'mod+w',
   switchTerminalTab: 'mod+shift+o',
@@ -95,7 +96,7 @@ interface AppPreferences extends PetdexMessagePreferences {
   profileName: string;
   profileAvatar: string;
   startupUpdateCheck: boolean;
-  showFocusMode: boolean;
+  showAgentWorkspace: boolean;
   petdexEnabled: boolean;
   petdexCategories: PetdexCategories;
   startupSection: AppSection;
@@ -180,7 +181,7 @@ interface AppState extends AppPreferences {
   setProfileName: (name: string) => void;
   setProfileAvatar: (avatar: string) => void;
   setStartupUpdateCheck: (enabled: boolean) => void;
-  setShowFocusMode: (enabled: boolean) => void;
+  setShowAgentWorkspace: (enabled: boolean) => void;
   setPetdexEnabled: (enabled: boolean) => Promise<PetdexDiagnostic>;
   setPetdexCategory: (category: keyof PetdexCategories, enabled: boolean) => Promise<PetdexDiagnostic>;
   setStartupSection: (section: AppSection) => void;
@@ -240,7 +241,7 @@ type PersistedAppPreferences = Omit<
 const PREFERENCE_KEYS: readonly (keyof PersistedAppPreferences)[] = [
   'terminalTabTitleTemplate', 'terminalTabTitleOverrides',
   'terminalTabTitleCustom', 'terminalTabTitleCustomOverrides',
-  'theme', 'locale', 'profileName', 'profileAvatar', 'startupUpdateCheck', 'showFocusMode', 'startupSection',
+  'theme', 'locale', 'profileName', 'profileAvatar', 'startupUpdateCheck', 'showAgentWorkspace', 'startupSection',
   'terminalFontSize', 'terminalFontFamily', 'terminalCursorBlink',
   'terminalCustomFontFamily', 'terminalMacOptionIsMeta', 'terminalAltClickMovesCursor', 'terminalWebglRenderer', 'terminalOsc52Policy',
   'terminalCommandNotificationThresholdSec',
@@ -281,7 +282,7 @@ function getDefaultPreferences(): AppPreferences {
     profileName: '',
     profileAvatar: '',
     startupUpdateCheck: true,
-    showFocusMode: false,
+    showAgentWorkspace: false,
     petdexEnabled: false,
     ...DEFAULT_PETDEX_MESSAGE_PREFERENCES,
     petdexCategories: { ...DEFAULT_PETDEX_CATEGORIES },
@@ -335,14 +336,22 @@ function getDefaultPreferences(): AppPreferences {
 
 const defaults = getDefaultPreferences();
 
+const LEGACY_SHORTCUT_ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
+  toggleAgentWorkspace: 'toggleFocusMode',
+  toggleAgentWorkspaceSidebar: 'toggleFocusSidebar',
+};
+
 export function mergeShortcutBindings(value: unknown): ShortcutBindings {
   const stored = value && typeof value === 'object'
-    ? value as Partial<Record<ShortcutAction, unknown>>
+    ? value as Record<string, unknown>
     : {};
   const merged = Object.fromEntries(
     (Object.entries(DEFAULT_SHORTCUTS) as Array<[ShortcutAction, string]>).map(
       ([action, fallback]) => {
-        const candidate = stored[action];
+        const legacyKey = LEGACY_SHORTCUT_ACTION_KEYS[action];
+        const candidate = stored[action] !== undefined
+          ? stored[action]
+          : (legacyKey ? stored[legacyKey] : undefined);
         const usable = typeof candidate === 'string'
           && (candidate.length > 0 || SHORTCUT_MIGRATION_ACTIONS.includes(action));
         return [action, usable ? candidate : fallback];
@@ -350,7 +359,9 @@ export function mergeShortcutBindings(value: unknown): ShortcutBindings {
     ),
   ) as ShortcutBindings;
   for (const action of SHORTCUT_MIGRATION_ACTIONS) {
-    if (stored[action] === undefined && findShortcutConflict(merged, action, merged[action])) {
+    const legacyKey = LEGACY_SHORTCUT_ACTION_KEYS[action];
+    const hasStored = stored[action] !== undefined || (legacyKey !== undefined && stored[legacyKey] !== undefined);
+    if (!hasStored && findShortcutConflict(merged, action, merged[action])) {
       merged[action] = '';
     }
   }
@@ -407,7 +418,11 @@ function entriesToPreferences(entries: [string, string][]): Partial<AppPreferenc
     profileName: sanitizeProfileName(prefs.profileName),
     profileAvatar: sanitizeProfileAvatar(prefs.profileAvatar),
     startupUpdateCheck: (prefs.startupUpdateCheck as boolean) ?? defaults.startupUpdateCheck,
-    showFocusMode: typeof prefs.showFocusMode === 'boolean' ? prefs.showFocusMode : defaults.showFocusMode,
+    showAgentWorkspace: typeof prefs.showAgentWorkspace === 'boolean'
+      ? prefs.showAgentWorkspace
+      : typeof prefs.showFocusMode === 'boolean'
+        ? prefs.showFocusMode
+        : defaults.showAgentWorkspace,
     petdexEnabled: (prefs.petdexEnabled as boolean) ?? defaults.petdexEnabled,
     petdexCategories: normalizePetdexCategories(prefs.petdexCategories),
     ...normalizePetdexMessagePreferences(prefs),
@@ -665,7 +680,7 @@ export const useAppStore = create<AppState>()(
     setProfileName: (name) => set({ profileName: sanitizeProfileName(name) }),
     setProfileAvatar: (avatar) => set({ profileAvatar: sanitizeProfileAvatar(avatar) }),
     setStartupUpdateCheck: (startupUpdateCheck) => set({ startupUpdateCheck }),
-    setShowFocusMode: (showFocusMode) => set({ showFocusMode }),
+    setShowAgentWorkspace: (showAgentWorkspace) => set({ showAgentWorkspace }),
     setPetdexEnabled: (enabled) => updatePetdexConfiguration({ enabled }),
     setPetdexCategory: (category, enabled) => updatePetdexConfiguration({ categories: { [category]: enabled } }),
     setPetdexMessagePreference: (key, enabled) => updatePetdexConfiguration({ [key]: enabled }),
@@ -752,7 +767,7 @@ useAppStore.subscribe(
     profileName: state.profileName,
     profileAvatar: state.profileAvatar,
     startupUpdateCheck: state.startupUpdateCheck,
-    showFocusMode: state.showFocusMode,
+    showAgentWorkspace: state.showAgentWorkspace,
     startupSection: state.startupSection,
     terminalFontSize: state.terminalFontSize,
     terminalFontFamily: state.terminalFontFamily,

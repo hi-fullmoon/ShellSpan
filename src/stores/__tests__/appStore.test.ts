@@ -464,4 +464,17 @@ describe('appStore', () => {
 
     expect(useAppStore.getState().terminalTabPosition).toBe('left');
   });
+
+  it('migrates legacy showFocusMode and toggleFocus* shortcuts during hydration', async () => {
+    mocks.loadPreferences.mockResolvedValue([
+      ['showFocusMode', JSON.stringify(true)],
+      ['shortcuts', JSON.stringify({ toggleFocusMode: 'mod+alt+f', toggleFocusSidebar: 'mod+alt+b' })],
+    ]);
+
+    await useAppStore.getState().hydrateFromDb();
+
+    expect(useAppStore.getState().showAgentWorkspace).toBe(true);
+    expect(useAppStore.getState().shortcuts.toggleAgentWorkspace).toBe('mod+alt+f');
+    expect(useAppStore.getState().shortcuts.toggleAgentWorkspaceSidebar).toBe('mod+alt+b');
+  });
 });
