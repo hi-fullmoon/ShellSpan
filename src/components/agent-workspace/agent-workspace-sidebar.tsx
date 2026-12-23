@@ -74,6 +74,7 @@ import {
   InputGroupInput,
 } from '@/components/ui/input-group';
 import { ScrollArea, ScrollAreaContent } from '@/components/ui/scroll-area';
+import { useDismissOnSurfaceHide, useSurfaceVisible } from '@/components/ui/surface-visibility';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/empty-state';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -1343,6 +1344,8 @@ export function AgentWorkspaceSidebar({
   const [terminalKeyOrder, setTerminalKeyOrder] = useState<readonly string[]>([]);
   const [previewHandle] = useState<SidebarPreviewHandle>(() => PreviewCard.createHandle<SidebarNodePreviewPayload>());
   const previewActionsRef = useRef<PreviewCard.Root.Actions | null>(null);
+  const surfaceVisible = useSurfaceVisible();
+  const previewDismiss = useDismissOnSurfaceHide({ actionsRef: previewActionsRef });
   const closeNodePreview = (): void => {
     previewActionsRef.current?.close();
   };
@@ -2979,8 +2982,8 @@ export function AgentWorkspaceSidebar({
         </ScrollAreaContent>
       </ScrollArea>
 
-      <PreviewCard.Root handle={previewHandle} actionsRef={previewActionsRef}>
-        {({ payload }) => (
+      <PreviewCard.Root handle={previewHandle} {...previewDismiss}>
+        {({ payload }) => (surfaceVisible ? (
           <PreviewCard.Portal>
             <PreviewCard.Positioner
               side="right"
@@ -3025,7 +3028,7 @@ export function AgentWorkspaceSidebar({
               </PreviewCard.Popup>
             </PreviewCard.Positioner>
           </PreviewCard.Portal>
-        )}
+        ) : null)}
       </PreviewCard.Root>
 
       <ConfirmationDialog

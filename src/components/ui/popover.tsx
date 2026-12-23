@@ -1,9 +1,35 @@
 import * as React from "react"
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover"
 import { cn } from "@/lib/utils"
+import {
+  useDismissOnSurfaceHide,
+  useSurfaceVisible,
+} from "@/components/ui/surface-visibility"
 
-function Popover({ ...props }: PopoverPrimitive.Root.Props) {
-  return <PopoverPrimitive.Root data-slot="popover" {...props} />
+function Popover({
+  open,
+  defaultOpen,
+  onOpenChange,
+  onOpenChangeComplete,
+  actionsRef,
+  ...props
+}: PopoverPrimitive.Root.Props) {
+  const dismissProps = useDismissOnSurfaceHide({
+    open,
+    defaultOpen,
+    onOpenChange,
+    onOpenChangeComplete,
+    actionsRef,
+  })
+  return (
+    <PopoverPrimitive.Root
+      data-slot="popover"
+      open={open}
+      defaultOpen={defaultOpen}
+      {...dismissProps}
+      {...props}
+    />
+  )
 }
 
 function PopoverTrigger({ ...props }: PopoverPrimitive.Trigger.Props) {
@@ -28,6 +54,9 @@ function PopoverContent({
     "align" | "alignOffset" | "side" | "sideOffset" | "anchor"
     | "collisionBoundary" | "collisionPadding" | "positionMethod" | "collisionAvoidance"
   >) {
+  const visible = useSurfaceVisible()
+  if (!visible) return null
+
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Positioner

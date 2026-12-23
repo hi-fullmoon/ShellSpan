@@ -2,9 +2,66 @@ import * as React from "react"
 import { Select as SelectPrimitive } from "@base-ui/react/select"
 
 import { cn } from "@/lib/utils"
+import { useSurfaceVisible } from "@/components/ui/surface-visibility"
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from "lucide-react"
 
-const Select = SelectPrimitive.Root
+function Select<Value, Multiple extends boolean | undefined = false>({
+  open,
+  defaultOpen,
+  onOpenChange,
+  actionsRef,
+  ...props
+}: SelectPrimitive.Root.Props<Value, Multiple>) {
+  const visible = useSurfaceVisible()
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(Boolean(defaultOpen))
+  const [prevVisible, setPrevVisible] = React.useState(visible)
+  const hideActionsRef = React.useRef<SelectPrimitive.Root.Actions | null>(null)
+  const controlled = open !== undefined
+  const resolvedOpen = controlled ? open : uncontrolledOpen
+  const wasOpenRef = React.useRef(resolvedOpen)
+  const needsUnmountRef = React.useRef(false)
+
+  if (prevVisible !== visible) {
+    setPrevVisible(visible)
+    if (!visible) {
+      if (wasOpenRef.current) {
+        needsUnmountRef.current = true
+      }
+      if (!controlled && uncontrolledOpen) {
+        setUncontrolledOpen(false)
+      }
+    } else {
+      needsUnmountRef.current = false
+    }
+  }
+  wasOpenRef.current = resolvedOpen
+
+  const handleOpenChange: SelectPrimitive.Root.Props<Value, Multiple>["onOpenChange"] = (
+    nextOpen,
+    eventDetails,
+  ) => {
+    onOpenChange?.(nextOpen, eventDetails)
+    if (!eventDetails.isCanceled && !controlled) {
+      setUncontrolledOpen(nextOpen)
+    }
+  }
+
+  React.useLayoutEffect(() => {
+    if (!visible && needsUnmountRef.current) {
+      hideActionsRef.current?.unmount()
+      needsUnmountRef.current = false
+    }
+  }, [visible])
+
+  return (
+    <SelectPrimitive.Root
+      open={visible ? resolvedOpen : false}
+      onOpenChange={handleOpenChange}
+      actionsRef={visible ? actionsRef : hideActionsRef}
+      {...props}
+    />
+  )
+}
 
 function SelectGroup({ className, ...props }: SelectPrimitive.Group.Props) {
   return (
@@ -72,6 +129,9 @@ function SelectContent({
     SelectPrimitive.Positioner.Props,
     "align" | "alignOffset" | "side" | "sideOffset" | "alignItemWithTrigger"
   >) {
+  const visible = useSurfaceVisible()
+  if (!visible) return null
+
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Positioner

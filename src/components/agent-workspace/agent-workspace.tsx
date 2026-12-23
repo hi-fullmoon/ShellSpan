@@ -11,6 +11,7 @@ import '@/components/ai/styles/styles.css';
 import { RESIZABLE_HANDLE_CLASS_NAME } from '@/components/ui/resizable';
 import { Skeleton } from '@/components/ui/skeleton';
 import { splitPaneDividerClassName } from '@/components/ui/split-pane';
+import { SurfaceVisibilityProvider } from '@/components/ui/surface-visibility';
 import { cn } from '@/lib/utils';
 
 let aiWorkspaceControllerPromise: Promise<{ default: typeof import('@/components/ai/workspace/ai-workspace-controller').AiWorkspaceController }> | null = null;
@@ -98,13 +99,15 @@ export function AgentWorkspaceAgent({
             activeLane !== 'project' && 'hidden',
           )}
         >
-          <AiWorkspaceController
-            scope="workbench"
-            agentWorkspaceMode
-            active={enabled && activeLane === 'project'}
-            onSidebarBridge={onProjectBridge}
-            onChangesBridge={onProjectChangesBridge}
-          />
+          <SurfaceVisibilityProvider visible={activeLane === 'project'}>
+            <AiWorkspaceController
+              scope="workbench"
+              agentWorkspaceMode
+              active={enabled && activeLane === 'project'}
+              onSidebarBridge={onProjectBridge}
+              onChangesBridge={onProjectChangesBridge}
+            />
+          </SurfaceVisibilityProvider>
         </div>
         <div
           data-slot="agent-workspace-lane-terminal"
@@ -116,13 +119,15 @@ export function AgentWorkspaceAgent({
             activeLane !== 'terminal' && 'hidden',
           )}
         >
-          <AiWorkspaceController
-            scope="terminal"
-            agentWorkspaceMode
-            active={enabled && activeLane === 'terminal'}
-            onSidebarBridge={onTerminalBridge}
-            onChangesBridge={onTerminalChangesBridge}
-          />
+          <SurfaceVisibilityProvider visible={activeLane === 'terminal'}>
+            <AiWorkspaceController
+              scope="terminal"
+              agentWorkspaceMode
+              active={enabled && activeLane === 'terminal'}
+              onSidebarBridge={onTerminalBridge}
+              onChangesBridge={onTerminalChangesBridge}
+            />
+          </SurfaceVisibilityProvider>
         </div>
       </Suspense>
     </div>

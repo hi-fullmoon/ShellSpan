@@ -13,6 +13,7 @@ import {
   menuPopupClassName,
 } from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
+import { useSurfaceVisible } from "@/components/ui/surface-visibility"
 
 function ContextMenu({ ...props }: ContextMenuPrimitive.Root.Props) {
   return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />
@@ -26,6 +27,9 @@ function ContextMenuContent({
   className,
   ...props
 }: ContextMenuPrimitive.Popup.Props) {
+  const visible = useSurfaceVisible()
+  if (!visible) return null
+
   return (
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Positioner className="isolate z-50 outline-none">

@@ -179,7 +179,7 @@ export function AiActiveTasksSwitcher({
       </Tooltip>
       <PopoverContent
         align="end"
-        sideOffset={8}
+        sideOffset={7}
         className="ai-active-tasks-popover w-80 max-w-[calc(100vw-1rem)] max-h-[min(22rem,var(--available-height))] gap-1 overflow-hidden p-1.5"
       >
         <PopoverHeader className="flex shrink-0 flex-row items-center justify-between gap-2 px-2 py-1">

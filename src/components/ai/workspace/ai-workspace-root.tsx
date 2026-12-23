@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { ShellSpanGlyph } from '@/components/brand/shellspan-mark';
 import { Spinner } from '@/components/ui/spinner';
 import { StableContent } from '@/components/ui/stable-content';
+import { SurfaceVisibilityProvider } from '@/components/ui/surface-visibility';
 
 import { useI18n } from '@/hooks/useI18n';
 import { useAppStore } from '@/stores/appStore';
@@ -1226,6 +1227,7 @@ export function AiWorkspaceRoot({
           onClose={onClose}
         />
       ) : null}
+      <SurfaceVisibilityProvider visible={route.kind !== 'artifactDetails'}>
       <Activity mode={route.kind === 'artifactDetails' ? 'hidden' : 'visible'}>
       <AiSessionHeader
         leadingAction={headerLeadingAction}
@@ -1629,6 +1631,7 @@ export function AiWorkspaceRoot({
         />
       </div>
       </Activity>
+      </SurfaceVisibilityProvider>
     </section>
   );
 }

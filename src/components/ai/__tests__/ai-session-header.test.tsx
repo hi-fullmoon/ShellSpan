@@ -1,8 +1,11 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { AiPanelShell } from '@/components/ai/ai-panel';
 import { AiSessionHeader } from '@/components/ai/workspace/ai-session-header';
+import { SectionNav } from '@/components/titlebar/section-nav';
 import { AiSubagentCatalog } from '@/components/ai/workspace/ai-subagent-catalog';
 import { AiRouteHeader } from '@/components/ai/workspace/ai-route-header';
 import { AiSessionBrowser } from '@/components/ai/workspace/ai-session-browser';
@@ -385,5 +388,59 @@ describe('AiSessionHeader', () => {
 
     expect(container.querySelector('.ai-session-mode-icon')).toBeNull();
     expect(screen.getByRole('heading', { name: 'Todo API' })).toBeVisible();
+  });
+
+  it('immediately unmounts and closes the history popover when switching top tabs from AiPanelShell', async () => {
+    useAppStore.setState({ locale: 'en-US', activeSection: 'workbench' });
+    const user = userEvent.setup();
+
+    function Host() {
+      const activeSection = useAppStore((state) => state.activeSection);
+      const [historyOpen, setHistoryOpen] = useState(false);
+
+      return (
+        <div>
+          <SectionNav />
+          <AiPanelShell
+            open
+            visible={activeSection === 'workbench'}
+            panelTitle="Workbench Assistant"
+            scope="workbench"
+            onOpenChange={vi.fn()}
+          >
+            <AiSessionHeader
+              title="Capabilities"
+              context="Ask · Workbench"
+              status="idle"
+              historyOpen={historyOpen}
+              onHistory={() => setHistoryOpen(true)}
+              onHistoryClose={() => setHistoryOpen(false)}
+              historyContent={<div>Session history list</div>}
+            />
+          </AiPanelShell>
+        </div>
+      );
+    }
+
+    render(<Host />);
+
+    await user.click(screen.getByRole('button', { name: 'Conversation history' }));
+    expect(await screen.findByText('Session history list')).toBeInTheDocument();
+
+    const terminalTab = screen.getByRole('button', { name: 'Terminal' });
+    fireEvent.pointerDown(terminalTab, { pointerId: 1, pointerType: 'mouse', button: 0 });
+
+    expect(useAppStore.getState().activeSection).toBe('terminal');
+    expect(screen.queryByText('Session history list')).not.toBeInTheDocument();
+    expect(document.querySelector('.ai-session-history-popover')).toBeNull();
+
+    // Returning to Workbench keeps the popover closed and lets the user reopen it cleanly.
+    act(() => {
+      useAppStore.setState({ activeSection: 'workbench' });
+    });
+    expect(screen.queryByText('Session history list')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Conversation history' }));
+    expect(await screen.findByText('Session history list')).toBeInTheDocument();
   });
 });

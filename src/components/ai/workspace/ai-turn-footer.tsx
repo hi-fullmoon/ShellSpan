@@ -6,6 +6,7 @@ import { MessageActions } from '@/components/ai/chat-primitives';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
+import { useDismissOnSurfaceHide, useSurfaceVisible } from '@/components/ui/surface-visibility';
 import { useI18n } from '@/hooks/useI18n';
 import type { AiConversationNodeOf } from '@/lib/ai/conversation-node';
 import type { LocaleKey } from '@/locales';
@@ -53,30 +54,35 @@ function StatPopover({
   readonly total?: string;
   readonly children: ReactNode;
 }) {
+  const visible = useSurfaceVisible();
+  const dismissProps = useDismissOnSurfaceHide({});
+
   return (
-    <Popover.Root>
+    <Popover.Root {...dismissProps}>
       <Popover.Trigger render={<Button type="button" variant="plain" size="sm" className="ai-turn-stat-trigger h-6 px-[5px]" />}>
         {icon}
         <span>{label}</span>
       </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Positioner side="top" align="start" sideOffset={8} collisionPadding={8} className="z-50">
-          <Popover.Popup
-            className="ai-turn-stat-panel max-h-[var(--available-height)] w-[300px] max-w-[calc(100vw-16px)] overflow-auto px-[15px] py-3"
-            initialFocus={false}
-          >
-            <div className="ai-turn-stat-heading mb-2.5 flex items-center justify-between gap-3">
-              <Popover.Title className="m-0 flex items-center gap-1">
-                {icon}
-                <span>{title}</span>
-              </Popover.Title>
-              {total && <strong className="translate-y-px whitespace-nowrap">{total}</strong>}
-            </div>
-            <Separator className="-mx-1 w-[calc(100%+8px)]" />
-            {children}
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
+      {visible && (
+        <Popover.Portal>
+          <Popover.Positioner side="top" align="start" sideOffset={8} collisionPadding={8} className="z-50">
+            <Popover.Popup
+              className="ai-turn-stat-panel max-h-[var(--available-height)] w-[300px] max-w-[calc(100vw-16px)] overflow-auto px-[15px] py-3"
+              initialFocus={false}
+            >
+              <div className="ai-turn-stat-heading mb-2.5 flex items-center justify-between gap-3">
+                <Popover.Title className="m-0 flex items-center gap-1">
+                  {icon}
+                  <span>{title}</span>
+                </Popover.Title>
+                {total && <strong className="translate-y-px whitespace-nowrap">{total}</strong>}
+              </div>
+              <Separator className="-mx-1 w-[calc(100%+8px)]" />
+              {children}
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      )}
     </Popover.Root>
   );
 }

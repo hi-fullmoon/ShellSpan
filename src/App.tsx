@@ -8,6 +8,7 @@ import { useDisableContextMenu } from '@/hooks/useDisableContextMenu';
 import { Spinner } from '@/components/ui/empty-state';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { SurfaceVisibilityProvider } from '@/components/ui/surface-visibility';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import type { AppSection } from '@/types';
 
@@ -139,11 +140,13 @@ const AppSections: React.FC<AppSectionsProps> = ({
             activeSection !== 'workbench' && 'hidden',
           )}
         >
-          <Workbench
-            onCheckForUpdates={onCheckForUpdates}
-            onOpenAbout={onOpenAbout}
-            onRequestExit={onRequestExit}
-          />
+          <SurfaceVisibilityProvider visible={activeSection === 'workbench'}>
+            <Workbench
+              onCheckForUpdates={onCheckForUpdates}
+              onOpenAbout={onOpenAbout}
+              onRequestExit={onRequestExit}
+            />
+          </SurfaceVisibilityProvider>
         </div>
       )}
       {mountedSections.has('terminal') && (
@@ -153,7 +156,9 @@ const AppSections: React.FC<AppSectionsProps> = ({
             activeSection !== 'terminal' && 'hidden',
           )}
         >
-          <Terminal />
+          <SurfaceVisibilityProvider visible={activeSection === 'terminal'}>
+            <Terminal />
+          </SurfaceVisibilityProvider>
         </div>
       )}
       {mountedSections.has('sftp') && (
@@ -163,7 +168,9 @@ const AppSections: React.FC<AppSectionsProps> = ({
             activeSection !== 'sftp' && 'hidden',
           )}
         >
-          <Sftp />
+          <SurfaceVisibilityProvider visible={activeSection === 'sftp'}>
+            <Sftp />
+          </SurfaceVisibilityProvider>
         </div>
       )}
     </Suspense>

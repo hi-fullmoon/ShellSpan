@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
+import { SurfaceVisibilityProvider } from '@/components/ui/surface-visibility';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { useI18n } from '@/hooks/useI18n';
@@ -432,7 +433,9 @@ export const AiPanelShell: React.FC<AiPanelShellProps> = ({
         className="flex min-h-0 w-full min-w-0 flex-1 flex-col"
         style={lockedContentWidth !== undefined ? { width: lockedContentWidth } : undefined}
       >
-        {children}
+        <SurfaceVisibilityProvider visible={panelVisible}>
+          {children}
+        </SurfaceVisibilityProvider>
       </div>
     </aside>
   );

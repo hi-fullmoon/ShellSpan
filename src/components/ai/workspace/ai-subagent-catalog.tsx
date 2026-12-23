@@ -126,7 +126,7 @@ export function AiSubagentCatalog({
         )}
         <ChevronDownIcon data-icon="inline-end" aria-hidden="true" />
       </PopoverTrigger>
-      <PopoverContent align="end" sideOffset={8} className="ai-subagent-popover w-80 max-w-[calc(100vw-1rem)] max-h-[min(22rem,var(--available-height))] gap-1 overflow-hidden p-1.5">
+      <PopoverContent align="end" sideOffset={7} className="ai-subagent-popover w-80 max-w-[calc(100vw-1rem)] max-h-[min(22rem,var(--available-height))] gap-1 overflow-hidden p-1.5">
         <PopoverHeader className="flex shrink-0 flex-row items-center justify-between gap-2 px-2 py-1">
           <PopoverTitle className="text-xs font-medium text-muted-foreground">
             {t('ai.workspace.subagents.switcherTitle')}

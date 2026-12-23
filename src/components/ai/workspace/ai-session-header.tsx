@@ -217,7 +217,7 @@ export function AiSessionHeader({
             <PopoverContent
               side="bottom"
               align="end"
-              sideOffset={8}
+              sideOffset={7}
               className="ai-session-history-popover"
             >
               <PopoverTitle className="sr-only">{t('ai.workspace.sessions.title')}</PopoverTitle>

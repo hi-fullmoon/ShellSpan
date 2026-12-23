@@ -1,7 +1,9 @@
+import * as React from "react"
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox"
 import { CheckIcon, ChevronDownIcon, XIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { useSurfaceVisible } from "@/components/ui/surface-visibility"
 import {
   InputGroup,
   InputGroupAddon,
@@ -9,7 +11,63 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group"
 
-const Combobox = ComboboxPrimitive.Root
+function Combobox<Value, Multiple extends boolean | undefined = false>({
+  open,
+  defaultOpen,
+  onOpenChange,
+  actionsRef,
+  ...props
+}: ComboboxPrimitive.Root.Props<Value, Multiple>) {
+  const visible = useSurfaceVisible()
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(Boolean(defaultOpen))
+  const [prevVisible, setPrevVisible] = React.useState(visible)
+  const hideActionsRef = React.useRef<ComboboxPrimitive.Root.Actions | null>(null)
+  const controlled = open !== undefined
+  const resolvedOpen = controlled ? open : uncontrolledOpen
+  const wasOpenRef = React.useRef(resolvedOpen)
+  const needsUnmountRef = React.useRef(false)
+
+  if (prevVisible !== visible) {
+    setPrevVisible(visible)
+    if (!visible) {
+      if (wasOpenRef.current) {
+        needsUnmountRef.current = true
+      }
+      if (!controlled && uncontrolledOpen) {
+        setUncontrolledOpen(false)
+      }
+    } else {
+      needsUnmountRef.current = false
+    }
+  }
+  wasOpenRef.current = resolvedOpen
+
+  const handleOpenChange: ComboboxPrimitive.Root.Props<Value, Multiple>["onOpenChange"] = (
+    nextOpen,
+    eventDetails,
+  ) => {
+    onOpenChange?.(nextOpen, eventDetails)
+    if (!eventDetails.isCanceled && !controlled) {
+      setUncontrolledOpen(nextOpen)
+    }
+  }
+
+  React.useLayoutEffect(() => {
+    if (!visible && needsUnmountRef.current) {
+      hideActionsRef.current?.unmount()
+      needsUnmountRef.current = false
+    }
+  }, [visible])
+
+  return (
+    <ComboboxPrimitive.Root
+      open={visible ? resolvedOpen : false}
+      onOpenChange={handleOpenChange}
+      actionsRef={visible ? actionsRef : hideActionsRef}
+      {...props}
+    />
+  )
+}
 
 function ComboboxTrigger({
   className,
@@ -89,6 +147,9 @@ function ComboboxContent({
     ComboboxPrimitive.Positioner.Props,
     "side" | "align" | "sideOffset" | "alignOffset" | "anchor"
   >) {
+  const visible = useSurfaceVisible()
+  if (!visible) return null
+
   return (
     <ComboboxPrimitive.Portal>
       <ComboboxPrimitive.Positioner

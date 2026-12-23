@@ -6,6 +6,7 @@ import { useAgentWorkspaceStore, type AgentWorkspaceCompanionFileTab } from '@/s
 import { useAppStore } from '@/stores/appStore';
 import { useWorkbenchWorkspaceStore } from '@/stores/workbenchWorkspaceStore';
 import { cn } from '@/lib/utils';
+import { SurfaceVisibilityProvider } from '@/components/ui/surface-visibility';
 import { AgentWorkspaceAgent, AgentWorkspaceDivider, AgentWorkspaceSidebarDivider } from './agent-workspace';
 import { AgentWorkspaceChangesPanel, type AiAgentWorkspaceChangesBridge } from './agent-workspace-changes-panel';
 import { AgentWorkspaceNewTabPanel } from './agent-workspace-new-tab-panel';
@@ -262,10 +263,12 @@ export function AgentWorkspaceLayout({ children }: { children: ReactNode }): Rea
               )}
             >
               <div className="agent-workspace-sidebar-inner h-full min-h-0">
-                <AgentWorkspaceSidebar
-                  projectBridge={projectBridge}
-                  terminalBridge={terminalBridge}
-                />
+                <SurfaceVisibilityProvider visible={!sidebarHidden && sidebarPhase !== 'closing'}>
+                  <AgentWorkspaceSidebar
+                    projectBridge={projectBridge}
+                    terminalBridge={terminalBridge}
+                  />
+                </SurfaceVisibilityProvider>
               </div>
             </div>
             <div
@@ -298,12 +301,14 @@ export function AgentWorkspaceLayout({ children }: { children: ReactNode }): Rea
               (!enabled || isRightMaximized) && 'hidden',
             )}
           >
-            <AgentWorkspaceAgent
-              onProjectBridge={handleProjectBridge}
-              onTerminalBridge={handleTerminalBridge}
-              onProjectChangesBridge={handleProjectChangesBridge}
-              onTerminalChangesBridge={handleTerminalChangesBridge}
-            />
+            <SurfaceVisibilityProvider visible={enabled && !isRightMaximized}>
+              <AgentWorkspaceAgent
+                onProjectBridge={handleProjectBridge}
+                onTerminalBridge={handleTerminalBridge}
+                onProjectChangesBridge={handleProjectChangesBridge}
+                onTerminalChangesBridge={handleTerminalChangesBridge}
+              />
+            </SurfaceVisibilityProvider>
           </div>
           <div
             data-slot="agent-workspace-gutter"
@@ -331,52 +336,56 @@ export function AgentWorkspaceLayout({ children }: { children: ReactNode }): Rea
               data-slot="agent-workspace-terminal-inner"
               className="agent-workspace-terminal-inner flex min-h-0 min-w-0 flex-1 flex-col"
             >
-              <AgentWorkspaceTerminalHeader changesSummary={activeChangesBridge?.changes.all ?? null} />
-              <div
-                data-slot="agent-workspace-right-surface"
-                className={cn(
-                  'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
-                  enabled && 'bg-card',
-                )}
-              >
-                {showingChangesTab && (
-                  <AgentWorkspaceChangesPanel
-                    bridge={activeChangesBridge}
-                    workspaceRoot={workspaceRoot}
-                    canPreviewFiles={!isRemoteBridgeTarget}
-                  />
-                )}
-                {showingLauncherTab && (
-                  <AgentWorkspaceNewTabPanel
-                    changesSummary={activeChangesBridge?.changes.all ?? null}
-                    workspaceRoot={workspaceRoot}
-                    canPreviewFiles={!isRemoteBridgeTarget}
-                    listFileReferences={activeChangesBridge?.listFileReferences}
-                    projectBridge={projectBridge}
-                    terminalBridge={terminalBridge}
-                  />
-                )}
-                {activeFileTab && (
-                  <Suspense fallback={null}>
-                    <AgentWorkspaceFilePreviewPanel
-                      path={activeFileTab.path}
-                      title={activeFileTab.title}
-                      workspaceRoot={workspaceRoot}
-                      changesSummary={activeChangesBridge?.changes.all ?? null}
-                    />
-                  </Suspense>
-                )}
+              <SurfaceVisibilityProvider visible={!terminalHidden && terminalPhase !== 'closing'}>
+                <AgentWorkspaceTerminalHeader changesSummary={activeChangesBridge?.changes.all ?? null} />
                 <div
-                  data-slot="agent-workspace-terminal-content"
-                  aria-hidden={hidingTerminalContent || undefined}
+                  data-slot="agent-workspace-right-surface"
                   className={cn(
-                    'flex min-h-0 min-w-0 flex-1 overflow-hidden',
-                    hidingTerminalContent && 'hidden',
+                    'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+                    enabled && 'bg-card',
                   )}
                 >
-                  {children}
+                  {showingChangesTab && (
+                    <AgentWorkspaceChangesPanel
+                      bridge={activeChangesBridge}
+                      workspaceRoot={workspaceRoot}
+                      canPreviewFiles={!isRemoteBridgeTarget}
+                    />
+                  )}
+                  {showingLauncherTab && (
+                    <AgentWorkspaceNewTabPanel
+                      changesSummary={activeChangesBridge?.changes.all ?? null}
+                      workspaceRoot={workspaceRoot}
+                      canPreviewFiles={!isRemoteBridgeTarget}
+                      listFileReferences={activeChangesBridge?.listFileReferences}
+                      projectBridge={projectBridge}
+                      terminalBridge={terminalBridge}
+                    />
+                  )}
+                  {activeFileTab && (
+                    <Suspense fallback={null}>
+                      <AgentWorkspaceFilePreviewPanel
+                        path={activeFileTab.path}
+                        title={activeFileTab.title}
+                        workspaceRoot={workspaceRoot}
+                        changesSummary={activeChangesBridge?.changes.all ?? null}
+                      />
+                    </Suspense>
+                  )}
+                  <div
+                    data-slot="agent-workspace-terminal-content"
+                    aria-hidden={hidingTerminalContent || undefined}
+                    className={cn(
+                      'flex min-h-0 min-w-0 flex-1 overflow-hidden',
+                      hidingTerminalContent && 'hidden',
+                    )}
+                  >
+                    <SurfaceVisibilityProvider visible={!hidingTerminalContent}>
+                      {children}
+                    </SurfaceVisibilityProvider>
+                  </div>
                 </div>
-              </div>
+              </SurfaceVisibilityProvider>
             </div>
           </div>
         </div>

@@ -3,6 +3,10 @@
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 
 import { cn } from "@/lib/utils"
+import {
+  useDismissOnSurfaceHide,
+  useSurfaceVisible,
+} from "@/components/ui/surface-visibility"
 
 function TooltipProvider({
   delay = 600,
@@ -17,8 +21,30 @@ function TooltipProvider({
   )
 }
 
-function Tooltip({ ...props }: TooltipPrimitive.Root.Props) {
-  return <TooltipPrimitive.Root data-slot="tooltip" {...props} />
+function Tooltip({
+  open,
+  defaultOpen,
+  onOpenChange,
+  onOpenChangeComplete,
+  actionsRef,
+  ...props
+}: TooltipPrimitive.Root.Props) {
+  const dismissProps = useDismissOnSurfaceHide({
+    open,
+    defaultOpen,
+    onOpenChange,
+    onOpenChangeComplete,
+    actionsRef,
+  })
+  return (
+    <TooltipPrimitive.Root
+      data-slot="tooltip"
+      open={open}
+      defaultOpen={defaultOpen}
+      {...dismissProps}
+      {...props}
+    />
+  )
 }
 
 function TooltipTrigger({ ...props }: TooltipPrimitive.Trigger.Props) {
@@ -39,6 +65,9 @@ function TooltipContent({
     TooltipPrimitive.Positioner.Props,
     "align" | "alignOffset" | "side" | "sideOffset" | "anchor"
   >) {
+  const visible = useSurfaceVisible()
+  if (!visible) return null
+
   return (
     <TooltipPrimitive.Portal>
       <TooltipPrimitive.Positioner
