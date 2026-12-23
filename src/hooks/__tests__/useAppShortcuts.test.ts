@@ -4,7 +4,7 @@ import { useAppShortcuts } from '../useAppShortcuts';
 import { DEFAULT_SHORTCUTS, useAppStore } from '@/stores/appStore';
 import { useTerminalStore } from '@/stores/terminalStore';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
-import { useFocusStore } from '@/stores/focusStore';
+import { useAgentWorkspaceStore } from '@/stores/agentWorkspaceStore';
 
 describe('useAppShortcuts', () => {
   beforeEach(() => {
@@ -155,20 +155,36 @@ describe('useAppShortcuts', () => {
     expect(useAppStore.getState().activeSettingsSection).toBe('shortcuts');
   });
 
-  it('toggles Focus Mode with mod+shift+f only when showFocusMode is enabled', () => {
-    useFocusStore.setState({ enabled: false });
-    useAppStore.setState({ showFocusMode: false, activeSection: 'terminal' });
+  it('toggles Focus Mode with mod+shift+f only when showAgentWorkspace is enabled', () => {
+    useAgentWorkspaceStore.setState({ enabled: false });
+    useAppStore.setState({ showAgentWorkspace: false, activeSection: 'terminal' });
     renderHook(() => useAppShortcuts());
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, shiftKey: true, bubbles: true }));
-    expect(useFocusStore.getState().enabled).toBe(false);
+    expect(useAgentWorkspaceStore.getState().enabled).toBe(false);
 
-    useAppStore.setState({ showFocusMode: true });
+    useAppStore.setState({ showAgentWorkspace: true });
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, shiftKey: true, bubbles: true }));
-    expect(useFocusStore.getState().enabled).toBe(true);
+    expect(useAgentWorkspaceStore.getState().enabled).toBe(true);
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, shiftKey: true, bubbles: true }));
-    expect(useFocusStore.getState().enabled).toBe(false);
+    expect(useAgentWorkspaceStore.getState().enabled).toBe(false);
+  });
+
+  it('toggles Focus project sidebar with mod+shift+b only while Focus Mode is active', () => {
+    useAgentWorkspaceStore.setState({ enabled: false, sidebarOpen: true });
+    useAppStore.setState({ showAgentWorkspace: true, activeSection: 'terminal' });
+    renderHook(() => useAppShortcuts());
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, shiftKey: true, bubbles: true }));
+    expect(useAgentWorkspaceStore.getState().sidebarOpen).toBe(true);
+
+    useAgentWorkspaceStore.setState({ enabled: true, sidebarOpen: true });
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, shiftKey: true, bubbles: true }));
+    expect(useAgentWorkspaceStore.getState().sidebarOpen).toBe(false);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, shiftKey: true, bubbles: true }));
+    expect(useAgentWorkspaceStore.getState().sidebarOpen).toBe(true);
   });
 
   it('dispatches new terminal actions while terminal is active', () => {
@@ -228,14 +244,14 @@ describe('useAppShortcuts', () => {
   });
 
   it('aligns Focus Mode shortcuts with companion tabs (file find, close tab, switcher, cycle tabs, toggle pane)', () => {
-    useAppStore.setState({ activeSection: 'terminal', showFocusMode: true });
+    useAppStore.setState({ activeSection: 'terminal', showAgentWorkspace: true });
     useTerminalStore.setState({
       sessions: [
         { sessionId: 's1', title: 'One', host: '10.0.0.1', port: 22, username: 'root', status: 'connected' },
       ],
       activeSessionId: 's1',
     });
-    useFocusStore.setState({
+    useAgentWorkspaceStore.setState({
       enabled: true,
       hasOpened: true,
       activeLane: 'project',
@@ -269,7 +285,7 @@ describe('useAppShortcuts', () => {
       document.dispatchEvent(findEvent);
       expect(findEvent.defaultPrevented).toBe(false);
       expect(findTerminal).not.toHaveBeenCalled();
-      expect(useFocusStore.getState().rightPaneTab).toBe('file');
+      expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('file');
 
       // Terminal-only shortcuts are suppressed while a non-terminal companion tab is active.
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, shiftKey: true, bubbles: true }));
@@ -279,31 +295,31 @@ describe('useAppShortcuts', () => {
 
       // Mod+Shift+] cycles through companion + terminal tabs in header order.
       document.dispatchEvent(new KeyboardEvent('keydown', { key: ']', ctrlKey: true, shiftKey: true, bubbles: true }));
-      expect(useFocusStore.getState().rightPaneTab).toBe('terminal');
+      expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('terminal');
       expect(useTerminalStore.getState().activeSessionId).toBe('s1');
 
       document.dispatchEvent(new KeyboardEvent('keydown', { key: '[', ctrlKey: true, shiftKey: true, bubbles: true }));
-      expect(useFocusStore.getState().rightPaneTab).toBe('file');
-      expect(useFocusStore.getState().activeCompanionTabId).toBe('file:/repo/a.ts');
+      expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('file');
+      expect(useAgentWorkspaceStore.getState().activeCompanionTabId).toBe('file:/repo/a.ts');
 
       // Mod+W closes the active file companion tab rather than the hidden terminal.
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true }));
       expect(closeTerminal).not.toHaveBeenCalled();
-      expect(useFocusStore.getState().companionTabs.map((tab) => tab.id)).toEqual(['changes']);
+      expect(useAgentWorkspaceStore.getState().companionTabs.map((tab) => tab.id)).toEqual(['changes']);
 
       // Mod+Shift+A collapses and restores the right pane while preserving the Changes tab.
-      useFocusStore.getState().activateCompanionTab('changes');
+      useAgentWorkspaceStore.getState().activateCompanionTab('changes');
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, shiftKey: true, bubbles: true }));
-      expect(useFocusStore.getState().terminalOpen).toBe(false);
+      expect(useAgentWorkspaceStore.getState().terminalOpen).toBe(false);
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, shiftKey: true, bubbles: true }));
-      expect(useFocusStore.getState().terminalOpen).toBe(true);
-      expect(useFocusStore.getState().rightPaneTab).toBe('changes');
+      expect(useAgentWorkspaceStore.getState().terminalOpen).toBe(true);
+      expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('changes');
 
       // Mod+Shift+O does not clobber Changes tab when no terminal sessions exist.
       useTerminalStore.setState({ sessions: [], activeSessionId: null });
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'o', ctrlKey: true, shiftKey: true, bubbles: true }));
       expect(switchTerminal).not.toHaveBeenCalled();
-      expect(useFocusStore.getState().rightPaneTab).toBe('changes');
+      expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('changes');
     } finally {
       document.removeEventListener('shellspan:find-terminal', findTerminal);
       document.removeEventListener('shellspan:close-terminal-tab', closeTerminal);

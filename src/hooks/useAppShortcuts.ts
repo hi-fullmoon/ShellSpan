@@ -10,13 +10,13 @@ import { useTerminalStore } from '@/stores/terminalStore';
 import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { useAiPanelStore } from '@/stores/aiPanelStore';
 import {
-  FOCUS_CHANGES_TAB_ID,
-  FOCUS_LAUNCHER_TAB_ID,
-  focusTerminalTabKey,
-  isFocusTerminalVisible,
+  AGENT_WORKSPACE_CHANGES_TAB_ID,
+  AGENT_WORKSPACE_LAUNCHER_TAB_ID,
+  agentWorkspaceTerminalTabKey,
+  isAgentWorkspaceTerminalVisible,
   resolveOrderedRightPaneKeys,
-  useFocusStore,
-} from '@/stores/focusStore';
+  useAgentWorkspaceStore,
+} from '@/stores/agentWorkspaceStore';
 import { useSftpStore } from '@/stores/sftpStore';
 
 // The leader binding and its sub-keys live in the terminal input layer
@@ -56,7 +56,7 @@ export function useAppShortcuts(): void {
         return;
       }
 
-      const focus = useFocusStore.getState();
+      const focus = useAgentWorkspaceStore.getState();
       if (action === 'findTerminal' && focus.enabled && focus.terminalOpen && focus.rightPaneTab === 'file') {
         return;
       }
@@ -66,15 +66,15 @@ export function useAppShortcuts(): void {
 
       switch (action) {
         case 'openWorkbench':
-          useFocusStore.getState().leave();
+          useAgentWorkspaceStore.getState().leave();
           setActiveSection('workbench');
           break;
         case 'openTerminal':
-          useFocusStore.getState().leave();
+          useAgentWorkspaceStore.getState().leave();
           setActiveSection('terminal');
           break;
         case 'openSftp':
-          useFocusStore.getState().leave();
+          useAgentWorkspaceStore.getState().leave();
           setActiveSection('sftp');
           break;
         case 'openSettings':
@@ -91,7 +91,7 @@ export function useAppShortcuts(): void {
             const nextOpen = !focus.terminalOpen;
             focus.setRightPaneOpen(nextOpen);
             if (nextOpen) {
-              const updatedFocus = useFocusStore.getState();
+              const updatedFocus = useAgentWorkspaceStore.getState();
               if (updatedFocus.rightPaneTab === 'terminal') {
                 const targetId = useTerminalStore.getState().activeSessionId ?? updatedFocus.targetSessionId;
                 if (targetId) {
@@ -119,12 +119,19 @@ export function useAppShortcuts(): void {
             }
           }
           break;
-        case 'toggleFocusMode': {
-          const focusState = useFocusStore.getState();
+        case 'toggleAgentWorkspace': {
+          const focusState = useAgentWorkspaceStore.getState();
           if (focusState.enabled) {
             focusState.leave();
-          } else if (useAppStore.getState().showFocusMode) {
+          } else if (useAppStore.getState().showAgentWorkspace) {
             focusState.enter();
+          }
+          break;
+        }
+        case 'toggleAgentWorkspaceSidebar': {
+          const focusState = useAgentWorkspaceStore.getState();
+          if (focusState.enabled) {
+            focusState.toggleSidebar();
           }
           break;
         }
@@ -138,11 +145,11 @@ export function useAppShortcuts(): void {
           if (focus.enabled) {
             if (!focus.terminalOpen) break;
             if (focus.rightPaneTab === 'changes') {
-              focus.closeCompanionTab(FOCUS_CHANGES_TAB_ID);
+              focus.closeCompanionTab(AGENT_WORKSPACE_CHANGES_TAB_ID);
               break;
             }
             if (focus.rightPaneTab === 'launcher') {
-              focus.closeCompanionTab(FOCUS_LAUNCHER_TAB_ID);
+              focus.closeCompanionTab(AGENT_WORKSPACE_LAUNCHER_TAB_ID);
               break;
             }
             if (focus.rightPaneTab === 'file') {
@@ -157,24 +164,24 @@ export function useAppShortcuts(): void {
         case 'switchTerminalTab':
           if (focus.enabled) {
             if (useTerminalStore.getState().sessions.length === 0) break;
-            if (!isFocusTerminalVisible(focus)) {
+            if (!isAgentWorkspaceTerminalVisible(focus)) {
               focus.setTerminalOpen(true);
             }
           }
           document.dispatchEvent(new Event('shellspan:switch-terminal-tab'));
           break;
         case 'findTerminal':
-          if (focus.enabled && !isFocusTerminalVisible(focus)) {
+          if (focus.enabled && !isAgentWorkspaceTerminalVisible(focus)) {
             focus.setTerminalOpen(true);
           }
           document.dispatchEvent(new Event('shellspan:find-terminal'));
           break;
         case 'terminalClearScreen':
-          if (focus.enabled && !isFocusTerminalVisible(focus)) break;
+          if (focus.enabled && !isAgentWorkspaceTerminalVisible(focus)) break;
           document.dispatchEvent(new Event('shellspan:clear-terminal-screen'));
           break;
         case 'terminalSendToAi':
-          if (focus.enabled && !isFocusTerminalVisible(focus)) break;
+          if (focus.enabled && !isAgentWorkspaceTerminalVisible(focus)) break;
           document.dispatchEvent(new Event('shellspan:send-terminal-to-ai'));
           break;
         case 'newSftpConnection':
@@ -229,13 +236,13 @@ export function useAppShortcuts(): void {
             );
             if (orderedKeys.length < 2) break;
             const currentKey = focus.rightPaneTab === 'changes'
-              ? FOCUS_CHANGES_TAB_ID
+              ? AGENT_WORKSPACE_CHANGES_TAB_ID
               : focus.rightPaneTab === 'launcher'
-                ? FOCUS_LAUNCHER_TAB_ID
+                ? AGENT_WORKSPACE_LAUNCHER_TAB_ID
                 : focus.rightPaneTab === 'file'
                   ? focus.activeCompanionTabId
                   : terminal.activeSessionId
-                    ? focusTerminalTabKey(terminal.activeSessionId)
+                    ? agentWorkspaceTerminalTabKey(terminal.activeSessionId)
                     : null;
             const currentIndex = currentKey ? orderedKeys.indexOf(currentKey) : -1;
             const nextIndex = currentIndex >= 0
