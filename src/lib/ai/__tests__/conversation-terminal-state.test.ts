@@ -324,4 +324,105 @@ describe('conversation terminal output state', () => {
       expect.objectContaining({ kind: 'reasoning', state: 'interrupted' }),
     ]);
   });
+
+  it.each([
+    ['step/end', sessionEvent(4, { ...scope, type: 'step/end', data: { reason: 'cancelled' } })],
+    ['turn/end', sessionEvent(4, { ...scope, type: 'turn/end', data: { reason: 'cancelled' } })],
+    ['agent/status(stoppedByUser)', sessionEvent(4, { type: 'agent/status', data: { status: 'idle', reason: 'stoppedByUser' } })],
+    ['session/ended', sessionEvent(4, { type: 'session/ended', data: { status: 'cancelled', reason: 'stoppedByUser' } })],
+    ['session/resumed', sessionEvent(4, { type: 'session/resumed' })],
+    ['task/state(reconciliation)', sessionEvent(4, {
+      type: 'task/state',
+      data: {
+        status: 'waiting',
+        phase: 'reconciliation',
+        recovery: { status: 'required', summary: 'Dispatched without durable result' },
+      },
+    })],
+  ] as const)(
+    'settles a dispatched tool without tool/result as uncertain at %s',
+    (_label, terminal) => {
+      const base: AgentSessionEvent[] = [
+        sessionEvent(0, { turnId: scope.turnId, type: 'turn/start' }),
+        sessionEvent(1, { ...scope, type: 'step/start' }),
+        sessionEvent(2, {
+          ...scope,
+          type: 'tool/call',
+          data: {
+            call: {
+              callId: 'call-eval',
+              name: 'run_command',
+              nativeName: 'exec_command',
+              arguments: {
+                command: 'npm run eval',
+                explanation: 'Run eval suite after diagnosing format:check failure.',
+              },
+              effect: 'externalSideEffect',
+            },
+          },
+        }),
+        sessionEvent(3, {
+          ...scope,
+          type: 'tool/execution',
+          data: { callId: 'call-eval', status: 'dispatched', idempotency: 'conditional' },
+        }),
+      ];
+      const beforeTool = flatten(projectAgentChatNodes(base)).find((node) => node.kind === 'tool');
+      expect(beforeTool).toMatchObject({ state: 'running', idempotency: 'conditional' });
+
+      const events = [...base, terminal];
+      const project = createAgentChatProjector();
+      for (let length = 1; length <= events.length; length += 1) {
+        const prefix = events.slice(0, length);
+        expect(project(prefix)).toEqual(projectAgentChatNodes(prefix));
+      }
+      const afterTool = flatten(projectAgentChatNodes(events)).find((node) => node.kind === 'tool');
+      expect(afterTool).toMatchObject({
+        state: 'uncertain',
+        output: null,
+        error: null,
+        lastSeq: terminal.seq,
+      });
+    },
+  );
+
+  it('preserves pending approval across step/end(waitingForTool) and settles undispatched tools on turn stop', () => {
+    const base: AgentSessionEvent[] = [
+      sessionEvent(0, { turnId: scope.turnId, type: 'turn/start' }),
+      sessionEvent(1, { ...scope, type: 'step/start' }),
+      sessionEvent(2, {
+        ...scope,
+        type: 'tool/call',
+        data: {
+          call: {
+            callId: 'call-approval',
+            name: 'run_command',
+            arguments: { command: 'rm -rf dist' },
+            effect: 'externalSideEffect',
+          },
+        },
+      }),
+      sessionEvent(3, {
+        ...scope,
+        type: 'tool/approval',
+        data: {
+          requestId: 'req-1',
+          callId: 'call-approval',
+          approvalId: 'apr-1',
+          status: 'requested',
+          risk: 'externalSideEffect',
+        },
+      }),
+      sessionEvent(4, { ...scope, type: 'step/end', data: { reason: 'waitingForTool' } }),
+    ];
+
+    const waitingTool = flatten(projectAgentChatNodes(base)).find((node) => node.kind === 'tool');
+    expect(waitingTool).toMatchObject({ state: 'approval', idempotency: null });
+
+    const stoppedTool = flatten(projectAgentChatNodes([
+      ...base,
+      sessionEvent(5, { turnId: scope.turnId, type: 'turn/end', data: { reason: 'cancelled' } }),
+    ])).find((node) => node.kind === 'tool');
+    expect(stoppedTool).toMatchObject({ state: 'failed', idempotency: null, lastSeq: 5 });
+  });
 });

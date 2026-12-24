@@ -3,7 +3,7 @@ import { createSkillObservationDeduplicator, skillContexts } from './skill-proje
 import { createCommittedEventProjection } from './committed-event-projection';
 import { createQuestionProjector } from './question-projection';
 import { conversationTurnTimeline } from './conversation-turn-timeline';
-import { linkBackgroundJobTools, markRecoveredToolReads } from './conversation-tool';
+import { linkBackgroundJobTools, markRecoveredToolReads, settleUnsettledToolState } from './conversation-tool';
 import { groupConversationArtifacts } from './conversation-artifact';
 import { questionKey } from '@/types/agent-question';
 import {
@@ -601,21 +601,42 @@ function createChatProjection() {
     const scopedTurns = scope === 'session' ? turns.values() : currentTurn ? [currentTurn] : [];
     const nodeMaps: Map<string, AiConversationNode>[] = [unscopedNodes];
     for (const turn of scopedTurns) {
-      dirtyTurns.add(turn.id);
       nodeMaps.push(turn.children, turn.assistants);
       if (scope === 'session' && turn.endSeq === undefined) {
         turn.status = status;
         turn.lastSeq = event.seq;
+        dirtyTurns.add(turn.id);
       }
     }
+    const settleTools = scope !== 'step' || status !== 'waiting';
     for (const nodes of nodeMaps) {
       for (const [key, node] of nodes) {
+        if ((scope !== 'session' && node.turnId !== eventTurnId(event))
+          || (scope === 'step' && node.stepId !== eventStepId(event))) continue;
+        if (node.kind === 'tool') {
+          if (!settleTools) continue;
+          const settledState = settleUnsettledToolState(node);
+          if (settledState === node.state) continue;
+          const settled: AiToolNode = {
+            ...node,
+            lastSeq: event.seq,
+            state: settledState,
+          };
+          nodes.set(key, settled);
+          if (key.startsWith('tool:')) tools.set(key.slice(5), settled);
+          if (node.turnId) {
+            const turn = turns.get(node.turnId);
+            if (turn) {
+              turn.lastSeq = Math.max(turn.lastSeq, event.seq);
+              dirtyTurns.add(turn.id);
+            }
+          }
+          continue;
+        }
         if ((node.kind !== 'reasoning' && node.kind !== 'assistantMessage')
           || (node.kind === 'reasoning'
             ? node.state !== 'streaming' && node.state !== 'settled'
-            : node.state !== 'streaming')
-          || (scope !== 'session' && node.turnId !== eventTurnId(event))
-          || (scope === 'step' && node.stepId !== eventStepId(event))) continue;
+            : node.state !== 'streaming')) continue;
         // Runtime failures can end a scope without committing an assistant/message.
         // Keep the partial content, but never leave it streaming or imply it completed.
         nodes.set(key, node.kind === 'reasoning'
@@ -634,7 +655,10 @@ function createChatProjection() {
         if (node.kind === 'reasoning') activeReasoningKeys.delete(key);
         if (node.turnId) {
           const turn = turns.get(node.turnId);
-          if (turn) turn.lastSeq = Math.max(turn.lastSeq, event.seq);
+          if (turn) {
+            turn.lastSeq = Math.max(turn.lastSeq, event.seq);
+            dirtyTurns.add(turn.id);
+          }
         }
       }
     }
@@ -709,8 +733,17 @@ function createChatProjection() {
       case 'subagent/detached':
       case 'task/linked':
       case 'task/plan':
-      case 'task/state':
       case 'task/evidence':
+        break;
+      case 'task/state':
+        if (event.data.phase === 'reconciliation' || event.data.recovery?.status === 'required') {
+          for (const [identity, tool] of tools) {
+            if (tool.state !== 'running' || tool.idempotency === null) continue;
+            const settled: AiToolNode = { ...tool, lastSeq: event.seq, state: 'uncertain' };
+            tools.set(identity, settled);
+            putProcessChild(tool.turnId, settled);
+          }
+        }
         break;
       case 'session/terminal_reconnected':
         skillObservations.reset();
@@ -770,9 +803,11 @@ function createChatProjection() {
           }
         }
         if (event.data.status !== 'running' && event.data.status !== 'waiting') stopCompactions(event);
-        if (event.data.status === 'idle' && event.data.reason === 'stoppedByUser'
-          && canAttachSessionCancellation(event)) {
-          upsertTurnError(event, 'cancelled', event.data.reason, 'session');
+        if (event.data.status === 'idle' && event.data.reason === 'stoppedByUser') {
+          if (canAttachSessionCancellation(event)) {
+            upsertTurnError(event, 'cancelled', event.data.reason, 'session');
+          }
+          settleStreamingOutput(event, 'cancelled', 'session');
         }
         if (event.data.status === 'completed' || event.data.status === 'failed'
           || event.data.status === 'cancelled') {
@@ -829,6 +864,7 @@ function createChatProjection() {
       case 'session/resumed':
       case 'subagent/recovery_started':
         stopCompactions(event);
+        settleStreamingOutput(event, 'incomplete', 'session');
         activeTurnId = null;
         break;
       case 'agent/inbox/paused':

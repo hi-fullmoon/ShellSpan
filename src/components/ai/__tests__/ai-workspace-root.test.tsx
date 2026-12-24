@@ -1731,6 +1731,68 @@ describe('AiWorkspaceRoot conversation structure', () => {
     expect(screen.getByText('Thinking…')).toBeInTheDocument();
   });
 
+  it('stops unfinished running tools in read-only history without mutating live nodes', () => {
+    const runningToolEvents: AgentSessionEvent[] = [
+      {
+        version: 5,
+        sessionId: 'session-fixture',
+        seq: 0,
+        timeUnixMs: 1_700_000_000_000,
+        turnId: 'turn-1',
+        type: 'turn/start',
+      },
+      {
+        version: 5,
+        sessionId: 'session-fixture',
+        seq: 1,
+        timeUnixMs: 1_700_000_000_100,
+        turnId: 'turn-1',
+        stepId: 'step-1',
+        type: 'step/start',
+      },
+      {
+        version: 5,
+        sessionId: 'session-fixture',
+        seq: 2,
+        timeUnixMs: 1_700_000_000_200,
+        turnId: 'turn-1',
+        stepId: 'step-1',
+        type: 'tool/call',
+        data: {
+          call: {
+            callId: 'call-1',
+            name: 'run_command',
+            arguments: { command: 'npm run eval' },
+            effect: 'externalSideEffect',
+          },
+        },
+      },
+      {
+        version: 5,
+        sessionId: 'session-fixture',
+        seq: 3,
+        timeUnixMs: 1_700_000_000_300,
+        turnId: 'turn-1',
+        stepId: 'step-1',
+        type: 'tool/execution',
+        data: { callId: 'call-1', status: 'dispatched', idempotency: 'conditional' },
+      },
+    ];
+    const view = {
+      ...agentView('running'),
+      nodes: projectAgentChatNodes(runningToolEvents),
+    };
+    const { container, rerender } = render(
+      <AiWorkspaceRoot view={view} scope="terminal" mode="agent" />,
+    );
+    expect(container.querySelector('[data-tool-state="running"]')).not.toBeNull();
+    rerender(<AiWorkspaceRoot view={view} scope="terminal" mode="agent" readOnlySession historicalTargetUnavailable />);
+    expect(container.querySelector('[data-tool-state="running"]')).toBeNull();
+    expect(container.querySelector('[data-tool-state="uncertain"]')).not.toBeNull();
+    rerender(<AiWorkspaceRoot view={view} scope="terminal" mode="agent" />);
+    expect(container.querySelector('[data-tool-state="running"]')).not.toBeNull();
+  });
+
   it.each(['agent', 'ask'] as const)('preserves live %s reasoning in a read-only one-shot subagent', (mode) => {
     const base = agentView('running');
     const events = agentSessionBaselineScenarios['streaming-reasoning'].events;

@@ -24,7 +24,8 @@ export interface AiConversationRow {
 export function isHiddenInternalTool(node: AiConversationNode): boolean {
   if (node.kind !== 'tool') return false;
   if (node.name !== 'read_tool_result' && node.nativeName !== 'read_tool_result') return false;
-  return node.state === 'succeeded' || node.state === 'preparing' || node.state === 'running';
+  if (node.state === 'succeeded' || node.state === 'preparing' || node.state === 'running') return true;
+  return node.output === null && node.error === null;
 }
 
 const supersededSkillToolKeysCache = new WeakMap<readonly AiTurnProcessChildNode[], ReadonlySet<string>>();

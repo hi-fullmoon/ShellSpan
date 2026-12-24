@@ -59,6 +59,7 @@ import type {
   AgentSessionSnapshot,
   AgentSubagentModel,
 } from '@/types/agent-session';
+import { settleUnsettledToolState } from './conversation-tool';
 import { createAgentChatProjector, projectAgentChatNodes } from './conversation-projection';
 import { findConversationTool } from './conversation-tool';
 import type { AiConversationNode } from './conversation-node';
@@ -474,6 +475,15 @@ function settleProcessOutput<Node extends AiConversationNode>(node: Node): Node 
   if ((node.kind === 'assistantMessage' && node.state === 'streaming')
     || (node.kind === 'reasoning' && (node.state === 'streaming' || node.state === 'settled'))) {
     return { ...node, state: 'interrupted' };
+  }
+  if (node.kind === 'compaction' && node.state === 'running') {
+    return { ...node, state: 'cancelled', durationMs: null };
+  }
+  if (node.kind === 'tool') {
+    const settledState = settleUnsettledToolState(node);
+    if (settledState !== node.state) {
+      return { ...node, state: settledState };
+    }
   }
   return node;
 }

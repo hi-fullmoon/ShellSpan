@@ -6,6 +6,19 @@ import type {
   AiTurnProcessChildNode,
 } from './conversation-node';
 
+/**
+ * Settle an unfinished tool node once its enclosing step, turn, or session has
+ * stopped without a durable `tool/result`. A dispatched execution (`idempotency`
+ * recorded by `tool/execution`) has an unknown outcome; never-dispatched calls
+ * settle as failed without implying execution.
+ */
+export function settleUnsettledToolState(node: AiToolNode): AiToolNode['state'] {
+  if (node.state !== 'preparing' && node.state !== 'approval' && node.state !== 'running') {
+    return node.state;
+  }
+  return node.idempotency !== null ? 'uncertain' : 'failed';
+}
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? value as Record<string, unknown>

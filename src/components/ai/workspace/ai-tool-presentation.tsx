@@ -704,6 +704,13 @@ function isMachineReceiptOnly(node: ToolNode, output: UnknownRecord | null): boo
   return false;
 }
 
+function isInputExplanationSummary(node: ToolNode): boolean {
+  const input = asRecord(node.input);
+  if (!input || !node.summary) return false;
+  const explanation = firstString(input, ['explanation', 'summary', 'intent']);
+  return explanation !== null && explanation === node.summary;
+}
+
 function failureOnly(node: ToolNode): string | null {
   if (node.state !== 'failed' && node.state !== 'rejected' && node.state !== 'uncertain') return null;
   const output = asRecord(node.output);
@@ -713,7 +720,7 @@ function failureOnly(node: ToolNode): string | null {
       || firstString(output, ['reason', 'detail', 'message', 'code'])
       || null;
   }
-  const diagnostic = node.error || node.summary;
+  const diagnostic = node.error || (node.output === null && isInputExplanationSummary(node) ? null : node.summary);
   if (!diagnostic) return null;
   return node.output === null || (typeof node.output === 'string' && node.output.trim() === diagnostic.trim())
     ? diagnostic : null;
@@ -1079,7 +1086,7 @@ function TerminalSurface({ node, showCopyActions, scrollable, showInput, headerA
   const backgroundNoticeLabel: LocaleKey = observedJob?.state === 'exited'
     ? 'ai.workspace.tool.backgroundCompleted'
     : 'ai.workspace.tool.backgroundStarted';
-  const showOutputSection = Boolean(output || isAlternateScreen || showBackgroundNotice || node.state !== 'running');
+  const showOutputSection = Boolean(output || isAlternateScreen || showBackgroundNotice || (node.state !== 'running' && node.output !== null));
   const terminalTitle = isBackground ? (
     <span className="inline-flex items-center gap-1.5">
       <span>{t('ai.workspace.tool.shell')}</span>

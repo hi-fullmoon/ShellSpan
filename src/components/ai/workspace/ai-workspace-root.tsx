@@ -38,6 +38,7 @@ import type { WorkbenchTargetReference } from './workbench-target-picker';
 import { useFirstSubmitTransition } from './use-first-submit-transition';
 import { AiEmptyHero, AiEmptyQuickActions, type AiEmptyHeroQuickAction } from './ai-empty-hero';
 import { isHiddenApprovalMarker } from './ai-conversation-rows';
+import { settleUnsettledToolState } from '@/lib/ai/conversation-tool';
 import { AiConversation } from './ai-conversation';
 import {
   AiTurnChangesExternalContext,
@@ -196,6 +197,12 @@ function latestTurnNeedsVimBridgeActivation(nodes: readonly AiConversationNode[]
 function historicalOutput<Node extends AiConversationNode>(node: Node): Node {
   if (node.kind === 'compaction' && node.state === 'running') {
     return { ...node, state: 'cancelled', durationMs: null };
+  }
+  if (node.kind === 'tool') {
+    const settledState = settleUnsettledToolState(node);
+    if (settledState !== node.state) {
+      return { ...node, state: settledState };
+    }
   }
   if (node.kind === 'turnProcess') {
     return {

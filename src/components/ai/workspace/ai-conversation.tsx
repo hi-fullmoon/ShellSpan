@@ -5,6 +5,7 @@ import { BrainIcon } from 'lucide-react';
 import { useI18n } from '@/hooks/useI18n';
 import type { LocaleKey } from '@/locales';
 import { cn } from '@/lib/utils';
+import { settleUnsettledToolState } from '@/lib/ai/conversation-tool';
 import type { AiConversationNode, AiConversationNodeOf, AiSessionStatus } from '@/lib/ai/conversation-node';
 import type { AiActiveRetry } from '@/lib/ai/session-adapter';
 import type { AiScrollAnchor } from '@/lib/ai/panel-route';
@@ -215,13 +216,38 @@ export interface AiConversationProps {
   readonly onLoadOlder?: () => void;
 }
 
-function normalizeCompactionNode(
-  node: AiConversationNodeOf<'compaction'>,
+function normalizeInactiveProcessNode<Node extends AiConversationNode>(
+  node: Node,
   status: AiSessionStatus,
-): AiConversationNodeOf<'compaction'> {
-  return node.state === 'running' && status !== 'running'
-    ? { ...node, state: 'cancelled', durationMs: null }
-    : node;
+): Node {
+  if (status === 'running') return node;
+  if (node.kind === 'compaction' && node.state === 'running') {
+    return { ...node, state: 'cancelled', durationMs: null };
+  }
+  if (node.kind === 'tool') {
+    if (status === 'waiting') {
+      return node.state === 'running'
+        ? { ...node, state: settleUnsettledToolState(node) }
+        : node;
+    }
+    const settledState = settleUnsettledToolState(node);
+    if (settledState !== node.state) {
+      return { ...node, state: settledState };
+    }
+  }
+  if (status !== 'waiting') {
+    if (node.kind === 'reasoning' && (node.state === 'streaming' || node.state === 'settled')) {
+      return { ...node, state: 'interrupted' };
+    }
+    if (node.kind === 'assistantMessage' && node.state === 'streaming') {
+      return {
+        ...node,
+        state: status === 'failed' || status === 'cancelled' ? status : 'interrupted',
+        partialReason: node.partialReason ?? 'interrupted',
+      };
+    }
+  }
+  return node;
 }
 
 export const AiConversation = memo(function AiConversation({
@@ -251,19 +277,19 @@ export const AiConversation = memo(function AiConversation({
   const allNodes = useMemo(
     () =>
       projectedNodes.flatMap((node): AiConversationNode[] => {
-        if (node.kind === 'compaction') {
-          return [normalizeCompactionNode(node, status)];
+        if (node.kind !== 'turnProcess') {
+          return [normalizeInactiveProcessNode(node, status)];
         }
-        if (node.kind !== 'turnProcess') return [node];
         let changed = false;
         const normalizedChildren = node.children.map((child) => {
-          if (child.kind !== 'compaction') return child;
-          const normalized = normalizeCompactionNode(child, status);
+          const normalized = normalizeInactiveProcessNode(child, status);
           if (normalized !== child) changed = true;
           return normalized;
         });
         const compactions = normalizedChildren.filter((child) => child.kind === 'compaction');
-        if (compactions.length === 0) return [node];
+        if (compactions.length === 0) {
+          return [changed ? { ...node, children: normalizedChildren } : node];
+        }
         const nonCompactionChildren = normalizedChildren.filter((child) => child.kind !== 'compaction');
         const keepInProcess = processFoldsOnCompletion(node)
           || nonCompactionChildren.some((child) => isVisibleTurnProcessChild(child, normalizedChildren));

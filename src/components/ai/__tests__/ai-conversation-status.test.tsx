@@ -316,3 +316,122 @@ it('shows a calm slow-response hint after 15s of silence and resets when new out
     vi.useRealTimers();
   }
 });
+
+it.each([
+  ['zh-CN', '执行结果未知', '运行中', '无输出'],
+  ['en-US', 'Execution outcome unknown', 'Running', 'No output'],
+] as const)(
+  'stops tool sweep animation and Running footer once a turn stops without tool/result in %s',
+  async (locale, unknownLabel, runningLabel, noOutputLabel) => {
+    useAppStore.setState({ locale });
+    await initI18n(locale);
+    const command = 'cd D:/Developer/AICommit; npm run eval';
+    const explanation = 'Run eval and coverage after diagnosing format:check failure.';
+    const runningEvents = [
+      {
+        version: 5 as const,
+        sessionId: 'session-stopped-tool',
+        seq: 0,
+        timeUnixMs: 1_700_000_000_000,
+        turnId: 'turn-1',
+        type: 'turn/start' as const,
+      },
+      {
+        version: 5 as const,
+        sessionId: 'session-stopped-tool',
+        seq: 1,
+        timeUnixMs: 1_700_000_000_100,
+        turnId: 'turn-1',
+        stepId: 'step-1',
+        type: 'step/start' as const,
+      },
+      {
+        version: 5 as const,
+        sessionId: 'session-stopped-tool',
+        seq: 2,
+        timeUnixMs: 1_700_000_000_200,
+        turnId: 'turn-1',
+        stepId: 'step-1',
+        type: 'tool/call' as const,
+        data: {
+          call: {
+            callId: 'call-eval',
+            name: 'run_command',
+            nativeName: 'exec_command',
+            arguments: { command, explanation },
+            effect: 'externalSideEffect' as const,
+          },
+        },
+      },
+      {
+        version: 5 as const,
+        sessionId: 'session-stopped-tool',
+        seq: 3,
+        timeUnixMs: 1_700_000_000_300,
+        turnId: 'turn-1',
+        stepId: 'step-1',
+        type: 'tool/execution' as const,
+        data: { callId: 'call-eval', status: 'dispatched' as const, idempotency: 'conditional' as const },
+      },
+    ];
+    const stoppedEvents = [
+      ...runningEvents,
+      {
+        version: 5 as const,
+        sessionId: 'session-stopped-tool',
+        seq: 4,
+        timeUnixMs: 1_700_000_005_000,
+        turnId: 'turn-1',
+        stepId: 'step-1',
+        type: 'step/end' as const,
+        data: { reason: 'cancelled' },
+      },
+      {
+        version: 5 as const,
+        sessionId: 'session-stopped-tool',
+        seq: 5,
+        timeUnixMs: 1_700_000_005_001,
+        turnId: 'turn-1',
+        type: 'turn/end' as const,
+        data: { reason: 'cancelled' },
+      },
+      {
+        version: 5 as const,
+        sessionId: 'session-stopped-tool',
+        seq: 6,
+        timeUnixMs: 1_700_000_005_002,
+        type: 'agent/status' as const,
+        data: { status: 'idle' as const, reason: 'stoppedByUser' },
+      },
+    ];
+
+    // 1. Committed stop events settle the tool node in projection.
+    const { container, rerender, unmount } = render(
+      <AiConversation nodes={projectAgentChatNodes(stoppedEvents)} status="idle" throughSeq={6} />,
+    );
+    expect(container.querySelector('[data-tool-state="running"]')).toBeNull();
+    const settledRow = container.querySelector('[data-tool-state="uncertain"]');
+    expect(settledRow).not.toBeNull();
+    const trigger = settledRow!.querySelector<HTMLButtonElement>('[data-ai-node-action]')!;
+    expect(trigger).toHaveTextContent(unknownLabel);
+    act(() => {
+      trigger.click();
+    });
+    expect(settledRow!.querySelector('.ai-terminal-command')).toHaveTextContent(command);
+    expect(settledRow!.querySelector('.ai-terminal-footer')).toHaveTextContent(unknownLabel);
+    expect(settledRow!.querySelector('.ai-terminal-footer')).not.toHaveTextContent(runningLabel);
+    expect(settledRow).not.toHaveTextContent(noOutputLabel);
+
+    // 2. Even without a committed turn/end (e.g. crash/restore snapshot), an idle
+    // or waiting session never leaves a dispatched tool in data-tool-state="running".
+    const staleRunningNodes = projectAgentChatNodes(runningEvents);
+    rerender(<AiConversation nodes={staleRunningNodes} status="idle" throughSeq={3} />);
+    expect(container.querySelector('[data-tool-state="running"]')).toBeNull();
+    expect(container.querySelector('[data-tool-state="uncertain"]')).not.toBeNull();
+
+    rerender(<AiConversation nodes={staleRunningNodes} status="waiting" throughSeq={3} />);
+    expect(container.querySelector('[data-tool-state="running"]')).toBeNull();
+    expect(container.querySelector('[data-tool-state="uncertain"]')).not.toBeNull();
+    unmount();
+  },
+);
