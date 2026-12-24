@@ -56,8 +56,14 @@ describe('AiComposerSeat interactions', () => {
   it('matches the AI panel menu and offers file and folder actions', async () => {
     const user = userEvent.setup();
     render(<AiComposerSeat phase="active" status="idle" onPasteImages={vi.fn()} />);
-    expect(screen.getByRole('button', { name: 'Add file or folder' })).toHaveClass('rounded-full');
-    await user.click(screen.getByRole('button', { name: 'Add file or folder' }));
+    const addButton = screen.getByRole('button', { name: 'Add file or folder' });
+    expect(addButton).toHaveClass('rounded-full');
+    const plusIcon = addButton.querySelector('svg');
+    expect(plusIcon).toHaveAttribute('stroke-width', '2');
+    for (const path of plusIcon?.querySelectorAll('path') ?? []) {
+      expect(path).not.toHaveAttribute('vector-effect', 'non-scaling-stroke');
+    }
+    await user.click(addButton);
     const file = await screen.findByRole('menuitem', { name: 'Add file' });
     expect(file).toBeVisible();
     expect(file).toHaveClass('min-h-7', 'gap-1');

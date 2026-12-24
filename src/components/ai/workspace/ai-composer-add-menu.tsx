@@ -95,7 +95,7 @@ export function AiComposerAddMenu({
           />
         }
       >
-        <PlusIcon nonScalingStroke strokeWidth={1.2} />
+        <PlusIcon aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         finalFocus={() => !pendingFolder.current && !suppressReturnFocus.current}

@@ -42,8 +42,8 @@ try {
     assert.equal(plus.height, 16);
     assert.equal(plus.strokes.length, 2);
     for (const stroke of plus.strokes) {
-      assert.equal(stroke.effect, 'non-scaling-stroke', 'Keep plus strokes solid when the icon shrinks');
-      assert.equal(stroke.width, '1.2px');
+      assert.equal(stroke.effect, 'none', 'Match standard Lucide plus stroke scaling used across the app');
+      assert.equal(stroke.width, '2px');
     }
     await trigger.screenshot({ path: `/tmp/shellspan-composer-plus-${width}.png` });
     await page.locator('.ai-composer-add').click();

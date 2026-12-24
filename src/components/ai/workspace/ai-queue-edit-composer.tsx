@@ -226,7 +226,7 @@ export function AiQueueEditComposer({ item, current, sessionId, mutation, onUpda
                   />
                 )}
               >
-                <PlusIcon nonScalingStroke strokeWidth={1.2} />
+                <PlusIcon aria-hidden="true" />
               </TooltipTrigger>
               <TooltipContent>{t('ai.workspace.images.add')}</TooltipContent>
             </Tooltip>
