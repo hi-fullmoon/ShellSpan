@@ -411,6 +411,23 @@ describe('AgentNotificationMonitor', () => {
     const formattedFailure = formatAgentNotificationContent(failed!);
     expect(formattedFailure.body).toContain('24');
     expect(formattedFailure.body).not.toContain('stepLimitExceeded');
+
+    monitor.observeSessionEvent({
+      ...baseEvent({ seq: 4, turnId: 'turn-2' }),
+      type: 'turn/start',
+    });
+    const bareCodeFailure = monitor.observeSessionEvent({
+      ...baseEvent({ seq: 5, turnId: 'turn-2' }),
+      type: 'agent/status',
+      data: {
+        status: 'failed',
+        reason: 'LOCAL_SANDBOX_UNAVAILABLE',
+      },
+    });
+    expect(bareCodeFailure).not.toBeNull();
+    const formattedBareCode = formatAgentNotificationContent(bareCodeFailure!);
+    expect(formattedBareCode.body).not.toContain('LOCAL_SANDBOX_UNAVAILABLE');
+    expect(formattedBareCode.body).toContain('沙箱');
   });
 });
 

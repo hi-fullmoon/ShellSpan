@@ -86,6 +86,12 @@ describe('approval-presentation', () => {
       prompt: null,
       reason: 'Permission mode changed to Plan; no operation was dispatched.',
     }, t)).toBe(t('ai.error.planModeReadOnly'));
+
+    expect(formatApprovalDetail({
+      status: 'requested',
+      prompt: 'Allow me on Tuesday?',
+      reason: null,
+    }, t)).toBe('Allow me on Tuesday?');
   });
 
   it('localizes non-command tool labels for approval panels and session allow rules', () => {

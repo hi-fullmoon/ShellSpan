@@ -123,11 +123,35 @@ export function isMachineIdentifier(value: string): boolean {
   return MACHINE_IDENTIFIER_RE.test(value.trim());
 }
 
+function isToolIdentifier(value: string): boolean {
+  const normalized = value.trim().toLowerCase();
+  return Boolean(normalized && (
+    normalized in APPROVAL_TOOL_TITLE_KEYS
+    || /[_.:]/.test(normalized)
+  ));
+}
+
+function matchMachineApprovalPrompt(firstLine: string): {
+  readonly rawTool: string;
+  readonly rawTarget: string;
+} | null {
+  const machineMatch = MACHINE_APPROVAL_PROMPT_RE.exec(firstLine);
+  if (!machineMatch) return null;
+  const rawTool = machineMatch[1]?.trim() ?? '';
+  const rawTarget = machineMatch[2]?.trim() ?? '';
+  if (!rawTool) return null;
+  if (!isToolIdentifier(rawTool) && !/\bfor\s+Session\s+task\b/iu.test(firstLine)) {
+    return null;
+  }
+  return { rawTool, rawTarget };
+}
+
 export function isMachineApprovalPrompt(value: string): boolean {
+  const trimmed = value.trim();
   return value.length > 240
     || value.includes('\n')
     || /Session task|Native effect:|Sensitive paths:|Network destinations:|TTL:/i.test(value)
-    || MACHINE_APPROVAL_PROMPT_RE.test(value.trim());
+    || matchMachineApprovalPrompt(trimmed) !== null;
 }
 
 export function isAutomaticApprovalReason(reason: string | null | undefined): boolean {
@@ -143,11 +167,14 @@ export function isInternalApprovalReason(reason: string | null | undefined): boo
   return isMachineIdentifier(trimmed);
 }
 
-export function isInternalRuntimeStatusReason(reason: string | null | undefined): boolean {
+export function isInternalRuntimeStatusReason(
+  reason: string | null | undefined,
+  options?: { readonly includeUnknownIdentifiers?: boolean },
+): boolean {
   const trimmed = reason?.trim();
   if (!trimmed) return false;
   if (INTERNAL_RUNTIME_STATUS_REASONS.has(trimmed)) return true;
-  return isMachineIdentifier(trimmed);
+  return options?.includeUnknownIdentifiers === false ? false : isMachineIdentifier(trimmed);
 }
 
 export function approvalToolActionLabel(
@@ -170,11 +197,10 @@ export function approvalToolShortLabel(toolName: string, t: Translate): string |
 export function formatMachineApprovalPrompt(prompt: string, t: Translate): string | null {
   const firstLine = prompt.trim().split(/\r?\n/u)[0]?.trim() ?? '';
   if (!firstLine) return null;
-  const machineMatch = MACHINE_APPROVAL_PROMPT_RE.exec(firstLine);
+  const machineMatch = matchMachineApprovalPrompt(firstLine);
   if (!machineMatch) return null;
-  const rawTool = machineMatch[1]?.trim() ?? '';
-  const rawTarget = machineMatch[2]?.trim() ?? '';
-  const actionLabel = rawTool ? approvalToolActionLabel(rawTool, t) : null;
+  const { rawTool, rawTarget } = machineMatch;
+  const actionLabel = approvalToolActionLabel(rawTool, t);
   const readableTarget = rawTarget && !OPAQUE_APPROVAL_TARGET_PATTERN.test(rawTarget) ? rawTarget : null;
   if (actionLabel && readableTarget) {
     return t('ai.workspace.approval.markerOnTarget', { action: actionLabel, target: readableTarget });

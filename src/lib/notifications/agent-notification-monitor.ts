@@ -293,7 +293,9 @@ export class AgentNotificationMonitor {
         if (!this.claimKey(dedupeKey)) {
           return null;
         }
-        const detail = status === 'failed' && event.data.reason && !isInternalRuntimeStatusReason(event.data.reason)
+        const detail = status === 'failed'
+          && event.data.reason
+          && !isInternalRuntimeStatusReason(event.data.reason, { includeUnknownIdentifiers: false })
           ? sanitizeNotificationText(event.data.reason, 140)
           : undefined;
         return {
