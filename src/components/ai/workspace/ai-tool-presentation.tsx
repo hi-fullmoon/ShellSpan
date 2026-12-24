@@ -320,6 +320,10 @@ function titleKey(variant: AiToolVariant): LocaleKey {
 function toolInputSummary(node: ToolNode, variant: AiToolVariant): string | undefined {
   const input = asRecord(node.input);
   if (node.name === 'trash_file') return firstString(input, ['path']) ?? node.name;
+  if (node.name === 'transfer_file' || node.nativeName === 'transfer_file') {
+    return firstString(input, ['destinationPath', 'sourcePath']) ?? undefined;
+  }
+  if (node.name === 'skill' || node.nativeName === 'skill') return localizedSkillToolSummary(node) ?? undefined;
   if (node.name === 'call_mcp_tool' || node.nativeName === 'call_mcp_tool') return localizedMcpToolSummary(node) ?? undefined;
   if (isDiagnosticTool(node)) {
     const toolName = node.nativeName ?? node.name;
@@ -672,10 +676,37 @@ export function toolDisplaySummary(node: ToolNode, t: ReturnType<typeof useI18n>
   return raw === 'Agent orchestration' ? t('ai.workspace.tool.title.orchestration') : raw;
 }
 
+const USER_FACING_OUTPUT_KEYS = [
+  'combinedOutput', 'stdout', 'stderr', 'content', 'entries', 'matches',
+  'body', 'diff', 'hunks', 'steps', 'items', 'observations', 'properties',
+  'stages', 'error', 'output', 'text', 'result', 'data',
+] as const;
+
+function hasUserFacingOutputField(output: UnknownRecord): boolean {
+  return USER_FACING_OUTPUT_KEYS.some((key) => output[key] !== undefined && output[key] !== null);
+}
+
+function isMachineReceiptOnly(node: ToolNode, output: UnknownRecord | null): boolean {
+  if (!output) return false;
+  if (isUnexecutedRejectedTool(node)) return true;
+  if (hasUserFacingOutputField(output)) return false;
+  if (node.state === 'failed') {
+    return output.executed === false
+      || output.schedulerAdmission === 'notStarted'
+      || output.recovery === 'notRestartable'
+      || output.started === false;
+  }
+  if (node.state === 'uncertain') {
+    return output.channel !== 'terminal'
+      && (output.noAutoReplay === true || output.doNotRetry === true || output.state === 'uncertain');
+  }
+  return false;
+}
+
 function failureOnly(node: ToolNode): string | null {
-  if (node.state !== 'failed' && node.state !== 'rejected') return null;
-  if (isUnexecutedRejectedTool(node)) {
-    const output = asRecord(node.output);
+  if (node.state !== 'failed' && node.state !== 'rejected' && node.state !== 'uncertain') return null;
+  const output = asRecord(node.output);
+  if (node.state === 'rejected' || isMachineReceiptOnly(node, output)) {
     return node.error
       || node.summary
       || firstString(output, ['reason', 'detail', 'message', 'code'])
@@ -707,7 +738,7 @@ function FailureSurface({ node, diagnostic, showCopyActions, scrollable, headerA
         </ToolSurfaceHeader>
       )}
       <AiToolContentRegion text={showCopyActions ? diagnostic : undefined} label={t('ai.workspace.tool.copyOutput')}>
-        <pre tabIndex={0} className={cn(AI_CONTENT_CODE_CLASS, 'ai-detail-code ai-tool-text whitespace-pre-wrap [overflow-wrap:anywhere]', scrollable ? 'max-h-65 overflow-auto' : 'overflow-visible')} data-error={!node.recoveredByToolKey || undefined}>
+        <pre tabIndex={0} className={cn(AI_CONTENT_CODE_CLASS, 'ai-detail-code ai-tool-text whitespace-pre-wrap [overflow-wrap:anywhere]', scrollable ? 'max-h-65 overflow-auto' : 'overflow-visible')} data-error={(!node.recoveredByToolKey && node.state !== 'uncertain') || undefined}>
           <code>{bounded(diagnostic)}</code>
         </pre>
       </AiToolContentRegion>
@@ -4562,6 +4593,29 @@ export function AiToolExpandedContent({
       </div>
     );
   }
+  if (node.state === 'failed' || node.state === 'rejected') {
+    const subagentAction = subagentToolAction(node.name, node.nativeName);
+    const isStructuredControlTool = (
+      isVimBridgeTool(node)
+      || node.name === 'trash_file'
+      || node.name === 'transfer_file' || node.nativeName === 'transfer_file'
+      || node.name === 'skill' || node.nativeName === 'skill'
+      || node.name === 'app_inspect' || node.nativeName === 'app_inspect'
+      || node.name === 'app_navigate' || node.nativeName === 'app_navigate'
+      || node.name === 'app_terminal' || node.nativeName === 'app_terminal'
+      || node.name === 'app_session' || node.nativeName === 'app_session'
+      || node.name === 'app_propose_action' || node.nativeName === 'app_propose_action'
+      || Boolean(FLEET_TOOL_TITLE_KEYS[node.nativeName ?? node.name] ?? FLEET_TOOL_TITLE_KEYS[node.name])
+      || subagentAction === 'inspect'
+      || subagentAction === 'cancel'
+    );
+    if (isStructuredControlTool) {
+      const fallbackDiagnostic = node.error || node.summary || outputText(node);
+      if (fallbackDiagnostic) {
+        return <FailureSurface node={node} diagnostic={fallbackDiagnostic} showCopyActions={showCopyActions} scrollable={scrollable} headerAction={headerAction} />;
+      }
+    }
+  }
   if (node.name === 'trash_file') return <TrashSurface node={node} showCopyActions={showCopyActions} scrollable={scrollable} showInput={showInput} headerAction={headerAction} />;
   const appInspectPayload = extractAppInspectPayload(node);
   if (appInspectPayload) {
@@ -5047,16 +5101,18 @@ function StandardAiToolRow({
     (node.name === 'app_inspect' || node.nativeName === 'app_inspect'
       || node.name === 'transfer_file' || node.nativeName === 'transfer_file'
       || node.name === 'probe_http' || node.nativeName === 'probe_http'
+      || node.name === 'skill' || node.nativeName === 'skill'
+      || node.name === 'trash_file' || node.nativeName === 'trash_file'
       || isDiagnosticTool(node)
       || isVimBridgeTool(node)
       || node.name === 'read_terminal' || node.nativeName === 'read_terminal'
       || node.name === 'wait_terminal' || node.nativeName === 'wait_terminal')
-    && (node.state === 'preparing' || node.state === 'running')
+    && (node.state === 'preparing' || node.state === 'running' || node.state === 'approval')
   );
   const isStaticStatusRow = !hasError
     && node.state !== 'uncertain'
     && (((isActionOnlyAppControl || isSubagentControlTool || isFleetTool || isActionOnlyTerminal)
-      && (node.state === 'succeeded' || node.state === 'preparing' || node.state === 'running'))
+      && (node.state === 'succeeded' || node.state === 'preparing' || node.state === 'running' || node.state === 'approval'))
       || isPendingStructuredTool);
 
   if (linkedJob && !hasError && node.state !== 'uncertain') {
@@ -5105,7 +5161,9 @@ function StandardAiToolRow({
               <span className={AI_DISCLOSURE_LEADING_CLASS} aria-hidden="true">
                 {node.state === 'running' || node.state === 'preparing'
                   ? <LoaderCircleIcon className="animate-spin" />
-                  : <Icon />}
+                  : node.state === 'approval'
+                    ? <ShieldAlertIcon />
+                    : <Icon />}
               </span>
               <span className={AI_DISCLOSURE_TITLE_CLASS}>{title}</span>
               <span className={AI_DISCLOSURE_SEPARATOR_CLASS} aria-hidden="true" />

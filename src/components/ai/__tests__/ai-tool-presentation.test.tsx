@@ -1448,6 +1448,137 @@ describe('AI tool presentation', () => {
       unmount();
     }
   });
+
+  it('never leaks raw IN/OUT JSON for vim rejections, notRestartable cancellations, uncertain receipts, failed fleet/subagent controls, or pending/approval structured rows', async () => {
+    useAppStore.setState({ locale: 'en-US' });
+    await initI18n('en-US');
+
+    const receiptCases: readonly { readonly node: AiConversationNodeOf<'tool'>; readonly forbidden: string }[] = [
+      {
+        node: {
+          ...node,
+          key: 'tool:vim-rejected-read',
+          name: 'inspect_vim_buffer',
+          nativeName: 'inspect_vim_buffer',
+          state: 'rejected',
+          input: {},
+          summary: 'Activate the bridge in the current Vim or Neovim from Normal mode.',
+          error: null,
+          output: { reason: 'editorNotAttached', activationCommand: ':source $SHELLSPAN_VIM_BRIDGE' },
+        },
+        forbidden: 'editorNotAttached',
+      },
+      {
+        node: {
+          ...node,
+          key: 'tool:vim-rejected-edit',
+          name: 'insert_vim_text',
+          nativeName: 'insert_vim_text',
+          state: 'rejected',
+          input: { text: 'hello' },
+          summary: 'The active buffer is outside the supported file scope.',
+          error: null,
+          output: { reason: 'unsupportedFile' },
+        },
+        forbidden: 'unsupportedFile',
+      },
+      {
+        node: {
+          ...node,
+          key: 'tool:recovery-not-restartable',
+          name: 'query_logs',
+          nativeName: 'query_logs',
+          state: 'failed',
+          input: { service: 'nginx.service' },
+          summary: 'Cancelled because the call is not restartable.',
+          error: null,
+          output: { recovery: 'notRestartable', reason: 'restartBlocked' },
+        },
+        forbidden: 'notRestartable',
+      },
+      {
+        node: {
+          ...node,
+          key: 'tool:sandbox-not-started',
+          name: 'run_terminal_command',
+          state: 'failed',
+          input: { command: 'echo hi' },
+          summary: 'Remote sandbox failed to launch command.',
+          error: 'Remote sandbox failed to launch command.',
+          output: { started: false, sandbox: 'bubblewrap' },
+        },
+        forbidden: '"bubblewrap"',
+      },
+      {
+        node: {
+          ...node,
+          key: 'tool:uncertain-receipt',
+          name: 'transfer_file',
+          nativeName: 'transfer_file',
+          state: 'uncertain',
+          input: { direction: 'upload', sourcePath: '/a', destinationPath: '/b' },
+          summary: 'completion unavailable',
+          error: 'completion unavailable',
+          output: { state: 'uncertain', noAutoReplay: true },
+        },
+        forbidden: 'noAutoReplay',
+      },
+      {
+        node: {
+          ...node,
+          key: 'tool:fleet-failed-structured',
+          name: 'fleet_abort',
+          nativeName: 'fleet_abort',
+          state: 'failed',
+          input: { fleetId: 'fleet-secret-9' },
+          summary: 'Fleet execution failed on 2 targets',
+          error: 'Fleet execution failed on 2 targets',
+          output: { fleet: { fleetId: 'fleet-secret-9', status: 'failed' } },
+        },
+        forbidden: 'fleet-secret-9',
+      },
+      {
+        node: {
+          ...node,
+          key: 'tool:inspect-child-failed',
+          name: 'inspect_child_agent',
+          nativeName: 'inspect_child_agent',
+          state: 'failed',
+          input: { childSessionId: 'child-secret-7' },
+          summary: 'Child session inspection timed out',
+          error: 'Child session inspection timed out',
+          output: { childSessionId: 'child-secret-7' },
+        },
+        forbidden: 'child-secret-7',
+      },
+    ];
+
+    for (const entry of receiptCases) {
+      const { container, unmount } = render(<AiToolExpandedContent node={entry.node} />);
+      expect(container.querySelector('[data-ai-tool-view="error"]'), entry.node.key).not.toBeNull();
+      expect(container.querySelector('[data-ai-tool-view="generic"]'), entry.node.key).toBeNull();
+      expect(container.querySelector('.ai-io-card'), entry.node.key).toBeNull();
+      expect(container.textContent, entry.node.key).toContain(entry.node.summary);
+      expect(container.textContent, entry.node.key).not.toContain(entry.forbidden);
+      if (entry.node.state === 'uncertain') {
+        expect(container.querySelector('[data-ai-tool-view="error"] pre')).not.toHaveAttribute('data-error');
+      }
+      unmount();
+    }
+
+    const staticPendingCases: readonly AiConversationNodeOf<'tool'>[] = [
+      { ...node, key: 'tool:skill-running', name: 'skill', state: 'running', input: { name: 'service-diagnosis' }, output: null },
+      { ...node, key: 'tool:trash-running', name: 'trash_file', state: 'running', input: { path: '/tmp/old.log' }, output: null },
+      { ...node, key: 'tool:logs-approval', name: 'query_logs', state: 'approval', input: { service: 'nginx.service' }, output: null },
+      { ...node, key: 'tool:transfer-approval', name: 'transfer_file', state: 'approval', input: { direction: 'upload', destinationPath: '/etc/app.conf' }, output: null },
+    ];
+    for (const pendingCase of staticPendingCases) {
+      const { container, unmount } = render(<AiToolRow node={pendingCase} />);
+      expect(container.querySelector('button.ai-tool-row'), pendingCase.key).toBeNull();
+      expect(container.querySelector('.ai-tool-row[data-ai-tool-static]'), pendingCase.key).not.toBeNull();
+      unmount();
+    }
+  });
 });
 
 afterAll(() => {
