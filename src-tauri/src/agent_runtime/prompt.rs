@@ -951,9 +951,7 @@ fn sync_run_terminal_command_description(
         tool.input_schema
             .pointer("/properties/fileScope/enum")
             .and_then(serde_json::Value::as_array)
-            .map_or(true, |values| {
-                values.iter().any(|value| value == "workspace")
-            })
+            .is_none_or(|values| values.iter().any(|value| value == "workspace"))
     });
     let Some(command) = tools
         .iter_mut()

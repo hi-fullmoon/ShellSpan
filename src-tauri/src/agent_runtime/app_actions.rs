@@ -3108,8 +3108,7 @@ fn is_settled_or_gated(item: &OrchestratedSessionStatus) -> bool {
     item.ended
         || item.archived
         || item.waiting_reason.is_some()
-        || (!matches!(item.status.as_str(), "running")
-            && !(item.status == "idle" && item.pending_turns > 0))
+        || !(item.status == "running" || (item.status == "idle" && item.pending_turns > 0))
 }
 
 pub(crate) fn is_async_app_session_call(tool_name: &str, arguments: &Value) -> bool {

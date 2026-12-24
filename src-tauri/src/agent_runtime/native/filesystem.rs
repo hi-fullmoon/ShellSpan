@@ -1287,9 +1287,9 @@ fn compute_patch_preview(
     })
 }
 
-fn parse_hunk_header_starts(
-    header: &str,
-) -> Option<(usize, Option<usize>, usize, Option<usize>, &str)> {
+type ParsedHunkHeader<'a> = (usize, Option<usize>, usize, Option<usize>, &'a str);
+
+fn parse_hunk_header_starts(header: &str) -> Option<ParsedHunkHeader<'_>> {
     let rest = header.strip_prefix("@@ -")?;
     let (ranges, after) = rest.split_once(" @@")?;
     let (old_part, new_part) = ranges.split_once(" +")?;
@@ -6519,9 +6519,9 @@ mod tests {
                     .rsplit_once('/')
                     .map(|(p, _)| if p.is_empty() { "/" } else { p })
                     .unwrap_or("/");
-                if !entries
+                if entries
                     .get(parent)
-                    .is_some_and(|perm| remote_kind(Some(*perm)) == "directory")
+                    .is_none_or(|perm| remote_kind(Some(*perm)) != "directory")
                 {
                     return Err(ssh2::Error::new(ssh2::ErrorCode::SFTP(2), "no such file"));
                 }
