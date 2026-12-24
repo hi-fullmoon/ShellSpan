@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { formatAgentNotificationContent } from '@/hooks/useDesktopNotifications';
 import { OPEN_AGENT_SESSION_EVENT } from '@/lib/app-actions/types';
+import { initI18n } from '@/locales';
 import { AgentNotificationMonitor } from '@/lib/notifications/agent-notification-monitor';
 import { navigateToNotificationTarget } from '@/lib/notifications/navigation';
 import {
@@ -368,6 +370,47 @@ describe('AgentNotificationMonitor', () => {
       kind: 'failed',
       detail: 'Retry failed',
     });
+  });
+
+  it('does not leak internal approval or failure reason codes into notification content', async () => {
+    await initI18n('zh-CN');
+    const monitor = new AgentNotificationMonitor();
+    monitor.observeSessionEvent({
+      ...baseEvent({ seq: 1 }),
+      type: 'session/created',
+      data: { taskId: 'task-1', goal: '检查 H115 服务', executionSurface: 'direct' },
+    });
+
+    const approval = monitor.observeSessionEvent({
+      ...baseEvent({ seq: 2 }),
+      type: 'tool/approval',
+      data: {
+        requestId: 'req-1',
+        callId: 'call-1',
+        approvalId: 'appr-1',
+        status: 'requested',
+        prompt: 'Allow exec_command on prod-web-01 for Session task task-1?\n\nNative effect: StateChange',
+        reason: 'nativePolicyRequiresApproval',
+      },
+    });
+    expect(approval).not.toBeNull();
+    expect(approval?.detail).toBeUndefined();
+    const formattedApproval = formatAgentNotificationContent(approval!);
+    expect(formattedApproval.body).toContain('运行命令 · prod-web-01');
+    expect(formattedApproval.body).not.toContain('nativePolicyRequiresApproval');
+
+    const failed = monitor.observeSessionEvent({
+      ...baseEvent({ seq: 3 }),
+      type: 'agent/status',
+      data: {
+        status: 'failed',
+        reason: 'stepLimitExceeded: maximum 24 Steps per Turn',
+      },
+    });
+    expect(failed).not.toBeNull();
+    const formattedFailure = formatAgentNotificationContent(failed!);
+    expect(formattedFailure.body).toContain('24');
+    expect(formattedFailure.body).not.toContain('stepLimitExceeded');
   });
 });
 

@@ -1,4 +1,9 @@
 import type { AgentSudoPromptEvent } from '@/lib/ipc/tauri';
+import {
+  isInternalApprovalReason,
+  isInternalRuntimeStatusReason,
+  isMachineApprovalPrompt,
+} from '@/lib/ai/approval-presentation';
 import type { AgentSessionEvent } from '@/types/agent-session';
 import type { DesktopNotificationTarget, DesktopNotificationUrgency } from '@/types';
 import { sanitizeNotificationText } from './policy';
@@ -11,6 +16,7 @@ export interface AgentNotificationCandidate {
   readonly sessionId?: string;
   readonly sessionTitle?: string;
   readonly detail?: string;
+  readonly approvalPrompt?: string;
   readonly account?: string;
   readonly target: DesktopNotificationTarget;
   readonly urgency: DesktopNotificationUrgency;
@@ -99,12 +105,6 @@ export class AgentNotificationMonitor {
     };
   }
 
-  private isMachinePrompt(value: string): boolean {
-    return value.length > 240
-      || value.includes('\n')
-      || /Session task|Native effect:|Sensitive paths:|Network destinations:|TTL:/i.test(value);
-  }
-
   observeSessionEvent(event: AgentSessionEvent): AgentNotificationCandidate | null {
     const meta = this.getOrCreateSession(event.sessionId);
 
@@ -158,19 +158,24 @@ export class AgentNotificationMonitor {
         }
         const rootSessionId = this.resolveRootSessionId(event.sessionId);
         const sessionTitle = this.sessions.get(rootSessionId)?.title ?? meta.title;
-        const rawPrompt = event.data.prompt && !this.isMachinePrompt(event.data.prompt)
-          ? event.data.prompt
+        const prompt = event.data.prompt?.trim();
+        const rawPrompt = prompt && !isMachineApprovalPrompt(prompt)
+          ? prompt
           : undefined;
-        const rawReason = event.data.reason && !this.isMachinePrompt(event.data.reason)
+        const rawReason = event.data.reason
+          && !isMachineApprovalPrompt(event.data.reason)
+          && !isInternalApprovalReason(event.data.reason)
           ? event.data.reason
           : undefined;
         const detail = rawPrompt ?? rawReason;
+        const approvalPrompt = !detail && prompt ? prompt : undefined;
         return {
           kind: 'approval',
           dedupeKey,
           sessionId: event.sessionId,
           sessionTitle,
           detail: detail ? sanitizeNotificationText(detail, 140) : undefined,
+          ...(approvalPrompt ? { approvalPrompt } : {}),
           target: this.buildAgentTarget(event.sessionId, true),
           urgency: 'critical',
         };
@@ -288,12 +293,15 @@ export class AgentNotificationMonitor {
         if (!this.claimKey(dedupeKey)) {
           return null;
         }
+        const detail = status === 'failed' && event.data.reason && !isInternalRuntimeStatusReason(event.data.reason)
+          ? sanitizeNotificationText(event.data.reason, 140)
+          : undefined;
         return {
           kind,
           dedupeKey,
           sessionId: event.sessionId,
           sessionTitle: meta.title,
-          detail: event.data.reason ? sanitizeNotificationText(event.data.reason, 140) : undefined,
+          detail,
           target: this.buildAgentTarget(event.sessionId),
           urgency: status === 'failed' ? 'critical' : 'normal',
         };

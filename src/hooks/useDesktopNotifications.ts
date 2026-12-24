@@ -6,6 +6,7 @@ import {
   listenToAgentSudoPrompt,
   listenToDesktopNotificationClicked,
 } from '@/lib/ipc/tauri';
+import { formatApprovalDetail, formatRuntimeStatusDetail } from '@/lib/ai/approval-presentation';
 import { createLogger } from '@/lib/logger';
 import {
   AgentNotificationMonitor,
@@ -46,16 +47,21 @@ export function formatAgentNotificationContent(
   const sessionLabel = candidate.sessionTitle || t('notifications.agent.defaultSession');
 
   switch (candidate.kind) {
-    case 'approval':
+    case 'approval': {
+      const detail = formatApprovalDetail(
+        { status: 'requested', prompt: candidate.approvalPrompt ?? candidate.detail, reason: candidate.detail },
+        t,
+      );
       return {
         title: t('notifications.agent.approvalTitle'),
-        body: candidate.detail
+        body: detail
           ? t('notifications.agent.sessionWithDetail', {
               session: sessionLabel,
-              detail: candidate.detail,
+              detail,
             })
           : t('notifications.agent.approvalBody', { session: sessionLabel }),
       };
+    }
     case 'question':
       return {
         title: t('notifications.agent.questionTitle'),
@@ -78,16 +84,18 @@ export function formatAgentNotificationContent(
         title: t('notifications.agent.completedTitle'),
         body: t('notifications.agent.completedBody', { session: sessionLabel }),
       };
-    case 'failed':
+    case 'failed': {
+      const detail = formatRuntimeStatusDetail(candidate.detail, t, { isFailure: true });
       return {
         title: t('notifications.agent.failedTitle'),
-        body: candidate.detail
+        body: detail
           ? t('notifications.agent.sessionWithDetail', {
               session: sessionLabel,
-              detail: candidate.detail,
+              detail,
             })
           : t('notifications.agent.failedBody', { session: sessionLabel }),
       };
+    }
   }
 }
 
