@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { AiSidebarBridge } from '@/components/ai/workspace/ai-workspace-controller';
 import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { useAgentWorkspaceStore, type AgentWorkspaceCompanionFileTab } from '@/stores/agentWorkspaceStore';
@@ -23,6 +23,40 @@ const AgentWorkspaceFilePreviewPanel = lazy(() =>
 const PANE_OPEN_TRANSITION_MS = 200;
 const PANE_CLOSE_TRANSITION_MS = 180;
 const PANE_TRANSITION_FALLBACK_BUFFER_MS = 80;
+
+type TerminalTransitionLockStyle = CSSProperties & {
+  '--agent-workspace-terminal-lock-width'?: string;
+  '--agent-workspace-terminal-lock-height'?: string;
+};
+
+function computeTerminalTransitionLockStyle(
+  frameNode: HTMLElement | null,
+  split: number,
+  maximized: boolean,
+): TerminalTransitionLockStyle | undefined {
+  if (!frameNode) return undefined;
+  const rect = frameNode.getBoundingClientRect();
+  const stacked = window.getComputedStyle(frameNode).flexDirection === 'column';
+  if (stacked) {
+    const lockHeight = Math.round(maximized ? rect.height : rect.height * 0.4);
+    return lockHeight > 0
+      ? { '--agent-workspace-terminal-lock-height': `${lockHeight}px` }
+      : undefined;
+  }
+  if (maximized) {
+    const lockWidth = Math.round(rect.width);
+    return lockWidth > 0
+      ? { '--agent-workspace-terminal-lock-width': `${lockWidth}px` }
+      : undefined;
+  }
+  const rawWidth = Math.round((1 - split) * rect.width - 1);
+  const maxWidth = Math.max(0, Math.round(rect.width - 321));
+  const minWidth = Math.min(260, maxWidth);
+  const lockWidth = Math.min(maxWidth, Math.max(minWidth, rawWidth));
+  return lockWidth > 0
+    ? { '--agent-workspace-terminal-lock-width': `${lockWidth}px` }
+    : undefined;
+}
 
 type AgentWorkspacePaneTransitionPhase =
   | 'closed'
@@ -169,32 +203,17 @@ export function AgentWorkspaceLayout({ children }: { children: ReactNode }): Rea
     || terminalPhase === 'closing';
   const isAnyTransitioning = isSidebarTransitioning || isTerminalTransitioning;
 
-  useLayoutEffect(() => {
-    const terminalNode = terminalRef.current;
-    if (!terminalNode) return;
-    if (!isTerminalTransitioning) {
-      terminalNode.style.removeProperty('--agent-workspace-terminal-lock-width');
-      terminalNode.style.removeProperty('--agent-workspace-terminal-lock-height');
-      return;
-    }
-    const frameNode = frameRef.current;
-    if (!frameNode) return;
-    const rect = frameNode.getBoundingClientRect();
-    const stacked = window.getComputedStyle(frameNode).flexDirection === 'column';
-    if (stacked) {
-      terminalNode.style.removeProperty('--agent-workspace-terminal-lock-width');
-      const lockHeight = Math.round(rect.height * 0.4);
-      if (lockHeight > 0) {
-        terminalNode.style.setProperty('--agent-workspace-terminal-lock-height', `${lockHeight}px`);
-      }
-    } else {
-      terminalNode.style.removeProperty('--agent-workspace-terminal-lock-height');
-      const lockWidth = Math.round((1 - useAgentWorkspaceStore.getState().split) * rect.width - 1);
-      if (lockWidth > 0) {
-        terminalNode.style.setProperty('--agent-workspace-terminal-lock-width', `${lockWidth}px`);
-      }
-    }
-  }, [isTerminalTransitioning]);
+  const terminalLockStyleRef = useRef<TerminalTransitionLockStyle | undefined>(undefined);
+  if (!isTerminalTransitioning) {
+    terminalLockStyleRef.current = undefined;
+  } else if (terminalLockStyleRef.current === undefined) {
+    terminalLockStyleRef.current = computeTerminalTransitionLockStyle(
+      frameRef.current,
+      useAgentWorkspaceStore.getState().split,
+      rightPaneMaximized,
+    );
+  }
+  const terminalTransitionStyle = terminalLockStyleRef.current;
 
   useLayoutEffect(() => {
     if (!isAnyTransitioning) return;
@@ -315,6 +334,7 @@ export function AgentWorkspaceLayout({ children }: { children: ReactNode }): Rea
           </div>
           <div
             ref={terminalRef}
+            style={terminalTransitionStyle}
             data-slot="agent-workspace-terminal"
             data-pane-transition={isTerminalTransitioning ? terminalPhase : undefined}
             aria-hidden={terminalHidden || terminalPhase === 'closing' || undefined}

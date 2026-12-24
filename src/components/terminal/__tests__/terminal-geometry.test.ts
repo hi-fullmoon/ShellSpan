@@ -159,6 +159,49 @@ describe('StableFitAddon', () => {
     }
   });
 
+  it('returns undefined instead of clamping to 2 columns when host is collapsed or narrower than two cells', () => {
+    const host = document.createElement('div');
+    host.style.width = '400px';
+    host.style.height = '300px';
+    document.body.appendChild(host);
+    const terminal = new Terminal({ rows: 24, cols: 80, overviewRuler: { width: 14 } });
+    const fitAddon = new StableFitAddon();
+    terminal.loadAddon(fitAddon);
+
+    const superProposeSpy = vi.spyOn(FitAddon.prototype, 'proposeDimensions');
+    try {
+      terminal.open(host);
+      terminal.element!.style.padding = '4px 0 4px 12px';
+      const screen = terminal.element!.querySelector<HTMLElement>('.xterm-screen')!;
+      screen.style.width = '640px';
+      screen.style.height = '384px';
+      superProposeSpy.mockReturnValue({ cols: 2, rows: 18 });
+
+      // Collapsed width (e.g. opening-start width: 0) must not emit cols=2.
+      host.style.width = '0px';
+      expect(fitAddon.proposeDimensions()).toBeUndefined();
+
+      // Barely positive width with less than 2 character cells (26px chrome + 10px < 2 * 8px) must not emit cols=2.
+      host.style.width = '36px';
+      expect(fitAddon.proposeDimensions()).toBeUndefined();
+
+      // Collapsed height (stacked opening-start height: 0) must not emit rows=1.
+      host.style.width = '400px';
+      host.style.height = '0px';
+      expect(fitAddon.proposeDimensions()).toBeUndefined();
+
+      // Restored measurable host returns stabilized dimensions.
+      host.style.width = '400px';
+      host.style.height = '300px';
+      superProposeSpy.mockReturnValue({ cols: 46, rows: 18 });
+      expect(fitAddon.proposeDimensions()).toEqual({ cols: 46, rows: 18 });
+    } finally {
+      superProposeSpy.mockRestore();
+      terminal.dispose();
+      host.remove();
+    }
+  });
+
   it('keeps the full 12px left gutter inside .terminal.xterm so alternate-screen edge fills cover it', () => {
     expect(TERMINAL_CONTAINER_CLASS).toContain('[&>.terminal.xterm]:p-[4px_0_4px_12px]');
   });

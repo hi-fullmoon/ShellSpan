@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { StrictMode } from 'react';
+import { StrictMode, useLayoutEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -471,6 +471,67 @@ describe('AgentWorkspaceSidebar', () => {
 
       expect(terminalPane).toHaveAttribute('data-pane-transition', 'closing');
       expect(terminalPane.style.getPropertyValue('--agent-workspace-terminal-lock-width')).toBe('399px');
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
+        configurable: true,
+        value: originalGetAnimations,
+      });
+    }
+  });
+
+  it('applies --agent-workspace-terminal-lock-width before child useLayoutEffect runs when expanding the terminal pane', () => {
+    useAgentWorkspaceStore.setState({
+      enabled: true,
+      hasOpened: true,
+      terminalOpen: false,
+      split: 0.6,
+    });
+    const originalGetAnimations = HTMLElement.prototype.getAnimations;
+    Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
+      configurable: true,
+      value: () => [],
+    });
+
+    const observedLockWidths: string[] = [];
+    function ChildLayoutProbe() {
+      const open = useAgentWorkspaceStore((s) => s.terminalOpen);
+      useLayoutEffect(() => {
+        if (!open) return;
+        const pane = document.querySelector<HTMLElement>('[data-slot="agent-workspace-terminal"]');
+        observedLockWidths.push(pane?.style.getPropertyValue('--agent-workspace-terminal-lock-width') ?? '');
+      }, [open]);
+      return <div data-testid="terminal-child-probe" />;
+    }
+
+    try {
+      render(
+        <TooltipProvider>
+          <AgentWorkspaceLayout>
+            <ChildLayoutProbe />
+          </AgentWorkspaceLayout>
+        </TooltipProvider>,
+      );
+
+      const frame = document.querySelector<HTMLElement>('[data-slot="agent-workspace-layout"]')!;
+      const terminalPane = document.querySelector<HTMLElement>('[data-slot="agent-workspace-terminal"]')!;
+      vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue({
+        width: 1000,
+        height: 600,
+        top: 0,
+        left: 0,
+        right: 1000,
+        bottom: 600,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+
+      act(() => {
+        useAgentWorkspaceStore.getState().setTerminalOpen(true);
+      });
+
+      expect(terminalPane).toHaveAttribute('data-pane-transition', 'opening-start');
+      expect(observedLockWidths).toEqual(['399px']);
     } finally {
       Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
         configurable: true,

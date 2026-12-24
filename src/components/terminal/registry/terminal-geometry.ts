@@ -86,10 +86,39 @@ export class StableFitAddon extends FitAddon {
   }
 
   override proposeDimensions(): ITerminalDimensions | undefined {
-    const proposed = super.proposeDimensions();
     const terminal = this.boundTerminal;
     const element = terminal?.element;
     const parent = element?.parentElement;
+    let parentWidth = Number.NaN;
+    let parentHeight = Number.NaN;
+    let availableWidth = Number.NaN;
+    let availableHeight = Number.NaN;
+    if (terminal && element && parent) {
+      const parentStyle = window.getComputedStyle(parent);
+      parentHeight = parseInt(parentStyle.getPropertyValue('height'), 10);
+      parentWidth = parseInt(parentStyle.getPropertyValue('width'), 10);
+      const elementStyle = window.getComputedStyle(element);
+      const paddingY = (parseInt(elementStyle.getPropertyValue('padding-top'), 10) || 0)
+        + (parseInt(elementStyle.getPropertyValue('padding-bottom'), 10) || 0);
+      const paddingX = (parseInt(elementStyle.getPropertyValue('padding-right'), 10) || 0)
+        + (parseInt(elementStyle.getPropertyValue('padding-left'), 10) || 0);
+      const overviewRulerWidth = terminal.options.scrollback === 0
+        ? 0
+        : terminal.options.overviewRuler?.width || 14;
+      availableWidth = parentWidth - paddingX - overviewRulerWidth;
+      availableHeight = parentHeight - paddingY;
+      // FitAddon clamps zero/negative available space to cols=2, rows=1.
+      // Treat collapsed containers as unmeasurable so transient transitions
+      // never shrink the terminal or send a 2-column SIGWINCH to the PTY.
+      if (
+        (Number.isFinite(parentWidth) && availableWidth <= 0)
+        || (Number.isFinite(parentHeight) && availableHeight <= 0)
+      ) {
+        return undefined;
+      }
+    }
+
+    const proposed = super.proposeDimensions();
     const screen = element?.querySelector<HTMLElement>('.xterm-screen');
     if (!proposed || !terminal || !element || !parent || !screen) return proposed;
 
@@ -99,23 +128,19 @@ export class StableFitAddon extends FitAddon {
       return proposed;
     }
 
-    const parentStyle = window.getComputedStyle(parent);
-    const parentHeight = parseInt(parentStyle.getPropertyValue('height'), 10);
-    const parentWidth = Math.max(0, parseInt(parentStyle.getPropertyValue('width'), 10));
-    const elementStyle = window.getComputedStyle(element);
-    const paddingY = parseInt(elementStyle.getPropertyValue('padding-top'), 10)
-      + parseInt(elementStyle.getPropertyValue('padding-bottom'), 10);
-    const paddingX = parseInt(elementStyle.getPropertyValue('padding-right'), 10)
-      + parseInt(elementStyle.getPropertyValue('padding-left'), 10);
-    const overviewRulerWidth = terminal.options.scrollback === 0
-      ? 0
-      : terminal.options.overviewRuler?.width || 14;
+    if (
+      Number.isFinite(availableWidth)
+      && terminal.cols >= 4
+      && availableWidth < (screenWidth / terminal.cols) * 2
+    ) {
+      return undefined;
+    }
 
     return stabilizeTerminalDimensions(proposed, {
       currentCols: terminal.cols,
       currentRows: terminal.rows,
-      availableWidth: parentWidth - paddingX - overviewRulerWidth,
-      availableHeight: parentHeight - paddingY,
+      availableWidth: Math.max(0, availableWidth),
+      availableHeight,
       screenWidth,
       screenHeight,
       devicePixelRatio: window.devicePixelRatio || 1,

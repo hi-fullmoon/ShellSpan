@@ -1109,6 +1109,37 @@ describe('terminalRegistry', () => {
     terminalRegistry.disposeAll();
   });
 
+  it('defers attach() and fit() resize IPC while suspended and syncs once resumed', async () => {
+    const { invokeResizeSession } = await import('@/lib/ipc/tauri');
+    const controller = createController('s-suspended-attach');
+    Object.defineProperty(controller.container, 'offsetParent', {
+      configurable: true,
+      get: () => document.body,
+    });
+    const fitSpy = vi.spyOn(controller.fitAddon, 'fit');
+    const proposeSpy = vi.spyOn(controller.fitAddon, 'proposeDimensions')
+      .mockReturnValue({ cols: 80, rows: 24 });
+    vi.mocked(invokeResizeSession).mockClear();
+
+    const resume = terminalRegistry.suspendResize();
+    try {
+      controller.attach(document.createElement('div'));
+      controller.fit();
+      expect(fitSpy).not.toHaveBeenCalled();
+      expect(invokeResizeSession).not.toHaveBeenCalled();
+    } finally {
+      resume();
+    }
+
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(proposeSpy).toHaveBeenCalled();
+    expect(invokeResizeSession).toHaveBeenCalledOnce();
+    expect(invokeResizeSession).toHaveBeenCalledWith('s-suspended-attach', 80, 24);
+    terminalRegistry.disposeAll();
+  });
+
   it('retries the latest resize after a transient IPC failure', async () => {
     vi.useFakeTimers();
     const { invokeResizeSession } = await import('@/lib/ipc/tauri');

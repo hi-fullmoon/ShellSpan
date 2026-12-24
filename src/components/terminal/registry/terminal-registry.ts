@@ -1159,16 +1159,18 @@ class TerminalControllerImpl implements TerminalController {
 
     this.updateElementStyles();
 
-    try {
-      const previousCols = this.terminal.cols;
-      const previousRows = this.terminal.rows;
-      const preResize = this.snapshotOriginObservation();
-      this.fitAddon.fit();
-      if (this.terminal.cols !== previousCols || this.terminal.rows !== previousRows) {
-        this.recordPreResizeOriginSnapshot(preResize);
+    if (!this.isResizeSuspended()) {
+      try {
+        const previousCols = this.terminal.cols;
+        const previousRows = this.terminal.rows;
+        const preResize = this.snapshotOriginObservation();
+        this.fitAddon.fit();
+        if (this.terminal.cols !== previousCols || this.terminal.rows !== previousRows) {
+          this.recordPreResizeOriginSnapshot(preResize);
+        }
+      } catch {
+        // fit() can fail without a measurable container; harmless.
       }
-    } catch {
-      // fit() can fail without a measurable container; harmless.
     }
 
     if (!this.resizeObserver) {
@@ -1186,7 +1188,7 @@ class TerminalControllerImpl implements TerminalController {
     }
 
     // Initial resize now that cols/rows are measurable after open().
-    if (this.opened) {
+    if (this.opened && !this.isResizeSuspended()) {
       this.sendResize(this.terminal.cols, this.terminal.rows);
     }
 
@@ -1301,6 +1303,7 @@ class TerminalControllerImpl implements TerminalController {
     // Also refresh the rows when a previously hidden terminal becomes visible.
     if (this.host) {
       this.cancelPendingResize();
+      if (this.isResizeSuspended()) return;
       const previousCols = this.terminal.cols;
       const previousRows = this.terminal.rows;
       let dimensionsChanged = false;
@@ -1317,7 +1320,7 @@ class TerminalControllerImpl implements TerminalController {
       } catch {
         // The host can still be unmeasurable during a section transition.
       }
-      if (dimensionsChanged) {
+      if (dimensionsChanged || (this.opened && this.lastSentDimensions === null)) {
         this.sendResize(this.terminal.cols, this.terminal.rows);
       }
       if (forceRefresh || dimensionsChanged) {
@@ -1938,7 +1941,7 @@ class TerminalControllerImpl implements TerminalController {
     if (Boolean(previous.webglRenderer) !== Boolean(preferences.webglRenderer)) {
       this.syncWebglRenderer(Boolean(preferences.webglRenderer));
     }
-    if (geometryChanged && this.host) {
+    if (geometryChanged && this.host && !this.isResizeSuspended()) {
       const previousCols = this.terminal.cols;
       const previousRows = this.terminal.rows;
       try {
