@@ -3182,6 +3182,11 @@ fn rejects_bound_terminal_surface_on_workbench_and_direct_targets_and_guards_pro
     };
     store.create(ask_req).unwrap();
 
+    let project_root = std::env::temp_dir()
+        .join("shellspan-project-guard")
+        .to_string_lossy()
+        .into_owned();
+
     // Ask-only Workbench sessions cannot switch to BoundTerminal or bind a project root.
     assert!(store
         .append(
@@ -3199,7 +3204,7 @@ fn rejects_bound_terminal_surface_on_workbench_and_direct_targets_and_guards_pro
             None,
             None,
             AgentSessionEventPayload::SessionProjectRootBound {
-                root: "/tmp/project".into(),
+                root: project_root.clone(),
             },
         )
         .is_err());
@@ -3251,14 +3256,14 @@ fn rejects_bound_terminal_surface_on_workbench_and_direct_targets_and_guards_pro
             None,
             None,
             AgentSessionEventPayload::SessionProjectRootBound {
-                root: "/tmp/project".into(),
+                root: project_root.clone(),
             },
         )
         .unwrap();
     let bound = store.snapshot("agent-workspace-project-guard").unwrap();
     let target = bound.header.target.expect("target");
-    assert_eq!(target.cwd.as_deref(), Some("/tmp/project"));
-    assert_eq!(target.local_root.as_deref(), Some("/tmp/project"));
+    assert_eq!(target.cwd.as_deref(), Some(project_root.as_str()));
+    assert_eq!(target.local_root.as_deref(), Some(project_root.as_str()));
 
     // Direct profile sessions (direct-*) without a bound PTY reject BoundTerminal.
     let direct_req = CreateAgentSessionRequest {

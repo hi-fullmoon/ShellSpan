@@ -2817,7 +2817,8 @@ fn resolve_local_search_path(root: &Path, requested: &str) -> Result<PathBuf, St
         ensure_absolute_no_symlink(&candidate)
             .map_err(|error| virtual_root_hint_error(root, requested).unwrap_or(error))?;
     } else {
-        ensure_no_local_symlink(root, &candidate, false)?;
+        ensure_no_local_symlink(root, &candidate, false)
+            .map_err(|error| virtual_root_hint_error(root, requested).unwrap_or(error))?;
     }
     let canonical = fs::canonicalize(&candidate).map_err(|error| {
         virtual_root_hint_error(root, requested)
