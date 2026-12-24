@@ -1197,7 +1197,7 @@ export function AiWorkspaceController({
                 onClick={() => controller.setLocalSandboxOptOut(!controller.localSandboxOptOut)}
               >
                 {controller.localSandboxOptOut
-                  ? <ShieldOffIcon data-icon="inline-start" className="text-muted-foreground" strokeWidth={1.75} />
+                  ? <ShieldOffIcon data-icon="inline-start" strokeWidth={1.75} />
                   : <ShieldCheckIcon data-icon="inline-start" className="text-emerald-600 dark:text-emerald-400" strokeWidth={1.75} />}
                 <span className="ai-sandbox-trigger-label truncate">
                   {t(controller.localSandboxOptOut ? 'ai.composer.sandbox.off' : 'ai.composer.sandbox.on')}

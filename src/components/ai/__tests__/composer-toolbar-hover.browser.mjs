@@ -29,6 +29,7 @@ server.middlewares.use(async (request, response, next) => {
 });
 
 const background = locator => locator.evaluate(element => getComputedStyle(element).backgroundColor);
+const textColor = locator => locator.evaluate(element => getComputedStyle(element).color);
 const borderRadius = locator => locator.evaluate(element => getComputedStyle(element).borderRadius);
 const tokenBackground = (locator, token) => locator.evaluate((element, token) => {
   const probe = document.createElement('span');
@@ -76,7 +77,7 @@ try {
             permissionControl: h(AgentPermissionSelector, {
               sessionId: '', mode: 'fullAccess', variant: 'composer',
             }),
-            executionSurfaceControl: h(AgentExecutionSurfaceSelector, { surface: 'direct' }),
+            executionSurfaceControl: h(AgentExecutionSurfaceSelector, { surface: 'boundTerminal', realTerminalState: 'ready' }),
             sandboxToggleControl: h(RemoteHostSecurityPopover, {
               profile: {
                 id: 'hover-profile', name: 'Prod', host: '10.0.0.10', port: 22, username: 'root',
@@ -98,6 +99,16 @@ try {
               '.ai-model-trigger', '.ai-context-meter-trigger',
             ].join(', '));
             assert.equal(await controls.count(), 5);
+            const expectedText = await tokenBackground(toolbar, '--ai-text-secondary');
+            for (const selector of [
+              '.ai-composer-add', '.ai-execution-surface-trigger', '.ai-sandbox-trigger',
+              '.ai-model-trigger', '.ai-model-trigger-name', '.ai-context-meter-trigger',
+            ]) {
+              const target = toolbar.locator(selector);
+              await settle(target);
+              assert.equal(await textColor(target), expectedText,
+                `${engine.name()}/${locale}/${theme}/${width}: unified text color on ${selector}`);
+            }
             const expected = await tokenBackground(toolbar, '--accent');
             for (const control of await controls.all()) {
               assert.ok(await control.getAttribute('aria-label'), 'Toolbar actions retain readable labels');

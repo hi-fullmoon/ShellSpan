@@ -147,4 +147,16 @@ describe('AI panel shell divider contract', () => {
       /\.ai-execution-surface-trigger\[data-execution-surface='boundTerminal'\]\[data-terminal-surface-state='unavailable'\]:is\(:hover,\s*\[aria-expanded='true'\],\s*\[data-popup-open\]\):not\(:disabled\)\s*\{\s*background:\s*color-mix\(in srgb,\s*var\(--app-warning\)\s*12%,\s*transparent\);\s*\}/,
     );
   });
+
+  it('unifies neutral composer toolbar triggers on the secondary text token while preserving semantic status accents', () => {
+    const composerControlsCss = readFileSync('src/components/ai/styles/composer-controls.css', 'utf8');
+
+    expect(composerControlsCss).toMatch(
+      /\.ai-composer-add,\s*\.ai-permission-trigger,\s*\.ai-execution-surface-trigger,\s*\.ai-sandbox-trigger,\s*\.ai-model-trigger\s*\{[^}]*color:\s*var\(--ai-text-secondary\);/,
+    );
+    expect(composerControlsCss).not.toMatch(
+      /\.ai-execution-surface-trigger\[data-execution-surface='boundTerminal'\]\s*\{/,
+    );
+    expect(composerControlsCss).not.toMatch(/\.ai-model-trigger-name\s*\{[^}]*\bcolor:/);
+  });
 });
