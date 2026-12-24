@@ -73,6 +73,23 @@
   line-height: 22px;
 }
 
+.ai-user-message-text-collapsed {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 calc(100% - 1.3lh),
+    rgba(0, 0, 0, 0.45) calc(100% - 0.5lh),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 calc(100% - 1.3lh),
+    rgba(0, 0, 0, 0.45) calc(100% - 0.5lh),
+    transparent 100%
+  );
+}
+
 @keyframes ai-user-bubble-enter {
   from { opacity: 0.35; }
   to { opacity: 1; }

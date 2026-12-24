@@ -25,16 +25,36 @@ export function AiUserMessageText({ text }: { readonly text: string }): React.Re
     return () => { disposed = true; observer.disconnect(); };
   }, [text]);
 
+  const collapsed = overflow && !expanded;
+
   return (
     <div className="min-w-0">
-      <span ref={ref} id={id} className={cn('ai-user-message-text block', !expanded && 'line-clamp-3')}>
+      <span
+        ref={ref}
+        id={id}
+        data-collapsed={collapsed || undefined}
+        className={cn(
+          'ai-user-message-text block',
+          !expanded && 'max-h-[3lh] overflow-hidden',
+          collapsed && 'ai-user-message-text-collapsed',
+        )}
+      >
         {text}
       </span>
       {overflow && (
-        <Button variant="link" size="xs" className="mt-1 p-0 underline" aria-expanded={expanded} aria-controls={id}
-          onClick={() => setExpanded(value => !value)}>
-          {t(expanded ? 'ai.workspace.userMessage.collapse' : 'ai.workspace.userMessage.expand')}
-        </Button>
+        <div className="mt-1.5 flex justify-end">
+          <Button
+            type="button"
+            variant="link"
+            size="xs"
+            className="p-0 underline"
+            aria-expanded={expanded}
+            aria-controls={id}
+            onClick={() => setExpanded(value => !value)}
+          >
+            {t(expanded ? 'ai.workspace.userMessage.collapse' : 'ai.workspace.userMessage.expand')}
+          </Button>
+        </div>
       )}
     </div>
   );

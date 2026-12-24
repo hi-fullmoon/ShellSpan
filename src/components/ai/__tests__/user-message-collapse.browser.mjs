@@ -63,6 +63,11 @@ try {
         await text.waitFor();
         await page.evaluate(() => document.fonts.ready);
         assert.equal(await page.getByRole('button', { name: expand, exact: true }).count(), 0, 'Exactly three lines remain fully visible');
+        assert.equal(await text.getAttribute('data-collapsed'), null, 'Non-overflowing messages are not marked collapsed');
+        assert.equal(await text.evaluate(element => {
+          const style = getComputedStyle(element);
+          return style.maskImage === 'none' && style.webkitMaskImage === 'none';
+        }), true, 'Non-overflowing messages have no fade mask');
 
         const fullText = lines.join('\n');
         await page.evaluate(({ text, locale }) => window.showMessage(text, locale), { text: fullText, locale });
@@ -75,15 +80,37 @@ try {
         assert.notEqual(await toggle.evaluate(element => getComputedStyle(element).color),
           await text.evaluate(element => getComputedStyle(element).color), 'Action color distinguishes the toggle from message text');
         assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-        const clampedHeight = (await text.boundingBox()).height;
+        assert.equal(await text.getAttribute('data-collapsed'), 'true');
+        assert.equal(await text.evaluate(element => {
+          const style = getComputedStyle(element);
+          const mask = style.maskImage !== 'none' ? style.maskImage : style.webkitMaskImage;
+          return style.webkitLineClamp === 'none' && mask.includes('linear-gradient');
+        }), true, 'Collapsed text fades out smoothly without ellipsis line-clamping');
+        const clampedBox = await text.boundingBox();
+        const clampedHeight = clampedBox.height;
+        const toggleBox = await toggle.boundingBox();
+        assert.ok(Math.abs((toggleBox.x + toggleBox.width) - (clampedBox.x + clampedBox.width)) < 1,
+          'Expand toggle aligns with the right edge of the message content');
+        assert.ok(toggleBox.x > clampedBox.x, 'Expand toggle sits on the right side of wide messages');
         assert.equal(await text.textContent(), fullText, 'Clamping preserves the complete original text');
         assert.equal(clampedHeight, 66, 'Collapsed text occupies exactly three 22px lines');
         await toggle.focus();
         await page.keyboard.press('Enter');
-        await page.getByRole('button', { name: collapse, exact: true }).waitFor();
-        assert.ok((await text.boundingBox()).height > clampedHeight, 'Keyboard expansion exposes the entire question');
-        await page.getByRole('button', { name: collapse, exact: true }).click();
+        const collapseButton = page.getByRole('button', { name: collapse, exact: true });
+        await collapseButton.waitFor();
+        const expandedBox = await text.boundingBox();
+        const collapseBox = await collapseButton.boundingBox();
+        assert.ok(expandedBox.height > clampedHeight, 'Keyboard expansion exposes the entire question');
+        assert.equal(await text.getAttribute('data-collapsed'), null, 'Expanded text clears collapsed state');
+        assert.equal(await text.evaluate(element => {
+          const style = getComputedStyle(element);
+          return style.maskImage === 'none' && style.webkitMaskImage === 'none';
+        }), true, 'Expanded text removes the bottom fade mask');
+        assert.ok(Math.abs((collapseBox.x + collapseBox.width) - (expandedBox.x + expandedBox.width)) < 1,
+          'Collapse toggle remains aligned with the right edge');
+        await collapseButton.click();
         assert.equal((await text.boundingBox()).height, clampedHeight);
+        assert.equal(await text.getAttribute('data-collapsed'), 'true');
 
         // A single long line must also collapse after wrapping in a narrow pane.
         const wrapped = lines.join(' ').repeat(3);
@@ -91,6 +118,7 @@ try {
         await page.locator('main').evaluate(element => { element.style.width = '280px'; });
         await page.getByRole('button', { name: expand, exact: true }).waitFor();
         assert.equal((await text.boundingBox()).height, 66);
+        assert.equal(await text.getAttribute('data-collapsed'), 'true');
         await page.mouse.move(0, 0);
         await page.locator('main').screenshot({ path: `/tmp/shellspan-user-message-${engine.name()}-${locale}.png` });
         await page.getByRole('button', { name: expand, exact: true }).hover();
@@ -107,6 +135,7 @@ try {
         await page.mouse.move(0, 0);
         await page.locator('main').evaluate(element => { element.style.width = '900px'; });
         await page.waitForFunction(() => !document.querySelector('button[aria-expanded]'));
+        assert.equal(await text.getAttribute('data-collapsed'), null, 'Widening past overflow clears the fade mask');
       }
       const question = '了解AI助手功能 会话主要说明了什么';
       await page.evaluate(text => window.showMessage(text, 'zh-CN', true), question);
