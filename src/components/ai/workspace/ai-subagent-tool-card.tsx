@@ -6,6 +6,7 @@ import { ScrollArea, ScrollAreaContent } from '@/components/ui/scroll-area';
 import { useI18n } from '@/hooks/useI18n';
 import type { AiConversationNodeOf } from '@/lib/ai/conversation-node';
 import { aiErrorMessage } from '@/lib/ai/error-message';
+import { formatRuntimeStatusDetail } from '@/lib/ai/approval-presentation';
 import { extractSubagentToolSummary, type SubagentToolAction } from '@/lib/ai/subagent-lineage';
 import { cn } from '@/lib/utils';
 import type { AgentActivityAgent, AgentSessionPlanStep, AgentSessionRuntimeStatus } from '@/types/agent-session';
@@ -102,7 +103,7 @@ export function AiSubagentToolCard({
     ? aiErrorMessage(summary.errorMessage, t)
     : undefined;
   const translatedResult = summary.resultSummary && !translatedError
-    ? aiErrorMessage(summary.resultSummary, t)
+    ? formatRuntimeStatusDetail(summary.resultSummary, t) ?? undefined
     : undefined;
   const showGoalInBody = Boolean(
     summary.goal && (summary.goal.trim() !== summary.title.trim() || summary.goal.includes('\n')),

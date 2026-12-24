@@ -21,6 +21,11 @@ import { ScrollArea, ScrollAreaContent } from '@/components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
 import { approvalIdentityKey, type ApprovalDecision } from '@/lib/ai/approval-decision';
+import {
+  approvalToolActionLabel,
+  approvalToolShortLabel,
+  isMachineApprovalPrompt,
+} from '@/lib/ai/approval-presentation';
 import type { AiToolNode } from '@/lib/ai/conversation-node';
 import { aiErrorMessage } from '@/lib/ai/error-message';
 import { cn } from '@/lib/utils';
@@ -135,31 +140,12 @@ function trimmedArgumentString(approval: AiPendingApproval, key: string): string
   return value ? value : null;
 }
 
-function isMachinePrompt(value: string): boolean {
-  return value.length > 240
-    || value.includes('\n')
-    || /Session task|Native effect:|Sensitive paths:|Network destinations:|TTL:/i.test(value);
-}
-
 function intentLabel(approval: AiPendingApproval): string | null {
   const explanation = trimmedArgumentString(approval, 'explanation');
   if (explanation) return explanation;
   const prompt = approval.prompt?.trim();
-  return prompt && !isMachinePrompt(prompt) ? prompt : null;
+  return prompt && !isMachineApprovalPrompt(prompt) ? prompt : null;
 }
-
-const APPROVAL_ACTION_KEYS: Readonly<Record<string, LocaleKey>> = {
-  list_directory: 'ai.workspace.approval.action.listDirectory',
-  read_file: 'ai.workspace.approval.action.readFile',
-  write_file: 'ai.workspace.approval.action.writeFile',
-  edit_file: 'ai.workspace.approval.action.editFile',
-  inspect_vim_buffer: 'ai.workspace.approval.action.inspectVimBuffer',
-  insert_vim_text: 'ai.workspace.approval.action.insertVimText',
-  save_vim_buffer: 'ai.workspace.approval.action.saveVimBuffer',
-  close_vim_editor: 'ai.workspace.approval.action.closeVimEditor',
-  search_text: 'ai.workspace.approval.action.searchText',
-  trash_file: 'ai.workspace.approval.action.trashFile',
-};
 
 const APPROVAL_RISK_KEYS = {
   none: {
@@ -373,9 +359,7 @@ export function AiApprovalPanel({
       ? t('ai.workspace.approval.previewUnavailable')
       : null);
   const exactValue = elevated ? `sudo -- ${command}` : command ?? terminalInput ?? terminalMatch;
-  const action = t(APPROVAL_ACTION_KEYS[approval.toolName] ?? 'ai.workspace.approval.action.tool', {
-    tool: approval.toolName,
-  });
+  const action = approvalToolActionLabel(approval.toolName, t, { detailedVim: true });
   const actionPath = argumentString(approval, 'path');
   const searchQuery = approval.toolName === 'search_text' ? argumentString(approval, 'query') : null;
   const exactValueLabel = command
@@ -396,6 +380,9 @@ export function AiApprovalPanel({
     () => deriveSessionAllowLabel(approval, argumentRecord, command),
     [approval, argumentRecord, command],
   );
+  const sessionAllowDisplayLabel = sessionAllowLabel
+    ? (approvalToolShortLabel(sessionAllowLabel, t) ?? sessionAllowLabel)
+    : null;
   const diffPreview = useMemo(() => {
     if (volatileArgumentsMissing) return null;
     const variant = classifyAiTool(approval.toolName);
@@ -760,7 +747,7 @@ export function AiApprovalPanel({
                     )}
                   />
                   <TooltipContent className="max-w-72">
-                    {t('ai.workspace.approval.allowForSessionTooltip', { rule: sessionAllowLabel })}
+                    {t('ai.workspace.approval.allowForSessionTooltip', { rule: sessionAllowDisplayLabel ?? sessionAllowLabel })}
                   </TooltipContent>
                 </Tooltip>
               )}

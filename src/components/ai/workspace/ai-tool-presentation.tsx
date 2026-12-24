@@ -1,6 +1,7 @@
 import { memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode, type RefObject } from 'react';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { applyPatch, diffLines, parsePatch } from 'diff';
+import { formatApprovalDetail } from '@/lib/ai/approval-presentation';
 import {
   getCachedDiffLineHtml,
   highlightDiffLineSync,
@@ -638,7 +639,9 @@ export function toolDisplaySummary(node: ToolNode, t: ReturnType<typeof useI18n>
     const translated = aiErrorMessage(raw, t);
     if (translated !== raw) return translated;
     const inputSummary = toolInputSummary(node, variant)
-      ?? (node.state === 'rejected' ? node.approval?.prompt?.split('\n')[0] : undefined);
+      ?? (node.state === 'rejected' && node.approval
+        ? formatApprovalDetail(node.approval, t) ?? undefined
+        : undefined);
     if (inputSummary) return inputSummary;
     return t(node.state === 'rejected' && !isPreparationValidationFailure(node)
       ? 'ai.workspace.tool.rejected' : 'ai.workspace.tool.failureSummary');
