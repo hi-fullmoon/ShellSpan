@@ -60,12 +60,14 @@ describe('ConnectionPreflightDialog', () => {
     );
   });
 
-  it('offers cancellation while a check is running', () => {
+  it('renders expected direct steps and operation ID upfront while checking to avoid height jump', () => {
     const onCancel = vi.fn();
     render(
       <ConnectionPreflightDialog
         open={true}
         checking={true}
+        operationId="connection-preflight-running"
+        targetEndpoint={{ host: '172.16.0.99', port: 22 }}
         onClose={vi.fn()}
         onCancel={onCancel}
         onRetry={vi.fn()}
@@ -73,7 +75,61 @@ describe('ConnectionPreflightDialog', () => {
       />,
     );
 
+    expect(screen.getByText('connection.preflight.step.dns')).toBeInTheDocument();
+    expect(screen.getByText('connection.preflight.step.tcp')).toBeInTheDocument();
+    expect(screen.getByText('connection.preflight.step.hostKey')).toBeInTheDocument();
+    expect(screen.getByText('connection.preflight.step.authentication')).toBeInTheDocument();
+    expect(screen.getAllByText('connection.preflight.status.pending')).toHaveLength(4);
+    expect(screen.getAllByText('172.16.0.99:22')).toHaveLength(4);
+    expect(screen.getByText('connection-preflight-running')).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders all 7 jump-host steps while checking when jump host is enabled', () => {
+    render(
+      <ConnectionPreflightDialog
+        open={true}
+        checking={true}
+        useJumpHost={true}
+        targetEndpoint={{ host: 'target.internal', port: 22 }}
+        jumpEndpoint={{ host: 'bastion.example.com', port: 2222 }}
+        onClose={vi.fn()}
+        onCancel={vi.fn()}
+        onRetry={vi.fn()}
+        onTrust={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByText('connection.preflight.status.pending')).toHaveLength(7);
+    expect(screen.getByText('connection.preflight.step.jumpHostKey')).toBeInTheDocument();
+    expect(screen.getByText('connection.preflight.step.jumpAuthentication')).toBeInTheDocument();
+    expect(screen.getByText('connection.preflight.step.jumpTunnel')).toBeInTheDocument();
+    expect(screen.getAllByText('bastion.example.com:2222')).toHaveLength(4);
+    expect(screen.getAllByText('target.internal:22')).toHaveLength(3);
+    const card = document.querySelector('[data-slot="preflight-card"]');
+    expect(card).toHaveClass('shrink-0');
+  });
+
+  it('preserves previous step rows dimmed and disables trust action while re-running', () => {
+    render(
+      <ConnectionPreflightDialog
+        open={true}
+        result={unknownKeyResult}
+        checking={true}
+        operationId="connection-preflight-rerun"
+        onClose={vi.fn()}
+        onCancel={vi.fn()}
+        onRetry={vi.fn()}
+        onTrust={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('connection.preflight.checking')).toBeInTheDocument();
+    expect(screen.getByText('Unknown host key')).toBeInTheDocument();
+    expect(screen.getByText('connection-preflight-rerun')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'connection.preflight.trust' })).toBeDisabled();
+    expect(screen.getByRole('list')).toHaveClass('opacity-60');
   });
 });

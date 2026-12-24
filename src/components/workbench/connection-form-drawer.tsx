@@ -208,6 +208,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [preflightOpen, setPreflightOpen] = useState(false);
   const [preflightChecking, setPreflightChecking] = useState(false);
+  const [preflightOperationId, setPreflightOperationId] = useState<string>();
   const [preflightResult, setPreflightResult] = useState<ConnectionPreflightResult>();
   const [preflightError, setPreflightError] = useState<string>();
   const submissionInFlightRef = useRef(false);
@@ -234,6 +235,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
       setErrors({});
       setPreflightOpen(false);
       setPreflightChecking(false);
+      setPreflightOperationId(undefined);
       setPreflightResult(undefined);
       setPreflightError(undefined);
       preflightOperationIdRef.current = undefined;
@@ -478,15 +480,17 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
     };
   };
 
-  const runPreflight = async (): Promise<void> => {
-    if (preflightChecking || !validate()) return;
+  const executePreflight = async (preserveResult: boolean): Promise<void> => {
     const run = preflightRunRef.current + 1;
     preflightRunRef.current = run;
     const operationId = createOperationId('connection-preflight');
     preflightOperationIdRef.current = operationId;
+    setPreflightOperationId(operationId);
     setPreflightOpen(true);
     setPreflightChecking(true);
-    setPreflightResult(undefined);
+    if (!preserveResult) {
+      setPreflightResult(undefined);
+    }
     setPreflightError(undefined);
     try {
       const request = await buildPreflightRequest(operationId);
@@ -495,6 +499,7 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
     } catch (error) {
       logger.error(`connection preflight failed operation_id=${operationId}`, error);
       if (preflightRunRef.current === run) {
+        setPreflightResult(undefined);
         setPreflightError(error instanceof Error ? error.message : String(error));
       }
     } finally {
@@ -503,6 +508,11 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
         preflightOperationIdRef.current = undefined;
       }
     }
+  };
+
+  const runPreflight = async (preserveResult = false): Promise<void> => {
+    if (preflightChecking || !validate()) return;
+    await executePreflight(preserveResult);
   };
 
   const cancelPreflight = (): void => {
@@ -527,12 +537,21 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
     port: number,
     fingerprint?: string,
   ): Promise<void> => {
+    if (preflightChecking || !validate()) return;
+    const run = preflightRunRef.current + 1;
+    preflightRunRef.current = run;
+    setPreflightChecking(true);
+    setPreflightError(undefined);
     try {
       await invokeTrustHost(host, port, fingerprint ?? '');
-      void runPreflight();
+      if (preflightRunRef.current !== run) return;
+      await executePreflight(true);
     } catch (error) {
       logger.error(`failed to trust preflight host host=${host} port=${port}`, error);
-      setPreflightError(error instanceof Error ? error.message : String(error));
+      if (preflightRunRef.current === run) {
+        setPreflightChecking(false);
+        setPreflightError(error instanceof Error ? error.message : String(error));
+      }
     }
   };
 
@@ -934,11 +953,23 @@ export const ConnectionFormDrawer: React.FC<ConnectionFormDrawerProps> = ({
       <ConnectionPreflightDialog
         open={preflightOpen}
         checking={preflightChecking}
+        useJumpHost={form.useJumpHost}
+        operationId={preflightOperationId}
+        targetEndpoint={
+          form.host.trim()
+            ? { host: form.host.trim(), port: Number(form.port) || 22 }
+            : undefined
+        }
+        jumpEndpoint={
+          form.useJumpHost && form.jumpHost.host.trim()
+            ? { host: form.jumpHost.host.trim(), port: Number(form.jumpHost.port) || 22 }
+            : undefined
+        }
         result={preflightResult}
         error={preflightError}
         onClose={closePreflight}
         onCancel={cancelPreflight}
-        onRetry={() => void runPreflight()}
+        onRetry={() => void runPreflight(true)}
         onTrust={(host, port, fingerprint) =>
           void trustPreflightHost(host, port, fingerprint)
         }
