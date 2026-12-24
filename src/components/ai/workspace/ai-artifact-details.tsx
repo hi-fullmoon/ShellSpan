@@ -5,6 +5,7 @@ import { ScrollArea, ScrollAreaContent } from '@/components/ui/scroll-area';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useI18n } from '@/hooks/useI18n';
 import type { AiConversationNodeOf } from '@/lib/ai/conversation-node';
+import type { LocaleKey } from '@/locales';
 import type { AgentArtifactResponse } from '@/types/agent-session';
 import { AiRouteHeader } from './ai-route-header';
 import { taskBudgetArtifactTitleKey } from '@/lib/ai/task-token-budget';
@@ -13,6 +14,44 @@ import { AI_CONTENT_CODE_CLASS } from './ai-style-classes';
 import { AiToolCopyButton } from './ai-tool-presentation';
 
 const ARTIFACT_PREVIEW_BYTES = 256 * 1024;
+
+const ARTIFACT_KIND_KEYS: Readonly<Record<string, LocaleKey>> = {
+  'terminal-output': 'ai.workspace.details.artifactKind.terminalOutput',
+  'native-tool-result': 'ai.workspace.details.artifactKind.toolResult',
+  'tool-result': 'ai.workspace.details.artifactKind.toolResult',
+  'model-tool-result': 'ai.workspace.details.artifactKind.toolResult',
+  'structured-compaction': 'ai.workspace.details.artifactKind.compaction',
+  'compaction-attempt': 'ai.workspace.details.artifactKind.compaction',
+  'context-budget': 'ai.workspace.details.artifactKind.contextBudget',
+  'context-budget-checkpoint': 'ai.workspace.details.artifactKind.contextBudget',
+  text: 'ai.workspace.details.artifactKind.text',
+  'fleet-reconciliation': 'ai.workspace.details.artifactKind.reconciliation',
+  'recovery-reconciliation': 'ai.workspace.details.artifactKind.reconciliation',
+  'independent-fleet-verification': 'ai.workspace.details.artifactKind.verification',
+  'independent-fleet-review': 'ai.workspace.details.artifactKind.review',
+  'artifact-integrity': 'ai.workspace.details.artifactKind.integrity',
+};
+
+const ARTIFACT_SENSITIVITY_KEYS: Readonly<Record<AgentArtifactResponse['metadata']['sensitivity'], LocaleKey>> = {
+  internal: 'ai.workspace.details.sensitivity.internal',
+  sensitiveRedacted: 'ai.workspace.details.sensitivity.sensitiveRedacted',
+};
+
+function artifactKindLabel(
+  kind: string,
+  t: (key: LocaleKey) => string,
+): string {
+  const key = taskBudgetArtifactTitleKey(kind) ?? ARTIFACT_KIND_KEYS[kind];
+  return key ? t(key) : kind;
+}
+
+function artifactSensitivityLabel(
+  sensitivity: AgentArtifactResponse['metadata']['sensitivity'],
+  t: (key: LocaleKey) => string,
+): string {
+  const key = ARTIFACT_SENSITIVITY_KEYS[sensitivity];
+  return key ? t(key) : sensitivity;
+}
 
 function decodeBody(bodyBase64: string): string {
   const binary = atob(bodyBase64);
@@ -122,7 +161,7 @@ export function AiArtifactDetails({
             <>
               <div className="ai-artifact-summary mb-4 flex min-w-0 items-center gap-1">
                 <FileOutputIcon aria-hidden="true" />
-                <span className="min-w-0 truncate">{state.artifact.metadata.kind}</span>
+                <span className="min-w-0 truncate">{artifactKindLabel(state.artifact.metadata.kind, t)}</span>
                 <small className="shrink-0">{state.artifact.metadata.mediaType}</small>
                 <small className="shrink-0">{state.artifact.metadata.sizeBytes} B</small>
                 {state.artifact.truncated && <small className="shrink-0">{t('ai.workspace.details.truncated')}</small>}
@@ -132,7 +171,7 @@ export function AiArtifactDetails({
                 <dt>SHA-256</dt>
                 <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">{state.artifact.metadata.sha256}</dd>
                 <dt>{t('ai.workspace.details.sensitivity')}</dt>
-                <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">{state.artifact.metadata.sensitivity}</dd>
+                <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">{artifactSensitivityLabel(state.artifact.metadata.sensitivity, t)}</dd>
               </dl>
             </>
           )}

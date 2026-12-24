@@ -66,8 +66,41 @@ describe('AI details content sizing', () => {
     );
 
     expect(await screen.findByText(longValue)).toBeInTheDocument();
+    expect(screen.getByText('Text')).toBeInTheDocument();
+    expect(screen.getByText('Internal')).toBeInTheDocument();
     const content = container.querySelector<HTMLElement>('[data-slot="scroll-area-content"]');
     expect(content).toHaveStyle({ minWidth: '0' });
     expect(content?.style.minWidth).not.toBe('fit-content');
+  });
+
+  it('localizes artifact kind and redacted sensitivity labels instead of showing raw enum values', async () => {
+    useAppStore.setState({ locale: 'zh-CN' });
+    await initI18n('zh-CN');
+    const node: AiConversationNodeOf<'artifact'> = {
+      ...baseNode,
+      kind: 'artifact', key: 'artifact:redacted', artifactId: 'redacted',
+      artifactKind: 'terminal-output', title: 'Redacted output', sizeBytes: 12,
+      mediaType: 'text/plain', sha256: 'b'.repeat(64), sensitivity: 'sensitiveRedacted',
+    };
+    const { container } = render(
+      <AiArtifactDetails
+        sessionId={node.sessionId}
+        node={node}
+        onBack={vi.fn()}
+        load={async () => ({
+          metadata: {
+            artifactId: node.artifactId, kind: 'terminal-output', title: node.title,
+            mediaType: 'text/plain', sha256: 'b'.repeat(64), sizeBytes: 12,
+            sensitivity: 'sensitiveRedacted', createdAtUnixMs: 1,
+          },
+          bodyBase64: btoa('hello world!'), truncated: false,
+        })}
+      />,
+    );
+
+    expect(await screen.findByText('终端输出')).toBeInTheDocument();
+    expect(screen.getByText('已脱敏')).toBeInTheDocument();
+    expect(container.textContent).not.toContain('sensitiveRedacted');
+    expect(container.textContent).not.toContain('terminal-output');
   });
 });
