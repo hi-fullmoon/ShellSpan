@@ -210,7 +210,8 @@ const RECOVERABLE_PROCESS_TOOLS = new Set(['wait_process', 'kill_process', 'writ
 export function isUnexecutedRejectedTool(node: AiToolNode): boolean {
   if (node.state !== 'rejected') return false;
   if (typeof node.output !== 'object' || node.output === null || Array.isArray(node.output)) return false;
-  return (node.output as Record<string, unknown>).executed === false;
+  const output = node.output as Record<string, unknown>;
+  return output.executed === false || output.schedulerAdmission === 'notStarted';
 }
 
 export function isPreparationValidationFailure(node: AiToolNode): boolean {

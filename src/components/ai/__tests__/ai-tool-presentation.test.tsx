@@ -484,7 +484,8 @@ describe('AI tool presentation', () => {
     expect(row).not.toHaveTextContent('ephemeralInputUnavailable');
     expect(row).not.toHaveTextContent('{');
     await userEvent.setup().click(row);
-    expect(screen.getByText(/"code": "ephemeralInputUnavailable"/u)).toBeInTheDocument();
+    expect(screen.getByText(diagnostic)).toBeInTheDocument();
+    expect(screen.queryByText(/"code": "ephemeralInputUnavailable"/u)).not.toBeInTheDocument();
   });
 
   it('shows update_plan as a localized task plan with a list icon', async () => {
@@ -1345,6 +1346,106 @@ describe('AI tool presentation', () => {
     } finally {
       useAppStore.setState({ locale: 'en-US' });
       await initI18n('en-US');
+    }
+  });
+
+  it('renders unexecuted preparation and scheduler rejections as FailureSurface without IN/OUT raw JSON for all tools', async () => {
+    useAppStore.setState({ locale: 'en-US' });
+    await initI18n('en-US');
+
+    const preparationPayload = {
+      code: 'TOOL_PREPARATION_REJECTED',
+      phase: 'preparation',
+      execution: 'notStarted',
+      executed: false,
+      retryable: false,
+      recoveryAction: 'inspectErrorAndCorrectRequest',
+      inputSchema: {
+        additionalProperties: false,
+        properties: { cursor: { maxLength: 4096, minLength: 1, type: 'string' } },
+      },
+    };
+
+    const rejectedQueryLogs: AiConversationNodeOf<'tool'> = {
+      ...node,
+      key: 'tool:query-logs-prep-fail',
+      name: 'query_logs',
+      nativeName: 'query_logs',
+      state: 'rejected',
+      input: {
+        maxEntries: 50,
+        service: 'lis-report-publish.service',
+        sinceUnixMs: 1798029635000,
+        untilUnixMs: 1798116100000,
+      },
+      summary: 'query_logs window must be increasing and <= 24h',
+      error: null,
+      output: preparationPayload,
+    };
+
+    const row = render(<AiToolRow node={rejectedQueryLogs} />);
+    expect(row.container.querySelector('.ai-disclosure-title')).toHaveTextContent('Query logs');
+    expect(row.container.querySelector('.ai-disclosure-summary')).toHaveTextContent('lis-report-publish.service');
+    expect(row.container.querySelector('.ai-tool-meta')).toHaveTextContent('Failed');
+    row.unmount();
+
+    const rejectedCases: readonly AiConversationNodeOf<'tool'>[] = [
+      rejectedQueryLogs,
+      {
+        ...node,
+        key: 'tool:plan-prep-fail',
+        name: 'update_plan',
+        state: 'rejected',
+        input: { steps: [] },
+        summary: 'Invalid update_plan arguments: steps must not be empty',
+        error: null,
+        output: preparationPayload,
+      },
+      {
+        ...node,
+        key: 'tool:trash-prep-fail',
+        name: 'trash_file',
+        state: 'rejected',
+        input: { path: '/tmp/foo' },
+        summary: 'trash_file path is outside allowed root',
+        error: null,
+        output: preparationPayload,
+      },
+      {
+        ...node,
+        key: 'tool:terminal-prep-fail',
+        name: 'run_terminal_command',
+        state: 'rejected',
+        input: { command: 'ls' },
+        summary: 'run_terminal_command missing required parameter',
+        error: null,
+        output: preparationPayload,
+      },
+      {
+        ...node,
+        key: 'tool:scheduler-not-started',
+        name: 'inspect_service',
+        nativeName: 'inspect_service',
+        state: 'rejected',
+        input: { service: 'nginx.service' },
+        summary: 'Tool not started: approval settled after restart',
+        error: null,
+        output: { schedulerAdmission: 'notStarted', reason: 'approvalSettledAfterRestart' },
+      },
+    ];
+
+    for (const rejectedCase of rejectedCases) {
+      const { container, unmount } = render(<AiToolExpandedContent node={rejectedCase} />);
+      expect(container.querySelector('[data-ai-tool-view="error"]')).not.toBeNull();
+      expect(container.querySelector('[data-ai-tool-view="generic"]')).toBeNull();
+      expect(container.querySelector('.ai-io-card')).toBeNull();
+      expect(container.querySelector('.ai-io-label')).toBeNull();
+      expect(container.textContent).toContain(rejectedCase.summary ?? '');
+      expect(container.textContent).not.toContain('TOOL_PREPARATION_REJECTED');
+      expect(container.textContent).not.toContain('inputSchema');
+      expect(container.textContent).not.toContain('schedulerAdmission');
+      expect(toolOutputForCopy(rejectedCase)).toBe(rejectedCase.summary);
+      unmount();
     }
   });
 });

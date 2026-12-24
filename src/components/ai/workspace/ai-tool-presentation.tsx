@@ -321,6 +321,29 @@ function toolInputSummary(node: ToolNode, variant: AiToolVariant): string | unde
   const input = asRecord(node.input);
   if (node.name === 'trash_file') return firstString(input, ['path']) ?? node.name;
   if (node.name === 'call_mcp_tool' || node.nativeName === 'call_mcp_tool') return localizedMcpToolSummary(node) ?? undefined;
+  if (isDiagnosticTool(node)) {
+    const toolName = node.nativeName ?? node.name;
+    if (toolName === 'inspect_service' || toolName === 'query_logs') {
+      return firstString(input, ['service', 'keyword']) ?? undefined;
+    }
+    if (toolName === 'diagnose_endpoint') {
+      const host = firstString(input, ['host']);
+      if (host) {
+        return formatEndpointTarget(
+          host,
+          firstNumber(input, ['port']),
+          firstString(input, ['protocol']),
+          firstString(input, ['path']),
+        );
+      }
+    }
+    if (toolName === 'inspect_host') {
+      const fields = Array.isArray(input?.fields)
+        ? input.fields.filter((item): item is string => typeof item === 'string' && item.length > 0)
+        : [];
+      if (fields.length > 0) return fields.join(', ');
+    }
+  }
   const path = variant === 'write' || variant === 'edit' ? toolFilePath(node) : null;
   if (path) return path.split('\n')[0] ?? path;
   const keys: Record<AiToolVariant, readonly string[]> = {
@@ -651,6 +674,13 @@ export function toolDisplaySummary(node: ToolNode, t: ReturnType<typeof useI18n>
 
 function failureOnly(node: ToolNode): string | null {
   if (node.state !== 'failed' && node.state !== 'rejected') return null;
+  if (isUnexecutedRejectedTool(node)) {
+    const output = asRecord(node.output);
+    return node.error
+      || node.summary
+      || firstString(output, ['reason', 'detail', 'message', 'code'])
+      || null;
+  }
   const diagnostic = node.error || node.summary;
   if (!diagnostic) return null;
   return node.output === null || (typeof node.output === 'string' && node.output.trim() === diagnostic.trim())
@@ -4480,10 +4510,7 @@ export function AiToolExpandedContent({
 }) {
   const { t } = useI18n();
   const variant = classifyAiTool(node.name, node.nativeName);
-  const diagnostic = failureOnly(node)
-    ?? ((variant === 'write' || variant === 'edit') && isUnexecutedRejectedTool(node)
-      ? (node.error || node.summary || null)
-      : null);
+  const diagnostic = failureOnly(node);
   if (diagnostic && !httpProbeTimeoutKind(diagnostic)) {
     return <FailureSurface node={node} diagnostic={diagnostic} showCopyActions={showCopyActions} scrollable={scrollable} headerAction={headerAction} />;
   }
@@ -4502,6 +4529,12 @@ export function AiToolExpandedContent({
     }
     const endpointPayload = extractDiagnosticEndpointPayload(node, t);
     if (endpointPayload) return <DiagnosticEndpointSurface payload={endpointPayload} headerAction={headerAction} />;
+    if (node.state === 'failed' || node.state === 'rejected') {
+      const fallbackDiagnostic = node.error || node.summary || outputText(node);
+      if (fallbackDiagnostic) {
+        return <FailureSurface node={node} diagnostic={fallbackDiagnostic} showCopyActions={showCopyActions} scrollable={scrollable} headerAction={headerAction} />;
+      }
+    }
   }
   const vimPayload = node.state === 'succeeded' ? extractVimBridgePayload(node) : null;
   if (vimPayload) {
