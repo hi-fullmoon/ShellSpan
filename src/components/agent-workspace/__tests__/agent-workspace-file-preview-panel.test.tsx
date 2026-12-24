@@ -896,4 +896,178 @@ describe('AgentWorkspaceFilePreviewPanel', () => {
       expect(screen.getByRole('button', { name: t('sftp.preview.findInFile') })).toBeVisible();
     });
   });
+
+  it('renders editable TOML files in CodeEditor with a single unified toolbar', async () => {
+    invokeReadLocalFileForEditMock.mockResolvedValueOnce(editableFile({
+      path: '/repo/Cargo.toml',
+      name: 'Cargo.toml',
+      content: '[package]\nname = "shellspan"\n',
+    }));
+
+    render(
+      <TooltipProvider>
+        <AgentWorkspaceFilePreviewPanel path="/repo/Cargo.toml" title="Cargo.toml" workspaceRoot="/repo" />
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/shellspan/)).toBeVisible();
+    });
+
+    expect(document.querySelectorAll('[data-slot="agent-workspace-file-preview-toolbar"]')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-slot="sftp-preview-toolbar"]')).toHaveLength(0);
+    expect(document.querySelector('[data-slot="code-editor"]')).toHaveAttribute('data-readonly', 'false');
+    expect(screen.getByRole('button', { name: t('sftp.preview.findInFile') })).toBeVisible();
+  });
+
+  it('blocks Mod+S save and external stat checks while switching files to prevent cross-file writes', async () => {
+    isTauriRuntimeMock.mockReturnValue(true);
+    let resolveSecond!: (value: ReadEditableFileResponse) => void;
+    invokeReadLocalFileForEditMock
+      .mockResolvedValueOnce(editableFile({
+        path: '/repo/first.ts',
+        name: 'first.ts',
+        content: 'export const first = 1;',
+        sha256: 'sha-first',
+      }))
+      .mockImplementationOnce(() => new Promise<ReadEditableFileResponse>((resolve) => {
+        resolveSecond = resolve;
+      }));
+
+    const { rerender } = render(
+      <TooltipProvider>
+        <AgentWorkspaceFilePreviewPanel path="/repo/first.ts" title="first.ts" workspaceRoot="/repo" />
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/export const first = 1/)).toBeVisible();
+    });
+
+    const firstKey = buildLocalDocumentKey('/repo/first.ts');
+    act(() => {
+      useCodeEditorDocumentStore.getState().updateDraft(firstKey, 'export const first = 99;');
+    });
+
+    rerender(
+      <TooltipProvider>
+        <AgentWorkspaceFilePreviewPanel path="/repo/second.ts" title="second.ts" workspaceRoot="/repo" />
+      </TooltipProvider>,
+    );
+
+    expect(document.querySelector('[data-switching="true"]')).not.toBeNull();
+    const saveButton = document.querySelector<HTMLButtonElement>('[data-slot="agent-workspace-file-preview-toolbar-save"]');
+    expect(saveButton).toBeDisabled();
+
+    // Neither Mod+S nor window focus stat may target the incoming file with the previous file's draft.
+    const panel = document.querySelector<HTMLElement>('[data-slot="agent-workspace-file-preview-panel"]')!;
+    fireEvent.keyDown(panel, { key: 's', metaKey: true });
+    window.dispatchEvent(new Event('focus'));
+    expect(invokeWriteLocalFileMock).not.toHaveBeenCalled();
+    expect(invokeStatLocalFileMock).not.toHaveBeenCalled();
+
+    act(() => {
+      resolveSecond(editableFile({
+        path: '/repo/second.ts',
+        name: 'second.ts',
+        content: 'export const second = 2;',
+        sha256: 'sha-second',
+      }));
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/export const second = 2/)).toBeVisible();
+    });
+  });
+
+  it('closes narrow file explorer overlay on Escape or file selection and preserves tree state across 420px resize', async () => {
+    invokeReadLocalFileForEditMock.mockResolvedValueOnce(editableFile({
+      path: '/repo/README.md',
+      name: 'README.md',
+      content: '# Hello',
+    }));
+    invokeListLocalDirectoryMock.mockResolvedValue({
+      path: '/repo',
+      entries: [
+        { path: '/repo/README.md', name: 'README.md', kind: 'file' },
+        { path: '/repo/notes.txt', name: 'notes.txt', kind: 'file' },
+      ],
+    });
+
+    useAgentWorkspaceStore.setState({ fileExplorerOpen: true });
+
+    let panelWidth = 360;
+    const resizeCallbacks: Array<() => void> = [];
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class MockResizeObserver extends OriginalResizeObserver {
+      private cb: () => void;
+      constructor(cb: ResizeObserverCallback) {
+        super(cb);
+        this.cb = () => cb([], this);
+      }
+      override observe(target: Element) {
+        super.observe(target);
+        if (target.getAttribute('data-slot') === 'agent-workspace-file-preview-panel') {
+          resizeCallbacks.push(this.cb);
+        }
+      }
+    };
+
+    const getRectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('data-slot') === 'agent-workspace-file-preview-panel') {
+        return { width: panelWidth, height: 600, top: 0, left: 0, right: panelWidth, bottom: 600, x: 0, y: 0, toJSON: () => ({}) };
+      }
+      return { width: 100, height: 24, top: 0, left: 0, right: 100, bottom: 24, x: 0, y: 0, toJSON: () => ({}) };
+    });
+
+    try {
+      const { unmount } = render(
+        <TooltipProvider>
+          <AgentWorkspaceFilePreviewPanel path="/repo/README.md" title="README.md" workspaceRoot="/repo" />
+        </TooltipProvider>,
+      );
+
+      await waitFor(() => {
+        expect(document.querySelector('[data-slot="agent-workspace-file-explorer-overlay"]')).not.toBeNull();
+      });
+
+      const explorerNodeBeforeResize = document.querySelector('[data-slot="agent-workspace-file-explorer"]');
+      const listCallsBeforeResize = invokeListLocalDirectoryMock.mock.calls.length;
+
+      // Resizing across the 420px breakpoint switches from overlay to docked without unmounting the tree.
+      panelWidth = 520;
+      act(() => {
+        for (const cb of resizeCallbacks) cb();
+      });
+      await waitFor(() => {
+        expect(document.querySelector('[data-slot="agent-workspace-file-explorer-dock"]')).not.toBeNull();
+      });
+      expect(document.querySelector('[data-slot="agent-workspace-file-explorer"]')).toBe(explorerNodeBeforeResize);
+      expect(invokeListLocalDirectoryMock.mock.calls.length).toBe(listCallsBeforeResize);
+
+      // Resize back to narrow overlay and verify Escape dismisses it.
+      panelWidth = 360;
+      act(() => {
+        for (const cb of resizeCallbacks) cb();
+      });
+      await waitFor(() => {
+        expect(document.querySelector('[data-slot="agent-workspace-file-explorer-overlay"]')).not.toBeNull();
+      });
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(useAgentWorkspaceStore.getState().fileExplorerOpen).toBe(false);
+
+      // Reopen overlay and verify selecting a file closes the overlay automatically.
+      act(() => {
+        useAgentWorkspaceStore.getState().setFileExplorerOpen(true);
+      });
+      await waitFor(() => {
+        expect(document.querySelector('[data-path="/repo/notes.txt"]')).not.toBeNull();
+      });
+      fireEvent.click(document.querySelector('[data-path="/repo/notes.txt"]')!);
+      expect(useAgentWorkspaceStore.getState().fileExplorerOpen).toBe(false);
+      unmount();
+    } finally {
+      getRectSpy.mockRestore();
+      globalThis.ResizeObserver = OriginalResizeObserver;
+    }
+  });
 });

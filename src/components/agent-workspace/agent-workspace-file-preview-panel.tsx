@@ -296,6 +296,7 @@ export function AgentWorkspaceFilePreviewPanel({
   const openFileTab = useAgentWorkspaceStore((state) => state.openFileTab);
   const pinFileTab = useAgentWorkspaceStore((state) => state.pinFileTab);
   const fileExplorerOpen = useAgentWorkspaceStore((state) => state.fileExplorerOpen);
+  const setFileExplorerOpen = useAgentWorkspaceStore((state) => state.setFileExplorerOpen);
   const toggleFileExplorer = useAgentWorkspaceStore((state) => state.toggleFileExplorer);
 
   const targetDocumentKey = useMemo(() => buildLocalDocumentKey(path), [path]);
@@ -434,16 +435,18 @@ export function AgentWorkspaceFilePreviewPanel({
   }, []);
 
   const handleSave = useCallback(async (force = false) => {
+    if (isSwitchingFile) return;
     const store = useCodeEditorDocumentStore.getState();
     const doc = store.documents[documentKey];
     if (!doc || !doc.editable || doc.saving) return;
     if (!doc.dirty && !force && !doc.externalConflict) return;
 
+    const targetPath = activeDocumentPath;
     const contentToSave = doc.draftContent;
     store.setSaving(documentKey, true);
     try {
       const response = await invokeWriteLocalFile({
-        path,
+        path: targetPath,
         content: contentToSave,
         expectedSha256: force ? null : doc.baseSha256,
         force,
@@ -459,7 +462,7 @@ export function AgentWorkspaceFilePreviewPanel({
       }
       useCodeEditorDocumentStore.getState().markSaved(documentKey, contentToSave, response);
       setLoaded((current) => {
-        if (!current || current.path !== path) return current;
+        if (!current || current.path !== targetPath) return current;
         return {
           ...current,
           content: {
@@ -477,29 +480,34 @@ export function AgentWorkspaceFilePreviewPanel({
       const message = reason instanceof Error ? reason.message : String(reason);
       toast.error(t('editor.saveFailed', { error: message }));
     }
-  }, [documentKey, path, t]);
+  }, [activeDocumentPath, documentKey, isSwitchingFile, t]);
 
   const handleEditorChange = useCallback((nextValue: string, editorState: EditorState) => {
+    if (isSwitchingFile) return;
     const store = useCodeEditorDocumentStore.getState();
     store.updateDraft(documentKey, nextValue, editorState);
     const updated = useCodeEditorDocumentStore.getState().documents[documentKey];
     if (updated?.dirty) {
-      const tabId = agentWorkspaceFileTabId(path);
+      const tabId = agentWorkspaceFileTabId(activeDocumentPath);
       const tab = useAgentWorkspaceStore.getState().companionTabs.find((item) => item.id === tabId);
       if (tab?.kind === 'file' && tab.preview) {
         pinFileTab(tabId);
       }
     }
-  }, [documentKey, path, pinFileTab]);
+  }, [activeDocumentPath, documentKey, isSwitchingFile, pinFileTab]);
 
   const handleOpenExternal = useCallback(() => {
     if (!canOpenExternally) return;
-    void invokeOpenPath(path);
+    void invokeOpenPath(path).catch((reason: unknown) => {
+      toast.error(reason instanceof Error ? reason.message : String(reason));
+    });
   }, [canOpenExternally, path]);
 
   const handleReveal = useCallback(() => {
     if (!canOpenExternally) return;
-    void invokeRevealPath(path);
+    void invokeRevealPath(path).catch((reason: unknown) => {
+      toast.error(reason instanceof Error ? reason.message : String(reason));
+    });
   }, [canOpenExternally, path]);
 
   const handleCopyPath = useCallback(() => {
@@ -527,13 +535,18 @@ export function AgentWorkspaceFilePreviewPanel({
 
   // Detect external modifications (AI tool writes or window refocus).
   const checkExternalChange = useCallback(async () => {
+    if (isSwitchingFile) return;
     const doc = useCodeEditorDocumentStore.getState().documents[documentKey];
     if (!doc || !doc.baseSha256 || doc.saving) return;
+    const targetPath = activeDocumentPath;
     try {
-      const stat = await invokeStatLocalFile(path, true);
+      const stat = await invokeStatLocalFile(targetPath, true);
       if (!stat.exists || !stat.sha256) return;
-      if (stat.sha256 === doc.baseSha256) return;
-      if (!doc.dirty) {
+      if (loadedRef.current?.path !== targetPath) return;
+      const latestDoc = useCodeEditorDocumentStore.getState().documents[documentKey];
+      if (!latestDoc || !latestDoc.baseSha256 || latestDoc.saving) return;
+      if (stat.sha256 === latestDoc.baseSha256) return;
+      if (!latestDoc.dirty) {
         setReloadRequest((current) => ({ nonce: current.nonce + 1, force: true, manual: false }));
       } else {
         useCodeEditorDocumentStore.getState().setExternalConflict(documentKey, {
@@ -544,7 +557,7 @@ export function AgentWorkspaceFilePreviewPanel({
     } catch {
       // Ignore transient stat failures in non-Tauri or mocked environments.
     }
-  }, [documentKey, path]);
+  }, [activeDocumentPath, documentKey, isSwitchingFile]);
 
   useEffect(() => {
     if (!canOpenExternally) return undefined;
@@ -555,23 +568,10 @@ export function AgentWorkspaceFilePreviewPanel({
     return () => window.removeEventListener('focus', onFocus);
   }, [canOpenExternally, checkExternalChange]);
 
-  // Warn before window unload if any Agent Workspace editor document has unsaved edits.
-  useEffect(() => {
-    const onBeforeUnload = (event: BeforeUnloadEvent): void => {
-      const docs = useCodeEditorDocumentStore.getState().documents;
-      const hasDirty = Object.values(docs).some((doc) => doc.dirty);
-      if (!hasDirty) return;
-      event.preventDefault();
-      event.returnValue = '';
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, []);
-
   // Support Mod+S from anywhere inside the preview panel (e.g. Markdown Preview tab).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || isSwitchingFile) return;
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
       if (event.key.toLowerCase() !== 's') return;
       const target = event.target as HTMLElement | null;
@@ -583,7 +583,7 @@ export function AgentWorkspaceFilePreviewPanel({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [documentKey, handleSave]);
+  }, [documentKey, handleSave, isSwitchingFile]);
 
   const prevChangesSummaryRef = useRef(changesSummary);
   useEffect(() => {
@@ -672,13 +672,28 @@ export function AgentWorkspaceFilePreviewPanel({
   const showExplorer = Boolean(explorerRoot && fileExplorerOpen);
   const isExplorerOverlay = showExplorer && isNarrowForExplorer;
 
+  useEffect(() => {
+    if (!isExplorerOverlay) return undefined;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setFileExplorerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isExplorerOverlay, setFileExplorerOpen]);
+
   const handleSelectExplorerFile = useCallback((
     filePath: string,
     fileName: string,
     options?: { readonly preview?: boolean },
   ) => {
     openFileTab(filePath, fileName, options);
-  }, [openFileTab]);
+    if (isExplorerOverlay) {
+      setFileExplorerOpen(false);
+    }
+  }, [isExplorerOverlay, openFileTab, setFileExplorerOpen]);
 
   const textPreferences = useMemo<TextPreviewPreferences>(
     () => ({
@@ -711,14 +726,17 @@ export function AgentWorkspaceFilePreviewPanel({
 
   const showBlockingLoader = showLoading && !loaded;
   const showSwitchingIndicator = isSwitchingFile && showLoading;
-  const isInlineText = !showBlockingLoader && !error && Boolean(content) && descriptor?.kind === 'text';
-  const isMarkdown = !showBlockingLoader && !error && Boolean(content) && descriptor?.kind === 'markdown';
   const isStructuredDataTable = useMemo(() => {
     if (showBlockingLoader || error || !content || descriptor?.kind !== 'data') return false;
     if (descriptor.extension === 'csv') return Boolean(parseDelimitedTable(content.content, ','));
     if (descriptor.extension === 'tsv') return Boolean(parseDelimitedTable(content.content, '\t'));
     return false;
   }, [content, descriptor?.extension, descriptor?.kind, error, showBlockingLoader]);
+  const isInlineText = !showBlockingLoader
+    && !error
+    && Boolean(content)
+    && (descriptor?.kind === 'text' || (descriptor?.kind === 'data' && !isStructuredDataTable));
+  const isMarkdown = !showBlockingLoader && !error && Boolean(content) && descriptor?.kind === 'markdown';
   const hasDualPreviewTabs = isMarkdown || isStructuredDataTable;
   const isSourceCodeView = isInlineText || (hasDualPreviewTabs && previewViewMode === 'source');
   const activeTextContent = docRecord?.draftContent ?? content?.content ?? '';
@@ -854,7 +872,7 @@ export function AgentWorkspaceFilePreviewPanel({
                     variant="soft"
                     size="xs"
                     data-slot="agent-workspace-file-preview-toolbar-save"
-                    disabled={isSaving}
+                    disabled={isSaving || isSwitchingFile}
                     onClick={() => void handleSave(false)}
                   />
                 )}
@@ -961,7 +979,7 @@ export function AgentWorkspaceFilePreviewPanel({
                       size="sm"
                       data-slot="agent-workspace-file-preview-save"
                       className={PREVIEW_MENU_ITEM_CLASS}
-                      disabled={isSaving || (!isDirty && !docRecord?.externalConflict)}
+                      disabled={isSaving || isSwitchingFile || (!isDirty && !docRecord?.externalConflict)}
                       onClick={() => void handleSave(false)}
                     >
                       {isSaving ? t('editor.saving') : t('editor.save')}
@@ -1117,6 +1135,7 @@ export function AgentWorkspaceFilePreviewPanel({
     isSaving,
     isSourceCodeView,
     isStructuredDataTable,
+    isSwitchingFile,
     languageLabel,
     lineCount,
     manualReloading,
@@ -1390,41 +1409,38 @@ export function AgentWorkspaceFilePreviewPanel({
         {previewBody}
       </div>
 
-      {showExplorer && explorerRoot && !isExplorerOverlay && (
-        <>
-          <AgentWorkspaceFileExplorerDivider />
+      {showExplorer && explorerRoot && !isExplorerOverlay ? (
+        <AgentWorkspaceFileExplorerDivider />
+      ) : null}
+
+      {showExplorer && explorerRoot && isExplorerOverlay ? (
+        <div
+          data-slot="agent-workspace-file-explorer-overlay-backdrop"
+          aria-hidden="true"
+          className="absolute inset-x-0 top-9 bottom-0 z-20 bg-background/35"
+          onClick={toggleFileExplorer}
+        />
+      ) : null}
+
+      {showExplorer && explorerRoot ? (
+        <div
+          data-slot={isExplorerOverlay ? 'agent-workspace-file-explorer-overlay' : 'agent-workspace-file-explorer-dock'}
+          className={cn(
+            'flex min-h-0 min-w-0 flex-col bg-card',
+            isExplorerOverlay
+              ? 'absolute top-9 right-0 bottom-0 z-20 shrink-0 border-l border-app-border/70 shadow-lg'
+              : 'h-full',
+          )}
+          style={isExplorerOverlay ? { width: 'var(--agent-workspace-file-explorer-overlay-width)' } : undefined}
+        >
           <AgentWorkspaceFileExplorer
             key={explorerRoot}
             rootPath={explorerRoot}
             activeFilePath={path}
             onSelectFile={handleSelectExplorerFile}
           />
-        </>
-      )}
-
-      {showExplorer && explorerRoot && isExplorerOverlay && (
-        <div
-          data-slot="agent-workspace-file-explorer-overlay"
-          className="absolute inset-x-0 top-9 bottom-0 z-20 flex justify-end"
-        >
-          <div
-            aria-hidden="true"
-            className="min-w-0 flex-1 bg-background/35"
-            onClick={toggleFileExplorer}
-          />
-          <div
-            className="flex h-full min-h-0 shrink-0 flex-col border-l border-app-border/70 bg-card shadow-lg"
-            style={{ width: 'var(--agent-workspace-file-explorer-overlay-width)' }}
-          >
-            <AgentWorkspaceFileExplorer
-              key={explorerRoot}
-              rootPath={explorerRoot}
-              activeFilePath={path}
-              onSelectFile={handleSelectExplorerFile}
-            />
-          </div>
         </div>
-      )}
+      ) : null}
     </section>
   );
 }

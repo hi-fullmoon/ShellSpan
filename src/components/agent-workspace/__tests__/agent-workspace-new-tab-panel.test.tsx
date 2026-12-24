@@ -8,6 +8,7 @@ import {
   useAgentWorkspaceStore,
 } from '@/stores/agentWorkspaceStore';
 import { useTerminalStore } from '@/stores/terminalStore';
+import { useWorkbenchWorkspaceStore } from '@/stores/workbenchWorkspaceStore';
 import type { AiSidebarBridge } from '@/components/ai/workspace/ai-workspace-controller';
 import { AgentWorkspaceNewTabPanel } from '../agent-workspace-new-tab-panel';
 
@@ -92,11 +93,11 @@ describe('AgentWorkspaceNewTabPanel', () => {
       expect(useAgentWorkspaceStore.getState().companionTabs.some((tab) => tab.id === AGENT_WORKSPACE_LAUNCHER_TAB_ID)).toBe(false);
       expect(useAgentWorkspaceStore.getState().recentFilePaths).toContain('/repo/src/lib.rs');
 
-      // Reopen launcher and request a new terminal.
+      // Reopen launcher and request a new terminal: keeps launcher open until a connection actually starts.
       useAgentWorkspaceStore.getState().openLauncherTab();
       fireEvent.click(screen.getByRole('button', { name: t('agentWorkspace.rightPane.addTerminal') }));
       expect(newTerminalSpy).toHaveBeenCalledTimes(1);
-      expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('terminal');
+      expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('launcher');
     } finally {
       document.removeEventListener('shellspan:new-terminal-tab', newTerminalSpy);
     }
@@ -291,5 +292,73 @@ describe('AgentWorkspaceNewTabPanel', () => {
       expect(leading?.firstElementChild).toHaveClass('inline-flex', 'h-4', 'min-w-4', 'w-5', 'items-center', 'justify-center');
       expect(leading?.children[1]).toHaveClass('agent-workspace-launcher-text-trim');
     }
+  });
+
+  it('skips workspace file search when canPreviewFiles is false, ignores IME composition keys, and does not clobber selectedRoot when opening a background project task', async () => {
+    useWorkbenchWorkspaceStore.getState().resetForTests();
+    useWorkbenchWorkspaceStore.getState().setSelectedRoot('/repo/current');
+    useAgentWorkspaceStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'terminal',
+      terminalOpen: true,
+      rightPaneTab: 'launcher',
+      companionTabs: [{ id: AGENT_WORKSPACE_LAUNCHER_TAB_ID, kind: 'launcher' }],
+      activeCompanionTabId: AGENT_WORKSPACE_LAUNCHER_TAB_ID,
+      rightPaneTabOrder: [AGENT_WORKSPACE_LAUNCHER_TAB_ID],
+    });
+
+    const listFileReferences = vi.fn(async () => ({
+      entries: [{ path: 'src/app.ts', kind: 'file' as const }],
+      scope: null,
+      status: 'ready' as const,
+      code: null,
+      excluded: 0,
+    }));
+    const openProjectSession = vi.fn();
+    const projectBridge = createSidebarBridge({
+      sessions: [
+        {
+          id: 'agent-workspace-project-bg-1',
+          title: 'Build release notes',
+          status: 'running',
+          archived: false,
+          createdAt: '2026-12-21T10:00:00.000Z',
+          updatedAt: '2026-12-21T10:05:00.000Z',
+          workspaceRoot: '/repo/other',
+          scopeKey: 'workbench',
+        } as never,
+      ],
+      openSession: openProjectSession,
+    });
+
+    render(
+      <TooltipProvider>
+        <AgentWorkspaceNewTabPanel
+          canPreviewFiles={false}
+          listFileReferences={listFileReferences}
+          projectBridge={projectBridge}
+        />
+      </TooltipProvider>,
+    );
+
+    const searchInput = screen.getByRole('searchbox', { name: t('agentWorkspace.launcher.searchLabel') });
+    fireEvent.change(searchInput, { target: { value: 'app' } });
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    expect(listFileReferences).not.toHaveBeenCalled();
+
+    // IME composition Enter/Escape must not trigger launcher actions or clear query.
+    fireEvent.keyDown(searchInput, { key: 'Escape', keyCode: 229 });
+    expect((searchInput as HTMLInputElement).value).toBe('app');
+    fireEvent.change(searchInput, { target: { value: '' } });
+    fireEvent.keyDown(searchInput, { key: 'Enter', keyCode: 229 });
+    expect(useAgentWorkspaceStore.getState().rightPaneTab).toBe('launcher');
+
+    // Clicking a running background project task switches lane without mutating global selectedRoot.
+    fireEvent.click(screen.getByText('Build release notes'));
+    expect(openProjectSession).toHaveBeenCalledTimes(1);
+    expect(useAgentWorkspaceStore.getState().activeLane).toBe('project');
+    expect(useWorkbenchWorkspaceStore.getState().selectedRoot).toBe('/repo/current');
+    useWorkbenchWorkspaceStore.getState().resetForTests();
   });
 });

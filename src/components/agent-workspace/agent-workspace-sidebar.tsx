@@ -335,6 +335,7 @@ function SidebarSessionRow({
 }: SidebarSessionRowProps): React.ReactNode {
   const { t } = useI18n();
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
+  const [dropdownMenuOpen, setDropdownMenuOpen] = useState(false);
   const active = summary.status === 'running' || summary.status === 'waiting';
   const terminal = summary.status === 'completed'
     || summary.status === 'failed'
@@ -427,8 +428,14 @@ function SidebarSessionRow({
       />
       {hasActions && (
         <div className="agent-workspace-sidebar-session-actions flex shrink-0 items-center">
-          <DropdownMenu onOpenChange={(open) => { if (open) onClosePreview(); }}>
-            <Tooltip disabled={contextMenuOpen}>
+          <DropdownMenu
+            open={dropdownMenuOpen}
+            onOpenChange={(open) => {
+              setDropdownMenuOpen(open);
+              if (open) onClosePreview();
+            }}
+          >
+            <Tooltip disabled={contextMenuOpen || dropdownMenuOpen}>
               <TooltipTrigger
                 render={(
                   <DropdownMenuTrigger
@@ -698,6 +705,7 @@ function SortableProjectGroup({
 }: SortableProjectGroupProps): React.ReactNode {
   const { t } = useI18n();
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
+  const [dropdownMenuOpen, setDropdownMenuOpen] = useState(false);
   const {
     attributes,
     listeners,
@@ -776,8 +784,14 @@ function SortableProjectGroup({
       )}
 
       <div className="agent-workspace-sidebar-folder-actions flex shrink-0 items-center gap-0.5">
-        <DropdownMenu onOpenChange={(open) => { if (open) onClosePreview(); }}>
-          <Tooltip disabled={contextMenuOpen}>
+        <DropdownMenu
+          open={dropdownMenuOpen}
+          onOpenChange={(open) => {
+            setDropdownMenuOpen(open);
+            if (open) onClosePreview();
+          }}
+        >
+          <Tooltip disabled={contextMenuOpen || dropdownMenuOpen}>
             <TooltipTrigger
               render={(
                 <DropdownMenuTrigger
@@ -961,6 +975,7 @@ function SortableTerminalGroup({
 }: SortableTerminalGroupProps): React.ReactNode {
   const { t } = useI18n();
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
+  const [dropdownMenuOpen, setDropdownMenuOpen] = useState(false);
   const {
     attributes,
     listeners,
@@ -1050,8 +1065,14 @@ function SortableTerminalGroup({
 
       {group.terminalId ? (
         <div className="agent-workspace-sidebar-folder-actions flex shrink-0 items-center gap-0.5">
-          <DropdownMenu onOpenChange={(open) => { if (open) onClosePreview(); }}>
-            <Tooltip disabled={contextMenuOpen}>
+          <DropdownMenu
+            open={dropdownMenuOpen}
+            onOpenChange={(open) => {
+              setDropdownMenuOpen(open);
+              if (open) onClosePreview();
+            }}
+          >
+            <Tooltip disabled={contextMenuOpen || dropdownMenuOpen}>
               <TooltipTrigger
                 render={(
                   <DropdownMenuTrigger
@@ -1115,8 +1136,14 @@ function SortableTerminalGroup({
         </div>
       ) : group.scopeKey ? (
         <div className="agent-workspace-sidebar-folder-actions flex shrink-0 items-center gap-0.5">
-          <DropdownMenu onOpenChange={(open) => { if (open) onClosePreview(); }}>
-            <Tooltip disabled={contextMenuOpen}>
+          <DropdownMenu
+            open={dropdownMenuOpen}
+            onOpenChange={(open) => {
+              setDropdownMenuOpen(open);
+              if (open) onClosePreview();
+            }}
+          >
+            <Tooltip disabled={contextMenuOpen || dropdownMenuOpen}>
               <TooltipTrigger
                 render={(
                   <DropdownMenuTrigger
@@ -1295,6 +1322,8 @@ export function AgentWorkspaceSidebar({
   const renameInputId = useId();
   const generalRenameInputId = useId();
   const sidebarAsideRef = useRef<HTMLElement>(null);
+  const sidebarScrollViewportRef = useRef<HTMLDivElement>(null);
+  const savedSidebarScrollTopRef = useRef(0);
 
   const activeLane = useAgentWorkspaceStore((state) => state.activeLane);
   const agentWorkspaceTargetId = useAgentWorkspaceStore((state) => state.targetSessionId);
@@ -1340,7 +1369,9 @@ export function AgentWorkspaceSidebar({
   const [explicitGeneralDraft, setExplicitGeneralDraft] = useState(false);
   const [generalRenameOpen, setGeneralRenameOpen] = useState(false);
   const [generalRenameValue, setGeneralRenameValue] = useState('');
+  const [generalMenuOpen, setGeneralMenuOpen] = useState(false);
   const [openContextMenuKey, setOpenContextMenuKey] = useState<string | null>(null);
+  const [filteredCollapsedGroups, setFilteredCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set());
   const [terminalKeyOrder, setTerminalKeyOrder] = useState<readonly string[]>([]);
   const [previewHandle] = useState<SidebarPreviewHandle>(() => PreviewCard.createHandle<SidebarNodePreviewPayload>());
   const previewActionsRef = useRef<PreviewCard.Root.Actions | null>(null);
@@ -1374,8 +1405,50 @@ export function AgentWorkspaceSidebar({
   const [submittedTitle, setSubmittedTitle] = useState<string | null>(null);
 
   const normalizedQuery = query.trim().toLocaleLowerCase(locale);
+  const isFilteringGroups = normalizedQuery.length > 0 || statusFilter !== 'all';
   const folderPickerAvailable = Boolean(onPickFolder) || isTauriRuntime();
   const generalGroupLabel = customGeneralGroupName ?? t('agentWorkspace.sidebar.general');
+
+  useEffect(() => {
+    setFilteredCollapsedGroups((prev) => (prev.size === 0 ? prev : new Set()));
+  }, [normalizedQuery, statusFilter]);
+
+  const toggleFilteredGroupCollapse = (groupKey: string): void => {
+    setFilteredCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    const viewport = sidebarScrollViewportRef.current;
+    if (!viewport) return undefined;
+    const onScroll = (): void => {
+      previewActionsRef.current?.close();
+      if (viewport.clientHeight > 0) {
+        savedSidebarScrollTopRef.current = viewport.scrollTop;
+      }
+    };
+    viewport.addEventListener('scroll', onScroll, { passive: true });
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      let wasHidden = viewport.clientHeight === 0;
+      observer = new ResizeObserver(() => {
+        const isHidden = viewport.clientHeight === 0;
+        if (wasHidden && !isHidden && savedSidebarScrollTopRef.current > 0) {
+          viewport.scrollTop = savedSidebarScrollTopRef.current;
+        }
+        wasHidden = isHidden;
+      });
+      observer.observe(viewport);
+    }
+    return () => {
+      viewport.removeEventListener('scroll', onScroll);
+      observer?.disconnect();
+    };
+  }, []);
 
   const projectSessions = projectBridge?.sessions ?? [];
   const terminalSessions = terminalBridge?.sessions ?? [];
@@ -1449,8 +1522,8 @@ export function AgentWorkspaceSidebar({
       const visible = statusFilter !== 'all'
         ? filteredSessions.length > 0
         : normalizedQuery.length === 0 || matchesProjectQuery || filteredSessions.length > 0;
-      const collapsed = normalizedQuery.length > 0 || statusFilter !== 'all'
-        ? false
+      const collapsed = isFilteringGroups
+        ? filteredCollapsedGroups.has(`project:${path}`)
         : entry?.collapsed ?? false;
       return {
         path,
@@ -1509,8 +1582,10 @@ export function AgentWorkspaceSidebar({
     activeLane,
     activeProjectSessionId,
     explicitGeneralDraft,
+    filteredCollapsedGroups,
     generalGroupLabel,
     hiddenAutoRoots,
+    isFilteringGroups,
     locale,
     normalizedQuery,
     pinnedSessionIdSet,
@@ -2189,6 +2264,7 @@ export function AgentWorkspaceSidebar({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key === 'Escape' && query.length > 0) {
                 event.preventDefault();
                 setQuery('');
@@ -2372,7 +2448,7 @@ export function AgentWorkspaceSidebar({
         </AiErrorNotice>
       )}
 
-      <ScrollArea className="ai-session-browser-scroll min-h-0 min-w-0 flex-1" onScroll={closeNodePreview}>
+      <ScrollArea className="ai-session-browser-scroll min-h-0 min-w-0 flex-1" viewportRef={sidebarScrollViewportRef}>
         <ScrollAreaContent className="flex min-h-full flex-col gap-1 px-2 pt-2 pb-3 group-data-[has-overflow-y]/scroll-area:pr-4" style={{ minWidth: 0 }}>
           {showInitialSkeleton ? (
             <AgentWorkspaceSidebarLoading label={t('common.loading')} />
@@ -2618,8 +2694,10 @@ export function AgentWorkspaceSidebar({
                               previewHandle={previewHandle}
                               onClosePreview={closeNodePreview}
                               onToggle={() => {
-                                if (normalizedQuery.length === 0 && !hasActiveStatusFilter) {
-                                  if (!group.collapsed) resetGroupLimit(`project:${group.path}`);
+                                if (!group.collapsed) resetGroupLimit(`project:${group.path}`);
+                                if (isFilteringGroups) {
+                                  toggleFilteredGroupCollapse(`project:${group.path}`);
+                                } else {
                                   toggleCollapseProject(group.path);
                                 }
                               }}
@@ -2627,7 +2705,11 @@ export function AgentWorkspaceSidebar({
                               onRemove={() => setRemoveProjectTarget({ path: group.path, name: group.name })}
                               onNewSession={() => handleNewProjectSession(group.path)}
                               onCopyPath={() => handleCopyText(group.path, t('agentWorkspace.sidebar.copyPathDone'))}
-                              onRevealPath={canRevealProjectLocally ? () => { void invokeRevealPath(group.path); } : undefined}
+                              onRevealPath={canRevealProjectLocally ? () => {
+                                void invokeRevealPath(group.path).catch((reason: unknown) => {
+                                  showError(reason instanceof Error ? reason.message : String(reason));
+                                });
+                              } : undefined}
                             >
                               {!group.collapsed && renderGroupSessions(`project:${group.path}`, group.sessions, 'project', 'project', group.name)}
                             </SortableProjectGroup>
@@ -2671,8 +2753,8 @@ export function AgentWorkspaceSidebar({
 
                       {/* General / Ungrouped sessions (shown on demand) */}
                       {projectGroups.general.visible && (() => {
-                        const effectiveGeneralCollapsed = (normalizedQuery.length > 0 || hasActiveStatusFilter)
-                          ? false
+                        const effectiveGeneralCollapsed = isFilteringGroups
+                          ? filteredCollapsedGroups.has('general')
                           : generalCollapsed;
                         const generalHiddenActive = hasHiddenActiveInGroup(
                           projectGroups.general.sessions,
@@ -2711,8 +2793,10 @@ export function AgentWorkspaceSidebar({
                                   aria-expanded={generalExpanded}
                                   onClick={() => {
                                     closeNodePreview();
-                                    if (normalizedQuery.length === 0 && !hasActiveStatusFilter) {
-                                      if (!effectiveGeneralCollapsed) resetGroupLimit('general');
+                                    if (!effectiveGeneralCollapsed) resetGroupLimit('general');
+                                    if (isFilteringGroups) {
+                                      toggleFilteredGroupCollapse('general');
+                                    } else {
                                       toggleGeneralCollapsed();
                                     }
                                   }}
@@ -2741,8 +2825,14 @@ export function AgentWorkspaceSidebar({
                               </span>
                             )}
                             <div className="agent-workspace-sidebar-folder-actions flex shrink-0 items-center gap-0.5">
-                              <DropdownMenu onOpenChange={(open) => { if (open) closeNodePreview(); }}>
-                                <Tooltip disabled={generalContextOpen}>
+                              <DropdownMenu
+                                open={generalMenuOpen}
+                                onOpenChange={(open) => {
+                                  setGeneralMenuOpen(open);
+                                  if (open) closeNodePreview();
+                                }}
+                              >
+                                <Tooltip disabled={generalContextOpen || generalMenuOpen}>
                                   <TooltipTrigger
                                     render={(
                                       <DropdownMenuTrigger
@@ -2844,8 +2934,10 @@ export function AgentWorkspaceSidebar({
                               previewHandle={previewHandle}
                               onClosePreview={closeNodePreview}
                               onToggle={() => {
-                                if (normalizedQuery.length === 0 && !hasActiveStatusFilter) {
-                                  if (!group.collapsed) resetGroupLimit(`project:${group.path}`);
+                                if (!group.collapsed) resetGroupLimit(`project:${group.path}`);
+                                if (isFilteringGroups) {
+                                  toggleFilteredGroupCollapse(`project:${group.path}`);
+                                } else {
                                   toggleCollapseProject(group.path);
                                 }
                               }}
@@ -2853,7 +2945,11 @@ export function AgentWorkspaceSidebar({
                               onRemove={() => setRemoveProjectTarget({ path: group.path, name: group.name })}
                               onNewSession={() => handleNewProjectSession(group.path)}
                               onCopyPath={() => handleCopyText(group.path, t('agentWorkspace.sidebar.copyPathDone'))}
-                              onRevealPath={canRevealProjectLocally ? () => { void invokeRevealPath(group.path); } : undefined}
+                              onRevealPath={canRevealProjectLocally ? () => {
+                                void invokeRevealPath(group.path).catch((reason: unknown) => {
+                                  showError(reason instanceof Error ? reason.message : String(reason));
+                                });
+                              } : undefined}
                             >
                               {!group.collapsed && renderGroupSessions(`project:${group.path}`, group.sessions, 'project', 'project', group.name)}
                             </SortableProjectGroup>
@@ -2925,8 +3021,8 @@ export function AgentWorkspaceSidebar({
                     >
                       <SortableContext items={terminalSortableIds} strategy={verticalListSortingStrategy}>
                         {terminalGroups.map((group) => {
-                          const collapsed = normalizedQuery.length > 0 || hasActiveStatusFilter
-                            ? false
+                          const collapsed = isFilteringGroups
+                            ? filteredCollapsedGroups.has(group.key)
                             : collapsedTerminalKeySet.has(group.key);
                           const hasHiddenActive = hasHiddenActiveInGroup(
                             group.sessions,
@@ -2957,8 +3053,10 @@ export function AgentWorkspaceSidebar({
                               previewHandle={previewHandle}
                               onClosePreview={closeNodePreview}
                               onToggle={() => {
-                                if (normalizedQuery.length === 0 && !hasActiveStatusFilter) {
-                                  if (!collapsed) resetGroupLimit(group.key);
+                                if (!collapsed) resetGroupLimit(group.key);
+                                if (isFilteringGroups) {
+                                  toggleFilteredGroupCollapse(group.key);
+                                } else {
                                   toggleTerminalCollapsed(group.key);
                                 }
                               }}
@@ -3118,6 +3216,7 @@ export function AgentWorkspaceSidebar({
                   setSubmittedTitle(null);
                 }}
                 onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                   if (event.key === 'Enter' && renameTarget && renameValue.trim() && activeRenamingId === null) {
                     event.preventDefault();
                     const title = renameValue.trim();
@@ -3185,6 +3284,7 @@ export function AgentWorkspaceSidebar({
                 autoFocus
                 onChange={(event) => setGeneralRenameValue(event.target.value)}
                 onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                   if (event.key === 'Enter') {
                     event.preventDefault();
                     handleSaveGeneralRename();

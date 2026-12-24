@@ -223,4 +223,75 @@ describe('AgentWorkspaceFileExplorer', () => {
       expect(refreshButton.querySelector('svg')).not.toHaveClass('animate-spin');
     });
   });
+
+  it('supports arrow-key tree navigation (ArrowDown, ArrowUp, ArrowRight expand, ArrowLeft collapse/parent)', async () => {
+    invokeListLocalDirectoryMock.mockImplementation(async (dirPath: string) => {
+      if (dirPath === '/repo') {
+        return {
+          path: '/repo',
+          entries: [
+            { path: '/repo/src', name: 'src', kind: 'directory' as const },
+            { path: '/repo/README.md', name: 'README.md', kind: 'file' as const },
+          ],
+        };
+      }
+      if (dirPath === '/repo/src') {
+        return {
+          path: '/repo/src',
+          entries: [
+            { path: '/repo/src/index.ts', name: 'index.ts', kind: 'file' as const },
+          ],
+        };
+      }
+      return { path: dirPath, entries: [] };
+    });
+
+    const { container } = render(
+      <TooltipProvider>
+        <AgentWorkspaceFileExplorer
+          rootPath="/repo"
+          activeFilePath="/repo/README.md"
+          onSelectFile={vi.fn()}
+        />
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-path="/repo/src"]')).not.toBeNull();
+    });
+
+    const srcRow = container.querySelector<HTMLButtonElement>('[data-path="/repo/src"]')!;
+    const readmeRow = container.querySelector<HTMLButtonElement>('[data-path="/repo/README.md"]')!;
+    srcRow.focus();
+    expect(document.activeElement).toBe(srcRow);
+
+    // ArrowRight expands collapsed directory.
+    fireEvent.keyDown(srcRow, { key: 'ArrowRight' });
+    await waitFor(() => {
+      expect(container.querySelector('[data-path="/repo/src/index.ts"]')).not.toBeNull();
+    });
+
+    // ArrowRight on expanded directory moves focus to first child.
+    fireEvent.keyDown(srcRow, { key: 'ArrowRight' });
+    const indexRow = container.querySelector<HTMLButtonElement>('[data-path="/repo/src/index.ts"]')!;
+    expect(document.activeElement).toBe(indexRow);
+
+    // ArrowLeft on child returns focus to parent directory.
+    fireEvent.keyDown(indexRow, { key: 'ArrowLeft' });
+    expect(document.activeElement).toBe(srcRow);
+
+    // ArrowLeft on expanded directory collapses it.
+    fireEvent.keyDown(srcRow, { key: 'ArrowLeft' });
+    await waitFor(() => {
+      expect(container.querySelector('[data-path="/repo/src/index.ts"]')).toBeNull();
+    });
+
+    // ArrowDown moves focus to sibling file.
+    fireEvent.keyDown(srcRow, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(readmeRow);
+
+    // ArrowUp moves focus back.
+    fireEvent.keyDown(readmeRow, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(srcRow);
+  });
 });

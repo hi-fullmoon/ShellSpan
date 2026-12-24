@@ -17,6 +17,10 @@ import {
   resolveOrderedRightPaneKeys,
   useAgentWorkspaceStore,
 } from '@/stores/agentWorkspaceStore';
+import {
+  buildLocalDocumentKey,
+  useCodeEditorDocumentStore,
+} from '@/stores/codeEditorDocumentStore';
 import { useSftpStore } from '@/stores/sftpStore';
 
 // The leader binding and its sub-keys live in the terminal input layer
@@ -154,7 +158,20 @@ export function useAppShortcuts(): void {
             }
             if (agentWorkspace.rightPaneTab === 'file') {
               if (agentWorkspace.activeCompanionTabId) {
-                agentWorkspace.closeCompanionTab(agentWorkspace.activeCompanionTabId);
+                const closeEvent = new CustomEvent('shellspan:close-agent-workspace-file-tab', {
+                  cancelable: true,
+                  detail: { tabId: agentWorkspace.activeCompanionTabId },
+                });
+                document.dispatchEvent(closeEvent);
+                if (!closeEvent.defaultPrevented) {
+                  const closingTab = agentWorkspace.companionTabs.find(
+                    (tab) => tab.kind === 'file' && tab.id === agentWorkspace.activeCompanionTabId,
+                  );
+                  agentWorkspace.closeCompanionTab(agentWorkspace.activeCompanionTabId);
+                  if (closingTab?.kind === 'file') {
+                    useCodeEditorDocumentStore.getState().closeDocument(buildLocalDocumentKey(closingTab.path));
+                  }
+                }
               }
               break;
             }

@@ -10,6 +10,7 @@ import {
   useCodeEditorDocumentStore,
 } from '@/stores/codeEditorDocumentStore';
 import { AgentWorkspaceTerminalHeader } from '../agent-workspace-terminal-header';
+import { AgentWorkspaceLayout } from '../agent-workspace-layout';
 
 beforeAll(async () => {
   await initI18n('zh-CN');
@@ -521,5 +522,136 @@ describe('AgentWorkspaceTerminalHeader', () => {
     const betaOption = await screen.findByRole('menuitemradio', { name: 'beta.ts' });
     fireEvent.click(betaOption);
     expect(useAgentWorkspaceStore.getState().activeCompanionTabId).toBe('file:/repo/beta.ts');
+  });
+
+  it('guards Cmd+W shortcut close on dirty file tabs, cleans document store, and resets overflow menu state when overflow clears', async () => {
+    const filePath = '/repo/dirty.ts';
+    const docKey = buildLocalDocumentKey(filePath);
+    useCodeEditorDocumentStore.getState().openOrSyncDocument(docKey, {
+      path: filePath,
+      name: 'dirty.ts',
+      size: 10,
+      content: 'const a = 1;',
+      isText: true,
+      contentEncoding: 'utf8',
+      truncated: false,
+      editable: true,
+      largeFileMode: false,
+      readOnlyReason: null,
+      lineEnding: 'lf',
+      hasBom: false,
+      sha256: 'sha-1',
+      modifiedMs: 1_000,
+    });
+    useCodeEditorDocumentStore.getState().updateDraft(docKey, 'const a = 2;');
+
+    useAgentWorkspaceStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'project',
+      terminalOpen: true,
+      rightPaneTab: 'file',
+      rightPaneTabByLane: { project: 'file', terminal: 'terminal' },
+      companionTabs: [
+        { id: AGENT_WORKSPACE_CHANGES_TAB_ID, kind: 'changes' },
+        { id: `file:${filePath}`, kind: 'file', path: filePath, title: 'dirty.ts' },
+      ],
+      activeCompanionTabId: `file:${filePath}`,
+      rightPaneTabOrder: [AGENT_WORKSPACE_CHANGES_TAB_ID, `file:${filePath}`],
+    });
+
+    render(
+      <TooltipProvider>
+        <AgentWorkspaceTerminalHeader />
+      </TooltipProvider>,
+    );
+
+    // Shortcut close event triggers UnsavedChangesDialog instead of silently dropping edits.
+    const shortcutEvent = new CustomEvent('shellspan:close-agent-workspace-file-tab', {
+      cancelable: true,
+      detail: { tabId: `file:${filePath}` },
+    });
+    act(() => {
+      document.dispatchEvent(shortcutEvent);
+    });
+    expect(shortcutEvent.defaultPrevented).toBe(true);
+    expect(await screen.findByText(t('editor.unsavedDialog.title'))).toBeVisible();
+    expect(useAgentWorkspaceStore.getState().companionTabs.some((tab) => tab.id === `file:${filePath}`)).toBe(true);
+
+    // Discarding closes the tab and removes the document from the editor store.
+    fireEvent.click(screen.getByRole('button', { name: t('editor.unsavedDialog.discard') }));
+    expect(useAgentWorkspaceStore.getState().companionTabs.some((tab) => tab.id === `file:${filePath}`)).toBe(false);
+    expect(useCodeEditorDocumentStore.getState().documents[docKey]).toBeUndefined();
+
+    // Opening overflow menu and then clearing overflow resets open state so it does not auto-reopen later.
+    const tablist = document.querySelector<HTMLElement>('[data-slot="agent-workspace-right-tabs"]')!;
+    Object.defineProperty(tablist, 'scrollWidth', { configurable: true, value: 480 });
+    Object.defineProperty(tablist, 'clientWidth', { configurable: true, value: 200 });
+    tablist.scrollLeft = 0;
+    fireEvent.scroll(tablist);
+
+    const overflowButton = screen.getByRole('button', { name: t('agentWorkspace.rightPane.allTabs') });
+    fireEvent.click(overflowButton);
+    expect(await screen.findByRole('menuitemradio', { name: t('agentWorkspace.rightPane.changesTab') })).toBeVisible();
+
+    Object.defineProperty(tablist, 'scrollWidth', { configurable: true, value: 200 });
+    fireEvent.scroll(tablist);
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: t('agentWorkspace.rightPane.allTabs') })).toBeNull();
+    });
+
+    Object.defineProperty(tablist, 'scrollWidth', { configurable: true, value: 480 });
+    fireEvent.scroll(tablist);
+    expect(screen.getByRole('button', { name: t('agentWorkspace.rightPane.allTabs') })).toBeVisible();
+    expect(screen.queryByRole('menuitemradio', { name: t('agentWorkspace.rightPane.changesTab') })).toBeNull();
+  });
+
+  it('keeps beforeunload protection active in AgentWorkspaceLayout even after switching away from a dirty file tab', () => {
+    const filePath = '/repo/dirty-away.ts';
+    const docKey = buildLocalDocumentKey(filePath);
+    useCodeEditorDocumentStore.getState().openOrSyncDocument(docKey, {
+      path: filePath,
+      name: 'dirty-away.ts',
+      size: 10,
+      content: 'const x = 1;',
+      isText: true,
+      contentEncoding: 'utf8',
+      truncated: false,
+      editable: true,
+      largeFileMode: false,
+      readOnlyReason: null,
+      lineEnding: 'lf',
+      hasBom: false,
+      sha256: 'sha-x',
+      modifiedMs: 1_000,
+    });
+    useCodeEditorDocumentStore.getState().updateDraft(docKey, 'const x = 2;');
+
+    useAgentWorkspaceStore.setState({
+      enabled: true,
+      hasOpened: true,
+      activeLane: 'project',
+      terminalOpen: true,
+      rightPaneTab: 'changes',
+      companionTabs: [
+        { id: AGENT_WORKSPACE_CHANGES_TAB_ID, kind: 'changes' },
+        { id: `file:${filePath}`, kind: 'file', path: filePath, title: 'dirty-away.ts' },
+      ],
+      activeCompanionTabId: AGENT_WORKSPACE_CHANGES_TAB_ID,
+      rightPaneTabOrder: [AGENT_WORKSPACE_CHANGES_TAB_ID, `file:${filePath}`],
+    });
+
+    render(
+      <TooltipProvider>
+        <AgentWorkspaceLayout>
+          <div />
+        </AgentWorkspaceLayout>
+      </TooltipProvider>,
+    );
+
+    const unloadEvent = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(unloadEvent);
+    expect(unloadEvent.defaultPrevented).toBe(true);
+    useCodeEditorDocumentStore.getState().resetAll();
   });
 });

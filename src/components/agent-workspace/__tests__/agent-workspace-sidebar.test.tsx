@@ -1938,6 +1938,56 @@ describe('AgentWorkspaceSidebar', () => {
       expect(preview).toHaveTextContent('/Users/dev/ShellSpan');
     });
     expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
+
+    // Scrolling the actual ScrollArea viewport closes the hover preview bubble.
+    const viewport = document.querySelector<HTMLElement>('[data-slot="agent-workspace-sidebar"] [data-slot="scroll-area-viewport"]')!;
+    fireEvent.scroll(viewport);
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="agent-workspace-node-preview"]')).toBeNull();
+    });
+  });
+
+  it('allows collapsing groups while status filter is active without mutating persisted collapse state, and guards search Escape during IME composition', async () => {
+    const user = userEvent.setup();
+    useWorkbenchWorkspaceStore.getState().addProject('/Users/dev/Alpha');
+    const archivedSession = makeSummary({
+      id: 'archived-sess-1',
+      title: 'Archived deployment',
+      workspaceRoot: '/Users/dev/Alpha',
+      archived: true,
+    });
+
+    render(
+      <TooltipProvider>
+        <AgentWorkspaceSidebar
+          projectBridge={makeBridge({ sessions: [archivedSession] })}
+          terminalBridge={makeBridge()}
+        />
+      </TooltipProvider>,
+    );
+
+    // Switch filter to Archived.
+    await user.click(document.querySelector('[data-slot="agent-workspace-sidebar-filter"]')!);
+    await user.click(await screen.findByRole('menuitemradio', { name: t('ai.workspace.sessions.filter.archived') }));
+    expect(screen.getByText('Archived deployment')).toBeVisible();
+
+    // Clicking the project folder row collapses it even while status filter is active, without mutating store.
+    const projectButton = document.querySelector('[data-project-path="/Users/dev/Alpha"] button') as HTMLButtonElement;
+    await user.click(projectButton);
+    expect(screen.queryByText('Archived deployment')).toBeNull();
+    expect(useWorkbenchWorkspaceStore.getState().projects.find((p) => p.path === '/Users/dev/Alpha')?.collapsed).toBe(false);
+
+    // Clicking again expands it.
+    await user.click(projectButton);
+    expect(screen.getByText('Archived deployment')).toBeVisible();
+
+    // Escape during IME composition must not clear search input.
+    const searchInput = screen.getByRole('searchbox', { name: t('agentWorkspace.sidebar.searchPlaceholder') }) as HTMLInputElement;
+    fireEvent.change(searchInput, { target: { value: '部署' } });
+    fireEvent.keyDown(searchInput, { key: 'Escape', keyCode: 229 });
+    expect(searchInput.value).toBe('部署');
+    fireEvent.keyDown(searchInput, { key: 'Escape' });
+    expect(searchInput.value).toBe('');
   });
 
   it('drags sidebar and split dividers via rAF DOM updates without re-rendering AgentWorkspaceLayout children', () => {

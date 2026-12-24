@@ -320,6 +320,34 @@ export function AgentWorkspaceTerminalHeader({
     }
   }, [closeCompanionTab, requestCloseWithDirtyGuard]);
 
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const handleShortcutCloseFileTab = (event: Event): void => {
+      const tabId = (event as CustomEvent<{ tabId?: string }>).detail?.tabId;
+      if (!tabId) return;
+      const target = tabs.find((item) => item.kind === 'file' && item.key === tabId);
+      if (!target) return;
+      event.preventDefault();
+      handleCloseRenderedTab(target);
+    };
+    document.addEventListener('shellspan:close-agent-workspace-file-tab', handleShortcutCloseFileTab);
+    return () => document.removeEventListener('shellspan:close-agent-workspace-file-tab', handleShortcutCloseFileTab);
+  }, [enabled, handleCloseRenderedTab, tabs]);
+
+  const hasTabOverflow = tabOverflow.left || tabOverflow.right;
+
+  useEffect(() => {
+    if (!hasTabOverflow && overflowMenuOpen) {
+      setOverflowMenuOpen(false);
+    }
+  }, [hasTabOverflow, overflowMenuOpen]);
+
+  useEffect(() => {
+    if (openContextMenuKey !== null && !tabs.some((tab) => tab.key === openContextMenuKey)) {
+      setOpenContextMenuKey(null);
+    }
+  }, [openContextMenuKey, tabs]);
+
   const handleCloseOtherTabs = useCallback((keepKey: string): void => {
     const affected = companionTabs.filter(
       (tab): tab is AgentWorkspaceCompanionFileTab => tab.kind === 'file' && tab.id !== keepKey,
@@ -394,8 +422,6 @@ export function AgentWorkspaceTerminalHeader({
   }, [pendingClose]);
 
   if (!enabled) return null;
-
-  const hasTabOverflow = tabOverflow.left || tabOverflow.right;
 
   return (
     <header
@@ -530,7 +556,13 @@ export function AgentWorkspaceTerminalHeader({
                         )}
                         onClick={() => selectRenderedTab(item)}
                         onDoubleClick={() => {
-                          if (isPreviewFile) pinFileTab(item.key);
+                          if (isPreviewFile) {
+                            const tabKey = item.key;
+                            pinFileTab(tabKey);
+                            requestAnimationFrame(() => {
+                              tabRefs.current.get(tabKey)?.focus();
+                            });
+                          }
                         }}
                         onMouseDown={(event) => {
                           if (event.button === 1 && closable) {
@@ -668,7 +700,9 @@ export function AgentWorkspaceTerminalHeader({
                         <ContextMenuItem
                           className="whitespace-nowrap"
                           onClick={() => {
-                            void invokeRevealPath(item.tab.path);
+                            void invokeRevealPath(item.tab.path).catch((reason: unknown) => {
+                              toast.error(reason instanceof Error ? reason.message : String(reason));
+                            });
                           }}
                         >
                           {t('agentWorkspace.filePreview.reveal')}

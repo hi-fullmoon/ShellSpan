@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import {
   ChevronDownIcon,
@@ -148,75 +148,99 @@ function flattenVisibleRows(
 
 interface AgentWorkspaceExplorerEntryRowProps {
   readonly entry: LocalFileEntry;
+  readonly rowKey: string;
+  readonly rowIndex: number;
   readonly depth: number;
   readonly isDir: boolean;
   readonly isExpanded: boolean;
   readonly isLoading: boolean;
   readonly isActive: boolean;
-  readonly buttonRef?: (element: HTMLButtonElement | null) => void;
+  readonly trackActiveRef: boolean;
+  readonly onRegisterButton: (key: string, trackActive: boolean, element: HTMLButtonElement | null) => void;
   readonly onToggleDirectory: (entry: LocalFileEntry) => void;
   readonly onSelectFile: (path: string, name: string, options?: { readonly preview?: boolean }) => void;
+  readonly onKeyDown: (event: KeyboardEvent<HTMLButtonElement>, rowIndex: number) => void;
 }
 
 const AgentWorkspaceExplorerEntryRow = memo(function AgentWorkspaceExplorerEntryRow({
   entry,
+  rowKey,
+  rowIndex,
   depth,
   isDir,
   isExpanded,
   isLoading,
   isActive,
-  buttonRef,
+  trackActiveRef,
+  onRegisterButton,
   onToggleDirectory,
   onSelectFile,
+  onKeyDown,
 }: AgentWorkspaceExplorerEntryRowProps): ReactNode {
   const paddingLeft = (depth - 1) * 12 + 6;
+  const handleButtonRef = useCallback(
+    (element: HTMLButtonElement | null) => {
+      onRegisterButton(rowKey, trackActiveRef, element);
+    },
+    [onRegisterButton, rowKey, trackActiveRef],
+  );
   return (
-    <button
-      ref={buttonRef}
-      type="button"
-      data-slot={isDir ? 'agent-workspace-explorer-dir' : 'agent-workspace-explorer-file'}
-      data-path={entry.path}
-      data-active={isActive || undefined}
-      aria-expanded={isDir ? isExpanded : undefined}
-      style={{ paddingLeft: `${paddingLeft}px` }}
-      className={cn(
-        'flex h-7 w-full min-w-0 items-center gap-1 rounded-md pr-2 text-left text-xs transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring',
-        isActive
-          ? 'bg-app-tab-active font-medium text-app-tab-accent'
-          : 'text-foreground/85 hover:bg-accent/60 hover:text-foreground',
-      )}
-      onClick={() => {
-        if (isDir) {
-          onToggleDirectory(entry);
-        } else {
-          onSelectFile(entry.path, entry.name, { preview: true });
-        }
-      }}
-      onDoubleClick={() => {
-        if (!isDir) {
-          onSelectFile(entry.path, entry.name, { preview: false });
-        }
-      }}
-    >
-      {isDir ? (
-        isExpanded
-          ? <ChevronDownIcon data-slot="agent-workspace-explorer-chevron" aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-          : <ChevronRightIcon data-slot="agent-workspace-explorer-chevron" aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-      ) : (
-        <span className="size-3.5 shrink-0" aria-hidden="true" />
-      )}
-      <span data-slot="agent-workspace-explorer-icon" className="inline-flex h-4 w-5 shrink-0 items-center justify-center">
+    <Tooltip>
+      <TooltipTrigger
+        render={(
+          <button
+            ref={handleButtonRef}
+            type="button"
+            data-slot={isDir ? 'agent-workspace-explorer-dir' : 'agent-workspace-explorer-file'}
+            data-path={entry.path}
+            data-active={isActive || undefined}
+            aria-expanded={isDir ? isExpanded : undefined}
+            style={{ paddingLeft: `${paddingLeft}px` }}
+            className={cn(
+              'flex h-7 w-full min-w-0 items-center gap-1 rounded-md pr-2 text-left text-xs transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring',
+              isActive
+                ? 'bg-app-tab-active font-medium text-app-tab-accent'
+                : 'text-foreground/85 hover:bg-accent/60 hover:text-foreground',
+            )}
+            onClick={() => {
+              if (isDir) {
+                onToggleDirectory(entry);
+              } else {
+                onSelectFile(entry.path, entry.name, { preview: true });
+              }
+            }}
+            onDoubleClick={() => {
+              if (!isDir) {
+                onSelectFile(entry.path, entry.name, { preview: false });
+              }
+            }}
+            onKeyDown={(event) => onKeyDown(event, rowIndex)}
+          />
+        )}
+      >
         {isDir ? (
           isExpanded
-            ? <FolderOpenIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-            : <FolderIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+            ? <ChevronDownIcon data-slot="agent-workspace-explorer-chevron" aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+            : <ChevronRightIcon data-slot="agent-workspace-explorer-chevron" aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
         ) : (
-          <AgentWorkspaceFileIcon path={entry.path} />
+          <span className="size-3.5 shrink-0" aria-hidden="true" />
         )}
-      </span>
-      <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-      {isLoading && <Spinner className="size-3 shrink-0 text-muted-foreground" />}
-    </button>
+        <span data-slot="agent-workspace-explorer-icon" className="inline-flex h-4 w-5 shrink-0 items-center justify-center">
+          {isDir ? (
+            isExpanded
+              ? <FolderOpenIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+              : <FolderIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+          ) : (
+            <AgentWorkspaceFileIcon path={entry.path} />
+          )}
+        </span>
+        <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+        {isLoading && <Spinner className="size-3 shrink-0 text-muted-foreground" />}
+      </TooltipTrigger>
+      <TooltipContent side="left" align="center" className="max-w-72 break-all">
+        {entry.name}
+      </TooltipContent>
+    </Tooltip>
   );
 });
 
@@ -245,12 +269,20 @@ export function AgentWorkspaceFileExplorer({
   const expandedDirsRef = useRef<ReadonlySet<string>>(expandedDirs);
   const mountedRef = useRef(true);
   const activeItemRef = useRef<HTMLButtonElement | null>(null);
+  const rowButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const lastScrolledActiveRef = useRef<string | null>(null);
 
   expandedDirsRef.current = expandedDirs;
 
-  const setActiveItemNode = useCallback((element: HTMLButtonElement | null) => {
-    activeItemRef.current = element;
+  const setRowButtonNode = useCallback((key: string, isActiveRow: boolean, element: HTMLButtonElement | null) => {
+    if (element) {
+      rowButtonRefs.current.set(key, element);
+    } else {
+      rowButtonRefs.current.delete(key);
+    }
+    if (isActiveRow) {
+      activeItemRef.current = element;
+    }
   }, []);
 
   useEffect(() => {
@@ -469,7 +501,89 @@ export function AgentWorkspaceFileExplorer({
     activeItemRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [activeRowIndex, isVirtualized, normalizedActive, virtualizer]);
 
-  const renderRowContent = (row: ExplorerTreeRow): ReactNode => {
+  const focusRowAtIndex = useCallback((targetIndex: number) => {
+    const target = visibleRows[targetIndex];
+    if (!target || (target.kind !== 'dir' && target.kind !== 'file')) return;
+    setFocusedRowKey(target.key);
+    if (isVirtualized) {
+      virtualizer.scrollToIndex(targetIndex, { align: 'auto' });
+    }
+    const existing = rowButtonRefs.current.get(target.key);
+    if (existing) {
+      existing.focus();
+      existing.scrollIntoView?.({ block: 'nearest' });
+      return;
+    }
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        rowButtonRefs.current.get(target.key)?.focus();
+      });
+    }
+  }, [isVirtualized, virtualizer, visibleRows]);
+
+  const handleRowKeyDown = useCallback((event: KeyboardEvent<HTMLButtonElement>, rowIndex: number) => {
+    const current = visibleRows[rowIndex];
+    if (!current || (current.kind !== 'dir' && current.kind !== 'file')) return;
+    const isInteractive = (row: ExplorerTreeRow): boolean => row.kind === 'dir' || row.kind === 'file';
+
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      for (let idx = rowIndex + 1; idx < visibleRows.length; idx += 1) {
+        if (isInteractive(visibleRows[idx])) {
+          focusRowAtIndex(idx);
+          return;
+        }
+      }
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      for (let idx = rowIndex - 1; idx >= 0; idx -= 1) {
+        if (isInteractive(visibleRows[idx])) {
+          focusRowAtIndex(idx);
+          return;
+        }
+      }
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      const firstIdx = visibleRows.findIndex(isInteractive);
+      if (firstIdx >= 0) focusRowAtIndex(firstIdx);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      for (let idx = visibleRows.length - 1; idx >= 0; idx -= 1) {
+        if (isInteractive(visibleRows[idx])) {
+          focusRowAtIndex(idx);
+          return;
+        }
+      }
+    } else if (event.key === 'ArrowRight') {
+      if (current.kind !== 'dir') return;
+      event.preventDefault();
+      if (!expandedDirsRef.current.has(current.key)) {
+        handleToggleDirectory(current.entry);
+      } else {
+        const nextRow = visibleRows[rowIndex + 1];
+        if (nextRow && isInteractive(nextRow) && nextRow.depth > current.depth) {
+          focusRowAtIndex(rowIndex + 1);
+        }
+      }
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      if (current.kind === 'dir' && expandedDirsRef.current.has(current.key)) {
+        handleToggleDirectory(current.entry);
+        return;
+      }
+      if (current.depth > 1) {
+        for (let idx = rowIndex - 1; idx >= 0; idx -= 1) {
+          const candidate = visibleRows[idx];
+          if (candidate.kind === 'dir' && candidate.depth === current.depth - 1) {
+            focusRowAtIndex(idx);
+            return;
+          }
+        }
+      }
+    }
+  }, [focusRowAtIndex, handleToggleDirectory, visibleRows]);
+
+  const renderRowContent = (row: ExplorerTreeRow, rowIndex: number): ReactNode => {
     if (row.kind === 'error') {
       return (
         <div
@@ -498,14 +612,18 @@ export function AgentWorkspaceFileExplorer({
     return (
       <AgentWorkspaceExplorerEntryRow
         entry={row.entry}
+        rowKey={row.key}
+        rowIndex={rowIndex}
         depth={row.depth}
         isDir={isDir}
         isExpanded={isExpanded}
         isLoading={isLoading}
         isActive={isActive}
-        buttonRef={isActive && !isVirtualized ? setActiveItemNode : undefined}
+        trackActiveRef={isActive && !isVirtualized}
+        onRegisterButton={setRowButtonNode}
         onToggleDirectory={handleToggleDirectory}
         onSelectFile={onSelectFile}
+        onKeyDown={handleRowKeyDown}
       />
     );
   };
@@ -595,16 +713,16 @@ export function AgentWorkspaceFileExplorer({
                       style={{ transform: `translateY(${topOffset}px)` }}
                       onFocusCapture={() => setFocusedRowKey(row.key)}
                     >
-                      {renderRowContent(row)}
+                      {renderRowContent(row, virtualRow.index)}
                     </div>
                   );
                 })}
               </div>
             ) : (
               <ul className="m-0 flex min-w-0 list-none flex-col gap-0.5 p-0">
-                {visibleRows.map((row) => (
+                {visibleRows.map((row, rowIndex) => (
                   <li key={row.key} className="min-w-0 [contain:layout_style]">
-                    {renderRowContent(row)}
+                    {renderRowContent(row, rowIndex)}
                   </li>
                 ))}
               </ul>

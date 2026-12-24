@@ -92,7 +92,6 @@ export function AgentWorkspaceNewTabPanel({
   const openChangesPane = useAgentWorkspaceStore((state) => state.openChangesPane);
   const activateTerminalTab = useAgentWorkspaceStore((state) => state.activateTerminalTab);
   const closeCompanionTab = useAgentWorkspaceStore((state) => state.closeCompanionTab);
-  const setTerminalOpen = useAgentWorkspaceStore((state) => state.setTerminalOpen);
   const recentFilePaths = useAgentWorkspaceStore((state) => state.recentFilePaths);
   const sessions = useTerminalStore((state) => state.sessions);
 
@@ -115,7 +114,7 @@ export function AgentWorkspaceNewTabPanel({
   }, []);
 
   useEffect(() => {
-    if (!trimmedQuery || !listFileReferences) {
+    if (!canPreviewFiles || !trimmedQuery || !listFileReferences) {
       setWorkspaceMatches([]);
       setSearchingFiles(false);
       return;
@@ -145,7 +144,7 @@ export function AgentWorkspaceNewTabPanel({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [listFileReferences, trimmedQuery, workspaceRoot]);
+  }, [canPreviewFiles, listFileReferences, trimmedQuery, workspaceRoot]);
 
   const handlePickFiles = useCallback(async (): Promise<void> => {
     if (!canPickLocalFiles) return;
@@ -164,11 +163,10 @@ export function AgentWorkspaceNewTabPanel({
   }, [canPickLocalFiles, onPickLocalFiles, openFileTab]);
 
   const handleNewTerminal = useCallback((): void => {
-    setTerminalOpen(true);
     document.dispatchEvent(new CustomEvent('shellspan:new-terminal-tab', {
       detail: { mode: 'open' },
     }));
-  }, [setTerminalOpen]);
+  }, []);
 
   const openSessionTask = useCallback((
     lane: 'project' | 'terminal',
@@ -185,7 +183,7 @@ export function AgentWorkspaceNewTabPanel({
         ?? connected.find((item) => terminalLoginScopeKey(item) === summary.scopeKey);
       focus.enterForTerminal(matched?.sessionId ?? null, summary.id);
     } else {
-      focus.enterForProject(summary.workspaceRoot, summary.id);
+      focus.enterForProject(undefined, summary.id);
     }
     focus.closeCompanionTab(AGENT_WORKSPACE_LAUNCHER_TAB_ID);
     bridge.openSession(summary);
@@ -419,6 +417,7 @@ export function AgentWorkspaceNewTabPanel({
   }, [normalizedQuery]);
 
   const handleInputKeyDown = useCallback((event: KeyboardEvent<HTMLInputElement>): void => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       if (query) {
@@ -429,14 +428,21 @@ export function AgentWorkspaceNewTabPanel({
       return;
     }
     if (flatRows.length === 0) return;
+    const stepIndex = (delta: 1 | -1): number => {
+      for (let offset = 1; offset <= flatRows.length; offset += 1) {
+        const candidate = (clampedActiveIndex + delta * offset + flatRows.length) % flatRows.length;
+        if (!flatRows[candidate].disabled) return candidate;
+      }
+      return clampedActiveIndex;
+    };
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      const next = (clampedActiveIndex + 1) % flatRows.length;
+      const next = stepIndex(1);
       setActiveIndex(next);
       rowRefs.current.get(flatRows[next].id)?.scrollIntoView?.({ block: 'nearest' });
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
-      const next = (clampedActiveIndex - 1 + flatRows.length) % flatRows.length;
+      const next = stepIndex(-1);
       setActiveIndex(next);
       rowRefs.current.get(flatRows[next].id)?.scrollIntoView?.({ block: 'nearest' });
     } else if (event.key === 'Enter') {

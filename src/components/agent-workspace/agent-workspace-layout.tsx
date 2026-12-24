@@ -4,6 +4,7 @@ import type { AiSidebarBridge } from '@/components/ai/workspace/ai-workspace-con
 import { terminalRegistry } from '@/components/terminal/registry/terminal-registry';
 import { useAgentWorkspaceStore, type AgentWorkspaceCompanionFileTab } from '@/stores/agentWorkspaceStore';
 import { useAppStore } from '@/stores/appStore';
+import { useCodeEditorDocumentStore } from '@/stores/codeEditorDocumentStore';
 import { useWorkbenchWorkspaceStore } from '@/stores/workbenchWorkspaceStore';
 import { cn } from '@/lib/utils';
 import { SurfaceVisibilityProvider } from '@/components/ui/surface-visibility';
@@ -203,16 +204,21 @@ export function AgentWorkspaceLayout({ children }: { children: ReactNode }): Rea
     || terminalPhase === 'closing';
   const isAnyTransitioning = isSidebarTransitioning || isTerminalTransitioning;
 
+  const prevRightPaneMaximizedRef = useRef(rightPaneMaximized);
   const terminalLockStyleRef = useRef<TerminalTransitionLockStyle | undefined>(undefined);
   if (!isTerminalTransitioning) {
     terminalLockStyleRef.current = undefined;
   } else if (terminalLockStyleRef.current === undefined) {
+    const lockMaximized = terminalPhase === 'closing'
+      ? prevRightPaneMaximizedRef.current
+      : rightPaneMaximized;
     terminalLockStyleRef.current = computeTerminalTransitionLockStyle(
       frameRef.current,
       useAgentWorkspaceStore.getState().split,
-      rightPaneMaximized,
+      lockMaximized,
     );
   }
+  prevRightPaneMaximizedRef.current = rightPaneMaximized;
   const terminalTransitionStyle = terminalLockStyleRef.current;
 
   useLayoutEffect(() => {
@@ -257,6 +263,20 @@ export function AgentWorkspaceLayout({ children }: { children: ReactNode }): Rea
       useAgentWorkspaceStore.getState().leave();
     }
   }, [section]);
+
+  // Warn before window unload if any Agent Workspace editor document has unsaved edits,
+  // even when the user has switched to Terminal, Changes, or Launcher tabs.
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent): void => {
+      const docs = useCodeEditorDocumentStore.getState().documents;
+      const hasDirty = Object.values(docs).some((doc) => doc.dirty);
+      if (!hasDirty) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
 
   return (
     <div className="agent-workspace-layout min-h-0 min-w-0 flex-1">
